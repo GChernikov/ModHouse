@@ -425,11 +425,9 @@ func concurrentInstall(t *testing.T, opts []modhouse.Option, setup func(*fixture
 		errs  [2]error
 	)
 	for i := range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			plans[i], errs[i] = f.engine(t, opts...).Install(ctx, run...)
-		}()
+		})
 	}
 	wg.Wait()
 	for i, err := range errs {
