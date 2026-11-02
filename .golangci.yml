@@ -1,0 +1,119 @@
+version: "2"
+run:
+  build-tags:
+    - integration
+    - e2e
+linters:
+  default: all
+  disable:
+    - depguard           # dependency boundaries are checked by architecture_test.go
+    - exhaustive
+    - exhaustruct
+    - forbidigo
+    - funcorder
+    - gochecknoglobals   # package-level regexp / tables are fine
+    - godox
+    - ireturn
+    - mnd
+    - nlreturn
+    - noinlineerr
+    - paralleltest
+    - tagalign
+    - testpackage
+    - tparallel
+    - varnamelen
+    - wrapcheck
+    - wsl
+    - wsl_v5
+    - embeddedstructfieldcheck
+  settings:
+    cyclop:
+      max-complexity: 20
+    errcheck:
+      check-type-assertions: true
+    funlen:
+      lines: 100
+      statements: 60
+    goconst:
+      min-len: 3
+      min-occurrences: 3
+    gocritic:
+      enabled-tags:
+        - performance
+        - diagnostic
+      disabled-checks:
+        - hugeParam
+        - rangeValCopy
+    gocyclo:
+      min-complexity: 20
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+    lll:
+      line-length: 120
+      tab-width: 4
+    misspell:
+      locale: US
+    nakedret:
+      max-func-lines: 1
+    tagliatelle:
+      case:
+        rules:
+          json: snake
+          yaml: snake
+        use-field-name: true
+    gosec:
+      excludes:
+        - G201 # SQL string formatting: identifiers are validated or come from config
+        - G202
+        - G204 # subprocess with variable: git invocations in gitref
+        - G304 # file path from variable: paths come from directory scanning
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+    staticcheck:
+      checks:
+        - all
+        - -QF1008
+  exclusions:
+    generated: lax
+    rules:
+      - linters:
+          - dupl
+          - err113
+          - funlen
+          - gocognit
+          - gocyclo
+          - cyclop
+          - gosec
+          - lll
+          - maintidx
+          - goconst
+        path: _test.go
+      - linters:
+          - errcheck
+        text: "Error return value of .*(Close).*is not checked"
+      - linters:
+          - govet
+        text: declaration of "err" shadows declaration
+      - path: (.+)\.go$
+        text: ST1000
+    paths:
+      - examples$
+issues:
+  max-same-issues: 0
+formatters:
+  enable:
+    - gci
+    - gofmt
+    - gofumpt
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - localmodule
+    gofmt:
+      simplify: true

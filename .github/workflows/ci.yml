@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.11.3
+
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make test
+
+  integration:
+    name: integration (${{ matrix.clickhouse }}, ${{ matrix.topology }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        clickhouse: ["25.3", "25.8", "latest"]
+        topology: [single, cluster]
+    env:
+      CH_VERSION: ${{ matrix.clickhouse }}
+      TOPOLOGY: ${{ matrix.topology }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # consistency tests resolve git refs
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make up
+      - run: make test-integration
+      - run: make test-e2e
+      - if: failure()
+        run: docker compose -f docker/${{ matrix.topology }}/compose.yml -p modhouse-${{ matrix.topology }} logs --tail 200
+      - if: always()
+        run: make down
+
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: release --snapshot --clean

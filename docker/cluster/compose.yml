@@ -1,0 +1,58 @@
+# ClickHouse cluster for integration and e2e tests: `make up-cluster`.
+# One shard, two replicas (ch1, ch2), one ClickHouse Keeper; cluster name "modhouse".
+x-clickhouse: &clickhouse
+  image: clickhouse/clickhouse-server:${CH_VERSION:-25.3}
+  ulimits:
+    nofile: {soft: 262144, hard: 262144}
+  healthcheck:
+    test: ["CMD", "clickhouse-client", "--password", "modhouse", "--query", "SELECT 1"]
+    start_period: 10s
+    interval: 2s
+    timeout: 2s
+    retries: 60
+  depends_on:
+    keeper:
+      condition: service_healthy
+
+x-clickhouse-env: &clickhouse-env
+  CLICKHOUSE_DB: modhouse
+  CLICKHOUSE_USER: default
+  CLICKHOUSE_PASSWORD: modhouse
+  CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+
+services:
+  keeper:
+    image: clickhouse/clickhouse-server:${CH_VERSION:-25.3}
+    entrypoint: ["clickhouse", "keeper", "--config-file=/etc/clickhouse-keeper/keeper.xml"]
+    volumes:
+      - ./config/keeper.xml:/etc/clickhouse-keeper/keeper.xml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse keeper-client --host localhost --port 9181 --query 'ls /' >/dev/null"]
+      start_period: 5s
+      interval: 2s
+      timeout: 2s
+      retries: 60
+
+  ch1:
+    <<: *clickhouse
+    hostname: ch1
+    environment:
+      <<: *clickhouse-env
+      CH_REPLICA: ch1
+    volumes:
+      - ./config/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
+    ports:
+      - "29000:9000"
+      - "28123:8123"
+
+  ch2:
+    <<: *clickhouse
+    hostname: ch2
+    environment:
+      <<: *clickhouse-env
+      CH_REPLICA: ch2
+    volumes:
+      - ./config/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
+    ports:
+      - "29001:9000"
+      - "28124:8123"

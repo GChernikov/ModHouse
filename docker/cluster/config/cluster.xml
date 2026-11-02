@@ -1,0 +1,34 @@
+<clickhouse>
+    <remote_servers>
+        <modhouse>
+            <shard>
+                <internal_replication>true</internal_replication>
+                <replica>
+                    <host>ch1</host>
+                    <port>9000</port>
+                    <user>default</user>
+                    <password>modhouse</password>
+                </replica>
+                <replica>
+                    <host>ch2</host>
+                    <port>9000</port>
+                    <user>default</user>
+                    <password>modhouse</password>
+                </replica>
+            </shard>
+        </modhouse>
+    </remote_servers>
+    <zookeeper>
+        <node>
+            <host>keeper</host>
+            <port>9181</port>
+        </node>
+    </zookeeper>
+    <macros>
+        <cluster>modhouse</cluster>
+        <shard>01</shard>
+        <replica from_env="CH_REPLICA"/>
+    </macros>
+    <!-- required for KeeperMap (modhouse lock) -->
+    <keeper_map_path_prefix>/keeper_map_tables</keeper_map_path_prefix>
+</clickhouse>
