@@ -1,0 +1,538 @@
+//go:build integration
+
+package modhouse_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"maps"
+	"net/url"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/gchernikov/modhouse"
+	"github.com/gchernikov/modhouse/internal/chtest"
+)
+
+// fixture builds modules for the topology under test: core (schema + migrations +
+// repeatable) and reports (migration-only, depends on core).
+type fixture struct {
+	env chtest.Env
+	db  *sql.DB
+	fs  fstest.MapFS
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	env := chtest.LoadEnv(t)
+	f := &fixture{env: env, db: chtest.Database(t, env)}
+	f.fs = fstest.MapFS{
+		"core/schema/01_table/users.sql": f.sql("CREATE TABLE IF NOT EXISTS users%s (id UInt64, name String) " +
+			"ENGINE = MergeTree ORDER BY id"),
+		"core/schema/03_view/users_v.sql": f.sql("CREATE OR REPLACE VIEW users_v%s AS SELECT id FROM users"),
+		"core/schema/07_sink/users_sink.sql": f.sql("CREATE TABLE IF NOT EXISTS users_sink%s (id UInt64) " +
+			"ENGINE = MergeTree ORDER BY id"),
+		"core/migrations/20260101000000_users.sql": f.sql("CREATE TABLE IF NOT EXISTS users%s (id UInt64) " +
+			"ENGINE = MergeTree ORDER BY id"),
+		"core/migrations/20260102000000_name.sql": f.sql("ALTER TABLE users%s ADD COLUMN IF NOT EXISTS name String\n" +
+			"-- +goose Down\nALTER TABLE users%[1]s DROP COLUMN IF EXISTS name"),
+		"core/migrations/repeatable/users_v.sql": f.sql("CREATE OR REPLACE VIEW users_v%s AS SELECT id FROM users"),
+		"reports/module.yaml":                    file("depends_on: [core]\n"),
+		"reports/migrations/20260103000000_daily.sql": f.sql("CREATE TABLE IF NOT EXISTS daily%s (d Date) " +
+			"ENGINE = MergeTree ORDER BY d\n-- +goose Down\nDROP TABLE IF EXISTS daily%[1]s SYNC"),
+	}
+
+	return f
+}
+
+// sql formats a statement with ON CLUSTER in cluster topology.
+func (f *fixture) sql(format string) *fstest.MapFile {
+	on := ""
+	if f.env.IsCluster() {
+		on = " ON CLUSTER '{cluster}'"
+	}
+
+	return file(fmt.Sprintf(format, on))
+}
+
+// createLockTable creates the lock table as modhouse does and inserts a row held by owner
+// with a heartbeat age.
+func (f *fixture) createLockTable(t *testing.T, owner string, age time.Duration) {
+	t.Helper()
+	var db string
+	if err := f.db.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&db); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, "CREATE TABLE modhouse_lock ON CLUSTER '{cluster}' (name String, owner String, "+
+		"acquired_at DateTime64(3), heartbeat_at DateTime64(3)) ENGINE = KeeperMap('/modhouse/"+db+"') "+
+		"PRIMARY KEY name")
+	f.exec(t, fmt.Sprintf("INSERT INTO modhouse_lock VALUES ('migrate', '%s', now64(3), now64(3) - INTERVAL %d SECOND)",
+		owner, int(age.Seconds())))
+}
+
+func (f *fixture) engine(t *testing.T, opts ...modhouse.Option) *modhouse.Engine {
+	t.Helper()
+	base := []modhouse.Option{modhouse.WithAllowRollback(true), modhouse.WithAppliedBy("test")}
+	if f.env.IsCluster() {
+		base = append(base, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
+	}
+	eng, err := modhouse.New(f.db, f.fs, append(base, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return eng
+}
+
+// events returns "module/version action" of the journal in event order.
+func (f *fixture) events(t *testing.T) []string {
+	t.Helper()
+	rows, err := f.db.QueryContext(t.Context(), "SELECT module, version, action FROM modhouse_versions "+
+		"ORDER BY event_at, module, version SETTINGS select_sequential_consistency = 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var (
+			m string
+			v int64
+			a string
+		)
+		if err := rows.Scan(&m, &v, &a); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, fmt.Sprintf("%s/%d %s", m, v, a))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	return out
+}
+
+func (f *fixture) tables(t *testing.T) []string {
+	t.Helper()
+	rows, err := f.db.QueryContext(t.Context(), "SELECT name FROM system.tables WHERE database = currentDatabase() "+
+		"AND name NOT LIKE 'modhouse_%' ORDER BY name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, n)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	return out
+}
+
+func (f *fixture) exec(t *testing.T, q string) {
+	t.Helper()
+	if _, err := f.db.ExecContext(t.Context(), q); err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+}
+
+func (f *fixture) usersHas(t *testing.T, column string) bool {
+	t.Helper()
+	var n uint64
+	if err := f.db.QueryRowContext(t.Context(), "SELECT count() FROM system.columns WHERE database = currentDatabase() "+
+		"AND table = 'users' AND name = ?", column).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+
+	return n > 0
+}
+
+func install(t *testing.T, eng *modhouse.Engine, opts ...modhouse.RunOption) *modhouse.Plan {
+	t.Helper()
+	plan, err := eng.Install(context.Background(), opts...)
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+
+	return plan
+}
+
+func want[T any](t *testing.T, what string, got, want T) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s:\n got %v\nwant %v", what, got, want)
+	}
+}
+
+func TestInstallFreshThenNoop(t *testing.T) {
+	f := newFixture(t)
+	eng := f.engine(t)
+
+	plan := install(t, eng)
+	want(t, "mode", plan.Mode, modhouse.ModeFresh)
+	want(t, "tables", f.tables(t), []string{"daily", "users", "users_sink", "users_v"})
+	want(t, "events", f.events(t), []string{
+		"core/20260101000000 bootstrap", "core/20260102000000 bootstrap", "core/0 bootstrap",
+		"reports/0 bootstrap", "reports/20260103000000 executed",
+	})
+
+	again := install(t, eng)
+	if !again.Empty() || again.Mode != modhouse.ModeManaged {
+		t.Fatalf("second install is not a no-op: %+v", again)
+	}
+	want(t, "events after re-run", len(f.events(t)), 5)
+}
+
+func TestInstallSkipTagAndDryRun(t *testing.T) {
+	f := newFixture(t)
+	eng := f.engine(t)
+
+	plan, err := eng.Install(context.Background(), modhouse.DryRun())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Modules[0].Schema[0].Files[0].SQL == "" {
+		t.Fatal("dry run plan has no SQL")
+	}
+	want(t, "tables after dry run", len(f.tables(t)), 0)
+
+	install(t, eng, modhouse.SkipTags("external"), modhouse.Modules("core"))
+	want(t, "tables", f.tables(t), []string{"users", "users_v"})
+}
+
+func TestManagedUpgradeEditedAndOutOfOrder(t *testing.T) {
+	f := newFixture(t)
+	install(t, f.engine(t))
+
+	f.fs["core/migrations/20260104000000_email.sql"] = f.sql(
+		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS email String")
+	plan := install(t, f.engine(t))
+	want(t, "migrations", len(plan.Modules[0].Migrations), 1)
+	if !f.usersHas(t, "email") {
+		t.Fatal("email column missing")
+	}
+	want(t, "last event", f.events(t)[5], "core/20260104000000 executed")
+
+	f.fs["core/migrations/20260103500000_late.sql"] = f.sql(
+		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS late UInt8")
+	_, err := f.engine(t).Install(context.Background())
+	var ooo *modhouse.OutOfOrderError
+	if !errors.As(err, &ooo) || !modhouse.IsFinding(err) {
+		t.Fatalf("want OutOfOrderError, got %v", err)
+	}
+	install(t, f.engine(t), modhouse.AllowOutOfOrder())
+	if !f.usersHas(t, "late") {
+		t.Fatal("late column missing")
+	}
+
+	f.fs["core/migrations/20260104000000_email.sql"] = f.sql(
+		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS email String -- edited")
+	_, err = f.engine(t).Install(context.Background())
+	var edited *modhouse.EditedMigrationError
+	if !errors.As(err, &edited) {
+		t.Fatalf("want EditedMigrationError, got %v", err)
+	}
+	want(t, "edited", edited.Paths, []string{"core/migrations/20260104000000_email.sql"})
+}
+
+func TestFailedMigrationIsRetried(t *testing.T) {
+	f := newFixture(t)
+	install(t, f.engine(t))
+
+	f.fs["core/migrations/20260105000000_bad.sql"] = f.sql(
+		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS ok UInt8;\nSELECT no_such_function()")
+	if _, err := f.engine(t).Install(context.Background()); err == nil {
+		t.Fatal("bad migration applied")
+	}
+	var msg string
+	if err := f.db.QueryRowContext(t.Context(), "SELECT error FROM modhouse_versions WHERE action = 'failed' "+
+		"SETTINGS select_sequential_consistency = 1").Scan(&msg); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, "no_such_function") {
+		t.Fatalf("failed event error %q", msg)
+	}
+
+	f.fs["core/migrations/20260105000000_bad.sql"] = f.sql("ALTER TABLE users%s ADD COLUMN IF NOT EXISTS ok UInt8")
+	install(t, f.engine(t))
+	events := f.events(t)
+	want(t, "last events", events[len(events)-2:], []string{
+		"core/20260105000000 failed", "core/20260105000000 executed",
+	})
+}
+
+func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
+	f := newFixture(t)
+	// Another migrator created the schema.
+	for _, p := range []string{
+		"core/schema/01_table/users.sql", "core/schema/03_view/users_v.sql", "core/schema/07_sink/users_sink.sql",
+	} {
+		f.exec(t, string(f.fs[p].Data))
+	}
+	f.exec(t, "CREATE TABLE legacy (v String) ENGINE = MergeTree ORDER BY v")
+	f.exec(t, "INSERT INTO legacy VALUES ('X1')")
+	core := modhouse.Modules("core")
+
+	_, err := f.engine(t).Install(context.Background(), core)
+	var unmanaged *modhouse.UnmanagedSchemaError
+	if !errors.As(err, &unmanaged) {
+		t.Fatalf("want UnmanagedSchemaError, got %v", err)
+	}
+
+	failing := modhouse.WithAdopt(modhouse.AdoptConfig{Preconditions: []modhouse.Precondition{
+		{Name: "legacy reached X2", Query: "SELECT max(v) >= 'X2' FROM legacy"},
+	}})
+	_, err = f.engine(t, failing).Adopt(context.Background(), core)
+	var pre *modhouse.PreconditionError
+	if !errors.As(err, &pre) {
+		t.Fatalf("want PreconditionError, got %v", err)
+	}
+
+	_, err = f.engine(t).Adopt(context.Background()) // reports has no schema/
+	var notAdoptable *modhouse.NotAdoptableError
+	if !errors.As(err, &notAdoptable) {
+		t.Fatalf("want NotAdoptableError, got %v", err)
+	}
+
+	auto := modhouse.WithAdopt(modhouse.AdoptConfig{Auto: true, Preconditions: []modhouse.Precondition{
+		{Name: "legacy reached X1", Query: "SELECT max(v) >= 'X1' FROM legacy"},
+	}})
+	plan := install(t, f.engine(t, auto), core)
+	if !plan.Adopt {
+		t.Fatal("install did not auto-adopt")
+	}
+	want(t, "events", f.events(t), []string{
+		"core/20260101000000 adopt", "core/20260102000000 adopt", "core/0 adopt",
+	})
+	var reps uint64
+	if err := f.db.QueryRowContext(t.Context(), "SELECT count() FROM modhouse_repeatables SETTINGS select_sequential_consistency = 1").
+		Scan(&reps); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "recorded repeatables", reps, uint64(1))
+
+	// reports is bootstrapped normally now that the database is managed.
+	install(t, f.engine(t))
+	want(t, "tables", slices.Contains(f.tables(t), "daily"), true)
+}
+
+func TestAdoptMissingObjects(t *testing.T) {
+	f := newFixture(t)
+	f.exec(t, string(f.fs["core/schema/01_table/users.sql"].Data))
+	_, err := f.engine(t).Adopt(context.Background(), modhouse.Modules("core"))
+	var missing *modhouse.MissingObjectsError
+	if !errors.As(err, &missing) {
+		t.Fatalf("want MissingObjectsError, got %v", err)
+	}
+	want(t, "missing", missing.Objects, []string{"core/users_v", "core/users_sink"})
+}
+
+func TestRollbackAndReapply(t *testing.T) {
+	f := newFixture(t)
+	install(t, f.engine(t))
+	ctx := context.Background()
+
+	if _, err := f.engine(t, modhouse.WithAllowRollback(false)).Rollback(ctx, 0); !errors.Is(err,
+		modhouse.ErrRollbackNotAllowed) {
+		t.Fatalf("want ErrRollbackNotAllowed, got %v", err)
+	}
+
+	// Without a version: the most recently applied migration (reports/daily).
+	plan, err := f.engine(t).Rollback(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, "rolled back", plan.Steps[0].File, "20260103000000_daily.sql")
+	if slices.Contains(f.tables(t), "daily") {
+		t.Fatal("daily still exists")
+	}
+	install(t, f.engine(t)) // pending again
+	if !slices.Contains(f.tables(t), "daily") {
+		t.Fatal("daily not re-applied")
+	}
+
+	// Recorded by bootstrap, content without Down.
+	_, err = f.engine(t).Rollback(ctx, 20260101000000)
+	var noDown *modhouse.NoDownError
+	if !errors.As(err, &noDown) {
+		t.Fatalf("want NoDownError, got %v", err)
+	}
+
+	f.fs["core/migrations/20260102000000_name.sql"] = f.sql(
+		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS name2 String\n" +
+			"-- +goose Down\nALTER TABLE users%[1]s DROP COLUMN IF EXISTS name2")
+	if _, err := f.engine(t).Reapply(ctx, 20260102000000); err != nil {
+		t.Fatal(err)
+	}
+	if f.usersHas(t, "name") || !f.usersHas(t, "name2") {
+		t.Fatal("reapply did not run Down of the applied content and Up of the new file")
+	}
+	events := f.events(t)
+	want(t, "reapply events", events[len(events)-2:], []string{
+		"core/20260102000000 rollback", "core/20260102000000 reapply",
+	})
+	if p := install(t, f.engine(t)); !p.Empty() {
+		t.Fatalf("install after reapply is not a no-op: %+v", p)
+	}
+}
+
+// TestConcurrentInstall: two runs on a fresh and on an adoptable database; exactly one
+// applies, the other waits for the lock, re-plans and finds nothing to do.
+func TestConcurrentInstall(t *testing.T) {
+	t.Run("fresh", func(t *testing.T) {
+		concurrentInstall(t, nil, nil, 5)
+	})
+	t.Run("adoptable", func(t *testing.T) {
+		auto := []modhouse.Option{modhouse.WithAdopt(modhouse.AdoptConfig{Auto: true})}
+		concurrentInstall(t, auto, func(f *fixture) {
+			for _, p := range []string{
+				"core/schema/01_table/users.sql", "core/schema/03_view/users_v.sql", "core/schema/07_sink/users_sink.sql",
+			} {
+				f.exec(t, string(f.fs[p].Data))
+			}
+		}, 3, modhouse.Modules("core"))
+	})
+}
+
+func concurrentInstall(t *testing.T, opts []modhouse.Option, setup func(*fixture), wantEvents int,
+	run ...modhouse.RunOption,
+) {
+	t.Helper()
+	f := newFixture(t)
+	if !f.env.IsCluster() {
+		t.Skip("the Keeper lock needs cluster topology")
+	}
+	if setup != nil {
+		setup(f)
+	}
+	ctx := context.Background()
+	var (
+		wg    sync.WaitGroup
+		plans [2]*modhouse.Plan
+		errs  [2]error
+	)
+	for i := range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			plans[i], errs[i] = f.engine(t, opts...).Install(ctx, run...)
+		}()
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("install %d: %v", i, err)
+		}
+	}
+	applied := 0
+	for _, p := range plans {
+		if !p.Empty() {
+			applied++
+		}
+	}
+	want(t, "runs that applied", applied, 1)
+
+	events := f.events(t)
+	seen := make(map[string]int)
+	for _, e := range events {
+		seen[e]++
+	}
+	for e, n := range seen {
+		if n > 1 {
+			t.Fatalf("duplicate event %s (%d times) in %v", e, n, slices.Sorted(maps.Keys(seen)))
+		}
+	}
+	want(t, "events", len(events), wantEvents)
+}
+
+// TestOnClusterWaitsForAllHosts: a user whose profile sets distributed_ddl_output_mode
+// = 'never_throw' would not see an ON CLUSTER statement fail on another host; modhouse sets
+// 'throw' per query, so the failure on ch2 fails the migration.
+func TestOnClusterWaitsForAllHosts(t *testing.T) {
+	f := newFixture(t)
+	if !f.env.IsCluster() {
+		t.Skip("needs cluster topology")
+	}
+	var db string
+	if err := f.db.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&db); err != nil {
+		t.Fatal(err)
+	}
+	user := "u_" + db
+	f.exec(t, "CREATE USER "+user+" ON CLUSTER '{cluster}' IDENTIFIED WITH plaintext_password BY 'p' "+
+		"SETTINGS distributed_ddl_output_mode = 'never_throw'")
+	t.Cleanup(func() {
+		_, _ = f.db.ExecContext(context.Background(), "DROP USER IF EXISTS "+user+" ON CLUSTER '{cluster}'")
+	})
+	f.exec(t, "GRANT ON CLUSTER '{cluster}' ALL ON "+db+".* TO "+user)
+	f.exec(t, "GRANT ON CLUSTER '{cluster}' CLUSTER, SELECT ON *.* TO "+user)
+	f.exec(t, "CREATE TABLE only_ch1 (id UInt8) ENGINE = MergeTree ORDER BY id") // ch1 only
+
+	u, err := url.Parse(f.env.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User, u.Path = url.UserPassword(user, "p"), "/"+db
+	conn := chtest.Open(t, chtest.Env{DSN: u.String()})
+	alter := "ALTER TABLE only_ch1 ON CLUSTER '{cluster}' ADD COLUMN IF NOT EXISTS c UInt8"
+	if _, err := conn.ExecContext(t.Context(), alter); err != nil {
+		t.Fatalf("control: with output mode 'never_throw' the statement should not fail: %v", err)
+	}
+
+	f.fs = fstest.MapFS{"m/migrations/20260101000000_alter.sql": file(alter)}
+	eng, err := modhouse.New(conn, f.fs, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}"}),
+		modhouse.WithLock(modhouse.LockConfig{Mode: modhouse.LockOff}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Install(context.Background()); err == nil || !strings.Contains(err.Error(), "only_ch1") {
+		t.Fatalf("want the failure on ch2, got %v", err)
+	}
+}
+
+func TestLockTimeoutAndUnlock(t *testing.T) {
+	f := newFixture(t)
+	if !f.env.IsCluster() {
+		t.Skip("the Keeper lock needs cluster topology")
+	}
+	ctx := context.Background()
+	f.createLockTable(t, "other:1:x", 0)
+
+	eng := f.engine(t, modhouse.WithLock(modhouse.LockConfig{Timeout: 2 * time.Second}))
+	_, err := eng.Install(ctx)
+	var timeout *modhouse.LockTimeoutError
+	if !errors.As(err, &timeout) || timeout.Owner != "other:1:x" {
+		t.Fatalf("want LockTimeoutError of other:1:x, got %v", err)
+	}
+
+	owner, err := eng.Unlock(ctx)
+	if err != nil || owner != "other:1:x" {
+		t.Fatalf("unlock: %q, %v", owner, err)
+	}
+	install(t, eng)
+}
+
+func TestStaleLockTakeover(t *testing.T) {
+	f := newFixture(t)
+	if !f.env.IsCluster() {
+		t.Skip("the Keeper lock needs cluster topology")
+	}
+	eng := f.engine(t, modhouse.WithLock(modhouse.LockConfig{TTL: time.Second, Timeout: 10 * time.Second}))
+	if _, err := eng.Unlock(context.Background()); err != nil { // creates nothing, lock table absent
+		t.Fatal(err)
+	}
+	f.createLockTable(t, "crashed:1:x", time.Minute)
+	install(t, eng)
+}

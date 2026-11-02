@@ -5,6 +5,9 @@ const (
 	kwNot    = "NOT"
 	kwExists = "EXISTS"
 	kwDrop   = "DROP"
+	kwCreate = "CREATE"
+	kwTable  = "TABLE"
+	kwView   = "VIEW"
 )
 
 // ObjectKind is the kind of a schema object.
@@ -32,7 +35,7 @@ type Create struct {
 // ParseCreate recognizes a CREATE statement of a table, view, materialized view or
 // dictionary.
 func ParseCreate(s Statement) (Create, bool) {
-	if s.Keyword(0) != "CREATE" {
+	if s.Keyword(0) != kwCreate {
 		return Create{}, false
 	}
 	c := Create{Line: s.Line}
@@ -42,14 +45,14 @@ func ParseCreate(s Statement) (Create, bool) {
 		i += 2
 	}
 	switch s.Keyword(i) {
-	case "TABLE":
+	case kwTable:
 		c.Kind = Table
-	case "VIEW":
+	case kwView:
 		c.Kind = View
 	case "DICTIONARY":
 		c.Kind = Dictionary
 	case "MATERIALIZED":
-		if s.Keyword(i+1) != "VIEW" {
+		if s.Keyword(i+1) != kwView {
 			return Create{}, false
 		}
 		c.Kind = MaterializedView
@@ -92,7 +95,7 @@ func ParseDrop(s Statement) (Drop, bool) {
 	}
 	d := Drop{Kind: s.Keyword(i), Line: s.Line}
 	switch d.Kind {
-	case "TABLE", "VIEW", "DICTIONARY":
+	case kwTable, kwView, "DICTIONARY":
 	default:
 		return Drop{}, false
 	}
@@ -131,7 +134,7 @@ type Alter struct {
 // ParseAlter recognizes ALTER TABLE and lists its ADD / DROP COLUMN | INDEX | PROJECTION
 // actions.
 func ParseAlter(s Statement) (Alter, bool) {
-	if s.Keyword(0) != "ALTER" || s.Keyword(1) != "TABLE" {
+	if s.Keyword(0) != "ALTER" || s.Keyword(1) != kwTable {
 		return Alter{}, false
 	}
 	db, name, ok := objectName(s, 2)
@@ -184,7 +187,7 @@ func (a *Alter) addAction(s Statement, from, to int) {
 // IsDDL reports whether the statement is DDL that accepts ON CLUSTER.
 func IsDDL(s Statement) bool {
 	switch s.Keyword(0) {
-	case "CREATE", "ALTER", kwDrop, "RENAME", "TRUNCATE", "EXCHANGE", "ATTACH", "DETACH":
+	case kwCreate, "ALTER", kwDrop, "RENAME", "TRUNCATE", "EXCHANGE", "ATTACH", "DETACH":
 		return true
 	default:
 		return false

@@ -12,8 +12,9 @@ type Topology struct {
 	StateEngine string
 	// InsertQuorum for state writes; 0 disables it.
 	InsertQuorum int
-	// Settings are added to state writes and ON CLUSTER DDL (for example
-	// distributed_ddl_task_timeout). distributed_ddl_output_mode is always 'throw'.
+	// Settings are set per query on state writes, state DDL and every statement of
+	// user SQL (for example distributed_ddl_task_timeout). In cluster topology
+	// distributed_ddl_output_mode is always 'throw'; New rejects another value.
 	Settings map[string]string
 }
 

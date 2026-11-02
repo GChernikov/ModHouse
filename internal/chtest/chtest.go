@@ -10,7 +10,10 @@ package chtest
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -66,4 +69,39 @@ func Open(tb testing.TB, env Env) *sql.DB {
 	}
 
 	return db
+}
+
+// Database creates an empty database (ON CLUSTER in cluster topology), returns a
+// connection to it and drops it when the test ends.
+func Database(tb testing.TB, env Env) *sql.DB {
+	tb.Helper()
+
+	admin := Open(tb, env)
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		tb.Fatal(err)
+	}
+	name := "test_" + hex.EncodeToString(b[:])
+	onCluster := ""
+	if env.IsCluster() {
+		onCluster = " ON CLUSTER '" + env.Cluster + "'"
+	}
+	ctx := context.Background()
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+name+onCluster); err != nil {
+		tb.Fatalf("create database: %v", err)
+	}
+	tb.Cleanup(func() {
+		drop := "DROP DATABASE IF EXISTS " + name + onCluster + " SYNC"
+		if _, err := admin.ExecContext(context.Background(), drop); err != nil {
+			tb.Logf("drop database %s: %v", name, err)
+		}
+	})
+
+	u, err := url.Parse(env.DSN)
+	if err != nil {
+		tb.Fatalf("parse DSN: %v", err)
+	}
+	u.Path = "/" + name
+
+	return Open(tb, Env{DSN: u.String(), Topology: env.Topology, Cluster: env.Cluster})
 }

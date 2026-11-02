@@ -3,8 +3,10 @@ package modhouse
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/gchernikov/modhouse/internal/loader"
+	"github.com/gchernikov/modhouse/internal/state"
 )
 
 var (
@@ -15,7 +17,27 @@ var (
 	// ErrNoDatabase is returned by operations that need a database when the Engine
 	// was created without one.
 	ErrNoDatabase = errors.New("no database connection")
+	// ErrOutputModeOverride is returned by New when topology settings change
+	// distributed_ddl_output_mode.
+	ErrOutputModeOverride = state.ErrOutputModeOverride
+	// ErrRollbackNotAllowed is returned by Rollback and Reapply without
+	// WithAllowRollback(true).
+	ErrRollbackNotAllowed = errors.New("rollback is not allowed on this environment (allow_rollback is false)")
+	// ErrNotManaged is returned by Rollback and Reapply when there are no state tables.
+	ErrNotManaged = errors.New("the database is not managed by modhouse (no state tables)")
+	// ErrNothingToRollBack is returned by Rollback without a version when no migration
+	// is applied.
+	ErrNothingToRollBack = errors.New("no applied migration to roll back")
+	// ErrLockLost cancels an operation whose lock was taken over.
+	ErrLockLost = state.ErrLockLost
 )
+
+// LockTimeoutError is returned when the lock is still held after LockConfig.Timeout.
+type LockTimeoutError = state.LockTimeoutError
+
+// PendingDDLError is returned when distributed DDL of the database is unfinished after
+// LockConfig.Timeout (docs/spec/STATE_TABLES.md, "Unknown outcome").
+type PendingDDLError = state.PendingDDLError
 
 // UnknownModuleError is returned when a selected module does not exist.
 type UnknownModuleError struct {
@@ -23,3 +45,166 @@ type UnknownModuleError struct {
 }
 
 func (e *UnknownModuleError) Error() string { return fmt.Sprintf("unknown module %q", e.Name) }
+
+// IsFinding reports whether err is a finding (CLI exit code 2) rather than an error:
+// validation violations, unmanaged schema, out-of-order or edited migrations, failed
+// adopt preconditions, missing objects on adopt, versions without Down.
+func IsFinding(err error) bool {
+	var f interface{ finding() }
+
+	return errors.As(err, &f)
+}
+
+// ValidationError is returned by operations that validate first when there are
+// violations.
+type ValidationError struct {
+	Violations []Violation
+}
+
+func (e *ValidationError) Error() string {
+	return fmt.Sprintf("validation failed: %d violation(s)", len(e.Violations))
+}
+
+func (*ValidationError) finding() {}
+
+// InconsistentStateError is returned when only one of the versions and repeatables
+// tables exists.
+type InconsistentStateError struct {
+	Versions, Repeatables bool
+}
+
+func (e *InconsistentStateError) Error() string {
+	return fmt.Sprintf("inconsistent state: versions table exists=%t, repeatables table exists=%t",
+		e.Versions, e.Repeatables)
+}
+
+// UnmanagedSchemaError is returned by Install when there are no state tables but
+// objects of schema/ exist and auto-adopt is off.
+type UnmanagedSchemaError struct {
+	Objects []string
+}
+
+func (e *UnmanagedSchemaError) Error() string {
+	return "the database has no modhouse state but schema objects exist (" + list(e.Objects) +
+		"); take it over with adopt"
+}
+
+func (*UnmanagedSchemaError) finding() {}
+
+// OutOfOrderMigration is a pending migration older than the latest applied one.
+type OutOfOrderMigration struct {
+	Module string `json:"module"`
+	Path   string `json:"path"`
+	Latest int64  `json:"latest"`
+}
+
+// OutOfOrderError is returned by Install for out-of-order pending migrations unless
+// AllowOutOfOrder.
+type OutOfOrderError struct {
+	Migrations []OutOfOrderMigration
+}
+
+func (e *OutOfOrderError) Error() string {
+	parts := make([]string, len(e.Migrations))
+	for i, m := range e.Migrations {
+		parts[i] = fmt.Sprintf("%s (latest applied %d)", m.Path, m.Latest)
+	}
+
+	return "pending migrations older than the latest applied one of their module: " + strings.Join(parts, ", ") +
+		"; rename them with `modhouse migration rebase` (or allow out of order on development databases)"
+}
+
+func (*OutOfOrderError) finding() {}
+
+// EditedMigrationError is returned by Install when applied migration files changed.
+type EditedMigrationError struct {
+	Paths []string
+}
+
+func (e *EditedMigrationError) Error() string {
+	return "applied migrations were edited: " + list(e.Paths) +
+		"; revert the change and add a new migration (or reapply where rollback is allowed)"
+}
+
+func (*EditedMigrationError) finding() {}
+
+// PreconditionError is returned by Adopt when a precondition does not hold.
+type PreconditionError struct {
+	Name string
+}
+
+func (e *PreconditionError) Error() string {
+	return "adopt precondition failed: " + e.Name
+}
+
+func (*PreconditionError) finding() {}
+
+// MissingObjectsError is returned by Adopt when objects of schema/ do not exist.
+type MissingObjectsError struct {
+	Objects []string
+}
+
+func (e *MissingObjectsError) Error() string {
+	return "cannot adopt, objects of schema/ are missing: " + list(e.Objects)
+}
+
+func (*MissingObjectsError) finding() {}
+
+// NotAdoptableError is returned by Adopt for modules that are installed or have no
+// schema/.
+type NotAdoptableError struct {
+	Installed []string
+	NoSchema  []string
+}
+
+func (e *NotAdoptableError) Error() string {
+	var parts []string
+	if len(e.Installed) > 0 {
+		parts = append(parts, "already installed: "+list(e.Installed))
+	}
+	if len(e.NoSchema) > 0 {
+		parts = append(parts, "no schema/ to compare with: "+list(e.NoSchema))
+	}
+
+	return "cannot adopt modules (" + strings.Join(parts, "; ") + ")"
+}
+
+// NotAppliedError is returned by Rollback and Reapply for a version that is not
+// applied.
+type NotAppliedError struct {
+	Version int64
+	Module  string // set when the version is applied in another module than requested
+}
+
+func (e *NotAppliedError) Error() string {
+	if e.Module != "" {
+		return fmt.Sprintf("version %d is applied in module %q, not in the selected one", e.Version, e.Module)
+	}
+
+	return fmt.Sprintf("version %d is not applied", e.Version)
+}
+
+// NoDownError is returned by Rollback and Reapply when an applied version has no Down
+// section; nothing is executed.
+type NoDownError struct {
+	Versions []string // module/file
+}
+
+func (e *NoDownError) Error() string {
+	return "no Down section in applied migrations: " + list(e.Versions)
+}
+
+func (*NoDownError) finding() {}
+
+// MissingFileError is returned by Reapply when the migration file of the version does
+// not exist.
+type MissingFileError struct {
+	Module  string
+	Version int64
+}
+
+func (e *MissingFileError) Error() string {
+	return fmt.Sprintf("module %q has no migration file of version %d", e.Module, e.Version)
+}
+
+func list(items []string) string { return strings.Join(items, ", ") }

@@ -1,8 +1,11 @@
 package modhouse
 
 import (
+	"cmp"
 	"io/fs"
 	"log/slog"
+	"os"
+	"time"
 )
 
 // VarSource provides values for ${NAME} placeholders in SQL files.
@@ -26,21 +29,85 @@ func (v Vars) LookupVar(name string) (string, bool) {
 type Option func(*options)
 
 type options struct {
-	topology Topology
-	phases   []Phase
-	rules    []Rule
-	disabled map[string]bool
-	vars     VarSource
-	logger   *slog.Logger
-	rootName string
+	topology      Topology
+	phases        []Phase
+	rules         []Rule
+	disabled      map[string]bool
+	vars          VarSource
+	logger        *slog.Logger
+	rootName      string
+	tables        StateTables
+	lock          LockConfig
+	adopt         AdoptConfig
+	allowRollback bool
+	appliedBy     string
 }
 
 func defaultOptions() options {
+	host, _ := os.Hostname()
+
 	return options{
-		phases:   DefaultPhases(),
-		disabled: make(map[string]bool),
-		logger:   slog.New(slog.DiscardHandler),
+		phases:    DefaultPhases(),
+		disabled:  make(map[string]bool),
+		logger:    slog.New(slog.DiscardHandler),
+		tables:    DefaultStateTables(),
+		lock:      DefaultLockConfig(),
+		appliedBy: host,
 	}
+}
+
+// StateTables are the names of the state tables (docs/spec/STATE_TABLES.md).
+type StateTables struct {
+	Versions    string
+	Repeatables string
+	Lock        string
+}
+
+// DefaultStateTables returns modhouse_versions, modhouse_repeatables, modhouse_lock.
+func DefaultStateTables() StateTables {
+	return StateTables{Versions: "modhouse_versions", Repeatables: "modhouse_repeatables", Lock: "modhouse_lock"}
+}
+
+// LockMode tells when the Keeper lock is used.
+type LockMode int
+
+const (
+	// LockAuto uses the lock in cluster topology only.
+	LockAuto LockMode = iota
+	LockOn
+	LockOff
+)
+
+// LockConfig configures the Keeper lock (docs/spec/STATE_TABLES.md, "modhouse_lock").
+type LockConfig struct {
+	Mode LockMode
+	// TTL after which a lock without heartbeat may be taken over; default 1h.
+	TTL time.Duration
+	// Timeout is how long to wait for a held lock (and for unfinished distributed DDL);
+	// default 5m.
+	Timeout time.Duration
+	// KeeperPathPrefix is the KeeperMap root; default "/modhouse".
+	KeeperPathPrefix string
+}
+
+// DefaultLockConfig returns the default lock configuration.
+func DefaultLockConfig() LockConfig {
+	return LockConfig{Mode: LockAuto, TTL: time.Hour, Timeout: 5 * time.Minute, KeeperPathPrefix: "/modhouse"}
+}
+
+// Precondition is an SQL query that must return true (or 1) before adopt.
+type Precondition struct {
+	Name  string
+	Query string
+}
+
+// AdoptConfig configures adopt and auto-adopt.
+type AdoptConfig struct {
+	// Auto lets Install adopt a database that has the schema but no state tables.
+	Auto bool
+	// ApplyRepeatables executes repeatables on adopt instead of only recording them.
+	ApplyRepeatables bool
+	Preconditions    []Precondition
 }
 
 // WithTopology sets the topology; default SingleNode().
@@ -72,12 +139,54 @@ func WithLogger(l *slog.Logger) Option { return func(o *options) { o.logger = l 
 // has no name (an fs.FS root has no directory name). Default "main".
 func WithRootModuleName(name string) Option { return func(o *options) { o.rootName = name } }
 
+// WithStateTables sets the state table names; empty names keep the defaults.
+func WithStateTables(t StateTables) Option {
+	return func(o *options) {
+		d := DefaultStateTables()
+		o.tables = StateTables{
+			Versions:    cmp.Or(t.Versions, d.Versions),
+			Repeatables: cmp.Or(t.Repeatables, d.Repeatables),
+			Lock:        cmp.Or(t.Lock, d.Lock),
+		}
+	}
+}
+
+// WithLock configures the Keeper lock; zero durations and an empty prefix keep the
+// defaults.
+func WithLock(c LockConfig) Option {
+	return func(o *options) {
+		d := DefaultLockConfig()
+		o.lock = LockConfig{
+			Mode:             c.Mode,
+			TTL:              cmp.Or(c.TTL, d.TTL),
+			Timeout:          cmp.Or(c.Timeout, d.Timeout),
+			KeeperPathPrefix: cmp.Or(c.KeeperPathPrefix, d.KeeperPathPrefix),
+		}
+	}
+}
+
+// WithAdopt configures adopt and auto-adopt.
+func WithAdopt(c AdoptConfig) Option { return func(o *options) { o.adopt = c } }
+
+// WithAllowRollback enables Rollback and Reapply (allow_rollback); default false.
+func WithAllowRollback(allow bool) Option { return func(o *options) { o.allowRollback = allow } }
+
+// WithAppliedBy sets the identifier recorded with every state row; default the host
+// name.
+func WithAppliedBy(id string) Option { return func(o *options) { o.appliedBy = id } }
+
 // RunOption configures one operation.
 type RunOption func(*runOptions)
 
 type runOptions struct {
-	modules []string
-	base    fs.FS
+	modules          []string
+	base             fs.FS
+	skipTags         []string
+	dryRun           bool
+	allowOutOfOrder  bool
+	noLock           bool
+	applyRepeatables *bool
+	acrossModules    bool
 }
 
 // Modules selects modules; empty names are ignored, so a list may be built from env.
@@ -95,6 +204,32 @@ func Modules(names ...string) RunOption {
 // BaseFS is the modules fs.FS at the base ref; Validate then also runs rule
 // migration_order.
 func BaseFS(fsys fs.FS) RunOption { return func(o *runOptions) { o.base = fsys } }
+
+// SkipTags skips schema phases with any of the tags (bootstrap, adopt checks).
+// Migrations and repeatables always run.
+func SkipTags(tags ...string) RunOption {
+	return func(o *runOptions) { o.skipTags = append(o.skipTags, tags...) }
+}
+
+// DryRun plans without executing or recording anything; the returned plan carries the
+// SQL that would run.
+func DryRun() RunOption { return func(o *runOptions) { o.dryRun = true } }
+
+// AllowOutOfOrder lets Install execute a pending migration older than the latest
+// applied one of its module (development databases).
+func AllowOutOfOrder() RunOption { return func(o *runOptions) { o.allowOutOfOrder = true } }
+
+// NoLock skips the Keeper lock for this run.
+func NoLock() RunOption { return func(o *runOptions) { o.noLock = true } }
+
+// ApplyRepeatables overrides AdoptConfig.ApplyRepeatables for an explicit Adopt.
+func ApplyRepeatables(apply bool) RunOption {
+	return func(o *runOptions) { o.applyRepeatables = &apply }
+}
+
+// AcrossModules makes Rollback with a version roll back every applied version at or
+// above it in all modules.
+func AcrossModules() RunOption { return func(o *runOptions) { o.acrossModules = true } }
 
 func newRunOptions(opts []RunOption) runOptions {
 	var o runOptions

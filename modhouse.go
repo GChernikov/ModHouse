@@ -11,6 +11,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/loader"
 	"github.com/gchernikov/modhouse/internal/rules"
+	"github.com/gchernikov/modhouse/internal/state"
 )
 
 // Engine runs modhouse operations for one project and one database.
@@ -30,6 +31,9 @@ func New(db *sql.DB, fsys fs.FS, opts ...Option) (*Engine, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
+	if _, err := state.DDLSettings(o.topology.IsCluster(), o.topology.Settings); err != nil {
+		return nil, err
+	}
 
 	return &Engine{db: db, fsys: fsys, opts: o}, nil
 }
@@ -42,11 +46,15 @@ func (e *Engine) Load() (*Project, error) {
 // Validate runs the enabled static rules (no database). Selection errors (unknown
 // module) and loading errors are returned as errors; rule findings are in the report.
 func (e *Engine) Validate(_ context.Context, opts ...RunOption) (*ValidationReport, error) {
-	ro := newRunOptions(opts)
 	p, err := e.Load()
 	if err != nil {
 		return nil, err
 	}
+
+	return e.validate(p, newRunOptions(opts))
+}
+
+func (e *Engine) validate(p *Project, ro runOptions) (*ValidationReport, error) {
 	selected, order, err := selectModules(p, ro.modules)
 	if err != nil {
 		return nil, err

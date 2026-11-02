@@ -3,6 +3,7 @@ package modhouse_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"testing/fstest"
@@ -162,5 +163,47 @@ func TestTopology(t *testing.T) {
 	}
 	if modhouse.Cluster("c", "ReplicatedMergeTree").Engine() != "ReplicatedMergeTree" {
 		t.Fatal("cluster custom")
+	}
+}
+
+func TestNewRejectsOutputModeOverride(t *testing.T) {
+	_, err := modhouse.New(nil, project(), modhouse.WithTopology(modhouse.Topology{
+		Cluster: "{cluster}", Settings: map[string]string{"distributed_ddl_output_mode": "never_throw"},
+	}))
+	if !errors.Is(err, modhouse.ErrOutputModeOverride) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestOperationsNeedDatabase(t *testing.T) {
+	eng, err := modhouse.New(nil, project())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Install(context.Background()); !errors.Is(err, modhouse.ErrNoDatabase) {
+		t.Fatalf("install: %v", err)
+	}
+	if _, err := eng.Rollback(context.Background(), 0); !errors.Is(err, modhouse.ErrRollbackNotAllowed) {
+		t.Fatalf("rollback: %v", err)
+	}
+}
+
+func TestIsFinding(t *testing.T) {
+	if !modhouse.IsFinding(fmt.Errorf("wrapped: %w", &modhouse.EditedMigrationError{})) {
+		t.Fatal("edited migration is a finding")
+	}
+	if modhouse.IsFinding(modhouse.ErrNoDatabase) || modhouse.IsFinding(&modhouse.InconsistentStateError{}) {
+		t.Fatal("errors are not findings")
+	}
+}
+
+func TestPlanEmpty(t *testing.T) {
+	p := &modhouse.Plan{Modules: []*modhouse.ModulePlan{{Action: modhouse.ActionMigrate}}}
+	if !p.Empty() {
+		t.Fatal("plan without steps is not empty")
+	}
+	p.Modules = append(p.Modules, &modhouse.ModulePlan{Action: modhouse.ActionBootstrap})
+	if p.Empty() {
+		t.Fatal("bootstrap plan is empty")
 	}
 }
