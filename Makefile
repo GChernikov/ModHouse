@@ -70,3 +70,22 @@ down-cluster:
 .PHONY: snapshot
 snapshot:
 	$(V)go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION) release --snapshot --clean
+
+# ci-local mirrors .github/workflows/ci.yml: lint, unit tests, GoReleaser snapshot and the
+# integration / e2e matrix against ClickHouse in Docker. CI_VERSIONS / CI_TOPOLOGIES
+# narrow the matrix, e.g. `make ci-local CI_VERSIONS=latest CI_TOPOLOGIES=cluster`.
+CI_VERSIONS   ?= 25.3 25.8 latest
+CI_TOPOLOGIES ?= single cluster
+
+.PHONY: ci-local
+ci-local: lint test snapshot
+	$(V)set -e; for v in $(CI_VERSIONS); do for t in $(CI_TOPOLOGIES); do \
+		echo "=== ClickHouse $$v, $$t"; \
+		$(MAKE) up CH_VERSION=$$v TOPOLOGY=$$t; \
+		if $(MAKE) test-integration test-e2e CH_VERSION=$$v TOPOLOGY=$$t; then \
+			$(MAKE) down CH_VERSION=$$v TOPOLOGY=$$t; \
+		else \
+			$(MAKE) down CH_VERSION=$$v TOPOLOGY=$$t; exit 1; \
+		fi; \
+	done; done
+	$(V)echo "=== ci-local: all green"

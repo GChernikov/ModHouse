@@ -1,0 +1,202 @@
+package sqlfile
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/gchernikov/modhouse/internal/envsub"
+)
+
+func TestLexSkipsCommentsAndLiterals(t *testing.T) {
+	src := "SELECT 'a;b''c', `x``y`, \"q\" -- CREATE TABLE no\n" +
+		"/* outer /* nested */ still; */ # comment\n$$ heredoc; $$ $t$ x $t$ 1.5e3;"
+	toks := Lex(src)
+	kinds := make([]Kind, 0, len(toks))
+	values := make([]string, 0, len(toks))
+	for _, tok := range toks {
+		kinds = append(kinds, tok.Kind)
+		values = append(values, tok.Value)
+	}
+	wantKinds := []Kind{Word, String, Punct, Ident, Punct, Ident, Comment, Comment, Comment, String, String, Number, Punct}
+	if !reflect.DeepEqual(kinds, wantKinds) {
+		t.Fatalf("kinds:\n got %v\nwant %v\nvalues %q", kinds, wantKinds, values)
+	}
+	if values[3] != "x`y" || values[5] != "q" {
+		t.Fatalf("unquoted identifiers: %q", values)
+	}
+}
+
+func TestLexLines(t *testing.T) {
+	toks := Lex("a\n/* x\ny */ b\n'multi\nline' c")
+	got := make([]int, 0, len(toks))
+	for _, tok := range toks {
+		got = append(got, tok.Line)
+	}
+	if want := []int{1, 2, 3, 4, 5}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("lines: got %v, want %v", got, want)
+	}
+}
+
+func TestStatementsSections(t *testing.T) {
+	src := `-- +goose Up
+CREATE TABLE a (x UInt8) ENGINE = Memory;
+-- +goose StatementBegin
+SELECT 1; SELECT 2;
+-- +goose StatementEnd
+-- +goose Down
+DROP TABLE a`
+	stmts := Statements(src)
+	if len(stmts) != 3 {
+		t.Fatalf("got %d statements: %+v", len(stmts), stmts)
+	}
+	if stmts[0].Line != 2 || stmts[0].Section != Up || stmts[0].Keyword(0) != "CREATE" {
+		t.Fatalf("stmt 0: %+v", stmts[0])
+	}
+	if got := stmts[1].Text(); got != "SELECT 1 ; SELECT 2" {
+		t.Fatalf("block: %q", got)
+	}
+	if stmts[2].Section != Down || stmts[2].Line != 7 {
+		t.Fatalf("stmt 2: %+v", stmts[2])
+	}
+}
+
+func TestParseCreate(t *testing.T) {
+	tests := []struct {
+		sql  string
+		want Create
+		ok   bool
+	}{
+		{
+			sql:  "CREATE TABLE IF NOT EXISTS t ON CLUSTER '{cluster}' (x UInt8) ENGINE = MergeTree ORDER BY x",
+			want: Create{Kind: Table, Name: "t", IfNotExists: true, OnCluster: true, Line: 1},
+			ok:   true,
+		},
+		{
+			sql:  "create or replace view `db`.`v` as select 1",
+			want: Create{Kind: View, Database: "db", Name: "v", OrReplace: true, Line: 1},
+			ok:   true,
+		},
+		{
+			sql:  "CREATE MATERIALIZED VIEW mv TO t AS SELECT a FROM x JOIN y ON cluster = 1",
+			want: Create{Kind: MaterializedView, Name: "mv", Line: 1},
+			ok:   true,
+		},
+		{
+			sql:  "CREATE DICTIONARY IF NOT EXISTS d ON CLUSTER c (k UInt64) PRIMARY KEY k",
+			want: Create{Kind: Dictionary, Name: "d", IfNotExists: true, OnCluster: true, Line: 1},
+			ok:   true,
+		},
+		{sql: "CREATE FUNCTION f AS (x) -> x"},
+		{sql: "CREATE MATERIALIZED x"},
+		{sql: "SELECT 1"},
+	}
+	for _, tt := range tests {
+		stmts := Statements(tt.sql)
+		got, ok := ParseCreate(stmts[0])
+		if ok != tt.ok || got != tt.want {
+			t.Errorf("%q:\n got %+v %v\nwant %+v %v", tt.sql, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
+func TestParseDrop(t *testing.T) {
+	d, ok := ParseDrop(Statements("DROP TABLE IF EXISTS mv ON CLUSTER c SYNC")[0])
+	if !ok || d.Kind != "TABLE" || d.Name != "mv" || !d.IfExists {
+		t.Fatalf("got %+v %v", d, ok)
+	}
+	d, ok = ParseDrop(Statements("drop view v")[0])
+	if !ok || d.Kind != "VIEW" || d.IfExists {
+		t.Fatalf("got %+v %v", d, ok)
+	}
+	if _, ok := ParseDrop(Statements("DROP DATABASE x")[0]); ok {
+		t.Fatal("DROP DATABASE recognized")
+	}
+}
+
+func TestParseAlter(t *testing.T) {
+	sql := `ALTER TABLE t ON CLUSTER '{cluster}'
+    ADD COLUMN IF NOT EXISTS a Nullable(String) DEFAULT NULL AFTER b,
+    DROP COLUMN c,
+    ADD INDEX idx (x, y) TYPE minmax,
+    DROP PROJECTION IF EXISTS p,
+    MODIFY COLUMN d String
+    SETTINGS mutations_sync = 2`
+	a, ok := ParseAlter(Statements(sql)[0])
+	if !ok || a.Name != "t" {
+		t.Fatalf("got %+v %v", a, ok)
+	}
+	want := []AlterAction{
+		{Verb: "ADD", Target: "COLUMN", Guarded: true, Line: 2},
+		{Verb: "DROP", Target: "COLUMN", Line: 3},
+		{Verb: "ADD", Target: "INDEX", Line: 4},
+		{Verb: "DROP", Target: "PROJECTION", Guarded: true, Line: 5},
+	}
+	if !reflect.DeepEqual(a.Actions, want) {
+		t.Fatalf("actions:\n got %+v\nwant %+v", a.Actions, want)
+	}
+}
+
+func TestHasOnCluster(t *testing.T) {
+	for sql, want := range map[string]bool{
+		"RENAME TABLE a TO b ON CLUSTER c":                        true,
+		"ALTER TABLE t ON CLUSTER c DROP COLUMN x":                true,
+		"CREATE VIEW v AS SELECT * FROM a JOIN b ON cluster = 1":  false,
+		"CREATE TABLE t (on_cluster UInt8) ENGINE = Memory":       false,
+		"-- ON CLUSTER\nCREATE TABLE t (x UInt8) ENGINE = Memory": false,
+	} {
+		if got := HasOnCluster(Statements(sql)[0]); got != want {
+			t.Errorf("%q: got %v, want %v", sql, got, want)
+		}
+	}
+}
+
+func TestPrepare(t *testing.T) {
+	vars := envsub.MapLookup(map[string]string{"BROKERS": "k:9092"})
+
+	got, err := Prepare("-- +goose ENVSUB ON\nCREATE TABLE t (x String DEFAULT '${BROKERS}') ENGINE = Memory -- c\n", vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "-- +goose Up\n\nCREATE TABLE t (x String DEFAULT 'k:9092') ENGINE = Memory; -- c\n"
+	if got != want {
+		t.Fatalf("got\n%q\nwant\n%q", got, want)
+	}
+
+	got, err = Prepare("-- +goose Up\nSELECT 1;\nSELECT 2\n-- +goose Down\nSELECT 3", vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = "-- +goose Up\nSELECT 1;\nSELECT 2;\n-- +goose Down\nSELECT 3;"
+	if got != want {
+		t.Fatalf("got\n%q\nwant\n%q", got, want)
+	}
+
+	got, err = Prepare("-- +goose StatementBegin\nSELECT 1\n-- +goose StatementEnd\n", vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, ";") {
+		t.Fatalf("block got a terminator: %q", got)
+	}
+
+	_, err = Prepare("x\n${MISSING}", vars)
+	if err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Fatalf("error: %v", err)
+	}
+}
+
+func TestHasDown(t *testing.T) {
+	if HasDown("-- +goose Up\nSELECT 1;\n-- +goose Down\n") {
+		t.Fatal("empty Down counted")
+	}
+	if !HasDown("SELECT 1;\n-- +goose Down\nSELECT 2;") {
+		t.Fatal("Down not found")
+	}
+}
+
+func TestChecksum(t *testing.T) {
+	if got := Checksum([]byte("")); got != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
+		t.Fatal(got)
+	}
+}

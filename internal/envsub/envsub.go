@@ -1,0 +1,129 @@
+// Package envsub finds and substitutes ${NAME} placeholders.
+//
+// Syntax (docs/spec/MODULE_FORMAT.md, "SQL file processing"):
+//
+//   - ${NAME} with NAME matching ^[A-Z][A-Z0-9_]*$ is a placeholder;
+//   - $${ is an escape and produces a literal ${;
+//   - any other ${...} (lower case, default values, unterminated) is malformed.
+package envsub
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+var namePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+// ValidName reports whether name may be used in a placeholder.
+func ValidName(name string) bool { return namePattern.MatchString(name) }
+
+// Placeholder is one ${...} occurrence.
+type Placeholder struct {
+	Name string // text between the braces
+	Line int    // 1-based
+	// Valid is false for malformed placeholders; Name then holds the raw text.
+	Valid bool
+}
+
+// Scan returns all placeholders in src in order of appearance. Escaped $${ are skipped.
+func Scan(src string) []Placeholder {
+	var out []Placeholder
+	walk(src, func(string) {}, func(p Placeholder) { out = append(out, p) })
+
+	return out
+}
+
+// walk splits src into literal text (with $${ already unescaped) and placeholders.
+func walk(src string, text func(string), placeholder func(Placeholder)) {
+	line := 1
+	last := 0
+	for i := 0; i < len(src); i++ {
+		switch {
+		case src[i] == '\n':
+			line++
+		case strings.HasPrefix(src[i:], "$${"):
+			text(src[last:i] + "${")
+			i += 2
+			last = i + 1
+		case strings.HasPrefix(src[i:], "${"):
+			text(src[last:i])
+			end := strings.IndexAny(src[i+2:], "}\n")
+			if end < 0 || src[i+2+end] == '\n' {
+				placeholder(Placeholder{Name: unterminated(src[i:]), Line: line})
+				last = i
+				i++
+
+				continue
+			}
+			name := src[i+2 : i+2+end]
+			placeholder(Placeholder{Name: name, Line: line, Valid: ValidName(name)})
+			i += 2 + end
+			last = i + 1
+		}
+	}
+	text(src[last:])
+}
+
+func unterminated(s string) string {
+	if n := strings.IndexByte(s, '\n'); n >= 0 {
+		s = s[:n]
+	}
+	const maxLen = 40
+	if len(s) > maxLen {
+		s = s[:maxLen]
+	}
+
+	return s
+}
+
+// Lookup returns the value of a variable and whether it is defined.
+type Lookup func(name string) (string, bool)
+
+// Error describes a placeholder that cannot be substituted.
+type Error struct {
+	Name      string
+	Line      int
+	Malformed bool
+}
+
+func (e *Error) Error() string {
+	if e.Malformed {
+		return fmt.Sprintf("line %d: malformed placeholder ${%s}: names must match %s", e.Line, e.Name, namePattern)
+	}
+
+	return fmt.Sprintf("line %d: variable ${%s} is not defined", e.Line, e.Name)
+}
+
+// Expand substitutes every placeholder in src using lookup and turns $${ into ${.
+// All malformed and undefined placeholders are reported together; an unterminated
+// placeholder is kept as text.
+func Expand(src string, lookup Lookup) (string, error) {
+	var (
+		b    strings.Builder
+		errs []error
+	)
+	b.Grow(len(src))
+	walk(src, func(s string) { b.WriteString(s) }, func(p Placeholder) {
+		switch v, ok := lookup(p.Name); {
+		case !p.Valid:
+			errs = append(errs, &Error{Name: p.Name, Line: p.Line, Malformed: true})
+		case !ok:
+			errs = append(errs, &Error{Name: p.Name, Line: p.Line})
+		default:
+			b.WriteString(v)
+		}
+	})
+
+	return b.String(), errors.Join(errs...)
+}
+
+// MapLookup returns a Lookup backed by a map.
+func MapLookup(m map[string]string) Lookup {
+	return func(name string) (string, bool) {
+		v, ok := m[name]
+
+		return v, ok
+	}
+}

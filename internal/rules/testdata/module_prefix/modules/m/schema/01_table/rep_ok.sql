@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS rep_ok ON CLUSTER c (id UInt64) ENGINE = ReplicatedMergeTree ORDER BY id

@@ -1,0 +1,1 @@
+DROP TABLE IF EXISTS old ON CLUSTER '{cluster}';

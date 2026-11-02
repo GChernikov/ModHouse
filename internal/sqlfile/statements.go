@@ -1,0 +1,117 @@
+package sqlfile
+
+import (
+	"strings"
+)
+
+// Section is the goose section a statement belongs to.
+type Section int
+
+const (
+	Up Section = iota + 1
+	Down
+)
+
+// Annotation is a recognized `-- +goose <word>` comment.
+type Annotation string
+
+const (
+	AnnotationUp             Annotation = "up"
+	AnnotationDown           Annotation = "down"
+	AnnotationStatementBegin Annotation = "statementbegin"
+	AnnotationStatementEnd   Annotation = "statementend"
+	AnnotationEnvsub         Annotation = "envsub"
+)
+
+// ParseAnnotation returns the annotation of a comment token text ("" if none).
+func ParseAnnotation(comment string) Annotation {
+	rest, ok := strings.CutPrefix(comment, "--")
+	if !ok {
+		return ""
+	}
+	fields := strings.Fields(rest)
+	if len(fields) < 2 || fields[0] != "+goose" {
+		return ""
+	}
+
+	return Annotation(strings.ToLower(fields[1]))
+}
+
+// Statement is one SQL statement without comments and without the terminating `;`.
+type Statement struct {
+	Tokens  []Token
+	Line    int // line of the first token
+	Section Section
+}
+
+// Keyword returns the upper-cased i-th token if it is a word, otherwise "".
+func (s Statement) Keyword(i int) string {
+	if i < 0 || i >= len(s.Tokens) || s.Tokens[i].Kind != Word {
+		return ""
+	}
+
+	return strings.ToUpper(s.Tokens[i].Text)
+}
+
+// Text returns the statement source reconstructed with single spaces between tokens.
+func (s Statement) Text() string {
+	parts := make([]string, len(s.Tokens))
+	for i, t := range s.Tokens {
+		parts[i] = t.Text
+	}
+
+	return strings.Join(parts, " ")
+}
+
+// Statements splits src into statements. Statements before any goose annotation and
+// after `-- +goose Up` are in section Up; after `-- +goose Down` in section Down.
+// A `;` separates statements; inside StatementBegin / StatementEnd only StatementEnd
+// does.
+func Statements(src string) []Statement {
+	var (
+		out     []Statement
+		cur     []Token
+		section = Up
+		inBlock bool
+	)
+	flush := func() {
+		for len(cur) > 0 && cur[len(cur)-1].Is(";") {
+			cur = cur[:len(cur)-1]
+		}
+		if len(cur) > 0 {
+			out = append(out, Statement{Tokens: cur, Line: cur[0].Line, Section: section})
+		}
+		cur = nil
+	}
+
+	for _, t := range Lex(src) {
+		if t.Kind == Comment {
+			switch ParseAnnotation(t.Text) {
+			case AnnotationUp:
+				flush()
+				section = Up
+			case AnnotationDown:
+				flush()
+				section = Down
+			case AnnotationStatementBegin:
+				flush()
+				inBlock = true
+			case AnnotationStatementEnd:
+				flush()
+				inBlock = false
+			case AnnotationEnvsub, "":
+			}
+
+			continue
+		}
+		if t.Is(";") && !inBlock {
+			flush()
+
+			continue
+		}
+		cur = append(cur, t)
+	}
+	flush()
+
+	return out
+}

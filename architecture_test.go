@@ -39,12 +39,15 @@ func modulePkgs(names ...string) []string {
 func importRules() []importRule {
 	noDB := append(modulePkgs("internal/ddl", "internal/state", "internal/goose", "internal/testenv"), dbDrivers...)
 
+	internal := modulePkgs("internal")
+
 	return []importRule{
+		{pkg: "internal/project", forbid: append(modulePkgs("."), append(internal, dbDrivers...)...)},
 		{pkg: "internal/loader", forbid: noDB},
 		{pkg: "internal/graph", forbid: noDB},
 		{pkg: "internal/envsub", forbid: noDB},
 		{pkg: "internal/sqlfile", forbid: noDB},
-		{pkg: "internal/rules", forbid: append(modulePkgs("."), noDB...)},
+		{pkg: "internal/rules", forbid: append(modulePkgs(".", "internal/loader"), noDB...)},
 		{pkg: "internal/ddl", forbid: modulePkgs(".", "internal/state", "internal/goose", "internal/rules", "cli")},
 		{pkg: "internal/testenv", forbid: modulePkgs("internal/state", "internal/goose", "cli")},
 		{pkg: "internal/state", forbid: modulePkgs("cli", "modhousetest")},
@@ -89,7 +92,8 @@ func TestImportRules(t *testing.T) {
 		for _, imp := range f.Imports {
 			p, _ := strconv.Unquote(imp.Path.Value)
 			for _, bad := range forbid {
-				if p == bad || strings.HasPrefix(p, bad+"/") {
+				// The root package is matched exactly; others include their subpackages.
+				if p == bad || (bad != modulePath && strings.HasPrefix(p, bad+"/")) {
 					t.Errorf("%s imports %s, forbidden by the dependency boundaries in docs/DESIGN.md", path, p)
 				}
 			}

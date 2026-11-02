@@ -1,0 +1,2 @@
+a/migrations/20260101000000_a.sql:0: [unique_versions] migration version 20260101000000 is also used by b/migrations/20260101000000_b.sql
+b/migrations/20260101000000_b.sql:0: [unique_versions] migration version 20260101000000 is also used by a/migrations/20260101000000_a.sql

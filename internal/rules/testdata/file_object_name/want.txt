@@ -1,0 +1,4 @@
+m/schema/01_table/empty.sql:0: [file_object_name] no CREATE TABLE | VIEW | MATERIALIZED VIEW | DICTIONARY statement found
+m/schema/01_table/qualified.sql:1: [file_object_name] object name db.qualified must be unqualified
+m/schema/01_table/two.sql:2: [file_object_name] creates two_extra, but the file name requires two
+m/schema/01_table/users.sql:1: [file_object_name] creates customers, but the file name requires users

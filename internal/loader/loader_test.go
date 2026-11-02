@@ -1,0 +1,143 @@
+package loader
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/gchernikov/modhouse/internal/project"
+)
+
+func file(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+
+func TestLoadMultiModule(t *testing.T) {
+	fsys := fstest.MapFS{
+		"README.md":                                 file("ignored"),
+		"core/module.yaml":                          file("prefix: core_\nx-owner: data\n"),
+		"core/schema/02_view/core_v.sql":            file("CREATE VIEW core_v AS SELECT 1"),
+		"core/schema/01_table/core_b.sql":           file("b"),
+		"core/schema/01_table/core_a.sql":           file("a"),
+		"core/schema/01_table/notes.txt":            file("ignored"),
+		"core/schema/01_table/sub/x.sql":            file("ignored"),
+		"core/schema/Bad-Dir/x.sql":                 file("x"),
+		"core/schema/stray.sql":                     file("ignored"),
+		"core/schema.lock":                          file("version: 1\n"),
+		"reports/module.yaml":                       file("name: rep\ndepends_on: [core]\nvisibility: private\n"),
+		"reports/migrations/20260101000000_.sql":    file("SELECT 1"),
+		"reports/migrations/20260101000001_a.b.sql": file("SELECT 2"),
+		"reports/migrations/bad.sql":                file("SELECT 3"),
+		"reports/migrations/README.md":              file("ignored"),
+		"reports/migrations/repeatable/z.sql":       file("z"),
+		"reports/migrations/repeatable/a.sql":       file("a"),
+		"no_module/README.md":                       file("not a module"),
+		".hidden/module.yaml":                       file(""),
+	}
+
+	p, err := Load(fsys, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Layout != project.MultiModule || len(p.Modules) != 2 {
+		t.Fatalf("layout %s, %d modules", p.Layout, len(p.Modules))
+	}
+
+	core := p.Module("core")
+	if core == nil || core.Prefix != "core_" || core.Visibility != project.Public || !core.HasSchema || !core.HasLock {
+		t.Fatalf("core: %+v", core)
+	}
+	dirs := make([]string, 0, len(core.Phases))
+	for _, ph := range core.Phases {
+		dirs = append(dirs, ph.Dir)
+	}
+	if want := []string{"01_table", "02_view", "Bad-Dir"}; !reflect.DeepEqual(dirs, want) {
+		t.Fatalf("phases %v, want %v", dirs, want)
+	}
+	if core.Phases[2].Valid || core.Phases[0].Phase != "table" || core.Phases[0].Number != 1 {
+		t.Fatalf("phase parsing: %+v %+v", core.Phases[0], core.Phases[2])
+	}
+	files := make([]string, 0, 4)
+	for _, f := range core.SchemaFiles() {
+		files = append(files, f.Path)
+	}
+	want := []string{
+		"core/schema/01_table/core_a.sql", "core/schema/01_table/core_b.sql",
+		"core/schema/02_view/core_v.sql", "core/schema/Bad-Dir/x.sql",
+	}
+	if !reflect.DeepEqual(files, want) {
+		t.Fatalf("schema files %v", files)
+	}
+
+	rep := p.Module("rep")
+	if rep == nil || rep.Dir != "reports" || rep.Visibility != project.Private || !reflect.DeepEqual(rep.DependsOn, []string{"core"}) {
+		t.Fatalf("reports: %+v", rep)
+	}
+	if len(rep.Migrations) != 3 {
+		t.Fatalf("migrations: %+v", rep.Migrations)
+	}
+	m0, m1, bad := rep.Migrations[0], rep.Migrations[1], rep.Migrations[2]
+	if !m0.Valid || m0.Version != 20260101000000 || m0.Description != "" {
+		t.Fatalf("m0 %+v", m0)
+	}
+	if !m1.Valid || m1.Description != "a.b" || bad.Valid {
+		t.Fatalf("m1 %+v bad %+v", m1, bad)
+	}
+	if len(rep.Repeatables) != 2 || rep.Repeatables[0].Stem() != "a" {
+		t.Fatalf("repeatables %+v", rep.Repeatables)
+	}
+	if len(rep.SQLFiles()) != 5 {
+		t.Fatalf("SQLFiles: %d", len(rep.SQLFiles()))
+	}
+}
+
+func TestLoadSingleModule(t *testing.T) {
+	p, err := Load(fstest.MapFS{"migrations/20260101000000_init.sql": file("SELECT 1")}, Options{RootName: "shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Layout != project.SingleModule || len(p.Modules) != 1 || p.Modules[0].Name != "shop" || p.Modules[0].Dir != "." {
+		t.Fatalf("project %+v, module %+v", p, p.Modules[0])
+	}
+	if p.Modules[0].Migrations[0].Path != "migrations/20260101000000_init.sql" {
+		t.Fatalf("path %s", p.Modules[0].Migrations[0].Path)
+	}
+
+	p, err = Load(fstest.MapFS{"module.yaml": file("name: named\n")}, Options{})
+	if err != nil || p.Modules[0].Name != "named" {
+		t.Fatalf("named: %v %+v", err, p)
+	}
+}
+
+func TestLoadErrors(t *testing.T) {
+	tests := map[string]struct {
+		fsys fstest.MapFS
+		want string
+	}{
+		"empty":       {fstest.MapFS{"README.md": file("x")}, "no modules found"},
+		"unknown key": {fstest.MapFS{"a/module.yaml": file("deps: [b]\n")}, `a/module.yaml: unknown key "deps"`},
+		"bad yaml":    {fstest.MapFS{"a/module.yaml": file("name: [\n")}, "a/module.yaml"},
+		"bad type":    {fstest.MapFS{"a/module.yaml": file("depends_on: core\n")}, "a/module.yaml"},
+		"visibility":  {fstest.MapFS{"a/module.yaml": file("visibility: secret\n")}, "visibility must be public or private"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(tt.fsys, Options{})
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("got %v, want %q", err, tt.want)
+			}
+		})
+	}
+
+	_, err := Load(fstest.MapFS{}, Options{})
+	if !errors.Is(err, ErrNoModules) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestEmptyManifest(t *testing.T) {
+	p, err := Load(fstest.MapFS{"a/module.yaml": file("\n")}, Options{})
+	if err != nil || p.Modules[0].Name != "a" || p.Modules[0].Manifest != "a/module.yaml" {
+		t.Fatalf("%v %+v", err, p)
+	}
+}

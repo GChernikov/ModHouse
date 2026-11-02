@@ -1,0 +1,2 @@
+-- CREATE TABLE empty ON CLUSTER c
+SELECT 1

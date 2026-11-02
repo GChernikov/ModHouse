@@ -1,0 +1,2 @@
+m/migrations/2026010100_short.sql:0: [migration_names] invalid migration name "2026010100_short.sql": expected YYYYMMDDHHMMSS_<description>.sql
+m/migrations/init.sql:0: [migration_names] invalid migration name "init.sql": expected YYYYMMDDHHMMSS_<description>.sql

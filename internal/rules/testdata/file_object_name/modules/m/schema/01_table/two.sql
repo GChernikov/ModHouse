@@ -1,0 +1,2 @@
+CREATE TABLE IF NOT EXISTS two ON CLUSTER c (id UInt64) ENGINE = ReplicatedMergeTree ORDER BY id;
+CREATE TABLE IF NOT EXISTS two_extra ON CLUSTER c (id UInt64) ENGINE = ReplicatedMergeTree ORDER BY id;

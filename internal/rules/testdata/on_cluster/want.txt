@@ -1,0 +1,2 @@
+m/schema/01_table/t.sql:2: [on_cluster] CREATE statement without ON CLUSTER
+m/schema/01_table/u.sql:2: [on_cluster] ALTER statement without ON CLUSTER

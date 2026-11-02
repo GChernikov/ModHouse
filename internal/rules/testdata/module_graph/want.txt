@@ -1,0 +1,5 @@
+a/module.yaml:0: [module_graph] a depends on unknown module missing
+a/module.yaml:0: [module_graph] dependency cycle: a -> b -> a
+a/module.yaml:0: [module_graph] duplicate module name "a" (directories a, c)
+c/module.yaml:0: [module_graph] duplicate module name "a" (directories a, c)
+self/module.yaml:0: [module_graph] dependency cycle: self -> self

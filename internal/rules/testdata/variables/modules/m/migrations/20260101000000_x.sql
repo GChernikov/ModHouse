@@ -1,0 +1,3 @@
+SELECT '${KAFKA_BROKERS}', '${UNDEFINED}';
+SELECT '${lower}', '${A:-default}', '$${ESCAPED}';
+SELECT '${UNTERMINATED

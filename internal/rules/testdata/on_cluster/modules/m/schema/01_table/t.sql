@@ -1,0 +1,2 @@
+-- ON CLUSTER c
+CREATE TABLE IF NOT EXISTS t (id UInt64, s String DEFAULT 'ON CLUSTER') ENGINE = ReplicatedMergeTree ORDER BY id
