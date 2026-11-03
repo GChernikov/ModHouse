@@ -179,30 +179,17 @@ func lockOwner() (string, error) {
 
 // skipped reports whether a phase is skipped by SkipTags.
 func (r *run) skipped(phase string) bool {
-	for _, p := range r.e.opts.phases {
-		if p.Name == phase {
-			return slices.ContainsFunc(r.ro.skipTags, p.HasTag)
-		}
-	}
+	p, ok := r.phase(phase)
 
-	return false
+	return ok && slices.ContainsFunc(r.ro.skipTags, p.HasTag)
 }
 
-// objectNames returns the objects created by the schema files of a module in phases
-// not skipped by tag, in file order.
+// objectNames returns the names of schemaObjects.
 func (r *run) objectNames(m *Module) []string {
-	var out []string
-	for _, d := range m.Phases {
-		if !d.Valid || r.skipped(d.Phase) {
-			continue
-		}
-		for _, f := range d.Files {
-			for _, s := range sqlfile.Statements(string(f.Content)) {
-				if c, ok := sqlfile.ParseCreate(s); ok && !slices.Contains(out, c.Name) {
-					out = append(out, c.Name)
-				}
-			}
-		}
+	objs := r.schemaObjects(m)
+	out := make([]string, len(objs))
+	for i, o := range objs {
+		out[i] = o.name
 	}
 
 	return out

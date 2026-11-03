@@ -1,0 +1,353 @@
+//go:build integration
+
+package modhouse_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/gchernikov/modhouse"
+	"github.com/gchernikov/modhouse/internal/chtest"
+)
+
+// shop is a module with every dump kind except sinks: replicated table (cluster),
+// dictionary with a hidden password, view, MV, RMV, Kafka source and its MV.
+func shopFS(env chtest.Env) fstest.MapFS {
+	on, engine := "", func(string) string { return "MergeTree" }
+	if env.IsCluster() {
+		on = " ON CLUSTER '{cluster}'"
+		engine = func(name string) string {
+			return "ReplicatedMergeTree('/clickhouse/{cluster}/{database}/" + name + "-{uuid}', '{replica}')"
+		}
+	}
+	f := func(s string) *fstest.MapFile { return file(strings.ReplaceAll(s, "@on", on)) }
+
+	return fstest.MapFS{
+		"shop/schema/01_table/orders.sql": f("CREATE TABLE IF NOT EXISTS orders@on (id UInt64, amount Decimal(18, 2)) " +
+			"ENGINE = " + engine("orders") + " ORDER BY id"),
+		"shop/schema/01_table/orders_daily.sql": f("CREATE TABLE IF NOT EXISTS orders_daily@on (n UInt64) " +
+			"ENGINE = MergeTree ORDER BY n"),
+		"shop/schema/01_table/orders_total.sql": f("CREATE TABLE IF NOT EXISTS orders_total@on (id UInt64, amount Decimal(18, 2)) " +
+			"ENGINE = SummingMergeTree ORDER BY id"),
+		"shop/schema/02_dict/orders_dict.sql": f("CREATE DICTIONARY IF NOT EXISTS orders_dict@on (id UInt64, amount Decimal(18, 2)) " +
+			"PRIMARY KEY id SOURCE(CLICKHOUSE(DB '${CH_DB}' USER 'default' PASSWORD '${CH_PASSWORD}' QUERY '\n" +
+			"    SELECT id, amount\n    FROM `${CH_DB}`.orders\n')) " +
+			"LIFETIME(300) LAYOUT(HASHED())"),
+		"shop/schema/03_view/orders_v.sql": f("CREATE OR REPLACE VIEW orders_v@on AS SELECT id, amount FROM orders " +
+			"WHERE amount > 0"),
+		"shop/schema/04_mv/orders_mv.sql": f("CREATE MATERIALIZED VIEW IF NOT EXISTS orders_mv@on TO orders_total " +
+			"AS SELECT id, amount FROM orders"),
+		"shop/schema/05_rmv/orders_rmv.sql": file("CREATE MATERIALIZED VIEW IF NOT EXISTS orders_rmv " +
+			"REFRESH EVERY 1 HOUR APPEND TO orders_daily AS SELECT count() AS n FROM orders"),
+		"shop/schema/06_source/orders_queue.sql": f("CREATE TABLE IF NOT EXISTS orders_queue@on (id UInt64, amount Decimal(18, 2)) " +
+			"ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = 'orders', " +
+			"kafka_group_name = 'shop', kafka_format = 'JSONEachRow'"),
+		"shop/schema/07_source_mv/orders_queue_mv.sql": f("CREATE MATERIALIZED VIEW IF NOT EXISTS orders_queue_mv@on TO orders " +
+			"AS SELECT id, amount FROM orders_queue"),
+		"shop/migrations/20260101000000_orders.sql": f("CREATE TABLE IF NOT EXISTS orders@on (id UInt64) " +
+			"ENGINE = " + engine("orders") + " ORDER BY id"),
+	}
+}
+
+func dbName(t *testing.T, db *sql.DB) string {
+	t.Helper()
+	var name string
+	if err := db.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+
+	return name
+}
+
+// shopEngine connects an Engine to db with the variables and dump rules of the shop.
+func shopEngine(t *testing.T, env chtest.Env, db *sql.DB, fsys fstest.MapFS) *modhouse.Engine {
+	t.Helper()
+	base := []modhouse.Option{
+		modhouse.WithAppliedBy("test"),
+		modhouse.WithVars(modhouse.Vars{"CH_DB": dbName(t, db), "CH_PASSWORD": "modhouse", "KAFKA_BROKERS": "kafka:9092"}),
+		modhouse.WithDump(modhouse.DumpConfig{DatabaseVar: "CH_DB", Replace: []modhouse.ReplaceRule{
+			{Pattern: `PASSWORD '\[HIDDEN\]'`, Replacement: "PASSWORD '${CH_PASSWORD}'"},
+			{Pattern: `kafka_broker_list = '[^']*'`, Replacement: "kafka_broker_list = '${KAFKA_BROKERS}'"},
+		}}),
+	}
+	if env.IsCluster() {
+		base = append(base, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
+	}
+	eng, err := modhouse.New(db, fsys, base...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return eng
+}
+
+// withDump returns fsys with schema/ and schema.lock of module replaced by the dump.
+func withDump(fsys fstest.MapFS, d *modhouse.Dump) fstest.MapFS {
+	out := maps.Clone(fsys)
+	for p := range out {
+		if strings.HasPrefix(p, d.Module+"/schema/") {
+			delete(out, p)
+		}
+	}
+	for _, f := range d.Files {
+		out[d.Module+"/schema/"+f.Path] = file(string(f.Content))
+	}
+	out[d.Module+"/schema.lock"] = file(string(d.Lock.Marshal()))
+
+	return out
+}
+
+func diffOK(t *testing.T, a, b *sql.DB) {
+	t.Helper()
+	rep, err := modhouse.Diff(context.Background(), a, b, modhouse.StateTables{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK() {
+		t.Fatalf("databases differ: only source %v, only target %v, different %+v", rep.OnlySource, rep.OnlyTarget,
+			rep.Different)
+	}
+}
+
+func TestDumpReproducesSchema(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	ctx := context.Background()
+	a := chtest.Database(t, env)
+	fsys := shopFS(env)
+	if _, err := shopEngine(t, env, a, fsys).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := shopEngine(t, env, a, fsys).Dump(ctx, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := make([]string, 0, len(d.Files))
+	kinds := make([]string, 0, len(d.Files))
+	for _, f := range d.Files {
+		paths = append(paths, "shop/schema/"+f.Path)
+		kinds = append(kinds, f.Object+":"+f.Kind)
+	}
+	var want []string
+	for p := range fsys {
+		if strings.HasPrefix(p, "shop/schema/") {
+			want = append(want, p)
+		}
+	}
+	slices.Sort(want)
+	if !slices.Equal(paths, want) {
+		t.Fatalf("dumped files:\n got %v\nwant %v\nkinds %v", paths, want, kinds)
+	}
+	for _, f := range d.Files {
+		if strings.Contains(string(f.Content), dbName(t, a)) {
+			t.Fatalf("%s contains the database name:\n%s", f.Path, f.Content)
+		}
+	}
+
+	// The dump installs into another database with the same DDL, and the lock computed
+	// there is the same.
+	b := chtest.Database(t, env)
+	dumped := withDump(fsys, d)
+	if _, err := shopEngine(t, env, b, dumped).Install(ctx); err != nil {
+		t.Fatalf("install dump: %v", err)
+	}
+	diffOK(t, a, b)
+	// Normalisation strips database prefixes everywhere, so check that the dumped
+	// dictionary still resolves its source table.
+	dict := string(dumped["shop/schema/02_dict/orders_dict.sql"].Data)
+	if !strings.Contains(dict, "FROM `${CH_DB}`.orders\n") {
+		t.Fatalf("dictionary query not preserved:\n%s", dict)
+	}
+	if _, err := b.ExecContext(t.Context(), "INSERT INTO orders (id, amount) VALUES (7, 1.5)"); err != nil {
+		t.Fatal(err)
+	}
+	var amount string
+	if err := b.QueryRowContext(t.Context(), "SELECT toString(dictGet('orders_dict', 'amount', toUInt64(7)))").
+		Scan(&amount); err != nil || amount != "1.5" {
+		t.Fatalf("dictGet from the dumped dictionary: %q, %v", amount, err)
+	}
+	again, err := shopEngine(t, env, b, dumped).Dump(ctx, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(again.Lock.Objects, d.Lock.Objects) {
+		t.Fatalf("lock differs between databases:\n%s\n%s", again.Lock.Marshal(), d.Lock.Marshal())
+	}
+
+	// Without a rule for the hidden password the dump fails.
+	noRules, err := modhouse.New(a, fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = noRules.Dump(ctx, "shop")
+	if !errors.Is(err, modhouse.ErrHiddenPassword) || !strings.Contains(err.Error(), "orders_dict") {
+		t.Fatalf("want ErrHiddenPassword for orders_dict, got %v", err)
+	}
+
+	// Write replaces schema/ and the lock on disk.
+	dir := t.TempDir()
+	stale := filepath.Join(dir, "schema", "09_old", "gone.sql")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Write(filepath.Join(dir, "schema"), filepath.Join(dir, "schema.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(stale)); !os.IsNotExist(err) {
+		t.Fatalf("stale phase directory kept: %v", err)
+	}
+	disk := fstest.MapFS{}
+	err = filepath.WalkDir(dir, func(p string, de os.DirEntry, err error) error {
+		if err != nil || de.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		rel, _ := filepath.Rel(dir, p)
+		disk["shop/"+filepath.ToSlash(rel)] = file(string(data))
+
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p, f := range dumped {
+		if strings.HasPrefix(p, "shop/schema") && !bytes.Equal(disk[p].Data, f.Data) {
+			t.Fatalf("%s on disk differs", p)
+		}
+	}
+}
+
+func TestVerifyMissingAndPlacement(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	ctx := context.Background()
+	db := chtest.Database(t, env)
+	fsys := shopFS(env)
+	eng := shopEngine(t, env, db, fsys)
+	if _, err := eng.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := eng.Verify(ctx)
+	if err != nil || !rep.OK() || len(rep.Modules[0].Present) != 9 {
+		t.Fatalf("verify after install: %+v, %v", rep, err)
+	}
+
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec("DROP VIEW orders_v") // on one replica only in cluster topology
+	_, err = eng.Install(ctx)
+	var verr *modhouse.VerifyError
+	if !errors.As(err, &verr) || !modhouse.IsFinding(err) {
+		t.Fatalf("want VerifyError from auto-verify, got %v", err)
+	}
+	m := verr.Report.Modules[0]
+	if env.IsCluster() {
+		want := []modhouse.Misplacement{{Object: "orders_v", Expected: modhouse.ReplicasAll, Hosts: 1, Replicas: 2}}
+		if !slices.Equal(m.Misplaced, want) || len(m.Missing) != 0 {
+			t.Fatalf("misplaced %+v missing %v", m.Misplaced, m.Missing)
+		}
+		// An RMV on every replica is misplaced too.
+		exec("CREATE MATERIALIZED VIEW orders_rmv2 ON CLUSTER '{cluster}' REFRESH EVERY 1 HOUR APPEND TO orders_daily " +
+			"AS SELECT count() AS n FROM orders")
+		fsys["shop/schema/05_rmv/orders_rmv2.sql"] = file("CREATE MATERIALIZED VIEW IF NOT EXISTS orders_rmv2 " +
+			"REFRESH EVERY 1 HOUR APPEND TO orders_daily AS SELECT count() AS n FROM orders")
+		rep, err = shopEngine(t, env, db, fsys).Verify(ctx)
+		if err != nil || !slices.Contains(rep.Modules[0].Misplaced,
+			modhouse.Misplacement{Object: "orders_rmv2", Expected: modhouse.ReplicasOne, Hosts: 2, Replicas: 2}) {
+			t.Fatalf("rmv on all replicas: %+v, %v", rep, err)
+		}
+	} else if !slices.Equal(m.Missing, []string{"orders_v"}) {
+		t.Fatalf("missing %v", m.Missing)
+	}
+
+	if _, err := eng.Install(ctx, modhouse.NoVerify()); err != nil {
+		t.Fatalf("install with NoVerify: %v", err)
+	}
+}
+
+func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	ctx := context.Background()
+	base := shopFS(env)
+	on := ""
+	if env.IsCluster() {
+		on = " ON CLUSTER '{cluster}'"
+	}
+	head := maps.Clone(base)
+	head["shop/migrations/20260102000000_status.sql"] = file("ALTER TABLE orders" + on +
+		" ADD COLUMN IF NOT EXISTS status LowCardinality(String) DEFAULT 'new'")
+	head["shop/migrations/20260103000000_refunds.sql"] = file("CREATE TABLE IF NOT EXISTS refunds" + on +
+		" (id UInt64) ENGINE = MergeTree ORDER BY id")
+
+	scratch := chtest.Database(t, env)
+	d, err := shopEngine(t, env, scratch, head).RefreshSchema(ctx, base, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(d.Files, func(f modhouse.DumpFile) bool { return f.Path == "01_table/refunds.sql" }) {
+		t.Fatalf("new table not dumped: %+v", d.Files)
+	}
+	if _, err := shopEngine(t, env, scratch, head).RefreshSchema(ctx, base, "shop"); !errors.Is(err,
+		modhouse.ErrDatabaseNotEmpty) {
+		t.Fatalf("want ErrDatabaseNotEmpty, got %v", err)
+	}
+	refreshed := withDump(head, d)
+
+	// schema(base) + migrations(HEAD) == schema(HEAD) after the refresh.
+	upgraded := chtest.Database(t, env)
+	if _, err := shopEngine(t, env, upgraded, base).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := shopEngine(t, env, upgraded, refreshed).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fresh := chtest.Database(t, env)
+	if _, err := shopEngine(t, env, fresh, refreshed).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	diffOK(t, upgraded, fresh)
+
+	// Before the refresh they differ.
+	stale := chtest.Database(t, env)
+	if _, err := shopEngine(t, env, stale, head).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := modhouse.Diff(ctx, upgraded, stale, modhouse.StateTables{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rep.OnlySource, []string{"refunds"}) || len(rep.Different) != 1 || rep.Different[0].Object != "orders" {
+		t.Fatalf("diff before refresh: %+v", rep)
+	}
+
+	// The refreshed lock lets a database migrated by another tool be adopted.
+	adoptable := chtest.Database(t, env)
+	for _, p := range slices.Sorted(maps.Keys(refreshed)) {
+		if !strings.HasPrefix(p, "shop/schema/") {
+			continue
+		}
+		sql := strings.NewReplacer("${CH_DB}", dbName(t, adoptable), "${CH_PASSWORD}", "modhouse",
+			"${KAFKA_BROKERS}", "kafka:9092").Replace(string(refreshed[p].Data))
+		if _, err := adoptable.ExecContext(t.Context(), sql); err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+	}
+	if _, err := shopEngine(t, env, adoptable, refreshed).Adopt(ctx); err != nil {
+		t.Fatalf("adopt with the refreshed lock: %v", err)
+	}
+}

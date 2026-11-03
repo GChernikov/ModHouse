@@ -124,10 +124,14 @@ func loadModule(fsys fs.FS, dir, defaultName string) (*project.Module, error) {
 	if err := readMigrations(fsys, m); err != nil {
 		return nil, err
 	}
-	_, err := fs.Stat(fsys, path.Join(dir, LockFile))
+	lockPath := path.Join(dir, LockFile)
+	data, err := fs.ReadFile(fsys, lockPath)
 	switch {
 	case err == nil:
 		m.HasLock = true
+		if m.Lock, err = project.ParseLock(data); err != nil {
+			return nil, fmt.Errorf("%s: %w", lockPath, err)
+		}
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, err
 	}

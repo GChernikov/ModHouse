@@ -21,7 +21,7 @@ func (e *Engine) Install(ctx context.Context, opts ...RunOption) (*Plan, error) 
 		return nil, err
 	}
 
-	return r.execute(ctx, r.planInstall)
+	return r.executeVerified(ctx, r.planInstall)
 }
 
 // Adopt takes over a database whose schema matches schema/ (docs/spec/CLI.md,
@@ -34,7 +34,7 @@ func (e *Engine) Adopt(ctx context.Context, opts ...RunOption) (*Plan, error) {
 		return nil, err
 	}
 
-	return r.execute(ctx, func(ctx context.Context) (*Plan, error) {
+	return r.executeVerified(ctx, func(ctx context.Context) (*Plan, error) {
 		snap, err := r.snapshot(ctx)
 		if err != nil {
 			return nil, err
@@ -42,6 +42,17 @@ func (e *Engine) Adopt(ctx context.Context, opts ...RunOption) (*Plan, error) {
 
 		return r.planAdopt(ctx, snap, r.applyRepeatables())
 	})
+}
+
+// executeVerified is execute followed by the verification (docs/spec/CLI.md, install
+// step 6); on a verification failure the applied plan is returned with the error.
+func (r *run) executeVerified(ctx context.Context, plan func(context.Context) (*Plan, error)) (*Plan, error) {
+	p, err := r.execute(ctx, plan)
+	if err != nil {
+		return nil, err
+	}
+
+	return p, r.autoVerify(ctx)
 }
 
 // execute plans without the lock, then plans again and applies under the lock. A

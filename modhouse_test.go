@@ -186,6 +186,24 @@ func TestOperationsNeedDatabase(t *testing.T) {
 	if _, err := eng.Rollback(context.Background(), 0); !errors.Is(err, modhouse.ErrRollbackNotAllowed) {
 		t.Fatalf("rollback: %v", err)
 	}
+	if _, err := eng.Verify(context.Background()); !errors.Is(err, modhouse.ErrNoDatabase) {
+		t.Fatalf("verify: %v", err)
+	}
+	if _, err := eng.Dump(context.Background(), "core"); !errors.Is(err, modhouse.ErrNoDatabase) {
+		t.Fatalf("dump: %v", err)
+	}
+	if _, err := eng.RefreshSchema(context.Background(), project(), "core"); !errors.Is(err, modhouse.ErrNoDatabase) {
+		t.Fatalf("refresh: %v", err)
+	}
+}
+
+func TestNewRejectsBadDumpRule(t *testing.T) {
+	_, err := modhouse.New(nil, project(), modhouse.WithDump(modhouse.DumpConfig{
+		Replace: []modhouse.ReplaceRule{{Pattern: "(", Replacement: "x"}},
+	}))
+	if err == nil {
+		t.Fatal("invalid dump.replace pattern accepted")
+	}
 }
 
 func TestIsFinding(t *testing.T) {

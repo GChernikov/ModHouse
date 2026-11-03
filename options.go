@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"os"
 	"time"
+
+	"github.com/gchernikov/modhouse/internal/ddl"
 )
 
 // VarSource provides values for ${NAME} placeholders in SQL files.
@@ -41,6 +43,8 @@ type options struct {
 	adopt         AdoptConfig
 	allowRollback bool
 	appliedBy     string
+	dump          DumpConfig
+	dumpRules     []ddl.Rule // compiled dump.Replace, set by New
 }
 
 func defaultOptions() options {
@@ -110,6 +114,36 @@ type AdoptConfig struct {
 	Preconditions    []Precondition
 }
 
+// DumpConfig configures Dump and the schema.lock hashes (dump in modhouse.yaml).
+type DumpConfig struct {
+	// PhaseMap maps an object kind (docs/spec/CLI.md, "dump": table, dict, view, mv,
+	// rmv, source, source_mv, sink, sink_mv) to a project phase; unmapped kinds use the
+	// phase of the same name.
+	PhaseMap map[string]string
+	// Replace rules are applied in order after the built-in transforms; they turn
+	// environment values (broker lists, topic prefixes, credentials) into ${VAR}
+	// placeholders. They are also applied before hashing for schema.lock, so the hashes
+	// do not depend on the environment.
+	Replace []ReplaceRule
+	// ReplicatedArgs replaces the path and replica arguments of replicated engines,
+	// e.g. "'/clickhouse/{cluster}/{shard}/{database}/{table}-{uuid}', '{replica}'".
+	// Empty keeps them as ClickHouse reports them, with the database name in the path
+	// replaced by {database}.
+	ReplicatedArgs string
+	// DatabaseVar is the variable that replaces the database name inside string
+	// literals: dictionary DB '...' and qualified names in dictionary queries, e.g.
+	// CLICKHOUSE_DB. Empty keeps the name (prefixes outside literals are always
+	// stripped).
+	DatabaseVar string
+}
+
+// ReplaceRule is a regular expression rewrite; in Replacement ${NAME} is a variable
+// placeholder and $1 / ${1} refer to groups.
+type ReplaceRule struct {
+	Pattern     string
+	Replacement string
+}
+
 // WithTopology sets the topology; default SingleNode().
 func WithTopology(t Topology) Option { return func(o *options) { o.topology = t } }
 
@@ -175,6 +209,9 @@ func WithAllowRollback(allow bool) Option { return func(o *options) { o.allowRol
 // name.
 func WithAppliedBy(id string) Option { return func(o *options) { o.appliedBy = id } }
 
+// WithDump configures Dump and the schema.lock hashes.
+func WithDump(c DumpConfig) Option { return func(o *options) { o.dump = c } }
+
 // RunOption configures one operation.
 type RunOption func(*runOptions)
 
@@ -187,6 +224,8 @@ type runOptions struct {
 	noLock           bool
 	applyRepeatables *bool
 	acrossModules    bool
+	noVerify         bool
+	objects          []string
 }
 
 // Modules selects modules; empty names are ignored, so a list may be built from env.
@@ -230,6 +269,15 @@ func ApplyRepeatables(apply bool) RunOption {
 // AcrossModules makes Rollback with a version roll back every applied version at or
 // above it in all modules.
 func AcrossModules() RunOption { return func(o *runOptions) { o.acrossModules = true } }
+
+// NoVerify skips the verification after Install and Adopt.
+func NoVerify() RunOption { return func(o *runOptions) { o.noVerify = true } }
+
+// Objects limits Dump to objects whose names match any of the glob patterns
+// (path.Match syntax).
+func Objects(patterns ...string) RunOption {
+	return func(o *runOptions) { o.objects = append(o.objects, patterns...) }
+}
 
 func newRunOptions(opts []RunOption) runOptions {
 	var o runOptions

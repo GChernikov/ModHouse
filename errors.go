@@ -208,3 +208,47 @@ func (e *MissingFileError) Error() string {
 }
 
 func list(items []string) string { return strings.Join(items, ", ") }
+
+// VerifyError is returned by Install and Adopt when the verification after applying
+// finds missing or misplaced objects.
+type VerifyError struct {
+	Report *VerifyReport
+}
+
+func (e *VerifyError) Error() string {
+	var parts []string
+	for _, m := range e.Report.Modules {
+		for _, o := range m.Missing {
+			parts = append(parts, m.Name+"/"+o+" missing")
+		}
+		for _, o := range m.Misplaced {
+			parts = append(parts, fmt.Sprintf("%s/%s on %d of %d replicas (expected %s)", m.Name, o.Object, o.Hosts,
+				o.Replicas, o.Expected))
+		}
+	}
+
+	return "verify failed: " + list(parts)
+}
+
+func (*VerifyError) finding() {}
+
+// SchemaLockError is returned by Adopt when a module has no schema.lock or live objects
+// differ from it.
+type SchemaLockError struct {
+	NoLock     []string // modules without schema.lock
+	Mismatched []string // module/object
+}
+
+func (e *SchemaLockError) Error() string {
+	var parts []string
+	if len(e.NoLock) > 0 {
+		parts = append(parts, "no schema.lock in "+list(e.NoLock)+" (generate it with `modhouse schema refresh`)")
+	}
+	if len(e.Mismatched) > 0 {
+		parts = append(parts, "objects differ from schema.lock: "+list(e.Mismatched))
+	}
+
+	return "cannot adopt: " + strings.Join(parts, "; ")
+}
+
+func (*SchemaLockError) finding() {}

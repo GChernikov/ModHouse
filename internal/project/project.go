@@ -95,7 +95,8 @@ type Module struct {
 	Phases      []*PhaseDir // subdirectories of schema/: valid ones by number, then invalid by name
 	Migrations  []*Migration
 	Repeatables []*File
-	HasLock     bool // schema.lock exists
+	HasLock     bool  // schema.lock exists
+	Lock        *Lock // parsed schema.lock, nil when absent
 }
 
 // SchemaFiles returns the files of all phase directories in application order.

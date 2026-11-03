@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/loader"
 	"github.com/gchernikov/modhouse/internal/rules"
 	"github.com/gchernikov/modhouse/internal/state"
@@ -33,6 +34,13 @@ func New(db *sql.DB, fsys fs.FS, opts ...Option) (*Engine, error) {
 	}
 	if _, err := state.DDLSettings(o.topology.IsCluster(), o.topology.Settings); err != nil {
 		return nil, err
+	}
+	for _, r := range o.dump.Replace {
+		rule, err := ddl.CompileRule(r.Pattern, r.Replacement)
+		if err != nil {
+			return nil, err
+		}
+		o.dumpRules = append(o.dumpRules, rule)
 	}
 
 	return &Engine{db: db, fsys: fsys, opts: o}, nil

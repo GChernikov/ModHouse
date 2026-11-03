@@ -243,6 +243,9 @@ func (r *run) planAdopt(ctx context.Context, snap *snapshot, applyRepeatables bo
 	if len(missing) > 0 {
 		return nil, &MissingObjectsError{Objects: flatten(r.order, missing)}
 	}
+	if err := r.checkLocks(ctx); err != nil {
+		return nil, err
+	}
 
 	step := StepRecord
 	if applyRepeatables {

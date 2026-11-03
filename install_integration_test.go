@@ -160,6 +160,16 @@ func (f *fixture) usersHas(t *testing.T, column string) bool {
 	return n > 0
 }
 
+// lockFromDB writes schema.lock of module, generated from the objects in the database.
+func (f *fixture) lockFromDB(t *testing.T, module string) {
+	t.Helper()
+	d, err := f.engine(t).Dump(context.Background(), module)
+	if err != nil {
+		t.Fatalf("dump %s: %v", module, err)
+	}
+	f.fs[module+"/schema.lock"] = file(string(d.Lock.Marshal()))
+}
+
 func install(t *testing.T, eng *modhouse.Engine, opts ...modhouse.RunOption) *modhouse.Plan {
 	t.Helper()
 	plan, err := eng.Install(context.Background(), opts...)
@@ -292,6 +302,19 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 		t.Fatalf("want UnmanagedSchemaError, got %v", err)
 	}
 
+	_, err = f.engine(t).Adopt(context.Background(), core)
+	var lockErr *modhouse.SchemaLockError
+	if !errors.As(err, &lockErr) || !slices.Equal(lockErr.NoLock, []string{"core"}) {
+		t.Fatalf("want SchemaLockError without lock, got %v", err)
+	}
+	f.lockFromDB(t, "core")
+	f.exec(t, "ALTER TABLE users ADD COLUMN extra UInt8")
+	_, err = f.engine(t).Adopt(context.Background(), core)
+	if !errors.As(err, &lockErr) || !slices.Equal(lockErr.Mismatched, []string{"core/users"}) || !modhouse.IsFinding(err) {
+		t.Fatalf("want SchemaLockError for users, got %v", err)
+	}
+	f.exec(t, "ALTER TABLE users DROP COLUMN extra")
+
 	failing := modhouse.WithAdopt(modhouse.AdoptConfig{Preconditions: []modhouse.Precondition{
 		{Name: "legacy reached X2", Query: "SELECT max(v) >= 'X2' FROM legacy"},
 	}})
@@ -403,6 +426,7 @@ func TestConcurrentInstall(t *testing.T) {
 			} {
 				f.exec(t, string(f.fs[p].Data))
 			}
+			f.lockFromDB(t, "core")
 		}, 3, modhouse.Modules("core"))
 	})
 }
