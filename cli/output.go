@@ -1,0 +1,193 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/gchernikov/modhouse"
+)
+
+func fprintf(w io.Writer, format string, args ...any) {
+	_, _ = fmt.Fprintf(w, format, args...)
+}
+
+// printSQL prints an SQL text indented under its file line.
+func printSQL(w io.Writer, sql string) {
+	for line := range strings.SplitSeq(strings.TrimRight(sql, "\n"), "\n") {
+		fprintf(w, "      %s\n", line)
+	}
+}
+
+func printViolations(w io.Writer, vs []modhouse.Violation) {
+	for _, v := range vs {
+		switch {
+		case v.Path != "" && v.Line > 0:
+			fprintf(w, "%s:%d: %s [%s]\n", v.Path, v.Line, v.Message, v.Rule)
+		case v.Path != "":
+			fprintf(w, "%s: %s [%s]\n", v.Path, v.Message, v.Rule)
+		case v.Module != "":
+			fprintf(w, "module %s: %s [%s]\n", v.Module, v.Message, v.Rule)
+		default:
+			fprintf(w, "%s [%s]\n", v.Message, v.Rule)
+		}
+	}
+}
+
+func printPlan(w io.Writer, p *modhouse.Plan, sql bool) {
+	mode := string(p.Mode)
+	if p.Adopt {
+		mode += ", adopt"
+	}
+	fprintf(w, "mode: %s\n", mode)
+	if p.Empty() {
+		fprintf(w, "nothing to do\n")
+
+		return
+	}
+	for _, m := range p.Modules {
+		if m.Action == modhouse.ActionMigrate && len(m.Migrations) == 0 && len(m.Repeatables) == 0 {
+			fprintf(w, "%s: up to date\n", m.Name)
+
+			continue
+		}
+		fprintf(w, "%s: %s\n", m.Name, m.Action)
+		for _, ph := range m.Schema {
+			if ph.Skipped {
+				fprintf(w, "  schema %s: skipped by tag\n", path.Base(ph.Dir))
+
+				continue
+			}
+			fprintf(w, "  schema %s: %d file(s)\n", path.Base(ph.Dir), len(ph.Files))
+			for _, f := range ph.Files {
+				if sql {
+					fprintf(w, "    %s\n", f.Path)
+					printSQL(w, f.SQL)
+				}
+			}
+		}
+		for _, mig := range m.Migrations {
+			fprintf(w, "  migration %s (%s)\n", mig.Path, mig.Step)
+			if sql && mig.SQL != "" {
+				printSQL(w, mig.SQL)
+			}
+		}
+		for _, r := range m.Repeatables {
+			fprintf(w, "  repeatable %s (%s)\n", r.Path, r.Step)
+			if sql && r.SQL != "" {
+				printSQL(w, r.SQL)
+			}
+		}
+	}
+}
+
+func printRollback(w io.Writer, steps []*modhouse.RollbackStep, sql bool) {
+	for _, s := range steps {
+		fprintf(w, "rollback %s/%s\n", s.Module, s.File)
+		if sql {
+			printSQL(w, s.SQL)
+		}
+	}
+}
+
+func printReapply(w io.Writer, p *modhouse.ReapplyPlan, sql bool) {
+	printRollback(w, []*modhouse.RollbackStep{p.Down}, sql)
+	fprintf(w, "apply %s\n", p.Up.Path)
+	if sql {
+		printSQL(w, p.Up.SQL)
+	}
+	for _, r := range p.Repeatables {
+		fprintf(w, "repeatable %s\n", r.Path)
+	}
+}
+
+func printVerify(w io.Writer, rep *modhouse.VerifyReport) {
+	for _, m := range rep.Modules {
+		fprintf(w, "%s: %d present", m.Name, len(m.Present))
+		if len(m.Missing) > 0 {
+			fprintf(w, ", %d missing", len(m.Missing))
+		}
+		if len(m.Misplaced) > 0 {
+			fprintf(w, ", %d misplaced", len(m.Misplaced))
+		}
+		fprintf(w, "\n")
+		for _, o := range m.Missing {
+			fprintf(w, "  missing %s\n", o)
+		}
+		for _, o := range m.Misplaced {
+			fprintf(w, "  misplaced %s: on %d of %d replicas, expected %s\n", o.Object, o.Hosts, o.Replicas, o.Expected)
+		}
+	}
+}
+
+func printStatus(w io.Writer, st *modhouse.Status) {
+	fprintf(w, "mode: %s\n", st.Mode)
+	for _, m := range st.Modules {
+		state := "not installed"
+		if m.Installed {
+			state = "installed"
+		}
+		fprintf(w, "%s: %s, %d applied, %d pending\n", m.Name, state, len(m.Applied), len(m.Pending))
+		for _, mig := range m.Applied {
+			note := ""
+			switch {
+			case mig.MissingFile:
+				note = " [file missing]"
+			case mig.Edited:
+				note = " [file edited]"
+			}
+			fprintf(w, "  applied %d %s: %s at %s by %s%s\n", mig.Version, mig.File, mig.Event.Action,
+				mig.Event.EventAt.UTC().Format(time.DateTime), mig.Event.AppliedBy, note)
+		}
+		for _, mig := range m.Pending {
+			fprintf(w, "  pending %s", mig.Path)
+			if e := mig.Event; e != nil {
+				fprintf(w, " (last %s at %s", e.Action, e.EventAt.UTC().Format(time.DateTime))
+				if e.Error != "" {
+					fprintf(w, ": %s", firstLine(e.Error))
+				}
+				fprintf(w, ")")
+			}
+			fprintf(w, "\n")
+		}
+		for _, r := range m.Repeatables {
+			switch {
+			case r.FileChecksum == "":
+				fprintf(w, "  repeatable %s: file removed\n", r.Name)
+			case r.RecordedChecksum == "":
+				fprintf(w, "  repeatable %s: not applied\n", r.Name)
+			case r.Changed():
+				fprintf(w, "  repeatable %s: changed\n", r.Name)
+			}
+		}
+	}
+}
+
+func printDump(w io.Writer, d *modhouse.Dump, dir string) {
+	for _, f := range d.Files {
+		fprintf(w, "%s (%s)\n", f.Path, f.Kind)
+	}
+	fprintf(w, "%d object(s) of %s written to %s\n", len(d.Files), d.Module, dir)
+}
+
+func printDiff(w io.Writer, rep *modhouse.DiffReport) {
+	for _, o := range rep.OnlySource {
+		fprintf(w, "only in source: %s\n", o)
+	}
+	for _, o := range rep.OnlyTarget {
+		fprintf(w, "only in target: %s\n", o)
+	}
+	for _, d := range rep.Different {
+		fprintf(w, "different: %s\n  source: %s\n  target: %s\n", d.Object, d.Source, d.Target)
+	}
+	fprintf(w, "%d matching, %d only in source, %d only in target, %d different\n", rep.Matching,
+		len(rep.OnlySource), len(rep.OnlyTarget), len(rep.Different))
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+
+	return line
+}

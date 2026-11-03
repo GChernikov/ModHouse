@@ -1,0 +1,348 @@
+//go:build e2e
+
+package e2e_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gchernikov/modhouse/internal/chtest"
+)
+
+// project is a modhouse project in a git repository, run by the binary.
+type project struct {
+	t   *testing.T
+	bin string
+	dir string
+	env chtest.Env
+	on  string // " ON CLUSTER '{cluster}'" in cluster topology
+}
+
+// target is a database the binary works on.
+type target struct {
+	p   *project
+	env chtest.Env
+	db  *sql.DB
+}
+
+func newProject(t *testing.T) *project {
+	t.Helper()
+	p := &project{t: t, bin: binary(t), dir: t.TempDir(), env: chtest.LoadEnv(t)}
+	topology := "{mode: single}"
+	engine := "MergeTree"
+	if p.env.IsCluster() {
+		p.on = " ON CLUSTER '{cluster}'"
+		topology = "{mode: cluster, cluster: '{cluster}', insert_quorum: 2}"
+		engine = "ReplicatedMergeTree('/clickhouse/{cluster}/{database}/orders-{uuid}', '{replica}')"
+	}
+	p.write("modhouse.yaml", `connection:
+  dsn: "${E2E_DSN}"
+topology: `+topology+`
+modules_dir: modules
+allow_rollback: true
+test_environment: true
+vars:
+  CH_DB: "${E2E_DB}"
+  CH_PASSWORD: modhouse
+  KAFKA_BROKERS: kafka:9092
+dump:
+  database_var: CH_DB
+  replace:
+    - pattern: "PASSWORD '\\[HIDDEN\\]'"
+      replacement: "PASSWORD '${CH_PASSWORD}'"
+    - pattern: "kafka_broker_list = '[^']*'"
+      replacement: "kafka_broker_list = '${KAFKA_BROKERS}'"
+`)
+	for path, sql := range map[string]string{
+		"shop/schema/01_table/orders.sql": "CREATE TABLE IF NOT EXISTS orders@on (id UInt64, amount Decimal(18, 2)) " +
+			"ENGINE = " + engine + " ORDER BY id",
+		"shop/schema/01_table/orders_daily.sql": "CREATE TABLE IF NOT EXISTS orders_daily@on (n UInt64) " +
+			"ENGINE = MergeTree ORDER BY n",
+		"shop/schema/01_table/orders_total.sql": "CREATE TABLE IF NOT EXISTS orders_total@on " +
+			"(id UInt64, amount Decimal(18, 2)) ENGINE = SummingMergeTree ORDER BY id",
+		"shop/schema/02_dict/orders_dict.sql": "CREATE DICTIONARY IF NOT EXISTS orders_dict@on " +
+			"(id UInt64, amount Decimal(18, 2)) PRIMARY KEY id SOURCE(CLICKHOUSE(DB '${CH_DB}' USER 'default' " +
+			"PASSWORD '${CH_PASSWORD}' QUERY 'SELECT id, amount FROM `${CH_DB}`.orders')) " +
+			"LIFETIME(300) LAYOUT(HASHED())",
+		"shop/schema/03_view/orders_v.sql": "CREATE OR REPLACE VIEW orders_v@on AS SELECT id, amount FROM orders",
+		"shop/schema/04_mv/orders_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS orders_mv@on TO orders_total " +
+			"AS SELECT id, amount FROM orders",
+		"shop/schema/05_rmv/orders_rmv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS orders_rmv " +
+			"REFRESH EVERY 1 HOUR APPEND TO orders_daily AS SELECT count() AS n FROM orders",
+		"shop/schema/06_source/orders_queue.sql": "CREATE TABLE IF NOT EXISTS orders_queue@on " +
+			"(id UInt64, amount Decimal(18, 2)) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', " +
+			"kafka_topic_list = 'orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow'",
+		"shop/schema/07_source_mv/orders_queue_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS orders_queue_mv@on " +
+			"TO orders AS SELECT id, amount FROM orders_queue",
+		"shop/migrations/20260101000000_orders.sql": "CREATE TABLE IF NOT EXISTS orders@on " +
+			"(id UInt64, amount Decimal(18, 2)) ENGINE = " + engine + " ORDER BY id",
+		"reports/module.yaml": "depends_on: [shop]\n",
+		"reports/migrations/20260102000000_daily.sql": "CREATE TABLE IF NOT EXISTS daily@on (d Date) " +
+			"ENGINE = MergeTree ORDER BY d\n-- +goose Down\nDROP TABLE IF EXISTS daily@on SYNC",
+	} {
+		p.write("modules/"+path, p.sql(sql))
+	}
+	p.git("init", "-q", "-b", "main")
+	p.git("add", ".")
+	p.git("commit", "-q", "-m", "base")
+	p.git("tag", "base")
+
+	return p
+}
+
+func (p *project) sql(s string) string { return strings.ReplaceAll(s, "@on", p.on) }
+
+func (p *project) write(path, content string) {
+	p.t.Helper()
+	full := filepath.Join(p.dir, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		p.t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p *project) read(path string) string {
+	p.t.Helper()
+	data, err := os.ReadFile(filepath.Join(p.dir, filepath.FromSlash(path)))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+
+	return string(data)
+}
+
+func (p *project) git(args ...string) {
+	p.t.Helper()
+	cmd := exec.CommandContext(context.Background(), "git", append([]string{
+		"-c", "user.name=e2e", "-c",
+		"user.email=e2e@example.com",
+	}, args...)...)
+	cmd.Dir = p.dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		p.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// database creates a new database for the binary.
+func (p *project) database() *target {
+	p.t.Helper()
+	env, db := chtest.NewDatabase(p.t, p.env)
+
+	return &target{p: p, env: env, db: db}
+}
+
+func (d *target) name() string {
+	d.p.t.Helper()
+	var name string
+	if err := d.db.QueryRowContext(context.Background(), "SELECT currentDatabase()").Scan(&name); err != nil {
+		d.p.t.Fatal(err)
+	}
+
+	return name
+}
+
+// run executes the binary in the project directory against the database.
+func (d *target) run(args ...string) (int, string, string) {
+	d.p.t.Helper()
+	cmd := exec.CommandContext(context.Background(), d.p.bin, args...)
+	cmd.Dir = d.p.dir
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "MODHOUSE_") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, "E2E_DSN="+d.env.DSN, "E2E_DB="+d.name())
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit):
+		return exit.ExitCode(), stdout.String(), stderr.String()
+	case err != nil:
+		d.p.t.Fatalf("run %v: %v", args, err)
+	}
+
+	return 0, stdout.String(), stderr.String()
+}
+
+// expect runs the binary, checks the exit code and returns stdout.
+func (d *target) expect(code int, args ...string) string {
+	d.p.t.Helper()
+	got, out, errOut := d.run(args...)
+	if got != code {
+		d.p.t.Fatalf("modhouse %s: exit %d, want %d\nstdout:\n%s\nstderr:\n%s", strings.Join(args, " "), got, code,
+			out, errOut)
+	}
+
+	return out + errOut
+}
+
+func (d *target) ok(args ...string) string {
+	d.p.t.Helper()
+
+	return d.expect(0, args...)
+}
+
+func (d *target) exec(q string) {
+	d.p.t.Helper()
+	if _, err := d.db.ExecContext(context.Background(), q); err != nil {
+		d.p.t.Fatalf("%s: %v", q, err)
+	}
+}
+
+func (d *target) count(q string) int {
+	d.p.t.Helper()
+	var n uint64
+	if err := d.db.QueryRowContext(context.Background(), q).Scan(&n); err != nil {
+		d.p.t.Fatalf("%s: %v", q, err)
+	}
+
+	return int(n)
+}
+
+func (d *target) hasColumn(column string) bool {
+	return d.count("SELECT count() FROM system.columns WHERE database = currentDatabase() AND table = 'orders' "+
+		"AND name = '"+column+"'") > 0
+}
+
+func contains(t *testing.T, out string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(out, w) {
+			t.Fatalf("output does not contain %q:\n%s", w, out)
+		}
+	}
+}
+
+// TestCLI runs every v0.1 command of the binary on one project: install, migrate,
+// rollback / reapply, verify, status, dump, diff, schema refresh, adopt, unlock and the
+// file commands.
+func TestCLI(t *testing.T) {
+	p := newProject(t)
+	a := p.database()
+
+	a.ok("validate")
+	contains(t, a.ok("plan", "--skip-tag", "external"), "mode: fresh", "shop: bootstrap",
+		"schema 06_source: skipped by tag")
+	contains(t, a.ok("install", "--dry-run"), "CREATE TABLE IF NOT EXISTS orders")
+	if n := a.count("SELECT count() FROM system.tables WHERE database = currentDatabase()"); n != 0 {
+		t.Fatalf("dry run created %d tables", n)
+	}
+	a.ok("install")
+	contains(t, a.ok("install"), "nothing to do")
+	contains(t, a.ok("verify"), "shop: 9 present", "reports: 0 present")
+
+	var st struct {
+		Mode    string `json:"mode"`
+		Modules []struct {
+			Name      string `json:"name"`
+			Installed bool   `json:"installed"`
+			Applied   []struct {
+				Version int64 `json:"version"`
+				Event   struct {
+					Action string `json:"action"`
+				} `json:"event"`
+			} `json:"applied"`
+		} `json:"modules"`
+	}
+	if err := json.Unmarshal([]byte(a.ok("status", "--format", "json")), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode != "managed" || len(st.Modules) != 2 || !st.Modules[1].Installed ||
+		st.Modules[1].Applied[0].Event.Action != "executed" || st.Modules[0].Applied[0].Event.Action != "bootstrap" {
+		t.Fatalf("status %+v", st)
+	}
+
+	// A new migration: plan, install, rollback, edit + reapply.
+	created := strings.TrimSpace(a.ok("new", "migration", "--module", "shop", "add_status"))
+	file := filepath.Base(created)
+	version := file[:14]
+	p.write("modules/shop/migrations/"+file, p.sql("ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS status String "+
+		"DEFAULT 'new'\n-- +goose Down\nALTER TABLE orders@on DROP COLUMN IF EXISTS status"))
+	contains(t, a.ok("plan"), "migration shop/migrations/"+file+" (execute)")
+	a.ok("install")
+	if !a.hasColumn("status") {
+		t.Fatal("migration not applied")
+	}
+	contains(t, a.ok("rollback"), "rollback shop/"+file)
+	if a.hasColumn("status") {
+		t.Fatal("rollback did not run Down")
+	}
+	contains(t, a.ok("status"), "pending shop/migrations/"+file+" (last rollback")
+	a.ok("install")
+	p.write("modules/shop/migrations/"+file, p.sql("ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS status String "+
+		"DEFAULT 'new', ADD COLUMN IF NOT EXISTS note String\n-- +goose Down\n"+
+		"ALTER TABLE orders@on DROP COLUMN IF EXISTS status, DROP COLUMN IF EXISTS note"))
+	contains(t, a.expect(2, "install"), "edited")
+	contains(t, a.ok("reapply", version), "apply shop/migrations/"+file)
+	if !a.hasColumn("note") {
+		t.Fatal("reapply did not apply the new file")
+	}
+	contains(t, a.ok("rollback", "20260102000000", "--across-modules", "--dry-run"),
+		"rollback shop/"+file, "rollback reports/20260102000000_daily.sql")
+
+	// verify finds a view dropped by hand (on one replica in cluster topology).
+	a.exec("DROP VIEW orders_v")
+	contains(t, a.expect(2, "verify"), "orders_v")
+	contains(t, a.expect(2, "install"), "verify failed")
+	a.exec("CREATE VIEW orders_v AS SELECT id, amount FROM orders")
+	a.ok("verify")
+
+	// dump writes files with variables instead of environment values. Without
+	// --objects it would also take daily: reports has no schema/ that declares it.
+	out := filepath.Join(t.TempDir(), "schema")
+	contains(t, a.ok("dump", "--module", "shop", "--objects", "orders*", "--out", out), "9 object(s) of shop")
+	dict, err := os.ReadFile(filepath.Join(out, "02_dict", "orders_dict.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	contains(t, string(dict), "DB '${CH_DB}'", "PASSWORD '${CH_PASSWORD}'", "`${CH_DB}`.orders")
+	if _, err := os.Stat(filepath.Join(filepath.Dir(out), "schema.lock")); err != nil {
+		t.Fatal(err)
+	}
+
+	// schema/ lacks the new migration: a fresh install differs from the upgraded one
+	// until schema refresh.
+	b := p.database()
+	b.ok("install")
+	contains(t, a.expect(2, "diff", "--source", a.env.DSN, "--target", b.env.DSN), "different: orders")
+	contains(t, a.ok("schema", "refresh", "--module", "shop", "--base-ref", "base"), "9 object(s) of shop")
+	contains(t, p.read("modules/shop/schema/01_table/orders.sql"), "`status` String DEFAULT 'new'")
+	contains(t, p.read("modules/shop/schema/02_dict/orders_dict.sql"), "DB '${CH_DB}'")
+	contains(t, p.read("modules/shop/schema.lock"), "orders_dict: {kind: dictionary")
+	c := p.database()
+	c.ok("install")
+	contains(t, a.ok("diff", "--source", a.env.DSN, "--target", c.env.DSN), "0 different")
+
+	// migration_order against the base ref.
+	p.write("modules/shop/migrations/20251231000000_old.sql", "SELECT 1")
+	contains(t, a.expect(2, "validate", "--base-ref", "base"), "migration_order")
+	if err := os.Remove(filepath.Join(p.dir, "modules", "shop", "migrations", "20251231000000_old.sql")); err != nil {
+		t.Fatal(err)
+	}
+
+	// adopt a database that has the schema but no modhouse state.
+	d := p.database()
+	d.ok("install")
+	d.exec("DROP TABLE modhouse_versions" + p.on + " SYNC")
+	d.exec("DROP TABLE modhouse_repeatables" + p.on + " SYNC")
+	contains(t, d.expect(2, "install"), "adopt")
+	contains(t, d.expect(1, "adopt"), "no schema/ to compare with: reports")
+	contains(t, d.ok("plan", "--adopt", "--module", "shop"), "mode: fresh, adopt", "shop: adopt")
+	d.ok("adopt", "--module", "shop")
+	contains(t, d.ok("install"), "reports: bootstrap")
+	contains(t, d.ok("status"), "shop: installed", "reports: installed")
+
+	contains(t, a.ok("unlock"), "the lock was free")
+}

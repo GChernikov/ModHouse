@@ -106,7 +106,8 @@ var ErrDatabaseNotEmpty = errors.New("schema refresh needs an empty scratch data
 // migrations and changed repeatables run, and dumps the module. The Engine's database
 // must be an empty scratch database; the caller creates and drops it. All phases are
 // installed, including external ones, so that the dump is complete. A module missing
-// at base is installed fresh from HEAD.
+// at base is installed fresh from HEAD. With DumpConfig.DatabaseVar, that variable is
+// set to the scratch database for the installs.
 func (e *Engine) RefreshSchema(ctx context.Context, base fs.FS, module string) (*Dump, error) {
 	if e.db == nil {
 		return nil, ErrNoDatabase
@@ -118,8 +119,19 @@ func (e *Engine) RefreshSchema(ctx context.Context, base fs.FS, module string) (
 	if len(tables) > 0 {
 		return nil, ErrDatabaseNotEmpty
 	}
+	opts := e.opts
+	if v := opts.dump.DatabaseVar; v != "" {
+		// The schema refers to its own database through the variable; here that is
+		// the scratch database, which the dump turns back into the variable.
+		name, err := ddl.CurrentDatabase(ctx, e.db)
+		if err != nil {
+			return nil, err
+		}
+		opts.vars = overrideVar{VarSource: opts.vars, name: v, value: name}
+	}
 	run := []RunOption{Modules(module), NoVerify(), NoLock()}
-	baseEng := &Engine{db: e.db, fsys: base, opts: e.opts}
+	head := &Engine{db: e.db, fsys: e.fsys, opts: opts}
+	baseEng := &Engine{db: e.db, fsys: base, opts: opts}
 	bp, err := baseEng.Load()
 	switch {
 	case errors.Is(err, ErrNoModules):
@@ -130,9 +142,27 @@ func (e *Engine) RefreshSchema(ctx context.Context, base fs.FS, module string) (
 			return nil, fmt.Errorf("install base: %w", err)
 		}
 	}
-	if _, err := e.Install(ctx, run...); err != nil {
+	if _, err := head.Install(ctx, run...); err != nil {
 		return nil, fmt.Errorf("install HEAD: %w", err)
 	}
 
-	return e.Dump(ctx, module)
+	return head.Dump(ctx, module)
+}
+
+// overrideVar defines one variable on top of a VarSource (which may be nil).
+type overrideVar struct {
+	VarSource
+
+	name, value string
+}
+
+func (o overrideVar) LookupVar(name string) (string, bool) {
+	if name == o.name {
+		return o.value, true
+	}
+	if o.VarSource == nil {
+		return "", false
+	}
+
+	return o.VarSource.LookupVar(name)
 }

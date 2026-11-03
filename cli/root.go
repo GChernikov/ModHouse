@@ -36,6 +36,8 @@ type Option func(*settings)
 type settings struct {
 	stdout io.Writer
 	stderr io.Writer
+	rules  []modhouse.Rule
+	engine []modhouse.Option
 }
 
 // WithOutput sets the writers for regular and error output (defaults: os.Stdout, os.Stderr).
@@ -46,6 +48,17 @@ func WithOutput(stdout, stderr io.Writer) Option {
 	}
 }
 
+// WithRules adds custom validation rules; their names may be configured in the rules
+// section of modhouse.yaml.
+func WithRules(rules ...modhouse.Rule) Option {
+	return func(s *settings) { s.rules = append(s.rules, rules...) }
+}
+
+// WithEngineOptions adds engine options applied after those from modhouse.yaml.
+func WithEngineOptions(opts ...modhouse.Option) Option {
+	return func(s *settings) { s.engine = append(s.engine, opts...) }
+}
+
 // NewRootCommand builds the modhouse root command with all built-in subcommands.
 func NewRootCommand(opts ...Option) *cobra.Command {
 	s := &settings{stdout: os.Stdout, stderr: os.Stderr}
@@ -53,7 +66,7 @@ func NewRootCommand(opts ...Option) *cobra.Command {
 		opt(s)
 	}
 
-	flags := &GlobalFlags{}
+	a := &app{s: s, flags: &GlobalFlags{}}
 	root := &cobra.Command{
 		Use:           "modhouse",
 		Short:         "Schema management for a shared ClickHouse data warehouse",
@@ -64,32 +77,63 @@ func NewRootCommand(opts ...Option) *cobra.Command {
 	root.SetErr(s.stderr)
 
 	pf := root.PersistentFlags()
-	pf.StringVar(&flags.Config, "config", envOr("MODHOUSE_CONFIG", "modhouse.yaml"), "config file")
-	pf.StringVar(&flags.DSN, "dsn", os.Getenv("MODHOUSE_DSN"), "connection DSN; overrides the config")
-	pf.StringVar(&flags.Format, "format", "text", "output format")
-	pf.StringVar(&flags.LogLevel, "log-level", envOr("MODHOUSE_LOG_LEVEL", "info"), "debug | info | warn | error")
-	pf.StringVar(&flags.LogFormat, "log-format", envOr("MODHOUSE_LOG_FORMAT", "text"), "text | json")
+	pf.StringVar(&a.flags.Config, "config", envOr("MODHOUSE_CONFIG", "modhouse.yaml"), "config file")
+	pf.StringVar(&a.flags.DSN, "dsn", os.Getenv("MODHOUSE_DSN"), "connection DSN; overrides the config")
+	pf.StringVar(&a.flags.Format, "format", "text", "output format")
+	pf.StringVar(&a.flags.LogLevel, "log-level", envOr("MODHOUSE_LOG_LEVEL", "info"), "debug | info | warn | error")
+	pf.StringVar(&a.flags.LogFormat, "log-format", envOr("MODHOUSE_LOG_FORMAT", "text"), "text | json")
+	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		a.configExplicit = cmd.Flags().Changed("config") || os.Getenv("MODHOUSE_CONFIG") != ""
 
-	root.AddCommand(newVersionCommand())
+		return a.initLogger()
+	}
+
+	root.AddCommand(
+		newVersionCommand(),
+		a.validateCommand(),
+		a.planCommand(),
+		a.installCommand(),
+		a.adoptCommand(),
+		a.rollbackCommand(),
+		a.reapplyCommand(),
+		a.verifyCommand(),
+		a.statusCommand(),
+		a.unlockCommand(),
+		a.dumpCommand(),
+		a.diffCommand(),
+		a.schemaCommand(),
+		a.newCommand(),
+		a.migrationCommand(),
+	)
 
 	return root
 }
 
-// Execute runs the command and maps the result to an exit code.
+// Execute runs the command and maps the result to an exit code: ExitError carries its
+// code, findings (modhouse.IsFinding) exit with ExitCodeFindings, other errors with
+// ExitCodeError.
 func Execute(ctx context.Context, cmd *cobra.Command) int {
 	err := cmd.ExecuteContext(ctx)
 	if err == nil {
 		return ExitCodeOK
 	}
 
-	_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "error:", err)
+	w := cmd.ErrOrStderr()
+	var verr *modhouse.ValidationError
+	if errors.As(err, &verr) {
+		printViolations(w, verr.Violations)
+	}
+	_, _ = fmt.Fprintln(w, "error:", err)
 
 	var exitErr *ExitError
-	if errors.As(err, &exitErr) {
+	switch {
+	case errors.As(err, &exitErr):
 		return exitErr.Code
+	case modhouse.IsFinding(err):
+		return ExitCodeFindings
+	default:
+		return ExitCodeError
 	}
-
-	return ExitCodeError
 }
 
 // ExitError carries a specific exit code (e.g. ExitCodeFindings) out of a command.
@@ -101,6 +145,19 @@ type ExitError struct {
 func (e *ExitError) Error() string { return e.Err.Error() }
 
 func (e *ExitError) Unwrap() error { return e.Err }
+
+var (
+	errUsage      = errors.New("invalid usage")
+	errExists     = errors.New("already exists")
+	errValidation = errors.New("validation failed")
+	errVerify     = errors.New("verify found missing or misplaced objects")
+	errDiff       = errors.New("the databases differ")
+)
+
+// findings returns an ExitError with ExitCodeFindings.
+func findings(err error) error {
+	return &ExitError{Code: ExitCodeFindings, Err: err}
+}
 
 func newVersionCommand() *cobra.Command {
 	return &cobra.Command{

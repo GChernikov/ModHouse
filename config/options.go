@@ -1,0 +1,164 @@
+package config
+
+import (
+	"context"
+	"crypto/tls"
+	"database/sql"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/gchernikov/modhouse"
+)
+
+// ErrNoConnection is returned by Open when neither a DSN nor hosts are configured.
+var ErrNoConnection = errors.New("no connection: set connection in modhouse.yaml, --dsn or MODHOUSE_DSN")
+
+// DefaultDialTimeout bounds connect + ping.
+const DefaultDialTimeout = 5 * time.Second
+
+// Options returns the engine options of the config: topology, state tables, phases,
+// disabled rules, vars, adopt, dump, lock, rollback and the name of a root module.
+func (c *Config) Options() []modhouse.Option {
+	opts := []modhouse.Option{
+		modhouse.WithTopology(c.topology()),
+		modhouse.WithStateTables(modhouse.StateTables{
+			Versions: c.State.VersionsTable, Repeatables: c.State.RepeatableTable, Lock: c.State.LockTable,
+		}),
+		modhouse.WithVars(modhouse.Vars(c.Vars)),
+		modhouse.WithAllowRollback(c.AllowRollback),
+		modhouse.WithAdopt(c.adopt()),
+		modhouse.WithDump(c.dump()),
+		modhouse.WithLock(c.lock()),
+	}
+	if abs, err := filepath.Abs(c.ModulesPath()); err == nil {
+		opts = append(opts, modhouse.WithRootModuleName(filepath.Base(abs)))
+	}
+	if len(c.Phases) > 0 {
+		phases := make([]modhouse.Phase, len(c.Phases))
+		for i, p := range c.Phases {
+			r := modhouse.ReplicasAll
+			if p.Replicas == string(modhouse.ReplicasOne) {
+				r = modhouse.ReplicasOne
+			}
+			phases[i] = modhouse.Phase{Name: p.Name, Tags: p.Tags, Exempt: p.Exempt, Replicas: r}
+		}
+		opts = append(opts, modhouse.WithPhases(phases...))
+	}
+	var disabled []string
+	for name, r := range c.Rules {
+		if r.Enabled != nil && !*r.Enabled {
+			disabled = append(disabled, name)
+		}
+	}
+
+	return append(opts, modhouse.DisableRules(disabled...))
+}
+
+func (c *Config) topology() modhouse.Topology {
+	if c.Topology.Mode != "cluster" {
+		return modhouse.Topology{
+			StateEngine: c.Topology.StateEngine, InsertQuorum: c.Topology.InsertQuorum, Settings: c.Topology.Settings,
+		}
+	}
+
+	return modhouse.Topology{
+		Cluster: c.Topology.Cluster, StateEngine: c.Topology.StateEngine, InsertQuorum: c.Topology.InsertQuorum,
+		Settings: c.Topology.Settings,
+	}
+}
+
+func (c *Config) adopt() modhouse.AdoptConfig {
+	a := modhouse.AdoptConfig{Auto: c.Adopt.Auto, ApplyRepeatables: c.Adopt.ApplyRepeatables}
+	for _, p := range c.Adopt.Preconditions {
+		a.Preconditions = append(a.Preconditions, modhouse.Precondition{Name: p.Name, Query: p.Query})
+	}
+
+	return a
+}
+
+func (c *Config) dump() modhouse.DumpConfig {
+	d := modhouse.DumpConfig{
+		PhaseMap: c.Dump.PhaseMap, DatabaseVar: c.Dump.DatabaseVar, ReplicatedArgs: c.Dump.ReplicatedArgs,
+	}
+	for _, r := range c.Dump.Replace {
+		d.Replace = append(d.Replace, modhouse.ReplaceRule{Pattern: r.Pattern, Replacement: r.Replacement})
+	}
+
+	return d
+}
+
+func (c *Config) lock() modhouse.LockConfig {
+	mode := modhouse.LockAuto
+	switch c.Lock.Enabled {
+	case "true":
+		mode = modhouse.LockOn
+	case "false":
+		mode = modhouse.LockOff
+	}
+
+	return modhouse.LockConfig{
+		Mode: mode, TTL: time.Duration(c.Lock.TTL), Timeout: time.Duration(c.Lock.Timeout),
+		KeeperPathPrefix: c.Lock.KeeperPathPrefix,
+	}
+}
+
+// ClickHouseOptions returns the driver options of the connection section; database,
+// when not empty, replaces the configured database.
+func (c *Connection) ClickHouseOptions(database string) (*clickhouse.Options, error) {
+	var o *clickhouse.Options
+	switch {
+	case c.DSN != "":
+		var err error
+		if o, err = clickhouse.ParseDSN(c.DSN); err != nil {
+			return nil, fmt.Errorf("connection.dsn: %w", err)
+		}
+	case len(c.Hosts) > 0:
+		o = &clickhouse.Options{
+			Addr: c.Hosts,
+			Auth: clickhouse.Auth{Database: c.Database, Username: c.User, Password: c.Password},
+		}
+		if c.Secure {
+			o.TLS = &tls.Config{InsecureSkipVerify: c.TLSSkipVerify} //nolint:gosec // opt-in by config
+		}
+	default:
+		return nil, ErrNoConnection
+	}
+	if len(c.Settings) > 0 && o.Settings == nil {
+		o.Settings = clickhouse.Settings{}
+	}
+	for k, v := range c.Settings {
+		o.Settings[k] = v
+	}
+	o.DialTimeout = time.Duration(c.DialTimeout)
+	if o.DialTimeout == 0 {
+		o.DialTimeout = DefaultDialTimeout
+	}
+	if database != "" {
+		o.Auth.Database = database
+	}
+
+	return o, nil
+}
+
+// Open connects to the configured database (or to database when not empty) and pings
+// it within dial_timeout.
+func (c *Connection) Open(ctx context.Context, database string) (*sql.DB, error) {
+	o, err := c.ClickHouseOptions(database)
+	if err != nil {
+		return nil, err
+	}
+	db := clickhouse.OpenDB(o)
+	pctx, cancel := context.WithTimeout(ctx, o.DialTimeout)
+	defer cancel()
+	if err := db.PingContext(pctx); err != nil {
+		_ = db.Close()
+
+		return nil, fmt.Errorf("connect to ClickHouse %v: %w", o.Addr, err)
+	}
+
+	return db, nil
+}

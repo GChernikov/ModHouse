@@ -1,0 +1,155 @@
+package cli_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/gchernikov/modhouse/cli"
+)
+
+// project writes files (path → content) under a new directory with modhouse.yaml and
+// returns the path of the config.
+func project(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for p, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return filepath.Join(dir, "modhouse.yaml")
+}
+
+func run(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	cmd := cli.NewRootCommand(cli.WithOutput(&stdout, &stderr))
+	cmd.SetArgs(args)
+	code := cli.Execute(context.Background(), cmd)
+
+	return code, stdout.String(), stderr.String()
+}
+
+var shop = map[string]string{
+	"modhouse.yaml": "modules_dir: modules\n",
+	"modules/core/schema/01_table/users.sql": "CREATE TABLE IF NOT EXISTS users (id UInt64) " +
+		"ENGINE = MergeTree ORDER BY id",
+	"modules/core/migrations/20260101000000_users.sql": "SELECT 1",
+	"modules/reports/module.yaml":                      "depends_on: [core]\n",
+	"modules/reports/migrations/20260102000000_a.sql":  "SELECT 1",
+}
+
+func TestValidate(t *testing.T) {
+	cfg := project(t, shop)
+	code, out, errOut := run(t, "--config", cfg, "validate")
+	if code != cli.ExitCodeOK || !strings.Contains(out, "0 violation(s) in 2 module(s)") {
+		t.Fatalf("exit %d\n%s%s", code, out, errOut)
+	}
+
+	bad := project(t, map[string]string{
+		"modhouse.yaml":                        "modules_dir: modules\n",
+		"modules/core/schema/01_table/a.sql":   "CREATE TABLE b (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"modules/core/migrations/bad_name.sql": "SELECT 1",
+	})
+	code, out, _ = run(t, "--config", bad, "validate", "--format", "json")
+	if code != cli.ExitCodeFindings {
+		t.Fatalf("exit %d, want findings\n%s", code, out)
+	}
+	var rep struct {
+		Violations []struct {
+			Rule string `json:"rule"`
+		} `json:"violations"`
+	}
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatalf("json output: %v\n%s", err, out)
+	}
+	got := make([]string, 0, len(rep.Violations))
+	for _, v := range rep.Violations {
+		got = append(got, v.Rule)
+	}
+	for _, rule := range []string{"file_object_name", "idempotent_ddl", "migration_names"} {
+		if !slices.Contains(got, rule) {
+			t.Fatalf("violations %v miss %s", got, rule)
+		}
+	}
+}
+
+func TestErrors(t *testing.T) {
+	cfg := project(t, shop)
+	for name, tc := range map[string]struct {
+		args []string
+		code int
+		want string
+	}{
+		"bad format":     {[]string{"--config", cfg, "validate", "--format", "xml"}, 1, "not supported"},
+		"missing config": {[]string{"--config", filepath.Join(t.TempDir(), "x.yaml"), "validate"}, 1, "no such file"},
+		"unknown module": {[]string{"--config", cfg, "validate", "--module", "nope"}, 1, `unknown module "nope"`},
+		"no connection":  {[]string{"--config", cfg, "--dsn", "", "status"}, 1, "no connection"},
+		"bad log level":  {[]string{"--config", cfg, "--log-level", "loud", "validate"}, 1, "log-level"},
+		"bad version":    {[]string{"--config", cfg, "rollback", "abc"}, 1, "invalid version"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("MODHOUSE_DSN", "")
+			code, out, errOut := run(t, tc.args...)
+			if code != tc.code || !strings.Contains(errOut, tc.want) {
+				t.Fatalf("exit %d (want %d)\nstdout: %s\nstderr: %s", code, tc.code, out, errOut)
+			}
+		})
+	}
+}
+
+func TestNewMigrationAndRebase(t *testing.T) {
+	cfg := project(t, shop)
+	dir := filepath.Dir(cfg)
+	code, out, errOut := run(t, "--config", cfg, "new", "migration", "--module", "reports", "add", "daily")
+	if code != cli.ExitCodeOK {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	created := strings.TrimSpace(out)
+	if !regexp.MustCompile(`modules/reports/migrations/\d{14}_add_daily\.sql$`).MatchString(filepath.ToSlash(created)) {
+		t.Fatalf("created %q", created)
+	}
+	if c, _, e := run(t, "--config", cfg, "new", "migration", "--module", "nope", "x"); c != 1 ||
+		!strings.Contains(e, "unknown module") {
+		t.Fatalf("unknown module: exit %d %s", c, e)
+	}
+
+	// A branch added two migrations; meanwhile a newer one was merged into core.
+	old1 := filepath.Join(dir, "modules", "reports", "migrations", "20260101000001_b.sql")
+	old2 := filepath.Join(dir, "modules", "reports", "migrations", "20260101000002_c.sql")
+	for _, p := range []string{old1, old2} {
+		if err := os.WriteFile(p, []byte("SELECT 1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "modules", "core", "migrations", "29990101000000_future.sql"),
+		[]byte("SELECT 1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = run(t, "--config", cfg, "migration", "rebase", old2, old1)
+	if code != cli.ExitCodeOK {
+		t.Fatalf("rebase: exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, "20260101000001_b.sql -> 29990101000001_b.sql") ||
+		!strings.Contains(out, "20260101000002_c.sql -> 29990101000002_c.sql") {
+		t.Fatalf("rebase output:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "modules", "reports", "migrations", "29990101000002_c.sql")); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := run(t, "--config", cfg, "migration", "rebase", filepath.Join(dir, "modhouse.yaml")); code != 1 {
+		t.Fatalf("rebase of a non-migration: exit %d", code)
+	}
+}

@@ -1,0 +1,388 @@
+// Package config reads modhouse.yaml (docs/spec/CONFIG.md) and turns it into modhouse
+// options and a ClickHouse connection. Wrappers use it to read their own x-* settings.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/gchernikov/modhouse/internal/envsub"
+)
+
+// ErrInvalid wraps every error in the content of a config file.
+var ErrInvalid = errors.New("invalid config")
+
+// Config is the content of modhouse.yaml with defaults applied.
+type Config struct {
+	Connection      Connection          `yaml:"connection"`
+	Topology        Topology            `yaml:"topology"`
+	State           State               `yaml:"state"`
+	ModulesDir      string              `yaml:"modules_dir"`
+	Phases          []Phase             `yaml:"phases"`
+	Rules           map[string]Rule     `yaml:"rules"`
+	ModuleSets      map[string][]string `yaml:"module_sets"` // v0.2
+	AllowRollback   bool                `yaml:"allow_rollback"`
+	TestEnvironment bool                `yaml:"test_environment"`
+	Vars            map[string]string   `yaml:"vars"`
+	Adopt           Adopt               `yaml:"adopt"`
+	Verify          Verify              `yaml:"verify"`
+	Dump            Dump                `yaml:"dump"`
+	Lock            Lock                `yaml:"lock"`
+
+	// Path is the file the config was read from, "" when there was none.
+	Path string `yaml:"-"`
+	// Extensions are the x-* keys, with ${VAR} expanded.
+	Extensions map[string]yaml.Node `yaml:"-"`
+}
+
+// Connection is the connection section.
+type Connection struct {
+	DSN           string            `yaml:"dsn"`
+	Hosts         []string          `yaml:"hosts"`
+	Database      string            `yaml:"database"`
+	User          string            `yaml:"user"`
+	Password      string            `yaml:"password"`
+	Secure        bool              `yaml:"secure"`
+	TLSSkipVerify bool              `yaml:"tls_skip_verify"`
+	Settings      map[string]string `yaml:"settings"`
+	DialTimeout   Duration          `yaml:"dial_timeout"`
+	HTTPURL       string            `yaml:"http_url"` //nolint:tagliatelle // spec name
+}
+
+// Topology is the topology section.
+type Topology struct {
+	Mode         string            `yaml:"mode"` // single | cluster
+	Cluster      string            `yaml:"cluster"`
+	StateEngine  string            `yaml:"state_engine"`
+	InsertQuorum int               `yaml:"insert_quorum"`
+	Settings     map[string]string `yaml:"settings"`
+}
+
+// State names the state tables.
+type State struct {
+	VersionsTable   string `yaml:"versions_table"`
+	RepeatableTable string `yaml:"repeatable_table"`
+	LockTable       string `yaml:"lock_table"`
+}
+
+// Phase is a phase definition.
+type Phase struct {
+	Name     string   `yaml:"name"`
+	Tags     []string `yaml:"tags"`
+	Exempt   []string `yaml:"exempt"`
+	Replicas string   `yaml:"replicas"`
+}
+
+// Rule turns a rule on or off; other keys are rule parameters.
+type Rule struct {
+	Enabled *bool          `yaml:"enabled"`
+	Params  map[string]any `yaml:",inline"`
+}
+
+// Adopt is the adopt section.
+type Adopt struct {
+	Auto             bool           `yaml:"auto"`
+	ApplyRepeatables bool           `yaml:"apply_repeatables"`
+	Preconditions    []Precondition `yaml:"preconditions"`
+}
+
+// Precondition is a query that must return true before adopt.
+type Precondition struct {
+	Name  string `yaml:"name"`
+	Query string `yaml:"query"`
+}
+
+// Verify is the verify section (v0.2).
+type Verify struct {
+	Ignore []string `yaml:"ignore"`
+}
+
+// Dump is the dump section.
+type Dump struct {
+	PhaseMap       map[string]string `yaml:"phase_map"`
+	Replace        []Replace         `yaml:"replace"`
+	DatabaseVar    string            `yaml:"database_var"`
+	ReplicatedArgs string            `yaml:"replicated_args"`
+}
+
+// Replace is a dump.replace rule.
+type Replace struct {
+	Pattern     string `yaml:"pattern"`
+	Replacement string `yaml:"replacement"`
+}
+
+// Lock is the lock section.
+type Lock struct {
+	Enabled          LockEnabled `yaml:"enabled"`
+	TTL              Duration    `yaml:"ttl"`
+	Timeout          Duration    `yaml:"timeout"`
+	KeeperPathPrefix string      `yaml:"keeper_path_prefix"`
+}
+
+// LockEnabled is "auto" (default), "true" or "false".
+type LockEnabled string
+
+// UnmarshalYAML accepts auto or a boolean.
+func (l *LockEnabled) UnmarshalYAML(n *yaml.Node) error {
+	if n.Value == "auto" {
+		*l = "auto"
+
+		return nil
+	}
+	b, err := strconv.ParseBool(n.Value)
+	if err != nil {
+		return fmt.Errorf("%w: line %d: lock.enabled must be auto, true or false, got %q", ErrInvalid, n.Line, n.Value)
+	}
+	*l = LockEnabled(strconv.FormatBool(b))
+
+	return nil
+}
+
+// Duration is a time.Duration written as "5s", "1h".
+type Duration time.Duration
+
+// UnmarshalYAML parses a Go duration.
+func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
+	v, err := time.ParseDuration(n.Value)
+	if err != nil {
+		return fmt.Errorf("%w: line %d: invalid duration %q", ErrInvalid, n.Line, n.Value)
+	}
+	*d = Duration(v)
+
+	return nil
+}
+
+// Lookup returns the value of an environment variable and whether it is set.
+type Lookup func(name string) (string, bool)
+
+// Default returns the configuration used without a file.
+func Default() *Config {
+	return &Config{ModulesDir: "modules", Topology: Topology{Mode: "single"}, Lock: Lock{Enabled: "auto"}}
+}
+
+// Load reads the config file at path, expanding ${VAR} from lookup (os.LookupEnv when
+// nil). A missing file is not an error when optional is true; the defaults are
+// returned.
+func Load(path string, optional bool, lookup Lookup) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) && optional {
+		return Default(), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	c, err := Parse(data, lookup)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	c.Path = path
+
+	return c, nil
+}
+
+// Parse reads the content of a config file.
+func Parse(data []byte, lookup Lookup) (*Config, error) {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	c := Default()
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if len(doc.Content) == 0 {
+		return c, nil
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%w: the top level must be a mapping", ErrInvalid)
+	}
+	if err := expand(root, "", envsub.Lookup(lookup)); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	c.Extensions = make(map[string]yaml.Node)
+	var content []*yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if k := root.Content[i].Value; strings.HasPrefix(k, "x-") {
+			c.Extensions[k] = *root.Content[i+1]
+
+			continue
+		}
+		content = append(content, root.Content[i], root.Content[i+1])
+	}
+	root.Content = content
+	// Node.Decode cannot reject unknown fields; decode the re-encoded document.
+	clean, err := yaml.Marshal(root)
+	if err != nil {
+		return nil, err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(clean))
+	dec.KnownFields(true)
+	if err := dec.Decode(c); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if err := c.check(); err != nil {
+		return nil, err
+	}
+
+	return c, nil
+}
+
+// expand substitutes ${VAR} in every scalar value (not in keys) except
+// dump.replace[].replacement, whose ${VAR} are SQL placeholders written by dump. A value
+// that became a boolean or a number loses its string tag, so that "${ALLOW}" fills a
+// bool field.
+func expand(n *yaml.Node, path string, lookup envsub.Lookup) error {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		if path == "dump.replace[].replacement" {
+			return nil
+		}
+		v, err := envsub.Expand(n.Value, lookup)
+		if err != nil {
+			return fmt.Errorf("line %d: %w", n.Line, err)
+		}
+		if v != n.Value {
+			n.Value, n.Tag, n.Style = v, "", 0
+			if n.ShortTag() == "!!null" {
+				n.Tag = "!!str"
+			}
+		}
+	case yaml.MappingNode:
+		var errs []error
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			errs = append(errs, expand(n.Content[i+1], strings.TrimPrefix(path+"."+n.Content[i].Value, "."), lookup))
+		}
+
+		return errors.Join(errs...)
+	case yaml.SequenceNode, yaml.DocumentNode:
+		var errs []error
+		for _, c := range n.Content {
+			errs = append(errs, expand(c, path+"[]", lookup))
+		}
+
+		return errors.Join(errs...)
+	case yaml.AliasNode:
+	}
+
+	return nil
+}
+
+func (c *Config) check() error {
+	var errs []error
+	switch c.Topology.Mode {
+	case "single":
+	case "cluster":
+		if c.Topology.Cluster == "" {
+			errs = append(errs, fmt.Errorf("%w: topology.cluster is required in cluster mode", ErrInvalid))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("%w: topology.mode must be single or cluster, got %q", ErrInvalid,
+			c.Topology.Mode))
+	}
+	if c.Connection.DSN != "" && len(c.Connection.Hosts) > 0 {
+		errs = append(errs, fmt.Errorf("%w: connection: use either dsn or hosts", ErrInvalid))
+	}
+	for i, p := range c.Phases {
+		if p.Name == "" {
+			errs = append(errs, fmt.Errorf("%w: phases[%d]: name is required", ErrInvalid, i))
+		}
+		if p.Replicas != "" && p.Replicas != "all" && p.Replicas != "one" {
+			errs = append(errs, fmt.Errorf("%w: phases[%d]: replicas must be all or one, got %q", ErrInvalid, i,
+				p.Replicas))
+		}
+	}
+	for name := range c.Vars {
+		if !envsub.ValidName(name) {
+			errs = append(errs, fmt.Errorf("%w: vars: invalid variable name %q (want ^[A-Z][A-Z0-9_]*$)", ErrInvalid,
+				name))
+		}
+	}
+	for i, p := range c.Adopt.Preconditions {
+		if p.Name == "" || p.Query == "" {
+			errs = append(errs, fmt.Errorf("%w: adopt.preconditions[%d]: name and query are required", ErrInvalid, i))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// BuiltinRules are the rule names documented in docs/spec/CONFIG.md, including the
+// database-level ones run by `modhouse test` and the rules of v0.2.
+var BuiltinRules = []string{
+	"module_graph", "phase_dirs", "migration_names", "unique_versions", "migration_order", "file_object_name",
+	"module_prefix", "on_cluster", "idempotent_ddl", "variables", "unique_object_names", "no_foreign_writes",
+	"module_visibility", "external_engines_tagged", "layer_dependencies", "single_consumer",
+}
+
+// CheckRules reports rules in the config that are neither built in nor in custom.
+func (c *Config) CheckRules(custom ...string) error {
+	var unknown []string
+	for _, name := range slices.Sorted(maps.Keys(c.Rules)) {
+		if !slices.Contains(BuiltinRules, name) && !slices.Contains(custom, name) {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(unknown) > 0 {
+		return fmt.Errorf("%w: unknown rules: %s", ErrInvalid, strings.Join(unknown, ", "))
+	}
+
+	return nil
+}
+
+// ApplyEnv applies the MODHOUSE_* overrides (MODHOUSE_DSN, MODHOUSE_MODULES_DIR).
+func (c *Config) ApplyEnv(lookup Lookup) {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	if v, ok := lookup("MODHOUSE_DSN"); ok && v != "" {
+		c.SetDSN(v)
+	}
+	if v, ok := lookup("MODHOUSE_MODULES_DIR"); ok && v != "" {
+		c.SetModulesDir(v)
+	}
+}
+
+// SetDSN replaces the connection target by a DSN; other connection settings are kept.
+func (c *Config) SetDSN(dsn string) {
+	c.Connection.DSN, c.Connection.Hosts = dsn, nil
+}
+
+// SetModulesDir sets modules_dir given relative to the working directory.
+func (c *Config) SetModulesDir(dir string) {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	c.ModulesDir = dir
+}
+
+// ModulesPath returns modules_dir; a relative path in the file is relative to the
+// directory of the file.
+func (c *Config) ModulesPath() string {
+	if filepath.IsAbs(c.ModulesDir) || c.Path == "" {
+		return c.ModulesDir
+	}
+
+	return filepath.Join(filepath.Dir(c.Path), c.ModulesDir)
+}
+
+// Extension decodes the x-* key into v; it reports false when the key is absent.
+func (c *Config) Extension(key string, v any) (bool, error) {
+	n, ok := c.Extensions[key]
+	if !ok {
+		return false, nil
+	}
+
+	return true, n.Decode(v)
+}

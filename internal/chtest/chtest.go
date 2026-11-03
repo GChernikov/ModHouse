@@ -75,6 +75,15 @@ func Open(tb testing.TB, env Env) *sql.DB {
 // connection to it and drops it when the test ends.
 func Database(tb testing.TB, env Env) *sql.DB {
 	tb.Helper()
+	_, db := NewDatabase(tb, env)
+
+	return db
+}
+
+// NewDatabase is Database that also returns the environment of the new database (its
+// DSN).
+func NewDatabase(tb testing.TB, env Env) (Env, *sql.DB) {
+	tb.Helper()
 
 	admin := Open(tb, env)
 	var b [4]byte
@@ -102,6 +111,7 @@ func Database(tb testing.TB, env Env) *sql.DB {
 		tb.Fatalf("parse DSN: %v", err)
 	}
 	u.Path = "/" + name
+	dbEnv := Env{DSN: u.String(), Topology: env.Topology, Cluster: env.Cluster}
 
-	return Open(tb, Env{DSN: u.String(), Topology: env.Topology, Cluster: env.Cluster})
+	return dbEnv, Open(tb, dbEnv)
 }

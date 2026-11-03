@@ -1,0 +1,147 @@
+package config_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gchernikov/modhouse/config"
+)
+
+func env(m map[string]string) config.Lookup {
+	return func(name string) (string, bool) {
+		v, ok := m[name]
+
+		return v, ok
+	}
+}
+
+func TestParseExpandsEnv(t *testing.T) {
+	data := `
+connection:
+  hosts: ["${CH_HOST}:9000"]
+  user: "${CH_USER}"
+  database: "${CH_USER_TRICKY}"
+  password: "$${literal}"
+  dial_timeout: 3s
+topology: {mode: cluster, cluster: "{cluster}", insert_quorum: 2}
+allow_rollback: "${ALLOW}"
+test_environment: ${TEST_ENV}
+vars:
+  KAFKA_GROUP_PREFIX: "${EMPTY}"
+  PORT: "${PORT}"
+lock: {enabled: "${LOCK}", timeout: 10m}
+dump:
+  replace:
+    - {pattern: "kafka_broker_list = '[^']*'", replacement: "kafka_broker_list = '${KAFKA_BROKERS}'"}
+x-wrapper:
+  url: "${CH_HOST}"
+`
+	c, err := config.Parse([]byte(data), env(map[string]string{
+		"CH_HOST": "ch-1", "CH_USER": "u", "ALLOW": "true", "TEST_ENV": "false", "EMPTY": "", "PORT": "9000",
+		"LOCK": "false", "CH_USER_TRICKY": "a: b #c",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	switch {
+	case c.Connection.Hosts[0] != "ch-1:9000", c.Connection.User != "u", c.Connection.Password != "${literal}":
+		t.Fatalf("connection %+v", c.Connection)
+	case !c.AllowRollback, c.TestEnvironment:
+		t.Fatalf("allow_rollback %t test_environment %t", c.AllowRollback, c.TestEnvironment)
+	case c.Vars["KAFKA_GROUP_PREFIX"] != "" || c.Vars["PORT"] != "9000":
+		t.Fatalf("vars %v", c.Vars)
+	case c.Lock.Enabled != "false" || time.Duration(c.Lock.Timeout) != 10*time.Minute:
+		t.Fatalf("lock %+v", c.Lock)
+	case time.Duration(c.Connection.DialTimeout) != 3*time.Second:
+		t.Fatalf("dial timeout %v", c.Connection.DialTimeout)
+	case c.ModulesDir != "modules":
+		t.Fatalf("modules_dir default %q", c.ModulesDir)
+	}
+	if c.Connection.Database != "a: b #c" {
+		t.Fatalf("value with YAML syntax: %q", c.Connection.Database)
+	}
+	if r := c.Dump.Replace[0].Replacement; r != "kafka_broker_list = '${KAFKA_BROKERS}'" {
+		t.Fatalf("dump.replace replacement expanded: %q", r)
+	}
+	var x struct{ URL string }
+	if ok, err := c.Extension("x-wrapper", &x); !ok || err != nil || x.URL != "ch-1" {
+		t.Fatalf("extension: %v %v %+v", ok, err, x)
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	for name, tc := range map[string]struct{ data, want string }{
+		"undefined env":      {"connection: {user: '${NOPE}'}", "NOPE"},
+		"unknown key":        {"connnection: {}", "connnection"},
+		"unknown nested key": {"lock: {enabeld: true}", "enabeld"},
+		"cluster without name": {
+			"topology: {mode: cluster}", "topology.cluster",
+		},
+		"bad mode":     {"topology: {mode: replicated}", "single or cluster"},
+		"bad lock":     {"lock: {enabled: sometimes}", "auto, true or false"},
+		"bad duration": {"lock: {ttl: 5}", "invalid duration"},
+		"bad var":      {"vars: {lower: x}", "lower"},
+		"dsn and hosts": {
+			"connection: {dsn: 'clickhouse://h', hosts: [h]}", "either dsn or hosts",
+		},
+		"bad replicas": {"phases: [{name: rmv, replicas: two}]", "replicas"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := config.Parse([]byte(tc.data), env(nil))
+			if !errors.Is(err, config.ErrInvalid) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadPathsAndEnv(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "modhouse.yaml")
+	if err := os.WriteFile(path, []byte("modules_dir: dwh\nrules: {idempotent_ddl: {enabled: false}, "+
+		"single_consumer: {enabled: true, sources: {names: [raw_*]}}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(path, false, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ModulesPath(); got != filepath.Join(dir, "dwh") {
+		t.Fatalf("modules path %q", got)
+	}
+	if err := c.CheckRules(); err != nil {
+		t.Fatal(err)
+	}
+	c.Rules["mine"] = config.Rule{}
+	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "mine") {
+		t.Fatalf("unknown rule accepted: %v", err)
+	}
+	if err := c.CheckRules("mine"); err != nil {
+		t.Fatal(err)
+	}
+
+	c.ApplyEnv(env(map[string]string{"MODHOUSE_DSN": "clickhouse://x:9000/db", "MODHOUSE_MODULES_DIR": "m"}))
+	cwd, _ := os.Getwd()
+	if c.Connection.DSN != "clickhouse://x:9000/db" || c.ModulesPath() != filepath.Join(cwd, "m") {
+		t.Fatalf("env overrides: %q %q", c.Connection.DSN, c.ModulesPath())
+	}
+	o, err := c.Connection.ClickHouseOptions("scratch")
+	if err != nil || o.Auth.Database != "scratch" || o.DialTimeout != config.DefaultDialTimeout {
+		t.Fatalf("driver options %+v, %v", o, err)
+	}
+
+	if _, err := config.Load(filepath.Join(dir, "missing.yaml"), false, nil); err == nil {
+		t.Fatal("missing required file accepted")
+	}
+	d, err := config.Load(filepath.Join(dir, "missing.yaml"), true, nil)
+	if err != nil || d.Path != "" {
+		t.Fatalf("optional missing file: %+v, %v", d, err)
+	}
+	if _, err := d.Connection.ClickHouseOptions(""); !errors.Is(err, config.ErrNoConnection) {
+		t.Fatalf("want ErrNoConnection, got %v", err)
+	}
+}
