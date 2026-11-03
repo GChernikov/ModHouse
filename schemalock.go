@@ -32,7 +32,7 @@ func (r *run) checkLocks(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if ddl.LockHash(raw, db, r.e.opts.dumpRules) != entry.DDLSHA256 {
+			if ddl.LockHash(raw, db, r.e.opts.dumpRules, r.e.dumpVars()) != entry.DDLSHA256 {
 				lockErr.Mismatched = append(lockErr.Mismatched, name+"/"+o.name)
 			}
 		}

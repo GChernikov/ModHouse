@@ -204,6 +204,10 @@ func TestNewRejectsBadDumpRule(t *testing.T) {
 	if err == nil {
 		t.Fatal("invalid dump.replace pattern accepted")
 	}
+	_, err = modhouse.New(nil, project(), modhouse.WithDump(modhouse.DumpConfig{Vars: []string{"lower"}}))
+	if !errors.Is(err, modhouse.ErrInvalidVarName) {
+		t.Fatalf("want ErrInvalidVarName, got %v", err)
+	}
 }
 
 func TestIsFinding(t *testing.T) {

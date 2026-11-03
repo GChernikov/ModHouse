@@ -54,6 +54,9 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	if e.db == nil {
 		return nil, ErrNoDatabase
 	}
+	if err := checkDumpVars(e.dumpVars()); err != nil {
+		return nil, err
+	}
 	ro := newRunOptions(opts)
 	p, err := e.Load()
 	if err != nil {
@@ -107,7 +110,7 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 		}
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = project.LockObject{
-			Kind: ddl.LockKind(t.Engine), DDLSHA256: ddl.LockHash(raw[t.Name], db, e.opts.dumpRules),
+			Kind: ddl.LockKind(t.Engine), DDLSHA256: ddl.LockHash(raw[t.Name], db, e.opts.dumpRules, e.dumpVars()),
 		}
 	}
 	if len(hidden) > 0 {
@@ -153,6 +156,37 @@ func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, patterns
 	return keep, nil
 }
 
+// checkDumpVars reports variables of dump.vars that are empty (their placeholders
+// would silently disappear from the dump) or share a value.
+func checkDumpVars(vars []ddl.Var) error {
+	byValue := make(map[string][]string)
+	var empty []string
+	for _, v := range vars {
+		if v.Value == "" {
+			empty = append(empty, v.Name)
+
+			continue
+		}
+		byValue[v.Value] = append(byValue[v.Value], v.Name)
+	}
+	if len(empty) > 0 {
+		return fmt.Errorf("%w: %s", ErrEmptyDumpVar, list(empty))
+	}
+	var groups []string
+	for _, names := range byValue {
+		if len(names) > 1 {
+			groups = append(groups, strings.Join(names, " = "))
+		}
+	}
+	if len(groups) > 0 {
+		slices.Sort(groups)
+
+		return fmt.Errorf("%w: %s", ErrAmbiguousVars, list(groups))
+	}
+
+	return nil
+}
+
 func (e *Engine) dumpFile(name string, kind ddl.Kind, raw, db string) (DumpFile, error) {
 	phase := string(kind)
 	if mapped := e.opts.dump.PhaseMap[phase]; mapped != "" {
@@ -165,6 +199,7 @@ func (e *Engine) dumpFile(name string, kind ddl.Kind, raw, db string) (DumpFile,
 	dc := e.opts.dump
 	o := ddl.TransformOptions{
 		DB: db, ReplicatedArgs: dc.ReplicatedArgs, DatabaseVar: dc.DatabaseVar, Rules: e.opts.dumpRules,
+		Vars: e.dumpVars(),
 	}
 	if e.opts.topology.IsCluster() && !ph.Exempts("on_cluster") {
 		o.OnCluster = e.opts.topology.Cluster

@@ -114,6 +114,7 @@ type Dump struct {
 	Replace        []Replace         `yaml:"replace"`
 	DatabaseVar    string            `yaml:"database_var"`
 	ReplicatedArgs string            `yaml:"replicated_args"`
+	Vars           []string          `yaml:"vars"`
 }
 
 // Replace is a dump.replace rule.
@@ -307,6 +308,11 @@ func (c *Config) check() error {
 		if !envsub.ValidName(name) {
 			errs = append(errs, fmt.Errorf("%w: vars: invalid variable name %q (want ^[A-Z][A-Z0-9_]*$)", ErrInvalid,
 				name))
+		}
+	}
+	for _, name := range c.Dump.Vars {
+		if !envsub.ValidName(name) {
+			errs = append(errs, fmt.Errorf("%w: dump.vars: invalid variable name %q", ErrInvalid, name))
 		}
 	}
 	for i, p := range c.Adopt.Preconditions {

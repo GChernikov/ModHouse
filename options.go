@@ -135,6 +135,12 @@ type DumpConfig struct {
 	// CLICKHOUSE_DB. Empty keeps the name (prefixes outside literals are always
 	// stripped).
 	DatabaseVar string
+	// Vars are variables whose values dump turns back into ${NAME} inside string
+	// literals, e.g. Kafka topic and group prefixes (values from WithVars, longest
+	// first). For schema.lock their placeholders are removed before hashing, so the
+	// hashes do not depend on the values: adopt works on every environment, also where
+	// a value is empty.
+	Vars []string
 }
 
 // ReplaceRule is a regular expression rewrite; in Replacement ${NAME} is a variable

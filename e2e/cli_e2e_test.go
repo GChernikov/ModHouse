@@ -28,9 +28,10 @@ type project struct {
 
 // target is a database the binary works on.
 type target struct {
-	p   *project
-	env chtest.Env
-	db  *sql.DB
+	p           *project
+	env         chtest.Env
+	db          *sql.DB
+	topicPrefix string // value of TOPIC_PREFIX (dump.vars)
 }
 
 func newProject(t *testing.T) *project {
@@ -53,8 +54,10 @@ vars:
   CH_DB: "${E2E_DB}"
   CH_PASSWORD: modhouse
   KAFKA_BROKERS: kafka:9092
+  TOPIC_PREFIX: "${E2E_TOPIC_PREFIX}"
 dump:
   database_var: CH_DB
+  vars: [TOPIC_PREFIX]
   replace:
     - pattern: "PASSWORD '\\[HIDDEN\\]'"
       replacement: "PASSWORD '${CH_PASSWORD}'"
@@ -79,7 +82,7 @@ dump:
 			"REFRESH EVERY 1 HOUR APPEND TO orders_daily AS SELECT count() AS n FROM orders",
 		"shop/schema/06_source/orders_queue.sql": "CREATE TABLE IF NOT EXISTS orders_queue@on " +
 			"(id UInt64, amount Decimal(18, 2)) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', " +
-			"kafka_topic_list = 'orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow'",
+			"kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow'",
 		"shop/schema/07_source_mv/orders_queue_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS orders_queue_mv@on " +
 			"TO orders AS SELECT id, amount FROM orders_queue",
 		"shop/migrations/20260101000000_orders.sql": "CREATE TABLE IF NOT EXISTS orders@on " +
@@ -138,7 +141,7 @@ func (p *project) database() *target {
 	p.t.Helper()
 	env, db := chtest.NewDatabase(p.t, p.env)
 
-	return &target{p: p, env: env, db: db}
+	return &target{p: p, env: env, db: db, topicPrefix: "dev."}
 }
 
 func (d *target) name() string {
@@ -161,7 +164,7 @@ func (d *target) run(args ...string) (int, string, string) {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
-	cmd.Env = append(cmd.Env, "E2E_DSN="+d.env.DSN, "E2E_DB="+d.name())
+	cmd.Env = append(cmd.Env, "E2E_DSN="+d.env.DSN, "E2E_DB="+d.name(), "E2E_TOPIC_PREFIX="+d.topicPrefix)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -321,6 +324,7 @@ func TestCLI(t *testing.T) {
 	contains(t, p.read("modules/shop/schema/01_table/orders.sql"), "`status` String DEFAULT 'new'")
 	contains(t, p.read("modules/shop/schema/02_dict/orders_dict.sql"), "DB '${CH_DB}'")
 	contains(t, p.read("modules/shop/schema.lock"), "orders_dict: {kind: dictionary")
+	contains(t, p.read("modules/shop/schema/06_source/orders_queue.sql"), "kafka_topic_list = '${TOPIC_PREFIX}orders'")
 	c := p.database()
 	c.ok("install")
 	contains(t, a.ok("diff", "--source", a.env.DSN, "--target", c.env.DSN), "0 different")
@@ -332,8 +336,10 @@ func TestCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// adopt a database that has the schema but no modhouse state.
+	// adopt a database that has the schema but no modhouse state, on an environment
+	// where the topic prefix (dump.vars) is empty: the schema.lock of the refresh holds.
 	d := p.database()
+	d.topicPrefix = ""
 	d.ok("install")
 	d.exec("DROP TABLE modhouse_versions" + p.on + " SYNC")
 	d.exec("DROP TABLE modhouse_repeatables" + p.on + " SYNC")
@@ -343,6 +349,9 @@ func TestCLI(t *testing.T) {
 	d.ok("adopt", "--module", "shop")
 	contains(t, d.ok("install"), "reports: bootstrap")
 	contains(t, d.ok("status"), "shop: installed", "reports: installed")
+	// With an empty topic prefix dump would lose its placeholder.
+	contains(t, d.expect(1, "dump", "--module", "shop", "--out", filepath.Join(t.TempDir(), "schema")),
+		"dump.vars must have non-empty values for the dump: TOPIC_PREFIX")
 
 	contains(t, a.ok("unlock"), "the lock was free")
 }

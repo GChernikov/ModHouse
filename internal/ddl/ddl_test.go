@@ -151,11 +151,45 @@ func TestLockHashIgnoresEnvironment(t *testing.T) {
 	prod := "CREATE TABLE prod.k\n(\n    `id` UInt64\n)\nENGINE = Kafka SETTINGS kafka_broker_list = 'prod-kafka:9092'"
 	local := "CREATE TABLE local.k\n(\n    `id` UInt64\n)\nENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092'"
 	rules := []Rule{broker}
-	if LockHash(prod, "prod", rules) != LockHash(local, "local", rules) {
+	if LockHash(prod, "prod", rules, nil) != LockHash(local, "local", rules, nil) {
 		t.Fatal("hashes differ")
 	}
-	if LockHash(prod, "prod", nil) == LockHash(local, "local", nil) {
+	if LockHash(prod, "prod", nil, nil) == LockHash(local, "local", nil, nil) {
 		t.Fatal("without rules the broker list must matter")
+	}
+}
+
+func TestReverseVars(t *testing.T) {
+	vars := []Var{
+		{Name: "TOPIC_PREFIX", Value: "dev."}, {Name: "GROUP_PREFIX", Value: "dev.grp-"}, {Name: "EMPTY", Value: ""},
+	}
+	in := "CREATE TABLE k (`dev.x` UInt8) ENGINE = Kafka SETTINGS kafka_topic_list = 'dev.limits', " +
+		"kafka_group_name = 'dev.grp-dwh'"
+	want := "CREATE TABLE k (`dev.x` UInt8) ENGINE = Kafka SETTINGS kafka_topic_list = '${TOPIC_PREFIX}limits', " +
+		"kafka_group_name = '${GROUP_PREFIX}dwh'"
+	if got := ReverseVars(in, vars); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+// TestLockHashWithVars: the hash is the same for other values of dump.vars and for an
+// empty value, but a change outside the values still changes it.
+func TestLockHashWithVars(t *testing.T) {
+	ddl := func(db, topicPrefix, group string) string {
+		return "CREATE TABLE " + db + ".k\n(\n    `id` UInt64\n)\nENGINE = Kafka SETTINGS kafka_topic_list = '" +
+			topicPrefix + "limits.v2', kafka_group_name = '" + group + "'"
+	}
+	hash := func(db, prefix, group, topic string) string {
+		return LockHash(ddl(db, prefix+topic, group+"dwh-v2"), db, nil, []Var{
+			{Name: "KAFKA_CONSUMER_TOPIC_PREFIX", Value: prefix}, {Name: "KAFKA_GROUP_PREFIX", Value: group},
+		})
+	}
+	local := hash("local", "dev.", "local.", "")
+	if prod := hash("prod", "prod.", "", ""); prod != local {
+		t.Fatal("hash depends on the values of dump.vars")
+	}
+	if changed := hash("prod", "prod.", "", "x"); changed == local {
+		t.Fatal("a changed topic must change the hash")
 	}
 }
 

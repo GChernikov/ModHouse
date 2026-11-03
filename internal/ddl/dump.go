@@ -1,9 +1,11 @@
 package ddl
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -35,11 +37,41 @@ func Replace(ddl string, rules []Rule) string {
 	return ddl
 }
 
-// LockHash is the schema.lock hash of an object: its SHOW CREATE output with database
-// prefixes stripped and the project rules applied (so that environment values such as
-// broker lists become placeholders), normalised and hashed.
-func LockHash(raw, db string, rules []Rule) string {
-	return Hash(Normalise(Replace(stripDB(raw, db), rules), db))
+// Var is a variable whose value dump turns back into ${Name} (dump.vars in
+// modhouse.yaml).
+type Var struct {
+	Name, Value string
+}
+
+// ReverseVars replaces the values of vars inside single-quoted string literals with
+// ${Name} placeholders, longest values first. Empty values are skipped.
+func ReverseVars(ddl string, vars []Var) string {
+	vars = slices.DeleteFunc(slices.Clone(vars), func(v Var) bool { return v.Value == "" })
+	if len(vars) == 0 {
+		return ddl
+	}
+	slices.SortStableFunc(vars, func(a, b Var) int { return cmp.Compare(len(b.Value), len(a.Value)) })
+	pairs := make([]string, 0, 2*len(vars))
+	for _, v := range vars {
+		pairs = append(pairs, v.Value, "${"+v.Name+"}")
+	}
+	r := strings.NewReplacer(pairs...)
+
+	return mapLiterals(ddl, func(lit string) string { return r.Replace(lit) })
+}
+
+// LockHash is the schema.lock hash of an object (docs/spec/MODULE_FORMAT.md,
+// "schema.lock"): its SHOW CREATE output with database prefixes stripped, the project
+// rules applied and the values of vars reversed into placeholders; the placeholders of
+// vars are then removed, so that the hash is the same on environments with other (or
+// empty) values; finally normalised and hashed.
+func LockHash(raw, db string, rules []Rule, vars []Var) string {
+	ddl := ReverseVars(Replace(stripDB(raw, db), rules), vars)
+	for _, v := range vars {
+		ddl = strings.ReplaceAll(ddl, "${"+v.Name+"}", "")
+	}
+
+	return Hash(Normalise(ddl, db))
 }
 
 // ErrHiddenPassword is returned by Transform when ClickHouse redacted a password and no
@@ -63,6 +95,8 @@ type TransformOptions struct {
 	// because a dictionary query does not resolve unqualified names in its DB.
 	DatabaseVar string
 	Rules       []Rule
+	// Vars are reversed into placeholders after the rules (ReverseVars).
+	Vars []Var
 }
 
 var (
@@ -88,11 +122,33 @@ func Transform(raw string, o TransformOptions) (string, error) {
 	ddl = definerRe.ReplaceAllString(ddl, "")
 	ddl = replicatedArgs(ddl, o.DB, o.ReplicatedArgs)
 	ddl = Replace(ddl, o.Rules)
+	ddl = ReverseVars(ddl, o.Vars)
 	if strings.Contains(ddl, "'[HIDDEN]'") {
 		return "", ErrHiddenPassword
 	}
 
 	return ddl + ";\n", nil
+}
+
+// mapLiterals applies fn to every single-quoted literal of ddl (quotes included).
+func mapLiterals(ddl string, fn func(lit string) string) string {
+	var (
+		b     strings.Builder
+		start int
+	)
+	for i := 0; i < len(ddl); i++ {
+		if ddl[i] != '\'' {
+			continue
+		}
+		b.WriteString(ddl[start:i])
+		end := literalEnd(ddl, i)
+		b.WriteString(fn(ddl[i:end]))
+		start = end
+		i = end - 1
+	}
+	b.WriteString(ddl[start:])
+
+	return b.String()
 }
 
 // rewriteDB walks the DDL: outside single-quoted literals it strips qualifications
