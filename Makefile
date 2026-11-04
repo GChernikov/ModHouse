@@ -4,18 +4,28 @@ OUT_DIR    := ./bin
 VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LD_FLAGS   := -s -w -X github.com/gchernikov/modhouse.Version=$(VERSION)
 
-# ClickHouse for integration / e2e tests
-CH_VERSION ?= 25.3
-TOPOLOGY   ?= single
-COMPOSE     = CH_VERSION=$(CH_VERSION) docker compose -f docker/$(TOPOLOGY)/compose.yml -p modhouse-$(TOPOLOGY)
-CH_PASSWORD = modhouse
+# ClickHouse for integration / e2e tests. PORT_OFFSET shifts the host ports and
+# PROJECT_SUFFIX names the compose project, so that several environments can run at
+# once (ci-local).
+CH_VERSION     ?= 25.3
+TOPOLOGY       ?= single
+PORT_OFFSET    ?= 0
+PROJECT_SUFFIX ?=
+COMPOSE_PROJECT = modhouse-$(TOPOLOGY)$(if $(PROJECT_SUFFIX),-$(PROJECT_SUFFIX))
 ifeq ($(TOPOLOGY),cluster)
-MODHOUSE_TEST_DSN ?= clickhouse://default:$(CH_PASSWORD)@localhost:29000/modhouse
-MODHOUSE_TEST_HTTP_URL ?= http://localhost:28123
+CH_PORT       = $(shell echo $$((29000 + $(PORT_OFFSET))))
+CH_HTTP_PORT  = $(shell echo $$((28123 + $(PORT_OFFSET))))
+CH2_PORT      = $(shell echo $$((29001 + $(PORT_OFFSET))))
+CH2_HTTP_PORT = $(shell echo $$((28124 + $(PORT_OFFSET))))
 else
-MODHOUSE_TEST_DSN ?= clickhouse://default:$(CH_PASSWORD)@localhost:19000/modhouse
-MODHOUSE_TEST_HTTP_URL ?= http://localhost:18123
+CH_PORT       = $(shell echo $$((19000 + $(PORT_OFFSET))))
+CH_HTTP_PORT  = $(shell echo $$((18123 + $(PORT_OFFSET))))
 endif
+COMPOSE     = CH_VERSION=$(CH_VERSION) CH_PORT=$(CH_PORT) CH_HTTP_PORT=$(CH_HTTP_PORT) CH2_PORT=$(CH2_PORT) \
+	CH2_HTTP_PORT=$(CH2_HTTP_PORT) docker compose -f docker/$(TOPOLOGY)/compose.yml -p $(COMPOSE_PROJECT)
+CH_PASSWORD = modhouse
+MODHOUSE_TEST_DSN      ?= clickhouse://default:$(CH_PASSWORD)@localhost:$(CH_PORT)/modhouse
+MODHOUSE_TEST_HTTP_URL ?= http://localhost:$(CH_HTTP_PORT)
 TEST_ENV = MODHOUSE_TEST_DSN=$(MODHOUSE_TEST_DSN) MODHOUSE_TEST_TOPOLOGY=$(TOPOLOGY) MODHOUSE_TEST_CLUSTER=modhouse \
 	MODHOUSE_TEST_HTTP_URL=$(MODHOUSE_TEST_HTTP_URL)
 
@@ -47,8 +57,10 @@ test:
 test-integration:
 	$(V)$(TEST_ENV) go test -race -tags integration -count=1 ./...
 
-.PHONY: test-e2e
+.PHONY: test-e2e test-e2e-run
 test-e2e: build
+	$(V)$(MAKE) --no-print-directory test-e2e-run
+test-e2e-run:
 	$(V)$(TEST_ENV) MODHOUSE_BIN=$(abspath $(OUT_DIR))/modhouse go test -tags e2e -count=1 ./e2e/...
 
 # up / down / wait: TOPOLOGY=single|cluster, CH_VERSION=25.3|25.8|latest
@@ -74,21 +86,28 @@ down-cluster:
 snapshot:
 	$(V)go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION) release --snapshot --clean
 
-# ci-local mirrors .github/workflows/ci.yml: lint, unit tests, GoReleaser snapshot and the
-# integration / e2e matrix against ClickHouse in Docker. CI_VERSIONS / CI_TOPOLOGIES
-# narrow the matrix, e.g. `make ci-local CI_VERSIONS=latest CI_TOPOLOGIES=cluster`.
+# ci-local mirrors .github/workflows/ci.yml: lint, unit tests and the integration / e2e
+# matrix against ClickHouse in Docker. The environments of the matrix run in parallel
+# (CI_JOBS at a time, own compose project and ports, log in .ci-local/); CI_VERSIONS /
+# CI_TOPOLOGIES narrow the matrix, e.g. `make ci-local CI_VERSIONS=latest
+# CI_TOPOLOGIES=cluster`. The GoReleaser snapshot is not part of it: `make snapshot`.
 CI_VERSIONS   ?= 25.3 25.8 latest
 CI_TOPOLOGIES ?= single cluster
+CI_JOBS       ?= 6
 
-.PHONY: ci-local
-ci-local: lint test snapshot
-	$(V)set -e; for v in $(CI_VERSIONS); do for t in $(CI_TOPOLOGIES); do \
-		echo "=== ClickHouse $$v, $$t"; \
-		$(MAKE) up CH_VERSION=$$v TOPOLOGY=$$t; \
-		if $(MAKE) test-integration test-e2e CH_VERSION=$$v TOPOLOGY=$$t; then \
-			$(MAKE) down CH_VERSION=$$v TOPOLOGY=$$t; \
-		else \
-			$(MAKE) down CH_VERSION=$$v TOPOLOGY=$$t; exit 1; \
-		fi; \
-	done; done
-	$(V)echo "=== ci-local: all green"
+.PHONY: ci-local ci-env
+ci-local: lint test build
+	$(V)mkdir -p .ci-local
+	$(V)i=0; for v in $(CI_VERSIONS); do for t in $(CI_TOPOLOGIES); do echo "$$v $$t $$i"; i=$$((i + 1)); done; done | \
+	xargs -P $(CI_JOBS) -L 1 sh -c 'log=.ci-local/$$0-$$1.log; s=$$(date +%s); \
+		if $(MAKE) --no-print-directory ci-env CH_VERSION=$$0 TOPOLOGY=$$1 PORT_OFFSET=$$(($$2 * 10)) \
+			PROJECT_SUFFIX=$$(echo $$0 | tr -d .) >$$log 2>&1; \
+		then echo "=== ok   ClickHouse $$0, $$1 ($$(($$(date +%s) - s))s)"; \
+		else echo "=== FAIL ClickHouse $$0, $$1 ($$log)"; tail -40 $$log; exit 1; fi' \
+	&& echo "=== ci-local: all green"
+
+# ci-env: one environment of the matrix: up, integration + e2e tests, down (always).
+ci-env:
+	$(V)$(MAKE) --no-print-directory up; status=0; \
+	$(MAKE) --no-print-directory test-integration test-e2e-run || status=$$?; \
+	$(MAKE) --no-print-directory down; exit $$status

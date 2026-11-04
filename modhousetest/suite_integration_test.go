@@ -146,6 +146,7 @@ func cases(rep *modhousetest.Report) map[string]string {
 }
 
 func TestSuite(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	s := p.suite(t)
 	if s.HTTP == nil {
@@ -195,6 +196,7 @@ func TestSuite(t *testing.T) {
 }
 
 func TestSuiteSelectionAndSafety(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	if _, err := p.db.ExecContext(t.Context(), "INSERT INTO users VALUES (7, 'keep', 0)"); err != nil {
 		t.Fatal(err)

@@ -14,6 +14,7 @@ import (
 )
 
 func TestScratch(t *testing.T) {
+	t.Parallel()
 	env := chtest.LoadEnv(t)
 	admin := chtest.Open(t, env)
 	e := &testenv.Env{Admin: admin, Open: func(ctx context.Context, name string) (*sql.DB, error) {

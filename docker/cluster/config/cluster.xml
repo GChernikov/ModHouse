@@ -29,6 +29,10 @@
         <shard>01</shard>
         <replica from_env="CH_REPLICA"/>
     </macros>
+    <!-- tests run ON CLUSTER DDL of separate databases in parallel (default: 1) -->
+    <distributed_ddl>
+        <pool_size>8</pool_size>
+    </distributed_ddl>
     <!-- required for KeeperMap (modhouse lock) -->
     <keeper_map_path_prefix>/keeper_map_tables</keeper_map_path_prefix>
 </clickhouse>

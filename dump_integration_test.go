@@ -119,6 +119,7 @@ func diffOK(t *testing.T, a, b *sql.DB) {
 }
 
 func TestDumpReproducesSchema(t *testing.T) {
+	t.Parallel()
 	env := chtest.LoadEnv(t)
 	ctx := context.Background()
 	a := chtest.Database(t, env)
@@ -230,6 +231,7 @@ func TestDumpReproducesSchema(t *testing.T) {
 }
 
 func TestVerifyMissingAndPlacement(t *testing.T) {
+	t.Parallel()
 	env := chtest.LoadEnv(t)
 	ctx := context.Background()
 	db := chtest.Database(t, env)
@@ -281,6 +283,7 @@ func TestVerifyMissingAndPlacement(t *testing.T) {
 }
 
 func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
+	t.Parallel()
 	env := chtest.LoadEnv(t)
 	ctx := context.Background()
 	base := shopFS(env)
@@ -307,47 +310,61 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 		t.Fatalf("want ErrDatabaseNotEmpty, got %v", err)
 	}
 	refreshed := withDump(head, d)
+	// upgraded installs schema(base) + migrations(HEAD as fsys) into a new database.
+	upgraded := func(t *testing.T, fsys fstest.MapFS) *sql.DB {
+		t.Helper()
+		db := chtest.Database(t, env)
+		for _, step := range []fstest.MapFS{base, fsys} {
+			if _, err := shopEngine(t, env, db, step).Install(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		return db
+	}
 
 	// schema(base) + migrations(HEAD) == schema(HEAD) after the refresh.
-	upgraded := chtest.Database(t, env)
-	if _, err := shopEngine(t, env, upgraded, base).Install(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := shopEngine(t, env, upgraded, refreshed).Install(ctx); err != nil {
-		t.Fatal(err)
-	}
-	fresh := chtest.Database(t, env)
-	if _, err := shopEngine(t, env, fresh, refreshed).Install(ctx); err != nil {
-		t.Fatal(err)
-	}
-	diffOK(t, upgraded, fresh)
+	t.Run("consistent after refresh", func(t *testing.T) {
+		t.Parallel()
+		fresh := chtest.Database(t, env)
+		if _, err := shopEngine(t, env, fresh, refreshed).Install(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		diffOK(t, upgraded(t, refreshed), fresh)
+	})
 
-	// Before the refresh they differ.
-	stale := chtest.Database(t, env)
-	if _, err := shopEngine(t, env, stale, head).Install(ctx); err != nil {
-		t.Fatal(err)
-	}
-	rep, err := modhouse.Diff(ctx, upgraded, stale, modhouse.StateTables{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(rep.OnlySource, []string{"refunds"}) || len(rep.Different) != 1 || rep.Different[0].Object != "orders" {
-		t.Fatalf("diff before refresh: %+v", rep)
-	}
+	t.Run("different before refresh", func(t *testing.T) {
+		t.Parallel()
+		stale := chtest.Database(t, env)
+		if _, err := shopEngine(t, env, stale, head).Install(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := modhouse.Diff(t.Context(), upgraded(t, refreshed), stale, modhouse.StateTables{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(rep.OnlySource, []string{"refunds"}) || len(rep.Different) != 1 ||
+			rep.Different[0].Object != "orders" {
+			t.Fatalf("diff before refresh: %+v", rep)
+		}
+	})
 
 	// The refreshed lock lets a database migrated by another tool be adopted.
-	adoptable := chtest.Database(t, env)
-	for _, p := range slices.Sorted(maps.Keys(refreshed)) {
-		if !strings.HasPrefix(p, "shop/schema/") {
-			continue
+	t.Run("adopt with the refreshed lock", func(t *testing.T) {
+		t.Parallel()
+		adoptable := chtest.Database(t, env)
+		for _, p := range slices.Sorted(maps.Keys(refreshed)) {
+			if !strings.HasPrefix(p, "shop/schema/") {
+				continue
+			}
+			sql := strings.NewReplacer("${CH_DB}", dbName(t, adoptable), "${CH_PASSWORD}", "modhouse",
+				"${KAFKA_BROKERS}", "kafka:9092").Replace(string(refreshed[p].Data))
+			if _, err := adoptable.ExecContext(t.Context(), sql); err != nil {
+				t.Fatalf("%s: %v", p, err)
+			}
 		}
-		sql := strings.NewReplacer("${CH_DB}", dbName(t, adoptable), "${CH_PASSWORD}", "modhouse",
-			"${KAFKA_BROKERS}", "kafka:9092").Replace(string(refreshed[p].Data))
-		if _, err := adoptable.ExecContext(t.Context(), sql); err != nil {
-			t.Fatalf("%s: %v", p, err)
+		if _, err := shopEngine(t, env, adoptable, refreshed).Adopt(t.Context()); err != nil {
+			t.Fatalf("adopt with the refreshed lock: %v", err)
 		}
-	}
-	if _, err := shopEngine(t, env, adoptable, refreshed).Adopt(ctx); err != nil {
-		t.Fatalf("adopt with the refreshed lock: %v", err)
-	}
+	})
 }

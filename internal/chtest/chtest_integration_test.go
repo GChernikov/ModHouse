@@ -10,6 +10,7 @@ import (
 )
 
 func TestEnvironment(t *testing.T) {
+	t.Parallel()
 	env := chtest.LoadEnv(t)
 	db := chtest.Open(t, env)
 	ctx := context.Background()

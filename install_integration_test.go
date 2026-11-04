@@ -188,6 +188,7 @@ func want[T any](t *testing.T, what string, got, want T) {
 }
 
 func TestInstallFreshThenNoop(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	eng := f.engine(t)
 
@@ -207,6 +208,7 @@ func TestInstallFreshThenNoop(t *testing.T) {
 }
 
 func TestInstallSkipTagAndDryRun(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	eng := f.engine(t)
 
@@ -224,6 +226,7 @@ func TestInstallSkipTagAndDryRun(t *testing.T) {
 }
 
 func TestManagedUpgradeEditedAndOutOfOrder(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	install(t, f.engine(t))
 
@@ -259,6 +262,7 @@ func TestManagedUpgradeEditedAndOutOfOrder(t *testing.T) {
 }
 
 func TestFailedMigrationIsRetried(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	install(t, f.engine(t))
 
@@ -285,6 +289,7 @@ func TestFailedMigrationIsRetried(t *testing.T) {
 }
 
 func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	// Another migrator created the schema.
 	for _, p := range []string{
@@ -353,6 +358,7 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 }
 
 func TestAdoptMissingObjects(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.exec(t, string(f.fs["core/schema/01_table/users.sql"].Data))
 	_, err := f.engine(t).Adopt(context.Background(), modhouse.Modules("core"))
@@ -364,6 +370,7 @@ func TestAdoptMissingObjects(t *testing.T) {
 }
 
 func TestRollbackAndReapply(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	install(t, f.engine(t))
 	ctx := context.Background()
@@ -415,6 +422,7 @@ func TestRollbackAndReapply(t *testing.T) {
 // TestConcurrentInstall: two runs on a fresh and on an adoptable database; exactly one
 // applies, the other waits for the lock, re-plans and finds nothing to do.
 func TestConcurrentInstall(t *testing.T) {
+	t.Parallel()
 	t.Run("fresh", func(t *testing.T) {
 		concurrentInstall(t, nil, nil, 5)
 	})
@@ -484,6 +492,7 @@ func concurrentInstall(t *testing.T, opts []modhouse.Option, setup func(*fixture
 // = 'never_throw' would not see an ON CLUSTER statement fail on another host; modhouse sets
 // 'throw' per query, so the failure on ch2 fails the migration.
 func TestOnClusterWaitsForAllHosts(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	if !f.env.IsCluster() {
 		t.Skip("needs cluster topology")
@@ -525,6 +534,7 @@ func TestOnClusterWaitsForAllHosts(t *testing.T) {
 }
 
 func TestLockTimeoutAndUnlock(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	if !f.env.IsCluster() {
 		t.Skip("the Keeper lock needs cluster topology")
@@ -547,6 +557,7 @@ func TestLockTimeoutAndUnlock(t *testing.T) {
 }
 
 func TestStaleLockTakeover(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	if !f.env.IsCluster() {
 		t.Skip("the Keeper lock needs cluster topology")

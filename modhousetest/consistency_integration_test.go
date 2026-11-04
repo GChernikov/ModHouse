@@ -103,6 +103,7 @@ func problems(rep *modhousetest.ConsistencyReport) map[string]string {
 }
 
 func TestConsistency(t *testing.T) {
+	t.Parallel()
 	c := newConsistencyEnv(t)
 	baseFiles := map[string]string{
 		"core/schema/01_table/users.sql": "CREATE TABLE IF NOT EXISTS users@on (id UInt64, name String) " +
@@ -128,7 +129,8 @@ func TestConsistency(t *testing.T) {
 	c.refresh(t, base, "")
 
 	// head builds a variant of base with extra files.
-	head := func(extra ...map[string]string) string {
+	head := func(t *testing.T, extra ...map[string]string) string {
+		t.Helper()
 		dir := t.TempDir()
 		if err := os.CopyFS(dir, os.DirFS(base)); err != nil {
 			t.Fatal(err)
@@ -140,35 +142,50 @@ func TestConsistency(t *testing.T) {
 		return dir
 	}
 
-	if rep := c.check(t, base, head()); !rep.Unchanged || !rep.OK() {
-		t.Fatalf("unchanged: %+v", rep)
-	}
+	// The cases are independent: each builds its own head and scratch databases.
+	t.Run("unchanged", func(t *testing.T) {
+		t.Parallel()
+		if rep := c.check(t, base, head(t)); !rep.Unchanged || !rep.OK() {
+			t.Fatalf("unchanged: %+v", rep)
+		}
+	})
 
-	good := head(migration)
-	c.refresh(t, good, base)
-	rep := c.check(t, base, good)
-	if !rep.OK() || len(rep.Modules) != 2 {
-		t.Fatalf("migration + schema refresh: %v", problems(rep))
-	}
+	t.Run("migration and schema refresh", func(t *testing.T) {
+		t.Parallel()
+		good := head(t, migration)
+		c.refresh(t, good, base)
+		if rep := c.check(t, base, good); !rep.OK() || len(rep.Modules) != 2 {
+			t.Fatalf("migration + schema refresh: %v", problems(rep))
+		}
+	})
 
 	// The migration without a schema refresh: the upgraded database has the column.
 	// reports installs core as its dependency and sees the same difference.
-	got := problems(c.check(t, base, head(migration)))
-	if !strings.Contains(got["core"], "object users: DDL mismatch") ||
-		!strings.Contains(got["reports"], "object users: DDL mismatch") {
-		t.Fatalf("forgotten refresh: %v", got)
-	}
+	t.Run("forgotten refresh", func(t *testing.T) {
+		t.Parallel()
+		got := problems(c.check(t, base, head(t, migration)))
+		if !strings.Contains(got["core"], "object users: DDL mismatch") ||
+			!strings.Contains(got["reports"], "object users: DDL mismatch") {
+			t.Fatalf("forgotten refresh: %v", got)
+		}
+	})
 
 	// schema/ edited by hand without a migration, schema.lock stale.
-	got = problems(c.check(t, base, head(newSchema)))
-	if !strings.Contains(got["core"], "object users: DDL mismatch") ||
-		!strings.Contains(got["core"], "schema.lock: core/users: differs from a fresh install") {
-		t.Fatalf("forgotten migration: %v", got)
-	}
+	t.Run("forgotten migration", func(t *testing.T) {
+		t.Parallel()
+		got := problems(c.check(t, base, head(t, newSchema)))
+		if !strings.Contains(got["core"], "object users: DDL mismatch") ||
+			!strings.Contains(got["core"], "schema.lock: core/users: differs from a fresh install") {
+			t.Fatalf("forgotten migration: %v", got)
+		}
+	})
 
 	// schema/ and the migration agree, but schema.lock is the old one.
-	got = problems(c.check(t, base, head(migration, newSchema)))
-	if strings.Contains(got["core"], "DDL mismatch") || !strings.Contains(got["core"], "schema.lock: core/users") {
-		t.Fatalf("stale schema.lock: %v", got)
-	}
+	t.Run("stale schema.lock", func(t *testing.T) {
+		t.Parallel()
+		got := problems(c.check(t, base, head(t, migration, newSchema)))
+		if strings.Contains(got["core"], "DDL mismatch") || !strings.Contains(got["core"], "schema.lock: core/users") {
+			t.Fatalf("stale schema.lock: %v", got)
+		}
+	})
 }
