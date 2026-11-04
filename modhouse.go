@@ -106,6 +106,10 @@ func (e *Engine) validate(p *Project, ro runOptions) (*ValidationReport, error) 
 	return &ValidationReport{Modules: order, Violations: rules.Run(c, e.rules())}, nil
 }
 
+// RuleEnabled reports whether the rule name is not turned off with DisableRules; the
+// database-level rules (layer_dependencies) are run by modhousetest.
+func (e *Engine) RuleEnabled(name string) bool { return !e.opts.disabled[name] }
+
 // rules returns the enabled built-in and custom rules.
 func (e *Engine) rules() []Rule {
 	var out []Rule

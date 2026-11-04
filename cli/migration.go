@@ -27,6 +27,9 @@ func (a *app) newCommand() *cobra.Command {
 		Short: "Create modules_dir/M/migrations/<UTC timestamp>_<description>.sql",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.checkFormat(); err != nil {
+				return err
+			}
 			desc := strings.Join(args, "_")
 			if strings.ContainsAny(desc, `/\`) || strings.ContainsFunc(desc, func(r rune) bool { return r <= ' ' }) {
 				return fmt.Errorf("%w: invalid description %q, no path separators or whitespace", errUsage, desc)
@@ -49,7 +52,7 @@ func (a *app) newCommand() *cobra.Command {
 			}
 			path := filepath.Join(dir, version+"_"+desc+".sql")
 			header := fmt.Sprintf("-- %s: %s\n-- Statements must be idempotent (IF [NOT] EXISTS). "+
-				"Add a \"-- +goose Down\" section to allow rollback.\n\n", m.Name, desc)
+				"Add a goose Down section to allow rollback.\n\n", m.Name, desc)
 			if err := os.WriteFile(path, []byte(header), 0o644); err != nil { //nolint:gosec // source file
 				return err
 			}
@@ -72,6 +75,9 @@ func (a *app) migrationCommand() *cobra.Command {
 		Short: "Rename migrations to fresh timestamps newer than all others, keeping their order",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.checkFormat(); err != nil {
+				return err
+			}
 			p, err := a.project(cmd)
 			if err != nil {
 				return err

@@ -229,4 +229,15 @@ func TestSuiteSelectionAndSafety(t *testing.T) {
 	if _, ok := got["core/scenario/basic/count"]; ok || rep.Failures() != 1 || got["reports/layer/report_secret"] == "" {
 		t.Fatalf("read-only run: %v", got)
 	}
+
+	// rules.layer_dependencies.enabled: false drops the layer cases.
+	s.Options = append(s.Options, modhouse.DisableRules("layer_dependencies"))
+	if rep, err = s.Execute(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for c := range cases(rep) {
+		if strings.Contains(c, "/layer/") {
+			t.Fatalf("layer case %s with layer_dependencies disabled", c)
+		}
+	}
 }

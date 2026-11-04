@@ -94,6 +94,7 @@ func TestErrors(t *testing.T) {
 		want string
 	}{
 		"bad format":     {[]string{"--config", cfg, "validate", "--format", "xml"}, 1, "not supported"},
+		"text only":      {[]string{"--config", cfg, "--format", "json", "new", "migration", "--module", "core", "x"}, 1, "not supported"},
 		"missing config": {[]string{"--config", filepath.Join(t.TempDir(), "x.yaml"), "validate"}, 1, "no such file"},
 		"unknown module": {[]string{"--config", cfg, "validate", "--module", "nope"}, 1, `unknown module "nope"`},
 		"no connection":  {[]string{"--config", cfg, "--dsn", "", "status"}, 1, "no connection"},
@@ -120,6 +121,10 @@ func TestNewMigrationAndRebase(t *testing.T) {
 	created := strings.TrimSpace(out)
 	if !regexp.MustCompile(`modules/reports/migrations/\d{14}_add_daily\.sql$`).MatchString(filepath.ToSlash(created)) {
 		t.Fatalf("created %q", created)
+	}
+	// goose takes every comment line containing "+goose" for an annotation.
+	if data, err := os.ReadFile(created); err != nil || strings.Contains(string(data), "+goose") {
+		t.Fatalf("header of the new migration (%v):\n%s", err, data)
 	}
 	if c, _, e := run(t, "--config", cfg, "new", "migration", "--module", "nope", "x"); c != 1 ||
 		!strings.Contains(e, "unknown module") {

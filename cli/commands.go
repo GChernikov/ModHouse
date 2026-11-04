@@ -341,6 +341,9 @@ func (a *app) unlockCommand() *cobra.Command {
 		Short: "Delete the lock row unconditionally (after a crashed run)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := a.checkFormat(); err != nil {
+				return err
+			}
 			eng, done, err := a.engine(cmd.Context(), true)
 			if err != nil {
 				return err

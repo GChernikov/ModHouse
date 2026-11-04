@@ -146,9 +146,11 @@ func (s *Suite) Execute(ctx context.Context) (*Report, error) {
 	for _, t := range tables {
 		existing[t.Name] = true
 	}
-	deps, err := ddl.ReadDependencies(ctx, s.DB)
-	if err != nil {
-		return nil, err
+	var deps *ddl.Dependencies
+	if eng.RuleEnabled("layer_dependencies") {
+		if deps, err = ddl.ReadDependencies(ctx, s.DB); err != nil {
+			return nil, err
+		}
 	}
 
 	r := &runner{s: s, inv: inv}
@@ -172,7 +174,7 @@ type runner struct {
 }
 
 func (r *runner) module(ctx context.Context, mr *ModuleReport, m modhouse.InventoryModule, t *moduleTests,
-	existing map[string]bool, deps *ddl.Dependencies,
+	existing map[string]bool, deps *ddl.Dependencies, // nil: layer_dependencies is disabled
 ) error {
 	timeout := r.s.Timeout
 	if timeout == 0 {
@@ -196,7 +198,9 @@ func (r *runner) module(ctx context.Context, mr *ModuleReport, m modhouse.Invent
 			mr.Cases = append(mr.Cases, r.scenario(ctx, sc)...)
 		}
 	}
-	mr.Cases = append(mr.Cases, r.layers(m, deps)...)
+	if deps != nil {
+		mr.Cases = append(mr.Cases, r.layers(m, deps)...)
+	}
 
 	return ctx.Err()
 }

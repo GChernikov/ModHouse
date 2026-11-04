@@ -104,7 +104,7 @@ func TestLoadPathsAndEnv(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "modhouse.yaml")
 	if err := os.WriteFile(path, []byte("modules_dir: dwh\nrules: {idempotent_ddl: {enabled: false}, "+
-		"single_consumer: {enabled: true, sources: {names: [raw_*]}}}\n"), 0o600); err != nil {
+		"single_consumer: {enabled: false, sources: {names: [raw_*]}}}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := config.Load(path, false, env(nil))
@@ -117,6 +117,12 @@ func TestLoadPathsAndEnv(t *testing.T) {
 	if err := c.CheckRules(); err != nil {
 		t.Fatal(err)
 	}
+	on := true
+	c.Rules["single_consumer"] = config.Rule{Enabled: &on}
+	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "not implemented yet") {
+		t.Fatalf("planned rule turned on: %v", err)
+	}
+	delete(c.Rules, "single_consumer")
 	c.Rules["mine"] = config.Rule{}
 	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "mine") {
 		t.Fatalf("unknown rule accepted: %v", err)

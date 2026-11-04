@@ -332,16 +332,28 @@ var BuiltinRules = []string{
 	"module_visibility", "external_engines_tagged", "layer_dependencies", "single_consumer",
 }
 
-// CheckRules reports rules in the config that are neither built in nor in custom.
+// PlannedRules are the built-in rules of v0.2: they may be turned off, but turning one
+// on is an error until it is implemented.
+var PlannedRules = []string{"no_foreign_writes", "module_visibility", "external_engines_tagged", "single_consumer"}
+
+// CheckRules reports rules in the config that are neither built in nor in custom, and
+// planned rules turned on.
 func (c *Config) CheckRules(custom ...string) error {
-	var unknown []string
+	var unknown, planned []string
 	for _, name := range slices.Sorted(maps.Keys(c.Rules)) {
-		if !slices.Contains(BuiltinRules, name) && !slices.Contains(custom, name) {
+		switch {
+		case slices.Contains(custom, name):
+		case !slices.Contains(BuiltinRules, name):
 			unknown = append(unknown, name)
+		case slices.Contains(PlannedRules, name) && c.Rules[name].Enabled != nil && *c.Rules[name].Enabled:
+			planned = append(planned, name)
 		}
 	}
 	if len(unknown) > 0 {
 		return fmt.Errorf("%w: unknown rules: %s", ErrInvalid, strings.Join(unknown, ", "))
+	}
+	if len(planned) > 0 {
+		return fmt.Errorf("%w: rules not implemented yet (v0.2): %s", ErrInvalid, strings.Join(planned, ", "))
 	}
 
 	return nil
