@@ -219,13 +219,15 @@ func (r *run) planRepeatables(m *Module, snap *snapshot, step Step) ([]*Repeatab
 }
 
 // planAdopt plans Adopt (CLI.md, "adopt"): selected modules must not be installed and
-// must have schema/, preconditions must hold and every schema object must exist.
+// must have schema/ (an empty module is adopted with nothing to compare), preconditions
+// must hold and every schema object must exist.
 func (r *run) planAdopt(ctx context.Context, snap *snapshot, applyRepeatables bool) (*Plan, error) {
 	var bad NotAdoptableError
 	for _, name := range r.order {
 		switch {
 		case snap.journal.Module(name).Installed():
 			bad.Installed = append(bad.Installed, name)
+		case len(r.p.Module(name).SQLFiles()) == 0:
 		case len(r.p.Module(name).SchemaFiles()) == 0:
 			bad.NoSchema = append(bad.NoSchema, name)
 		}

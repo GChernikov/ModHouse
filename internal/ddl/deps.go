@@ -3,6 +3,7 @@ package ddl
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -31,7 +32,15 @@ type Dependencies struct {
 	On map[string][]string
 	// Errors are the objects whose query ClickHouse could not explain.
 	Errors map[string]error
+	// Unexplained are the objects whose query this server cannot put through EXPLAIN
+	// QUERY TREE at all (NOT_IMPLEMENTED: the query turns the analyzer off, which 25.x
+	// does not override), with the reason. On still has their MV target and loading
+	// dependencies.
+	Unexplained map[string]string
 }
+
+// codeNotImplemented is ClickHouse's NOT_IMPLEMENTED.
+const codeNotImplemented = 48
 
 var (
 	// queryParam is a parameter of a parameterised view: {name:Type}.
@@ -64,7 +73,9 @@ func ReadDependencies(ctx context.Context, c Conn) (*Dependencies, error) {
 	for _, o := range objects {
 		exists[o.name] = true
 	}
-	d := &Dependencies{On: make(map[string][]string), Errors: make(map[string]error)}
+	d := &Dependencies{
+		On: make(map[string][]string), Errors: make(map[string]error), Unexplained: make(map[string]string),
+	}
 	for _, o := range objects {
 		on := o.loading
 		switch o.engine {
@@ -76,10 +87,12 @@ func ReadDependencies(ctx context.Context, c Conn) (*Dependencies, error) {
 				break
 			}
 			refs, err := explainRefs(ctx, c, o.query, db)
-			if err != nil {
+			var ex *clickhouse.Exception
+			switch {
+			case errors.As(err, &ex) && ex.Code == codeNotImplemented:
+				d.Unexplained[o.name] = err.Error()
+			case err != nil:
 				d.Errors[o.name] = err
-
-				break
 			}
 			on = append(on, refs...)
 		}

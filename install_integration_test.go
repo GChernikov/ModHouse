@@ -335,15 +335,18 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 		t.Fatalf("want NotAdoptableError, got %v", err)
 	}
 
+	// An empty module (e.g. an integration without objects yet) has nothing to compare
+	// and is adopted along.
+	f.fs["empty/module.yaml"] = &fstest.MapFile{Data: []byte("depends_on: [core]\n")}
 	auto := modhouse.WithAdopt(modhouse.AdoptConfig{Auto: true, Preconditions: []modhouse.Precondition{
 		{Name: "legacy reached X1", Query: "SELECT max(v) >= 'X1' FROM legacy"},
 	}})
-	plan := install(t, f.engine(t, auto), core)
+	plan := install(t, f.engine(t, auto), modhouse.Modules("core", "empty"))
 	if !plan.Adopt {
 		t.Fatal("install did not auto-adopt")
 	}
 	want(t, "events", f.events(t), []string{
-		"core/20260101000000 adopt", "core/20260102000000 adopt", "core/0 adopt",
+		"core/20260101000000 adopt", "core/20260102000000 adopt", "core/0 adopt", "empty/0 adopt",
 	})
 	var reps uint64
 	if err := f.db.QueryRowContext(t.Context(), "SELECT count() FROM modhouse_repeatables SETTINGS select_sequential_consistency = 1").

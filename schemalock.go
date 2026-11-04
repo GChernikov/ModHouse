@@ -17,6 +17,9 @@ func (r *run) checkLocks(ctx context.Context) error {
 	lockErr := &SchemaLockError{}
 	for _, name := range r.order {
 		m := r.p.Module(name)
+		if len(m.SchemaFiles()) == 0 {
+			continue // an empty module: nothing to compare
+		}
 		if m.Lock == nil {
 			lockErr.NoLock = append(lockErr.NoLock, name)
 

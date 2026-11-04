@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
 )
 
 func TestModuleState(t *testing.T) {
@@ -66,5 +68,33 @@ func TestQuote(t *testing.T) {
 	}
 	if got := placeholders(3); got != "(?, ?, ?)" {
 		t.Fatal(got)
+	}
+}
+
+func TestRetryKeeper(t *testing.T) {
+	keeperBackoff = time.Millisecond
+	keeper := &clickhouse.Exception{Code: codeKeeperException, Message: "Transaction failed (No node)"}
+	other := &clickhouse.Exception{Code: 60, Message: "Unknown table"}
+	for name, tc := range map[string]struct {
+		errs  []error
+		calls int
+		want  error
+	}{
+		"ok":                   {errs: []error{nil}, calls: 1},
+		"keeper then ok":       {errs: []error{keeper, keeper, nil}, calls: 3},
+		"other is not retried": {errs: []error{other, nil}, calls: 1, want: other},
+		"keeper every time":    {errs: []error{keeper, keeper, keeper, keeper, keeper, nil}, calls: 5, want: keeper},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			err := retryKeeper(t.Context(), func() error {
+				calls++
+
+				return tc.errs[calls-1]
+			})
+			if calls != tc.calls || !errors.Is(err, tc.want) {
+				t.Fatalf("calls %d, err %v; want %d, %v", calls, err, tc.calls, tc.want)
+			}
+		})
 	}
 }

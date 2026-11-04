@@ -73,6 +73,9 @@ checks:
 		"reports/schema/03_view/report_nested.sql": "CREATE OR REPLACE VIEW report_nested@on AS " +
 			"SELECT id FROM users_p32(from = {from:UInt64} - 100)",
 		"reports/schema/03_view/report_secret.sql": "CREATE OR REPLACE VIEW report_secret@on AS SELECT id FROM secret_t",
+		// A query that turns the analyzer off cannot be explained by 25.x: skipped there.
+		"reports/schema/03_view/report_old.sql": "CREATE OR REPLACE VIEW report_old@on AS SELECT id FROM users " +
+			"SETTINGS allow_experimental_analyzer = 0",
 		"reports/schema/04_mv/daily_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS daily_mv@on TO daily AS " +
 			"SELECT id, dictGet('users_dict', 'name', id) AS name FROM users",
 		"bad/schema/01_table/bad_src.sql": "CREATE TABLE IF NOT EXISTS bad_src@on (id UInt64, name String, " +
@@ -81,7 +84,10 @@ checks:
 		"bad/schema/03_view/bad_p.sql": "CREATE OR REPLACE VIEW bad_p@on AS SELECT id FROM users_v WHERE id > {min:UInt64}",
 		"bad/schema/03_view/bad_dict.sql": "CREATE OR REPLACE VIEW bad_dict@on AS " +
 			"SELECT dictGetString('users_dict', 'name', id) AS n FROM bad_src",
-		"bad/schema/04_mv/bad_mv.sql":      "CREATE MATERIALIZED VIEW IF NOT EXISTS bad_mv@on TO users AS SELECT id, name, score FROM bad_src",
+		"bad/schema/04_mv/bad_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS bad_mv@on TO users AS SELECT id, name, score FROM bad_src",
+		// Its TO target is checked also where its query cannot be explained.
+		"bad/schema/04_mv/bad_old_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS bad_old_mv@on TO users AS " +
+			"SELECT id, name, score FROM bad_src SETTINGS allow_experimental_analyzer = 0",
 		"bad/schema/03_view/missing_v.sql": "CREATE OR REPLACE VIEW missing_v@on AS SELECT 1",
 	} {
 		p.fs[name] = &fstest.MapFile{Data: []byte(content)}
@@ -164,6 +170,7 @@ func TestSuite(t *testing.T) {
 		"core/scenario/basic/json", "core/scenario/basic/dict",
 		"core/layer/users_dict", "core/layer/users_v",
 		"reports/layer/daily_mv", "reports/layer/report_p", "reports/layer/report_nested", "bad/smoke/bad_v",
+		"reports/layer/report_old",
 	}
 	for _, c := range pass {
 		failure, ok := got[c]
@@ -178,6 +185,7 @@ func TestSuite(t *testing.T) {
 		"bad/layer/bad_p":                 "depends on users_v owned by core",
 		"bad/layer/bad_dict":              "depends on users_dict owned by core",
 		"bad/layer/bad_mv":                "depends on users owned by core",
+		"bad/layer/bad_old_mv":            "depends on users owned by core",
 		"reports/layer/report_secret":     "private module secret",
 	}
 	for c, want := range fail {
@@ -187,6 +195,15 @@ func TestSuite(t *testing.T) {
 	}
 	if rep.Failures() != len(fail) {
 		t.Errorf("%d failures, want %d: %v", rep.Failures(), len(fail), got)
+	}
+	// Skipped on 25.x, explained on 26.x.
+	for _, m := range rep.Modules {
+		for _, c := range m.Cases {
+			if c.Skipped != "" && (m.Name+"/"+c.Name != "reports/layer/report_old" ||
+				!strings.Contains(c.Skipped, "cannot be read on this server")) {
+				t.Errorf("case %s/%s skipped: %s", m.Name, c.Name, c.Skipped)
+			}
+		}
 	}
 	// Teardown truncated the tables declared by the modules.
 	var n uint64

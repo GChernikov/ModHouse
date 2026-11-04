@@ -196,18 +196,30 @@ func firstLine(s string) string {
 func printTests(w io.Writer, rep *modhousetest.Report) {
 	total := 0
 	for _, m := range rep.Modules {
-		failed := 0
+		failed, skipped := 0, 0
 		for _, c := range m.Cases {
-			if c.Failure == "" {
-				continue
+			switch {
+			case c.Failure != "":
+				failed++
+				fprintf(w, "FAIL %s/%s\n    %s\n", m.Name, c.Name, strings.ReplaceAll(c.Failure, "\n", "\n    "))
+			case c.Skipped != "":
+				skipped++
+				fprintf(w, "SKIP %s/%s\n    %s\n", m.Name, c.Name, strings.ReplaceAll(c.Skipped, "\n", "\n    "))
 			}
-			failed++
-			fprintf(w, "FAIL %s/%s\n    %s\n", m.Name, c.Name, strings.ReplaceAll(c.Failure, "\n", "\n    "))
 		}
 		total += len(m.Cases)
-		fprintf(w, "%s: %d passed, %d failed\n", m.Name, len(m.Cases)-failed, failed)
+		fprintf(w, "%s: %d passed, %d failed%s\n", m.Name, len(m.Cases)-failed-skipped, failed, skippedSuffix(skipped))
 	}
-	fprintf(w, "%d case(s), %d failed\n", total, rep.Failures())
+	fprintf(w, "%d case(s), %d failed%s\n", total, rep.Failures(), skippedSuffix(rep.Skips()))
+}
+
+// skippedSuffix is ", N skipped" for N > 0.
+func skippedSuffix(n int) string {
+	if n == 0 {
+		return ""
+	}
+
+	return fmt.Sprintf(", %d skipped", n)
 }
 
 func printConsistency(w io.Writer, rep *modhousetest.ConsistencyReport) {

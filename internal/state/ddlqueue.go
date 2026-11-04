@@ -2,10 +2,13 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
 )
 
 // DDLTask is an unfinished entry of system.distributed_ddl_queue on one host.
@@ -50,21 +53,71 @@ WHERE cluster = ? AND status IN ('Inactive', 'Active')
   AND (position(query, concat(' ', currentDatabase(), '.')) > 0
        OR position(query, concat(' ` + "`" + `', currentDatabase(), '` + "`" + `.')) > 0)
 ORDER BY entry, host`
-	rows, err := s.db.QueryContext(ctx, q, cluster)
+	var out []DDLTask
+	err = retryKeeper(ctx, func() error {
+		out, err = s.readDDLQueue(ctx, q, cluster)
+
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("read system.distributed_ddl_queue: %w", err)
+	}
+
+	return out, nil
+}
+
+func (s *Store) readDDLQueue(ctx context.Context, q, cluster string) ([]DDLTask, error) {
+	rows, err := s.db.QueryContext(ctx, q, cluster)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
 	var out []DDLTask
 	for rows.Next() {
 		var t DDLTask
 		if err := rows.Scan(&t.Entry, &t.Host, &t.Status, &t.Query); err != nil {
-			return nil, fmt.Errorf("read system.distributed_ddl_queue: %w", err)
+			return nil, err
 		}
 		out = append(out, t)
 	}
 
 	return out, rows.Err()
+}
+
+// codeKeeperException is ClickHouse's KEEPER_EXCEPTION.
+const codeKeeperException = 999
+
+// keeperRetries bounds the attempts of retryKeeper; keeperBackoff is the pause before
+// the second attempt and grows linearly.
+var (
+	keeperRetries = 5
+	keeperBackoff = 200 * time.Millisecond
+)
+
+// retryKeeper runs fn again after a Keeper error. Reading system.distributed_ddl_queue
+// lists the task nodes and then reads each one; ClickHouse removes old tasks meanwhile
+// (more than distributed_ddl.max_tasks_in_queue, default 1000), and the read fails with
+// "No node". The next read does not see the removed task.
+func retryKeeper(ctx context.Context, fn func() error) error {
+	var err error
+	for i := range keeperRetries {
+		if err = fn(); err == nil || !isKeeperError(err) || i == keeperRetries-1 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-time.After(time.Duration(i+1) * keeperBackoff):
+		}
+	}
+
+	return err
+}
+
+func isKeeperError(err error) bool {
+	var ex *clickhouse.Exception
+
+	return errors.As(err, &ex) && ex.Code == codeKeeperException
 }
 
 // clusterName expands a "{macro}" cluster name with getMacro.

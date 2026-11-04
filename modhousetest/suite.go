@@ -72,6 +72,9 @@ type Case struct {
 	Name string `json:"name"`
 	// Failure is empty for a passed case.
 	Failure string `json:"failure,omitempty"`
+	// Skipped is the reason a case could not be checked on this server (it is not a
+	// failure).
+	Skipped string `json:"skipped,omitempty"`
 }
 
 // Failures returns the number of failed cases.
@@ -88,7 +91,21 @@ func (r *Report) Failures() int {
 	return n
 }
 
-// OK reports whether every case passed.
+// Skips returns the number of skipped cases.
+func (r *Report) Skips() int {
+	n := 0
+	for _, m := range r.Modules {
+		for _, c := range m.Cases {
+			if c.Skipped != "" {
+				n++
+			}
+		}
+	}
+
+	return n
+}
+
+// OK reports whether no case failed.
 func (r *Report) OK() bool { return r.Failures() == 0 }
 
 // Run executes the suite inside a Go test: every module and case becomes a subtest.
@@ -105,6 +122,9 @@ func Run(t *testing.T, s *Suite) {
 				t.Run(c.Name, func(t *testing.T) {
 					if c.Failure != "" {
 						t.Error(c.Failure)
+					}
+					if c.Skipped != "" {
+						t.Skip(c.Skipped)
 					}
 				})
 			}
@@ -215,6 +235,9 @@ func (r *runner) layers(m modhouse.InventoryModule, deps *ddl.Dependencies) []Ca
 	for o := range deps.Errors {
 		objects[o] = r.inv.Owners[o] == m.Name
 	}
+	for o := range deps.Unexplained {
+		objects[o] = r.inv.Owners[o] == m.Name
+	}
 	var out []Case
 	for _, obj := range slices.Sorted(maps.Keys(objects)) {
 		if !objects[obj] {
@@ -236,7 +259,11 @@ func (r *runner) layers(m modhouse.InventoryModule, deps *ddl.Dependencies) []Ca
 					"by private module %s", obj, m.Name, dep, owner))
 			}
 		}
-		out = append(out, Case{Name: "layer/" + obj, Failure: strings.Join(problems, "\n")})
+		k := Case{Name: "layer/" + obj, Failure: strings.Join(problems, "\n")}
+		if reason, ok := deps.Unexplained[obj]; ok && k.Failure == "" {
+			k.Skipped = "the dependencies of its SELECT cannot be read on this server: " + reason
+		}
+		out = append(out, k)
 	}
 
 	return out
