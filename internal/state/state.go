@@ -6,6 +6,7 @@ package state
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -105,12 +106,18 @@ func (s *Store) ddlContext(ctx context.Context) context.Context {
 	return clickhouse.Context(ctx, clickhouse.WithSettings(settings))
 }
 
-// writeContext carries the settings of state writes.
+// writeContext carries the settings of state writes. Every insert is a new event:
+// replicated tables would otherwise drop a row identical to an earlier one (e.g.
+// executed → rollback → executed, or a repeatable checksum A → B → A), because insert
+// deduplication hashes the block as sent, before the event_at / applied_at defaults.
+// A unique insert_deduplication_token disables that on every version (in 26.x
+// insert_deduplicate = 0 alone no longer does: deduplicate_insert supersedes it).
 func (s *Store) writeContext(ctx context.Context) context.Context {
-	settings := make(clickhouse.Settings, len(s.cfg.Settings)+1)
+	settings := make(clickhouse.Settings, len(s.cfg.Settings)+2)
 	for k, v := range s.cfg.Settings {
 		settings[k] = v
 	}
+	settings["insert_deduplication_token"] = rand.Text()
 	if s.cfg.InsertQuorum > 0 {
 		settings["insert_quorum"] = s.cfg.InsertQuorum
 	}
