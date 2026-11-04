@@ -1,0 +1,35 @@
+# modhouse configuration of the shop example (docs/spec/CONFIG.md). Values are for the
+# ClickHouse of compose.yml; on a real environment they come from env, e.g.
+# dsn: "${CLICKHOUSE_DSN}". MODHOUSE_DSN overrides connection.dsn.
+connection:
+  dsn: clickhouse://default:shop@localhost:19000/shop
+  http_url: http://localhost:18123   # JSON checks of the scenarios
+
+topology:
+  mode: cluster
+  cluster: "{cluster}"   # the macro of the server: "shop" here, the real name in production
+
+modules_dir: modules
+
+# A disposable environment: `test` may load fixtures, `check consistency` and
+# `schema refresh` may create scratch databases, `rollback` is allowed.
+test_environment: true
+allow_rollback: true
+
+# Values of ${NAME} in the SQL files.
+vars:
+  CH_DB: shop
+  CH_PASSWORD: shop
+  KAFKA_BROKERS: kafka:9092
+  TOPIC_PREFIX: dev.
+
+# How `dump` and `schema refresh` write live objects back as files.
+dump:
+  database_var: CH_DB                # the database name inside string literals → ${CH_DB}
+  vars: [TOPIC_PREFIX]               # glued to topic names → ${TOPIC_PREFIX}
+  replicated_args: "'/clickhouse/{cluster}/{database}/{table}', '{replica}'"
+  replace:
+    - pattern: "PASSWORD '\\[HIDDEN\\]'"
+      replacement: "PASSWORD '${CH_PASSWORD}'"
+    - pattern: "kafka_broker_list = '[^']*'"
+      replacement: "kafka_broker_list = '${KAFKA_BROKERS}'"

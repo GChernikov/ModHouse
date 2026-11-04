@@ -32,6 +32,7 @@ type target struct {
 	env         chtest.Env
 	db          *sql.DB
 	topicPrefix string // value of TOPIC_PREFIX (dump.vars)
+	config      string // --config; empty: modhouse.yaml of the project
 }
 
 func newProject(t *testing.T) *project {
@@ -167,6 +168,9 @@ func (d *target) name() string {
 // run executes the binary in the project directory against the database.
 func (d *target) run(args ...string) (int, string, string) {
 	d.p.t.Helper()
+	if d.config != "" {
+		args = append([]string{"--config", d.config}, args...)
+	}
 	cmd := exec.CommandContext(context.Background(), d.p.bin, args...)
 	cmd.Dir = d.p.dir
 	for _, kv := range os.Environ() {

@@ -1,0 +1,8 @@
+# The view is read by other teams: its columns are a contract.
+table: orders_enriched
+checks: [compile, columns]
+columns:
+  - {name: id, type: UInt64}
+  - {name: status, type: LowCardinality(String)}
+  - {name: customer_name, type: String}
+  - {name: country, type: String}

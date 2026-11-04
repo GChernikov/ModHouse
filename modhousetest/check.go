@@ -13,15 +13,18 @@ import (
 	"reflect"
 	"strings"
 	"time"
+
+	"github.com/gchernikov/modhouse/internal/ddl"
 )
 
 // HTTP is the ClickHouse HTTP interface for expected_json_file checks
 // (connection.http_url in modhouse.yaml; basic auth with the connection user and
-// password, the connection database).
+// password).
 type HTTP struct {
 	URL      string
 	User     string
 	Password string
+	// Database defaults to the current database of Suite.DB.
 	Database string
 	// Client defaults to http.DefaultClient.
 	Client *http.Client
@@ -317,10 +320,14 @@ func (r *runner) queryJSON(ctx context.Context, q string) ([]map[string]any, err
 	if err != nil {
 		return nil, fmt.Errorf("http_url: %w", err)
 	}
-	params := u.Query()
-	if h.Database != "" {
-		params.Set("database", h.Database)
+	database := h.Database
+	if database == "" {
+		if database, err = ddl.CurrentDatabase(ctx, r.s.DB); err != nil {
+			return nil, err
+		}
 	}
+	params := u.Query()
+	params.Set("database", database)
 	params.Set("output_format_json_quote_64bit_integers", "0")
 	u.RawQuery = params.Encode()
 	body := strings.TrimRight(strings.TrimSpace(q), ";") + " FORMAT JSONEachRow"

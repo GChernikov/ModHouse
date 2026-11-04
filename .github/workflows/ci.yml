@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # check consistency of examples/shop: the changes of a pull request or of the push
+  MODHOUSE_EXAMPLES_BASE_REF: ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -58,6 +62,17 @@ jobs:
         run: docker compose -f docker/${{ matrix.topology }}/compose.yml -p modhouse-${{ matrix.topology }} logs --tail 200
       - if: always()
         run: make down
+
+  examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make test-examples
 
   snapshot:
     runs-on: ubuntu-latest

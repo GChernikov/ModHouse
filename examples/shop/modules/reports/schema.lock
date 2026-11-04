@@ -1,0 +1,7 @@
+version: 1
+objects:
+  report_customer_snapshots: {kind: table, ddl_sha256: "55f2ed8bf8cc54842901702c7d82087889b10edec329aedd120c1eb84c034e8f"}
+  report_customer_snapshots_rmv: {kind: materialized_view, ddl_sha256: "98df2ded40db2277419bd0b5b0ca4c650d5728e40f5df11809289aa791b80bc2"}
+  report_daily_revenue: {kind: table, ddl_sha256: "53d9f7033d7c0198928eaa9c697fe5c3cf6b44f5a31de7dd20833086e3e5fa3e"}
+  report_daily_revenue_mv: {kind: materialized_view, ddl_sha256: "feb72f54fe9ff5cfba93662410c80fdc2dac7ef9175e6663228538ddadf846e6"}
+  report_revenue_by_period: {kind: view, ddl_sha256: "55fa72b40ec8d4aadf85e627c5e17bde8fc360bad8d2529bea33bb6e913b7b5c"}

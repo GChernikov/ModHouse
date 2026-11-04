@@ -1,0 +1,16 @@
+CREATE MATERIALIZED VIEW IF NOT EXISTS report_daily_revenue_mv ON CLUSTER '{cluster}' TO report_daily_revenue
+(
+    `day` Date,
+    `country` String,
+    `revenue` Decimal(38, 2),
+    `orders` UInt64
+)
+AS SELECT
+    toDate(created_at) AS day,
+    dictGet('${CH_DB}.customers_dict', 'country', customer_id) AS country,
+    sum(amount) AS revenue,
+    count() AS orders
+FROM orders
+GROUP BY
+    day,
+    country;

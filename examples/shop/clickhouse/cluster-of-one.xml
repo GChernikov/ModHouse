@@ -1,0 +1,48 @@
+<!--
+  A cluster of one replica for local development and CI: the server runs ClickHouse
+  Keeper in-process, uses it for replication and the distributed DDL queue, and
+  declares the cluster "shop" with itself as the only replica. SQL written for a
+  production cluster (ON CLUSTER '{cluster}', Replicated* engines with {replica})
+  runs unchanged.
+-->
+<clickhouse>
+    <keeper_server>
+        <tcp_port>9181</tcp_port>
+        <server_id>1</server_id>
+        <log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>
+        <snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>
+        <raft_configuration>
+            <server>
+                <id>1</id>
+                <hostname>localhost</hostname>
+                <port>9234</port>
+            </server>
+        </raft_configuration>
+    </keeper_server>
+    <zookeeper>
+        <node>
+            <host>localhost</host>
+            <port>9181</port>
+        </node>
+    </zookeeper>
+    <remote_servers>
+        <shop>
+            <shard>
+                <internal_replication>true</internal_replication>
+                <replica>
+                    <host>localhost</host>
+                    <port>9000</port>
+                    <user>default</user>
+                    <password>shop</password>
+                </replica>
+            </shard>
+        </shop>
+    </remote_servers>
+    <macros>
+        <cluster>shop</cluster>
+        <shard>01</shard>
+        <replica>replica1</replica>
+    </macros>
+    <!-- for KeeperMap: the modhouse lock table -->
+    <keeper_map_path_prefix>/keeper_map_tables</keeper_map_path_prefix>
+</clickhouse>

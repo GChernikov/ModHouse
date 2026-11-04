@@ -1,0 +1,25 @@
+# ClickHouse for the shop example: one container that is a cluster of one replica
+# ("shop"), with ClickHouse Keeper running inside the server. ON CLUSTER DDL and
+# Replicated* engines work as on a production cluster, so the SQL of the modules is
+# the same everywhere. `docker compose up -d --wait`, then `modhouse install`.
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:${CH_VERSION:-25.8}
+    environment:
+      CLICKHOUSE_DB: shop
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: shop
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - ./clickhouse/cluster-of-one.xml:/etc/clickhouse-server/config.d/cluster-of-one.xml:ro
+    ports:
+      - "${CH_PORT:-19000}:9000"
+      - "${CH_HTTP_PORT:-18123}:8123"
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--password", "shop", "--query", "SELECT 1"]
+      start_period: 10s
+      interval: 2s
+      timeout: 2s
+      retries: 60

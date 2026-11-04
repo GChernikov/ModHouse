@@ -82,6 +82,27 @@ down-single:
 down-cluster:
 	$(V)$(MAKE) down TOPOLOGY=cluster
 
+# test-examples: examples/shop on the ClickHouse of its compose.yml (a cluster of one):
+# the e2e test of the example and the Go tests of examples/gotest.
+EXAMPLE_CH_VERSION ?= 25.8
+EXAMPLE_PORT        = $(shell echo $$((39000 + $(PORT_OFFSET))))
+EXAMPLE_HTTP_PORT   = $(shell echo $$((38123 + $(PORT_OFFSET))))
+EXAMPLE_COMPOSE     = CH_VERSION=$(EXAMPLE_CH_VERSION) CH_PORT=$(EXAMPLE_PORT) CH_HTTP_PORT=$(EXAMPLE_HTTP_PORT) \
+	docker compose -f examples/shop/compose.yml -p modhouse-shop$(if $(PROJECT_SUFFIX),-$(PROJECT_SUFFIX))
+EXAMPLE_DSN         = clickhouse://default:shop@localhost:$(EXAMPLE_PORT)/shop
+EXAMPLE_HTTP_URL    = http://localhost:$(EXAMPLE_HTTP_PORT)
+
+.PHONY: test-examples test-examples-run
+test-examples: build
+	$(V)$(MAKE) --no-print-directory test-examples-run
+test-examples-run:
+	$(V)$(EXAMPLE_COMPOSE) up -d --wait; status=0; \
+	MODHOUSE_TEST_DSN=$(EXAMPLE_DSN) MODHOUSE_TEST_TOPOLOGY=cluster MODHOUSE_TEST_CLUSTER=shop \
+		MODHOUSE_TEST_HTTP_URL=$(EXAMPLE_HTTP_URL) MODHOUSE_BIN=$(abspath $(OUT_DIR))/modhouse \
+		go test -tags e2e -count=1 -run TestExampleShop ./e2e/... || status=$$?; \
+	SHOP_TEST_DSN=$(EXAMPLE_DSN) SHOP_TEST_HTTP_URL=$(EXAMPLE_HTTP_URL) go test -count=1 ./examples/... || status=$$?; \
+	$(EXAMPLE_COMPOSE) down -v; exit $$status
+
 .PHONY: snapshot
 snapshot:
 	$(V)go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION) release --snapshot --clean
@@ -90,20 +111,25 @@ snapshot:
 # matrix against ClickHouse in Docker. The environments of the matrix run in parallel
 # (CI_JOBS at a time, own compose project and ports, log in .ci-local/); CI_VERSIONS /
 # CI_TOPOLOGIES narrow the matrix, e.g. `make ci-local CI_VERSIONS=latest
-# CI_TOPOLOGIES=cluster`. The GoReleaser snapshot is not part of it: `make snapshot`.
+# CI_TOPOLOGIES=cluster`; CI_EXAMPLES=0 skips test-examples, which runs as one more
+# environment. The GoReleaser snapshot is not part of it: `make snapshot`.
 CI_VERSIONS   ?= 25.3 25.8 latest
 CI_TOPOLOGIES ?= single cluster
-CI_JOBS       ?= 6
+CI_JOBS       ?= 7
+CI_EXAMPLES   ?= 1
 
 .PHONY: ci-local ci-env
 ci-local: lint test build
 	$(V)mkdir -p .ci-local
-	$(V)i=0; for v in $(CI_VERSIONS); do for t in $(CI_TOPOLOGIES); do echo "$$v $$t $$i"; i=$$((i + 1)); done; done | \
+	$(V){ i=0; for v in $(CI_VERSIONS); do for t in $(CI_TOPOLOGIES); do echo "$$v $$t $$i"; i=$$((i + 1)); done; done; \
+	if [ "$(CI_EXAMPLES)" = 1 ]; then echo "examples shop $$i"; fi; } | \
 	xargs -P $(CI_JOBS) -L 1 sh -c 'log=.ci-local/$$0-$$1.log; s=$$(date +%s); \
-		if $(MAKE) --no-print-directory ci-env CH_VERSION=$$0 TOPOLOGY=$$1 PORT_OFFSET=$$(($$2 * 10)) \
+		if [ $$0 = examples ]; then target=test-examples-run; name="examples/shop"; \
+		else target="ci-env CH_VERSION=$$0 TOPOLOGY=$$1"; name="ClickHouse $$0, $$1"; fi; \
+		if $(MAKE) --no-print-directory $$target PORT_OFFSET=$$(($$2 * 10)) \
 			PROJECT_SUFFIX=$$(echo $$0 | tr -d .) >$$log 2>&1; \
-		then echo "=== ok   ClickHouse $$0, $$1 ($$(($$(date +%s) - s))s)"; \
-		else echo "=== FAIL ClickHouse $$0, $$1 ($$log)"; tail -40 $$log; exit 1; fi' \
+		then echo "=== ok   $$name ($$(($$(date +%s) - s))s)"; \
+		else echo "=== FAIL $$name ($$log)"; tail -40 $$log; exit 1; fi' \
 	&& echo "=== ci-local: all green"
 
 # ci-env: one environment of the matrix: up, integration + e2e tests, down (always).
