@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gchernikov/modhouse"
+	"github.com/gchernikov/modhouse/modhousetest"
 )
 
 func fprintf(w io.Writer, format string, args ...any) {
@@ -190,4 +191,44 @@ func firstLine(s string) string {
 	line, _, _ := strings.Cut(s, "\n")
 
 	return line
+}
+
+func printTests(w io.Writer, rep *modhousetest.Report) {
+	total := 0
+	for _, m := range rep.Modules {
+		failed := 0
+		for _, c := range m.Cases {
+			if c.Failure == "" {
+				continue
+			}
+			failed++
+			fprintf(w, "FAIL %s/%s\n    %s\n", m.Name, c.Name, strings.ReplaceAll(c.Failure, "\n", "\n    "))
+		}
+		total += len(m.Cases)
+		fprintf(w, "%s: %d passed, %d failed\n", m.Name, len(m.Cases)-failed, failed)
+	}
+	fprintf(w, "%d case(s), %d failed\n", total, rep.Failures())
+}
+
+func printConsistency(w io.Writer, rep *modhousetest.ConsistencyReport) {
+	if rep.Unchanged {
+		fprintf(w, "no changes under modules_dir since the base ref: nothing to check\n")
+
+		return
+	}
+	failed := 0
+	for _, m := range rep.Modules {
+		problems := m.Problems()
+		if len(problems) == 0 {
+			fprintf(w, "%s: consistent (%d object(s))\n", m.Name, m.Diff.Matching)
+
+			continue
+		}
+		failed++
+		fprintf(w, "%s: %d problem(s)\n", m.Name, len(problems))
+		for _, p := range problems {
+			fprintf(w, "  %s\n", strings.ReplaceAll(p, "\n", "\n  "))
+		}
+	}
+	fprintf(w, "%d module(s), %d inconsistent\n", len(rep.Modules), failed)
 }

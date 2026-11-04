@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"slices"
@@ -97,15 +98,28 @@ func (a *app) engine(ctx context.Context, connect bool) (*modhouse.Engine, func(
 }
 
 func (a *app) newEngine(db *sql.DB, extra ...modhouse.Option) (*modhouse.Engine, error) {
-	c := a.cfg
-	dir := c.ModulesPath()
+	fsys, err := a.modulesFS()
+	if err != nil {
+		return nil, err
+	}
+
+	return modhouse.New(db, fsys, a.engineOptions(extra...)...)
+}
+
+// modulesFS returns modules_dir of the loaded config.
+func (a *app) modulesFS() (fs.FS, error) {
+	dir := a.cfg.ModulesPath()
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return nil, fmt.Errorf("%w: modules_dir %s is not a directory", config.ErrInvalid, dir)
 	}
-	opts := slices.Concat(c.Options(), []modhouse.Option{modhouse.WithLogger(a.logger), modhouse.WithRules(a.s.rules...)},
-		a.s.engine, extra)
 
-	return modhouse.New(db, os.DirFS(dir), opts...)
+	return os.DirFS(dir), nil
+}
+
+// engineOptions are the Engine options of the loaded config and the CLI settings.
+func (a *app) engineOptions(extra ...modhouse.Option) []modhouse.Option {
+	return slices.Concat(a.cfg.Options(),
+		[]modhouse.Option{modhouse.WithLogger(a.logger), modhouse.WithRules(a.s.rules...)}, a.s.engine, extra)
 }
 
 // output prints v as JSON or with text, depending on --format; formats lists the

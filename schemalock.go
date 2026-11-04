@@ -2,6 +2,7 @@ package modhouse
 
 import (
 	"context"
+	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 )
@@ -43,3 +44,23 @@ func (r *run) checkLocks(ctx context.Context) error {
 
 	return nil
 }
+
+// CheckSchemaLock compares the objects of schema/ of the selected modules (without
+// their dependencies; phases not skipped by tag) in the Engine's database with
+// schema.lock of their modules, as adopt does. Modules without schema objects need no
+// schema.lock. Differences are returned as *SchemaLockError. No modhouse state is read.
+func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
+	r, err := e.begin(opts, false)
+	if err != nil {
+		return err
+	}
+	if selected := r.ro.modules; len(selected) > 0 {
+		r.order = slices.DeleteFunc(r.order, func(n string) bool { return !slices.Contains(selected, n) })
+	}
+	r.order = slices.DeleteFunc(r.order, func(n string) bool { return len(r.schemaObjects(r.p.Module(n))) == 0 })
+
+	return r.checkLocks(ctx)
+}
+
+// StateTables returns the names of the state tables.
+func (e *Engine) StateTables() StateTables { return e.opts.tables }

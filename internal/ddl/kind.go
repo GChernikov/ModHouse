@@ -70,7 +70,8 @@ func LockKind(engine string) string {
 
 var (
 	refreshRe = regexp.MustCompile(`(?is)^\s*CREATE\s+MATERIALIZED\s+VIEW\s+\S+\s+REFRESH\b`)
-	mvToRe    = regexp.MustCompile(`(?is)^\s*CREATE\s+MATERIALIZED\s+VIEW\s+\S+\s+TO\s+([^\s(]+)`)
+	mvToRe    = regexp.MustCompile("(?is)^\\s*CREATE\\s+MATERIALIZED\\s+VIEW\\s+" + identRe +
+		`(?:\s+REFRESH\s[^(]*?)?(?:\s+APPEND)?\s+TO\s+(` + identRe + `)`)
 )
 
 // Classify returns the dump kind of every table; ddl holds SHOW CREATE output by name.
@@ -132,14 +133,21 @@ func classifyMV(ddl string, sources []string, engines map[string]string) Kind {
 
 // mvTarget returns the unqualified name after TO of a materialized view, "" without TO.
 func mvTarget(ddl string) string {
-	m := mvToRe.FindStringSubmatch(ddl)
-	if m == nil {
-		return ""
-	}
-	name := m[1]
+	name := mvTargetRef(ddl)
 	if i := strings.LastIndex(name, "."); i >= 0 {
 		name = name[i+1:]
 	}
 
-	return strings.Trim(name, "`\"")
+	return name
+}
+
+// mvTargetRef returns the table after TO of a (refreshable) materialized view,
+// unquoted and qualified as written ("db.name" or "name"), "" without TO.
+func mvTargetRef(ddl string) string {
+	m := mvToRe.FindStringSubmatch(ddl)
+	if m == nil {
+		return ""
+	}
+
+	return unquoteIdent(m[1])
 }

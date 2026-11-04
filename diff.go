@@ -97,56 +97,90 @@ func normalisedDDL(ctx context.Context, db *sql.DB, st StateTables) (map[string]
 	return out, nil
 }
 
-// ErrDatabaseNotEmpty is returned by RefreshSchema when the database has objects.
-var ErrDatabaseNotEmpty = errors.New("schema refresh needs an empty scratch database")
+// ErrDatabaseNotEmpty is returned by InstallScratch and RefreshSchema when the database
+// has objects.
+var ErrDatabaseNotEmpty = errors.New("needs an empty scratch database")
 
 // RefreshSchema regenerates schema/ and schema.lock of a module (docs/spec/CLI.md,
-// "schema refresh"): it installs the module (with its dependencies) from base, the
-// modules at the base ref, then the Engine's modules (HEAD) on top, so that new
-// migrations and changed repeatables run, and dumps the module. The Engine's database
-// must be an empty scratch database; the caller creates and drops it. All phases are
-// installed, including external ones, so that the dump is complete. A module missing
-// at base is installed fresh from HEAD. With DumpConfig.DatabaseVar, that variable is
-// set to the scratch database for the installs.
+// "schema refresh"): InstallScratch of the module from base, then Dump. The caller
+// creates and drops the scratch database.
 func (e *Engine) RefreshSchema(ctx context.Context, base fs.FS, module string) (*Dump, error) {
-	if e.db == nil {
-		return nil, ErrNoDatabase
+	if err := e.InstallScratch(ctx, base, Modules(module)); err != nil {
+		return nil, err
 	}
-	tables, err := ddl.Tables(ctx, e.db)
+	head, err := e.scratchEngine(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if len(tables) > 0 {
-		return nil, ErrDatabaseNotEmpty
+
+	return head.Dump(ctx, module)
+}
+
+// InstallScratch installs the selected modules (with their dependencies) into the
+// Engine's database, which must be an empty scratch database: first from base, the
+// modules at an earlier revision (nil or without the modules: skipped), then the
+// Engine's modules on top, so that new migrations and changed repeatables run. All
+// phases are installed unless SkipTags is given. With DumpConfig.DatabaseVar, that
+// variable is set to the scratch database. No verify, no lock. Used by schema refresh
+// and check consistency.
+func (e *Engine) InstallScratch(ctx context.Context, base fs.FS, opts ...RunOption) error {
+	if e.db == nil {
+		return ErrNoDatabase
 	}
+	tables, err := ddl.Tables(ctx, e.db)
+	if err != nil {
+		return err
+	}
+	if len(tables) > 0 {
+		return ErrDatabaseNotEmpty
+	}
+	head, err := e.scratchEngine(ctx)
+	if err != nil {
+		return err
+	}
+	run := append(slices.Clone(opts), NoVerify(), NoLock())
+	if base != nil {
+		baseEng := &Engine{db: e.db, fsys: base, opts: head.opts}
+		bp, err := baseEng.Load()
+		switch {
+		case errors.Is(err, ErrNoModules):
+		case err != nil:
+			return fmt.Errorf("base: %w", err)
+		default:
+			var present []string
+			for _, m := range newRunOptions(opts).modules {
+				if bp.Module(m) != nil {
+					present = append(present, m)
+				}
+			}
+			if len(present) > 0 || len(newRunOptions(opts).modules) == 0 {
+				if _, err := baseEng.Install(ctx, append(run, Modules(present...))...); err != nil {
+					return fmt.Errorf("install base: %w", err)
+				}
+			}
+		}
+	}
+	if _, err := head.Install(ctx, run...); err != nil {
+		return fmt.Errorf("install HEAD: %w", err)
+	}
+
+	return nil
+}
+
+// scratchEngine returns the Engine with DumpConfig.DatabaseVar set to the current
+// database: the schema refers to its own database through the variable, here the
+// scratch database (which a dump turns back into the variable).
+func (e *Engine) scratchEngine(ctx context.Context) (*Engine, error) {
 	opts := e.opts
 	if v := opts.dump.DatabaseVar; v != "" {
-		// The schema refers to its own database through the variable; here that is
-		// the scratch database, which the dump turns back into the variable.
 		name, err := ddl.CurrentDatabase(ctx, e.db)
 		if err != nil {
 			return nil, err
 		}
 		opts.vars = overrideVar{VarSource: opts.vars, name: v, value: name}
 	}
-	run := []RunOption{Modules(module), NoVerify(), NoLock()}
-	head := &Engine{db: e.db, fsys: e.fsys, opts: opts}
-	baseEng := &Engine{db: e.db, fsys: base, opts: opts}
-	bp, err := baseEng.Load()
-	switch {
-	case errors.Is(err, ErrNoModules):
-	case err != nil:
-		return nil, fmt.Errorf("base: %w", err)
-	case bp.Module(module) != nil:
-		if _, err := baseEng.Install(ctx, run...); err != nil {
-			return nil, fmt.Errorf("install base: %w", err)
-		}
-	}
-	if _, err := head.Install(ctx, run...); err != nil {
-		return nil, fmt.Errorf("install HEAD: %w", err)
-	}
 
-	return head.Dump(ctx, module)
+	return &Engine{db: e.db, fsys: e.fsys, opts: opts}, nil
 }
 
 // overrideVar defines one variable on top of a VarSource (which may be nil).

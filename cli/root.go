@@ -102,6 +102,8 @@ func NewRootCommand(opts ...Option) *cobra.Command {
 		a.dumpCommand(),
 		a.diffCommand(),
 		a.schemaCommand(),
+		a.testCommand(),
+		a.checkCommand(),
 		a.newCommand(),
 		a.migrationCommand(),
 	)
@@ -152,6 +154,8 @@ var (
 	errValidation = errors.New("validation failed")
 	errVerify     = errors.New("verify found missing or misplaced objects")
 	errDiff       = errors.New("the databases differ")
+	errTests      = errors.New("tests failed")
+	errConsistent = errors.New("schema and migrations are not consistent")
 )
 
 // findings returns an ExitError with ExitCodeFindings.

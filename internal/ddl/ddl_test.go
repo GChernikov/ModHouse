@@ -2,6 +2,7 @@ package ddl
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -200,5 +201,56 @@ func TestSplitArgs(t *testing.T) {
 	}
 	if args, _ := splitArgs(")"); len(args) != 0 {
 		t.Fatalf("%q", args)
+	}
+}
+
+func TestTreeRefs(t *testing.T) {
+	// EXPLAIN QUERY TREE of ClickHouse 25.3 (native protocol: quotes unescaped).
+	lines := []string{
+		"QUERY id: 0",
+		"  PROJECTION",
+		"    LIST id: 1, nodes: 2",
+		"      FUNCTION id: 4, function_name: dictGet, function_type: ordinary, result_type: String",
+		"        ARGUMENTS",
+		"          LIST id: 5, nodes: 3",
+		"            CONSTANT id: 6, constant_value: 'probe.d', constant_value_type: String",
+		"            CONSTANT id: 7, constant_value: 'v', constant_value_type: String",
+		"      FUNCTION id: 9, function_name: concat, function_type: ordinary, result_type: String",
+		"        ARGUMENTS",
+		"          LIST id: 10, nodes: 1",
+		"            CONSTANT id: 11, constant_value: 'probe.not_a_ref', constant_value_type: String",
+		"  JOIN TREE",
+		"    JOIN id: 12, strictness: ALL, kind: INNER",
+		"      LEFT TABLE EXPRESSION",
+		"        TABLE id: 3, alias: __table1, table_name: probe.t1",
+		"      RIGHT TABLE EXPRESSION",
+		"        TABLE_FUNCTION id: 13, alias: __table2, table_function_name: dictionary",
+		"          ARGUMENTS",
+		`            LIST id: 14, nodes: 1`,
+		`            CONSTANT id: 15, constant_value: \'d2\', constant_value_type: String`,
+		"  WHERE",
+		"    FUNCTION id: 16, function_name: in, function_type: ordinary, result_type: UInt8",
+		"      TABLE id: 17, table_name: other.t9",
+		"      TABLE id: 18, alias: __table4, table_name: probe.v",
+	}
+	got := treeRefs(lines, "probe")
+	want := []string{"d", "t1", "d2", "", "v"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("treeRefs = %q, want %q", got, want)
+	}
+}
+
+func TestMVTarget(t *testing.T) {
+	for ddl, want := range map[string]string{
+		showMV:  "probe.t2",
+		showRMV: "probe.t1",
+		"CREATE MATERIALIZED VIEW probe.x TO probe.`a b` (`id` UInt64) AS SELECT 1":                       "probe.a b",
+		"CREATE MATERIALIZED VIEW `p``q`.x REFRESH EVERY 1 HOUR TO `p``q`.t (`id` UInt64) AS SELECT 1":    "p`q.t",
+		"CREATE MATERIALIZED VIEW probe.x (`id` UInt64) ENGINE = MergeTree ORDER BY id AS SELECT 1 TO":    "",
+		"CREATE MATERIALIZED VIEW probe.x REFRESH EVERY 1 HOUR (`id` UInt64) ENGINE = Memory AS SELECT 1": "",
+	} {
+		if got := mvTargetRef(ddl); got != want {
+			t.Errorf("mvTargetRef(%q) = %q, want %q", ddl, got, want)
+		}
 	}
 }

@@ -6,6 +6,8 @@
 //	MODHOUSE_TEST_DSN       clickhouse://user:password@host:port/database
 //	MODHOUSE_TEST_TOPOLOGY  single (default) | cluster
 //	MODHOUSE_TEST_CLUSTER   cluster name for cluster topology (default "modhouse")
+//	MODHOUSE_TEST_HTTP_URL  HTTP interface of the same server, e.g. http://localhost:18123
+//	                       (optional; tests that need it are skipped without it)
 package chtest
 
 import (
@@ -27,6 +29,7 @@ type Env struct {
 	DSN      string
 	Topology string
 	Cluster  string
+	HTTPURL  string
 }
 
 // IsCluster reports whether the tests run against a cluster.
@@ -41,7 +44,10 @@ func LoadEnv(tb testing.TB) Env {
 		tb.Skip("MODHOUSE_TEST_DSN is not set; start ClickHouse with `make up-single` or `make up-cluster`")
 	}
 
-	env := Env{DSN: dsn, Topology: os.Getenv("MODHOUSE_TEST_TOPOLOGY"), Cluster: os.Getenv("MODHOUSE_TEST_CLUSTER")}
+	env := Env{
+		DSN: dsn, Topology: os.Getenv("MODHOUSE_TEST_TOPOLOGY"), Cluster: os.Getenv("MODHOUSE_TEST_CLUSTER"),
+		HTTPURL: os.Getenv("MODHOUSE_TEST_HTTP_URL"),
+	}
 	if env.Topology == "" {
 		env.Topology = "single"
 	}
@@ -111,7 +117,30 @@ func NewDatabase(tb testing.TB, env Env) (Env, *sql.DB) {
 		tb.Fatalf("parse DSN: %v", err)
 	}
 	u.Path = "/" + name
-	dbEnv := Env{DSN: u.String(), Topology: env.Topology, Cluster: env.Cluster}
+	dbEnv := env
+	dbEnv.DSN = u.String()
 
 	return dbEnv, Open(tb, dbEnv)
+}
+
+// Opener returns a function that connects to a database of the server under test.
+func Opener(env Env) func(ctx context.Context, database string) (*sql.DB, error) {
+	return func(ctx context.Context, database string) (*sql.DB, error) {
+		u, err := url.Parse(env.DSN)
+		if err != nil {
+			return nil, err
+		}
+		u.Path = "/" + database
+		db, err := sql.Open("clickhouse", u.String())
+		if err != nil {
+			return nil, err
+		}
+		if err := db.PingContext(ctx); err != nil {
+			_ = db.Close()
+
+			return nil, err
+		}
+
+		return db, nil
+	}
 }

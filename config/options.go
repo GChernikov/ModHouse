@@ -163,3 +163,14 @@ func (c *Connection) Open(ctx context.Context, database string) (*sql.DB, error)
 
 	return db, nil
 }
+
+// Auth returns the user, password and database of the connection (from the DSN when
+// it is set), e.g. for the HTTP interface (http_url).
+func (c *Connection) Auth() (clickhouse.Auth, error) {
+	o, err := c.ClickHouseOptions("")
+	if err != nil {
+		return clickhouse.Auth{}, err
+	}
+
+	return o.Auth, nil
+}

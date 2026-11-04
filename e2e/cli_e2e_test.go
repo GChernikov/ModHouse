@@ -46,6 +46,7 @@ func newProject(t *testing.T) *project {
 	}
 	p.write("modhouse.yaml", `connection:
   dsn: "${E2E_DSN}"
+  http_url: "${E2E_HTTP_URL}"
 topology: `+topology+`
 modules_dir: modules
 allow_rollback: true
@@ -87,7 +88,16 @@ dump:
 			"TO orders AS SELECT id, amount FROM orders_queue",
 		"shop/migrations/20260101000000_orders.sql": "CREATE TABLE IF NOT EXISTS orders@on " +
 			"(id UInt64, amount Decimal(18, 2)) ENGINE = " + engine + " ORDER BY id",
-		"reports/module.yaml": "depends_on: [shop]\n",
+		"shop/tests/contracts/orders_v.yaml": "table: orders_v\nchecks: [compile, columns]\n" +
+			"columns: [{name: amount, type: 'Decimal(18, 2)'}]\n",
+		"shop/tests/scenarios/totals/scenario.yaml": "fixtures: [{table: orders, file: orders.jsonl}]\n" +
+			"checks:\n" +
+			"  - {name: total, query: 'SELECT sum(amount) FROM orders_total', expected: '3.5'}\n" +
+			"  - {name: rows, query: 'SELECT id FROM orders_v ORDER BY id', expected_rows: [['1'], ['2']]}\n" +
+			"  - {name: json, query: 'SELECT id, amount FROM orders_v ORDER BY id', expected_json_file: e.json}\n",
+		"shop/tests/scenarios/totals/orders.jsonl": `{"id":1,"amount":1.5}` + "\n" + `{"id":2,"amount":2}`,
+		"shop/tests/scenarios/totals/e.json":       `[{"id": 1, "amount": 1.5}, {"id": 2, "amount": 2}]`,
+		"reports/module.yaml":                      "depends_on: [shop]\n",
 		"reports/migrations/20260102000000_daily.sql": "CREATE TABLE IF NOT EXISTS daily@on (d Date) " +
 			"ENGINE = MergeTree ORDER BY d\n-- +goose Down\nDROP TABLE IF EXISTS daily@on SYNC",
 	} {
@@ -164,7 +174,8 @@ func (d *target) run(args ...string) (int, string, string) {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
-	cmd.Env = append(cmd.Env, "E2E_DSN="+d.env.DSN, "E2E_DB="+d.name(), "E2E_TOPIC_PREFIX="+d.topicPrefix)
+	cmd.Env = append(cmd.Env, "E2E_DSN="+d.env.DSN, "E2E_DB="+d.name(), "E2E_TOPIC_PREFIX="+d.topicPrefix,
+		"E2E_HTTP_URL="+d.env.HTTPURL)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -245,6 +256,8 @@ func TestCLI(t *testing.T) {
 	a.ok("install")
 	contains(t, a.ok("install"), "nothing to do")
 	contains(t, a.ok("verify"), "shop: 9 present", "reports: 0 present")
+	contains(t, a.ok("test"), "shop: 19 passed, 0 failed", "19 case(s), 0 failed")
+	contains(t, a.ok("test", "--no-scenarios", "--skip-tag", "external"), "shop: 14 passed, 0 failed")
 
 	var st struct {
 		Mode    string `json:"mode"`
@@ -317,6 +330,8 @@ func TestCLI(t *testing.T) {
 
 	// schema/ lacks the new migration: a fresh install differs from the upgraded one
 	// until schema refresh.
+	contains(t, a.expect(2, "check", "consistency", "--base-ref", "base"), "object orders: DDL mismatch",
+		"module shop has no schema.lock", "2 module(s), 2 inconsistent")
 	b := p.database()
 	b.ok("install")
 	contains(t, a.expect(2, "diff", "--source", a.env.DSN, "--target", b.env.DSN), "different: orders")
@@ -328,6 +343,7 @@ func TestCLI(t *testing.T) {
 	c := p.database()
 	c.ok("install")
 	contains(t, a.ok("diff", "--source", a.env.DSN, "--target", c.env.DSN), "0 different")
+	contains(t, a.ok("check", "consistency", "--base-ref", "base"), "shop: consistent", "reports: consistent")
 
 	// migration_order against the base ref.
 	p.write("modules/shop/migrations/20251231000000_old.sql", "SELECT 1")
