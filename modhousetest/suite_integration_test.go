@@ -38,6 +38,8 @@ func newProject(t *testing.T) *project {
 			"PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'users' DB '${CH_DB}' USER 'default' PASSWORD 'modhouse')) " +
 			"LIFETIME(0) LAYOUT(HASHED())",
 		"core/schema/03_view/users_v.sql": "CREATE OR REPLACE VIEW users_v@on AS SELECT id, name FROM users",
+		"core/schema/03_view/users_p32.sql": "CREATE OR REPLACE VIEW users_p32@on AS SELECT id FROM users " +
+			"WHERE id > {from:UInt32}",
 		"core/tests/contracts/users_v.yaml": "table: users_v\nchecks: [compile, columns]\ncolumns:\n" +
 			"  - {name: id, type: UInt64}\n  - {name: name, type: String}\n",
 		"core/tests/contracts/users_p.yaml": "table: users\ncompile_query: SELECT id FROM users_v WHERE id = 0\n" +
@@ -67,7 +69,10 @@ checks:
 		"reports/module.yaml":                             "depends_on: [core, secret]\n",
 		"reports/schema/01_table/daily.sql":               "CREATE TABLE IF NOT EXISTS daily@on (id UInt64, name String) ENGINE = MergeTree ORDER BY id",
 		"reports/schema/03_view/report_p.sql":             "CREATE OR REPLACE VIEW report_p@on AS SELECT id FROM users_v WHERE id > {min:UInt64}",
-		"reports/schema/03_view/report_secret.sql":        "CREATE OR REPLACE VIEW report_secret@on AS SELECT id FROM secret_t",
+		// With from = 0 the argument of users_p32 is negative: explained with now().
+		"reports/schema/03_view/report_nested.sql": "CREATE OR REPLACE VIEW report_nested@on AS " +
+			"SELECT id FROM users_p32(from = {from:UInt64} - 100)",
+		"reports/schema/03_view/report_secret.sql": "CREATE OR REPLACE VIEW report_secret@on AS SELECT id FROM secret_t",
 		"reports/schema/04_mv/daily_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS daily_mv@on TO daily AS " +
 			"SELECT id, dictGet('users_dict', 'name', id) AS name FROM users",
 		"bad/schema/01_table/bad_src.sql": "CREATE TABLE IF NOT EXISTS bad_src@on (id UInt64, name String, " +
@@ -157,7 +162,7 @@ func TestSuite(t *testing.T) {
 		"core/scenario/basic/count", "core/scenario/basic/rows", "core/scenario/basic/rows file",
 		"core/scenario/basic/json", "core/scenario/basic/dict",
 		"core/layer/users_dict", "core/layer/users_v",
-		"reports/layer/daily_mv", "reports/layer/report_p", "bad/smoke/bad_v",
+		"reports/layer/daily_mv", "reports/layer/report_p", "reports/layer/report_nested", "bad/smoke/bad_v",
 	}
 	for _, c := range pass {
 		failure, ok := got[c]

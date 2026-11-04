@@ -21,6 +21,9 @@ import (
 //   - materialized views: the TO target, from the canonical create_table_query;
 //   - dictionaries: system.tables.loading_dependencies_table.
 //
+// Only existing objects of the current database are kept (this drops built-in table
+// functions and names of other databases).
+//
 // system.tables.dependencies_table is not used: it lists the materialized views that
 // read from an object, not what the object reads.
 type Dependencies struct {
@@ -32,8 +35,11 @@ type Dependencies struct {
 
 var (
 	// queryParam is a parameter of a parameterised view: {name:Type}.
-	queryParam      = regexp.MustCompile(`\{(\w+):([^{}]+)\}`)
-	explainTable    = regexp.MustCompile(`^\s*TABLE id: \d+, (?:alias: [^,]*, )?table_name: (.+)$`)
+	queryParam   = regexp.MustCompile(`\{(\w+):([^{}]+)\}`)
+	explainTable = regexp.MustCompile(`^\s*TABLE id: \d+, (?:alias: [^,]*, )?table_name: (.+)$`)
+	// explainTableFunction may be a call of a parameterised view (26.x).
+	explainTableFunction = regexp.MustCompile(`^\s*TABLE_FUNCTION id: \d+, (?:alias: [^,]*, )?` +
+		`table_function_name: ([^,\s]+)`)
 	explainFunction = regexp.MustCompile(`^\s*(?:FUNCTION id: \d+, function_name|TABLE_FUNCTION id: \d+, ` +
 		`(?:alias: [^,]*, )?table_function_name): (\w+)`)
 	explainConstant = regexp.MustCompile(
@@ -54,6 +60,10 @@ func ReadDependencies(ctx context.Context, c Conn) (*Dependencies, error) {
 		return nil, err
 	}
 
+	exists := make(map[string]bool, len(objects))
+	for _, o := range objects {
+		exists[o.name] = true
+	}
 	d := &Dependencies{On: make(map[string][]string), Errors: make(map[string]error)}
 	for _, o := range objects {
 		on := o.loading
@@ -73,7 +83,7 @@ func ReadDependencies(ctx context.Context, c Conn) (*Dependencies, error) {
 			}
 			on = append(on, refs...)
 		}
-		on = slices.DeleteFunc(on, func(n string) bool { return n == "" || n == o.name })
+		on = slices.DeleteFunc(on, func(n string) bool { return !exists[n] || n == o.name })
 		if len(on) > 0 {
 			slices.Sort(on)
 			d.On[o.name] = slices.Compact(on)
@@ -154,23 +164,55 @@ func local(ref, db string) string {
 	return ref
 }
 
+// paramValues are the expressions tried, in order, as the values of the parameters of
+// a parameterised view: the default of the type, then now() cast to the type (a view
+// may compute with its parameters, e.g. pass {from:UInt64} - 86400 to a UInt32
+// parameter of another view).
+var paramValues = []string{"defaultValueOfTypeName(?)", "accurateCastOrDefault(now(), ?)"}
+
 // explainRefs returns the objects of database db referred to by the query tree of a
-// SELECT. Parameters of a parameterised view get the default value of their type.
+// SELECT. Parameters of a parameterised view get values from paramValues.
 func explainRefs(ctx context.Context, c Conn, query, db string) ([]string, error) {
-	params := clickhouse.Parameters{}
-	for _, m := range queryParam.FindAllStringSubmatch(query, -1) {
-		if _, ok := params[m[1]]; ok {
+	params := queryParam.FindAllStringSubmatch(query, -1)
+	var err error
+	for i, expr := range paramValues {
+		if i > 0 && len(params) == 0 {
+			break
+		}
+		var values clickhouse.Parameters
+		if values, err = paramSet(ctx, c, params, expr); err != nil {
+			return nil, err
+		}
+		var lines []string
+		if lines, err = explain(ctx, c, query, values); err == nil {
+			return treeRefs(lines, db), nil
+		}
+	}
+
+	return nil, err
+}
+
+// paramSet computes the value of every parameter {name:Type} with expr (? = Type).
+func paramSet(ctx context.Context, c Conn, params [][]string, expr string) (clickhouse.Parameters, error) {
+	out := clickhouse.Parameters{}
+	for _, m := range params {
+		if _, ok := out[m[1]]; ok {
 			continue
 		}
 		var v sql.NullString
-		if err := c.QueryRowContext(ctx, "SELECT toString(defaultValueOfTypeName(?))", m[2]).Scan(&v); err != nil {
-			return nil, fmt.Errorf("default value of parameter %s %s: %w", m[1], m[2], err)
+		if err := c.QueryRowContext(ctx, "SELECT toString("+expr+")", m[2]).Scan(&v); err != nil {
+			return nil, fmt.Errorf("value of parameter %s %s: %w", m[1], m[2], err)
 		}
-		params[m[1]] = v.String
+		out[m[1]] = v.String
 		if !v.Valid {
-			params[m[1]] = `\N`
+			out[m[1]] = `\N`
 		}
 	}
+
+	return out, nil
+}
+
+func explain(ctx context.Context, c Conn, query string, params clickhouse.Parameters) ([]string, error) {
 	rows, err := c.QueryContext(clickhouse.Context(ctx, clickhouse.WithParameters(params)), "EXPLAIN QUERY TREE "+query)
 	if err != nil {
 		return nil, fmt.Errorf("explain query tree: %w", err)
@@ -188,12 +230,14 @@ func explainRefs(ctx context.Context, c Conn, query, db string) ([]string, error
 		return nil, fmt.Errorf("explain query tree: %w", err)
 	}
 
-	return treeRefs(lines, db), nil
+	return lines, nil
 }
 
 // treeRefs extracts the objects of database db from EXPLAIN QUERY TREE output: table
-// nodes, and the first constant argument of dictionary(), dictGet* / dictHas /
-// dictIsIn and joinGet*.
+// nodes, table functions (a call of a parameterised view is a TABLE node up to 25.x
+// and a table function in 26.x; built-in ones are dropped by the caller, which keeps
+// existing objects only), and the first constant argument of dictionary(),
+// dictGet* / dictHas / dictIsIn and joinGet*.
 func treeRefs(lines []string, db string) []string {
 	var out []string
 	pending := -1 // indentation of a function whose first constant names an object
@@ -203,6 +247,11 @@ func treeRefs(lines []string, db string) []string {
 			pending = -1
 		}
 		if m := explainTable.FindStringSubmatch(l); m != nil {
+			out = append(out, local(m[1], db))
+
+			continue
+		}
+		if m := explainTableFunction.FindStringSubmatch(l); len(m) > 1 && m[1] != "dictionary" {
 			out = append(out, local(m[1], db))
 
 			continue

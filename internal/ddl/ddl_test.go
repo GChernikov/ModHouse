@@ -232,9 +232,12 @@ func TestTreeRefs(t *testing.T) {
 		"    FUNCTION id: 16, function_name: in, function_type: ordinary, result_type: UInt8",
 		"      TABLE id: 17, table_name: other.t9",
 		"      TABLE id: 18, alias: __table4, table_name: probe.v",
+		"      TABLE_FUNCTION id: 19, alias: __table5, table_function_name: probe.pv",
+		"      TABLE_FUNCTION id: 20, alias: __table6, table_function_name: pv2",
+		"      TABLE_FUNCTION id: 21, alias: __table7, table_function_name: other.pv",
 	}
 	got := treeRefs(lines, "probe")
-	want := []string{"d", "t1", "d2", "", "v"}
+	want := []string{"d", "t1", "d2", "", "v", "pv", "pv2", ""}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("treeRefs = %q, want %q", got, want)
 	}
