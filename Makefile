@@ -7,7 +7,7 @@ LD_FLAGS   := -s -w -X github.com/gchernikov/modhouse.Version=$(VERSION)
 # ClickHouse for integration / e2e tests. PORT_OFFSET shifts the host ports and
 # PROJECT_SUFFIX names the compose project, so that several environments can run at
 # once (ci-local).
-CH_VERSION     ?= 25.3
+CH_VERSION     ?= 26.8
 TOPOLOGY       ?= single
 PORT_OFFSET    ?= 0
 PROJECT_SUFFIX ?=
@@ -63,7 +63,7 @@ test-e2e: build
 test-e2e-run:
 	$(V)$(TEST_ENV) MODHOUSE_BIN=$(abspath $(OUT_DIR))/modhouse go test -tags e2e -count=1 ./e2e/...
 
-# up / down / wait: TOPOLOGY=single|cluster, CH_VERSION=25.3|25.8|latest
+# up / down / wait: TOPOLOGY=single|cluster, CH_VERSION=26.8 (any release of the matrix, or head)
 .PHONY: up
 up:
 	$(V)$(COMPOSE) up -d --wait
@@ -84,7 +84,7 @@ down-cluster:
 
 # test-examples: examples/shop on the ClickHouse of its compose.yml (a cluster of one):
 # the e2e test of the example and the Go tests of examples/gotest.
-EXAMPLE_CH_VERSION ?= 25.8
+EXAMPLE_CH_VERSION ?= 26.8
 EXAMPLE_PORT        = $(shell echo $$((39000 + $(PORT_OFFSET))))
 EXAMPLE_HTTP_PORT   = $(shell echo $$((38123 + $(PORT_OFFSET))))
 EXAMPLE_COMPOSE     = CH_VERSION=$(EXAMPLE_CH_VERSION) CH_PORT=$(EXAMPLE_PORT) CH_HTTP_PORT=$(EXAMPLE_HTTP_PORT) \
@@ -110,12 +110,12 @@ snapshot:
 # ci-local mirrors .github/workflows/ci.yml: lint, unit tests and the integration / e2e
 # matrix against ClickHouse in Docker. The environments of the matrix run in parallel
 # (CI_JOBS at a time, own compose project and ports, log in .ci-local/); CI_VERSIONS /
-# CI_TOPOLOGIES narrow the matrix, e.g. `make ci-local CI_VERSIONS=latest
+# CI_TOPOLOGIES narrow the matrix (the nightly one: CI_VERSIONS="25.8 26.9 head"), e.g. `make ci-local CI_VERSIONS=26.10
 # CI_TOPOLOGIES=cluster`; CI_EXAMPLES=0 skips test-examples, which runs as one more
 # environment. The GoReleaser snapshot is not part of it: `make snapshot`.
-CI_VERSIONS   ?= 25.3 25.8 latest
+CI_VERSIONS   ?= 25.5 26.3 26.8 26.10
 CI_TOPOLOGIES ?= single cluster
-CI_JOBS       ?= 7
+CI_JOBS       ?= 9
 CI_EXAMPLES   ?= 1
 
 .PHONY: ci-local ci-env

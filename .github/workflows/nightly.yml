@@ -1,0 +1,43 @@
+name: Nightly
+
+# The releases of the matrix that pull requests do not run (docs/DESIGN.md, "Support";
+# CONTRIBUTING.md): the other release still supported upstream, the previous LTS still
+# common in production, and head as an early warning (its failures do not fail the run).
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MODHOUSE_EXAMPLES_BASE_REF: HEAD~1
+
+jobs:
+  integration:
+    name: integration (${{ matrix.clickhouse }}, ${{ matrix.topology }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.clickhouse == 'head' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        clickhouse: ["25.8", "26.9", "head"]
+        topology: [single, cluster]
+    env:
+      CH_VERSION: ${{ matrix.clickhouse }}
+      TOPOLOGY: ${{ matrix.topology }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # consistency tests resolve git refs
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make up
+      - run: make test-integration
+      - run: make test-e2e
+      - if: failure()
+        run: docker compose -f docker/${{ matrix.topology }}/compose.yml -p modhouse-${{ matrix.topology }} logs --tail 200
+      - if: always()
+        run: make down

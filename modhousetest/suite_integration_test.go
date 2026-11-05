@@ -23,7 +23,14 @@ type project struct {
 	env chtest.Env
 	db  *sql.DB
 	fs  fstest.MapFS
+	// oldAnalyzer: the server can turn the analyzer off (refused from 26.9, code 452;
+	// 26.10 accepts the setting and ignores it); the objects that turn it off exist only
+	// then.
+	oldAnalyzer bool
 }
+
+// oldAnalyzerFiles turn the analyzer off.
+var oldAnalyzerFiles = []string{"reports/schema/03_view/report_old.sql", "bad/schema/04_mv/bad_old_mv.sql"}
 
 // newProject builds modules core, reports (depends on core), secret (private) and bad
 // (no depends_on) and creates their schema with plain SQL, without modhouse.
@@ -31,6 +38,8 @@ func newProject(t *testing.T) *project {
 	t.Helper()
 	env, conn := chtest.NewDatabase(t, chtest.LoadEnv(t))
 	p := &project{env: env, db: conn, fs: fstest.MapFS{}}
+	_, err := conn.ExecContext(t.Context(), "SELECT 1 SETTINGS allow_experimental_analyzer = 0")
+	p.oldAnalyzer = err == nil
 	for name, content := range map[string]string{
 		"core/schema/01_table/users.sql": "CREATE TABLE IF NOT EXISTS users@on (id UInt64, name String, " +
 			"score Decimal(10, 2)) ENGINE = MergeTree ORDER BY id",
@@ -91,6 +100,11 @@ checks:
 		"bad/schema/03_view/missing_v.sql": "CREATE OR REPLACE VIEW missing_v@on AS SELECT 1",
 	} {
 		p.fs[name] = &fstest.MapFile{Data: []byte(content)}
+	}
+	if !p.oldAnalyzer {
+		for _, f := range oldAnalyzerFiles {
+			delete(p.fs, f)
+		}
 	}
 	var db string
 	if err := p.db.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&db); err != nil {
@@ -170,7 +184,9 @@ func TestSuite(t *testing.T) {
 		"core/scenario/basic/json", "core/scenario/basic/dict",
 		"core/layer/users_dict", "core/layer/users_v",
 		"reports/layer/daily_mv", "reports/layer/report_p", "reports/layer/report_nested", "bad/smoke/bad_v",
-		"reports/layer/report_old",
+	}
+	if p.oldAnalyzer {
+		pass = append(pass, "reports/layer/report_old")
 	}
 	for _, c := range pass {
 		failure, ok := got[c]
@@ -187,6 +203,9 @@ func TestSuite(t *testing.T) {
 		"bad/layer/bad_mv":                "depends on users owned by core",
 		"bad/layer/bad_old_mv":            "depends on users owned by core",
 		"reports/layer/report_secret":     "private module secret",
+	}
+	if !p.oldAnalyzer {
+		delete(fail, "bad/layer/bad_old_mv")
 	}
 	for c, want := range fail {
 		if !strings.Contains(got[c], want) {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/goose"
@@ -49,6 +50,13 @@ func (e *Engine) begin(ctx context.Context, opts []RunOption, validate bool) (*r
 	srv, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
 	if err != nil {
 		return nil, err
+	}
+	if p := srv.Unsupported(); p != "" {
+		return nil, &PreflightError{Problems: []server.Problem{p}}
+	}
+	if srv.Untested() {
+		e.opts.logger.WarnContext(ctx, "ClickHouse release not tested by modhouse",
+			"version", srv.Version, "tested", strings.Join(server.Tested, ", "))
 	}
 
 	return &run{e: e, ro: ro, p: p, order: rep.Modules, srv: srv, st: state.New(e.db, e.stateConfig(srv))}, nil

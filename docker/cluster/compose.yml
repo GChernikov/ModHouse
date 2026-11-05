@@ -1,7 +1,7 @@
 # ClickHouse cluster for integration and e2e tests: `make up-cluster`.
 # One shard, two replicas (ch1, ch2), one ClickHouse Keeper; cluster name "modhouse".
 x-clickhouse: &clickhouse
-  image: clickhouse/clickhouse-server:${CH_VERSION:-25.3}
+  image: clickhouse/clickhouse-server:${CH_VERSION:-26.8}
   ulimits:
     nofile: {soft: 262144, hard: 262144}
   healthcheck:
@@ -22,7 +22,7 @@ x-clickhouse-env: &clickhouse-env
 
 services:
   keeper:
-    image: clickhouse/clickhouse-server:${CH_VERSION:-25.3}
+    image: clickhouse/clickhouse-server:${CH_VERSION:-26.8}
     entrypoint: ["clickhouse", "keeper", "--config-file=/etc/clickhouse-keeper/keeper.xml"]
     volumes:
       - ./config/keeper.xml:/etc/clickhouse-keeper/keeper.xml:ro

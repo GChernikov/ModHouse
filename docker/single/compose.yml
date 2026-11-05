@@ -1,7 +1,7 @@
 # Single-node ClickHouse for integration and e2e tests: `make up-single`.
 services:
   clickhouse:
-    image: clickhouse/clickhouse-server:${CH_VERSION:-25.3}
+    image: clickhouse/clickhouse-server:${CH_VERSION:-26.8}
     environment:
       CLICKHOUSE_DB: modhouse
       CLICKHOUSE_USER: default

@@ -4,7 +4,7 @@
 # the same everywhere. `docker compose up -d --wait`, then `modhouse install`.
 services:
   clickhouse:
-    image: clickhouse/clickhouse-server:${CH_VERSION:-25.8}
+    image: clickhouse/clickhouse-server:${CH_VERSION:-26.8}
     environment:
       CLICKHOUSE_DB: shop
       CLICKHOUSE_USER: default
