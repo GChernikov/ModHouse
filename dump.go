@@ -74,7 +74,7 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	if err != nil {
 		return nil, err
 	}
-	keep, err := e.dumpObjects(p, m, tables, ro.objects)
+	keep, err := e.dumpObjects(p, m, tables, &ro)
 	if err != nil {
 		return nil, err
 	}
@@ -136,8 +136,13 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 }
 
 // dumpObjects selects the objects of the module.
-func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, patterns []string) (map[string]bool, error) {
+func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, ro *runOptions) (map[string]bool, error) {
+	patterns := ro.objects
 	all := &run{e: e, p: p} // no skipped tags: objects of every phase
+	own := make(map[string]bool)
+	for _, n := range all.objectNames(m) {
+		own[n] = true
+	}
 	declared := make(map[string]bool)
 	for _, other := range p.Modules {
 		if other.Name == m.Name {
@@ -153,6 +158,8 @@ func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, patterns
 		switch {
 		case declared[t.Name], t.Name == st.Versions, t.Name == st.Repeatables, t.Name == st.Lock:
 			continue
+		case !own[t.Name] && ro.owners[t.Name] != "" && ro.owners[t.Name] != m.Name:
+			continue // created by another module (Owners)
 		case m.Prefix != "" && !strings.HasPrefix(t.Name, m.Prefix):
 			continue
 		}

@@ -11,7 +11,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
 )
 
 // ErrNotTestEnvironment is returned by Create when the environment is not marked as a
@@ -80,14 +84,64 @@ func (s *Scratch) Close() error {
 	return errors.Join(err, s.drop())
 }
 
+// dropParallel is the number of tables dropped at the same time.
+const dropParallel = 16
+
+// drop drops the tables of the database at the same time, then the database. Dropping
+// a table may wait on the server without using it: a Kafka table waits up to 3 s for
+// its consumer to close (always, when no broker is reachable), and DROP DATABASE shuts
+// its tables down one by one. In cluster topology the statements of different tables
+// run in parallel when the server has distributed_ddl.pool_size > 1. Dependencies are
+// not checked (everything goes). No SYNC: nothing reuses the random name.
 func (s *Scratch) drop() error {
 	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(s.env.CleanupTimeout, DefaultCleanupTimeout))
 	defer cancel()
-	if _, err := s.env.Admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+s.Name+s.env.onCluster()+" SYNC"); err != nil {
+	s.dropTables(ctx)
+	if _, err := s.env.Admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+s.Name+s.env.onCluster()); err != nil {
 		return fmt.Errorf("drop scratch database %s: %w", s.Name, err)
 	}
 
 	return nil
+}
+
+// dropTables drops the tables best effort: what remains goes with the database.
+func (s *Scratch) dropTables(ctx context.Context) {
+	names, err := s.tables(ctx)
+	if err != nil {
+		return
+	}
+	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"check_table_dependencies": 0}))
+	sem := make(chan struct{}, dropParallel)
+	var wg sync.WaitGroup
+	for _, n := range names {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			q := "DROP TABLE IF EXISTS " + s.Name + ".`" + strings.ReplaceAll(n, "`", "\\`") + "`" + s.env.onCluster()
+			_, _ = s.env.Admin.ExecContext(ctx, q)
+		})
+	}
+	wg.Wait()
+}
+
+// tables lists the tables of the database.
+func (s *Scratch) tables(ctx context.Context) ([]string, error) {
+	rows, err := s.env.Admin.QueryContext(ctx, "SELECT name FROM system.tables WHERE database = ? AND NOT is_temporary",
+		s.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		names = append(names, n)
+	}
+
+	return names, rows.Err()
 }
 
 func (e *Env) onCluster() string {

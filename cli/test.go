@@ -78,8 +78,9 @@ func (a *app) testCommand() *cobra.Command {
 func (a *app) checkCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "check", Short: "Checks that need scratch databases"}
 	var (
-		sel     selection
-		baseRef string
+		sel      selection
+		baseRef  string
+		isolated bool
 	)
 	consistency := &cobra.Command{
 		Use:   "consistency --base-ref REF",
@@ -115,6 +116,7 @@ func (a *app) checkCommand() *cobra.Command {
 			}
 			cons := &modhousetest.Consistency{
 				Base: base, Head: head, Options: a.engineOptions(), Modules: sel.modules, SkipTags: sel.skipTags,
+				Isolated:    isolated,
 				NewDatabase: modhousetest.ScratchDatabases(admin, cluster, c.Connection.Open),
 			}
 			rep, err := cons.Check(cmd.Context())
@@ -133,6 +135,8 @@ func (a *app) checkCommand() *cobra.Command {
 	}
 	sel.add(consistency, true)
 	consistency.Flags().StringVar(&baseRef, "base-ref", "", "git ref to compare with, e.g. origin/main (required)")
+	consistency.Flags().BoolVar(&isolated, "isolated", false, "check every module in its own scratch databases "+
+		"with only its dependencies (slower; catches a dependency on a module not in depends_on)")
 	_ = consistency.MarkFlagRequired("base-ref")
 	cmd.AddCommand(consistency)
 

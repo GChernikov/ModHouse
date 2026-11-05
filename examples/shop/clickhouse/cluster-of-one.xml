@@ -43,6 +43,11 @@
         <shard>01</shard>
         <replica>replica1</replica>
     </macros>
+    <!-- check consistency installs its two scratch databases at the same time: let the
+         ON CLUSTER statements of different databases run in parallel (default: 1) -->
+    <distributed_ddl>
+        <pool_size>4</pool_size>
+    </distributed_ddl>
     <!-- for KeeperMap: the modhouse lock table -->
     <keeper_map_path_prefix>/keeper_map_tables</keeper_map_path_prefix>
 </clickhouse>

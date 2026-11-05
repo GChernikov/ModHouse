@@ -54,18 +54,25 @@ func (a *app) dumpCommand() *cobra.Command {
 // writeDump writes the dump into out (default: schema/ of the module) and schema.lock
 // next to it.
 func (a *app) writeDump(eng *modhouse.Engine, d *modhouse.Dump, out string) error {
-	if out == "" {
-		p, err := eng.Load()
-		if err != nil {
-			return err
-		}
-		out = filepath.Join(a.cfg.ModulesPath(), p.Module(d.Module).Dir, "schema")
-	}
-	if err := d.Write(out, filepath.Join(filepath.Dir(out), "schema.lock")); err != nil {
+	out, err := a.saveDump(eng, d, out)
+	if err != nil {
 		return err
 	}
 
 	return a.output(d, func(w io.Writer) { printDump(w, d, out) }, "json")
+}
+
+// saveDump writes the dump and returns the schema directory written.
+func (a *app) saveDump(eng *modhouse.Engine, d *modhouse.Dump, out string) (string, error) {
+	if out == "" {
+		p, err := eng.Load()
+		if err != nil {
+			return "", err
+		}
+		out = filepath.Join(a.cfg.ModulesPath(), p.Module(d.Module).Dir, "schema")
+	}
+
+	return out, d.Write(out, filepath.Join(filepath.Dir(out), "schema.lock"))
 }
 
 func (a *app) diffCommand() *cobra.Command {
@@ -124,9 +131,12 @@ func (a *app) diffCommand() *cobra.Command {
 
 func (a *app) schemaCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "schema", Short: "Work with schema/ of modules"}
-	var module, baseRef string
+	var (
+		modules []string
+		baseRef string
+	)
 	refresh := &cobra.Command{
-		Use:   "refresh --module M --base-ref REF",
+		Use:   "refresh [--module M]... --base-ref REF",
 		Short: "Regenerate schema/ and schema.lock: schema of REF + HEAD migrations, dumped",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -141,26 +151,36 @@ func (a *app) schemaCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var d *modhouse.Dump
+			var ds []*modhouse.Dump
 			var eng *modhouse.Engine
 			err = a.scratch(cmd.Context(), func(db *sql.DB) error {
 				if eng, err = a.newEngine(db); err != nil {
 					return err
 				}
-				d, err = eng.RefreshSchema(cmd.Context(), base, module)
+				ds, err = eng.RefreshSchemas(cmd.Context(), base, modules...)
 
 				return err
 			})
 			if err != nil {
 				return err
 			}
+			dirs := make([]string, len(ds))
+			for i, d := range ds {
+				if dirs[i], err = a.saveDump(eng, d, ""); err != nil {
+					return err
+				}
+			}
 
-			return a.writeDump(eng, d, "")
+			return a.output(ds, func(w io.Writer) {
+				for i, d := range ds {
+					printDump(w, d, dirs[i])
+				}
+			}, "json")
 		},
 	}
-	refresh.Flags().StringVar(&module, "module", "", "module to refresh (required)")
+	refresh.Flags().StringSliceVar(&modules, "module", nil,
+		"modules to refresh, repeatable or comma-separated (default: every module with schema/)")
 	refresh.Flags().StringVar(&baseRef, "base-ref", "", "git ref with the schema before the new migrations (required)")
-	_ = refresh.MarkFlagRequired("module")
 	_ = refresh.MarkFlagRequired("base-ref")
 	cmd.AddCommand(refresh)
 

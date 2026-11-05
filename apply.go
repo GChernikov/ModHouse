@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 
+	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/goose"
 	"github.com/gchernikov/modhouse/internal/state"
 )
@@ -100,6 +101,13 @@ func (r *run) apply(ctx context.Context, p *Plan) error {
 	}
 	runner := r.runner()
 	log := r.e.opts.logger
+	var seen map[string]bool
+	if r.ro.owners != nil {
+		var err error
+		if seen, err = r.objectsSeen(ctx, nil); err != nil {
+			return err
+		}
+	}
 	for _, mp := range p.Modules {
 		if mp.Action != ActionMigrate || len(mp.Migrations) > 0 || len(mp.Repeatables) > 0 {
 			log.InfoContext(ctx, "module", "module", mp.Name, "action", mp.Action)
@@ -119,9 +127,36 @@ func (r *run) apply(ctx context.Context, p *Plan) error {
 		if err := r.repeatables(ctx, runner, mp); err != nil {
 			return err
 		}
+		if r.ro.owners == nil {
+			continue
+		}
+		if seen, err = r.objectsSeen(ctx, seen); err != nil {
+			return err
+		}
+		for n, isNew := range seen {
+			if _, ok := r.ro.owners[n]; isNew && !ok {
+				r.ro.owners[n] = mp.Name
+			}
+		}
 	}
 
 	return nil
+}
+
+// objectsSeen lists the objects of the database for Owners: true for the objects not in
+// prev (none when prev is nil).
+func (r *run) objectsSeen(ctx context.Context, prev map[string]bool) (map[string]bool, error) {
+	tables, err := ddl.Tables(ctx, r.e.db)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(tables))
+	for _, t := range tables {
+		_, old := prev[t.Name]
+		out[t.Name] = prev != nil && !old
+	}
+
+	return out, nil
 }
 
 func (r *run) bootstrap(ctx context.Context, runner *goose.Runner, mp *ModulePlan) error {

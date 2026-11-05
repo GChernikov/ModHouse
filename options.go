@@ -232,6 +232,7 @@ type runOptions struct {
 	acrossModules    bool
 	noVerify         bool
 	objects          []string
+	owners           map[string]string
 }
 
 // Modules selects modules; empty names are ignored, so a list may be built from env.
@@ -278,6 +279,14 @@ func AcrossModules() RunOption { return func(o *runOptions) { o.acrossModules = 
 
 // NoVerify skips the verification after Install and Adopt.
 func NoVerify() RunOption { return func(o *runOptions) { o.noVerify = true } }
+
+// Owners maps object names to modules. Install (and InstallScratch) records in it every
+// object that appeared during the part of a module (its schema, migrations and
+// repeatables), unless the object is already in the map; Dump leaves out an object the
+// map gives to another module, unless the dumped module declares it. So objects created
+// by migrations but not yet in schema/ are attributed to the module that created them
+// when several modules share a scratch database (schema refresh, check consistency).
+func Owners(m map[string]string) RunOption { return func(o *runOptions) { o.owners = m } }
 
 // Objects limits Dump to objects whose names match any of the glob patterns
 // (path.Match syntax).

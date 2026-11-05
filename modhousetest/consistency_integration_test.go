@@ -81,10 +81,11 @@ func (c *consistencyEnv) refresh(t *testing.T, dir, base string) {
 	}
 }
 
-func (c *consistencyEnv) check(t *testing.T, base, head string) *modhousetest.ConsistencyReport {
+func (c *consistencyEnv) check(t *testing.T, base, head string, isolated ...bool) *modhousetest.ConsistencyReport {
 	t.Helper()
 	rep, err := (&modhousetest.Consistency{
 		Base: os.DirFS(base), Head: os.DirFS(head), Options: c.opts, NewDatabase: c.newDB,
+		Isolated: len(isolated) > 0 && isolated[0],
 	}).Check(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -159,14 +160,24 @@ func TestConsistency(t *testing.T) {
 		}
 	})
 
-	// The migration without a schema refresh: the upgraded database has the column.
-	// reports installs core as its dependency and sees the same difference.
+	// The migration without a schema refresh: the upgraded database has the column. The
+	// difference belongs to core; with Isolated, reports installs core as its dependency
+	// and sees it too. A table of a forgotten refresh goes to the module that created it.
 	t.Run("forgotten refresh", func(t *testing.T) {
 		t.Parallel()
-		got := problems(c.check(t, base, head(t, migration)))
+		h := head(t, migration, map[string]string{
+			"core/migrations/20260104000000_scores.sql": "CREATE TABLE IF NOT EXISTS scores@on (id UInt64) " +
+				"ENGINE = MergeTree ORDER BY id",
+		})
+		got := problems(c.check(t, base, h))
+		if !strings.Contains(got["core"], "object users: DDL mismatch") ||
+			!strings.Contains(got["core"], "object scores: present after upgrade") || got["reports"] != "" {
+			t.Fatalf("forgotten refresh: %v", got)
+		}
+		got = problems(c.check(t, base, h, true))
 		if !strings.Contains(got["core"], "object users: DDL mismatch") ||
 			!strings.Contains(got["reports"], "object users: DDL mismatch") {
-			t.Fatalf("forgotten refresh: %v", got)
+			t.Fatalf("forgotten refresh, isolated: %v", got)
 		}
 	})
 
@@ -188,4 +199,52 @@ func TestConsistency(t *testing.T) {
 			t.Fatalf("stale schema.lock: %v", got)
 		}
 	})
+}
+
+// TestRefreshSeveralModules: one scratch install refreshes several modules; an object a
+// migration created but no schema/ declares yet goes to the module of the migration,
+// also when another module has no prefix.
+func TestRefreshSeveralModules(t *testing.T) {
+	t.Parallel()
+	c := newConsistencyEnv(t)
+	base := t.TempDir()
+	files := map[string]string{
+		"core/schema/01_table/users.sql":           "CREATE TABLE IF NOT EXISTS users@on (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"core/migrations/20260101000000_users.sql": "CREATE TABLE IF NOT EXISTS users@on (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"reports/module.yaml":                      "depends_on: [core]\n",
+		"reports/schema/01_table/daily.sql":        "CREATE TABLE IF NOT EXISTS daily@on (d Date) ENGINE = MergeTree ORDER BY d",
+		"reports/migrations/20260102000000_daily.sql": "CREATE TABLE IF NOT EXISTS daily@on (d Date) " +
+			"ENGINE = MergeTree ORDER BY d",
+	}
+	c.write(t, base, files)
+	head := t.TempDir()
+	c.write(t, head, files)
+	c.write(t, head, map[string]string{
+		"reports/migrations/20260103000000_weekly.sql": "CREATE TABLE IF NOT EXISTS weekly@on (w Date) " +
+			"ENGINE = MergeTree ORDER BY w",
+		"core/migrations/20260104000000_scores.sql": "CREATE TABLE IF NOT EXISTS scores@on (id UInt64) " +
+			"ENGINE = MergeTree ORDER BY id",
+	})
+	db, drop, err := c.newDB(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = drop() }()
+	eng, err := modhouse.New(db, os.DirFS(head), c.opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, err := eng.RefreshSchemas(t.Context(), os.DirFS(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string][]string)
+	for _, d := range ds {
+		for _, f := range d.Files {
+			got[d.Module] = append(got[d.Module], f.Object)
+		}
+	}
+	if strings.Join(got["core"], ",") != "scores,users" || strings.Join(got["reports"], ",") != "daily,weekly" {
+		t.Fatalf("dumped objects: %v", got)
+	}
 }

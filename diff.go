@@ -112,19 +112,58 @@ func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables) (m
 var ErrDatabaseNotEmpty = errors.New("needs an empty scratch database")
 
 // RefreshSchema regenerates schema/ and schema.lock of a module (docs/spec/CLI.md,
-// "schema refresh"): InstallScratch of the module from base, then Dump. The caller
-// creates and drops the scratch database.
+// "schema refresh"): RefreshSchemas of the module.
 func (e *Engine) RefreshSchema(ctx context.Context, base fs.FS, module string) (*Dump, error) {
-	if err := e.InstallScratch(ctx, base, Modules(module)); err != nil {
+	ds, err := e.RefreshSchemas(ctx, base, module)
+	if err != nil {
+		return nil, err
+	}
+
+	return ds[0], nil
+}
+
+// RefreshSchemas regenerates schema/ and schema.lock of several modules with one
+// scratch install (docs/spec/CLI.md, "schema refresh"): InstallScratch of the modules
+// (with their dependencies) from base, recording which module created each object
+// (Owners), then Dump of each module in the order given. Without modules: every module
+// with schema files. The caller creates and drops the scratch database.
+func (e *Engine) RefreshSchemas(ctx context.Context, base fs.FS, modules ...string) ([]*Dump, error) {
+	if len(modules) == 0 {
+		p, err := e.Load()
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range p.Modules {
+			if len(m.SchemaFiles()) > 0 {
+				modules = append(modules, m.Name)
+			}
+		}
+		if len(modules) == 0 {
+			return nil, ErrNoSchema
+		}
+	}
+	owners := make(map[string]string)
+	if err := e.InstallScratch(ctx, base, Modules(modules...), Owners(owners)); err != nil {
 		return nil, err
 	}
 	head, err := e.scratchEngine(ctx)
 	if err != nil {
 		return nil, err
 	}
+	out := make([]*Dump, 0, len(modules))
+	for _, m := range modules {
+		d, err := head.Dump(ctx, m, Owners(owners))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
 
-	return head.Dump(ctx, module)
+	return out, nil
 }
+
+// ErrNoSchema is returned by RefreshSchemas when no module has schema files.
+var ErrNoSchema = errors.New("no module has schema files")
 
 // InstallScratch installs the selected modules (with their dependencies) into the
 // Engine's database, which must be an empty scratch database: first from base, the

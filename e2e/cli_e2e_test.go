@@ -335,7 +335,7 @@ func TestCLI(t *testing.T) {
 	// schema/ lacks the new migration: a fresh install differs from the upgraded one
 	// until schema refresh.
 	contains(t, a.expect(2, "check", "consistency", "--base-ref", "base"), "object orders: DDL mismatch",
-		"module shop has no schema.lock", "2 module(s), 2 inconsistent")
+		"module shop has no schema.lock", "2 module(s), 1 inconsistent")
 	b := p.database()
 	b.ok("install")
 	contains(t, a.expect(2, "diff", "--source", a.env.DSN, "--target", b.env.DSN), "different: orders")
