@@ -1,6 +1,7 @@
 package sqlfile
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -183,6 +184,40 @@ func TestPrepare(t *testing.T) {
 	_, err = Prepare("x\n${MISSING}", vars)
 	if err == nil || !strings.Contains(err.Error(), "line 2") {
 		t.Fatalf("error: %v", err)
+	}
+
+	_, err = Prepare("SELECT 1;\n-- SET in a comment\nset max_threads = 1", vars)
+	if !errors.Is(err, ErrSet) || !strings.Contains(err.Error(), "line 3") {
+		t.Fatalf("SET: %v", err)
+	}
+}
+
+func TestMacroStrings(t *testing.T) {
+	s := Statements("CREATE TABLE t ON CLUSTER '{cluster}' (x UInt8 DEFAULT '{nope}') " +
+		"ENGINE = ReplicatedMergeTree('/t/{shard}/x', '{replica}') ORDER BY x SETTINGS a = '{nope}'")[0]
+	got := MacroStrings(s)
+	want := []string{"{cluster}", "/t/{shard}/x", "{replica}"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got := MacroStrings(Statements("CREATE TABLE d ENGINE Distributed('{c}', db, t)")[0]); len(got) != 1 || got[0] != "{c}" {
+		t.Fatalf("Distributed: %q", got)
+	}
+}
+
+func TestParseInsert(t *testing.T) {
+	for src, want := range map[string]Insert{
+		"INSERT INTO t VALUES (1)":            {Name: "t"},
+		"INSERT INTO TABLE db.`t x` SELECT 1": {Database: "db", Name: "t x"},
+		"insert into t (a) format Values (1)": {Name: "t"},
+	} {
+		got, ok := ParseInsert(Statements(src)[0])
+		if !ok || got != want {
+			t.Fatalf("%s: %+v %v", src, got, ok)
+		}
+	}
+	if _, ok := ParseInsert(Statements("INSERT INTO FUNCTION s3('x') SELECT 1")[0]); ok {
+		t.Fatal("table function")
 	}
 }
 

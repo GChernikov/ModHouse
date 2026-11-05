@@ -1,0 +1,126 @@
+package modhouse
+
+import (
+	"context"
+
+	"github.com/gchernikov/modhouse/internal/server"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
+)
+
+// PreflightError is returned when the server lacks something a run needs (a macro on
+// some replica, a grant) or the environment is not supported (ClickHouse Cloud, a
+// Replicated database); nothing was applied (docs/spec/CLI.md, "Preflight").
+type PreflightError = server.PreflightError
+
+// UnknownClusterError is returned when the cluster of the topology, macros expanded,
+// is not in system.clusters.
+type UnknownClusterError = server.UnknownClusterError
+
+// script is SQL a run executes: one section of a prepared file.
+type script struct {
+	sql     string
+	section sqlfile.Section
+}
+
+// scripts returns the SQL the plan executes.
+func (p *Plan) scripts() []script {
+	var out []script
+	for _, mp := range p.Modules {
+		for _, pp := range mp.Schema {
+			if pp.Skipped {
+				continue
+			}
+			for _, f := range pp.Files {
+				out = append(out, script{f.SQL, sqlfile.Up})
+			}
+		}
+		for _, m := range mp.Migrations {
+			if m.Step == StepExecute {
+				out = append(out, script{m.SQL, sqlfile.Up})
+			}
+		}
+		out = append(out, repeatableScripts(mp.Repeatables)...)
+	}
+
+	return out
+}
+
+func repeatableScripts(rps []*RepeatablePlan) []script {
+	var out []script
+	for _, rp := range rps {
+		if rp.Step == StepExecute {
+			out = append(out, script{rp.SQL, sqlfile.Up})
+		}
+	}
+
+	return out
+}
+
+// preflight checks the server before anything of the scripts is applied
+// (server.Preflight): the macros and grants they and the state tables need.
+func (r *run) preflight(ctx context.Context, scripts []script) error {
+	return server.Preflight(ctx, r.e.db, r.srv, r.requirements(scripts))
+}
+
+// createPrivilege is the privilege of CREATE per object kind.
+var createPrivilege = map[sqlfile.ObjectKind]string{
+	sqlfile.Table: "CREATE TABLE", sqlfile.View: "CREATE VIEW", sqlfile.MaterializedView: "CREATE VIEW",
+	sqlfile.Dictionary: "CREATE DICTIONARY",
+}
+
+// requirements are the macros and grants of the scripts and of the state tables. Of
+// the statements, CREATE, DROP and INSERT give grants; ALTER is not checked (its
+// privileges are per action).
+func (r *run) requirements(scripts []script) server.Requirements {
+	db := r.srv.Database
+	t := r.e.opts.topology
+	tables := r.st.Tables()
+	var req server.Requirements
+	if t.IsCluster() {
+		req.Macros = append(req.Macros, server.MacroNames(t.Engine())...)
+	}
+	for _, name := range []string{tables.Versions, tables.Repeatables} {
+		for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT"} {
+			req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: name})
+		}
+	}
+	if r.lockEnabled() {
+		for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT", "ALTER UPDATE", "ALTER DELETE"} {
+			req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: tables.Lock})
+		}
+	}
+	on := func(stmtDB string) string {
+		if stmtDB == "" {
+			return db
+		}
+
+		return stmtDB
+	}
+	for _, sc := range scripts {
+		for _, s := range sqlfile.Statements(sc.sql) {
+			if s.Section != sc.section {
+				continue
+			}
+			for _, lit := range sqlfile.MacroStrings(s) {
+				req.Macros = append(req.Macros, server.MacroNames(lit)...)
+			}
+			if c, ok := sqlfile.ParseCreate(s); ok {
+				req.Grants = append(req.Grants, server.Grant{
+					Privilege: createPrivilege[c.Kind], Database: on(c.Database), Table: c.Name,
+				})
+			}
+			if d, ok := sqlfile.ParseDrop(s); ok {
+				req.Grants = append(req.Grants, server.Grant{
+					Privilege: "DROP " + d.Kind, Database: on(d.Database), Table: d.Name,
+				})
+			}
+			if ins, ok := sqlfile.ParseInsert(s); ok {
+				req.Grants = append(req.Grants, server.Grant{
+					Privilege: "INSERT", Database: on(ins.Database), Table: ins.Name,
+				})
+			}
+		}
+	}
+
+	return req
+}

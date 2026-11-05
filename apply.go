@@ -16,7 +16,7 @@ import (
 //
 // The returned plan is the one executed (with DryRun: the one that would be).
 func (e *Engine) Install(ctx context.Context, opts ...RunOption) (*Plan, error) {
-	r, err := e.begin(opts, true)
+	r, err := e.begin(ctx, opts, true)
 	if err != nil {
 		return nil, err
 	}
@@ -29,7 +29,7 @@ func (e *Engine) Install(ctx context.Context, opts ...RunOption) (*Plan, error) 
 // recorded and the repeatables recorded (or executed with ApplyRepeatables). Schema
 // objects are not touched.
 func (e *Engine) Adopt(ctx context.Context, opts ...RunOption) (*Plan, error) {
-	r, err := e.begin(opts, true)
+	r, err := e.begin(ctx, opts, true)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +45,7 @@ func (e *Engine) Adopt(ctx context.Context, opts ...RunOption) (*Plan, error) {
 }
 
 // executeVerified is execute followed by the verification (docs/spec/CLI.md, install
-// step 6); on a verification failure the applied plan is returned with the error.
+// step 7); on a verification failure the applied plan is returned with the error.
 func (r *run) executeVerified(ctx context.Context, plan func(context.Context) (*Plan, error)) (*Plan, error) {
 	p, err := r.execute(ctx, plan)
 	if err != nil {
@@ -55,9 +55,9 @@ func (r *run) executeVerified(ctx context.Context, plan func(context.Context) (*
 	return p, r.autoVerify(ctx)
 }
 
-// execute plans without the lock, then plans again and applies under the lock. A
-// failed first plan is not final when locking: another run may be in the middle of
-// creating the state tables.
+// execute plans without the lock, runs the preflight, then plans again and applies
+// under the lock. A failed first plan is not final when locking: another run may be
+// in the middle of creating the state tables; the preflight then runs under the lock.
 func (r *run) execute(ctx context.Context, plan func(context.Context) (*Plan, error)) (*Plan, error) {
 	p, err := plan(ctx)
 	if r.ro.dryRun || (err == nil && p.Empty()) {
@@ -66,9 +66,20 @@ func (r *run) execute(ctx context.Context, plan func(context.Context) (*Plan, er
 	if err != nil && !r.lockEnabled() {
 		return nil, err
 	}
+	checked := err == nil
+	if checked {
+		if err := r.preflight(ctx, p.scripts()); err != nil {
+			return nil, err
+		}
+	}
 	err = r.locked(ctx, func(ctx context.Context) error {
 		if p, err = plan(ctx); err != nil || p.Empty() {
 			return err
+		}
+		if !checked {
+			if err := r.preflight(ctx, p.scripts()); err != nil {
+				return err
+			}
 		}
 		if err := r.awaitDDL(ctx); err != nil {
 			return err
@@ -154,7 +165,7 @@ func (r *run) migrate(ctx context.Context, runner *goose.Runner, mp *ModulePlan)
 
 func (r *run) gooseMigration(module string, m *MigrationPlan) goose.Migration {
 	return goose.Migration{
-		Module: module, Version: m.Version, File: path.Base(m.Path),
+		Module: module, Version: m.Version, File: path.Base(m.Path), Path: m.Path,
 		Content: m.content, Checksum: m.checksum, SQL: m.SQL,
 	}
 }

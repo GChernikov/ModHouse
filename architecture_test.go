@@ -37,7 +37,8 @@ func modulePkgs(names ...string) []string {
 }
 
 func importRules() []importRule {
-	noDB := append(modulePkgs("internal/ddl", "internal/state", "internal/goose", "internal/testenv"), dbDrivers...)
+	noDB := append(modulePkgs("internal/ddl", "internal/state", "internal/goose", "internal/testenv", "internal/server"),
+		dbDrivers...)
 
 	internal := modulePkgs("internal")
 
@@ -48,6 +49,7 @@ func importRules() []importRule {
 		{pkg: "internal/envsub", forbid: noDB},
 		{pkg: "internal/sqlfile", forbid: noDB},
 		{pkg: "internal/rules", forbid: append(modulePkgs(".", "internal/loader"), noDB...)},
+		{pkg: "internal/server", forbid: modulePkgs(".", "internal/state", "internal/goose", "internal/ddl", "cli")},
 		{pkg: "internal/ddl", forbid: modulePkgs(".", "internal/state", "internal/goose", "internal/rules", "cli")},
 		{pkg: "internal/testenv", forbid: modulePkgs("internal/state", "internal/goose", "cli")},
 		{pkg: "internal/state", forbid: modulePkgs("cli", "modhousetest")},

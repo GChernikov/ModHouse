@@ -69,7 +69,11 @@ func (s *Store) Record(ctx context.Context, c Conn, events ...Event) error {
 	}
 	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES %s",
 		quote(s.cfg.Tables.Versions), eventColumns, strings.Join(rows, ", "))
-	if _, err := c.ExecContext(s.writeContext(ctx), q, args...); err != nil {
+	wctx, err := s.writeContext(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := c.ExecContext(wctx, q, args...); err != nil {
 		return fmt.Errorf("record %s event of %s/%d: %w", events[0].Action, events[0].Module, events[0].Version, err)
 	}
 
@@ -103,7 +107,11 @@ func (s *Store) journal(ctx context.Context, c Conn, module string) (Journal, er
 		args = append(args, module)
 	}
 	q += " ORDER BY module, version, event_at"
-	rows, err := c.QueryContext(s.readContext(ctx), q, args...)
+	rctx, err := s.readContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.QueryContext(rctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", s.cfg.Tables.Versions, err)
 	}
@@ -144,8 +152,12 @@ func (s *Store) Content(ctx context.Context, module string, version int64) (stri
 	q := "SELECT content FROM " + quote(s.cfg.Tables.Versions) +
 		" WHERE module = ? AND version = ? AND action IN ('bootstrap', 'adopt', 'executed', 'reapply')" +
 		" ORDER BY event_at DESC LIMIT 1"
+	rctx, err := s.readContext(ctx)
+	if err != nil {
+		return "", err
+	}
 	var content string
-	err := s.db.QueryRowContext(s.readContext(ctx), q, module, version).Scan(&content)
+	err = s.db.QueryRowContext(rctx, q, module, version).Scan(&content)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("%s/%d: %w", module, version, ErrNoContent)
 	}

@@ -511,7 +511,7 @@ func TestOnClusterWaitsForAllHosts(t *testing.T) {
 		_, _ = f.db.ExecContext(context.Background(), "DROP USER IF EXISTS "+user+" ON CLUSTER '{cluster}'")
 	})
 	f.exec(t, "GRANT ON CLUSTER '{cluster}' ALL ON "+db+".* TO "+user)
-	f.exec(t, "GRANT ON CLUSTER '{cluster}' CLUSTER, SELECT ON *.* TO "+user)
+	f.exec(t, "GRANT ON CLUSTER '{cluster}' CLUSTER, REMOTE, SELECT ON *.* TO "+user)
 	f.exec(t, "CREATE TABLE only_ch1 (id UInt8) ENGINE = MergeTree ORDER BY id") // ch1 only
 
 	u, err := url.Parse(f.env.DSN)

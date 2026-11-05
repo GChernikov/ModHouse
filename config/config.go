@@ -65,7 +65,7 @@ type Topology struct {
 	Mode         string            `yaml:"mode"` // single | cluster
 	Cluster      string            `yaml:"cluster"`
 	StateEngine  string            `yaml:"state_engine"`
-	InsertQuorum int               `yaml:"insert_quorum"`
+	InsertQuorum *int              `yaml:"insert_quorum"` // nil: replicas of the versions table; 0: off
 	Settings     map[string]string `yaml:"settings"`
 }
 
@@ -328,7 +328,7 @@ func (c *Config) check() error {
 // database-level ones run by `modhouse test` and the rules of v0.2.
 var BuiltinRules = []string{
 	"module_graph", "phase_dirs", "migration_names", "unique_versions", "migration_order", "file_object_name",
-	"module_prefix", "on_cluster", "idempotent_ddl", "variables", "unique_object_names", "no_foreign_writes",
+	"module_prefix", "on_cluster", "idempotent_ddl", "variables", "unique_object_names", "no_set", "no_foreign_writes",
 	"module_visibility", "external_engines_tagged", "layer_dependencies", "single_consumer",
 }
 

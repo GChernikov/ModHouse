@@ -59,16 +59,19 @@ func (c *Config) Options() []modhouse.Option {
 }
 
 func (c *Config) topology() modhouse.Topology {
-	if c.Topology.Mode != "cluster" {
-		return modhouse.Topology{
-			StateEngine: c.Topology.StateEngine, InsertQuorum: c.Topology.InsertQuorum, Settings: c.Topology.Settings,
-		}
+	t := modhouse.Topology{StateEngine: c.Topology.StateEngine, Settings: c.Topology.Settings}
+	switch q := c.Topology.InsertQuorum; {
+	case q == nil:
+	case *q == 0:
+		t.InsertQuorum = modhouse.NoInsertQuorum
+	default:
+		t.InsertQuorum = *q
+	}
+	if c.Topology.Mode == "cluster" {
+		t.Cluster = c.Topology.Cluster
 	}
 
-	return modhouse.Topology{
-		Cluster: c.Topology.Cluster, StateEngine: c.Topology.StateEngine, InsertQuorum: c.Topology.InsertQuorum,
-		Settings: c.Topology.Settings,
-	}
+	return t
 }
 
 func (c *Config) adopt() modhouse.AdoptConfig {

@@ -8,9 +8,11 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 )
@@ -30,11 +32,16 @@ func DefaultTables() Tables {
 // Config configures a Store.
 type Config struct {
 	Tables Tables
-	// Cluster is the cluster of ON CLUSTER for state DDL; "" in single topology.
+	// Database is the connection database, recorded in the log_comment of every
+	// statement (Marker).
+	Database string
+	// Cluster is the cluster of ON CLUSTER for state DDL and of the distributed DDL
+	// queue, with macros expanded; "" in single topology.
 	Cluster string
 	// Engine of the state tables; "{table}" is replaced with the table name.
 	Engine string
-	// InsertQuorum of state writes; 0 disables it.
+	// InsertQuorum of state writes in cluster topology: > 0 as given, 0 the number of
+	// replicas of the versions table (system.replicas), < 0 off.
 	InsertQuorum int
 	// Settings are added to state writes and DDL (and to user SQL, see DDLSettings).
 	Settings map[string]string
@@ -55,6 +62,10 @@ type Conn interface {
 type Store struct {
 	db  *sql.DB
 	cfg Config
+
+	mu       sync.Mutex
+	quorum   int
+	resolved bool
 }
 
 // New returns a Store.
@@ -76,13 +87,38 @@ const OutputModeSetting = "distributed_ddl_output_mode"
 // ErrOutputModeOverride is returned when the settings try to change the DDL output mode.
 var ErrOutputModeOverride = errors.New(OutputModeSetting + " is fixed to 'throw' and cannot be overridden")
 
+// CommentSetting carries the Marker of every statement modhouse sends.
+const CommentSetting = "log_comment"
+
+// ErrCommentOverride is returned when the settings try to set log_comment.
+var ErrCommentOverride = errors.New(CommentSetting + " marks the statements of modhouse and cannot be set")
+
+// Marker is the log_comment of the statements modhouse sends: a JSON object with the
+// tool, the database and, for user SQL, the file. Queued distributed DDL keeps it in
+// system.distributed_ddl_queue.settings, which is how UnfinishedDDL finds the tasks of
+// the database without parsing their query text; query_log shows it too.
+func Marker(database, file string) string {
+	m := struct {
+		Tool     string `json:"tool"`
+		Database string `json:"database"`
+		File     string `json:"file,omitempty"`
+	}{"modhouse", database, file}
+	b, _ := json.Marshal(m) //nolint:errchkjson // strings only
+
+	return string(b)
+}
+
 // DDLSettings returns the per-query settings for DDL and user SQL: the configured
-// settings plus, on a cluster, distributed_ddl_output_mode = 'throw'.
+// settings plus, on a cluster, distributed_ddl_output_mode = 'throw'. The output mode
+// and log_comment cannot be overridden.
 func DDLSettings(cluster bool, settings map[string]string) (clickhouse.Settings, error) {
 	out := make(clickhouse.Settings, len(settings)+1)
 	for k, v := range settings {
-		if k == OutputModeSetting && v != "throw" {
+		switch {
+		case k == OutputModeSetting && v != "throw":
 			return nil, ErrOutputModeOverride
+		case k == CommentSetting:
+			return nil, ErrCommentOverride
 		}
 		out[k] = v
 	}
@@ -102,8 +138,38 @@ func (s *Store) ddlContext(ctx context.Context) context.Context {
 		// Rejected when the Engine is created; keep only the safe part here.
 		settings = clickhouse.Settings{OutputModeSetting: "throw"}
 	}
+	settings[CommentSetting] = Marker(s.cfg.Database, "")
 
 	return clickhouse.Context(ctx, clickhouse.WithSettings(settings))
+}
+
+// insertQuorum returns the insert_quorum of state writes (0: off). The default, the
+// number of replicas of the versions table, is read once from system.replicas: a
+// table that is not replicated (or does not exist yet) gives 0.
+func (s *Store) insertQuorum(ctx context.Context) (int, error) {
+	switch {
+	case !s.cluster() || s.cfg.InsertQuorum < 0:
+		return 0, nil
+	case s.cfg.InsertQuorum > 0:
+		return s.cfg.InsertQuorum, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.resolved {
+		return s.quorum, nil
+	}
+	var n uint8
+	err := s.db.QueryRowContext(ctx, "SELECT total_replicas FROM system.replicas "+
+		"WHERE database = currentDatabase() AND table = ?", s.cfg.Tables.Versions).Scan(&n)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return 0, nil // not created yet: no reads or writes need the quorum
+	case err != nil:
+		return 0, fmt.Errorf("read replicas of %s: %w", s.cfg.Tables.Versions, err)
+	}
+	s.quorum, s.resolved = int(n), true
+
+	return s.quorum, nil
 }
 
 // writeContext carries the settings of state writes. Every insert is a new event:
@@ -112,27 +178,35 @@ func (s *Store) ddlContext(ctx context.Context) context.Context {
 // deduplication hashes the block as sent, before the event_at / applied_at defaults.
 // A unique insert_deduplication_token disables that on every version (in 26.x
 // insert_deduplicate = 0 alone no longer does: deduplicate_insert supersedes it).
-func (s *Store) writeContext(ctx context.Context) context.Context {
-	settings := make(clickhouse.Settings, len(s.cfg.Settings)+2)
+func (s *Store) writeContext(ctx context.Context) (context.Context, error) {
+	quorum, err := s.insertQuorum(ctx)
+	if err != nil {
+		return nil, err
+	}
+	settings := make(clickhouse.Settings, len(s.cfg.Settings)+3)
 	for k, v := range s.cfg.Settings {
 		settings[k] = v
 	}
 	settings["insert_deduplication_token"] = rand.Text()
-	if s.cfg.InsertQuorum > 0 {
-		settings["insert_quorum"] = s.cfg.InsertQuorum
+	settings[CommentSetting] = Marker(s.cfg.Database, "")
+	if quorum > 0 {
+		settings["insert_quorum"] = quorum
 	}
 
-	return clickhouse.Context(ctx, clickhouse.WithSettings(settings))
+	return clickhouse.Context(ctx, clickhouse.WithSettings(settings)), nil
 }
 
 // readContext carries the settings of state reads: with a write quorum, reads see
 // every quorum write regardless of the replica they hit.
-func (s *Store) readContext(ctx context.Context) context.Context {
-	if !s.cluster() || s.cfg.InsertQuorum <= 0 {
-		return ctx
+func (s *Store) readContext(ctx context.Context) (context.Context, error) {
+	quorum, err := s.insertQuorum(ctx)
+	if err != nil || quorum == 0 {
+		return ctx, err
 	}
 
-	return clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"select_sequential_consistency": 1}))
+	settings := clickhouse.Settings{"select_sequential_consistency": 1}
+
+	return clickhouse.Context(ctx, clickhouse.WithSettings(settings)), nil
 }
 
 type column struct{ name, typ string }

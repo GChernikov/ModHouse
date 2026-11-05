@@ -16,7 +16,11 @@ type RepeatableKey struct {
 func (s *Store) Repeatables(ctx context.Context) (map[RepeatableKey]string, error) {
 	q := "SELECT module, name, argMax(checksum, applied_at) FROM " + quote(s.cfg.Tables.Repeatables) +
 		" GROUP BY module, name"
-	rows, err := s.db.QueryContext(s.readContext(ctx), q)
+	rctx, err := s.readContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(rctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", s.cfg.Tables.Repeatables, err)
 	}
@@ -41,7 +45,11 @@ func (s *Store) Repeatables(ctx context.Context) (map[RepeatableKey]string, erro
 func (s *Store) RecordRepeatable(ctx context.Context, module, name, checksum string) error {
 	q := "INSERT INTO " + quote(s.cfg.Tables.Repeatables) +
 		" (module, name, checksum, applied_by, tool_version) VALUES " + placeholders(5)
-	_, err := s.db.ExecContext(s.writeContext(ctx), q, module, name, checksum, s.cfg.AppliedBy, s.cfg.ToolVersion)
+	wctx, err := s.writeContext(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(wctx, q, module, name, checksum, s.cfg.AppliedBy, s.cfg.ToolVersion)
 	if err != nil {
 		return fmt.Errorf("record repeatable %s/%s: %w", module, name, err)
 	}

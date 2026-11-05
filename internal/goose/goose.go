@@ -3,7 +3,9 @@
 // journal (internal/state). Schema files and repeatables run with versioning disabled.
 //
 // SQL given to this package is already prepared (sqlfile.Prepare): variables
-// substituted, goose header present, statements terminated.
+// substituted, goose header present, statements terminated, no SET (rule no_set).
+// Every statement gets the settings of the Runner and a log_comment marker with the
+// file (state.Marker).
 package goose
 
 import (
@@ -12,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"testing/fstest"
 	"time"
 
@@ -26,8 +29,11 @@ import (
 type Runner struct {
 	DB    *sql.DB
 	State *state.Store
-	// Settings are set on every statement of user SQL (state.DDLSettings).
+	// Settings are set on every statement of user SQL (state.DDLSettings plus the
+	// apply settings of the run).
 	Settings clickhouse.Settings
+	// Database is recorded with the file in the log_comment of every statement.
+	Database string
 	// Logger receives goose's records, including every executed statement, at debug level.
 	Logger *slog.Logger
 }
@@ -44,7 +50,7 @@ func (r *Runner) Exec(ctx context.Context, s Script) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", s.Name, err)
 	}
-	if _, err := p.ApplyVersion(r.context(ctx), 1, true); err != nil {
+	if _, err := p.ApplyVersion(r.context(ctx, s.Name), 1, true); err != nil {
 		return fmt.Errorf("%s: %w", s.Name, cause(err))
 	}
 
@@ -59,6 +65,7 @@ type Migration struct {
 	Content  string // raw content, recorded in the journal
 	Checksum string // of Content
 	SQL      string // prepared Content
+	Path     string // for log_comment; File when empty
 }
 
 // Up executes the Up section of m. goose records the success through the store as an
@@ -75,10 +82,14 @@ func (r *Runner) Down(ctx context.Context, m Migration) error {
 }
 
 func (r *Runner) run(ctx context.Context, m Migration, up bool, action state.Action) error {
+	name := m.Path
+	if name == "" {
+		name = m.File
+	}
 	store := &journalStore{state: r.State, m: m, action: action, start: time.Now()}
 	p, err := r.provider(fstest.MapFS{m.File: {Data: []byte(m.SQL)}}, store)
 	if err == nil {
-		_, err = p.ApplyVersion(r.context(ctx), m.Version, up)
+		_, err = p.ApplyVersion(r.context(ctx, name), m.Version, up)
 	}
 	if err == nil {
 		return nil
@@ -129,12 +140,13 @@ func (r *Runner) provider(fsys fstest.MapFS, store database.Store) (*goose.Provi
 	return p, nil
 }
 
-func (r *Runner) context(ctx context.Context) context.Context {
-	if len(r.Settings) == 0 {
-		return ctx
-	}
+// context carries the settings of the statements of file name.
+func (r *Runner) context(ctx context.Context, name string) context.Context {
+	settings := make(clickhouse.Settings, len(r.Settings)+1)
+	maps.Copy(settings, r.Settings)
+	settings[state.CommentSetting] = state.Marker(r.Database, name)
 
-	return clickhouse.Context(ctx, clickhouse.WithSettings(r.Settings))
+	return clickhouse.Context(ctx, clickhouse.WithSettings(settings))
 }
 
 // cause unwraps goose's PartialError to the error of the failed statement.

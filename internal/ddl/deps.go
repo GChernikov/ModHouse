@@ -113,7 +113,7 @@ type depObject struct {
 }
 
 func dependencySources(ctx context.Context, c Conn) ([]depObject, error) {
-	rows, err := c.QueryContext(ctx, `SELECT name, engine, as_select, create_table_query,
+	rows, err := c.QueryContext(readContext(ctx), `SELECT name, engine, as_select, create_table_query,
     arrayFilter((t, d) -> d = database, loading_dependencies_table, loading_dependencies_database)
 FROM system.tables
 WHERE database = currentDatabase() AND NOT is_temporary AND NOT startsWith(name, '.')

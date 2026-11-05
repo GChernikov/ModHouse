@@ -402,6 +402,30 @@ func kindWords(k sqlfile.ObjectKind) string {
 	return strings.ToUpper(strings.ReplaceAll(string(k), "_", " "))
 }
 
+// noSet: no SET statement in any SQL file. Statements are sent one by one through a
+// connection pool, so a session setting would reach an arbitrary later query instead
+// of the following statements (ROADMAP, "Hardening follow-ups": SET in files).
+type noSet struct{}
+
+func (noSet) Name() string { return "no_set" }
+
+func (noSet) Check(c *Context) []Violation {
+	var out []Violation
+	for _, m := range c.Project.Modules {
+		for _, f := range m.SQLFiles() {
+			for _, s := range c.Statements(f) {
+				if sqlfile.IsSet(s) {
+					out = append(out, Violation{
+						Module: m.Name, Path: f.Path, Line: s.Line, Message: sqlfile.ErrSet.Error(),
+					})
+				}
+			}
+		}
+	}
+
+	return out
+}
+
 // variables: every ${NAME} is well-formed and defined.
 type variables struct{}
 

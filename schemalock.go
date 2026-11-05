@@ -53,7 +53,7 @@ func (r *run) checkLocks(ctx context.Context) error {
 // schema.lock of their modules, as adopt does. Modules without schema objects need no
 // schema.lock. Differences are returned as *SchemaLockError. No modhouse state is read.
 func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
-	r, err := e.begin(opts, false)
+	r, err := e.begin(ctx, opts, false)
 	if err != nil {
 		return err
 	}

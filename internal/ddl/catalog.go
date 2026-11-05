@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
 )
 
 // Conn is the subset of *sql.DB used by the package.
@@ -63,11 +65,26 @@ ORDER BY name`)
 	return out, nil
 }
 
+// ReadSettings are pinned on every read of DDL text (SHOW CREATE, create_table_query),
+// so that the text does not depend on the profile of the user: multi-line named Tuple
+// and Map types (25.x+), table UUIDs, displayed secrets. Setting a value equal to the
+// current one is allowed even with readonly = 1.
+var ReadSettings = clickhouse.Settings{
+	"print_pretty_type_names":                          0,
+	"show_table_uuid_in_table_create_query_if_not_nil": 0,
+	"format_display_secrets_in_show_and_select":        0,
+}
+
+// readContext carries ReadSettings.
+func readContext(ctx context.Context) context.Context {
+	return clickhouse.Context(ctx, clickhouse.WithSettings(ReadSettings))
+}
+
 // ShowCreate returns SHOW CREATE TABLE of an object of the current database.
 func ShowCreate(ctx context.Context, c Conn, name string) (string, error) {
 	var ddl string
 	q := "SHOW CREATE TABLE `" + strings.ReplaceAll(name, "`", "``") + "`"
-	if err := c.QueryRowContext(ctx, q).Scan(&ddl); err != nil {
+	if err := c.QueryRowContext(readContext(ctx), q).Scan(&ddl); err != nil {
 		return "", fmt.Errorf("show create %s: %w", name, err)
 	}
 

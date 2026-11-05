@@ -118,6 +118,7 @@ func Builtin() []Rule {
 		idempotentDDL{},
 		variables{},
 		uniqueObjectNames{},
+		noSet{},
 	}
 }
 

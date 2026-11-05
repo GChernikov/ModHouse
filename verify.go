@@ -48,7 +48,7 @@ type Misplacement struct {
 // phases with replicas: one (docs/spec/TESTS_FORMAT.md, "verify"). Differences are
 // in the report, not an error. No modhouse state is read.
 func (e *Engine) Verify(ctx context.Context, opts ...RunOption) (*VerifyReport, error) {
-	r, err := e.begin(opts, false)
+	r, err := e.begin(ctx, opts, false)
 	if err != nil {
 		return nil, err
 	}
@@ -93,11 +93,7 @@ func (r *run) verify(ctx context.Context) (*VerifyReport, error) {
 func (r *run) placement(ctx context.Context) (map[string]int, int, error) {
 	t := r.e.opts.topology
 	if t.IsCluster() {
-		db, err := ddl.CurrentDatabase(ctx, r.e.db)
-		if err != nil {
-			return nil, 0, err
-		}
-		p, err := ddl.ReplicaPlacement(ctx, r.e.db, t.Cluster, db)
+		p, err := ddl.ReplicaPlacement(ctx, r.e.db, r.srv.Cluster, r.srv.Database)
 		if err != nil {
 			return nil, 0, err
 		}

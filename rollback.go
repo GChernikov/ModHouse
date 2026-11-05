@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/goose"
+	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
@@ -24,13 +25,20 @@ func (e *Engine) Rollback(ctx context.Context, version int64, opts ...RunOption)
 	if !e.opts.allowRollback {
 		return nil, ErrRollbackNotAllowed
 	}
-	r, err := e.begin(opts, false)
+	r, err := e.begin(ctx, opts, false)
 	if err != nil {
 		return nil, err
 	}
 	plan, err := r.planRollback(ctx, version)
 	if err != nil || r.ro.dryRun {
 		return plan, err
+	}
+	var scripts []script
+	for _, s := range plan.Steps {
+		scripts = append(scripts, script{s.SQL, sqlfile.Down})
+	}
+	if err := r.preflight(ctx, scripts); err != nil {
+		return nil, err
 	}
 	err = r.locked(ctx, func(ctx context.Context) error {
 		if plan, err = r.planRollback(ctx, version); err != nil {
@@ -199,13 +207,18 @@ func (e *Engine) Reapply(ctx context.Context, version int64, opts ...RunOption) 
 	if !e.opts.allowRollback {
 		return nil, ErrRollbackNotAllowed
 	}
-	r, err := e.begin(opts, true)
+	r, err := e.begin(ctx, opts, true)
 	if err != nil {
 		return nil, err
 	}
 	plan, err := r.planReapply(ctx, version)
 	if err != nil || r.ro.dryRun {
 		return plan, err
+	}
+	scripts := append([]script{{plan.Down.SQL, sqlfile.Down}, {plan.Up.SQL, sqlfile.Up}},
+		repeatableScripts(plan.Repeatables)...)
+	if err := r.preflight(ctx, scripts); err != nil {
+		return nil, err
 	}
 	err = r.locked(ctx, func(ctx context.Context) error {
 		if plan, err = r.planReapply(ctx, version); err != nil {
@@ -283,5 +296,10 @@ func (e *Engine) Unlock(ctx context.Context) (string, error) {
 		return "", ErrNoDatabase
 	}
 
-	return state.New(e.db, e.stateConfig()).Unlock(ctx)
+	srv, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
+	if err != nil {
+		return "", err
+	}
+
+	return state.New(e.db, e.stateConfig(srv)).Unlock(ctx)
 }

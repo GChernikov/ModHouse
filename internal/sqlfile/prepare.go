@@ -3,6 +3,7 @@ package sqlfile
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
@@ -23,11 +24,17 @@ func Checksum(raw []byte) string {
 //  3. `-- +goose Up` is prepended when the file has none;
 //  4. a `;` is added after the last statement of each section when missing.
 //
-// Errors of step 1 are reported with line numbers of the raw file.
+// A SET statement is an error (ErrSet). Errors are reported with line numbers of the
+// raw file.
 func Prepare(raw string, lookup envsub.Lookup) (string, error) {
 	src, err := envsub.Expand(raw, lookup)
 	if err != nil {
 		return "", err
+	}
+	for _, s := range Statements(src) {
+		if IsSet(s) {
+			return "", fmt.Errorf("line %d: %w", s.Line, ErrSet)
+		}
 	}
 
 	lines := strings.SplitAfter(src, "\n")

@@ -10,13 +10,18 @@ type Topology struct {
 	// StateEngine is the engine of the state tables; "{table}" is replaced with the
 	// table name. Empty selects the default for the topology.
 	StateEngine string
-	// InsertQuorum for state writes; 0 disables it.
+	// InsertQuorum of state writes in cluster topology: 0 (default) the number of
+	// replicas of the versions table, read from system.replicas; NoInsertQuorum
+	// disables it.
 	InsertQuorum int
 	// Settings are set per query on state writes, state DDL and every statement of
 	// user SQL (for example distributed_ddl_task_timeout). In cluster topology
 	// distributed_ddl_output_mode is always 'throw'; New rejects another value.
 	Settings map[string]string
 }
+
+// NoInsertQuorum as Topology.InsertQuorum writes the state without insert_quorum.
+const NoInsertQuorum = -1
 
 // Default state table engines (docs/spec/CONFIG.md).
 const (

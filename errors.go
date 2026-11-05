@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/loader"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
 
@@ -20,6 +21,11 @@ var (
 	// ErrOutputModeOverride is returned by New when topology settings change
 	// distributed_ddl_output_mode.
 	ErrOutputModeOverride = state.ErrOutputModeOverride
+	// ErrCommentOverride is returned by New when topology settings set log_comment: it
+	// marks the statements of modhouse.
+	ErrCommentOverride = state.ErrCommentOverride
+	// ErrSet is returned for a file with a SET statement when rule no_set is off.
+	ErrSet = sqlfile.ErrSet
 	// ErrRollbackNotAllowed is returned by Rollback and Reapply without
 	// WithAllowRollback(true).
 	ErrRollbackNotAllowed = errors.New("rollback is not allowed on this environment (allow_rollback is false)")

@@ -159,7 +159,7 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 11 {
+	if len(seen) != 12 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 }

@@ -11,22 +11,25 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/goose"
+	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
 
-// run is one database operation: the loaded project, the selection and the state store.
+// run is one database operation: the loaded project, the selection, the facts of the
+// server and the state store.
 type run struct {
 	e     *Engine
 	ro    runOptions
 	p     *Project
 	order []string // selected modules with dependencies, in install order
+	srv   *server.Info
 	st    *state.Store
 }
 
-// begin loads the project, validates the selection (when validate is true) and opens
-// the state store.
-func (e *Engine) begin(opts []RunOption, validate bool) (*run, error) {
+// begin loads the project, validates the selection (when validate is true), reads the
+// facts of the server and opens the state store.
+func (e *Engine) begin(ctx context.Context, opts []RunOption, validate bool) (*run, error) {
 	if e.db == nil {
 		return nil, ErrNoDatabase
 	}
@@ -43,17 +46,23 @@ func (e *Engine) begin(opts []RunOption, validate bool) (*run, error) {
 		return nil, &ValidationError{Violations: rep.Violations}
 	}
 
-	return &run{e: e, ro: ro, p: p, order: rep.Modules, st: state.New(e.db, e.stateConfig())}, nil
+	srv, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
+	if err != nil {
+		return nil, err
+	}
+
+	return &run{e: e, ro: ro, p: p, order: rep.Modules, srv: srv, st: state.New(e.db, e.stateConfig(srv))}, nil
 }
 
-func (e *Engine) stateConfig() state.Config {
+func (e *Engine) stateConfig(srv *server.Info) state.Config {
 	t := e.opts.topology
 
 	return state.Config{
 		Tables: state.Tables{
 			Versions: e.opts.tables.Versions, Repeatables: e.opts.tables.Repeatables, Lock: e.opts.tables.Lock,
 		},
-		Cluster:      t.Cluster,
+		Database:     srv.Database,
+		Cluster:      srv.Cluster,
 		Engine:       t.Engine(),
 		InsertQuorum: t.InsertQuorum,
 		Settings:     t.Settings,
@@ -80,11 +89,21 @@ func (r *run) prepare(f *File) (string, error) {
 	return sql, nil
 }
 
+// applySettings are set on every statement of user SQL where the server knows them,
+// unless topology settings or a SET of the file say otherwise: an MV must not be
+// created over a missing TO target or with a SELECT that does not match it.
+var applySettings = map[string]string{"allow_materialized_view_with_bad_select": "0"}
+
 func (r *run) runner() *goose.Runner {
 	// Validated in New.
 	settings, _ := state.DDLSettings(r.e.opts.topology.IsCluster(), r.e.opts.topology.Settings)
+	for k, v := range applySettings {
+		if _, set := settings[k]; !set && r.srv.HasSetting(k) {
+			settings[k] = v
+		}
+	}
 
-	return &goose.Runner{DB: r.e.db, State: r.st, Settings: settings, Logger: r.e.opts.logger}
+	return &goose.Runner{DB: r.e.db, State: r.st, Settings: settings, Database: r.srv.Database, Logger: r.e.opts.logger}
 }
 
 // snapshot is the state read from the database.
