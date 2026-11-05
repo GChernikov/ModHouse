@@ -181,7 +181,7 @@ func printDiff(w io.Writer, rep *modhouse.DiffReport) {
 		fprintf(w, "only in target: %s\n", o)
 	}
 	for _, d := range rep.Different {
-		fprintf(w, "different: %s\n  source: %s\n  target: %s\n", d.Object, d.Source, d.Target)
+		fprintf(w, "different: %s (- source, + target)\n  %s\n", d.Object, strings.ReplaceAll(d.Diff, "\n", "\n  "))
 	}
 	fprintf(w, "%d matching, %d only in source, %d only in target, %d different\n", rep.Matching,
 		len(rep.OnlySource), len(rep.OnlyTarget), len(rep.Different))

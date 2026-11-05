@@ -23,7 +23,7 @@ func TestLoadMultiModule(t *testing.T) {
 		"core/schema/01_table/sub/x.sql":            file("ignored"),
 		"core/schema/Bad-Dir/x.sql":                 file("x"),
 		"core/schema/stray.sql":                     file("ignored"),
-		"core/schema.lock":                          file("version: 1\n"),
+		"core/schema.lock":                          file("version: 2\n"),
 		"reports/module.yaml":                       file("name: rep\ndepends_on: [core]\nvisibility: private\n"),
 		"reports/migrations/20260101000000_.sql":    file("SELECT 1"),
 		"reports/migrations/20260101000001_a.b.sql": file("SELECT 2"),
@@ -139,5 +139,23 @@ func TestEmptyManifest(t *testing.T) {
 	p, err := Load(fstest.MapFS{"a/module.yaml": file("\n")}, Options{})
 	if err != nil || p.Modules[0].Name != "a" || p.Modules[0].Manifest != "a/module.yaml" {
 		t.Fatalf("%v %+v", err, p)
+	}
+}
+
+// TestUnreadableLock: a schema.lock of an older format does not stop loading (schema
+// refresh regenerates it); the error is kept for the comparison.
+func TestUnreadableLock(t *testing.T) {
+	fsys := fstest.MapFS{
+		"core/schema/01_table/t.sql": file("CREATE TABLE IF NOT EXISTS t (id UInt64) ENGINE = Log"),
+		"core/schema.lock":           file("version: 1\nobjects: {}\n"),
+	}
+	p, err := Load(fsys, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := p.Module("core")
+	if m.Lock != nil || !m.HasLock || !errors.Is(m.LockErr, project.ErrInvalidLock) ||
+		!strings.Contains(m.LockErr.Error(), "core/schema.lock") {
+		t.Fatalf("lock %+v, err %v", m.Lock, m.LockErr)
 	}
 }

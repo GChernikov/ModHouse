@@ -1,6 +1,6 @@
 // Package ddl reads the ClickHouse catalog (objects, dependencies, replicas), collects
-// SHOW CREATE output, normalises DDL for comparison and transforms it into schema files
-// (docs/spec/TESTS_FORMAT.md, "DDL normalisation"; docs/spec/CLI.md, "dump").
+// SHOW CREATE output, turns DDL into canonical DDL for comparison and transforms it into
+// schema files (docs/spec/TESTS_FORMAT.md, "Canonical DDL"; docs/spec/CLI.md, "dump").
 package ddl
 
 import (
@@ -146,4 +146,14 @@ GROUP BY name`, cluster, db)
 	}
 
 	return p, nil
+}
+
+// Version returns the version of the server.
+func Version(ctx context.Context, c Conn) (string, error) {
+	var v string
+	if err := c.QueryRowContext(ctx, "SELECT version()").Scan(&v); err != nil {
+		return "", fmt.Errorf("server version: %w", err)
+	}
+
+	return v, nil
 }

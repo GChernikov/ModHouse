@@ -96,7 +96,10 @@ type Module struct {
 	Migrations  []*Migration
 	Repeatables []*File
 	HasLock     bool  // schema.lock exists
-	Lock        *Lock // parsed schema.lock, nil when absent
+	Lock        *Lock // parsed schema.lock, nil when absent or unreadable
+	// LockErr is why schema.lock cannot be read (e.g. an older format); reported where
+	// the lock is compared, so that schema refresh can still regenerate it.
+	LockErr error
 }
 
 // SchemaFiles returns the files of all phase directories in application order.

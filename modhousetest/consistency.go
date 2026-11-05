@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -105,8 +106,8 @@ func (m *ModuleConsistency) Problems() []string {
 		out = append(out, fmt.Sprintf("object %s: missing after upgrade but present in the fresh schema", n))
 	}
 	for _, d := range m.Diff.Different {
-		out = append(out, fmt.Sprintf("object %s: DDL mismatch\n  upgrade: %s\n  fresh:   %s", d.Object, d.Source,
-			d.Target))
+		out = append(out, fmt.Sprintf("object %s: DDL mismatch (- upgrade, + fresh)\n  %s", d.Object,
+			strings.ReplaceAll(d.Diff, "\n", "\n  ")))
 	}
 	for _, p := range m.SchemaLock {
 		out = append(out, "schema.lock: "+p)
@@ -223,8 +224,13 @@ func (c *Consistency) compare(ctx context.Context, module string, drops *[]func(
 		for _, m := range lockErr.NoLock {
 			res.SchemaLock = append(res.SchemaLock, "module "+m+" has no schema.lock (run modhouse schema refresh)")
 		}
+		diffs := make(map[string]string, len(lockErr.Diffs))
+		for _, d := range lockErr.Diffs {
+			diffs[d.Object] = "\n  (- schema.lock, + fresh)\n  " + strings.ReplaceAll(d.Diff, "\n", "\n  ")
+		}
 		for _, o := range lockErr.Mismatched {
-			res.SchemaLock = append(res.SchemaLock, o+": differs from a fresh install (run modhouse schema refresh)")
+			res.SchemaLock = append(res.SchemaLock,
+				o+": differs from a fresh install (run modhouse schema refresh)"+diffs[o])
 		}
 	case err != nil:
 		return res, err

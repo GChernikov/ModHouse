@@ -3,6 +3,7 @@ package ddl
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -24,27 +25,64 @@ const (
 )
 
 func TestNormalise(t *testing.T) {
+	objects := map[string]bool{"t1": true, "t2": true, "k": true, "mv": true, "rmv": true, "v": true, "d": true}
 	cases := []struct{ in, db, want string }{
-		{showTable, "probe", "CREATE TABLE t1 ( `id` UInt64, `v` UInt32 ) ENGINE = ReplicatedReplacingMergeTree() " +
-			"ORDER BY id SETTINGS index_granularity = 8192"},
-		{showRMV, "probe", "CREATE MATERIALIZED VIEW rmv REFRESH EVERY 1 HOUR APPEND TO t1 ( `id` UInt64, `v` UInt32 ) " +
-			"AS SELECT id, v FROM t2"},
-		{showDict, "probe", "CREATE DICTIONARY d ( `id` UInt64, `v` UInt32 ) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 't1' " +
-			"DB '<db>' USER 'default' PASSWORD '' QUERY 'SELECT id, v FROM t1')) LIFETIME(MIN 0 MAX 300) LAYOUT(HASHED())"},
+		{showTable, "probe", "CREATE TABLE t1\n(\n    `id` UInt64,\n    `v` UInt32\n)\n" +
+			"ENGINE = ReplicatedReplacingMergeTree('<path>', '<replica>', v)\nORDER BY id\nSETTINGS index_granularity = 8192"},
+		{showRMV, "probe", "CREATE MATERIALIZED VIEW rmv\nREFRESH EVERY 1 HOUR APPEND TO t1\n(\n    `id` UInt64,\n" +
+			"    `v` UInt32\n)\nAS SELECT\n    id,\n    v\nFROM t2"},
+		{showDict, "probe", "CREATE DICTIONARY d\n(\n    `id` UInt64,\n    `v` UInt32\n)\nPRIMARY KEY id\n" +
+			"SOURCE(CLICKHOUSE(TABLE 't1' DB '<db>' USER 'default' PASSWORD '[HIDDEN]' QUERY 'SELECT id, v FROM t1'))\n" +
+			"LIFETIME(MIN 0 MAX 300)\nLAYOUT(HASHED())"},
+		// Quoted names; other databases (default included) are kept.
 		{
-			"CREATE VIEW `my-db`.v AS SELECT 1 FROM `my-db`.`t` JOIN default.x USING id JOIN probe.y", "my-db",
-			"CREATE VIEW v AS SELECT 1 FROM `t` JOIN x USING id JOIN probe.y",
+			"CREATE VIEW `my-db`.v AS SELECT 1 FROM `my-db`.`t1` JOIN default.k USING id JOIN probe.t2", "my-db",
+			"CREATE VIEW v AS SELECT 1 FROM `t1` JOIN default.k USING id JOIN probe.t2",
 		},
+		// The SQL of a dictionary query: comments dropped, whitespace collapsed, literals kept.
 		{
-			"SOURCE(CLICKHOUSE(QUERY '  SELECT 1\\n ' INVALIDATE_QUERY ' SELECT 2 '))", "x",
-			"SOURCE(CLICKHOUSE(QUERY 'SELECT 1' INVALIDATE_QUERY 'SELECT 2'))",
+			"SOURCE(CLICKHOUSE(QUERY '  SELECT id -- c\\n FROM x.t1\\n WHERE s = \\'a  b\\'' INVALIDATE_QUERY ' SELECT 2 '))", "x",
+			"SOURCE(CLICKHOUSE(QUERY 'SELECT id FROM t1 WHERE s = \\'a  b\\'' INVALIDATE_QUERY 'SELECT 2'))",
 		},
-		{"CREATE TABLE xprobe.t (a String) ENGINE = Memory", "probe", "CREATE TABLE xprobe.t (a String) ENGINE = Memory"},
+		{"CREATE TABLE xprobe.t1 (a String) ENGINE = Memory", "probe", "CREATE TABLE xprobe.t1 (a String) ENGINE = Memory"},
+		// A database named like a column: only names of objects lose the qualification.
+		{
+			"CREATE VIEW events.v\n(\n    `events.name` Array(String)\n)\nAS SELECT\n    events.name,\n" +
+				"    dictGet('events.d', 'v', id) AS n,\n    'events.name' AS s\nFROM events.t1",
+			"events",
+			"CREATE VIEW v\n(\n    `events.name` Array(String)\n)\nAS SELECT\n    events.name,\n" +
+				"    dictGet('d', 'v', id) AS n,\n    'events.name' AS s\nFROM t1",
+		},
+		// Engine arguments that are not path and replica stay.
+		{"ENGINE = ReplicatedMergeTree", "x", "ENGINE = ReplicatedMergeTree"},
+		{
+			"ENGINE = ReplicatedVersionedCollapsingMergeTree(sign, ver)", "x",
+			"ENGINE = ReplicatedVersionedCollapsingMergeTree(sign, ver)",
+		},
 	}
 	for _, c := range cases {
-		if got := Normalise(c.in, c.db); got != c.want {
+		got := Normalise(c.in, c.db, objects)
+		if got != c.want {
 			t.Errorf("Normalise(%q)\n got %q\nwant %q", c.in, got, c.want)
 		}
+		if again := Normalise(got, c.db, objects); again != got {
+			t.Errorf("not idempotent:\n%q\n%q", got, again)
+		}
+	}
+	if got := RemoveDefiner(showRMV); got != strings.Replace(showRMV, "\nDEFINER = default SQL SECURITY DEFINER", "", 1) {
+		t.Errorf("RemoveDefiner: %q", got)
+	}
+}
+
+func TestLineDiff(t *testing.T) {
+	a := "CREATE TABLE t\n(\n    `a` UInt8,\n    `b` String\n)\nENGINE = MergeTree\nORDER BY a\nSETTINGS x = 1"
+	b := "CREATE TABLE t\n(\n    `a` UInt16,\n    `b` String\n)\nENGINE = MergeTree\nORDER BY a\nSETTINGS x = 1"
+	want := "  CREATE TABLE t\n  (\n-     `a` UInt8,\n+     `a` UInt16,\n      `b` String\n  )\n  …"
+	if got := LineDiff(a, b); got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	if LineDiff(a, a) != "" {
+		t.Fatal("equal input")
 	}
 }
 
@@ -144,19 +182,19 @@ func TestTransform(t *testing.T) {
 	}
 }
 
-func TestLockHashIgnoresEnvironment(t *testing.T) {
+// TestLockDDL: the values the project marks as environment-dependent become
+// placeholders; a literal ${ is escaped.
+func TestLockDDL(t *testing.T) {
 	broker, err := CompileRule(`kafka_broker_list = '[^']*'`, `kafka_broker_list = '${KAFKA_BROKER_LIST}'`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	prod := "CREATE TABLE prod.k\n(\n    `id` UInt64\n)\nENGINE = Kafka SETTINGS kafka_broker_list = 'prod-kafka:9092'"
-	local := "CREATE TABLE local.k\n(\n    `id` UInt64\n)\nENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092'"
-	rules := []Rule{broker}
-	if LockHash(prod, "prod", rules, nil) != LockHash(local, "local", rules, nil) {
-		t.Fatal("hashes differ")
-	}
-	if LockHash(prod, "prod", nil, nil) == LockHash(local, "local", nil, nil) {
-		t.Fatal("without rules the broker list must matter")
+	in := "CREATE TABLE k\n(\n    `id` UInt64 DEFAULT '${x}'\n)\nENGINE = Kafka\n" +
+		"SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = 'dev.limits'"
+	want := "CREATE TABLE k\n(\n    `id` UInt64 DEFAULT '$${x}'\n)\nENGINE = Kafka\n" +
+		"SETTINGS kafka_broker_list = '${KAFKA_BROKER_LIST}', kafka_topic_list = '${TOPIC_PREFIX}limits'"
+	if got := LockDDL(in, []Rule{broker}, []Var{{Name: "TOPIC_PREFIX", Value: "dev."}}); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }
 
@@ -170,27 +208,6 @@ func TestReverseVars(t *testing.T) {
 		"kafka_group_name = '${GROUP_PREFIX}dwh'"
 	if got := ReverseVars(in, vars); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
-	}
-}
-
-// TestLockHashWithVars: the hash is the same for other values of dump.vars and for an
-// empty value, but a change outside the values still changes it.
-func TestLockHashWithVars(t *testing.T) {
-	ddl := func(db, topicPrefix, group string) string {
-		return "CREATE TABLE " + db + ".k\n(\n    `id` UInt64\n)\nENGINE = Kafka SETTINGS kafka_topic_list = '" +
-			topicPrefix + "limits.v2', kafka_group_name = '" + group + "'"
-	}
-	hash := func(db, prefix, group, topic string) string {
-		return LockHash(ddl(db, prefix+topic, group+"dwh-v2"), db, nil, []Var{
-			{Name: "KAFKA_CONSUMER_TOPIC_PREFIX", Value: prefix}, {Name: "KAFKA_GROUP_PREFIX", Value: group},
-		})
-	}
-	local := hash("local", "dev.", "local.", "")
-	if prod := hash("prod", "prod.", "", ""); prod != local {
-		t.Fatal("hash depends on the values of dump.vars")
-	}
-	if changed := hash("prod", "prod.", "", "x"); changed == local {
-		t.Fatal("a changed topic must change the hash")
 	}
 }
 

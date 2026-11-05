@@ -2,15 +2,19 @@ package modhouse
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/envsub"
 )
 
 // checkLocks compares every schema object of the selected modules (phases not skipped
-// by tag) with schema.lock of its module (docs/spec/CLI.md, "adopt", step 3).
+// by tag) with schema.lock of its module (docs/spec/CLI.md, "adopt", step 3): the
+// canonical DDL of the live object with the canonical DDL of the lock entry, its
+// placeholders expanded with the vars of this environment and formatted by this server.
 func (r *run) checkLocks(ctx context.Context) error {
-	db, err := ddl.CurrentDatabase(ctx, r.e.db)
+	k, err := ddl.NewCanonicalizer(ctx, r.e.db, nil)
 	if err != nil {
 		return err
 	}
@@ -19,6 +23,9 @@ func (r *run) checkLocks(ctx context.Context) error {
 		m := r.p.Module(name)
 		if len(m.SchemaFiles()) == 0 {
 			continue // an empty module: nothing to compare
+		}
+		if m.LockErr != nil {
+			return m.LockErr
 		}
 		if m.Lock == nil {
 			lockErr.NoLock = append(lockErr.NoLock, name)
@@ -36,8 +43,21 @@ func (r *run) checkLocks(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if ddl.LockHash(raw, db, r.e.opts.dumpRules, r.e.dumpVars()) != entry.DDLSHA256 {
-				lockErr.Mismatched = append(lockErr.Mismatched, name+"/"+o.name)
+			live, err := k.Canonical(ctx, raw)
+			if err != nil {
+				return fmt.Errorf("%s: %w", o.name, err)
+			}
+			want, err := r.lockDDL(ctx, k, entry.DDL)
+			if err != nil {
+				return fmt.Errorf("schema.lock of %s, %s: %w", name, o.name, err)
+			}
+			if live != want {
+				obj := name + "/" + o.name
+				lockErr.Mismatched = append(lockErr.Mismatched, obj)
+				lockErr.Diffs = append(lockErr.Diffs, DDLDiff{
+					Object: obj, Source: want, Target: live,
+					Diff: ddl.LineDiff(want, live),
+				})
 			}
 		}
 	}
@@ -46,6 +66,20 @@ func (r *run) checkLocks(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// lockDDL returns the canonical DDL of a schema.lock entry in this environment.
+func (r *run) lockDDL(ctx context.Context, k *ddl.Canonicalizer, entry string) (string, error) {
+	lookup := r.lookup()
+	if lookup == nil {
+		lookup = func(string) (string, bool) { return "", false }
+	}
+	expanded, err := envsub.Expand(entry, lookup)
+	if err != nil {
+		return "", err //nolint:wrapcheck // names the variable and line
+	}
+
+	return k.Canonical(ctx, expanded)
 }
 
 // CheckSchemaLock compares the objects of schema/ of the selected modules (without

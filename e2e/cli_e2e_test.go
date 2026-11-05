@@ -342,7 +342,7 @@ func TestCLI(t *testing.T) {
 	contains(t, a.ok("schema", "refresh", "--module", "shop", "--base-ref", "base"), "9 object(s) of shop")
 	contains(t, p.read("modules/shop/schema/01_table/orders.sql"), "`status` String DEFAULT 'new'")
 	contains(t, p.read("modules/shop/schema/02_dict/orders_dict.sql"), "DB '${CH_DB}'")
-	contains(t, p.read("modules/shop/schema.lock"), "orders_dict: {kind: dictionary")
+	contains(t, p.read("modules/shop/schema.lock"), "  orders_dict:\n    kind: dictionary\n    ddl: |-\n      CREATE DICTIONARY orders_dict")
 	contains(t, p.read("modules/shop/schema/06_source/orders_queue.sql"), "kafka_topic_list = '${TOPIC_PREFIX}orders'")
 	c := p.database()
 	c.ok("install")

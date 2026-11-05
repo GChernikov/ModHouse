@@ -89,10 +89,20 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 		return nil, err
 	}
 	kinds := ddl.Classify(tables, raw)
+	k, err := ddl.NewCanonicalizer(ctx, e.db, nil)
+	if err != nil {
+		return nil, err
+	}
+	version, err := ddl.Version(ctx, e.db)
+	if err != nil {
+		return nil, err
+	}
 
 	d := &Dump{
-		Module: module, Lock: &SchemaLock{Version: project.LockVersion, Objects: map[string]project.LockObject{}},
-		Partial: len(ro.objects) > 0,
+		Module: module, Partial: len(ro.objects) > 0,
+		Lock: &SchemaLock{
+			Version: project.LockVersion, ServerVersion: version, Objects: map[string]project.LockObject{},
+		},
 	}
 	var hidden []string
 	for _, t := range tables {
@@ -109,8 +119,12 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 			return nil, err
 		}
 		d.Files = append(d.Files, f)
+		canonical, err := k.Canonical(ctx, raw[t.Name])
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", t.Name, err)
+		}
 		d.Lock.Objects[t.Name] = project.LockObject{
-			Kind: ddl.LockKind(t.Engine), DDLSHA256: ddl.LockHash(raw[t.Name], db, e.opts.dumpRules, e.dumpVars()),
+			Kind: ddl.LockKind(t.Engine), DDL: ddl.LockDDL(canonical, e.opts.dumpRules, e.dumpVars()),
 		}
 	}
 	if len(hidden) > 0 {
@@ -334,6 +348,7 @@ func mergeLock(lockPath string, l *SchemaLock) (*SchemaLock, error) {
 		return nil, fmt.Errorf("%s: %w", lockPath, err)
 	}
 	maps.Copy(old.Objects, l.Objects)
+	old.ServerVersion = l.ServerVersion
 
 	return old, nil
 }

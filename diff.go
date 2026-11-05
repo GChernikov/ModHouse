@@ -26,16 +26,19 @@ func (r *DiffReport) OK() bool {
 	return len(r.OnlySource) == 0 && len(r.OnlyTarget) == 0 && len(r.Different) == 0
 }
 
-// DDLDiff is an object whose normalised DDL differs.
+// DDLDiff is an object whose canonical DDL differs.
 type DDLDiff struct {
 	Object string `json:"object"`
 	Source string `json:"source"`
 	Target string `json:"target"`
+	// Diff are the lines of Source and Target (ddl.LineDiff): "- " source, "+ " target.
+	Diff string `json:"diff"`
 }
 
-// Diff compares the normalised DDL (docs/spec/TESTS_FORMAT.md) of all objects of the
-// current databases of source and target; state tables (tables, zero value: the
-// defaults) and .inner tables are excluded (docs/spec/CLI.md, "diff").
+// Diff compares the canonical DDL (docs/spec/TESTS_FORMAT.md) of all objects of the
+// current databases of source and target, both formatted by the source server; state
+// tables (tables, zero value: the defaults) and .inner tables are excluded
+// (docs/spec/CLI.md, "diff").
 func Diff(ctx context.Context, source, target *sql.DB, tables StateTables) (*DiffReport, error) {
 	d := DefaultStateTables()
 	tables = StateTables{
@@ -43,11 +46,11 @@ func Diff(ctx context.Context, source, target *sql.DB, tables StateTables) (*Dif
 		Repeatables: cmp.Or(tables.Repeatables, d.Repeatables),
 		Lock:        cmp.Or(tables.Lock, d.Lock),
 	}
-	src, err := normalisedDDL(ctx, source, tables)
+	src, err := canonicalDDL(ctx, source, source, tables)
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
-	tgt, err := normalisedDDL(ctx, target, tables)
+	tgt, err := canonicalDDL(ctx, target, source, tables)
 	if err != nil {
 		return nil, fmt.Errorf("target: %w", err)
 	}
@@ -59,7 +62,10 @@ func Diff(ctx context.Context, source, target *sql.DB, tables StateTables) (*Dif
 		case !ok:
 			rep.OnlySource = append(rep.OnlySource, n)
 		case t != src[n]:
-			rep.Different = append(rep.Different, DDLDiff{Object: n, Source: src[n], Target: t})
+			rep.Different = append(rep.Different, DDLDiff{
+				Object: n, Source: src[n], Target: t,
+				Diff: ddl.LineDiff(src[n], t),
+			})
 		default:
 			rep.Matching++
 		}
@@ -73,8 +79,10 @@ func Diff(ctx context.Context, source, target *sql.DB, tables StateTables) (*Dif
 	return rep, nil
 }
 
-func normalisedDDL(ctx context.Context, db *sql.DB, st StateTables) (map[string]string, error) {
-	name, err := ddl.CurrentDatabase(ctx, db)
+// canonicalDDL returns the canonical DDL of the objects of the current database of db,
+// formatted by the server of formatter.
+func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables) (map[string]string, error) {
+	k, err := ddl.NewCanonicalizer(ctx, db, formatter)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +99,9 @@ func normalisedDDL(ctx context.Context, db *sql.DB, st StateTables) (map[string]
 		if err != nil {
 			return nil, err
 		}
-		out[t.Name] = ddl.Normalise(raw, name)
+		if out[t.Name], err = k.Canonical(ctx, raw); err != nil {
+			return nil, fmt.Errorf("%s: %w", t.Name, err)
+		}
 	}
 
 	return out, nil

@@ -252,6 +252,9 @@ func (*VerifyError) finding() {}
 type SchemaLockError struct {
 	NoLock     []string // modules without schema.lock
 	Mismatched []string // module/object
+	// Diffs of the mismatched objects present in schema.lock: Source is the lock, Target
+	// the live object (canonical DDL).
+	Diffs []DDLDiff
 }
 
 func (e *SchemaLockError) Error() string {
@@ -262,8 +265,18 @@ func (e *SchemaLockError) Error() string {
 	if len(e.Mismatched) > 0 {
 		parts = append(parts, "objects differ from schema.lock: "+list(e.Mismatched))
 	}
+	var b strings.Builder
+	b.WriteString("cannot adopt: " + strings.Join(parts, "; "))
+	for _, d := range e.Diffs {
+		b.WriteString("\n" + d.Object + " (- schema.lock, + live):\n" + indent(d.Diff, "  "))
+	}
 
-	return "cannot adopt: " + strings.Join(parts, "; ")
+	return b.String()
 }
 
 func (*SchemaLockError) finding() {}
+
+// indent prefixes every line of s.
+func indent(s, prefix string) string {
+	return prefix + strings.ReplaceAll(s, "\n", "\n"+prefix)
+}

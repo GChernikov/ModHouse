@@ -1,7 +1,79 @@
-version: 1
+version: 2
+server_version: "25.8.33.6"
 objects:
-  report_customer_snapshots: {kind: table, ddl_sha256: "55f2ed8bf8cc54842901702c7d82087889b10edec329aedd120c1eb84c034e8f"}
-  report_customer_snapshots_rmv: {kind: materialized_view, ddl_sha256: "98df2ded40db2277419bd0b5b0ca4c650d5728e40f5df11809289aa791b80bc2"}
-  report_daily_revenue: {kind: table, ddl_sha256: "53d9f7033d7c0198928eaa9c697fe5c3cf6b44f5a31de7dd20833086e3e5fa3e"}
-  report_daily_revenue_mv: {kind: materialized_view, ddl_sha256: "feb72f54fe9ff5cfba93662410c80fdc2dac7ef9175e6663228538ddadf846e6"}
-  report_revenue_by_period: {kind: view, ddl_sha256: "55fa72b40ec8d4aadf85e627c5e17bde8fc360bad8d2529bea33bb6e913b7b5c"}
+  report_customer_snapshots:
+    kind: table
+    ddl: |-
+      CREATE TABLE report_customer_snapshots
+      (
+          `snapshot_date` Date,
+          `customer_id` UInt64,
+          `name` String,
+          `revenue` Decimal(38, 2),
+          `refreshed_at` DateTime
+      )
+      ENGINE = ReplicatedReplacingMergeTree('<path>', '<replica>', refreshed_at)
+      ORDER BY (snapshot_date, customer_id)
+      SETTINGS index_granularity = 8192
+  report_customer_snapshots_rmv:
+    kind: materialized_view
+    ddl: |-
+      CREATE MATERIALIZED VIEW report_customer_snapshots_rmv
+      REFRESH EVERY 1 DAY APPEND TO report_customer_snapshots
+      (
+          `snapshot_date` Date,
+          `customer_id` UInt64,
+          `name` String,
+          `revenue` Decimal(38, 2),
+          `refreshed_at` DateTime
+      )
+      AS SELECT
+          today() AS snapshot_date,
+          customer_id,
+          dictGet('customers_dict', 'name', customer_id) AS name,
+          sum(amount) AS revenue,
+          now() AS refreshed_at
+      FROM orders
+      GROUP BY customer_id
+  report_daily_revenue:
+    kind: table
+    ddl: |-
+      CREATE TABLE report_daily_revenue
+      (
+          `day` Date,
+          `country` LowCardinality(String),
+          `revenue` Decimal(38, 2),
+          `orders` UInt64
+      )
+      ENGINE = ReplicatedSummingMergeTree('<path>', '<replica>')
+      ORDER BY (day, country)
+      SETTINGS index_granularity = 8192
+  report_daily_revenue_mv:
+    kind: materialized_view
+    ddl: |-
+      CREATE MATERIALIZED VIEW report_daily_revenue_mv TO report_daily_revenue
+      (
+          `day` Date,
+          `country` String,
+          `revenue` Decimal(38, 2),
+          `orders` UInt64
+      )
+      AS SELECT
+          toDate(created_at) AS day,
+          dictGet('customers_dict', 'country', customer_id) AS country,
+          sum(amount) AS revenue,
+          count() AS orders
+      FROM orders
+      GROUP BY
+          day,
+          country
+  report_revenue_by_period:
+    kind: view
+    ddl: |-
+      CREATE VIEW report_revenue_by_period
+      AS SELECT
+          country,
+          sum(revenue) AS revenue
+      FROM report_daily_revenue
+      WHERE (day >= {from:Date}) AND (day <= {to:Date})
+      GROUP BY country

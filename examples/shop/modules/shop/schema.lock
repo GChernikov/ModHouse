@@ -1,8 +1,94 @@
-version: 1
+version: 2
+server_version: "25.8.33.6"
 objects:
-  customers: {kind: table, ddl_sha256: "fda42ec3ef0e4a12a265e73a2056ba1590cc428afaffd25cb49dbc838c765667"}
-  customers_dict: {kind: dictionary, ddl_sha256: "ab582db698e836a392b4d28f084253a00f3543e2ffb6964961b5791d52e4e2db"}
-  orders: {kind: table, ddl_sha256: "c3283a128b014e2c0f3923ee10c5f2de24fc06cfcdad1aad82ee31876097b89d"}
-  orders_enriched: {kind: view, ddl_sha256: "5ef7932f9889cdf449a4584691fcd62477fd1bbed39a30eb73633d2175ba9254"}
-  orders_queue: {kind: table, ddl_sha256: "5e208ed3cca61f1d438b09c6508e7f56302143b9eadd1b87bbb808e7e26c05ae"}
-  orders_queue_mv: {kind: materialized_view, ddl_sha256: "7bfdf3124da3391e219ba492d7372a55933641ec99796d4be92d57acf783f9b3"}
+  customers:
+    kind: table
+    ddl: |-
+      CREATE TABLE customers
+      (
+          `id` UInt64,
+          `name` String,
+          `country` LowCardinality(String),
+          `updated_at` DateTime
+      )
+      ENGINE = ReplicatedReplacingMergeTree('<path>', '<replica>', updated_at)
+      ORDER BY id
+      SETTINGS index_granularity = 8192
+  customers_dict:
+    kind: dictionary
+    ddl: |-
+      CREATE DICTIONARY customers_dict
+      (
+          `id` UInt64,
+          `name` String,
+          `country` String
+      )
+      PRIMARY KEY id
+      SOURCE(CLICKHOUSE(USER 'default' PASSWORD '${CH_PASSWORD}' DB '<db>' QUERY 'SELECT id, name, country FROM customers FINAL'))
+      LIFETIME(MIN 60 MAX 300)
+      LAYOUT(HASHED())
+  orders:
+    kind: table
+    ddl: |-
+      CREATE TABLE orders
+      (
+          `id` UInt64,
+          `customer_id` UInt64,
+          `amount` Decimal(18, 2),
+          `status` LowCardinality(String) DEFAULT 'new',
+          `created_at` DateTime
+      )
+      ENGINE = ReplicatedMergeTree('<path>', '<replica>')
+      PARTITION BY toYYYYMM(created_at)
+      ORDER BY (created_at, id)
+      SETTINGS index_granularity = 8192
+  orders_enriched:
+    kind: view
+    ddl: |-
+      CREATE VIEW orders_enriched
+      (
+          `id` UInt64,
+          `created_at` DateTime,
+          `amount` Decimal(18, 2),
+          `status` LowCardinality(String),
+          `customer_id` UInt64,
+          `customer_name` String,
+          `country` String
+      )
+      AS SELECT
+          o.id AS id,
+          o.created_at AS created_at,
+          o.amount AS amount,
+          o.status AS status,
+          o.customer_id AS customer_id,
+          dictGet('customers_dict', 'name', o.customer_id) AS customer_name,
+          dictGet('customers_dict', 'country', o.customer_id) AS country
+      FROM orders AS o
+  orders_queue:
+    kind: table
+    ddl: |-
+      CREATE TABLE orders_queue
+      (
+          `id` UInt64,
+          `customer_id` UInt64,
+          `amount` Decimal(18, 2),
+          `created_at` DateTime
+      )
+      ENGINE = Kafka
+      SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow'
+  orders_queue_mv:
+    kind: materialized_view
+    ddl: |-
+      CREATE MATERIALIZED VIEW orders_queue_mv TO orders
+      (
+          `id` UInt64,
+          `customer_id` UInt64,
+          `amount` Decimal(18, 2),
+          `created_at` DateTime
+      )
+      AS SELECT
+          id,
+          customer_id,
+          amount,
+          created_at
+      FROM orders_queue

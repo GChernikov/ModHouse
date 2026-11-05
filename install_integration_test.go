@@ -318,6 +318,11 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 	if !errors.As(err, &lockErr) || !slices.Equal(lockErr.Mismatched, []string{"core/users"}) || !modhouse.IsFinding(err) {
 		t.Fatalf("want SchemaLockError for users, got %v", err)
 	}
+	// The mismatch is shown as a diff of the canonical DDL.
+	if !strings.Contains(err.Error(), "core/users (- schema.lock, + live):") ||
+		!strings.Contains(err.Error(), "+     `extra` UInt8") {
+		t.Fatalf("want a diff with the added column, got %v", err)
+	}
 	f.exec(t, "ALTER TABLE users DROP COLUMN extra")
 
 	failing := modhouse.WithAdopt(modhouse.AdoptConfig{Preconditions: []modhouse.Precondition{

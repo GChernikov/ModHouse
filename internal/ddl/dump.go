@@ -60,18 +60,12 @@ func ReverseVars(ddl string, vars []Var) string {
 	return mapLiterals(ddl, func(lit string) string { return r.Replace(lit) })
 }
 
-// LockHash is the schema.lock hash of an object (docs/spec/MODULE_FORMAT.md,
-// "schema.lock"): its SHOW CREATE output with database prefixes stripped, the project
-// rules applied and the values of vars reversed into placeholders; the placeholders of
-// vars are then removed, so that the hash is the same on environments with other (or
-// empty) values; finally normalised and hashed.
-func LockHash(raw, db string, rules []Rule, vars []Var) string {
-	ddl := ReverseVars(Replace(stripDB(raw, db), rules), vars)
-	for _, v := range vars {
-		ddl = strings.ReplaceAll(ddl, "${"+v.Name+"}", "")
-	}
-
-	return Hash(Normalise(ddl, db))
+// LockDDL is the DDL of a schema.lock entry (docs/spec/MODULE_FORMAT.md,
+// "schema.lock"): canonical DDL with a literal ${ escaped as $${, the project rules
+// applied and the values of vars reversed into ${NAME} placeholders. Comparing expands
+// the placeholders with the values of the environment checked (ExpandLock).
+func LockDDL(canonical string, rules []Rule, vars []Var) string {
+	return ReverseVars(Replace(strings.ReplaceAll(canonical, "${", "$${"), rules), vars)
 }
 
 // ErrHiddenPassword is returned by Transform when ClickHouse redacted a password and no
@@ -119,7 +113,7 @@ func Transform(raw string, o TransformOptions) (string, error) {
 		cluster := "'" + strings.ReplaceAll(o.OnCluster, "'", `\'`) + "'"
 		ddl = headerNameRe.ReplaceAllString(ddl, "$1 $2 ON CLUSTER "+strings.ReplaceAll(cluster, "$", "$$"))
 	}
-	ddl = definerRe.ReplaceAllString(ddl, "")
+	ddl = RemoveDefiner(ddl)
 	ddl = replicatedArgs(ddl, o.DB, o.ReplicatedArgs)
 	ddl = Replace(ddl, o.Rules)
 	ddl = ReverseVars(ddl, o.Vars)

@@ -122,8 +122,8 @@ type DumpConfig struct {
 	PhaseMap map[string]string
 	// Replace rules are applied in order after the built-in transforms; they turn
 	// environment values (broker lists, topic prefixes, credentials) into ${VAR}
-	// placeholders. They are also applied before hashing for schema.lock, so the hashes
-	// do not depend on the environment.
+	// placeholders. They are also applied to the canonical DDL of schema.lock; comparing
+	// expands the placeholders with the values of the environment checked.
 	Replace []ReplaceRule
 	// ReplicatedArgs replaces the path and replica arguments of replicated engines,
 	// e.g. "'/clickhouse/{cluster}/{shard}/{database}/{table}-{uuid}', '{replica}'".
@@ -137,9 +137,9 @@ type DumpConfig struct {
 	DatabaseVar string
 	// Vars are variables whose values dump turns back into ${NAME} inside string
 	// literals, e.g. Kafka topic and group prefixes (values from WithVars, longest
-	// first). For schema.lock their placeholders are removed before hashing, so the
-	// hashes do not depend on the values: adopt works on every environment, also where
-	// a value is empty.
+	// first), in the schema files and in schema.lock. Comparing with schema.lock expands
+	// the placeholders with the values of the environment checked, so adopt works on
+	// every environment, also where a value is empty.
 	Vars []string
 }
 
@@ -215,7 +215,7 @@ func WithAllowRollback(allow bool) Option { return func(o *options) { o.allowRol
 // name.
 func WithAppliedBy(id string) Option { return func(o *options) { o.appliedBy = id } }
 
-// WithDump configures Dump and the schema.lock hashes.
+// WithDump configures Dump and schema.lock.
 func WithDump(c DumpConfig) Option { return func(o *options) { o.dump = c } }
 
 // RunOption configures one operation.

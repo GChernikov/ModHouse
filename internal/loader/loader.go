@@ -130,7 +130,7 @@ func loadModule(fsys fs.FS, dir, defaultName string) (*project.Module, error) {
 	case err == nil:
 		m.HasLock = true
 		if m.Lock, err = project.ParseLock(data); err != nil {
-			return nil, fmt.Errorf("%s: %w", lockPath, err)
+			m.LockErr = fmt.Errorf("%s: %w", lockPath, err)
 		}
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, err

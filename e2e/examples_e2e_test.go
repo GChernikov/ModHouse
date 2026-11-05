@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
+	"github.com/gchernikov/modhouse/internal/ddl"
+	cproject "github.com/gchernikov/modhouse/internal/project"
 )
 
 // exampleDir is examples/shop; the binary runs there, so that check consistency
@@ -50,16 +52,30 @@ func TestExampleShop(t *testing.T) {
 	d.ok("install")
 	d.ok("verify")
 
-	// The live objects of the installed database hash to the committed schema.lock.
+	// The canonical DDL of the installed objects is the committed schema.lock, whatever
+	// version wrote it.
 	for _, m := range []string{"shop", "reports"} {
 		out := filepath.Join(t.TempDir(), "schema")
 		d.ok("dump", "--module", m, "--out", out)
-		got, err := os.ReadFile(filepath.Join(filepath.Dir(out), "schema.lock"))
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(out), "schema.lock"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := p.read("modules/" + m + "/schema.lock"); string(got) != want {
-			t.Errorf("schema.lock of %s differs from a dump:\n%s\nwant:\n%s", m, got, want)
+		got, err := cproject.ParseLock(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := cproject.ParseLock([]byte(p.read("modules/" + m + "/schema.lock")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, o := range want.Objects {
+			if got.Objects[name] != o {
+				t.Errorf("schema.lock of %s, %s differs from a dump:\n%s", m, name, ddl.LineDiff(o.DDL, got.Objects[name].DDL))
+			}
+		}
+		if len(got.Objects) != len(want.Objects) {
+			t.Errorf("schema.lock of %s: %d objects, a dump has %d", m, len(want.Objects), len(got.Objects))
 		}
 	}
 
