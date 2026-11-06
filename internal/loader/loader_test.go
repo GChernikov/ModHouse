@@ -20,10 +20,11 @@ func TestLoadMultiModule(t *testing.T) {
 		"core/schema/01_table/core_b.sql":           file("b"),
 		"core/schema/01_table/core_a.sql":           file("a"),
 		"core/schema/01_table/notes.txt":            file("ignored"),
-		"core/schema/01_table/sub/x.sql":            file("ignored"),
-		"core/schema/Bad-Dir/x.sql":                 file("x"),
-		"core/schema/stray.sql":                     file("ignored"),
-		"core/schema.lock":                          file("version: 2\n"),
+		"core/schema/01_table/sub/x.sql":            file("x"),
+		"core/schema/Any Dir/y.sql":                 file("y"),
+		"core/schema/.hidden/h.sql":                 file("ignored"),
+		"core/schema/root.sql":                      file("r"),
+		"core/schema.lock":                          file("version: 4\n"),
 		"reports/module.yaml":                       file("name: rep\ndepends_on: [core]\nvisibility: private\n"),
 		"reports/migrations/20260101000000_.sql":    file("SELECT 1"),
 		"reports/migrations/20260101000001_a.b.sql": file("SELECT 2"),
@@ -47,26 +48,19 @@ func TestLoadMultiModule(t *testing.T) {
 	if core == nil || core.Prefix != "core_" || core.Visibility != project.Public || !core.HasSchema || !core.HasLock {
 		t.Fatalf("core: %+v", core)
 	}
-	dirs := make([]string, 0, len(core.Phases))
-	for _, ph := range core.Phases {
-		dirs = append(dirs, ph.Dir)
-	}
-	if want := []string{"01_table", "02_view", "Bad-Dir"}; !reflect.DeepEqual(dirs, want) {
-		t.Fatalf("phases %v, want %v", dirs, want)
-	}
-	if core.Phases[2].Valid || core.Phases[0].Phase != "table" || core.Phases[0].Number != 1 {
-		t.Fatalf("phase parsing: %+v %+v", core.Phases[0], core.Phases[2])
-	}
 	files := make([]string, 0, 4)
 	for _, f := range core.SchemaFiles() {
 		files = append(files, f.Path)
 	}
 	want := []string{
-		"core/schema/01_table/core_a.sql", "core/schema/01_table/core_b.sql",
-		"core/schema/02_view/core_v.sql", "core/schema/Bad-Dir/x.sql",
+		"core/schema/01_table/core_a.sql", "core/schema/01_table/core_b.sql", "core/schema/01_table/sub/x.sql",
+		"core/schema/02_view/core_v.sql", "core/schema/Any Dir/y.sql", "core/schema/root.sql",
 	}
 	if !reflect.DeepEqual(files, want) {
 		t.Fatalf("schema files %v", files)
+	}
+	if rel := core.SchemaPath(core.Schema[2]); rel != "01_table/sub/x.sql" {
+		t.Fatalf("schema path %q", rel)
 	}
 
 	rep := p.Module("rep")

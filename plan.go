@@ -66,10 +66,11 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 		}
 	}
 
-	plan := &Plan{Mode: snap.mode}
+	plan := &Plan{Mode: snap.mode, Tail: &TailPlan{}}
 	var (
-		edited     []string
-		outOfOrder []OutOfOrderMigration
+		edited       []string
+		outOfOrder   []OutOfOrderMigration
+		bootstrapped []string
 	)
 	for _, name := range r.order {
 		m := r.p.Module(name)
@@ -83,15 +84,22 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 			}
 			edited = append(edited, ed...)
 			outOfOrder = append(outOfOrder, ooo...)
-		} else if err := r.planBootstrap(m, ms, mp); err != nil {
-			return nil, err
-		} else if r.ro.explain {
-			mp.Objects = r.explain(m)
+		} else {
+			if err := r.planBootstrap(m, ms, mp); err != nil {
+				return nil, err
+			}
+			bootstrapped = append(bootstrapped, name)
 		}
-		if mp.Repeatables, err = r.planRepeatables(m, snap, StepExecute); err != nil {
+		if err := r.splitRepeatables(m, snap, mp, plan.Tail); err != nil {
 			return nil, err
 		}
 		plan.Modules = append(plan.Modules, mp)
+	}
+	if err := r.planObjects(plan, bootstrapped); err != nil {
+		return nil, err
+	}
+	if len(plan.Tail.Objects)+len(plan.Tail.Repeatables) == 0 {
+		plan.Tail = nil
 	}
 
 	var errs []error
@@ -105,17 +113,14 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 	return plan, errors.Join(errs...)
 }
 
-// planBootstrap plans a module that is not installed: schema phases, then migrations
-// recorded (module with schema files) or executed (migration-only module). Versions
-// already applied by an interrupted bootstrap are not recorded again.
+// planBootstrap plans a module that is not installed: migrations recorded (module with
+// schema files; its objects are planned by planObjects) or executed (migration-only
+// module). Versions already applied by an interrupted bootstrap are not recorded again.
 func (r *run) planBootstrap(m *Module, ms *state.ModuleState, mp *ModulePlan) error {
 	mp.Action = ActionBootstrap
-	var err error
-	if mp.Schema, err = r.planSchema(m); err != nil {
-		return err
-	}
+	mp.hasSchema = len(m.Schema) > 0
 	step := StepRecord
-	if len(m.SchemaFiles()) == 0 {
+	if !mp.hasSchema {
 		step = StepExecute
 	}
 	for _, mig := range m.Migrations {
@@ -176,24 +181,68 @@ func (r *run) migrationPlan(mig *Migration, step Step) (*MigrationPlan, error) {
 	return mp, nil
 }
 
-func (r *run) planSchema(m *Module) ([]*PhasePlan, error) {
-	var out []*PhasePlan
-	for _, d := range m.Phases {
-		if !d.Valid || len(d.Files) == 0 {
+// splitRepeatables plans the changed repeatables of a module: those that write data go
+// to the tail.
+func (r *run) splitRepeatables(m *Module, snap *snapshot, mp *ModulePlan, tail *TailPlan) error {
+	rps, err := r.planRepeatables(m, snap, StepExecute)
+	if err != nil {
+		return err
+	}
+	for _, rp := range rps {
+		if rp.writes {
+			rp.Module = m.Name
+			tail.Repeatables = append(tail.Repeatables, rp)
+		} else {
+			mp.Repeatables = append(mp.Repeatables, rp)
+		}
+	}
+
+	return nil
+}
+
+// planObjects plans the schema objects of the bootstrapped modules in order C
+// (bootstrapOrder): each module's part in its plan, the tail in the plan's tail.
+func (r *run) planObjects(plan *Plan, modules []string) error {
+	body, tail, err := r.bootstrapOrder(modules)
+	if err != nil {
+		return err
+	}
+	for _, mp := range plan.Modules {
+		if mp.Action != ActionBootstrap {
 			continue
 		}
-		pp := &PhasePlan{Phase: d.Phase, Dir: d.Path, Skipped: r.skipped(d.Phase)}
-		for _, f := range d.Files {
-			fp := &FilePlan{Path: f.Path}
-			if !pp.Skipped {
-				var err error
-				if fp.SQL, err = r.prepare(f); err != nil {
-					return nil, err
-				}
-			}
-			pp.Files = append(pp.Files, fp)
+		if mp.Schema, err = r.filePlans(body[mp.Name]); err != nil {
+			return err
 		}
-		out = append(out, pp)
+	}
+	if plan.Tail.Objects, err = r.filePlans(tail); err != nil {
+		return err
+	}
+	if !r.ro.explain {
+		return nil
+	}
+	for _, mp := range plan.Modules {
+		if mp.Action == ActionBootstrap {
+			mp.Objects = r.explain(plan, mp)
+		}
+	}
+
+	return nil
+}
+
+func (r *run) filePlans(objs []*object) ([]*FilePlan, error) {
+	out := make([]*FilePlan, 0, len(objs))
+	for _, o := range objs {
+		fp := &FilePlan{
+			Module: o.module, Object: o.name, Path: o.file.Path, Class: string(o.class.Class), Skipped: o.skipped != "",
+		}
+		if !fp.Skipped {
+			var err error
+			if fp.SQL, err = r.prepare(o.file); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, fp)
 	}
 
 	return out, nil
@@ -207,7 +256,7 @@ func (r *run) planRepeatables(m *Module, snap *snapshot, step Step) ([]*Repeatab
 		if snap.repeatables[state.RepeatableKey{Module: m.Name, Name: f.Name()}] == sum {
 			continue
 		}
-		rp := &RepeatablePlan{Name: f.Name(), Path: f.Path, Step: step, checksum: sum}
+		rp := &RepeatablePlan{Name: f.Name(), Path: f.Path, Step: step, checksum: sum, writes: writes(f)}
 		if step == StepExecute {
 			var err error
 			if rp.SQL, err = r.prepare(f); err != nil {
@@ -218,6 +267,11 @@ func (r *run) planRepeatables(m *Module, snap *snapshot, step Step) ([]*Repeatab
 	}
 
 	return out, nil
+}
+
+// writes reports whether a repeatable writes data: it goes to the tail.
+func writes(f *File) bool {
+	return slices.ContainsFunc(sqlfile.Statements(string(f.Content)), sqlfile.Writes)
 }
 
 // planAdopt plans Adopt (CLI.md, "adopt"): selected modules must not be installed and

@@ -1,0 +1,4 @@
+empty/schema.lock:0: [schema_lock] empty/schema.lock: invalid schema.lock: version 3 is no longer read; regenerate it with `modhouse schema refresh`
+nolock:0: [schema_lock] module has schema files but no schema.lock; run modhouse schema refresh
+stale/schema.lock:0: [schema_lock] schema.lock lists s_gone, which no schema file creates; run modhouse schema refresh
+stale/schema/s_new.sql:1: [schema_lock] object s_new is not in schema.lock; run modhouse schema refresh

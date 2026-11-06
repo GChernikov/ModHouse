@@ -172,8 +172,9 @@ var ErrNoSchema = errors.New("no module has schema files")
 // InstallScratch installs the selected modules (with their dependencies) into the
 // Engine's database, which must be an empty scratch database: first from base, the
 // modules at an earlier revision (nil or without the modules: skipped), then the
-// Engine's modules on top, so that new migrations and changed repeatables run. All
-// phases are installed unless SkipTags is given. With DumpConfig.DatabaseVar, that
+// Engine's modules on top, so that new migrations and changed repeatables run. Every
+// object is installed unless SkipTags is given, in order C by the references of the
+// schema files (schema.lock is what schema refresh writes). With DumpConfig.DatabaseVar, that
 // variable is set to the scratch database. No verify, no lock. Used by schema refresh
 // and check consistency.
 func (e *Engine) InstallScratch(ctx context.Context, base fs.FS, opts ...RunOption) error {
@@ -191,7 +192,7 @@ func (e *Engine) InstallScratch(ctx context.Context, base fs.FS, opts ...RunOpti
 	if err != nil {
 		return err
 	}
-	run := append(slices.Clone(opts), NoVerify(), NoLock())
+	run := append(slices.Clone(opts), NoVerify(), NoLock(), sourceOrder())
 	if base != nil {
 		baseEng := &Engine{db: e.db, fsys: base, opts: head.opts}
 		bp, err := baseEng.Load()

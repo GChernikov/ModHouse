@@ -86,30 +86,19 @@ func TestLineDiff(t *testing.T) {
 	}
 }
 
-func TestClassify(t *testing.T) {
-	tables := []Table{
-		{Name: "d", Engine: "Dictionary"},
-		{Name: "k", Engine: "Kafka", Dependents: []string{"mv"}},
-		{Name: "mv", Engine: "MaterializedView"},
-		{Name: "rmv", Engine: "MaterializedView"},
-		{Name: "t1", Engine: "ReplicatedReplacingMergeTree", Dependents: []string{"v"}},
-		{Name: "t2", Engine: "ReplicatedReplacingMergeTree", Dependents: []string{"rmv", "out_mv"}},
-		{Name: "v", Engine: "View"},
-		{Name: "out", Engine: "Kafka"},
-		{Name: "out_mv", Engine: "MaterializedView"},
-		{Name: "s3", Engine: "S3"},
-	}
-	ddl := map[string]string{
-		"mv": showMV, "rmv": showRMV, "out_mv": "CREATE MATERIALIZED VIEW probe.out_mv TO probe.out (`id` UInt64) AS SELECT id FROM probe.t2",
-	}
-	want := map[string]Kind{
-		"d": KindDict, "k": KindSource, "mv": KindSourceMV, "rmv": KindRMV, "t1": KindTable, "t2": KindTable,
-		"v": KindView, "out": KindSink, "out_mv": KindSinkMV, "s3": KindSource,
-	}
-	got := Classify(tables, ddl)
-	for n, k := range want {
-		if got[n] != k {
-			t.Errorf("%s: got %s, want %s", n, got[n], k)
+func TestKindOf(t *testing.T) {
+	for _, tc := range []struct{ engine, create, want string }{
+		{"Dictionary", "CREATE DICTIONARY probe.d (`k` UInt64) PRIMARY KEY k SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0)", KindDict},
+		{"Dictionary", "CREATE TABLE probe.td (`k` UInt64) ENGINE = Dictionary(probe.d)", KindTable},
+		{"Kafka", "CREATE TABLE probe.k (`id` UInt64) ENGINE = Kafka SETTINGS kafka_format = 'JSONEachRow'", KindTable},
+		{"MaterializedView", showMV, KindMV},
+		{"MaterializedView", showRMV, KindRMV},
+		{"View", "CREATE VIEW probe.v (`id` UInt64) AS SELECT id FROM probe.t", KindView},
+		{"LiveView", "CREATE LIVE VIEW probe.lv AS SELECT 1", KindOther},
+		{"WindowView", "CREATE WINDOW VIEW probe.wv AS SELECT 1", KindOther},
+	} {
+		if got := KindOf(tc.engine, tc.create); got != tc.want {
+			t.Errorf("%s %q: got %s, want %s", tc.engine, tc.create, got, tc.want)
 		}
 	}
 }

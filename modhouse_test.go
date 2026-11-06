@@ -15,8 +15,9 @@ func file(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
 
 func project() fstest.MapFS {
 	return fstest.MapFS{
-		"core/schema/01_table/users.sql": file(
+		"core/schema/users.sql": file(
 			"CREATE TABLE IF NOT EXISTS users ON CLUSTER '{cluster}' (id UInt64) ENGINE = MergeTree ORDER BY id"),
+		"core/schema.lock":                        file("version: 4\nobjects:\n  users:\n    kind: table\n    file: users.sql\n    ddl: x\n"),
 		"reports/module.yaml":                     file("depends_on: [core]\n"),
 		"reports/migrations/20260101000000_x.sql": file("SELECT '${BROKERS}'"),
 		"other/migrations/20260101000001_y.sql":   file("SELECT '${OTHER}'"),

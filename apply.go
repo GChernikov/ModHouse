@@ -140,6 +140,55 @@ func (r *run) apply(ctx context.Context, p *Plan) error {
 		}
 	}
 
+	return r.tail(ctx, runner, p)
+}
+
+// tail applies the tail of the plan, then records the bootstrapped modules with schema
+// files installed: a run that failed before leaves them not installed, and nothing
+// flowing; a re-run creates what is missing and completes them.
+func (r *run) tail(ctx context.Context, runner *goose.Runner, p *Plan) error {
+	if p.Tail != nil {
+		if len(p.Tail.Objects) > 0 {
+			r.e.opts.logger.InfoContext(ctx, "tail", "objects", len(p.Tail.Objects),
+				"repeatables", len(p.Tail.Repeatables))
+		}
+		if err := r.applyFiles(ctx, runner, p.Tail.Objects); err != nil {
+			return err
+		}
+		for _, rp := range p.Tail.Repeatables {
+			if err := r.repeatable(ctx, runner, rp.Module, rp); err != nil {
+				return err
+			}
+		}
+	}
+	for _, mp := range p.Modules {
+		if mp.Action == ActionBootstrap && mp.hasSchema {
+			installed := state.Event{Module: mp.Name, Version: 0, Action: state.Bootstrap}
+			if err := r.st.Record(ctx, nil, installed); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+// applyFiles executes the schema files of objects in order, skipped ones left out.
+func (r *run) applyFiles(ctx context.Context, runner *goose.Runner, files []*FilePlan) error {
+	log := r.e.opts.logger
+	for _, f := range files {
+		if f.Skipped {
+			log.InfoContext(ctx, "schema object", "module", f.Module, "object", f.Object, "outcome", "skipped")
+
+			continue
+		}
+		if err := runner.Exec(ctx, goose.Script{Name: f.Path, SQL: f.SQL}); err != nil {
+			return err
+		}
+		log.InfoContext(ctx, "schema object", "module", f.Module, "object", f.Object, "class", f.Class,
+			"outcome", "applied")
+	}
+
 	return nil
 }
 
@@ -159,26 +208,16 @@ func (r *run) objectsSeen(ctx context.Context, prev map[string]bool) (map[string
 	return out, nil
 }
 
+// bootstrap applies the part of a module before the tail: its schema objects and the
+// migrations they reflect, recorded (version 0, installed, after the tail); or for a
+// module without schema files version 0 and its migrations executed.
 func (r *run) bootstrap(ctx context.Context, runner *goose.Runner, mp *ModulePlan) error {
-	log := r.e.opts.logger
-	for _, pp := range mp.Schema {
-		if pp.Skipped {
-			log.InfoContext(ctx, "schema phase", "module", mp.Name, "phase", pp.Dir, "outcome", "skipped")
+	if mp.hasSchema {
+		if err := r.applyFiles(ctx, runner, mp.Schema); err != nil {
+			return err
+		}
 
-			continue
-		}
-		log.InfoContext(ctx, "schema phase", "module", mp.Name, "phase", pp.Dir, "files", len(pp.Files))
-		for _, f := range pp.Files {
-			if err := runner.Exec(ctx, goose.Script{Name: f.Path, SQL: f.SQL}); err != nil {
-				return err
-			}
-			log.InfoContext(ctx, "schema file", "module", mp.Name, "file", f.Path, "outcome", "applied")
-		}
-	}
-	if len(mp.Schema) > 0 {
-		// Migrations are reflected by schema/; version 0 last, so an interrupted
-		// bootstrap leaves the module not installed.
-		return r.record(ctx, mp, state.Bootstrap)
+		return r.recordMigrations(ctx, mp, state.Bootstrap)
 	}
 	if err := r.st.Record(ctx, nil, state.Event{Module: mp.Name, Version: 0, Action: state.Bootstrap}); err != nil {
 		return err
@@ -207,6 +246,15 @@ func (r *run) gooseMigration(module string, m *MigrationPlan) goose.Migration {
 
 // record writes events of the given action for the planned migrations, then version 0.
 func (r *run) record(ctx context.Context, mp *ModulePlan, action state.Action) error {
+	if err := r.recordMigrations(ctx, mp, action); err != nil {
+		return err
+	}
+
+	return r.st.Record(ctx, nil, state.Event{Module: mp.Name, Version: 0, Action: action})
+}
+
+// recordMigrations writes events of the given action for the planned migrations.
+func (r *run) recordMigrations(ctx context.Context, mp *ModulePlan, action state.Action) error {
 	events := make([]state.Event, 0, len(mp.Migrations))
 	for _, m := range mp.Migrations {
 		events = append(events, state.Event{
@@ -221,23 +269,31 @@ func (r *run) record(ctx context.Context, mp *ModulePlan, action state.Action) e
 		r.e.opts.logger.InfoContext(ctx, "migration", "module", mp.Name, "file", m.Path, "outcome", "recorded")
 	}
 
-	return r.st.Record(ctx, nil, state.Event{Module: mp.Name, Version: 0, Action: action})
+	return nil
 }
 
 func (r *run) repeatables(ctx context.Context, runner *goose.Runner, mp *ModulePlan) error {
 	for _, rp := range mp.Repeatables {
-		outcome := "recorded"
-		if rp.Step == StepExecute {
-			if err := runner.Exec(ctx, goose.Script{Name: rp.Path, SQL: rp.SQL}); err != nil {
-				return err
-			}
-			outcome = "applied"
-		}
-		if err := r.st.RecordRepeatable(ctx, mp.Name, rp.Name, rp.checksum); err != nil {
+		if err := r.repeatable(ctx, runner, mp.Name, rp); err != nil {
 			return err
 		}
-		r.e.opts.logger.InfoContext(ctx, "repeatable", "module", mp.Name, "file", rp.Path, "outcome", outcome)
 	}
+
+	return nil
+}
+
+func (r *run) repeatable(ctx context.Context, runner *goose.Runner, module string, rp *RepeatablePlan) error {
+	outcome := "recorded"
+	if rp.Step == StepExecute {
+		if err := runner.Exec(ctx, goose.Script{Name: rp.Path, SQL: rp.SQL}); err != nil {
+			return err
+		}
+		outcome = "applied"
+	}
+	if err := r.st.RecordRepeatable(ctx, module, rp.Name, rp.checksum); err != nil {
+		return err
+	}
+	r.e.opts.logger.InfoContext(ctx, "repeatable", "module", module, "file", rp.Path, "outcome", outcome)
 
 	return nil
 }

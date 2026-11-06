@@ -51,6 +51,7 @@ func (f *fixture) newUser(t *testing.T, settings string, grants ...string) *sql.
 func TestPreflightMissingMacro(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	f.unlocked() // schema refresh fails the same preflight
 	f.fs["core/schema/01_table/users.sql"] = f.sql("CREATE TABLE IF NOT EXISTS users%s (id UInt64) " +
 		"ENGINE = ReplicatedMergeTree('/clickhouse/{database}/users/{no_such_macro}', '{replica}') ORDER BY id")
 	_, err := f.engine(t).Install(context.Background())
@@ -84,7 +85,7 @@ func TestPreflightMissingGrant(t *testing.T) {
 	if f.env.IsCluster() {
 		topo.Cluster = "{cluster}"
 	}
-	eng, err := modhouse.New(conn, f.fs, modhouse.WithTopology(topo))
+	eng, err := modhouse.New(conn, f.fs, modhouse.WithTopology(topo), modhouse.DisableRules("schema_lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +103,8 @@ func TestUnknownCluster(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.fs = fstest.MapFS{"m/migrations/20260101000000_x.sql": file("SELECT 1")}
-	eng, err := modhouse.New(f.db, f.fs, modhouse.WithTopology(modhouse.Topology{Cluster: "no_such_cluster"}))
+	eng, err := modhouse.New(f.db, f.fs, modhouse.WithTopology(modhouse.Topology{Cluster: "no_such_cluster"}),
+		modhouse.DisableRules("schema_lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +113,8 @@ func TestUnknownCluster(t *testing.T) {
 		t.Fatalf("want an unknown cluster, got %v", err)
 	}
 	// A cluster built from macros is expanded first; an undefined macro is named.
-	eng, err = modhouse.New(f.db, f.fs, modhouse.WithTopology(modhouse.Topology{Cluster: "{no_such_macro}_x"}))
+	eng, err = modhouse.New(f.db, f.fs, modhouse.WithTopology(modhouse.Topology{Cluster: "{no_such_macro}_x"}),
+		modhouse.DisableRules("schema_lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +141,8 @@ func TestPreflightReplicatedDatabase(t *testing.T) {
 	}
 	u.Path = "/" + db
 	conn := chtest.Open(t, chtest.Env{DSN: u.String()})
-	eng, err := modhouse.New(conn, f.fs, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}"}))
+	eng, err := modhouse.New(conn, f.fs, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}"}),
+		modhouse.DisableRules("schema_lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +158,7 @@ func TestPreflightReplicatedDatabase(t *testing.T) {
 func TestSetRefused(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	f.unlocked()
 	f.fs = fstest.MapFS{
 		"a/schema/01_table/lc.sql": f.sql("SET allow_suspicious_low_cardinality_types = 1;\n" +
 			"CREATE TABLE IF NOT EXISTS lc%s (x LowCardinality(UInt8)) ENGINE = MergeTree ORDER BY tuple()"),
@@ -199,7 +204,7 @@ func TestDumpIndependentOfProfile(t *testing.T) {
 	if f.env.IsCluster() {
 		topo.Cluster = "{cluster}"
 	}
-	eng, err := modhouse.New(conn, f.fs, modhouse.WithTopology(topo))
+	eng, err := modhouse.New(conn, f.fs, modhouse.WithTopology(topo), modhouse.DisableRules("schema_lock"))
 	if err != nil {
 		t.Fatal(err)
 	}

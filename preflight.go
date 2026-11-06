@@ -27,20 +27,28 @@ type script struct {
 func (p *Plan) scripts() []script {
 	var out []script
 	for _, mp := range p.Modules {
-		for _, pp := range mp.Schema {
-			if pp.Skipped {
-				continue
-			}
-			for _, f := range pp.Files {
-				out = append(out, script{f.SQL, sqlfile.Up})
-			}
-		}
+		out = append(out, fileScripts(mp.Schema)...)
 		for _, m := range mp.Migrations {
 			if m.Step == StepExecute {
 				out = append(out, script{m.SQL, sqlfile.Up})
 			}
 		}
 		out = append(out, repeatableScripts(mp.Repeatables)...)
+	}
+	if p.Tail != nil {
+		out = append(out, fileScripts(p.Tail.Objects)...)
+		out = append(out, repeatableScripts(p.Tail.Repeatables)...)
+	}
+
+	return out
+}
+
+func fileScripts(fps []*FilePlan) []script {
+	var out []script
+	for _, f := range fps {
+		if !f.Skipped {
+			out = append(out, script{f.SQL, sqlfile.Up})
+		}
 	}
 
 	return out

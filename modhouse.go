@@ -96,7 +96,7 @@ func (e *Engine) validate(p *Project, ro runOptions) (*ValidationReport, error) 
 
 	c := &rules.Context{
 		Project:  p,
-		Phases:   e.opts.phases,
+		Policies: e.opts.policies,
 		Cluster:  e.opts.topology.IsCluster(),
 		Selected: selected,
 	}
@@ -109,7 +109,12 @@ func (e *Engine) validate(p *Project, ro runOptions) (*ValidationReport, error) 
 		}
 	}
 
-	return &ValidationReport{Modules: order, Violations: rules.Run(c, e.rules())}, nil
+	rs := e.rules()
+	if ro.sourceOrder {
+		rs = slices.DeleteFunc(rs, func(r Rule) bool { return r.Name() == "schema_lock" })
+	}
+
+	return &ValidationReport{Modules: order, Violations: rules.Run(c, rs)}, nil
 }
 
 // RuleEnabled reports whether the rule name is not turned off with DisableRules; the

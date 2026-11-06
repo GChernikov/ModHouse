@@ -3,8 +3,8 @@ package modhouse
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -135,12 +135,10 @@ func (e *Engine) schemaFiles() (map[string]*File, error) {
 	}
 	out := make(map[string]*File)
 	for _, m := range p.Modules {
-		for _, d := range m.Phases {
-			for _, f := range d.Files {
-				for _, st := range sqlfile.Statements(string(f.Content)) {
-					if c, ok := sqlfile.ParseCreate(st); ok {
-						out[c.Name] = f
-					}
+		for _, f := range m.Schema {
+			for _, st := range sqlfile.Statements(string(f.Content)) {
+				if c, ok := sqlfile.ParseCreate(st); ok {
+					out[c.Name] = f
 				}
 			}
 		}
@@ -194,37 +192,60 @@ func lockAfter(o *ddl.Object) map[string]string {
 	return out
 }
 
-// explain returns the objects of the lock of m with their class (computed from the
-// locks of the whole project, as schema refresh computed it) and references.
-func (r *run) explain(m *Module) []*ObjectPlan {
-	if m.Lock == nil {
-		return nil
-	}
-	var locked []ddl.Locked
-	for _, pm := range r.p.Modules {
-		if pm.Lock == nil {
-			continue
+// explain returns the objects of a bootstrapped module with their class, their place
+// in the plan and why, and their references, in the order of the plan.
+func (r *run) explain(plan *Plan, mp *ModulePlan) []*ObjectPlan {
+	set := r.objects()
+	m := r.p.Module(mp.Name)
+	var out []*ObjectPlan
+	add := func(f *FilePlan, position, reason string) {
+		o := set.byName[f.Object]
+		op := &ObjectPlan{
+			Name: o.name, Class: string(o.class.Class), Why: o.class.Why, Position: position, Reason: reason,
 		}
-		for name, o := range pm.Lock.Objects {
-			l := ddl.Locked{Name: name, Kind: o.Kind, DDL: o.DDL}
-			for to, kind := range o.After {
-				if kind == string(ddl.RefFiresOn) {
-					l.FiresOn = append(l.FiresOn, to)
+		if m.Lock != nil {
+			if lo, ok := m.Lock.Objects[o.name]; ok {
+				op.After = lo.After
+				if lo.Class != "" && lo.Class != op.Class {
+					op.Why += fmt.Sprintf(" (schema.lock records %s: run schema refresh)", lo.Class)
 				}
 			}
-			locked = append(locked, l)
 		}
-	}
-	classes := ddl.GraphOf(locked).Classes(r.e.opts.classConfig())
-	out := make([]*ObjectPlan, 0, len(m.Lock.Objects))
-	for _, name := range slices.Sorted(maps.Keys(m.Lock.Objects)) {
-		c, lo := classes[name], m.Lock.Objects[name]
-		op := &ObjectPlan{Name: name, Class: string(c.Class), Why: c.Why, After: lo.After}
-		if lo.Class != "" && lo.Class != op.Class {
-			op.Why += fmt.Sprintf(" (schema.lock records %s: run schema refresh)", lo.Class)
+		if o.skipped != "" {
+			op.Position, op.Reason = "skipped", o.skipped
 		}
 		out = append(out, op)
 	}
+	for i, f := range mp.Schema {
+		reason := "passive: before the triggers of the module"
+		if f.Class == string(ddl.Trigger) {
+			reason = "trigger: after the passive objects it references, before anything writes"
+		}
+		add(f, strconv.Itoa(i+1), reason)
+	}
+	if plan.Tail != nil {
+		for i, f := range plan.Tail.Objects {
+			if f.Module == mp.Name {
+				add(f, "tail "+strconv.Itoa(i+1), tailReason(set, plan.Tail, f))
+			}
+		}
+	}
 
 	return out
+}
+
+// tailReason says why an object is in the tail: it is an initiator, or it references
+// objects of the tail.
+func tailReason(set *objectSet, tail *TailPlan, f *FilePlan) string {
+	if f.Class == string(ddl.Initiator) {
+		return "initiator: flows start after every module is built"
+	}
+	var refs []string
+	for _, to := range set.byName[f.Object].after {
+		if slices.ContainsFunc(tail.Objects, func(t *FilePlan) bool { return t.Object == to }) {
+			refs = append(refs, to)
+		}
+	}
+
+	return "references " + strings.Join(refs, ", ") + " of the tail"
 }

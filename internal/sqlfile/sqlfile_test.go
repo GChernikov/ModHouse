@@ -235,3 +235,34 @@ func TestChecksum(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSourceAndWrites(t *testing.T) {
+	for _, tc := range []struct {
+		sql, kind, engine string
+		writes            bool
+	}{
+		{"CREATE TABLE IF NOT EXISTS t ON CLUSTER c (a UInt8) ENGINE = ReplicatedMergeTree ORDER BY a", "table", "ReplicatedMergeTree", false},
+		{"CREATE TABLE t ENGINE = Memory AS SELECT 1 AS a", "table", "Memory", true},
+		{"CREATE TABLE t (a UInt8) ENGINE = Memory AS other", "table", "Memory", false},
+		{"CREATE OR REPLACE VIEW v AS SELECT (SELECT 1) AS refresh", "view", "View", false},
+		{"CREATE MATERIALIZED VIEW m TO t AS SELECT a FROM s", "mv", "MaterializedView", false},
+		{"CREATE MATERIALIZED VIEW m ENGINE = Memory POPULATE AS SELECT a FROM s", "mv", "MaterializedView", true},
+		{"CREATE MATERIALIZED VIEW r REFRESH EVERY 1 HOUR TO t AS SELECT 1 AS a", "rmv", "MaterializedView", true},
+		{"CREATE DICTIONARY d (k UInt64) PRIMARY KEY k SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0)", "dict", "Dictionary", false},
+	} {
+		st := Statements(tc.sql)[0]
+		c, ok := ParseCreate(st)
+		if !ok {
+			t.Fatalf("%q: not a CREATE", tc.sql)
+		}
+		if kind, engine := Source(c, tc.sql); kind != tc.kind || engine != tc.engine {
+			t.Errorf("%q: %s %s, want %s %s", tc.sql, kind, engine, tc.kind, tc.engine)
+		}
+		if got := Writes(st); got != tc.writes {
+			t.Errorf("%q: writes %v", tc.sql, got)
+		}
+	}
+	if !Writes(Statements("INSERT INTO t SELECT 1")[0]) || Writes(Statements("ALTER TABLE t ADD COLUMN a UInt8")[0]) {
+		t.Error("INSERT / ALTER")
+	}
+}

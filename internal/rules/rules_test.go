@@ -18,8 +18,9 @@ import (
 var update = flag.Bool("update", false, "rewrite testdata/*/want.txt")
 
 // TestGolden runs all built-in rules on every project in testdata/<case>/modules
-// (cluster topology, default phases, vars KAFKA_BROKERS) and compares the violations
-// with testdata/<case>/want.txt.
+// (cluster topology, default policies, vars KAFKA_BROKERS) and compares the violations
+// with testdata/<case>/want.txt. schema_lock runs only in its own case: the other
+// projects have no schema.lock.
 func TestGolden(t *testing.T) {
 	cases, err := filepath.Glob("testdata/*/modules")
 	if err != nil {
@@ -36,12 +37,16 @@ func TestGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := &Context{
-				Project: p,
-				Phases:  project.DefaultPhases(),
-				Cluster: true,
-				Vars:    envsub.MapLookup(map[string]string{"KAFKA_BROKERS": "kafka:9092"}),
+				Project:  p,
+				Policies: project.DefaultPolicies(),
+				Cluster:  true,
+				Vars:     envsub.MapLookup(map[string]string{"KAFKA_BROKERS": "kafka:9092"}),
 			}
-			got := format(Run(c, Builtin()))
+			rules := Builtin()
+			if name != "schema_lock" {
+				rules = withoutLock()
+			}
+			got := format(Run(c, rules))
 
 			wantFile := filepath.Join(filepath.Dir(dir), "want.txt")
 			if *update {
@@ -69,6 +74,18 @@ func format(vs []Violation) string {
 	return b.String()
 }
 
+// withoutLock are the built-in rules except schema_lock.
+func withoutLock() []Rule {
+	var out []Rule
+	for _, r := range Builtin() {
+		if r.Name() != "schema_lock" {
+			out = append(out, r)
+		}
+	}
+
+	return out
+}
+
 func file(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
 
 func load(t *testing.T, fsys fstest.MapFS) *project.Project {
@@ -83,25 +100,36 @@ func load(t *testing.T, fsys fstest.MapFS) *project.Project {
 
 func TestOnClusterOnlyInClusterTopology(t *testing.T) {
 	p := load(t, fstest.MapFS{"m/schema/01_table/t.sql": file("CREATE TABLE IF NOT EXISTS t (id UInt8) ENGINE = Memory")})
-	c := &Context{Project: p, Phases: project.DefaultPhases()}
-	if got := Run(c, Builtin()); len(got) != 0 {
+	c := &Context{Project: p, Policies: project.DefaultPolicies()}
+	if got := Run(c, withoutLock()); len(got) != 0 {
 		t.Fatalf("single topology: %v", got)
 	}
 	c.Cluster = true
-	if got := Run(c, Builtin()); len(got) != 1 || got[0].Rule != "on_cluster" {
+	if got := Run(c, withoutLock()); len(got) != 1 || got[0].Rule != "on_cluster" {
 		t.Fatalf("cluster topology: %v", got)
 	}
 }
 
-func TestPhaseExemption(t *testing.T) {
-	p := load(t, fstest.MapFS{"m/schema/01_raw/t.sql": file("CREATE TABLE t (id UInt8) ENGINE = Memory")})
+// Exemptions come from the policies matching the kind and engine of the object: from
+// schema.lock when it has the object, from the source otherwise.
+func TestPolicyExemption(t *testing.T) {
+	p := load(t, fstest.MapFS{
+		"m/schema/t.sql": file("CREATE TABLE t (id UInt8) ENGINE = Memory"),
+		"m/schema/r.sql": file("CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR TO t AS SELECT 1 AS id"),
+	})
 	c := &Context{
 		Project: p,
-		Phases:  []project.Phase{{Name: "raw", Exempt: []string{"on_cluster", "idempotent_ddl"}}},
+		Policies: append(project.DefaultPolicies(), project.Policy{
+			Match: project.Selector{Engine: []string{"Memory"}}, Exempt: []string{"on_cluster", "idempotent_ddl"},
+		}),
 		Cluster: true,
 	}
-	if got := Run(c, Builtin()); len(got) != 0 {
-		t.Fatalf("exempt phase reported: %v", got)
+	if got := Run(c, withoutLock()); len(got) != 0 {
+		t.Fatalf("exempt objects reported: %v", got)
+	}
+	c.Policies = nil
+	if got := Run(c, withoutLock()); len(got) != 3 {
+		t.Fatalf("without policies: %v", got)
 	}
 }
 
@@ -111,7 +139,7 @@ func TestSelection(t *testing.T) {
 		"b/migrations/20260101000000_y.sql": file("SELECT '${B}'"),
 		"c/migrations/20260101000001_z.sql": file("SELECT '${C}'"),
 	})
-	c := &Context{Project: p, Phases: project.DefaultPhases(), Selected: map[string]bool{"a": true}}
+	c := &Context{Project: p, Policies: project.DefaultPolicies(), Selected: map[string]bool{"a": true}}
 	vs := Run(c, Builtin())
 	got := make([]string, 0, len(vs))
 	for _, v := range vs {
@@ -139,7 +167,7 @@ func TestMigrationOrder(t *testing.T) {
 		"new/migrations/20250101000000_n.sql": file("SELECT 1"), // module not at base
 	})
 
-	c := &Context{Project: head, Phases: project.DefaultPhases()}
+	c := &Context{Project: head, Policies: project.DefaultPolicies()}
 	if got := Run(c, []Rule{migrationOrder{}}); len(got) != 0 {
 		t.Fatalf("without base: %v", got)
 	}

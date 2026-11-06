@@ -1,8 +1,9 @@
-version: 3
+version: 4
 server_version: "26.8.36.3"
 objects:
   customers:
     kind: table
+    file: customers.sql
     class: passive
     ddl: |-
       CREATE TABLE customers
@@ -16,7 +17,8 @@ objects:
       ORDER BY id
       SETTINGS index_granularity = 8192
   customers_dict:
-    kind: dictionary
+    kind: dict
+    file: customers_dict.sql
     class: passive
     after: {customers: source}
     ddl: |-
@@ -32,6 +34,7 @@ objects:
       LAYOUT(HASHED())
   orders:
     kind: table
+    file: orders.sql
     class: passive
     ddl: |-
       CREATE TABLE orders
@@ -48,6 +51,7 @@ objects:
       SETTINGS index_granularity = 8192
   orders_enriched:
     kind: view
+    file: orders_enriched.sql
     class: passive
     after: {customers_dict: dict, orders: ref}
     ddl: |-
@@ -72,6 +76,7 @@ objects:
       FROM orders AS o
   orders_queue:
     kind: table
+    file: kafka/orders_queue.sql
     class: passive
     ddl: |-
       CREATE TABLE orders_queue
@@ -84,7 +89,8 @@ objects:
       ENGINE = Kafka
       SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow'
   orders_queue_mv:
-    kind: materialized_view
+    kind: mv
+    file: kafka/orders_queue_mv.sql
     class: initiator
     after: {orders: to, orders_queue: fires_on}
     ddl: |-

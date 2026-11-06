@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -42,7 +41,7 @@ func printViolations(w io.Writer, vs []modhouse.Violation) {
 // printObjects prints the explained objects of a module (plan --explain).
 func printObjects(w io.Writer, objects []*modhouse.ObjectPlan) {
 	for _, o := range objects {
-		fprintf(w, "  object %s: %s, %s\n", o.Name, o.Class, o.Why)
+		fprintf(w, "  object %s: %s, %s; %s: %s\n", o.Name, o.Class, o.Why, o.Position, o.Reason)
 		for _, to := range slices.Sorted(maps.Keys(o.After)) {
 			fprintf(w, "    after %s (%s)\n", to, o.After[to])
 		}
@@ -67,19 +66,9 @@ func printPlan(w io.Writer, p *modhouse.Plan, sql bool) {
 			continue
 		}
 		fprintf(w, "%s: %s\n", m.Name, m.Action)
-		for _, ph := range m.Schema {
-			if ph.Skipped {
-				fprintf(w, "  schema %s: skipped by tag\n", path.Base(ph.Dir))
-
-				continue
-			}
-			fprintf(w, "  schema %s: %d file(s)\n", path.Base(ph.Dir), len(ph.Files))
-			for _, f := range ph.Files {
-				if sql {
-					fprintf(w, "    %s\n", f.Path)
-					printSQL(w, f.SQL)
-				}
-			}
+		if len(m.Schema) > 0 {
+			fprintf(w, "  schema: %s\n", countFiles(m.Schema))
+			printFiles(w, m.Schema, sql, false)
 		}
 		printObjects(w, m.Objects)
 		for _, mig := range m.Migrations {
@@ -93,6 +82,48 @@ func printPlan(w io.Writer, p *modhouse.Plan, sql bool) {
 			if sql && r.SQL != "" {
 				printSQL(w, r.SQL)
 			}
+		}
+	}
+	if t := p.Tail; t != nil {
+		fprintf(w, "tail: %s, %d repeatable(s)\n", countFiles(t.Objects), len(t.Repeatables))
+		printFiles(w, t.Objects, sql, true)
+		for _, r := range t.Repeatables {
+			fprintf(w, "  repeatable %s (%s)\n", r.Path, r.Step)
+			if sql && r.SQL != "" {
+				printSQL(w, r.SQL)
+			}
+		}
+	}
+}
+
+// countFiles is "<n> object(s)" with the number skipped by tag.
+func countFiles(files []*modhouse.FilePlan) string {
+	skipped := 0
+	for _, f := range files {
+		if f.Skipped {
+			skipped++
+		}
+	}
+	if skipped == 0 {
+		return fmt.Sprintf("%d object(s)", len(files))
+	}
+
+	return fmt.Sprintf("%d object(s), %d skipped by tag", len(files), skipped)
+}
+
+// printFiles lists the objects (always, or with sql) with their SQL (with sql).
+func printFiles(w io.Writer, files []*modhouse.FilePlan, sql, always bool) {
+	if !sql && !always {
+		return
+	}
+	for _, f := range files {
+		state := f.Class
+		if f.Skipped {
+			state = "skipped by tag"
+		}
+		fprintf(w, "  object %s/%s (%s): %s\n", f.Module, f.Object, state, f.Path)
+		if sql && !f.Skipped {
+			printSQL(w, f.SQL)
 		}
 	}
 }

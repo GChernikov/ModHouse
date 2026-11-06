@@ -160,7 +160,8 @@ func (s *selection) add(cmd *cobra.Command, skipTags bool) {
 	cmd.Flags().StringSliceVar(&s.modules, "module", nil,
 		"modules to select (comma-separated; empty items are ignored); default all")
 	if skipTags {
-		cmd.Flags().StringArrayVar(&s.skipTags, "skip-tag", nil, "skip schema phases with this tag (repeatable)")
+		cmd.Flags().StringArrayVar(&s.skipTags, "skip-tag", nil,
+			"skip schema objects with this tag and what references them (repeatable)")
 	}
 }
 

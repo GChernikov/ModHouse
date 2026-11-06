@@ -33,7 +33,8 @@ type Option func(*options)
 
 type options struct {
 	topology      Topology
-	phases        []Phase
+	policies      []Policy
+	groups        []Group
 	rules         []Rule
 	disabled      map[string]bool
 	vars          VarSource
@@ -53,7 +54,7 @@ func defaultOptions() options {
 	host, _ := os.Hostname()
 
 	return options{
-		phases:    DefaultPhases(),
+		policies:  DefaultPolicies(),
 		disabled:  make(map[string]bool),
 		logger:    slog.New(slog.DiscardHandler),
 		tables:    DefaultStateTables(),
@@ -118,10 +119,6 @@ type AdoptConfig struct {
 
 // DumpConfig configures Dump and the schema.lock hashes (dump in modhouse.yaml).
 type DumpConfig struct {
-	// PhaseMap maps an object kind (docs/spec/CLI.md, "dump": table, dict, view, mv,
-	// rmv, source, source_mv, sink, sink_mv) to a project phase; unmapped kinds use the
-	// phase of the same name.
-	PhaseMap map[string]string
 	// Replace rules are applied in order after the built-in transforms; they turn
 	// environment values (broker lists, topic prefixes, credentials) into ${VAR}
 	// placeholders. They are also applied to the canonical DDL of schema.lock; comparing
@@ -155,8 +152,17 @@ type ReplaceRule struct {
 // WithTopology sets the topology; default SingleNode().
 func WithTopology(t Topology) Option { return func(o *options) { o.topology = t } }
 
-// WithPhases replaces the phase definitions; default DefaultPhases().
-func WithPhases(phases ...Phase) Option { return func(o *options) { o.phases = phases } }
+// WithPolicies adds policies after DefaultPolicies (docs/DESIGN.md, "Kinds and
+// policies"): every matching policy applies, the last one that sets Replicas wins.
+func WithPolicies(policies ...Policy) Option {
+	return func(o *options) { o.policies = append(o.policies, policies...) }
+}
+
+// WithGroups tags the objects of folders of schema/ (path relative to schema/,
+// subfolders included); a folder without a group is navigation only.
+func WithGroups(groups ...Group) Option {
+	return func(o *options) { o.groups = append(o.groups, groups...) }
+}
 
 // WithRules adds custom validation rules, run after the built-in ones.
 func WithRules(rules ...Rule) Option { return func(o *options) { o.rules = append(o.rules, rules...) } }
@@ -297,6 +303,7 @@ type runOptions struct {
 	objects          []string
 	owners           map[string]string
 	explain          bool
+	sourceOrder      bool
 }
 
 // Explain makes Plan / Install explain the objects of the modules they bootstrap: the
@@ -319,7 +326,8 @@ func Modules(names ...string) RunOption {
 // migration_order.
 func BaseFS(fsys fs.FS) RunOption { return func(o *runOptions) { o.base = fsys } }
 
-// SkipTags skips schema phases with any of the tags (bootstrap, adopt checks).
+// SkipTags skips the schema objects with any of the tags (from policies and groups) and
+// every object that references a skipped one (bootstrap, verify, adopt checks).
 // Migrations and repeatables always run.
 func SkipTags(tags ...string) RunOption {
 	return func(o *runOptions) { o.skipTags = append(o.skipTags, tags...) }
@@ -361,6 +369,11 @@ func Owners(m map[string]string) RunOption { return func(o *runOptions) { o.owne
 func Objects(patterns ...string) RunOption {
 	return func(o *runOptions) { o.objects = append(o.objects, patterns...) }
 }
+
+// sourceOrder orders a scratch install by the references in the schema files instead of
+// schema.lock (InstallScratch: schema refresh writes the lock, check consistency installs
+// revisions whose lock may be stale); the server proves the graph afterwards.
+func sourceOrder() RunOption { return func(o *runOptions) { o.sourceOrder = true } }
 
 func newRunOptions(opts []RunOption) runOptions {
 	var o runOptions

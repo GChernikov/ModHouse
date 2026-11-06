@@ -1,5 +1,5 @@
-// Package project is the domain model of a modhouse project: modules, schema phases,
-// migrations and phase definitions. It has no dependencies on other modhouse packages;
+// Package project is the domain model of a modhouse project: modules, schema files,
+// migrations, schema.lock and policies. It has no dependencies on other modhouse packages;
 // internal/loader fills it from an fs.FS.
 package project
 
@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// Replicas tells where the objects of a phase exist in cluster topology.
+// Replicas tells where an object exists in cluster topology.
 type Replicas string
 
 const (
@@ -17,36 +17,108 @@ const (
 	ReplicasOne Replicas = "one"
 )
 
-// Phase is a phase definition from the project configuration.
-type Phase struct {
-	Name     string
-	Tags     []string
-	Exempt   []string // rule names not applied to files of this phase
-	Replicas Replicas // "" means all
+// Object kinds as the server tells them (docs/DESIGN.md, "Kinds and policies").
+const (
+	KindTable    = "table"
+	KindView     = "view"
+	KindMV       = "mv"
+	KindRMV      = "rmv"
+	KindDict     = "dict"
+	KindFunction = "function"
+	KindOther    = "other"
+)
+
+// Selector matches objects by kind and engine; an empty list matches everything.
+// Engines are path.Match patterns.
+type Selector struct {
+	Kind   []string
+	Engine []string
 }
 
-// HasTag reports whether the phase has the tag.
-func (p Phase) HasTag(tag string) bool { return slices.Contains(p.Tags, tag) }
-
-// Exempts reports whether the rule is not applied to files of this phase.
-func (p Phase) Exempts(rule string) bool { return slices.Contains(p.Exempt, rule) }
-
-// DefaultPhases returns the phases used when the configuration declares none
-// (docs/spec/MODULE_FORMAT.md, "Phases").
-func DefaultPhases() []Phase {
-	external := []string{"external"}
-
-	return []Phase{
-		{Name: "table", Replicas: ReplicasAll},
-		{Name: "dict", Replicas: ReplicasAll},
-		{Name: "view", Replicas: ReplicasAll},
-		{Name: "mv", Replicas: ReplicasAll},
-		{Name: "rmv", Exempt: []string{"on_cluster"}, Replicas: ReplicasOne},
-		{Name: "source", Tags: external, Replicas: ReplicasAll},
-		{Name: "source_mv", Tags: external, Replicas: ReplicasAll},
-		{Name: "sink", Tags: external, Replicas: ReplicasAll},
-		{Name: "sink_mv", Tags: external, Replicas: ReplicasAll},
+// Matches reports whether an object of the kind and engine is selected.
+func (s Selector) Matches(kind, engine string) bool {
+	if len(s.Kind) > 0 && !slices.Contains(s.Kind, kind) {
+		return false
 	}
+	if len(s.Engine) == 0 {
+		return true
+	}
+	for _, p := range s.Engine {
+		if ok, _ := path.Match(p, engine); ok && engine != "" {
+			return true
+		}
+	}
+
+	return false
+}
+
+// Policy applies to the objects its selector matches: replica placement, rules not
+// applied to their files, tags. Policies never define order.
+type Policy struct {
+	Match    Selector
+	Replicas Replicas // "" leaves the placement as it is
+	Exempt   []string
+	Tags     []string
+}
+
+// DefaultPolicies are the policies every project has (docs/DESIGN.md, "Kinds and
+// policies"); the configured ones are added after them.
+func DefaultPolicies() []Policy {
+	return []Policy{
+		{Match: Selector{Kind: []string{KindRMV}}, Replicas: ReplicasOne, Exempt: []string{"on_cluster"}},
+		{
+			Match: Selector{Engine: []string{"Kafka", "RabbitMQ", "NATS", "FileLog", "S3Queue", "AzureQueue"}},
+			Tags:  []string{"external"},
+		},
+	}
+}
+
+// Effect is what the policies say about one object.
+type Effect struct {
+	Replicas Replicas
+	Exempt   []string
+	Tags     []string
+}
+
+// Exempts reports whether the rule is not applied to the object's file.
+func (e Effect) Exempts(rule string) bool { return slices.Contains(e.Exempt, rule) }
+
+// Apply returns the effect of the policies on an object: the union of the tags and
+// exemptions of every matching policy, the placement of the last one that sets it.
+func Apply(policies []Policy, kind, engine string) Effect {
+	e := Effect{Replicas: ReplicasAll}
+	for _, p := range policies {
+		if !p.Match.Matches(kind, engine) {
+			continue
+		}
+		if p.Replicas != "" {
+			e.Replicas = p.Replicas
+		}
+		e.Exempt = append(e.Exempt, p.Exempt...)
+		e.Tags = append(e.Tags, p.Tags...)
+	}
+
+	return e
+}
+
+// Group gives tags to the objects of a folder of schema/ (Path relative to schema/,
+// subfolders included).
+type Group struct {
+	Path string
+	Tags []string
+}
+
+// GroupTags returns the tags of a schema file at rel (relative to schema/).
+func GroupTags(groups []Group, rel string) []string {
+	var out []string
+	for _, g := range groups {
+		dir := strings.Trim(g.Path, "/")
+		if dir == "" || dir == "." || strings.HasPrefix(rel, dir+"/") {
+			out = append(out, g.Tags...)
+		}
+	}
+
+	return out
 }
 
 // Layout is the project layout.
@@ -91,8 +163,10 @@ type Module struct {
 	Prefix     string
 	Visibility Visibility
 
-	HasSchema   bool        // schema/ exists
-	Phases      []*PhaseDir // subdirectories of schema/: valid ones by number, then invalid by name
+	HasSchema bool // schema/ exists
+	// Schema are the .sql files of schema/ and its subfolders, by path; folders never
+	// define order.
+	Schema      []*File
 	Migrations  []*Migration
 	Repeatables []*File
 	HasLock     bool  // schema.lock exists
@@ -102,14 +176,12 @@ type Module struct {
 	LockErr error
 }
 
-// SchemaFiles returns the files of all phase directories in application order.
-func (m *Module) SchemaFiles() []*File {
-	var out []*File
-	for _, p := range m.Phases {
-		out = append(out, p.Files...)
-	}
+// SchemaFiles returns the schema files by path.
+func (m *Module) SchemaFiles() []*File { return slices.Clone(m.Schema) }
 
-	return out
+// SchemaPath returns the path of a schema file relative to schema/.
+func (m *Module) SchemaPath(f *File) string {
+	return strings.TrimPrefix(f.Path, path.Join(m.Dir, "schema")+"/")
 }
 
 // SQLFiles returns all SQL files of the module: schema, migrations, repeatables.
@@ -120,16 +192,6 @@ func (m *Module) SQLFiles() []*File {
 	}
 
 	return append(out, m.Repeatables...)
-}
-
-// PhaseDir is a directory under schema/.
-type PhaseDir struct {
-	Dir    string // directory name, e.g. "01_table"
-	Path   string
-	Number int
-	Phase  string // phase name parsed from Dir
-	Valid  bool   // Dir matches ^(\d+)_([a-z0-9_]+)$
-	Files  []*File
 }
 
 // File is an SQL file.

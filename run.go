@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
@@ -26,6 +25,7 @@ type run struct {
 	order []string // selected modules with dependencies, in install order
 	srv   *server.Info
 	st    *state.Store
+	objs  *objectSet // objects(), computed once
 }
 
 // begin loads the project, validates the selection (when validate is true), reads the
@@ -209,24 +209,6 @@ func lockOwner() (string, error) {
 	}
 
 	return fmt.Sprintf("%s:%d:%s", host, os.Getpid(), hex.EncodeToString(b[:])), nil
-}
-
-// skipped reports whether a phase is skipped by SkipTags.
-func (r *run) skipped(phase string) bool {
-	p, ok := r.phase(phase)
-
-	return ok && slices.ContainsFunc(r.ro.skipTags, p.HasTag)
-}
-
-// objectNames returns the names of schemaObjects.
-func (r *run) objectNames(m *Module) []string {
-	objs := r.schemaObjects(m)
-	out := make([]string, len(objs))
-	for i, o := range objs {
-		out[i] = o.name
-	}
-
-	return out
 }
 
 // existingObjects returns, per selected module, which of its schema objects exist.

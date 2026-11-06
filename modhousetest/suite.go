@@ -38,11 +38,12 @@ type Suite struct {
 	DB *sql.DB
 	// FS holds the modules, as for modhouse.New.
 	FS fs.FS
-	// Options are the Engine options of the project (phases, root module name).
+	// Options are the Engine options of the project (policies, groups, root module name).
 	Options []modhouse.Option
 	// Modules selects modules (with their dependencies); empty = all.
 	Modules []string
-	// SkipTags skips schema phases with these tags: smoke does not expect their objects.
+	// SkipTags skips schema objects with these tags (and what references them): smoke
+	// does not expect them.
 	SkipTags []string
 	// NoScenarios runs only the read-only checks: smoke, contracts, layer dependencies.
 	NoScenarios bool

@@ -2,10 +2,8 @@ package modhouse
 
 import (
 	"context"
-	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
 
@@ -43,9 +41,9 @@ type Misplacement struct {
 	Replicas int `json:"replicas"`
 }
 
-// Verify checks that every object of schema/ of the selected modules (phases not
-// skipped by tag) exists; in cluster topology on every replica, or on exactly one for
-// phases with replicas: one (docs/spec/TESTS_FORMAT.md, "verify"). Differences are
+// Verify checks that every object of schema/ of the selected modules (not skipped by
+// tag) exists; in cluster topology on every replica, or on exactly one for objects
+// with replicas: one (docs/spec/TESTS_FORMAT.md, "verify"). Differences are
 // in the report, not an error. No modhouse state is read.
 func (e *Engine) Verify(ctx context.Context, opts ...RunOption) (*VerifyReport, error) {
 	r, err := e.begin(ctx, opts, false)
@@ -65,10 +63,10 @@ func (r *run) verify(ctx context.Context) (*VerifyReport, error) {
 	rep := &VerifyReport{}
 	for _, name := range r.order {
 		mv := ModuleVerification{Name: name, Present: []string{}}
-		for _, o := range r.schemaObjects(r.p.Module(name)) {
+		for _, o := range r.moduleObjects(r.p.Module(name)) {
 			n := hosts[o.name]
 			want := replicas
-			if o.replicas == ReplicasOne {
+			if o.effect.Replicas == ReplicasOne {
 				want = 1
 			}
 			switch {
@@ -76,7 +74,7 @@ func (r *run) verify(ctx context.Context) (*VerifyReport, error) {
 				mv.Missing = append(mv.Missing, o.name)
 			case n != want:
 				mv.Misplaced = append(mv.Misplaced, Misplacement{
-					Object: o.name, Expected: expectedReplicas(o.replicas), Hosts: n, Replicas: replicas,
+					Object: o.name, Expected: expectedReplicas(o.effect.Replicas), Hosts: n, Replicas: replicas,
 				})
 			default:
 				mv.Present = append(mv.Present, o.name)
@@ -140,46 +138,4 @@ func (r *run) autoVerify(ctx context.Context) error {
 	}
 
 	return nil
-}
-
-// schemaObject is an object created by a schema file.
-type schemaObject struct {
-	name     string
-	phase    string
-	file     string
-	replicas Replicas
-}
-
-// schemaObjects returns the objects created by the schema files of a module in phases
-// not skipped by tag, in file order.
-func (r *run) schemaObjects(m *Module) []schemaObject {
-	var out []schemaObject
-	for _, d := range m.Phases {
-		if !d.Valid || r.skipped(d.Phase) {
-			continue
-		}
-		ph, _ := r.phase(d.Phase)
-		for _, f := range d.Files {
-			for _, s := range sqlfile.Statements(string(f.Content)) {
-				c, ok := sqlfile.ParseCreate(s)
-				if !ok || slices.ContainsFunc(out, func(o schemaObject) bool { return o.name == c.Name }) {
-					continue
-				}
-				out = append(out, schemaObject{name: c.Name, phase: d.Phase, file: f.Path, replicas: ph.Replicas})
-			}
-		}
-	}
-
-	return out
-}
-
-// phase returns the definition of a phase.
-func (r *run) phase(name string) (Phase, bool) {
-	for _, p := range r.e.opts.phases {
-		if p.Name == name {
-			return p, true
-		}
-	}
-
-	return Phase{}, false
 }

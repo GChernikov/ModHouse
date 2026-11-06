@@ -24,10 +24,16 @@ import (
 // fixture builds modules for the topology under test: core (schema + migrations +
 // repeatable) and reports (migration-only, depends on core).
 type fixture struct {
-	env chtest.Env
-	db  *sql.DB
-	fs  fstest.MapFS
+	env    chtest.Env
+	db     *sql.DB
+	fs     fstest.MapFS
+	locked bool // schema.lock written (engine), or not wanted (unlocked)
+	noLock bool // rule schema_lock off
 }
+
+// unlocked makes the fixture's engines run without schema.lock (rule schema_lock off),
+// for tests of what fails before or instead of a schema refresh.
+func (f *fixture) unlocked() { f.locked, f.noLock = true, true }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
@@ -77,13 +83,33 @@ func (f *fixture) createLockTable(t *testing.T, owner string, age time.Duration)
 		owner, int(age.Seconds())))
 }
 
+// engine connects an Engine to the fixture's database; the first call writes schema.lock
+// of the modules with schema files (withLocks). 07_sink is tagged external by a group.
 func (f *fixture) engine(t *testing.T, opts ...modhouse.Option) *modhouse.Engine {
 	t.Helper()
-	base := []modhouse.Option{modhouse.WithAllowRollback(true), modhouse.WithAppliedBy("test")}
+	if !f.locked {
+		f.locked = true
+		f.fs = withLocks(t, f.env, f.fs, func(db *sql.DB, fsys fstest.MapFS) *modhouse.Engine {
+			return f.engineOn(t, db, fsys, opts...)
+		})
+	}
+
+	return f.engineOn(t, f.db, f.fs, opts...)
+}
+
+func (f *fixture) engineOn(t *testing.T, db *sql.DB, fsys fstest.MapFS, opts ...modhouse.Option) *modhouse.Engine {
+	t.Helper()
+	base := []modhouse.Option{
+		modhouse.WithAllowRollback(true), modhouse.WithAppliedBy("test"),
+		modhouse.WithGroups(modhouse.Group{Path: "07_sink", Tags: []string{"external"}}),
+	}
 	if f.env.IsCluster() {
 		base = append(base, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
 	}
-	eng, err := modhouse.New(f.db, f.fs, append(base, opts...)...)
+	if f.noLock {
+		base = append(base, modhouse.DisableRules("schema_lock"))
+	}
+	eng, err := modhouse.New(db, fsys, append(base, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,12 +186,18 @@ func (f *fixture) usersHas(t *testing.T, column string) bool {
 	return n > 0
 }
 
-// lockFromDB writes schema.lock of module, generated from the objects in the database.
+// lockFromDB writes schema.lock of module, generated from its objects in the database
+// (other objects of the database left out).
 func (f *fixture) lockFromDB(t *testing.T, module string) {
 	t.Helper()
 	d, err := f.engine(t).Dump(context.Background(), module)
 	if err != nil {
 		t.Fatalf("dump %s: %v", module, err)
+	}
+	for name, o := range d.Lock.Objects {
+		if f.fs[module+"/schema/"+o.File] == nil {
+			delete(d.Lock.Objects, name)
+		}
 	}
 	f.fs[module+"/schema.lock"] = file(string(d.Lock.Marshal()))
 }
@@ -195,9 +227,10 @@ func TestInstallFreshThenNoop(t *testing.T) {
 	plan := install(t, eng)
 	want(t, "mode", plan.Mode, modhouse.ModeFresh)
 	want(t, "tables", f.tables(t), []string{"daily", "users", "users_sink", "users_v"})
+	// core is installed (version 0) after the tail of the run.
 	want(t, "events", f.events(t), []string{
-		"core/20260101000000 bootstrap", "core/20260102000000 bootstrap", "core/0 bootstrap",
-		"reports/0 bootstrap", "reports/20260103000000 executed",
+		"core/20260101000000 bootstrap", "core/20260102000000 bootstrap",
+		"reports/0 bootstrap", "reports/20260103000000 executed", "core/0 bootstrap",
 	})
 
 	again := install(t, eng)
@@ -216,7 +249,7 @@ func TestInstallSkipTagAndDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.Modules[0].Schema[0].Files[0].SQL == "" {
+	if plan.Modules[0].Schema[0].SQL == "" {
 		t.Fatal("dry run plan has no SQL")
 	}
 	want(t, "tables after dry run", len(f.tables(t)), 0)
@@ -307,12 +340,14 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 		t.Fatalf("want UnmanagedSchemaError, got %v", err)
 	}
 
+	delete(f.fs, "core/schema.lock")
 	_, err = f.engine(t).Adopt(context.Background(), core)
-	var lockErr *modhouse.SchemaLockError
-	if !errors.As(err, &lockErr) || !slices.Equal(lockErr.NoLock, []string{"core"}) {
-		t.Fatalf("want SchemaLockError without lock, got %v", err)
+	var invalid *modhouse.ValidationError
+	if !errors.As(err, &invalid) || invalid.Violations[0].Rule != "schema_lock" {
+		t.Fatalf("want a schema_lock violation without lock, got %v", err)
 	}
 	f.lockFromDB(t, "core")
+	var lockErr *modhouse.SchemaLockError
 	f.exec(t, "ALTER TABLE users ADD COLUMN extra UInt8")
 	_, err = f.engine(t).Adopt(context.Background(), core)
 	if !errors.As(err, &lockErr) || !slices.Equal(lockErr.Mismatched, []string{"core/users"}) || !modhouse.IsFinding(err) {
@@ -458,6 +493,7 @@ func concurrentInstall(t *testing.T, opts []modhouse.Option, setup func(*fixture
 	if setup != nil {
 		setup(f)
 	}
+	f.engine(t, opts...) // schema.lock before the runs
 	ctx := context.Background()
 	var (
 		wg    sync.WaitGroup
@@ -466,7 +502,7 @@ func concurrentInstall(t *testing.T, opts []modhouse.Option, setup func(*fixture
 	)
 	for i := range 2 {
 		wg.Go(func() {
-			plans[i], errs[i] = f.engine(t, opts...).Install(ctx, run...)
+			plans[i], errs[i] = f.engineOn(t, f.db, f.fs, opts...).Install(ctx, run...)
 		})
 	}
 	wg.Wait()

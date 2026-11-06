@@ -37,6 +37,10 @@ lock: {enabled: "${LOCK}", timeout: 10m}
 dump:
   replace:
     - {pattern: "kafka_broker_list = '[^']*'", replacement: "kafka_broker_list = '${KAFKA_BROKERS}'"}
+policies:
+  - {match: {kind: [table], engine: ["*MergeTree"]}, tags: [storage]}
+groups:
+  kafka: {tags: [external]}
 x-wrapper:
   url: "${CH_HOST}"
 `
@@ -64,6 +68,10 @@ x-wrapper:
 	if c.Connection.Database != "a: b #c" {
 		t.Fatalf("value with YAML syntax: %q", c.Connection.Database)
 	}
+	if p := c.Policies[0]; p.Match.Engine[0] != "*MergeTree" || p.Tags[0] != "storage" ||
+		c.Groups["kafka"].Tags[0] != "external" {
+		t.Fatalf("policies %+v groups %+v", c.Policies, c.Groups)
+	}
 	if r := c.Dump.Replace[0].Replacement; r != "kafka_broker_list = '${KAFKA_BROKERS}'" {
 		t.Fatalf("dump.replace replacement expanded: %q", r)
 	}
@@ -89,7 +97,9 @@ func TestParseErrors(t *testing.T) {
 		"dsn and hosts": {
 			"connection: {dsn: 'clickhouse://h', hosts: [h]}", "either dsn or hosts",
 		},
-		"bad replicas": {"phases: [{name: rmv, replicas: two}]", "replicas"},
+		"bad replicas": {"policies: [{match: {kind: [rmv]}, replicas: two}]", "replicas"},
+		"bad kind":     {"policies: [{match: {kind: [source]}, tags: [x]}]", `unknown kind "source"`},
+		"bad engine":   {"policies: [{match: {engine: ['[']}, tags: [x]}]", "engine pattern"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := config.Parse([]byte(tc.data), env(nil))

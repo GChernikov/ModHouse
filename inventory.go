@@ -14,7 +14,7 @@ import (
 type Inventory struct {
 	// Modules are the selected modules with their dependencies, in install order.
 	Modules []InventoryModule `json:"modules"`
-	// Owners maps every object declared in schema/ of any module (all phases) to its
+	// Owners maps every object declared in schema/ of any module (skipped or not) to its
 	// module.
 	Owners map[string]string `json:"owners"`
 	// Private are the modules with visibility: private.
@@ -27,7 +27,7 @@ type InventoryModule struct {
 	// Dir is the directory of the module in the modules fs.FS ("." for an implicit
 	// single module).
 	Dir string `json:"dir"`
-	// Objects are the objects of schema/ in phases not skipped by tag, in file order.
+	// Objects are the objects of schema/ not skipped by tag, in file order.
 	Objects []string `json:"objects"`
 	// Allowed are the module and its transitive depends_on, sorted.
 	Allowed []string `json:"allowed"`
@@ -51,9 +51,9 @@ func (e *Engine) Inventory(opts ...RunOption) (*Inventory, error) {
 		if m.Visibility == project.Private {
 			inv.Private[m.Name] = true
 		}
-		for _, o := range all.schemaObjects(m) {
-			if _, ok := inv.Owners[o.name]; !ok {
-				inv.Owners[o.name] = m.Name
+		for _, n := range all.declaredNames(m) {
+			if _, ok := inv.Owners[n]; !ok {
+				inv.Owners[n] = m.Name
 			}
 		}
 	}

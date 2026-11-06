@@ -236,3 +236,57 @@ func nameAt(s Statement, i int) (string, bool) {
 
 	return t.Value, true
 }
+
+// Source is what the source of a CREATE statement tells about the object: its kind
+// (table, view, mv, rmv, dict, as docs/DESIGN.md "Kinds and policies" names them) and
+// its engine as system.tables would show it. The server tells both after install;
+// before it (validate, the order of a scratch install) the source is all there is.
+func Source(c Create, text string) (string, string) {
+	switch c.Kind {
+	case View:
+		return "view", "View"
+	case Dictionary:
+		return "dict", "Dictionary"
+	case MaterializedView:
+		if ScanRefs(text).Refresh {
+			return "rmv", "MaterializedView"
+		}
+
+		return "mv", "MaterializedView"
+	default:
+		return "table", ScanRefs(text).Engine
+	}
+}
+
+// Writes reports whether a statement writes data: an INSERT, or a CREATE that fills
+// its object (POPULATE, a refreshable view, CREATE TABLE … AS SELECT).
+func Writes(s Statement) bool {
+	switch s.Keyword(0) {
+	case "INSERT":
+		return true
+	case kwCreate:
+	default:
+		return false
+	}
+	c, ok := ParseCreate(s)
+	if !ok {
+		return false
+	}
+	depth := 0
+	for i, t := range s.Tokens {
+		switch {
+		case t.Is("("):
+			depth++
+		case t.Is(")"):
+			depth--
+		case depth > 0:
+		case t.Is("POPULATE"), t.Is("REFRESH") && c.Kind == MaterializedView:
+			return true
+		case c.Kind == Table && t.Is("AS") && i+1 < len(s.Tokens) &&
+			(s.Tokens[i+1].Is("SELECT") || s.Tokens[i+1].Is("WITH")):
+			return true
+		}
+	}
+
+	return false
+}

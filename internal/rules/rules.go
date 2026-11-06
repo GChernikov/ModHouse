@@ -25,33 +25,23 @@ type Rule interface {
 	// Name is the identifier used in configuration and output.
 	Name() string
 	// Check returns all violations found. Violations of modules that are not selected
-	// and violations in files of phases exempt from the rule are dropped by Run.
+	// and violations in files of objects exempt from the rule (policies) are dropped by
+	// Run.
 	Check(c *Context) []Violation
 }
 
 // Context is the input of a rule.
 type Context struct {
-	Project *project.Project
-	Phases  []project.Phase // phase definitions
-	Cluster bool            // cluster topology
-	Vars    envsub.Lookup   // values for ${NAME}; nil means none are defined
+	Project  *project.Project
+	Policies []project.Policy // default and configured policies
+	Cluster  bool             // cluster topology
+	Vars     envsub.Lookup    // values for ${NAME}; nil means none are defined
 	// Selected limits reported violations to these modules; nil means all.
 	Selected map[string]bool
 	// Base is the project at the base ref for migration_order; nil skips that rule.
 	Base *project.Project
 
 	stmts map[string][]sqlfile.Statement
-}
-
-// Phase returns the definition of a phase by name.
-func (c *Context) Phase(name string) (project.Phase, bool) {
-	for _, p := range c.Phases {
-		if p.Name == name {
-			return p, true
-		}
-	}
-
-	return project.Phase{}, false
 }
 
 // Statements returns the parsed statements of a file (cached).
@@ -80,35 +70,46 @@ func (c *Context) Creates(f *project.File) []sqlfile.Create {
 	return out
 }
 
-// SchemaFile is a schema file with its phase.
+// SchemaFile is a schema file with its module.
 type SchemaFile struct {
 	Module *project.Module
-	Dir    *project.PhaseDir
 	File   *project.File
 }
 
-// SchemaFiles lists the schema files of all modules in valid phase directories.
+// SchemaFiles lists the schema files of all modules.
 func (c *Context) SchemaFiles() []SchemaFile {
 	var out []SchemaFile
 	for _, m := range c.Project.Modules {
-		for _, d := range m.Phases {
-			if !d.Valid {
-				continue
-			}
-			for _, f := range d.Files {
-				out = append(out, SchemaFile{Module: m, Dir: d, File: f})
-			}
+		for _, f := range m.Schema {
+			out = append(out, SchemaFile{Module: m, File: f})
 		}
 	}
 
 	return out
 }
 
+// Effect returns what the policies say about the object of a schema file: its kind
+// and engine from the schema.lock entry, or from the source when the lock has none.
+func (c *Context) Effect(sf SchemaFile) project.Effect {
+	creates := c.Creates(sf.File)
+	if len(creates) == 0 {
+		return project.Apply(c.Policies, project.KindOther, "")
+	}
+	kind, engine := sqlfile.Source(creates[0], string(sf.File.Content))
+	if l := sf.Module.Lock; l != nil {
+		if o, ok := l.Objects[creates[0].Name]; ok {
+			kind = o.Kind
+		}
+	}
+
+	return project.Apply(c.Policies, kind, engine)
+}
+
 // Builtin returns the built-in static rules of v0.1 in a fixed order.
 func Builtin() []Rule {
 	return []Rule{
 		moduleGraph{},
-		phaseDirs{},
+		schemaLock{},
 		migrationNames{},
 		uniqueVersions{},
 		migrationOrder{},
@@ -123,7 +124,7 @@ func Builtin() []Rule {
 }
 
 // Run executes the rules, drops violations of unselected modules and of files whose
-// phase is exempt from the rule, and sorts the rest by path, line, rule and message.
+// object is exempt from the rule, and sorts the rest by path, line, rule and message.
 func Run(c *Context, rules []Rule) []Violation {
 	exempt := c.exemptions()
 	var out []Violation
@@ -153,13 +154,11 @@ func Run(c *Context, rules []Rule) []Violation {
 	return slices.Compact(out)
 }
 
-// exemptions maps the path of every schema file to its phase definition.
-func (c *Context) exemptions() map[string]project.Phase {
-	out := make(map[string]project.Phase)
+// exemptions maps the path of every schema file to the effect of the policies.
+func (c *Context) exemptions() map[string]project.Effect {
+	out := make(map[string]project.Effect)
 	for _, sf := range c.SchemaFiles() {
-		if p, ok := c.Phase(sf.Dir.Phase); ok {
-			out[sf.File.Path] = p
-		}
+		out[sf.File.Path] = c.Effect(sf)
 	}
 
 	return out

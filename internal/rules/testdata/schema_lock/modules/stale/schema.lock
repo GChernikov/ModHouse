@@ -1,0 +1,6 @@
+version: 4
+objects:
+  s_gone:
+    kind: table
+    file: s_gone.sql
+    ddl: x

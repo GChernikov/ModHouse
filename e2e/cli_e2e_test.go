@@ -67,25 +67,25 @@ dump:
       replacement: "kafka_broker_list = '${KAFKA_BROKERS}'"
 `)
 	for path, sql := range map[string]string{
-		"shop/schema/01_table/orders.sql": "CREATE TABLE IF NOT EXISTS orders@on (id UInt64, amount Decimal(18, 2)) " +
+		"shop/schema/orders.sql": "CREATE TABLE IF NOT EXISTS orders@on (id UInt64, amount Decimal(18, 2)) " +
 			"ENGINE = " + engine + " ORDER BY id",
-		"shop/schema/01_table/orders_daily.sql": "CREATE TABLE IF NOT EXISTS orders_daily@on (n UInt64) " +
+		"shop/schema/orders_daily.sql": "CREATE TABLE IF NOT EXISTS orders_daily@on (n UInt64) " +
 			"ENGINE = MergeTree ORDER BY n",
-		"shop/schema/01_table/orders_total.sql": "CREATE TABLE IF NOT EXISTS orders_total@on " +
+		"shop/schema/orders_total.sql": "CREATE TABLE IF NOT EXISTS orders_total@on " +
 			"(id UInt64, amount Decimal(18, 2)) ENGINE = SummingMergeTree ORDER BY id",
-		"shop/schema/02_dict/orders_dict.sql": "CREATE DICTIONARY IF NOT EXISTS orders_dict@on " +
+		"shop/schema/orders_dict.sql": "CREATE DICTIONARY IF NOT EXISTS orders_dict@on " +
 			"(id UInt64, amount Decimal(18, 2)) PRIMARY KEY id SOURCE(CLICKHOUSE(DB '${CH_DB}' USER 'default' " +
 			"PASSWORD '${CH_PASSWORD}' QUERY 'SELECT id, amount FROM `${CH_DB}`.orders')) " +
 			"LIFETIME(300) LAYOUT(HASHED())",
-		"shop/schema/03_view/orders_v.sql": "CREATE OR REPLACE VIEW orders_v@on AS SELECT id, amount FROM orders",
-		"shop/schema/04_mv/orders_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS orders_mv@on TO orders_total " +
+		"shop/schema/orders_v.sql": "CREATE OR REPLACE VIEW orders_v@on AS SELECT id, amount FROM orders",
+		"shop/schema/orders_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS orders_mv@on TO orders_total " +
 			"AS SELECT id, amount FROM orders",
-		"shop/schema/05_rmv/orders_rmv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS orders_rmv " +
+		"shop/schema/orders_rmv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS orders_rmv " +
 			"REFRESH EVERY 1 HOUR APPEND TO orders_daily AS SELECT count() AS n FROM orders",
-		"shop/schema/06_source/orders_queue.sql": "CREATE TABLE IF NOT EXISTS orders_queue@on " +
+		"shop/schema/kafka/orders_queue.sql": "CREATE TABLE IF NOT EXISTS orders_queue@on " +
 			"(id UInt64, amount Decimal(18, 2)) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', " +
 			"kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow'",
-		"shop/schema/07_source_mv/orders_queue_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS orders_queue_mv@on " +
+		"shop/schema/kafka/orders_queue_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS orders_queue_mv@on " +
 			"TO orders AS SELECT id, amount FROM orders_queue",
 		"shop/migrations/20260101000000_orders.sql": "CREATE TABLE IF NOT EXISTS orders@on " +
 			"(id UInt64, amount Decimal(18, 2)) ENGINE = " + engine + " ORDER BY id",
@@ -250,9 +250,16 @@ func TestCLI(t *testing.T) {
 	p := newProject(t)
 	a := p.database()
 
+	// The order of an install comes from schema.lock, which schema refresh writes.
+	contains(t, a.expect(2, "validate"), "module has schema files but no schema.lock; run modhouse schema refresh")
+	contains(t, a.ok("schema", "refresh", "--base-ref", "base"), "9 object(s) of shop")
 	a.ok("validate")
+	p.git("add", ".")
+	p.git("commit", "-q", "-m", "locks")
+	p.git("tag", "-f", "base")
 	contains(t, a.ok("plan", "--skip-tag", "external"), "mode: fresh", "shop: bootstrap",
-		"schema 06_source: skipped by tag")
+		"schema: 7 object(s), 1 skipped by tag", "tail: 2 object(s), 1 skipped by tag",
+		"object shop/orders_queue_mv (skipped by tag)")
 	contains(t, a.ok("install", "--dry-run"), "CREATE TABLE IF NOT EXISTS orders")
 	if n := a.count("SELECT count() FROM system.tables WHERE database = currentDatabase()"); n != 0 {
 		t.Fatalf("dry run created %d tables", n)
@@ -323,7 +330,7 @@ func TestCLI(t *testing.T) {
 	// --objects it would also take daily: reports has no schema/ that declares it.
 	out := filepath.Join(t.TempDir(), "schema")
 	contains(t, a.ok("dump", "--module", "shop", "--objects", "orders*", "--out", out), "9 object(s) of shop")
-	dict, err := os.ReadFile(filepath.Join(out, "02_dict", "orders_dict.sql"))
+	dict, err := os.ReadFile(filepath.Join(out, "orders_dict.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,19 +342,22 @@ func TestCLI(t *testing.T) {
 	// schema/ lacks the new migration: a fresh install differs from the upgraded one
 	// until schema refresh.
 	contains(t, a.expect(2, "check", "consistency", "--base-ref", "base"), "object orders: DDL mismatch",
-		"module shop has no schema.lock", "2 module(s), 1 inconsistent")
+		"2 module(s), 1 inconsistent")
 	b := p.database()
 	b.ok("install")
 	contains(t, a.expect(2, "diff", "--source", a.env.DSN, "--target", b.env.DSN), "different: orders")
 	contains(t, a.ok("schema", "refresh", "--module", "shop", "--base-ref", "base"), "9 object(s) of shop")
-	contains(t, p.read("modules/shop/schema/01_table/orders.sql"), "`status` String DEFAULT 'new'")
-	contains(t, p.read("modules/shop/schema/02_dict/orders_dict.sql"), "DB '${CH_DB}'")
-	contains(t, p.read("modules/shop/schema.lock"), "  orders_dict:\n    kind: dictionary\n    class: passive\n    after: {orders: source}\n    ddl: |-\n      CREATE DICTIONARY orders_dict")
-	contains(t, p.read("modules/shop/schema/06_source/orders_queue.sql"), "kafka_topic_list = '${TOPIC_PREFIX}orders'")
+	contains(t, p.read("modules/shop/schema/orders.sql"), "`status` String DEFAULT 'new'")
+	contains(t, p.read("modules/shop/schema/orders_dict.sql"), "DB '${CH_DB}'")
+	contains(t, p.read("modules/shop/schema.lock"), "  orders_dict:\n    kind: dict\n    file: orders_dict.sql\n"+
+		"    class: passive\n    after: {orders: source}\n    ddl: |-\n      CREATE DICTIONARY orders_dict")
+	contains(t, p.read("modules/shop/schema/kafka/orders_queue.sql"), "kafka_topic_list = '${TOPIC_PREFIX}orders'")
 	c := p.database()
 	contains(t, c.ok("plan", "--explain", "--module", "shop"),
-		"  object orders_dict: passive, dictionary\n    after orders (source)",
-		"  object orders_queue_mv: initiator, fires on orders_queue (streaming engine Kafka)")
+		"  object orders_dict: passive, dictionary; 3: passive: before the triggers of the module\n"+
+			"    after orders (source)",
+		"  object orders_queue_mv: initiator, fires on orders_queue (streaming engine Kafka); tail ",
+		"  object orders_rmv: initiator, refreshable materialized view; tail ")
 	c.ok("install")
 	contains(t, a.ok("diff", "--source", a.env.DSN, "--target", c.env.DSN), "0 different")
 	contains(t, a.ok("check", "consistency", "--base-ref", "base"), "shop: consistent", "reports: consistent")

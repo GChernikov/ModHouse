@@ -38,7 +38,7 @@ func TestExampleShop(t *testing.T) {
 	d.config = exampleConfig(t, dir, d)
 
 	d.ok("validate")
-	contains(t, d.ok("plan"), "mode: fresh", "shop: bootstrap", "reports: bootstrap")
+	contains(t, d.ok("plan"), "mode: fresh", "shop: bootstrap", "reports: bootstrap", "tail: 2 object(s)")
 	d.ok("install")
 	contains(t, d.ok("install"), "nothing to do")
 	contains(t, d.ok("verify"), "shop: 6 present", "reports: 5 present")

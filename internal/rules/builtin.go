@@ -3,6 +3,8 @@ package rules
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"path"
 	"slices"
 	"strings"
 
@@ -84,49 +86,57 @@ func dirs(ms []*project.Module) string {
 	return strings.Join(out, ", ")
 }
 
-// phaseDirs: directory naming, known phases, unique numbers per module.
-type phaseDirs struct{}
+// schemaLock: schema.lock of a module with schema files lists every object of its
+// schema files and nothing else (docs/spec/MODULE_FORMAT.md, "schema.lock"): the order
+// of an install comes from it.
+type schemaLock struct{}
 
-func (phaseDirs) Name() string { return "phase_dirs" }
+func (schemaLock) Name() string { return "schema_lock" }
 
-func (phaseDirs) Check(c *Context) []Violation {
+const refreshHint = "run modhouse schema refresh"
+
+func (schemaLock) Check(c *Context) []Violation {
 	var out []Violation
 	for _, m := range c.Project.Modules {
-		seen := make(map[int]string)
-		for _, d := range m.Phases {
-			v := Violation{Module: m.Name, Path: d.Path}
-			switch {
-			case !d.Valid:
-				v.Message = fmt.Sprintf("invalid phase directory %q: expected NN_<phase>, e.g. 01_table", d.Dir)
-			case !c.known(d.Phase):
-				v.Message = fmt.Sprintf("unknown phase %q; known phases: %s", d.Phase, c.phaseNames())
-			case seen[d.Number] != "":
-				v.Message = fmt.Sprintf("phase number %d is used by %s and %s", d.Number, seen[d.Number], d.Dir)
-			default:
-				seen[d.Number] = d.Dir
+		lockPath := path.Join(m.Dir, "schema.lock")
+		switch {
+		case len(m.Schema) == 0 && !m.HasLock:
+			continue
+		case m.LockErr != nil:
+			out = append(out, Violation{Module: m.Name, Path: lockPath, Message: m.LockErr.Error()})
 
-				continue
+			continue
+		case m.Lock == nil:
+			out = append(out, Violation{
+				Module: m.Name, Path: modulePath(m),
+				Message: "module has schema files but no schema.lock; " + refreshHint,
+			})
+
+			continue
+		}
+		files := make(map[string]bool)
+		for _, f := range m.Schema {
+			for _, obj := range objectNames(c, f) {
+				files[obj.name] = true
+				if _, ok := m.Lock.Objects[obj.name]; !ok {
+					out = append(out, Violation{
+						Module: m.Name, Path: f.Path, Line: obj.line,
+						Message: fmt.Sprintf("object %s is not in schema.lock; %s", obj.name, refreshHint),
+					})
+				}
 			}
-			out = append(out, v)
+		}
+		for _, name := range slices.Sorted(maps.Keys(m.Lock.Objects)) {
+			if !files[name] {
+				out = append(out, Violation{
+					Module: m.Name, Path: lockPath,
+					Message: fmt.Sprintf("schema.lock lists %s, which no schema file creates; %s", name, refreshHint),
+				})
+			}
 		}
 	}
 
 	return out
-}
-
-func (c *Context) known(phase string) bool {
-	_, ok := c.Phase(phase)
-
-	return ok
-}
-
-func (c *Context) phaseNames() string {
-	names := make([]string, len(c.Phases))
-	for i, p := range c.Phases {
-		names[i] = p.Name
-	}
-
-	return strings.Join(names, ", ")
 }
 
 // migrationNames: files directly in migrations/ are named YYYYMMDDHHMMSS_<description>.sql.

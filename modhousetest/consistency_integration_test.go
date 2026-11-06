@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -243,6 +244,9 @@ func TestRefreshSeveralModules(t *testing.T) {
 		for _, f := range d.Files {
 			got[d.Module] = append(got[d.Module], f.Object)
 		}
+	}
+	for _, objs := range got {
+		slices.Sort(objs) // files by path: a new object goes to the root of schema/
 	}
 	if strings.Join(got["core"], ",") != "scores,users" || strings.Join(got["reports"], ",") != "daily,weekly" {
 		t.Fatalf("dumped objects: %v", got)

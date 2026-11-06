@@ -9,8 +9,8 @@ import (
 	"github.com/gchernikov/modhouse/internal/envsub"
 )
 
-// checkLocks compares every schema object of the selected modules (phases not skipped
-// by tag) with schema.lock of its module (docs/spec/CLI.md, "adopt", step 3): the
+// checkLocks compares every schema object of the selected modules (not skipped by
+// tag) with schema.lock of its module (docs/spec/CLI.md, "adopt", step 3): the
 // canonical DDL of the live object with the canonical DDL of the lock entry, its
 // placeholders expanded with the vars of this environment and formatted by this server.
 func (r *run) checkLocks(ctx context.Context) error {
@@ -32,7 +32,7 @@ func (r *run) checkLocks(ctx context.Context) error {
 
 			continue
 		}
-		for _, o := range r.schemaObjects(m) {
+		for _, o := range r.moduleObjects(m) {
 			entry, ok := m.Lock.Objects[o.name]
 			if !ok {
 				lockErr.Mismatched = append(lockErr.Mismatched, name+"/"+o.name+" (not in schema.lock)")
@@ -83,7 +83,7 @@ func (r *run) lockDDL(ctx context.Context, k *ddl.Canonicalizer, entry string) (
 }
 
 // CheckSchemaLock compares the objects of schema/ of the selected modules (without
-// their dependencies; phases not skipped by tag) in the Engine's database with
+// their dependencies; not skipped by tag) in the Engine's database with
 // schema.lock of their modules, as adopt does. Modules without schema objects need no
 // schema.lock. Differences are returned as *SchemaLockError. No modhouse state is read.
 func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
@@ -94,7 +94,7 @@ func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
 	if selected := r.ro.modules; len(selected) > 0 {
 		r.order = slices.DeleteFunc(r.order, func(n string) bool { return !slices.Contains(selected, n) })
 	}
-	r.order = slices.DeleteFunc(r.order, func(n string) bool { return len(r.schemaObjects(r.p.Module(n))) == 0 })
+	r.order = slices.DeleteFunc(r.order, func(n string) bool { return len(r.moduleObjects(r.p.Module(n))) == 0 })
 
 	return r.checkLocks(ctx)
 }

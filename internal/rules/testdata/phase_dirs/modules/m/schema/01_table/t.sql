@@ -1,1 +1,0 @@
-CREATE TABLE IF NOT EXISTS t ON CLUSTER c (id UInt64) ENGINE = ReplicatedMergeTree ORDER BY id

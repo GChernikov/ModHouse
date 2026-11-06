@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS s_new ON CLUSTER c (id UInt8) ENGINE = Memory

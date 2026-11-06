@@ -43,6 +43,9 @@ var (
 	// ErrAmbiguousVars is returned by Dump when variables of dump.vars have the same
 	// value: the dump cannot tell which placeholder to write.
 	ErrAmbiguousVars = errors.New("dump.vars have the same value; give them distinct values for the dump")
+	// ErrReferenceCycle is returned when the references of schema objects form a cycle:
+	// no order creates each after what it references.
+	ErrReferenceCycle = errors.New("the references of these objects form a cycle")
 	// ErrLockLost cancels an operation whose lock was taken over.
 	ErrLockLost = state.ErrLockLost
 )

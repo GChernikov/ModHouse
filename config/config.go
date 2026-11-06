@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -29,7 +30,8 @@ type Config struct {
 	Topology        Topology            `yaml:"topology"`
 	State           State               `yaml:"state"`
 	ModulesDir      string              `yaml:"modules_dir"`
-	Phases          []Phase             `yaml:"phases"`
+	Policies        []Policy            `yaml:"policies"`
+	Groups          map[string]Group    `yaml:"groups"`
 	Rules           map[string]Rule     `yaml:"rules"`
 	ModuleSets      map[string][]string `yaml:"module_sets"` // v0.2
 	AllowRollback   bool                `yaml:"allow_rollback"`
@@ -77,12 +79,23 @@ type State struct {
 	LockTable       string `yaml:"lock_table"`
 }
 
-// Phase is a phase definition.
-type Phase struct {
-	Name     string   `yaml:"name"`
-	Tags     []string `yaml:"tags"`
-	Exempt   []string `yaml:"exempt"`
+// Policy applies to the objects its match selects (added to the default policies).
+type Policy struct {
+	Match    Match    `yaml:"match"`
 	Replicas string   `yaml:"replicas"`
+	Exempt   []string `yaml:"exempt"`
+	Tags     []string `yaml:"tags"`
+}
+
+// Match selects objects by kind and engine (path patterns).
+type Match struct {
+	Kind   []string `yaml:"kind"`
+	Engine []string `yaml:"engine"`
+}
+
+// Group tags the objects of a folder of schema/.
+type Group struct {
+	Tags []string `yaml:"tags"`
 }
 
 // Rule turns a rule on or off; other keys are rule parameters.
@@ -111,11 +124,10 @@ type Verify struct {
 
 // Dump is the dump section.
 type Dump struct {
-	PhaseMap       map[string]string `yaml:"phase_map"`
-	Replace        []Replace         `yaml:"replace"`
-	DatabaseVar    string            `yaml:"database_var"`
-	ReplicatedArgs string            `yaml:"replicated_args"`
-	Vars           []string          `yaml:"vars"`
+	Replace        []Replace `yaml:"replace"`
+	DatabaseVar    string    `yaml:"database_var"`
+	ReplicatedArgs string    `yaml:"replicated_args"`
+	Vars           []string  `yaml:"vars"`
 }
 
 // Replace is a dump.replace rule.
@@ -303,15 +315,7 @@ func (c *Config) check() error {
 	if c.Connection.DSN != "" && len(c.Connection.Hosts) > 0 {
 		errs = append(errs, fmt.Errorf("%w: connection: use either dsn or hosts", ErrInvalid))
 	}
-	for i, p := range c.Phases {
-		if p.Name == "" {
-			errs = append(errs, fmt.Errorf("%w: phases[%d]: name is required", ErrInvalid, i))
-		}
-		if p.Replicas != "" && p.Replicas != "all" && p.Replicas != "one" {
-			errs = append(errs, fmt.Errorf("%w: phases[%d]: replicas must be all or one, got %q", ErrInvalid, i,
-				p.Replicas))
-		}
-	}
+	errs = append(errs, c.checkPolicies()...)
 	for name := range c.Vars {
 		if !envsub.ValidName(name) {
 			errs = append(errs, fmt.Errorf("%w: vars: invalid variable name %q (want ^[A-Z][A-Z0-9_]*$)", ErrInvalid,
@@ -332,10 +336,36 @@ func (c *Config) check() error {
 	return errors.Join(errs...)
 }
 
+func (c *Config) checkPolicies() []error {
+	var errs []error
+	for i, p := range c.Policies {
+		if p.Replicas != "" && p.Replicas != "all" && p.Replicas != "one" {
+			errs = append(errs, fmt.Errorf("%w: policies[%d]: replicas must be all or one, got %q", ErrInvalid, i,
+				p.Replicas))
+		}
+		for _, k := range p.Match.Kind {
+			if !slices.Contains(Kinds, k) {
+				errs = append(errs, fmt.Errorf("%w: policies[%d]: unknown kind %q (known: %s)", ErrInvalid, i, k,
+					strings.Join(Kinds, ", ")))
+			}
+		}
+		for _, e := range p.Match.Engine {
+			if _, err := path.Match(e, ""); err != nil {
+				errs = append(errs, fmt.Errorf("%w: policies[%d]: engine pattern %q: %w", ErrInvalid, i, e, err))
+			}
+		}
+	}
+
+	return errs
+}
+
+// Kinds are the object kinds a policy may match (docs/spec/CONFIG.md, "policies").
+var Kinds = []string{"table", "view", "mv", "rmv", "dict", "function", "other"}
+
 // BuiltinRules are the rule names documented in docs/spec/CONFIG.md, including the
 // database-level ones run by `modhouse test` and the rules of v0.2.
 var BuiltinRules = []string{
-	"module_graph", "phase_dirs", "migration_names", "unique_versions", "migration_order", "file_object_name",
+	"module_graph", "schema_lock", "migration_names", "unique_versions", "migration_order", "file_object_name",
 	"module_prefix", "on_cluster", "idempotent_ddl", "variables", "unique_object_names", "no_set", "no_foreign_writes",
 	"module_visibility", "external_engines_tagged", "layer_dependencies", "single_consumer",
 }

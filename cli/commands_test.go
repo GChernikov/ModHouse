@@ -44,8 +44,9 @@ func run(t *testing.T, args ...string) (int, string, string) {
 
 var shop = map[string]string{
 	"modhouse.yaml": "modules_dir: modules\n",
-	"modules/core/schema/01_table/users.sql": "CREATE TABLE IF NOT EXISTS users (id UInt64) " +
+	"modules/core/schema/users.sql": "CREATE TABLE IF NOT EXISTS users (id UInt64) " +
 		"ENGINE = MergeTree ORDER BY id",
+	"modules/core/schema.lock":                         "version: 4\nobjects:\n  users:\n    kind: table\n    file: users.sql\n    ddl: x\n",
 	"modules/core/migrations/20260101000000_users.sql": "SELECT 1",
 	"modules/reports/module.yaml":                      "depends_on: [core]\n",
 	"modules/reports/migrations/20260102000000_a.sql":  "SELECT 1",

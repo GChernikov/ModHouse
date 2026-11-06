@@ -8,19 +8,17 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // ErrHiddenPassword is returned by Dump when ClickHouse redacted a password that no
 // DumpConfig.Replace rule turns into a variable.
 var ErrHiddenPassword = ddl.ErrHiddenPassword
-
-var errPhaseNotConfigured = errors.New("phase is not configured (map the kind with dump.phase_map)")
 
 // SchemaLock is the content of schema.lock (docs/spec/MODULE_FORMAT.md).
 type SchemaLock = project.Lock
@@ -36,20 +34,18 @@ type Dump struct {
 
 // DumpFile is one generated schema file.
 type DumpFile struct {
-	Path    string `json:"path"` // relative to the schema directory, e.g. "01_table/users.sql"
+	Path    string `json:"path"` // relative to the schema directory, e.g. "users.sql"
 	Object  string `json:"object"`
 	Kind    string `json:"kind"`
-	Phase   string `json:"phase"`
 	Content []byte `json:"-"`
 }
 
 // Dump generates schema files and schema.lock of a module from the live database
 // (docs/spec/CLI.md, "dump"). It takes the objects of the current database that no
 // other module declares (and that start with the module prefix, if it has one),
-// skipping state tables and .inner tables; Objects narrows them further. Each object
-// goes to the phase of its kind (DumpConfig.PhaseMap); existing phase directories of
-// the module are reused when they cover every phase needed, otherwise the directories
-// are numbered in phase order.
+// skipping state tables and .inner tables; Objects narrows them further. An object
+// keeps the schema file it has in the module (any folder); a new one goes to the root
+// of schema/ (docs/DESIGN.md, "Naming and files").
 func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*Dump, error) {
 	if e.db == nil {
 		return nil, ErrNoDatabase
@@ -88,7 +84,6 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	if err != nil {
 		return nil, err
 	}
-	kinds := ddl.Classify(tables, raw)
 	k, err := ddl.NewCanonicalizer(ctx, e.db, nil)
 	if err != nil {
 		return nil, err
@@ -110,7 +105,7 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 		if !keep[t.Name] {
 			continue
 		}
-		f, err := e.dumpFile(t.Name, kinds[t.Name], raw[t.Name], db)
+		f, err := e.dumpFile(t, raw[t.Name], db)
 		if errors.Is(err, ErrHiddenPassword) {
 			hidden = append(hidden, t.Name)
 
@@ -119,15 +114,19 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 		if err != nil {
 			return nil, err
 		}
+		f.Path = filePath(m, t.Name)
 		d.Files = append(d.Files, f)
-		if d.Lock.Objects[t.Name], err = e.lockObject(ctx, k, t, raw[t.Name], g, classes); err != nil {
+		lo, err := e.lockObject(ctx, k, t, raw[t.Name], g, classes)
+		if err != nil {
 			return nil, err
 		}
+		lo.Kind, lo.File = f.Kind, f.Path
+		d.Lock.Objects[t.Name] = lo
 	}
 	if len(hidden) > 0 {
 		return nil, fmt.Errorf("%w: %s", ErrHiddenPassword, list(hidden))
 	}
-	e.placeFiles(m, d.Files)
+	slices.SortFunc(d.Files, func(a, b DumpFile) int { return strings.Compare(a.Path, b.Path) })
 
 	return d, nil
 }
@@ -154,7 +153,7 @@ func (e *Engine) lockObject(ctx context.Context, k *ddl.Canonicalizer, t ddl.Tab
 	}
 
 	return project.LockObject{
-		Kind: ddl.LockKind(t.Engine), Class: string(classes[t.Name].Class), After: lockAfter(g.Objects[t.Name]),
+		Class: string(classes[t.Name].Class), After: lockAfter(g.Objects[t.Name]),
 		DDL: ddl.LockDDL(canonical, e.opts.dumpRules, e.dumpVars()),
 	}, nil
 }
@@ -162,9 +161,9 @@ func (e *Engine) lockObject(ctx context.Context, k *ddl.Canonicalizer, t ddl.Tab
 // dumpObjects selects the objects of the module.
 func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, ro *runOptions) (map[string]bool, error) {
 	patterns := ro.objects
-	all := &run{e: e, p: p} // no skipped tags: objects of every phase
+	all := &run{e: e, p: p} // no skipped tags: every object
 	own := make(map[string]bool)
-	for _, n := range all.objectNames(m) {
+	for _, n := range all.declaredNames(m) {
 		own[n] = true
 	}
 	declared := make(map[string]bool)
@@ -172,7 +171,7 @@ func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, ro *runO
 		if other.Name == m.Name {
 			continue
 		}
-		for _, n := range all.objectNames(other) {
+		for _, n := range all.declaredNames(other) {
 			declared[n] = true
 		}
 	}
@@ -232,21 +231,14 @@ func checkDumpVars(vars []ddl.Var) error {
 	return nil
 }
 
-func (e *Engine) dumpFile(name string, kind ddl.Kind, raw, db string) (DumpFile, error) {
-	phase := string(kind)
-	if mapped := e.opts.dump.PhaseMap[phase]; mapped != "" {
-		phase = mapped
-	}
-	ph, ok := (&run{e: e}).phase(phase)
-	if !ok {
-		return DumpFile{}, fmt.Errorf("dump %s: kind %s maps to phase %q: %w", name, kind, phase, errPhaseNotConfigured)
-	}
+func (e *Engine) dumpFile(t ddl.Table, raw, db string) (DumpFile, error) {
+	kind := ddl.KindOf(t.Engine, raw)
 	dc := e.opts.dump
 	o := ddl.TransformOptions{
 		DB: db, ReplicatedArgs: dc.ReplicatedArgs, DatabaseVar: dc.DatabaseVar, Rules: e.opts.dumpRules,
 		Vars: e.dumpVars(),
 	}
-	if e.opts.topology.IsCluster() && !ph.Exempts("on_cluster") {
+	if e.opts.topology.IsCluster() && !project.Apply(e.opts.policies, kind, t.Engine).Exempts("on_cluster") {
 		o.OnCluster = e.opts.topology.Cluster
 	}
 	content, err := ddl.Transform(raw, o)
@@ -254,50 +246,30 @@ func (e *Engine) dumpFile(name string, kind ddl.Kind, raw, db string) (DumpFile,
 		return DumpFile{}, err
 	}
 
-	return DumpFile{Object: name, Kind: string(kind), Phase: phase, Content: []byte(content)}, nil
+	return DumpFile{Object: t.Name, Kind: kind, Content: []byte(content)}, nil
 }
 
-// placeFiles sets the paths: <NN>_<phase>/<object>.sql.
-func (e *Engine) placeFiles(m *Module, files []DumpFile) {
-	existing := make(map[string]string)
-	for _, d := range m.Phases {
-		if d.Valid {
-			if _, ok := existing[d.Phase]; !ok {
-				existing[d.Phase] = d.Dir
+// filePath is the path of an object's schema file relative to schema/: the file of the
+// module that creates it, or <object>.sql at the root.
+func filePath(m *Module, name string) string {
+	for _, f := range m.Schema {
+		for _, st := range sqlfile.Statements(string(f.Content)) {
+			if c, ok := sqlfile.ParseCreate(st); ok {
+				if c.Name == name {
+					return m.SchemaPath(f)
+				}
+
+				break
 			}
 		}
 	}
-	reuse := true
-	needed := make(map[string]bool)
-	for _, f := range files {
-		needed[f.Phase] = true
-		if _, ok := existing[f.Phase]; !ok {
-			reuse = false
-		}
-	}
-	dirs := existing
-	if !reuse {
-		dirs = make(map[string]string)
-		n := 0
-		for _, ph := range e.opts.phases {
-			if needed[ph.Name] {
-				n++
-				dirs[ph.Name] = fmt.Sprintf("%02d_%s", n, ph.Name)
-			}
-		}
-	}
-	for i := range files {
-		files[i].Path = dirs[files[i].Phase] + "/" + files[i].Object + ".sql"
-	}
-	slices.SortFunc(files, func(a, b DumpFile) int { return strings.Compare(a.Path, b.Path) })
-}
 
-var phaseDirRe = regexp.MustCompile(`^\d+_[a-z0-9_]+$`)
+	return name + ".sql"
+}
 
 // Write writes the files under schemaDir and the lock to lockPath ("" skips it). A full
-// dump first removes the .sql files of the phase directories of schemaDir (and phase
-// directories left empty); a partial dump keeps them and merges its objects into the
-// existing lock.
+// dump first removes the .sql files of schemaDir and its subfolders (and subfolders left
+// empty); a partial dump keeps them and merges its objects into the existing lock.
 func (d *Dump) Write(schemaDir, lockPath string) error {
 	if !d.Partial {
 		if err := clearSchemaDir(schemaDir); err != nil {
@@ -329,35 +301,33 @@ func (d *Dump) Write(schemaDir, lockPath string) error {
 }
 
 func clearSchemaDir(dir string) error {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	var dirs []string
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && p != dir && strings.HasPrefix(d.Name(), "."):
+			return filepath.SkipDir
+		case d.IsDir():
+			dirs = append(dirs, p)
+		case filepath.Ext(p) == ".sql":
+			return os.Remove(p) //nolint:gosec // the schema directory of the repository
+		}
+
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	for _, e := range entries {
-		if !e.IsDir() || !phaseDirRe.MatchString(e.Name()) {
+	for _, d := range slices.Backward(dirs) {
+		if d == dir {
 			continue
 		}
-		sub := filepath.Join(dir, e.Name())
-		files, err := os.ReadDir(sub)
-		if err != nil {
-			return err
-		}
-		left := 0
-		for _, f := range files {
-			if f.IsDir() || filepath.Ext(f.Name()) != ".sql" {
-				left++
-
-				continue
-			}
-			if err := os.Remove(filepath.Join(sub, f.Name())); err != nil {
-				return err
-			}
-		}
-		if left == 0 {
-			if err := os.Remove(sub); err != nil {
+		if entries, err := os.ReadDir(d); err == nil && len(entries) == 0 {
+			if err := os.Remove(d); err != nil {
 				return err
 			}
 		}

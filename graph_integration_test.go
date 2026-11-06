@@ -17,7 +17,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/chtest"
 )
 
-// graphFS builds module g from files phase/name → SQL; @on is ON CLUSTER in cluster
+// graphFS builds module g from files folder/name → SQL; @on is ON CLUSTER in cluster
 // topology, @cluster the cluster of Distributed tables.
 func graphFS(env chtest.Env, files map[string]string) fstest.MapFS {
 	on, cluster := "", "default"

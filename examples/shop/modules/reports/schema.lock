@@ -1,8 +1,9 @@
-version: 3
+version: 4
 server_version: "26.8.36.3"
 objects:
   report_customer_snapshots:
     kind: table
+    file: report_customer_snapshots.sql
     class: passive
     ddl: |-
       CREATE TABLE report_customer_snapshots
@@ -17,7 +18,8 @@ objects:
       ORDER BY (snapshot_date, customer_id)
       SETTINGS index_granularity = 8192
   report_customer_snapshots_rmv:
-    kind: materialized_view
+    kind: rmv
+    file: report_customer_snapshots_rmv.sql
     class: initiator
     after: {customers_dict: dict, orders: ref, report_customer_snapshots: to}
     ddl: |-
@@ -40,6 +42,7 @@ objects:
       GROUP BY customer_id
   report_daily_revenue:
     kind: table
+    file: report_daily_revenue.sql
     class: passive
     ddl: |-
       CREATE TABLE report_daily_revenue
@@ -53,7 +56,8 @@ objects:
       ORDER BY (day, country)
       SETTINGS index_granularity = 8192
   report_daily_revenue_mv:
-    kind: materialized_view
+    kind: mv
+    file: report_daily_revenue_mv.sql
     class: trigger
     after: {customers_dict: dict, orders: fires_on, report_daily_revenue: to}
     ddl: |-
@@ -75,6 +79,7 @@ objects:
           country
   report_revenue_by_period:
     kind: view
+    file: report_revenue_by_period.sql
     class: passive
     after: {report_daily_revenue: ref}
     ddl: |-

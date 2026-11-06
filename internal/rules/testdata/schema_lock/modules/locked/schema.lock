@@ -1,0 +1,10 @@
+version: 4
+objects:
+  a:
+    kind: table
+    file: a.sql
+    ddl: x
+  b:
+    kind: view
+    file: sub/b.sql
+    ddl: x

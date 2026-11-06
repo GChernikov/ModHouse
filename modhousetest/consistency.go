@@ -35,12 +35,12 @@ type NewDatabase func(ctx context.Context) (*sql.DB, func() error, error)
 type Consistency struct {
 	// Base and Head hold the modules at the base revision and now.
 	Base, Head fs.FS
-	// Options are the Engine options of the project (topology, vars, phases, dump).
+	// Options are the Engine options of the project (topology, vars, policies, dump).
 	Options []modhouse.Option
 	// Modules selects modules; empty = all modules of Head.
 	Modules []string
-	// SkipTags skips schema phases with these tags (external phases are included by
-	// default).
+	// SkipTags skips schema objects with these tags and what references them (objects
+	// tagged external are included by default).
 	SkipTags []string
 	// NewDatabase creates the scratch databases (two, or two per module with Isolated).
 	NewDatabase NewDatabase

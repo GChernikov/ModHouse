@@ -9,17 +9,13 @@ import (
 type (
 	Project    = project.Project
 	Module     = project.Module
-	PhaseDir   = project.PhaseDir
 	File       = project.File
 	Migration  = project.Migration
 	Layout     = project.Layout
 	Visibility = project.Visibility
 )
 
-// Phase is a phase definition: name, tags, rule exemptions and replica placement.
-type Phase = project.Phase
-
-// Replicas tells where the objects of a phase exist in cluster topology.
+// Replicas tells where an object exists in cluster topology.
 type Replicas = project.Replicas
 
 const (
@@ -27,8 +23,17 @@ const (
 	ReplicasOne = project.ReplicasOne
 )
 
-// DefaultPhases returns the phases used when none are configured.
-func DefaultPhases() []Phase { return project.DefaultPhases() }
+// Policies and groups (docs/DESIGN.md, "Kinds and policies"): a Policy applies to the
+// objects its Selector matches by kind and engine; a Group tags the objects of a folder
+// of schema/.
+type (
+	Policy   = project.Policy
+	Selector = project.Selector
+	Group    = project.Group
+)
+
+// DefaultPolicies are the policies of every project; WithPolicies adds to them.
+func DefaultPolicies() []Policy { return project.DefaultPolicies() }
 
 // Validation: a Rule checks the project and reports Violations.
 type (
@@ -61,8 +66,9 @@ const (
 type ModuleAction string
 
 const (
-	// ActionBootstrap installs a module that is not installed: schema/ phases, then the
-	// migrations are recorded (or, for a module without schema/, executed).
+	// ActionBootstrap installs a module that is not installed: its schema objects in the
+	// order of schema.lock (the initiators in the tail of the plan), then the migrations
+	// are recorded (or, for a module without schema/, executed).
 	ActionBootstrap ModuleAction = "bootstrap"
 	// ActionMigrate executes the pending migrations of an installed module.
 	ActionMigrate ModuleAction = "migrate"
@@ -84,10 +90,23 @@ type Plan struct {
 	// Adopt is true when the plan adopts the database (Adopt or auto-adopt).
 	Adopt   bool          `json:"adopt,omitempty"`
 	Modules []*ModulePlan `json:"modules"`
+	// Tail runs after every module (docs/DESIGN.md, "Order"): the initiators of the
+	// bootstrapped modules and what references them, then the repeatables that write
+	// data. A bootstrapped module is recorded installed once the tail is done.
+	Tail *TailPlan `json:"tail,omitempty"`
+}
+
+// TailPlan is the tail of a plan.
+type TailPlan struct {
+	Objects     []*FilePlan       `json:"objects,omitempty"`
+	Repeatables []*RepeatablePlan `json:"repeatables,omitempty"`
 }
 
 // Empty reports whether the plan changes nothing.
 func (p *Plan) Empty() bool {
+	if p.Tail != nil && len(p.Tail.Repeatables) > 0 {
+		return false
+	}
 	for _, m := range p.Modules {
 		if m.Action != ActionMigrate || len(m.Migrations) > 0 || len(m.Repeatables) > 0 {
 			return false
@@ -99,38 +118,44 @@ func (p *Plan) Empty() bool {
 
 // ModulePlan is the plan of one module.
 type ModulePlan struct {
-	Name        string            `json:"name"`
-	Installed   bool              `json:"installed"`
-	Action      ModuleAction      `json:"action"`
-	Schema      []*PhasePlan      `json:"schema,omitempty"`
+	Name      string       `json:"name"`
+	Installed bool         `json:"installed"`
+	Action    ModuleAction `json:"action"`
+	// Schema are the schema objects of a bootstrapped module before the tail, in
+	// order: passive objects and triggers.
+	Schema      []*FilePlan       `json:"schema,omitempty"`
 	Migrations  []*MigrationPlan  `json:"migrations,omitempty"`
 	Repeatables []*RepeatablePlan `json:"repeatables,omitempty"`
 	// Objects explain the schema objects of a bootstrapped module (Explain), in name
 	// order; nil without schema.lock.
 	Objects []*ObjectPlan `json:"objects,omitempty"`
+
+	hasSchema bool // a bootstrapped module with schema files: recorded after the tail
 }
 
-// ObjectPlan explains an object of schema.lock: its order class and why, and the
-// objects it references with the kind of reference.
+// ObjectPlan explains an object of schema.lock: its order class and why, where it is
+// in the order and why, and the objects it references with the kind of reference.
 type ObjectPlan struct {
-	Name  string            `json:"name"`
-	Class string            `json:"class"`
-	Why   string            `json:"why"`
-	After map[string]string `json:"after,omitempty"`
+	Name  string `json:"name"`
+	Class string `json:"class"`
+	Why   string `json:"why"`
+	// Position is the place of the object in the plan: "<n>" in the module, "tail <n>",
+	// or "skipped"; Reason says why it is there.
+	Position string            `json:"position"`
+	Reason   string            `json:"reason"`
+	After    map[string]string `json:"after,omitempty"`
 }
 
-// PhasePlan is a schema phase directory applied by bootstrap.
-type PhasePlan struct {
-	Phase   string      `json:"phase"`
-	Dir     string      `json:"dir"`
-	Skipped bool        `json:"skipped,omitempty"` // skipped by tag
-	Files   []*FilePlan `json:"files"`
-}
-
-// FilePlan is a schema file. SQL is the text given to goose.
+// FilePlan is the schema file of an object. SQL is the text given to goose.
 type FilePlan struct {
-	Path string `json:"path"`
-	SQL  string `json:"-"`
+	Module string `json:"module"`
+	Object string `json:"object"`
+	Path   string `json:"path"`
+	Class  string `json:"class"`
+	// Skipped by tag (SkipTags): the object has a skipped tag or references a skipped
+	// object.
+	Skipped bool   `json:"skipped,omitempty"`
+	SQL     string `json:"-"`
 }
 
 // MigrationPlan is a migration executed or recorded. SQL is set for executed ones.
@@ -146,12 +171,14 @@ type MigrationPlan struct {
 
 // RepeatablePlan is a changed repeatable executed or recorded.
 type RepeatablePlan struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
-	Step Step   `json:"step"`
-	SQL  string `json:"-"`
+	Module string `json:"module,omitempty"` // set in the tail
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	Step   Step   `json:"step"`
+	SQL    string `json:"-"`
 
 	checksum string
+	writes   bool // writes data: runs in the tail
 }
 
 // RollbackPlan lists the versions Rollback rolls back, newest first.

@@ -1,9 +1,9 @@
-// Package loader reads a project (modules, schema phases, migrations) from an fs.FS
+// Package loader reads a project (modules, schema files, migrations) from an fs.FS
 // into the model of internal/project.
 //
-// Loading is lenient about naming: invalid phase directories and migration file names
-// are kept with Valid=false so that the rules can report all of them at once. Only
-// unreadable files, invalid module.yaml and an empty project are errors.
+// Loading is lenient about naming: invalid migration file names are kept with
+// Valid=false so that the rules can report all of them at once. Only unreadable files,
+// invalid module.yaml and an empty project are errors.
 package loader
 
 import (
@@ -31,10 +31,7 @@ const (
 	LockFile      = "schema.lock"
 )
 
-var (
-	phaseDirPattern  = regexp.MustCompile(`^(\d+)_([a-z0-9_]+)$`)
-	migrationPattern = regexp.MustCompile(`^(\d{14})_(.*)\.sql$`)
-)
+var migrationPattern = regexp.MustCompile(`^(\d{14})_(.*)\.sql$`)
 
 var (
 	// ErrNoModules is returned when the project contains no modules.
@@ -192,49 +189,38 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 	return nil
 }
 
+// readSchema reads the .sql files of schema/ and of its subfolders at any depth
+// (hidden folders skipped), sorted by path.
 func readSchema(fsys fs.FS, m *project.Module) error {
 	dir := path.Join(m.Dir, SchemaDir)
-	entries, err := fs.ReadDir(fsys, dir)
-	if errors.Is(err, fs.ErrNotExist) {
+	if _, err := fs.Stat(fsys, dir); errors.Is(err, fs.ErrNotExist) {
 		return nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return err
 	}
 	m.HasSchema = true
 
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		pd := &project.PhaseDir{Dir: e.Name(), Path: path.Join(dir, e.Name()), Number: -1}
-		if sm := phaseDirPattern.FindStringSubmatch(e.Name()); sm != nil {
-			n, err := strconv.Atoi(sm[1])
-			if err == nil {
-				pd.Number, pd.Phase, pd.Valid = n, sm[2], true
+	return fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir():
+			if p != dir && strings.HasPrefix(d.Name(), ".") {
+				return fs.SkipDir
 			}
+
+			return nil
+		case !strings.HasSuffix(d.Name(), ".sql"):
+			return nil
 		}
-		if pd.Files, err = readSQLFiles(fsys, pd.Path); err != nil {
+		data, err := fs.ReadFile(fsys, p)
+		if err != nil {
 			return err
 		}
-		m.Phases = append(m.Phases, pd)
-	}
-	slices.SortStableFunc(m.Phases, func(a, b *project.PhaseDir) int {
-		if a.Valid != b.Valid {
-			if a.Valid {
-				return -1
-			}
+		m.Schema = append(m.Schema, &project.File{Path: p, Content: data})
 
-			return 1
-		}
-		if a.Number != b.Number {
-			return a.Number - b.Number
-		}
-
-		return strings.Compare(a.Dir, b.Dir)
+		return nil
 	})
-
-	return nil
 }
 
 func readMigrations(fsys fs.FS, m *project.Module) error {

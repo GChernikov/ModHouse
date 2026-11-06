@@ -1,3 +1,0 @@
-m/schema/01_view:0: [phase_dirs] phase number 1 is used by 01_table and 01_view
-m/schema/02_kafka:0: [phase_dirs] unknown phase "kafka"; known phases: table, dict, view, mv, rmv, source, source_mv, sink, sink_mv
-m/schema/Tables:0: [phase_dirs] invalid phase directory "Tables": expected NN_<phase>, e.g. 01_table

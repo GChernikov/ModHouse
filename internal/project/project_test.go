@@ -6,26 +6,51 @@ import (
 	"testing"
 )
 
-func TestDefaultPhases(t *testing.T) {
-	ph := DefaultPhases()
-	if len(ph) != 9 || !ph[4].Exempts("on_cluster") || ph[4].Replicas != ReplicasOne || !ph[5].HasTag("external") {
-		t.Fatalf("%+v", ph)
+func TestPolicies(t *testing.T) {
+	ps := append(DefaultPolicies(),
+		Policy{Match: Selector{Engine: []string{"*MergeTree"}}, Tags: []string{"storage"}},
+		Policy{Match: Selector{Kind: []string{KindRMV}, Engine: []string{"MaterializedView"}}, Replicas: ReplicasAll})
+	for _, tc := range []struct {
+		kind, engine string
+		want         Effect
+	}{
+		{KindRMV, "MaterializedView", Effect{Replicas: ReplicasAll, Exempt: []string{"on_cluster"}}},
+		{KindMV, "MaterializedView", Effect{Replicas: ReplicasAll}},
+		{KindTable, "Kafka", Effect{Replicas: ReplicasAll, Tags: []string{"external"}}},
+		{KindTable, "ReplicatedMergeTree", Effect{Replicas: ReplicasAll, Tags: []string{"storage"}}},
+		{KindOther, "", Effect{Replicas: ReplicasAll}},
+	} {
+		if got := Apply(ps, tc.kind, tc.engine); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s %s: %+v, want %+v", tc.kind, tc.engine, got, tc.want)
+		}
+	}
+	if e := Apply(DefaultPolicies(), KindRMV, "MaterializedView"); e.Replicas != ReplicasOne || !e.Exempts("on_cluster") {
+		t.Errorf("default rmv policy: %+v", e)
+	}
+	groups := []Group{{Path: "kafka", Tags: []string{"external"}}, {Path: "/a/b/", Tags: []string{"x"}}}
+	for rel, want := range map[string][]string{
+		"kafka/q.sql": {"external"}, "kafka/sub/q.sql": {"external"}, "kafkaesque/q.sql": nil, "a/b/c.sql": {"x"},
+		"a/q.sql": nil, "q.sql": nil,
+	} {
+		if got := GroupTags(groups, rel); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %v, want %v", rel, got, want)
+		}
 	}
 }
 
 func TestLockRoundTrip(t *testing.T) {
 	l := &Lock{Version: LockVersion, ServerVersion: "25.3.1.1", Objects: map[string]LockObject{
 		"b_table": {
-			Kind: "table", Class: "passive", After: map[string]string{"x.y": "dict", "a-view.x": "ref", "c": "engine"},
+			Kind: "table", File: "tables/b_table.sql", Class: "passive", After: map[string]string{"x.y": "dict", "a-view.x": "ref", "c": "engine"},
 			DDL: "CREATE TABLE b_table\n(\n    `id` UInt64\n)\nENGINE = Log",
 		},
-		"a-view.x": {Kind: "view", DDL: "CREATE VIEW `a-view.x` AS SELECT ' x '"},
+		"a-view.x": {Kind: "view", File: "a-view.x.sql", DDL: "CREATE VIEW `a-view.x` AS SELECT ' x '"},
 		"odd":      {Kind: "table", DDL: "CREATE TABLE odd (s String DEFAULT 'a\x01') ENGINE = Log "},
 	}}
 	data := l.Marshal()
-	want := "version: 3\nserver_version: \"25.3.1.1\"\nobjects:\n" +
-		"  \"a-view.x\":\n    kind: view\n    ddl: |-\n      CREATE VIEW `a-view.x` AS SELECT ' x '\n" +
-		"  b_table:\n    kind: table\n    class: passive\n    after: {\"a-view.x\": ref, c: engine, \"x.y\": dict}\n    ddl: |-\n      CREATE TABLE b_table\n      (\n          `id` UInt64\n      )\n" +
+	want := "version: 4\nserver_version: \"25.3.1.1\"\nobjects:\n" +
+		"  \"a-view.x\":\n    kind: view\n    file: a-view.x.sql\n    ddl: |-\n      CREATE VIEW `a-view.x` AS SELECT ' x '\n" +
+		"  b_table:\n    kind: table\n    file: tables/b_table.sql\n    class: passive\n    after: {\"a-view.x\": ref, c: engine, \"x.y\": dict}\n    ddl: |-\n      CREATE TABLE b_table\n      (\n          `id` UInt64\n      )\n" +
 		"      ENGINE = Log\n" +
 		"  odd:\n    kind: table\n    ddl: \"CREATE TABLE odd (s String DEFAULT 'a\\x01') ENGINE = Log \"\n"
 	if string(data) != want {
@@ -40,16 +65,15 @@ func TestLockRoundTrip(t *testing.T) {
 			t.Errorf("%s: got %q", n, back.Objects[n].DDL)
 		}
 	}
-	if _, err := ParseLock([]byte("version: 4\n")); err == nil {
+	if _, err := ParseLock([]byte("version: 5\n")); err == nil {
 		t.Fatal("unsupported version accepted")
 	}
-	if _, err := ParseLock([]byte("version: 1\n")); err == nil || !strings.Contains(err.Error(), "schema refresh") {
-		t.Fatalf("version 1: %v", err)
+	for _, v := range []string{"1", "3"} {
+		if _, err := ParseLock([]byte("version: " + v + "\n")); err == nil || !strings.Contains(err.Error(), "schema refresh") {
+			t.Fatalf("version %s: %v", v, err)
+		}
 	}
-	if _, err := ParseLock([]byte("version: 2\n")); err != nil {
-		t.Fatalf("version 2: %v", err)
-	}
-	if string((&Lock{}).Marshal()) != "version: 3\nobjects: {}\n" {
+	if string((&Lock{}).Marshal()) != "version: 4\nobjects: {}\n" {
 		t.Fatal("empty lock")
 	}
 }

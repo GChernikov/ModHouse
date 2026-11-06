@@ -300,27 +300,30 @@ func quoteString(s string) string {
 	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `'`, `\'`) + "'"
 }
 
-// Locked is an object as schema.lock records it.
+// Locked is an object as schema.lock (or, before refresh, its schema file) records it.
 type Locked struct {
 	Name string
-	// Kind is the schema.lock kind (table, view, materialized_view, dictionary).
-	Kind string
-	DDL  string
+	// Kind is the kind (table, view, mv, rmv, dict, other); Engine the engine, "" to take
+	// it from the DDL.
+	Kind, Engine string
+	DDL          string
 	// FiresOn are the objects it references as fires_on.
 	FiresOn []string
 }
 
-// GraphOf builds the graph of objects recorded by schema.lock: the engine comes from
-// the DDL, the tables an MV fires on from the lock, the references from a scan of the
-// DDL. Classes of this graph equal those of the database the lock was dumped from.
-func GraphOf(objects []Locked) *Graph {
-	g := &Graph{Objects: make(map[string]*Object, len(objects))}
+// GraphOf builds the graph of objects recorded by schema.lock: the engine from the kind
+// or the DDL, the tables an MV fires on from the lock, the references from a scan of
+// the DDL; names qualified with database db are its objects. Classes of this graph
+// equal those of the database the lock was dumped from.
+func GraphOf(db string, objects []Locked) *Graph {
+	g := &Graph{Database: db, Objects: make(map[string]*Object, len(objects))}
 	for _, l := range objects {
-		o := &Object{Name: l.Name, Create: l.DDL, FiresOn: l.FiresOn}
-		switch l.Kind {
-		case LockView:
+		o := &Object{Name: l.Name, Create: l.DDL, FiresOn: l.FiresOn, Engine: l.Engine}
+		switch {
+		case o.Engine != "":
+		case l.Kind == KindView:
 			o.Engine = engineView
-		case LockMaterializedView:
+		case l.Kind == KindMV, l.Kind == KindRMV:
 			o.Engine = engineMV
 		default:
 			o.Engine = sqlfile.ScanRefs(l.DDL).Engine

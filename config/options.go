@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -20,7 +22,7 @@ var ErrNoConnection = errors.New("no connection: set connection in modhouse.yaml
 // DefaultDialTimeout bounds connect + ping.
 const DefaultDialTimeout = 5 * time.Second
 
-// Options returns the engine options of the config: topology, state tables, phases,
+// Options returns the engine options of the config: topology, state tables, policies, groups,
 // disabled rules, vars, adopt, dump, lock, graph, rollback and the name of a root module.
 func (c *Config) Options() []modhouse.Option {
 	opts := []modhouse.Option{
@@ -40,16 +42,14 @@ func (c *Config) Options() []modhouse.Option {
 	if abs, err := filepath.Abs(c.ModulesPath()); err == nil {
 		opts = append(opts, modhouse.WithRootModuleName(filepath.Base(abs)))
 	}
-	if len(c.Phases) > 0 {
-		phases := make([]modhouse.Phase, len(c.Phases))
-		for i, p := range c.Phases {
-			r := modhouse.ReplicasAll
-			if p.Replicas == string(modhouse.ReplicasOne) {
-				r = modhouse.ReplicasOne
-			}
-			phases[i] = modhouse.Phase{Name: p.Name, Tags: p.Tags, Exempt: p.Exempt, Replicas: r}
-		}
-		opts = append(opts, modhouse.WithPhases(phases...))
+	for _, p := range c.Policies {
+		opts = append(opts, modhouse.WithPolicies(modhouse.Policy{
+			Match:    modhouse.Selector{Kind: p.Match.Kind, Engine: p.Match.Engine},
+			Replicas: modhouse.Replicas(p.Replicas), Exempt: p.Exempt, Tags: p.Tags,
+		}))
+	}
+	for _, dir := range slices.Sorted(maps.Keys(c.Groups)) {
+		opts = append(opts, modhouse.WithGroups(modhouse.Group{Path: dir, Tags: c.Groups[dir].Tags}))
 	}
 	var disabled []string
 	for name, r := range c.Rules {
@@ -88,7 +88,7 @@ func (c *Config) adopt() modhouse.AdoptConfig {
 
 func (c *Config) dump() modhouse.DumpConfig {
 	d := modhouse.DumpConfig{
-		PhaseMap: c.Dump.PhaseMap, DatabaseVar: c.Dump.DatabaseVar, ReplicatedArgs: c.Dump.ReplicatedArgs,
+		DatabaseVar: c.Dump.DatabaseVar, ReplicatedArgs: c.Dump.ReplicatedArgs,
 		Vars: c.Dump.Vars,
 	}
 	for _, r := range c.Dump.Replace {
