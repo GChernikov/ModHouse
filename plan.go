@@ -85,6 +85,8 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 			outOfOrder = append(outOfOrder, ooo...)
 		} else if err := r.planBootstrap(m, ms, mp); err != nil {
 			return nil, err
+		} else if r.ro.explain {
+			mp.Objects = r.explain(m)
 		}
 		if mp.Repeatables, err = r.planRepeatables(m, snap, StepExecute); err != nil {
 			return nil, err

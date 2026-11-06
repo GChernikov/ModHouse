@@ -69,7 +69,7 @@ func (r *run) execute(ctx context.Context, plan func(context.Context) (*Plan, er
 	}
 	checked := err == nil
 	if checked {
-		if err := r.preflight(ctx, p.scripts()); err != nil {
+		if err := r.preflight(ctx, p.scripts(), r.externals(p)); err != nil {
 			return nil, err
 		}
 	}
@@ -78,7 +78,7 @@ func (r *run) execute(ctx context.Context, plan func(context.Context) (*Plan, er
 			return err
 		}
 		if !checked {
-			if err := r.preflight(ctx, p.scripts()); err != nil {
+			if err := r.preflight(ctx, p.scripts(), r.externals(p)); err != nil {
 				return err
 			}
 		}

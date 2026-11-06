@@ -32,6 +32,9 @@ func TestUnsupported(t *testing.T) {
 			t.Errorf("%s: untested %v, want %v", tc.version, got, tc.untested)
 		}
 	}
+	if !OtherMajor("25.8.1.1", "26.8.2.3") || OtherMajor("26.3.1.1", "26.10.1.1") || OtherMajor("", "26.1") {
+		t.Error("OtherMajor compares major numbers")
+	}
 	if !Older("25.10", "26.3") || Older("26.10", "26.9") || Older("26.3", "26.3") {
 		t.Error("Older compares releases numerically")
 	}

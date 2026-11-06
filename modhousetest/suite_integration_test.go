@@ -215,11 +215,11 @@ func TestSuite(t *testing.T) {
 	if rep.Failures() != len(fail) {
 		t.Errorf("%d failures, want %d: %v", rep.Failures(), len(fail), got)
 	}
-	// Skipped on 25.x, explained on 26.x.
+	// Nothing is skipped: the layer cases of views turning the analyzer off are checked
+	// on every version (the graph scans the DDL instead of EXPLAIN QUERY TREE).
 	for _, m := range rep.Modules {
 		for _, c := range m.Cases {
-			if c.Skipped != "" && (m.Name+"/"+c.Name != "reports/layer/report_old" ||
-				!strings.Contains(c.Skipped, "cannot be read on this server")) {
+			if c.Skipped != "" {
 				t.Errorf("case %s/%s skipped: %s", m.Name, c.Name, c.Skipped)
 			}
 		}

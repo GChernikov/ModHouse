@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -70,8 +71,13 @@ func TestExampleShop(t *testing.T) {
 			t.Fatal(err)
 		}
 		for name, o := range want.Objects {
-			if got.Objects[name] != o {
-				t.Errorf("schema.lock of %s, %s differs from a dump:\n%s", m, name, ddl.LineDiff(o.DDL, got.Objects[name].DDL))
+			g := got.Objects[name]
+			if g.DDL != o.DDL || g.Kind != o.Kind {
+				t.Errorf("schema.lock of %s, %s differs from a dump:\n%s", m, name, ddl.LineDiff(o.DDL, g.DDL))
+			}
+			if g.Class != o.Class || !maps.Equal(g.After, o.After) {
+				t.Errorf("schema.lock of %s, %s: class %s after %v, a dump has class %s after %v",
+					m, name, o.Class, o.After, g.Class, g.After)
 			}
 		}
 		if len(got.Objects) != len(want.Objects) {

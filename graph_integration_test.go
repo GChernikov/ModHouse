@@ -1,0 +1,260 @@
+//go:build integration
+
+package modhouse_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/gchernikov/modhouse"
+	"github.com/gchernikov/modhouse/internal/chtest"
+)
+
+// graphFS builds module g from files phase/name → SQL; @on is ON CLUSTER in cluster
+// topology, @cluster the cluster of Distributed tables.
+func graphFS(env chtest.Env, files map[string]string) fstest.MapFS {
+	on, cluster := "", "default"
+	if env.IsCluster() {
+		on, cluster = " ON CLUSTER '{cluster}'", "{cluster}"
+	}
+	out := fstest.MapFS{}
+	for p, sql := range files {
+		out["g/schema/"+p] = file(strings.NewReplacer("@on", on, "@cluster", cluster).Replace(sql))
+	}
+
+	return out
+}
+
+// refresh runs schema refresh of module g in a new scratch database.
+func refresh(t *testing.T, env chtest.Env, fsys fstest.MapFS, opts ...modhouse.Option) (*modhouse.Dump, error) {
+	t.Helper()
+
+	return shopEngine(t, env, chtest.Database(t, env), fsys, opts...).RefreshSchema(context.Background(), nil, "g")
+}
+
+// problems returns the problems of a GraphError as "object: text".
+func problems(t *testing.T, err error) []string {
+	t.Helper()
+	var ge *modhouse.GraphError
+	if !errors.As(err, &ge) {
+		t.Fatalf("want GraphError, got %v", err)
+	}
+	out := make([]string, 0, len(ge.Problems))
+	for _, p := range ge.Problems {
+		out = append(out, p.String())
+	}
+
+	return out
+}
+
+func wantProblem(t *testing.T, got []string, object, text string) {
+	t.Helper()
+	for _, p := range got {
+		if strings.HasPrefix(p, object+": ") && strings.Contains(p, text) {
+			return
+		}
+	}
+	t.Errorf("no problem of %s containing %q in\n%s", object, text, strings.Join(got, "\n"))
+}
+
+// References the graph cannot see are refused at their line, on every version; declared
+// opaque, the objects are initiators.
+func TestGraphRefusesUnseenReferences(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	fsys := graphFS(env, map[string]string{
+		"01_table/t.sql": "CREATE TABLE IF NOT EXISTS t@on (k UInt64, v String) ENGINE = MergeTree ORDER BY k",
+		"01_table/t_merge.sql": "CREATE TABLE IF NOT EXISTS t_merge@on (k UInt64, v String) " +
+			"ENGINE = Merge(currentDatabase(), '^t$')",
+		"02_dict/d_a.sql": "CREATE DICTIONARY IF NOT EXISTS d_a@on (k UInt64, v String) PRIMARY KEY k " +
+			"SOURCE(CLICKHOUSE(DB '${CH_DB}' TABLE 't' USER 'default' PASSWORD '${CH_PASSWORD}')) " +
+			"LIFETIME(0) LAYOUT(HASHED())",
+		"03_view/v_dict.sql": "CREATE OR REPLACE VIEW v_dict@on AS\nSELECT\n    k,\n" +
+			"    dictGet(concat('d_', 'a'), 'v', k) AS v\nFROM t",
+		"03_view/v_remote.sql": "CREATE OR REPLACE VIEW v_remote@on AS SELECT k FROM " +
+			"cluster('@cluster', currentDatabase(), 't')",
+	})
+	_, err := refresh(t, env, fsys)
+	got := problems(t, err)
+	wantProblem(t, got, "g/schema/03_view/v_dict.sql:4: v_dict", "dictGet() with a computed name")
+	wantProblem(t, got, "g/schema/03_view/v_remote.sql:1: v_remote", "table function cluster()")
+	wantProblem(t, got, "g/schema/01_table/t_merge.sql:1: t_merge", "Merge engine")
+	if len(got) != 3 {
+		t.Errorf("%d problems, want 3:\n%s", len(got), strings.Join(got, "\n"))
+	}
+
+	d, err := refresh(t, env, fsys, modhouse.WithGraph(modhouse.GraphConfig{Opaque: []string{"v_dict", "v_remote", "t_merge"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []string{"v_dict", "v_remote", "t_merge"} {
+		if c := d.Lock.Objects[o].Class; c != "initiator" {
+			t.Errorf("%s: class %q, want initiator", o, c)
+		}
+	}
+}
+
+// R2 where order cannot help: an MV on a refreshable view without TO and EMPTY fails
+// refresh with advice; with EMPTY it passes; an MV on an MV without TO is a warning.
+func TestGraphCycles(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() {
+		t.Skip("an RMV without TO lives on one replica; the graph check does not depend on the topology")
+	}
+	files := map[string]string{
+		"01_table/t.sql":  "CREATE TABLE IF NOT EXISTS t (k UInt64) ENGINE = MergeTree ORDER BY k",
+		"01_table/t2.sql": "CREATE TABLE IF NOT EXISTS t2 (k UInt64) ENGINE = MergeTree ORDER BY k",
+		"05_rmv/r.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR " +
+			"ENGINE = MergeTree ORDER BY k AS SELECT k FROM t",
+		"07_source_mv/m.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS m TO t2 AS SELECT k FROM r",
+	}
+	_, err := refresh(t, env, graphFS(env, files))
+	got := problems(t, err)
+	wantProblem(t, got, "g/schema/07_source_mv/m.sql: m", "fires on refreshable materialized view r")
+	wantProblem(t, got, "g/schema/07_source_mv/m.sql: m", "create r with EMPTY")
+
+	empty := maps.Clone(files)
+	empty["05_rmv/r.sql"] = "CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR " +
+		"ENGINE = MergeTree ORDER BY k EMPTY AS SELECT k FROM t"
+	empty["04_mv/inner.sql"] = "CREATE MATERIALIZED VIEW IF NOT EXISTS inner ENGINE = MergeTree ORDER BY k " +
+		"AS SELECT k FROM t"
+	empty["07_source_mv/m2.sql"] = "CREATE MATERIALIZED VIEW IF NOT EXISTS m2 TO t2 AS SELECT k FROM inner"
+	var log bytes.Buffer
+	d, err := refresh(t, env, graphFS(env, empty), modhouse.WithLogger(slog.New(slog.NewTextHandler(&log, nil))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "fires on materialized view inner (without TO)") {
+		t.Errorf("no warning for m2:\n%s", log.String())
+	}
+	for o, want := range map[string]string{"r": "initiator", "m": "initiator", "inner": "trigger", "m2": "trigger"} {
+		if c := d.Lock.Objects[o].Class; c != want {
+			t.Errorf("%s: class %q, want %s", o, c, want)
+		}
+	}
+}
+
+// A dictionary whose source does not load and an RMV whose query fails make refresh
+// fail with the server's error.
+func TestGraphProbesFailures(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	_, err := refresh(t, env, graphFS(env, map[string]string{
+		"01_table/t.sql":     "CREATE TABLE IF NOT EXISTS t@on (k UInt64) ENGINE = MergeTree ORDER BY k",
+		"01_table/t_out.sql": "CREATE TABLE IF NOT EXISTS t_out@on (k UInt64) ENGINE = MergeTree ORDER BY k",
+		"02_dict/d.sql": "CREATE DICTIONARY IF NOT EXISTS d@on (k UInt64, v String) PRIMARY KEY k " +
+			"SOURCE(CLICKHOUSE(DB '${CH_DB}' USER 'default' PASSWORD '${CH_PASSWORD}' " +
+			"QUERY 'SELECT k, nope AS v FROM ${CH_DB}.t')) LIFETIME(0) LAYOUT(HASHED())",
+		"05_rmv/r.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR TO t_out " +
+			"AS SELECT toUInt64(throwIf(count() = 0, 'no rows')) AS k FROM t",
+	}))
+	got := problems(t, err)
+	wantProblem(t, got, "g/schema/02_dict/d.sql: d", "the dictionary does not load")
+	wantProblem(t, got, "g/schema/02_dict/d.sql: d", "nope")
+	wantProblem(t, got, "g/schema/05_rmv/r.sql: r", "the first refresh fails")
+	wantProblem(t, got, "g/schema/05_rmv/r.sql: r", "no rows")
+}
+
+// The lock records every reference with its kind and the class of every object: a
+// view over a view, a dictionary over a view, a JOIN in an MV, an MV on a Null table,
+// writes through Buffer and Distributed; the data-flow probe confirms the triggers.
+func TestGraphEdgesAndClasses(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	d, err := refresh(t, env, graphFS(env, map[string]string{
+		"01_table/t.sql":     "CREATE TABLE IF NOT EXISTS t@on (k UInt64, v String) ENGINE = MergeTree ORDER BY k",
+		"01_table/t_j.sql":   "CREATE TABLE IF NOT EXISTS t_j@on (k UInt64, n String) ENGINE = MergeTree ORDER BY k",
+		"01_table/dst.sql":   "CREATE TABLE IF NOT EXISTS dst@on (k UInt64, n String) ENGINE = MergeTree ORDER BY k",
+		"01_table/nul.sql":   "CREATE TABLE IF NOT EXISTS nul@on (k UInt64, v String) ENGINE = Null",
+		"01_table/t_buf.sql": "CREATE TABLE IF NOT EXISTS t_buf@on AS t ENGINE = Buffer(currentDatabase(), t, 1, 100, 100, 1000000, 1000000, 100000000, 100000000)",
+		"01_table/t_dist.sql": "CREATE TABLE IF NOT EXISTS t_dist@on AS t " +
+			"ENGINE = Distributed('@cluster', currentDatabase(), t)",
+		"03_view/v1.sql":     "CREATE OR REPLACE VIEW v1@on AS SELECT k, v FROM t",
+		"01_table/t_set.sql": "CREATE TABLE IF NOT EXISTS t_set@on (k UInt64) ENGINE = MergeTree ORDER BY k",
+		"03_view/v2.sql":     "CREATE OR REPLACE VIEW v2@on AS SELECT k FROM v1 WHERE k IN t_set",
+		"02_dict/dv.sql": "CREATE DICTIONARY IF NOT EXISTS dv@on (k UInt64, v String) PRIMARY KEY k " +
+			"SOURCE(CLICKHOUSE(DB '${CH_DB}' TABLE 'v1' USER 'default' PASSWORD '${CH_PASSWORD}')) " +
+			"LIFETIME(0) LAYOUT(HASHED())",
+		"04_mv/mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS mv@on TO dst AS " +
+			"SELECT t.k AS k, t_j.n AS n FROM t LEFT JOIN t_j ON t.k = t_j.k",
+		"04_mv/mv_nul.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS mv_nul@on TO t AS SELECT k, v FROM nul",
+		// A producer: the probe must not insert into out (the broker does not exist, an
+		// insert would hang until the timeout; a real one would get the row).
+		"01_table/out.sql": "CREATE TABLE IF NOT EXISTS out@on (k UInt64) ENGINE = MergeTree ORDER BY k",
+		"08_sink/out_queue.sql": "CREATE TABLE IF NOT EXISTS out_queue@on (k UInt64) ENGINE = Kafka " +
+			"SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = 'out', kafka_group_name = 'g', " +
+			"kafka_format = 'JSONEachRow'",
+		"09_sink_mv/out_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS out_mv@on TO out_queue AS SELECT k FROM out",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for o, want := range map[string]string{
+		"v2":     "map[t_set:ref v1:ref]",
+		"dv":     "map[v1:source]",
+		"mv":     "map[dst:to t:fires_on t_j:ref]",
+		"mv_nul": "map[nul:fires_on t:to]",
+		"t_buf":  "map[t:engine]",
+		"t_dist": "map[t:engine]",
+	} {
+		if got := fmtMap(d.Lock.Objects[o].After); got != want {
+			t.Errorf("%s: after %s, want %s", o, got, want)
+		}
+	}
+	for o, want := range map[string]string{
+		"t": "passive", "nul": "passive", "t_buf": "passive", "t_dist": "passive", "v2": "passive", "dv": "passive",
+		"mv": "trigger", "mv_nul": "trigger", "out_mv": "trigger",
+	} {
+		if c := d.Lock.Objects[o].Class; c != want {
+			t.Errorf("%s: class %q, want %s", o, c, want)
+		}
+	}
+}
+
+func fmtMap(m map[string]string) string {
+	var b strings.Builder
+	b.WriteString("map[")
+	for i, k := range slices.Sorted(maps.Keys(m)) {
+		if i > 0 {
+			b.WriteString(" ")
+		}
+		b.WriteString(k + ":" + m[k])
+	}
+
+	return b.String() + "]"
+}
+
+// References to other databases are recorded as db.name; before a bootstrap they must
+// exist.
+func TestGraphExternalReferences(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	fsys := graphFS(env, map[string]string{
+		"03_view/v.sql": "CREATE OR REPLACE VIEW v@on AS SELECT dummy FROM system.one",
+	})
+	d, err := refresh(t, env, fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmtMap(d.Lock.Objects["v"].After); got != "map[system.one:ref]" {
+		t.Fatalf("after %s", got)
+	}
+	lock := d.Lock.Objects["v"]
+	lock.After = map[string]string{"system.one": "ref", "nodb.t": "ref"}
+	d.Lock.Objects["v"] = lock
+	fsys["g/schema.lock"] = &fstest.MapFile{Data: d.Lock.Marshal()}
+	_, err = shopEngine(t, env, chtest.Database(t, env), fsys).Install(context.Background())
+	var pe *modhouse.PreflightError
+	if !errors.As(err, &pe) || !strings.Contains(err.Error(), "nodb.t, referenced by g/v, does not exist") ||
+		strings.Contains(err.Error(), "system.one") {
+		t.Fatalf("want a preflight error for nodb.t only, got %v", err)
+	}
+}

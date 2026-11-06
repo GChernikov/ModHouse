@@ -105,6 +105,18 @@ type ModulePlan struct {
 	Schema      []*PhasePlan      `json:"schema,omitempty"`
 	Migrations  []*MigrationPlan  `json:"migrations,omitempty"`
 	Repeatables []*RepeatablePlan `json:"repeatables,omitempty"`
+	// Objects explain the schema objects of a bootstrapped module (Explain), in name
+	// order; nil without schema.lock.
+	Objects []*ObjectPlan `json:"objects,omitempty"`
+}
+
+// ObjectPlan explains an object of schema.lock: its order class and why, and the
+// objects it references with the kind of reference.
+type ObjectPlan struct {
+	Name  string            `json:"name"`
+	Class string            `json:"class"`
+	Why   string            `json:"why"`
+	After map[string]string `json:"after,omitempty"`
 }
 
 // PhasePlan is a schema phase directory applied by bootstrap.

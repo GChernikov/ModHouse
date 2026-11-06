@@ -93,10 +93,11 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	if err != nil {
 		return nil, err
 	}
-	version, err := ddl.Version(ctx, e.db)
+	version, g, err := e.lockFacts(ctx)
 	if err != nil {
 		return nil, err
 	}
+	classes := g.Classes(e.opts.classConfig())
 
 	d := &Dump{
 		Module: module, Partial: len(ro.objects) > 0,
@@ -119,12 +120,8 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 			return nil, err
 		}
 		d.Files = append(d.Files, f)
-		canonical, err := k.Canonical(ctx, raw[t.Name])
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", t.Name, err)
-		}
-		d.Lock.Objects[t.Name] = project.LockObject{
-			Kind: ddl.LockKind(t.Engine), DDL: ddl.LockDDL(canonical, e.opts.dumpRules, e.dumpVars()),
+		if d.Lock.Objects[t.Name], err = e.lockObject(ctx, k, t, raw[t.Name], g, classes); err != nil {
+			return nil, err
 		}
 	}
 	if len(hidden) > 0 {
@@ -133,6 +130,33 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	e.placeFiles(m, d.Files)
 
 	return d, nil
+}
+
+// lockFacts are the server version and the object graph of the database.
+func (e *Engine) lockFacts(ctx context.Context) (string, *ddl.Graph, error) {
+	version, err := ddl.Version(ctx, e.db)
+	if err != nil {
+		return "", nil, err
+	}
+	g, err := ddl.ReadGraph(ctx, e.db)
+
+	return version, g, err
+}
+
+// lockObject is the schema.lock entry of a table: kind, class, references, canonical
+// DDL.
+func (e *Engine) lockObject(ctx context.Context, k *ddl.Canonicalizer, t ddl.Table, raw string, g *ddl.Graph,
+	classes map[string]ddl.ClassOf,
+) (project.LockObject, error) {
+	canonical, err := k.Canonical(ctx, raw)
+	if err != nil {
+		return project.LockObject{}, fmt.Errorf("%s: %w", t.Name, err)
+	}
+
+	return project.LockObject{
+		Kind: ddl.LockKind(t.Engine), Class: string(classes[t.Name].Class), After: lockAfter(g.Objects[t.Name]),
+		DDL: ddl.LockDDL(canonical, e.opts.dumpRules, e.dumpVars()),
+	}, nil
 }
 
 // dumpObjects selects the objects of the module.

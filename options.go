@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path"
 	"time"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
@@ -45,6 +46,7 @@ type options struct {
 	appliedBy     string
 	dump          DumpConfig
 	dumpRules     []ddl.Rule // compiled dump.Replace, set by New
+	graph         GraphConfig
 }
 
 func defaultOptions() options {
@@ -218,6 +220,67 @@ func WithAppliedBy(id string) Option { return func(o *options) { o.appliedBy = i
 // WithDump configures Dump and schema.lock.
 func WithDump(c DumpConfig) Option { return func(o *options) { o.dump = c } }
 
+// GraphConfig configures the object graph (graph in modhouse.yaml; docs/DESIGN.md,
+// "Order"). Engine names are path.Match patterns.
+type GraphConfig struct {
+	// PassiveEngines are added to DefaultPassiveEngines: table engines that receive data
+	// only through INSERT. An object with any other engine is an initiator.
+	PassiveEngines []string
+	// StreamingEngines are added to DefaultStreamingEngines: lazy streaming engines,
+	// passive until an MV is attached to them; the MV is an initiator.
+	StreamingEngines []string
+	// Opaque objects have references schema refresh cannot see (a computed dictionary
+	// name, a Merge regex, a remote table function): they are not refused, and they
+	// are initiators.
+	Opaque []string
+}
+
+// DefaultPassiveEngines are the table engines known to receive data only through
+// INSERT (docs/DESIGN.md, "Order"), streaming engines included.
+func DefaultPassiveEngines() []string {
+	return append([]string{
+		"*MergeTree", "Log", "TinyLog", "StripeLog", "Memory", "Null", "Set", "Join", "Buffer", "Distributed",
+		"KeeperMap", "EmbeddedRocksDB", "Merge", "Dictionary", "GenerateRandom",
+		"URL", "S3", "File", "MySQL", "PostgreSQL", "MongoDB", "Redis", "SQLite", "AzureBlobStorage", "HDFS",
+		"JDBC", "ODBC", "Hive", "Iceberg*", "DeltaLake*", "Hudi",
+	}, DefaultStreamingEngines()...)
+}
+
+// DefaultStreamingEngines are the lazy streaming engines: they read only once an MV is
+// attached (verified for Kafka and S3Queue, docs/research/SERVER_FACTS.md).
+func DefaultStreamingEngines() []string {
+	return []string{"Kafka", "RabbitMQ", "NATS", "FileLog", "S3Queue", "AzureQueue"}
+}
+
+// WithGraph sets the configuration of the object graph.
+func WithGraph(c GraphConfig) Option { return func(o *options) { o.graph = c } }
+
+// classConfig is the ClassConfig of the engine's GraphConfig.
+func (o *options) classConfig() ddl.ClassConfig {
+	opaque := make(map[string]bool, len(o.graph.Opaque))
+	for _, n := range o.graph.Opaque {
+		opaque[n] = true
+	}
+
+	return ddl.ClassConfig{
+		Passive:   matchEngine(append(DefaultPassiveEngines(), o.graph.PassiveEngines...)),
+		Streaming: matchEngine(append(DefaultStreamingEngines(), o.graph.StreamingEngines...)),
+		Opaque:    opaque,
+	}
+}
+
+func matchEngine(patterns []string) func(string) bool {
+	return func(engine string) bool {
+		for _, p := range patterns {
+			if ok, _ := path.Match(p, engine); ok {
+				return true
+			}
+		}
+
+		return false
+	}
+}
+
 // RunOption configures one operation.
 type RunOption func(*runOptions)
 
@@ -233,7 +296,12 @@ type runOptions struct {
 	noVerify         bool
 	objects          []string
 	owners           map[string]string
+	explain          bool
 }
+
+// Explain makes Plan / Install explain the objects of the modules they bootstrap: the
+// order class of every object and why, and what it references (from schema.lock).
+func Explain() RunOption { return func(o *runOptions) { o.explain = true } }
 
 // Modules selects modules; empty names are ignored, so a list may be built from env.
 // Dependencies are always included. Without it all modules are selected.

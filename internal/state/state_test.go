@@ -3,6 +3,7 @@ package state
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -83,7 +84,9 @@ func TestRetryKeeper(t *testing.T) {
 		"ok":                   {errs: []error{nil}, calls: 1},
 		"keeper then ok":       {errs: []error{keeper, keeper, nil}, calls: 3},
 		"other is not retried": {errs: []error{other, nil}, calls: 1, want: other},
-		"keeper every time":    {errs: []error{keeper, keeper, keeper, keeper, keeper, nil}, calls: 5, want: keeper},
+		"keeper every time": {
+			errs: append(slices.Repeat([]error{keeper}, keeperRetries), nil), calls: keeperRetries, want: keeper,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls := 0

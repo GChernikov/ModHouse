@@ -292,6 +292,9 @@ type Requirements struct {
 	Macros []string
 	// Grants of the statements of the run and of the state tables.
 	Grants []Grant
+	// Objects of other databases the objects of the run reference ("db.name"), with the
+	// referring object; they must exist (docs/DESIGN.md, "Naming and files").
+	Objects map[string]string
 }
 
 // Preflight checks the environment and the requirements before anything is applied:
@@ -322,11 +325,49 @@ func Preflight(ctx context.Context, c Conn, i *Info, req Requirements) error {
 		return err
 	}
 	problems = append(problems, ps...)
+	ps, err = checkObjects(ctx, c, req.Objects)
+	if err != nil {
+		return err
+	}
+	problems = append(problems, ps...)
 	if len(problems) > 0 {
 		return &PreflightError{Problems: problems}
 	}
 
 	return nil
+}
+
+// checkObjects reports objects of other databases that do not exist.
+func checkObjects(ctx context.Context, c Conn, objects map[string]string) ([]Problem, error) {
+	if len(objects) == 0 {
+		return nil, nil
+	}
+	names := slices.Sorted(maps.Keys(objects))
+	rows, err := c.QueryContext(ctx, `SELECT concat(database, '.', name) FROM system.tables
+WHERE has(?, concat(database, '.', name))`, names)
+	if err != nil {
+		return nil, fmt.Errorf("check referenced objects: %w", err)
+	}
+	defer rows.Close()
+	found := make(map[string]bool)
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, fmt.Errorf("check referenced objects: %w", err)
+		}
+		found[n] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("check referenced objects: %w", err)
+	}
+	var out []Problem
+	for _, n := range names {
+		if !found[n] {
+			out = append(out, Problem(fmt.Sprintf("%s, referenced by %s, does not exist", n, objects[n])))
+		}
+	}
+
+	return out, nil
 }
 
 func checkMacros(ctx context.Context, c Conn, i *Info, names []string) ([]Problem, error) {

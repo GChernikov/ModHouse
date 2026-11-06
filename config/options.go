@@ -21,7 +21,7 @@ var ErrNoConnection = errors.New("no connection: set connection in modhouse.yaml
 const DefaultDialTimeout = 5 * time.Second
 
 // Options returns the engine options of the config: topology, state tables, phases,
-// disabled rules, vars, adopt, dump, lock, rollback and the name of a root module.
+// disabled rules, vars, adopt, dump, lock, graph, rollback and the name of a root module.
 func (c *Config) Options() []modhouse.Option {
 	opts := []modhouse.Option{
 		modhouse.WithTopology(c.topology()),
@@ -33,6 +33,9 @@ func (c *Config) Options() []modhouse.Option {
 		modhouse.WithAdopt(c.adopt()),
 		modhouse.WithDump(c.dump()),
 		modhouse.WithLock(c.lock()),
+		modhouse.WithGraph(modhouse.GraphConfig{
+			PassiveEngines: c.Graph.PassiveEngines, StreamingEngines: c.Graph.StreamingEngines, Opaque: c.Graph.Opaque,
+		}),
 	}
 	if abs, err := filepath.Abs(c.ModulesPath()); err == nil {
 		opts = append(opts, modhouse.WithRootModuleName(filepath.Base(abs)))

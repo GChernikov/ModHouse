@@ -342,9 +342,12 @@ func TestCLI(t *testing.T) {
 	contains(t, a.ok("schema", "refresh", "--module", "shop", "--base-ref", "base"), "9 object(s) of shop")
 	contains(t, p.read("modules/shop/schema/01_table/orders.sql"), "`status` String DEFAULT 'new'")
 	contains(t, p.read("modules/shop/schema/02_dict/orders_dict.sql"), "DB '${CH_DB}'")
-	contains(t, p.read("modules/shop/schema.lock"), "  orders_dict:\n    kind: dictionary\n    ddl: |-\n      CREATE DICTIONARY orders_dict")
+	contains(t, p.read("modules/shop/schema.lock"), "  orders_dict:\n    kind: dictionary\n    class: passive\n    after: {orders: source}\n    ddl: |-\n      CREATE DICTIONARY orders_dict")
 	contains(t, p.read("modules/shop/schema/06_source/orders_queue.sql"), "kafka_topic_list = '${TOPIC_PREFIX}orders'")
 	c := p.database()
+	contains(t, c.ok("plan", "--explain", "--module", "shop"),
+		"  object orders_dict: passive, dictionary\n    after orders (source)",
+		"  object orders_queue_mv: initiator, fires on orders_queue (streaming engine Kafka)")
 	c.ok("install")
 	contains(t, a.ok("diff", "--source", a.env.DSN, "--target", c.env.DSN), "0 different")
 	contains(t, a.ok("check", "consistency", "--base-ref", "base"), "shop: consistent", "reports: consistent")

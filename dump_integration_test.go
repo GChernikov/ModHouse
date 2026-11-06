@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -69,7 +70,7 @@ func dbName(t *testing.T, db *sql.DB) string {
 }
 
 // shopEngine connects an Engine to db with the variables and dump rules of the shop.
-func shopEngine(t *testing.T, env chtest.Env, db *sql.DB, fsys fstest.MapFS) *modhouse.Engine {
+func shopEngine(t *testing.T, env chtest.Env, db *sql.DB, fsys fstest.MapFS, opts ...modhouse.Option) *modhouse.Engine {
 	t.Helper()
 	base := []modhouse.Option{
 		modhouse.WithAppliedBy("test"),
@@ -82,7 +83,7 @@ func shopEngine(t *testing.T, env chtest.Env, db *sql.DB, fsys fstest.MapFS) *mo
 	if env.IsCluster() {
 		base = append(base, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
 	}
-	eng, err := modhouse.New(db, fsys, base...)
+	eng, err := modhouse.New(db, fsys, append(base, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +181,7 @@ func TestDumpReproducesSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !maps.Equal(again.Lock.Objects, d.Lock.Objects) {
+	if !reflect.DeepEqual(again.Lock.Objects, d.Lock.Objects) {
 		t.Fatalf("lock differs between databases:\n%s\n%s", again.Lock.Marshal(), d.Lock.Marshal())
 	}
 

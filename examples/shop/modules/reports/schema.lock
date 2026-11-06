@@ -1,8 +1,9 @@
-version: 2
-server_version: "25.8.33.6"
+version: 3
+server_version: "26.8.36.3"
 objects:
   report_customer_snapshots:
     kind: table
+    class: passive
     ddl: |-
       CREATE TABLE report_customer_snapshots
       (
@@ -17,6 +18,8 @@ objects:
       SETTINGS index_granularity = 8192
   report_customer_snapshots_rmv:
     kind: materialized_view
+    class: initiator
+    after: {customers_dict: dict, orders: ref, report_customer_snapshots: to}
     ddl: |-
       CREATE MATERIALIZED VIEW report_customer_snapshots_rmv
       REFRESH EVERY 1 DAY APPEND TO report_customer_snapshots
@@ -37,6 +40,7 @@ objects:
       GROUP BY customer_id
   report_daily_revenue:
     kind: table
+    class: passive
     ddl: |-
       CREATE TABLE report_daily_revenue
       (
@@ -50,6 +54,8 @@ objects:
       SETTINGS index_granularity = 8192
   report_daily_revenue_mv:
     kind: materialized_view
+    class: trigger
+    after: {customers_dict: dict, orders: fires_on, report_daily_revenue: to}
     ddl: |-
       CREATE MATERIALIZED VIEW report_daily_revenue_mv TO report_daily_revenue
       (
@@ -69,6 +75,8 @@ objects:
           country
   report_revenue_by_period:
     kind: view
+    class: passive
+    after: {report_daily_revenue: ref}
     ddl: |-
       CREATE VIEW report_revenue_by_period
       AS SELECT

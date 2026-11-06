@@ -46,6 +46,15 @@ func Older(a, b string) bool {
 	return am < bm || am == bm && an < bn
 }
 
+// OtherMajor reports whether two versions have different major numbers (false when
+// either cannot be read).
+func OtherMajor(a, b string) bool {
+	am, _, errA := Release(a)
+	bm, _, errB := Release(b)
+
+	return errA == nil && errB == nil && am != bm
+}
+
 // Unsupported returns a problem when the server is older than MinVersion or its version
 // cannot be read.
 func (i *Info) Unsupported() Problem {

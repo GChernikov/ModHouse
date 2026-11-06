@@ -125,7 +125,8 @@ func (e *Engine) RefreshSchema(ctx context.Context, base fs.FS, module string) (
 // RefreshSchemas regenerates schema/ and schema.lock of several modules with one
 // scratch install (docs/spec/CLI.md, "schema refresh"): InstallScratch of the modules
 // (with their dependencies) from base, recording which module created each object
-// (Owners), then Dump of each module in the order given. Without modules: every module
+// (Owners), the proof of the object graph against the server (GraphError), then Dump
+// of each module in the order given. Without modules: every module
 // with schema files. The caller creates and drops the scratch database.
 func (e *Engine) RefreshSchemas(ctx context.Context, base fs.FS, modules ...string) ([]*Dump, error) {
 	if len(modules) == 0 {
@@ -148,6 +149,9 @@ func (e *Engine) RefreshSchemas(ctx context.Context, base fs.FS, modules ...stri
 	}
 	head, err := e.scratchEngine(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := head.proveGraph(ctx); err != nil {
 		return nil, err
 	}
 	out := make([]*Dump, 0, len(modules))

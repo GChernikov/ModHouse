@@ -2,6 +2,7 @@ package modhouse
 
 import (
 	"context"
+	"strings"
 
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -58,8 +59,41 @@ func repeatableScripts(rps []*RepeatablePlan) []script {
 
 // preflight checks the server before anything of the scripts is applied
 // (server.Preflight): the macros and grants they and the state tables need.
-func (r *run) preflight(ctx context.Context, scripts []script) error {
-	return server.Preflight(ctx, r.e.db, r.srv, r.requirements(scripts))
+func (r *run) preflight(ctx context.Context, scripts []script, externals map[string]string) error {
+	req := r.requirements(scripts)
+	req.Objects = externals
+
+	return server.Preflight(ctx, r.e.db, r.srv, req)
+}
+
+// externals are the objects of other databases referenced by the objects of the
+// modules the plan bootstraps (schema.lock, after: db.name), with the referring
+// module/object.
+func (r *run) externals(p *Plan) map[string]string {
+	own := make(map[string]bool)
+	for _, m := range r.p.Modules {
+		if m.Lock != nil {
+			for n := range m.Lock.Objects {
+				own[n] = true
+			}
+		}
+	}
+	out := make(map[string]string)
+	for _, mp := range p.Modules {
+		m := r.p.Module(mp.Name)
+		if mp.Action != ActionBootstrap || m.Lock == nil {
+			continue
+		}
+		for name, o := range m.Lock.Objects {
+			for to := range o.After {
+				if strings.Contains(to, ".") && !own[to] {
+					out[to] = mp.Name + "/" + name
+				}
+			}
+		}
+	}
+
+	return out
 }
 
 // createPrivilege is the privilege of CREATE per object kind.

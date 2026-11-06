@@ -37,7 +37,7 @@ func (e *Engine) Rollback(ctx context.Context, version int64, opts ...RunOption)
 	for _, s := range plan.Steps {
 		scripts = append(scripts, script{s.SQL, sqlfile.Down})
 	}
-	if err := r.preflight(ctx, scripts); err != nil {
+	if err := r.preflight(ctx, scripts, nil); err != nil {
 		return nil, err
 	}
 	err = r.locked(ctx, func(ctx context.Context) error {
@@ -217,7 +217,7 @@ func (e *Engine) Reapply(ctx context.Context, version int64, opts ...RunOption) 
 	}
 	scripts := append([]script{{plan.Down.SQL, sqlfile.Down}, {plan.Up.SQL, sqlfile.Up}},
 		repeatableScripts(plan.Repeatables)...)
-	if err := r.preflight(ctx, scripts); err != nil {
+	if err := r.preflight(ctx, scripts, nil); err != nil {
 		return nil, err
 	}
 	err = r.locked(ctx, func(ctx context.Context) error {

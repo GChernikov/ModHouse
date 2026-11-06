@@ -3,7 +3,9 @@ package cli
 import (
 	"fmt"
 	"io"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +35,16 @@ func printViolations(w io.Writer, vs []modhouse.Violation) {
 			fprintf(w, "module %s: %s [%s]\n", v.Module, v.Message, v.Rule)
 		default:
 			fprintf(w, "%s [%s]\n", v.Message, v.Rule)
+		}
+	}
+}
+
+// printObjects prints the explained objects of a module (plan --explain).
+func printObjects(w io.Writer, objects []*modhouse.ObjectPlan) {
+	for _, o := range objects {
+		fprintf(w, "  object %s: %s, %s\n", o.Name, o.Class, o.Why)
+		for _, to := range slices.Sorted(maps.Keys(o.After)) {
+			fprintf(w, "    after %s (%s)\n", to, o.After[to])
 		}
 	}
 }
@@ -69,6 +81,7 @@ func printPlan(w io.Writer, p *modhouse.Plan, sql bool) {
 				}
 			}
 		}
+		printObjects(w, m.Objects)
 		for _, mig := range m.Migrations {
 			fprintf(w, "  migration %s (%s)\n", mig.Path, mig.Step)
 			if sql && mig.SQL != "" {

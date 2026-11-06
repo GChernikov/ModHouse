@@ -39,6 +39,7 @@ type Config struct {
 	Verify          Verify              `yaml:"verify"`
 	Dump            Dump                `yaml:"dump"`
 	Lock            Lock                `yaml:"lock"`
+	Graph           Graph               `yaml:"graph"`
 
 	// Path is the file the config was read from, "" when there was none.
 	Path string `yaml:"-"`
@@ -121,6 +122,13 @@ type Dump struct {
 type Replace struct {
 	Pattern     string `yaml:"pattern"`
 	Replacement string `yaml:"replacement"`
+}
+
+// Graph is the graph section.
+type Graph struct {
+	PassiveEngines   []string `yaml:"passive_engines"`
+	StreamingEngines []string `yaml:"streaming_engines"`
+	Opaque           []string `yaml:"opaque"`
 }
 
 // Lock is the lock section.

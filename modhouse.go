@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"path"
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
@@ -47,6 +48,11 @@ func New(db *sql.DB, fsys fs.FS, opts ...Option) (*Engine, error) {
 			return nil, err
 		}
 		o.dumpRules = append(o.dumpRules, rule)
+	}
+	for _, p := range append(slices.Clone(o.graph.PassiveEngines), o.graph.StreamingEngines...) {
+		if _, err := path.Match(p, ""); err != nil {
+			return nil, fmt.Errorf("graph: engine pattern %q: %w", p, err)
+		}
 	}
 
 	return &Engine{db: db, fsys: fsys, opts: o}, nil

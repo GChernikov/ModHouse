@@ -1,9 +1,9 @@
 package ddl
 
 import (
-	"regexp"
 	"slices"
-	"strings"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // Kind is the dump kind of an object (docs/spec/CLI.md, "dump"); the default phase
@@ -36,11 +36,13 @@ const (
 )
 
 const (
-	engineView       = "View"
-	engineMV         = "MaterializedView"
-	engineDictionary = "Dictionary"
-	engineLiveView   = "LiveView"
-	engineWindowView = "WindowView"
+	engineView        = "View"
+	engineMV          = "MaterializedView"
+	engineDictionary  = "Dictionary"
+	engineLiveView    = "LiveView"
+	engineWindowView  = "WindowView"
+	engineBuffer      = "Buffer"
+	engineDistributed = "Distributed"
 )
 
 // externalEngines connect to systems outside ClickHouse (docs/spec/MODULE_FORMAT.md,
@@ -67,12 +69,6 @@ func LockKind(engine string) string {
 		return LockTable
 	}
 }
-
-var (
-	refreshRe = regexp.MustCompile(`(?is)^\s*CREATE\s+MATERIALIZED\s+VIEW\s+\S+\s+REFRESH\b`)
-	mvToRe    = regexp.MustCompile("(?is)^\\s*CREATE\\s+MATERIALIZED\\s+VIEW\\s+" + identRe +
-		`(?:\s+REFRESH\s[^(]*?)?(?:\s+APPEND)?\s+TO\s+(` + identRe + `)`)
-)
 
 // Classify returns the dump kind of every table; ddl holds SHOW CREATE output by name.
 func Classify(tables []Table, ddl map[string]string) map[string]Kind {
@@ -116,7 +112,7 @@ func Classify(tables []Table, ddl map[string]string) map[string]Kind {
 }
 
 func classifyMV(ddl string, sources []string, engines map[string]string) Kind {
-	if refreshRe.MatchString(ddl) {
+	if sqlfile.ScanRefs(ddl).Refresh {
 		return KindRMV
 	}
 	for _, s := range sources {
@@ -133,21 +129,11 @@ func classifyMV(ddl string, sources []string, engines map[string]string) Kind {
 
 // mvTarget returns the unqualified name after TO of a materialized view, "" without TO.
 func mvTarget(ddl string) string {
-	name := mvTargetRef(ddl)
-	if i := strings.LastIndex(name, "."); i >= 0 {
-		name = name[i+1:]
+	for _, r := range sqlfile.ScanRefs(ddl).Refs {
+		if r.Kind == sqlfile.RefTo {
+			return r.Name
+		}
 	}
 
-	return name
-}
-
-// mvTargetRef returns the table after TO of a (refreshable) materialized view,
-// unquoted and qualified as written ("db.name" or "name"), "" without TO.
-func mvTargetRef(ddl string) string {
-	m := mvToRe.FindStringSubmatch(ddl)
-	if m == nil {
-		return ""
-	}
-
-	return unquoteIdent(m[1])
+	return ""
 }

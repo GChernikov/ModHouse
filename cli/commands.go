@@ -62,8 +62,8 @@ func (a *app) validateCommand() *cobra.Command {
 
 func (a *app) planCommand() *cobra.Command {
 	var (
-		sel   selection
-		adopt bool
+		sel            selection
+		adopt, explain bool
 	)
 	cmd := &cobra.Command{
 		Use:   "plan",
@@ -82,13 +82,15 @@ func (a *app) planCommand() *cobra.Command {
 			if adopt {
 				plan = eng.PlanAdopt
 			}
-			p, err := plan(cmd.Context(), sel.options()...)
+			p, err := plan(cmd.Context(), appendIf(sel.options(), explain, modhouse.Explain())...)
 
 			return a.planResult(p, err, false)
 		},
 	}
 	sel.add(cmd, true)
 	cmd.Flags().BoolVar(&adopt, "adopt", false, "plan adopt instead of install")
+	cmd.Flags().BoolVar(&explain, "explain", false,
+		"explain the objects of bootstrapped modules: order class and why, references (from schema.lock)")
 
 	return cmd
 }

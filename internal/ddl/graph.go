@@ -1,0 +1,335 @@
+package ddl
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
+)
+
+// Graph is the object graph of the current database (docs/DESIGN.md, "Order"): the
+// references of every object found by a lexical scan of its DDL as the server prints
+// it, next to what the server itself records about the object.
+type Graph struct {
+	Database string
+	Objects  map[string]*Object
+}
+
+// Object is a node of the graph.
+type Object struct {
+	Name   string
+	Engine string
+	// Create is create_table_query (read settings pinned); Select its as_select.
+	Create, Select string
+	// Refs are the references to objects of the database (self-references dropped),
+	// one per target and kind, in the order of the DDL. The table an MV fires on is
+	// RefFiresOn instead of RefSelect.
+	Refs []Edge
+	// External are the references to objects of other databases, To = "db.name".
+	External []Edge
+	// Missing are references to names of the database that do not exist (a table
+	// position naming no object is a table function and is not missing).
+	Missing []Edge
+	// FiresOn are the tables whose inserts fire this materialized view
+	// (system.tables.dependencies_* of the tables, reversed).
+	FiresOn []string
+	// Loading is system.tables.loading_dependencies_* (objects of the database).
+	Loading []string
+	// Target is system.tables.target_table where the server has the column (26.8+).
+	Target   string
+	Refusals []sqlfile.Refusal
+	// Refresh: a refreshable materialized view; Empty: created with EMPTY.
+	Refresh, Empty bool
+}
+
+// RefFiresOn is the reference of a materialized view to the table it fires on.
+const RefFiresOn sqlfile.RefKind = "fires_on"
+
+// Edge is a reference of an object.
+type Edge struct {
+	To   string
+	Kind sqlfile.RefKind
+	Line int
+}
+
+// IsMV reports whether the object is a materialized view that fires on inserts (not
+// refreshable).
+func (o *Object) IsMV() bool { return o.Engine == engineMV && !o.Refresh }
+
+// IsRMV reports whether the object is a refreshable materialized view.
+func (o *Object) IsRMV() bool { return o.Engine == engineMV && o.Refresh }
+
+// WritesInto returns the objects of the database the object writes into: the TO
+// target of a (refreshable) materialized view, the destination of Buffer /
+// Distributed.
+func (o *Object) WritesInto() []string {
+	var out []string
+	for _, e := range o.Refs {
+		if e.Kind == sqlfile.RefTo || e.Kind == sqlfile.RefEngine && o.forwards() {
+			out = append(out, e.To)
+		}
+	}
+
+	return out
+}
+
+// forwards reports whether the object forwards inserts to another table.
+func (o *Object) forwards() bool { return o.Engine == engineBuffer || o.Engine == engineDistributed }
+
+// RefNames returns the distinct targets of Refs, sorted.
+func (o *Object) RefNames() []string {
+	out := make([]string, 0, len(o.Refs))
+	for _, e := range o.Refs {
+		out = append(out, e.To)
+	}
+	slices.Sort(out)
+
+	return slices.Compact(out)
+}
+
+func (o *Object) has(name string, kind sqlfile.RefKind) bool {
+	return slices.ContainsFunc(o.Refs, func(e Edge) bool { return e.To == name && e.Kind == kind })
+}
+
+func (o *Object) refers(name string) bool {
+	return slices.ContainsFunc(o.Refs, func(e Edge) bool { return e.To == name })
+}
+
+// Names returns the names of the objects, sorted.
+func (g *Graph) Names() []string {
+	out := make([]string, 0, len(g.Objects))
+	for n := range g.Objects {
+		out = append(out, n)
+	}
+	slices.Sort(out)
+
+	return out
+}
+
+// ReadGraph reads the objects of the current database and scans their DDL. Temporary
+// tables and .inner tables are skipped.
+func ReadGraph(ctx context.Context, c Conn) (*Graph, error) {
+	db, err := CurrentDatabase(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	target := "''"
+	var has uint64
+	if err := c.QueryRowContext(ctx, `SELECT count() FROM system.columns
+WHERE database = 'system' AND table = 'tables' AND name = 'target_table'`).Scan(&has); err != nil {
+		return nil, fmt.Errorf("read graph: %w", err)
+	}
+	if has > 0 {
+		// The target of an MV without TO is its .inner table, skipped like all of them.
+		target = "if(target_database = database AND NOT startsWith(target_table, '.'), target_table, '')"
+	}
+	rows, err := c.QueryContext(readContext(ctx), `SELECT name, engine, create_table_query, as_select,
+    arrayFilter((n, d) -> d = database, dependencies_table, dependencies_database),
+    arrayFilter((n, d) -> d = database, loading_dependencies_table, loading_dependencies_database), `+target+`
+FROM system.tables
+WHERE database = currentDatabase() AND NOT is_temporary AND NOT startsWith(name, '.')
+ORDER BY name`)
+	if err != nil {
+		return nil, fmt.Errorf("read graph: %w", err)
+	}
+	defer rows.Close()
+	g := &Graph{Database: db, Objects: make(map[string]*Object)}
+	dependents := make(map[string][]string)
+	for rows.Next() {
+		o := &Object{}
+		var deps []string
+		if err := rows.Scan(&o.Name, &o.Engine, &o.Create, &o.Select, &deps, &o.Loading, &o.Target); err != nil {
+			return nil, fmt.Errorf("read graph: %w", err)
+		}
+		g.Objects[o.Name] = o
+		dependents[o.Name] = deps
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read graph: %w", err)
+	}
+	for _, name := range g.Names() {
+		for _, d := range dependents[name] {
+			if mv, ok := g.Objects[d]; ok {
+				mv.FiresOn = append(mv.FiresOn, name)
+			}
+		}
+	}
+	for _, o := range g.Objects {
+		g.scan(o)
+	}
+
+	return g, nil
+}
+
+// scan fills the references of an object from its DDL.
+func (g *Graph) scan(o *Object) {
+	s := sqlfile.ScanRefs(o.Create)
+	o.Refresh, o.Empty, o.Refusals = s.Refresh, s.Empty, s.Refusals
+	seen := make(map[Edge]bool)
+	for _, r := range s.Refs {
+		e := Edge{To: r.Name, Kind: r.Kind}
+		if r.Database != "" && r.Database != g.Database {
+			e.To = r.Database + "." + r.Name
+			if !seen[e] {
+				seen[e] = true
+				e.Line = r.Line
+				o.External = append(o.External, e)
+			}
+
+			continue
+		}
+		if e.To == o.Name {
+			continue // an RMV reading its own target, a self-join
+		}
+		if _, ok := g.Objects[e.To]; !ok {
+			if e.Kind != sqlfile.RefSelect {
+				e.Line = r.Line
+				o.Missing = append(o.Missing, e)
+			}
+
+			continue
+		}
+		if e.Kind == sqlfile.RefSelect && slices.Contains(o.FiresOn, e.To) {
+			e.Kind = RefFiresOn
+		}
+		if !seen[e] {
+			seen[e] = true
+			e.Line = r.Line
+			o.Refs = append(o.Refs, e)
+		}
+	}
+}
+
+// Problem is something about an object that makes the graph unusable as the order of
+// a fresh install: a reference the scan cannot resolve, an edge the server sees and
+// the scan does not, a failed probe.
+type Problem struct {
+	Object string
+	Line   int // line of the object's DDL as the server prints it; 0: the object
+	Text   string
+	Advice string
+}
+
+func (p Problem) String() string {
+	s := p.Object
+	if p.Line > 0 {
+		s += fmt.Sprintf(" (line %d)", p.Line)
+	}
+	s += ": " + p.Text
+	if p.Advice != "" {
+		s += "; " + p.Advice
+	}
+
+	return s
+}
+
+// Check compares the scan with what the server records about every object: its
+// loading dependencies, the tables it fires on, its target. Refused references of
+// objects not in opaque are problems too.
+func (g *Graph) Check(opaque map[string]bool) []Problem {
+	var out []Problem
+	for _, name := range g.Names() {
+		o := g.Objects[name]
+		if !opaque[name] {
+			for _, r := range o.Refusals {
+				out = append(out, Problem{Object: name, Line: r.Line, Text: r.What, Advice: r.Advice})
+			}
+		}
+		for _, e := range o.Missing {
+			out = append(out, Problem{
+				Object: name, Line: e.Line,
+				Text: fmt.Sprintf("refers to %s (%s), which does not exist", e.To, e.Kind),
+			})
+		}
+		for _, d := range o.Loading {
+			if d != name && !o.refers(d) && !opaque[name] {
+				out = append(out, unseen(name, d, "system.tables.loading_dependencies"))
+			}
+		}
+		for _, d := range o.FiresOn {
+			if !o.has(d, RefFiresOn) && !opaque[name] {
+				out = append(out, unseen(name, d, "system.tables.dependencies"))
+			}
+		}
+		if o.Target != "" && !slices.Contains(o.WritesInto(), o.Target) {
+			out = append(out, unseen(name, o.Target, "system.tables.target_table"))
+		}
+	}
+
+	return out
+}
+
+func unseen(object, dep, source string) Problem {
+	return Problem{
+		Object: object,
+		Text: fmt.Sprintf("the server records a dependency on %s (%s) that the scan of its DDL does not find",
+			dep, source),
+		Advice: "report it to modhouse with the DDL; declaring the object opaque (graph.opaque) makes it an initiator",
+	}
+}
+
+// Closure returns the objects reachable from name along Refs (name excluded).
+func (g *Graph) Closure(name string) map[string]bool {
+	out := make(map[string]bool)
+	var walk func(string)
+	walk = func(n string) {
+		o, ok := g.Objects[n]
+		if !ok {
+			return
+		}
+		for _, e := range o.Refs {
+			if !out[e.To] {
+				out[e.To] = true
+				walk(e.To)
+			}
+		}
+	}
+	walk(name)
+	delete(out, name)
+
+	return out
+}
+
+// quoteName quotes an identifier with backquotes.
+func quoteName(name string) string { return "`" + strings.ReplaceAll(name, "`", "``") + "`" }
+
+// quoteString quotes a string literal.
+func quoteString(s string) string {
+	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `'`, `\'`) + "'"
+}
+
+// Locked is an object as schema.lock records it.
+type Locked struct {
+	Name string
+	// Kind is the schema.lock kind (table, view, materialized_view, dictionary).
+	Kind string
+	DDL  string
+	// FiresOn are the objects it references as fires_on.
+	FiresOn []string
+}
+
+// GraphOf builds the graph of objects recorded by schema.lock: the engine comes from
+// the DDL, the tables an MV fires on from the lock, the references from a scan of the
+// DDL. Classes of this graph equal those of the database the lock was dumped from.
+func GraphOf(objects []Locked) *Graph {
+	g := &Graph{Objects: make(map[string]*Object, len(objects))}
+	for _, l := range objects {
+		o := &Object{Name: l.Name, Create: l.DDL, FiresOn: l.FiresOn}
+		switch l.Kind {
+		case LockView:
+			o.Engine = engineView
+		case LockMaterializedView:
+			o.Engine = engineMV
+		default:
+			o.Engine = sqlfile.ScanRefs(l.DDL).Engine
+		}
+		g.Objects[l.Name] = o
+	}
+	for _, o := range g.Objects {
+		g.scan(o)
+	}
+
+	return g
+}

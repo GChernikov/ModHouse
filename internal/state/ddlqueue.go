@@ -89,7 +89,7 @@ const codeKeeperException = 999
 // keeperRetries bounds the attempts of retryKeeper; keeperBackoff is the pause before
 // the second attempt and grows linearly.
 var (
-	keeperRetries = 5
+	keeperRetries = 10
 	keeperBackoff = 200 * time.Millisecond
 )
 

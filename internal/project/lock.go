@@ -11,11 +11,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// LockVersion is the format version of schema.lock written by this release.
-const LockVersion = 2
+// LockVersion is the format version of schema.lock written by this release. Version 2
+// (without class and after) is still read.
+const LockVersion = 3
 
 // Lock is the content of <module>/schema.lock (docs/spec/MODULE_FORMAT.md): per schema
-// object its kind and its canonical DDL.
+// object its kind, order class, references and canonical DDL.
 type Lock struct {
 	Version int `yaml:"version"`
 	// ServerVersion is the version of the server that wrote the canonical DDL.
@@ -26,6 +27,11 @@ type Lock struct {
 // LockObject is one entry of schema.lock.
 type LockObject struct {
 	Kind string `yaml:"kind"`
+	// Class is the order class: passive, trigger or initiator (docs/DESIGN.md, "Order").
+	Class string `yaml:"class,omitempty"`
+	// After maps every object the object references to the kind of reference (ref,
+	// fires_on, to, dict, …); objects of another database as db.name.
+	After map[string]string `yaml:"after,omitempty"`
 	// DDL is the canonical DDL; values of dump.vars and dump.replace rules are ${NAME}
 	// placeholders, a literal ${ is written $${.
 	DDL string `yaml:"ddl"`
@@ -44,7 +50,7 @@ func ParseLock(data []byte) (*Lock, error) {
 	case l.Version == 1:
 		return nil, fmt.Errorf("%w: version 1 (DDL hashes) is no longer read; regenerate it with "+
 			"`modhouse schema refresh`", ErrInvalidLock)
-	case l.Version != LockVersion:
+	case l.Version != LockVersion && l.Version != 2:
 		return nil, fmt.Errorf("%w: unsupported version %d", ErrInvalidLock, l.Version)
 	}
 	if l.Objects == nil {
@@ -76,14 +82,42 @@ func (l *Lock) Marshal() []byte {
 	slices.Sort(names)
 	for _, n := range names {
 		o := l.Objects[n]
-		key := n
-		if !plainKey.MatchString(n) {
-			key = strconv.Quote(n)
+		key := scalar(n)
+		fmt.Fprintf(&b, "  %s:\n    kind: %s\n", key, o.Kind)
+		if o.Class != "" {
+			fmt.Fprintf(&b, "    class: %s\n", o.Class)
 		}
-		fmt.Fprintf(&b, "  %s:\n    kind: %s\n    ddl:%s\n", key, o.Kind, block(o.DDL, "      "))
+		if len(o.After) > 0 {
+			fmt.Fprintf(&b, "    after: %s\n", flowMap(o.After))
+		}
+		fmt.Fprintf(&b, "    ddl:%s\n", block(o.DDL, "      "))
 	}
 
 	return []byte(b.String())
+}
+
+// flowMap returns m as a YAML flow mapping sorted by key: {a: ref, b: dict}.
+func flowMap(m map[string]string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = scalar(k) + ": " + scalar(m[k])
+	}
+
+	return "{" + strings.Join(parts, ", ") + "}"
+}
+
+// scalar returns s plain when it is a simple name, otherwise quoted.
+func scalar(s string) string {
+	if plainKey.MatchString(s) {
+		return s
+	}
+
+	return strconv.Quote(s)
 }
 
 // block returns s as a YAML literal block indented by indent, or as a quoted scalar

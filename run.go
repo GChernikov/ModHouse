@@ -58,6 +58,13 @@ func (e *Engine) begin(ctx context.Context, opts []RunOption, validate bool) (*r
 		e.opts.logger.WarnContext(ctx, "ClickHouse release not tested by modhouse",
 			"version", srv.Version, "tested", strings.Join(server.Tested, ", "))
 	}
+	for _, name := range rep.Modules {
+		if m := p.Module(name); m.Lock != nil && server.OtherMajor(m.Lock.ServerVersion, srv.Version) {
+			e.opts.logger.WarnContext(ctx, "schema.lock was written by another major version of ClickHouse: "+
+				"its graph was proven there (run schema refresh on this version to prove it here)",
+				"module", name, "lock", m.Lock.ServerVersion, "server", srv.Version)
+		}
+	}
 
 	return &run{e: e, ro: ro, p: p, order: rep.Modules, srv: srv, st: state.New(e.db, e.stateConfig(srv))}, nil
 }

@@ -221,56 +221,194 @@ func TestSplitArgs(t *testing.T) {
 	}
 }
 
-func TestTreeRefs(t *testing.T) {
-	// EXPLAIN QUERY TREE of ClickHouse 25.3 (native protocol: quotes unescaped).
-	lines := []string{
-		"QUERY id: 0",
-		"  PROJECTION",
-		"    LIST id: 1, nodes: 2",
-		"      FUNCTION id: 4, function_name: dictGet, function_type: ordinary, result_type: String",
-		"        ARGUMENTS",
-		"          LIST id: 5, nodes: 3",
-		"            CONSTANT id: 6, constant_value: 'probe.d', constant_value_type: String",
-		"            CONSTANT id: 7, constant_value: 'v', constant_value_type: String",
-		"      FUNCTION id: 9, function_name: concat, function_type: ordinary, result_type: String",
-		"        ARGUMENTS",
-		"          LIST id: 10, nodes: 1",
-		"            CONSTANT id: 11, constant_value: 'probe.not_a_ref', constant_value_type: String",
-		"  JOIN TREE",
-		"    JOIN id: 12, strictness: ALL, kind: INNER",
-		"      LEFT TABLE EXPRESSION",
-		"        TABLE id: 3, alias: __table1, table_name: probe.t1",
-		"      RIGHT TABLE EXPRESSION",
-		"        TABLE_FUNCTION id: 13, alias: __table2, table_function_name: dictionary",
-		"          ARGUMENTS",
-		`            LIST id: 14, nodes: 1`,
-		`            CONSTANT id: 15, constant_value: \'d2\', constant_value_type: String`,
-		"  WHERE",
-		"    FUNCTION id: 16, function_name: in, function_type: ordinary, result_type: UInt8",
-		"      TABLE id: 17, table_name: other.t9",
-		"      TABLE id: 18, alias: __table4, table_name: probe.v",
-		"      TABLE_FUNCTION id: 19, alias: __table5, table_function_name: probe.pv",
-		"      TABLE_FUNCTION id: 20, alias: __table6, table_function_name: pv2",
-		"      TABLE_FUNCTION id: 21, alias: __table7, table_function_name: other.pv",
+func TestGraphScan(t *testing.T) {
+	g := &Graph{Database: "probe", Objects: map[string]*Object{}}
+	for name, create := range map[string]string{
+		"t1": showTable, "t2": "CREATE TABLE probe.t2 (id UInt64) ENGINE = Memory", "k": showKafka,
+		"mv": showMV, "rmv": showRMV, "v": showView, "d": showDict,
+		"x": "CREATE VIEW probe.x AS SELECT dictGet('probe.d', 'v', id), dictGet('gone', 'v', id) FROM t1 " +
+			"JOIN other.t9 USING id JOIN numbers(3) USING id JOIN pv(a = 1) USING id",
+		"pv": "CREATE VIEW probe.pv AS SELECT id FROM probe.t1 WHERE id = {a:UInt64}",
+	} {
+		g.Objects[name] = &Object{Name: name, Create: create}
 	}
-	got := treeRefs(lines, "probe")
-	want := []string{"d", "t1", "d2", "", "v", "pv", "pv2", ""}
+	g.Objects["mv"].FiresOn = []string{"k"}
+	g.Objects["mv"].Engine, g.Objects["rmv"].Engine = engineMV, engineMV
+	for _, o := range g.Objects {
+		g.scan(o)
+	}
+	edges := func(es []Edge) string {
+		out := make([]string, 0, len(es))
+		for _, e := range es {
+			out = append(out, string(e.Kind)+":"+e.To)
+		}
+
+		return strings.Join(out, " ")
+	}
+	for name, want := range map[string]string{
+		"mv":  "to:t2 fires_on:k",
+		"rmv": "to:t1 ref:t2",
+		"d":   "source:t1",
+		"x":   "dict:d ref:t1 ref:pv",
+	} {
+		if got := edges(g.Objects[name].Refs); got != want {
+			t.Errorf("%s: refs %q, want %q", name, got, want)
+		}
+	}
+	x := g.Objects["x"]
+	if got := edges(x.External); got != "ref:other.t9" {
+		t.Errorf("external %q", got)
+	}
+	if got := edges(x.Missing); got != "dict:gone" {
+		t.Errorf("missing %q", got)
+	}
+	if !g.Objects["rmv"].IsRMV() || g.Objects["rmv"].IsMV() || !g.Objects["mv"].IsMV() {
+		t.Error("IsMV / IsRMV")
+	}
+}
+
+func TestGraphCheck(t *testing.T) {
+	g := &Graph{Database: "p", Objects: map[string]*Object{
+		"t":  {Name: "t", Create: "CREATE TABLE p.t (a UInt8) ENGINE = Memory"},
+		"d":  {Name: "d", Create: "CREATE DICTIONARY p.d (a UInt8) PRIMARY KEY a SOURCE(CLICKHOUSE(TABLE 't'))"},
+		"v":  {Name: "v", Create: "CREATE VIEW p.v AS SELECT dictGet(concat('d', ''), 'a', 1)", Loading: []string{"d"}},
+		"mv": {Name: "mv", Create: "CREATE MATERIALIZED VIEW p.mv TO p.t AS SELECT 1 AS a", Target: "t2"},
+	}}
+	g.Objects["mv"].FiresOn = []string{"t"}
+	for _, o := range g.Objects {
+		g.scan(o)
+	}
+	got := make([]string, 0, 4)
+	for _, p := range g.Check(nil) {
+		got = append(got, p.Object+": "+p.Text)
+	}
+	want := []string{
+		"mv: the server records a dependency on t (system.tables.dependencies) that the scan of its DDL does not find",
+		"mv: the server records a dependency on t2 (system.tables.target_table) that the scan of its DDL does not find",
+		"v: dictGet() with a computed name",
+		"v: the server records a dependency on d (system.tables.loading_dependencies) that the scan of its DDL does not find",
+	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("treeRefs = %q, want %q", got, want)
+		t.Errorf("problems\n got %q\nwant %q", got, want)
+	}
+	if n := len(g.Check(map[string]bool{"v": true})); n != 2 {
+		t.Errorf("opaque v: %d problems, want 2 (mv)", n)
 	}
 }
 
 func TestMVTarget(t *testing.T) {
 	for ddl, want := range map[string]string{
-		showMV:  "probe.t2",
-		showRMV: "probe.t1",
-		"CREATE MATERIALIZED VIEW probe.x TO probe.`a b` (`id` UInt64) AS SELECT 1":                       "probe.a b",
-		"CREATE MATERIALIZED VIEW `p``q`.x REFRESH EVERY 1 HOUR TO `p``q`.t (`id` UInt64) AS SELECT 1":    "p`q.t",
+		showMV:  "t2",
+		showRMV: "t1",
+		"CREATE MATERIALIZED VIEW probe.x TO probe.`a b` (`id` UInt64) AS SELECT 1":                       "a b",
+		"CREATE MATERIALIZED VIEW `p``q`.x REFRESH EVERY 1 HOUR TO `p``q`.t (`id` UInt64) AS SELECT 1":    "t",
 		"CREATE MATERIALIZED VIEW probe.x (`id` UInt64) ENGINE = MergeTree ORDER BY id AS SELECT 1 TO":    "",
 		"CREATE MATERIALIZED VIEW probe.x REFRESH EVERY 1 HOUR (`id` UInt64) ENGINE = Memory AS SELECT 1": "",
 	} {
-		if got := mvTargetRef(ddl); got != want {
-			t.Errorf("mvTargetRef(%q) = %q, want %q", ddl, got, want)
+		if got := mvTarget(ddl); got != want {
+			t.Errorf("mvTarget(%q) = %q, want %q", ddl, got, want)
 		}
+	}
+}
+
+func TestClassesAndCycles(t *testing.T) {
+	obj := func(name, engine, create string, firesOn ...string) *Object {
+		return &Object{Name: name, Engine: engine, Create: create, FiresOn: firesOn}
+	}
+	g := &Graph{Database: "p", Objects: map[string]*Object{}}
+	for _, o := range []*Object{
+		obj("t", "MergeTree", "CREATE TABLE p.t (a UInt8) ENGINE = MergeTree"),
+		obj("k", "Kafka", "CREATE TABLE p.k (a UInt8) ENGINE = Kafka"),
+		obj("pg", "MaterializedPostgreSQL", "CREATE TABLE p.pg (a UInt8) ENGINE = MaterializedPostgreSQL"),
+		obj("odd", "FutureEngine", "CREATE TABLE p.odd (a UInt8) ENGINE = FutureEngine"),
+		obj("r", engineMV, "CREATE MATERIALIZED VIEW p.r REFRESH EVERY 1 HOUR ENGINE = Memory AS SELECT a FROM p.t"),
+		obj("re", engineMV, "CREATE MATERIALIZED VIEW p.re REFRESH EVERY 1 HOUR ENGINE = Memory EMPTY AS SELECT a FROM p.t"),
+		obj("m_t", engineMV, "CREATE MATERIALIZED VIEW p.m_t TO p.t AS SELECT a FROM p.t", "t"),
+		obj("m_k", engineMV, "CREATE MATERIALIZED VIEW p.m_k TO p.t AS SELECT a FROM p.k", "k"),
+		obj("m_pg", engineMV, "CREATE MATERIALIZED VIEW p.m_pg TO p.t AS SELECT a FROM p.pg", "pg"),
+		obj("m_odd", engineMV, "CREATE MATERIALIZED VIEW p.m_odd TO p.t AS SELECT a FROM p.odd", "odd"),
+		obj("m_r", engineMV, "CREATE MATERIALIZED VIEW p.m_r TO p.t AS SELECT a FROM p.r", "r"),
+		obj("m_re", engineMV, "CREATE MATERIALIZED VIEW p.m_re TO p.t AS SELECT a FROM p.re", "re"),
+		obj("v", engineView, "CREATE VIEW p.v AS SELECT a FROM p.t"),
+		obj("d", "Dictionary", "CREATE DICTIONARY p.d (a UInt8) PRIMARY KEY a SOURCE(CLICKHOUSE(TABLE 't'))"),
+	} {
+		g.Objects[o.Name] = o
+	}
+	for _, o := range g.Objects {
+		g.scan(o)
+	}
+	re := g.Objects["re"]
+	re.Empty = true // from the schema file: the server does not keep EMPTY
+	passive := func(e string) bool { return e == "MergeTree" || e == "Memory" || e == "Kafka" }
+	cc := ClassConfig{Passive: passive, Streaming: func(e string) bool { return e == "Kafka" }}
+	classes := g.Classes(cc)
+	for name, want := range map[string]Class{
+		"t": Passive, "k": Passive, "v": Passive, "d": Passive, "pg": Initiator, "odd": Initiator,
+		"r": Initiator, "m_t": Trigger, "m_k": Initiator, "m_pg": Initiator, "m_odd": Initiator, "m_r": Initiator,
+	} {
+		if classes[name].Class != want {
+			t.Errorf("%s: %s (%s), want %s", name, classes[name].Class, classes[name].Why, want)
+		}
+	}
+	problems, warnings := g.Cycles(cc)
+	render := func(ps []Problem) string {
+		out := make([]string, 0, len(ps))
+		for _, p := range ps {
+			out = append(out, p.Object)
+		}
+
+		return strings.Join(out, " ")
+	}
+	if got := render(problems); got != "m_pg m_r" {
+		t.Errorf("problems %q, want m_pg m_r", got)
+	}
+	if got := render(warnings); got != "m_odd" {
+		t.Errorf("warnings %q, want m_odd", got)
+	}
+	cc.Opaque = map[string]bool{"m_r": true}
+	if c := g.Classes(cc)["m_r"]; c.Class != Initiator || !strings.Contains(c.Why, "opaque") {
+		t.Errorf("opaque m_r: %+v", c)
+	}
+}
+
+func TestUnsafeFlow(t *testing.T) {
+	g := &Graph{Database: "p", Objects: map[string]*Object{}}
+	for _, o := range []*Object{
+		{Name: "t", Engine: "MergeTree", Create: "CREATE TABLE p.t (a UInt8) ENGINE = MergeTree"},
+		{Name: "t2", Engine: "MergeTree", Create: "CREATE TABLE p.t2 (a UInt8) ENGINE = MergeTree"},
+		{Name: "t3", Engine: "MergeTree", Create: "CREATE TABLE p.t3 (a UInt8) ENGINE = MergeTree"},
+		{Name: "t4", Engine: "MergeTree", Create: "CREATE TABLE p.t4 (a UInt8) ENGINE = MergeTree"},
+		{Name: "sink", Engine: "Kafka", Create: "CREATE TABLE p.sink (a UInt8) ENGINE = Kafka"},
+		{Name: "dh", Engine: "Dictionary", Create: "CREATE DICTIONARY p.dh (a UInt8) PRIMARY KEY a " +
+			"SOURCE(HTTP(URL 'http://x' FORMAT 'TSV'))"},
+		{
+			Name: "m_sink", Engine: engineMV, Create: "CREATE MATERIALIZED VIEW p.m_sink TO p.sink AS SELECT a FROM p.t2",
+			FiresOn: []string{"t2"},
+		},
+		{
+			Name: "m_ok", Engine: engineMV, Create: "CREATE MATERIALIZED VIEW p.m_ok TO p.t2 AS SELECT a FROM p.t",
+			FiresOn: []string{"t"},
+		},
+		{Name: "m_dict", Engine: engineMV, Create: "CREATE MATERIALIZED VIEW p.m_dict TO p.t4 AS " +
+			"SELECT dictGet('p.dh', 'a', a) AS a FROM p.t3", FiresOn: []string{"t3"}},
+	} {
+		g.Objects[o.Name] = o
+	}
+	for _, o := range g.Objects {
+		g.scan(o)
+	}
+	local := func(e string) bool { return e == "MergeTree" }
+	for name, want := range map[string]string{
+		"t4": "",
+		"t":  "the flow writes into sink (engine Kafka)", // t → m_ok → t2 → m_sink → sink
+		"t2": "the flow writes into sink (engine Kafka)",
+		"t3": "m_dict reads dictionary dh with a source outside this server",
+	} {
+		if got := g.Unsafe(name, local); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+	if got := sortedKeys(g.Fires("t")); fmt.Sprint(got) != "[m_ok m_sink]" {
+		t.Errorf("fires %v", got)
 	}
 }

@@ -1,8 +1,9 @@
-version: 2
-server_version: "25.8.33.6"
+version: 3
+server_version: "26.8.36.3"
 objects:
   customers:
     kind: table
+    class: passive
     ddl: |-
       CREATE TABLE customers
       (
@@ -16,6 +17,8 @@ objects:
       SETTINGS index_granularity = 8192
   customers_dict:
     kind: dictionary
+    class: passive
+    after: {customers: source}
     ddl: |-
       CREATE DICTIONARY customers_dict
       (
@@ -29,6 +32,7 @@ objects:
       LAYOUT(HASHED())
   orders:
     kind: table
+    class: passive
     ddl: |-
       CREATE TABLE orders
       (
@@ -44,6 +48,8 @@ objects:
       SETTINGS index_granularity = 8192
   orders_enriched:
     kind: view
+    class: passive
+    after: {customers_dict: dict, orders: ref}
     ddl: |-
       CREATE VIEW orders_enriched
       (
@@ -66,6 +72,7 @@ objects:
       FROM orders AS o
   orders_queue:
     kind: table
+    class: passive
     ddl: |-
       CREATE TABLE orders_queue
       (
@@ -78,6 +85,8 @@ objects:
       SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow'
   orders_queue_mv:
     kind: materialized_view
+    class: initiator
+    after: {orders: to, orders_queue: fires_on}
     ddl: |-
       CREATE MATERIALIZED VIEW orders_queue_mv TO orders
       (

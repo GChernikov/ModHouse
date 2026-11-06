@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -166,9 +165,9 @@ func (s *Suite) Execute(ctx context.Context) (*Report, error) {
 	for _, t := range tables {
 		existing[t.Name] = true
 	}
-	var deps *ddl.Dependencies
+	var deps *ddl.Graph
 	if eng.RuleEnabled("layer_dependencies") {
-		if deps, err = ddl.ReadDependencies(ctx, s.DB); err != nil {
+		if deps, err = ddl.ReadGraph(ctx, s.DB); err != nil {
 			return nil, err
 		}
 	}
@@ -194,7 +193,7 @@ type runner struct {
 }
 
 func (r *runner) module(ctx context.Context, mr *ModuleReport, m modhouse.InventoryModule, t *moduleTests,
-	existing map[string]bool, deps *ddl.Dependencies, // nil: layer_dependencies is disabled
+	existing map[string]bool, deps *ddl.Graph, // nil: layer_dependencies is disabled
 ) error {
 	timeout := r.s.Timeout
 	if timeout == 0 {
@@ -226,28 +225,19 @@ func (r *runner) module(ctx context.Context, mr *ModuleReport, m modhouse.Invent
 }
 
 // layers checks that every object of the module depends only on objects of the module
-// and of its transitive depends_on, and on no object of another private module.
-func (r *runner) layers(m modhouse.InventoryModule, deps *ddl.Dependencies) []Case {
-	objects := make(map[string]bool)
-	for o := range deps.On {
-		objects[o] = r.inv.Owners[o] == m.Name
-	}
-	for o := range deps.Errors {
-		objects[o] = r.inv.Owners[o] == m.Name
-	}
-	for o := range deps.Unexplained {
-		objects[o] = r.inv.Owners[o] == m.Name
-	}
+// and of its transitive depends_on, and on no object of another private module. The
+// dependencies are the references of the object graph (docs/spec/TESTS_FORMAT.md,
+// "Layer dependencies"); an object with a reference the graph cannot resolve (declared
+// opaque) is skipped with the reason.
+func (r *runner) layers(m modhouse.InventoryModule, g *ddl.Graph) []Case {
 	var out []Case
-	for _, obj := range slices.Sorted(maps.Keys(objects)) {
-		if !objects[obj] {
+	for _, obj := range g.Names() {
+		o := g.Objects[obj]
+		if r.inv.Owners[obj] != m.Name || len(o.Refs) == 0 && len(o.Refusals) == 0 {
 			continue
 		}
 		var problems []string
-		if err := deps.Errors[obj]; err != nil {
-			problems = append(problems, "cannot read dependencies: "+err.Error())
-		}
-		for _, dep := range deps.On[obj] {
+		for _, dep := range o.RefNames() {
 			owner, ok := r.inv.Owners[dep]
 			switch {
 			case !ok || owner == m.Name:
@@ -260,8 +250,8 @@ func (r *runner) layers(m modhouse.InventoryModule, deps *ddl.Dependencies) []Ca
 			}
 		}
 		k := Case{Name: "layer/" + obj, Failure: strings.Join(problems, "\n")}
-		if reason, ok := deps.Unexplained[obj]; ok && k.Failure == "" {
-			k.Skipped = "the dependencies of its SELECT cannot be read on this server: " + reason
+		if len(o.Refusals) > 0 && k.Failure == "" {
+			k.Skipped = "a reference cannot be resolved statically: " + o.Refusals[0].What
 		}
 		out = append(out, k)
 	}
