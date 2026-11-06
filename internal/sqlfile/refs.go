@@ -427,6 +427,9 @@ func (s *scanner) table(i int, kind RefKind) {
 // tableFunction records a call in a table position: a parameterised view or a table
 // function (kept by the caller only when an object of that name exists).
 func (s *scanner) tableFunction(db, name string, kind RefKind, line int) {
+	if db == "" && strings.Contains(name, ".") {
+		db, name = splitName(name) // 25.8 prints `db.pv`(…) for a qualified call
+	}
 	if db == "" {
 		if advice, ok := refusedTableFunctions[name]; ok {
 			s.refuse(line, "table function "+name+"()", advice)

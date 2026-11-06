@@ -258,3 +258,83 @@ func TestGraphExternalReferences(t *testing.T) {
 		t.Fatalf("want a preflight error for nodb.t only, got %v", err)
 	}
 }
+
+// An RMV calling a parameterised view by its bare name: at CREATE the server qualifies
+// table names but not the call, and the refresh resolves it against the default database
+// on 25.5 (fails), in the RMV's database on 26.8. schema refresh must agree with the
+// server on every version, and 25.5 must fail (SERVER_FACTS, addendum "facts behind the
+// H3 graph").
+func TestGraphBareParameterisedViewInRMV(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	ctx := context.Background()
+	files := map[string]string{
+		"01_table/t.sql":   "CREATE TABLE IF NOT EXISTS t@on (k UInt64) ENGINE = MergeTree ORDER BY k",
+		"01_table/out.sql": "CREATE TABLE IF NOT EXISTS out@on (k UInt64) ENGINE = MergeTree ORDER BY k",
+		"03_view/pv.sql":   "CREATE OR REPLACE VIEW pv@on AS SELECT k FROM t WHERE k < {n:UInt64}",
+		"05_rmv/r.sql":     "CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR TO out AS SELECT k FROM pv(n = 10)",
+	}
+
+	// What the server does: the same objects created by plain SQL in their database.
+	db := chtest.Database(t, env)
+	for _, f := range []string{"01_table/t.sql", "01_table/out.sql", "03_view/pv.sql", "05_rmv/r.sql"} {
+		if _, err := db.ExecContext(ctx, string(graphFS(env, map[string]string{f: files[f]})["g/schema/"+f].Data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, waitErr := db.ExecContext(ctx, "SYSTEM WAIT VIEW `"+dbName(t, db)+"`.r")
+	serverFails := waitErr != nil
+	var version string
+	if err := db.QueryRowContext(ctx, "SELECT version()").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	reason := ""
+	if waitErr != nil {
+		reason, _, _ = strings.Cut(waitErr.Error(), ", Stack trace")
+	}
+	t.Logf("ClickHouse %s: refresh of a bare parameterised-view call fails: %v %s", version, serverFails, reason)
+	if strings.HasPrefix(version, "25.5.") && !serverFails {
+		t.Error("25.5 refreshed a bare parameterised-view call; SERVER_FACTS says it fails")
+	}
+
+	_, err := refresh(t, env, graphFS(env, files))
+	if !serverFails {
+		if err != nil {
+			t.Fatalf("the server refreshes it, refresh fails: %v", err)
+		}
+
+		return
+	}
+	got := problems(t, err)
+	wantProblem(t, got, "g/schema/05_rmv/r.sql: r", "the first refresh fails")
+	wantProblem(t, got, "g/schema/05_rmv/r.sql: r", "pv")
+
+	qualified := maps.Clone(files)
+	qualified["05_rmv/r.sql"] = "CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR TO out " +
+		"AS SELECT k FROM ${CH_DB}.pv(n = 10)"
+	if _, err := refresh(t, env, graphFS(env, qualified)); err != nil {
+		t.Fatalf("qualified call: %v", err)
+	}
+}
+
+// The QUERY of a CLICKHOUSE dictionary source runs in the default database of the source
+// user, not in DB: an unqualified table does not load (here the user's default is
+// "default"), a qualified one does.
+func TestGraphUnqualifiedDictionaryQuery(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	dict := func(from string) map[string]string {
+		return map[string]string{
+			"01_table/t.sql": "CREATE TABLE IF NOT EXISTS t@on (k UInt64, v String) ENGINE = MergeTree ORDER BY k",
+			"02_dict/d.sql": "CREATE DICTIONARY IF NOT EXISTS d@on (k UInt64, v String) PRIMARY KEY k " +
+				"SOURCE(CLICKHOUSE(DB '${CH_DB}' USER 'default' PASSWORD '${CH_PASSWORD}' " +
+				"QUERY 'SELECT k, v FROM " + from + "')) LIFETIME(0) LAYOUT(HASHED())",
+		}
+	}
+	_, err := refresh(t, env, graphFS(env, dict("t")))
+	got := problems(t, err)
+	wantProblem(t, got, "g/schema/02_dict/d.sql: d", "the dictionary does not load")
+	if _, err := refresh(t, env, graphFS(env, dict("${CH_DB}.t"))); err != nil {
+		t.Fatalf("qualified QUERY: %v", err)
+	}
+}

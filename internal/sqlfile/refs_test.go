@@ -99,6 +99,10 @@ func TestScanRefs(t *testing.T) {
 				"JOIN numbers(10) USING number JOIN view(SELECT x FROM t) USING x",
 			[]string{"ref:pv", "ref:numbers", "ref:t"},
 		},
+		{
+			"qualified parameterised view call as 25.8 prints it", "CREATE VIEW v AS SELECT k FROM `p.pv`(n = 10)",
+			[]string{"ref:p.pv"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := ScanRefs(tc.sql)
