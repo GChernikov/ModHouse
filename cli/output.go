@@ -211,10 +211,19 @@ func printStatus(w io.Writer, st *modhouse.Status) {
 }
 
 func printDump(w io.Writer, d *modhouse.Dump, dir string) {
+	verbatim := 0
 	for _, f := range d.Files {
+		if f.Verbatim {
+			verbatim++
+
+			continue
+		}
 		fprintf(w, "%s (%s)\n", f.Path, f.Kind)
 	}
-	fprintf(w, "%d object(s) of %s written to %s\n", len(d.Files), d.Module, dir)
+	fprintf(w, "%d object(s) of %s written to %s, %d unchanged kept verbatim\n", len(d.Files), d.Module, dir, verbatim)
+	for _, r := range d.Restore {
+		fprintf(w, "restore %s:%d  %s\n  %s\n", r.Path, r.Line, r.Text, r.Reason)
+	}
 }
 
 func printDiff(w io.Writer, rep *modhouse.DiffReport) {

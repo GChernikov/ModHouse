@@ -26,15 +26,9 @@ vars:
 # How `dump` and `schema refresh` write live objects back as files.
 dump:
   database_var: CH_DB                # the database name inside string literals → ${CH_DB}
-  vars: [TOPIC_PREFIX]               # glued to topic names → ${TOPIC_PREFIX}
   # {uuid}, not {table}: the Keeper path stays with the table when a migration recreates
   # it with EXCHANGE TABLES (docs/guides/MIGRATION_PLAYBOOK.md).
   replicated_args: "'/clickhouse/{cluster}/tables/{uuid}', '{replica}'"
-  replace:
-    - pattern: "PASSWORD '\\[HIDDEN\\]'"
-      replacement: "PASSWORD '${CH_PASSWORD}'"
-    - pattern: "kafka_broker_list = '[^']*'"
-      replacement: "kafka_broker_list = '${KAFKA_BROKERS}'"
 
 # Names carry their kind (docs/guides/POLICY.md, "Naming"), after the module prefix:
 # reports__mv_daily_revenue. Optional: without it any name passes.

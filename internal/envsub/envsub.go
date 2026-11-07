@@ -30,13 +30,14 @@ type Placeholder struct {
 // Scan returns all placeholders in src in order of appearance. Escaped $${ are skipped.
 func Scan(src string) []Placeholder {
 	var out []Placeholder
-	walk(src, func(string) {}, func(p Placeholder) { out = append(out, p) })
+	walk(src, func(string) {}, func(p Placeholder, _ int) { out = append(out, p) })
 
 	return out
 }
 
 // walk splits src into literal text (with $${ already unescaped) and placeholders.
-func walk(src string, text func(string), placeholder func(Placeholder)) {
+// The offset passed with a placeholder is the index of its $ in src.
+func walk(src string, text func(string), placeholder func(Placeholder, int)) {
 	line := 1
 	last := 0
 	for i := 0; i < len(src); i++ {
@@ -51,14 +52,14 @@ func walk(src string, text func(string), placeholder func(Placeholder)) {
 			text(src[last:i])
 			end := strings.IndexAny(src[i+2:], "}\n")
 			if end < 0 || src[i+2+end] == '\n' {
-				placeholder(Placeholder{Name: unterminated(src[i:]), Line: line})
+				placeholder(Placeholder{Name: unterminated(src[i:]), Line: line}, i)
 				last = i
 				i++
 
 				continue
 			}
 			name := src[i+2 : i+2+end]
-			placeholder(Placeholder{Name: name, Line: line, Valid: ValidName(name)})
+			placeholder(Placeholder{Name: name, Line: line, Valid: ValidName(name)}, i)
 			i += 2 + end
 			last = i + 1
 		}
@@ -100,13 +101,19 @@ func (e *Error) Error() string {
 // All malformed and undefined placeholders are reported together; an unterminated
 // placeholder is kept as text.
 func Expand(src string, lookup Lookup) (string, error) {
+	return ExpandAt(src, func(name string, _ int) (string, bool) { return lookup(name) })
+}
+
+// ExpandAt is Expand with a lookup that also gets the offset of the placeholder in src
+// (e.g. to substitute differently inside string literals).
+func ExpandAt(src string, lookup func(name string, off int) (string, bool)) (string, error) {
 	var (
 		b    strings.Builder
 		errs []error
 	)
 	b.Grow(len(src))
-	walk(src, func(s string) { b.WriteString(s) }, func(p Placeholder) {
-		switch v, ok := lookup(p.Name); {
+	walk(src, func(s string) { b.WriteString(s) }, func(p Placeholder, off int) {
+		switch v, ok := lookup(p.Name, off); {
 		case !p.Valid:
 			errs = append(errs, &Error{Name: p.Name, Line: p.Line, Malformed: true})
 		case !ok:

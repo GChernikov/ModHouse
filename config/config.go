@@ -128,7 +128,8 @@ type Dump struct {
 	Replace        []Replace `yaml:"replace"`
 	DatabaseVar    string    `yaml:"database_var"`
 	ReplicatedArgs string    `yaml:"replicated_args"`
-	Vars           []string  `yaml:"vars"`
+	// Vars is no longer supported; kept to explain the error.
+	Vars []string `yaml:"vars"`
 }
 
 // Replace is a dump.replace rule.
@@ -332,10 +333,9 @@ func (c *Config) check() error {
 				name))
 		}
 	}
-	for _, name := range c.Dump.Vars {
-		if !envsub.ValidName(name) {
-			errs = append(errs, fmt.Errorf("%w: dump.vars: invalid variable name %q", ErrInvalid, name))
-		}
+	if c.Dump.Vars != nil {
+		errs = append(errs, fmt.Errorf("%w: dump.vars is removed: schema refresh keeps unchanged files verbatim "+
+			"and dumps changed objects with sentinel values (docs/guides/CONFIGURATION.md)", ErrInvalid))
 	}
 	for i, p := range c.Adopt.Preconditions {
 		if p.Name == "" || p.Query == "" {

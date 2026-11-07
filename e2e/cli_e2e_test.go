@@ -31,7 +31,7 @@ type target struct {
 	p           *project
 	env         chtest.Env
 	db          *sql.DB
-	topicPrefix string // value of TOPIC_PREFIX (dump.vars)
+	topicPrefix string // value of TOPIC_PREFIX
 	config      string // --config; empty: modhouse.yaml of the project
 }
 
@@ -59,12 +59,6 @@ vars:
   TOPIC_PREFIX: "${E2E_TOPIC_PREFIX}"
 dump:
   database_var: CH_DB
-  vars: [TOPIC_PREFIX]
-  replace:
-    - pattern: "PASSWORD '\\[HIDDEN\\]'"
-      replacement: "PASSWORD '${CH_PASSWORD}'"
-    - pattern: "kafka_broker_list = '[^']*'"
-      replacement: "kafka_broker_list = '${KAFKA_BROKERS}'"
 `)
 	for path, sql := range map[string]string{
 		"shop/schema/orders.sql": "CREATE TABLE IF NOT EXISTS orders@on (id UInt64, amount Decimal(18, 2)) " +
@@ -370,7 +364,7 @@ func TestCLI(t *testing.T) {
 	}
 
 	// adopt a database that has the schema but no modhouse state, on an environment
-	// where the topic prefix (dump.vars) is empty: the schema.lock of the refresh holds.
+	// where the topic prefix is empty: the schema.lock of the refresh holds.
 	d := p.database()
 	d.topicPrefix = ""
 	d.ok("install")
@@ -382,9 +376,17 @@ func TestCLI(t *testing.T) {
 	d.ok("adopt", "--module", "shop")
 	contains(t, d.ok("install"), "reports: bootstrap")
 	contains(t, d.ok("status"), "shop: installed", "reports: installed")
-	// With an empty topic prefix dump would lose its placeholder.
-	contains(t, d.expect(1, "dump", "--module", "shop", "--out", filepath.Join(t.TempDir(), "schema")),
-		"dump.vars must have non-empty values for the dump: TOPIC_PREFIX")
+	// schema refresh with an empty topic prefix keeps every file and the lock as they are.
+	before := map[string]string{}
+	for _, f := range []string{"schema/kafka/orders_queue.sql", "schema/orders.sql", "schema.lock"} {
+		before[f] = p.read("modules/shop/" + f)
+	}
+	contains(t, d.ok("schema", "refresh", "--module", "shop", "--base-ref", "base"), "9 unchanged kept verbatim")
+	for f, content := range before {
+		if got := p.read("modules/shop/" + f); got != content {
+			t.Errorf("%s changed by schema refresh with an empty prefix:\n%s", f, got)
+		}
+	}
 
 	contains(t, a.ok("unlock"), "the lock was free")
 }

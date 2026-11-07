@@ -617,3 +617,30 @@ func RefNames(refs []Ref) []string {
 
 	return slices.Compact(out)
 }
+
+// QueryAt returns the offset of the AS that starts the query of a CREATE (outside
+// parentheses), -1 when there is none.
+func QueryAt(src string) int {
+	var toks []Token
+	for _, t := range Lex(src) {
+		if t.Kind != Comment {
+			toks = append(toks, t)
+		}
+	}
+	if len(toks) == 0 || !toks[0].Is(kwCreate) {
+		return -1
+	}
+	depth := 0
+	for i, t := range toks {
+		switch {
+		case t.Is("("):
+			depth++
+		case t.Is(")"):
+			depth--
+		case depth == 0 && t.Is("AS") && startsQuery(toks, i+1):
+			return t.Off
+		}
+	}
+
+	return -1
+}

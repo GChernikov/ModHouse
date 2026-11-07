@@ -1,0 +1,1 @@
+shop/schema/shop_d.sql:2: [hidden_password] PASSWORD '[HIDDEN]' is what the server shows, not the password: write the placeholder of the password (e.g. '${CLICKHOUSE_PASSWORD}')

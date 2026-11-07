@@ -59,7 +59,24 @@ func (a *app) writeDump(eng *modhouse.Engine, d *modhouse.Dump, out string) erro
 		return err
 	}
 
-	return a.output(d, func(w io.Writer) { printDump(w, d, out) }, "json")
+	if err := a.output(d, func(w io.Writer) { printDump(w, d, out) }, "json"); err != nil {
+		return err
+	}
+
+	return restoreFindings(d)
+}
+
+// errRestore is the finding of a dump with placeholders to write by hand.
+var errRestore = errors.New("write the placeholders listed above by hand, then run schema refresh again")
+
+func restoreFindings(ds ...*modhouse.Dump) error {
+	for _, d := range ds {
+		if len(d.Restore) > 0 {
+			return findings(errRestore)
+		}
+	}
+
+	return nil
 }
 
 // saveDump writes the dump and returns the schema directory written.
@@ -153,8 +170,8 @@ func (a *app) schemaCommand() *cobra.Command {
 			}
 			var ds []*modhouse.Dump
 			var eng *modhouse.Engine
-			err = a.scratch(cmd.Context(), func(db *sql.DB) error {
-				if eng, err = a.newEngine(db); err != nil {
+			err = a.scratch(cmd.Context(), func(db *sql.DB, more modhouse.NewDatabase) error {
+				if eng, err = a.newEngine(db, modhouse.WithScratch(more)); err != nil {
 					return err
 				}
 				ds, err = eng.RefreshSchemas(cmd.Context(), base, modules...)
@@ -171,11 +188,16 @@ func (a *app) schemaCommand() *cobra.Command {
 				}
 			}
 
-			return a.output(ds, func(w io.Writer) {
+			err = a.output(ds, func(w io.Writer) {
 				for i, d := range ds {
 					printDump(w, d, dirs[i])
 				}
 			}, "json")
+			if err != nil {
+				return err
+			}
+
+			return restoreFindings(ds...)
 		},
 	}
 	refresh.Flags().StringSliceVar(&modules, "module", nil,
@@ -187,8 +209,9 @@ func (a *app) schemaCommand() *cobra.Command {
 	return cmd
 }
 
-// scratch runs fn on a new scratch database (test_environment only) and drops it.
-func (a *app) scratch(ctx context.Context, fn func(db *sql.DB) error) (err error) {
+// scratch runs fn on a new scratch database (test_environment only) and drops it; more
+// creates further scratch databases.
+func (a *app) scratch(ctx context.Context, fn func(db *sql.DB, more modhouse.NewDatabase) error) (err error) {
 	c, err := a.config()
 	if err != nil {
 		return err
@@ -212,5 +235,15 @@ func (a *app) scratch(ctx context.Context, fn func(db *sql.DB) error) (err error
 	a.logger.InfoContext(ctx, "scratch database", "name", s.Name)
 	defer func() { err = errors.Join(err, s.Close()) }() //nolint:contextcheck // see Scratch.Close
 
-	return fn(s.DB)
+	more := func(ctx context.Context) (*sql.DB, func() error, error) {
+		next, err := env.Create(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		a.logger.InfoContext(ctx, "scratch database", "name", next.Name)
+
+		return next.DB, next.Close, nil
+	}
+
+	return fn(s.DB, more)
 }

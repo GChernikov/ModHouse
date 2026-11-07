@@ -90,7 +90,6 @@ func (c *Config) adopt() modhouse.AdoptConfig {
 func (c *Config) dump() modhouse.DumpConfig {
 	d := modhouse.DumpConfig{
 		DatabaseVar: c.Dump.DatabaseVar, ReplicatedArgs: c.Dump.ReplicatedArgs,
-		Vars: c.Dump.Vars,
 	}
 	for _, r := range c.Dump.Replace {
 		d.Replace = append(d.Replace, modhouse.ReplaceRule{Pattern: r.Pattern, Replacement: r.Replacement})

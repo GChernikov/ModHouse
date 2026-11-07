@@ -102,6 +102,7 @@ func (f *fixture) engineOn(t *testing.T, db *sql.DB, fsys fstest.MapFS, opts ...
 	base := []modhouse.Option{
 		modhouse.WithAllowRollback(true), modhouse.WithAppliedBy("test"),
 		modhouse.WithGroups(modhouse.Group{Path: "07_sink", Tags: []string{"external"}}),
+		scratchDatabases(t, f.env),
 	}
 	if f.env.IsCluster() {
 		base = append(base, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))

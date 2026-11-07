@@ -27,9 +27,7 @@ func newConsistencyEnv(t *testing.T) *consistencyEnv {
 	env := chtest.LoadEnv(t)
 	c := &consistencyEnv{env: env, opts: []modhouse.Option{
 		modhouse.WithVars(modhouse.Vars{"CH_DB": "unused", "CH_PASSWORD": "modhouse"}),
-		modhouse.WithDump(modhouse.DumpConfig{DatabaseVar: "CH_DB", Replace: []modhouse.ReplaceRule{
-			{Pattern: `PASSWORD '\[HIDDEN\]'`, Replacement: "PASSWORD '${CH_PASSWORD}'"},
-		}}),
+		modhouse.WithDump(modhouse.DumpConfig{DatabaseVar: "CH_DB"}),
 	}}
 	cluster := ""
 	if env.IsCluster() {
@@ -38,6 +36,7 @@ func newConsistencyEnv(t *testing.T) *consistencyEnv {
 		c.opts = append(c.opts, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
 	}
 	c.newDB = modhousetest.ScratchDatabases(chtest.Open(t, env), cluster, chtest.Opener(env))
+	c.opts = append(c.opts, modhouse.WithScratch(c.newDB))
 
 	return c
 }

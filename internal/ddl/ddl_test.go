@@ -1,10 +1,12 @@
 package ddl
 
 import (
-	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/gchernikov/modhouse/internal/envsub"
 )
 
 // SHOW CREATE output of ClickHouse 25.3 for database "probe".
@@ -195,37 +197,84 @@ func TestTransform(t *testing.T) {
 		}
 	}
 
-	if _, err := Transform(showDict, TransformOptions{DB: "probe"}); !errors.Is(err, ErrHiddenPassword) {
-		t.Fatalf("want ErrHiddenPassword, got %v", err)
+	// A hidden password stays: Bindings or the author restore it (Restores).
+	if got, err := Transform(showDict, TransformOptions{DB: "probe"}); err != nil || !strings.Contains(got, "'[HIDDEN]'") {
+		t.Fatalf("hidden password: %q %v", got, err)
 	}
 }
 
-// TestLockDDL: the values the project marks as environment-dependent become
-// placeholders; a literal ${ is escaped.
+// TestLockDDL: sentinels and the project rules become placeholders; a literal ${ is
+// escaped.
 func TestLockDDL(t *testing.T) {
 	broker, err := CompileRule(`kafka_broker_list = '[^']*'`, `kafka_broker_list = '${KAFKA_BROKER_LIST}'`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	in := "CREATE TABLE k\n(\n    `id` UInt64 DEFAULT '${x}'\n)\nENGINE = Kafka\n" +
-		"SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = 'dev.limits'"
+		"SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = '__modhouse_TOPIC_PREFIX_end__limits'"
 	want := "CREATE TABLE k\n(\n    `id` UInt64 DEFAULT '$${x}'\n)\nENGINE = Kafka\n" +
 		"SETTINGS kafka_broker_list = '${KAFKA_BROKER_LIST}', kafka_topic_list = '${TOPIC_PREFIX}limits'"
-	if got := LockDDL(in, []Rule{broker}, []Var{{Name: "TOPIC_PREFIX", Value: "dev."}}); got != want {
+	if got := LockDDL(in, []Rule{broker}); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }
 
-func TestReverseVars(t *testing.T) {
-	vars := []Var{
-		{Name: "TOPIC_PREFIX", Value: "dev."}, {Name: "GROUP_PREFIX", Value: "dev.grp-"}, {Name: "EMPTY", Value: ""},
+// TestBindings: a setting bound to a variable in the sources gets the placeholder back
+// when the value matches; the single PASSWORD literal of the sources replaces
+// '[HIDDEN]'; what is left is listed by Restores.
+func TestBindings(t *testing.T) {
+	b := SourceBindings(
+		"CREATE TABLE k (a String) ENGINE = Kafka SETTINGS kafka_topic_list = 'x = ${N}', "+
+			"kafka_num_consumers = ${N} -- kafka_max_block_size = ${M}\n",
+		"ALTER TABLE k MODIFY SETTING kafka_poll_max_batch_size = ${A}, kafka_skip_broken_messages = ${A}",
+		"CREATE TABLE k2 (a String) ENGINE = Kafka SETTINGS kafka_poll_max_batch_size = ${B}",
+		"CREATE DICTIONARY d (k UInt64) PRIMARY KEY k SOURCE(CLICKHOUSE(USER 'u' PASSWORD '${PW}'))",
+	)
+	want := map[string]string{"kafka_num_consumers": "N", "kafka_poll_max_batch_size": "", "kafka_skip_broken_messages": "A"}
+	if !reflect.DeepEqual(b.Settings, want) || b.Password != "'${PW}'" {
+		t.Fatalf("bindings %v %q", b.Settings, b.Password)
 	}
-	in := "CREATE TABLE k (`dev.x` UInt8) ENGINE = Kafka SETTINGS kafka_topic_list = 'dev.limits', " +
-		"kafka_group_name = 'dev.grp-dwh'"
-	want := "CREATE TABLE k (`dev.x` UInt8) ENGINE = Kafka SETTINGS kafka_topic_list = '${TOPIC_PREFIX}limits', " +
-		"kafka_group_name = '${GROUP_PREFIX}dwh'"
-	if got := ReverseVars(in, vars); got != want {
-		t.Fatalf("got  %s\nwant %s", got, want)
+	lookup := envsub.MapLookup(map[string]string{"N": "1", "A": "7"})
+	in := "CREATE TABLE k (`a` String) ENGINE = Kafka SETTINGS kafka_topic_list = 'kafka_num_consumers = 1', " +
+		"kafka_num_consumers = 1, kafka_skip_broken_messages = 8;\n" +
+		"CREATE DICTIONARY d (`k` UInt64) PRIMARY KEY k\nSOURCE(CLICKHOUSE(USER 'u' PASSWORD '[HIDDEN]'));\n"
+	got := b.Apply(in, lookup)
+	wantDDL := "CREATE TABLE k (`a` String) ENGINE = Kafka SETTINGS kafka_topic_list = 'kafka_num_consumers = 1', " +
+		"kafka_num_consumers = ${N}, kafka_skip_broken_messages = 8;\n" +
+		"CREATE DICTIONARY d (`k` UInt64) PRIMARY KEY k\nSOURCE(CLICKHOUSE(USER 'u' PASSWORD '${PW}'));\n"
+	if got != wantDDL {
+		t.Fatalf("Apply:\n got %s\nwant %s", got, wantDDL)
+	}
+	project := SourceBindings("CREATE TABLE x (a String) ENGINE = Kafka SETTINGS kafka_num_consumers = ${N}")
+	rs := Restores(in, project, lookup)
+	if len(rs) != 2 || rs[0].Line != 1 || rs[1].Line != 3 || !strings.HasPrefix(rs[1].Text, "SOURCE(") {
+		t.Fatalf("Restores %+v", rs)
+	}
+	if rs := Restores(got, project, lookup); len(rs) != 0 {
+		t.Fatalf("Restores after Apply %+v", rs)
+	}
+}
+
+// TestBindingsEmpty: EMPTY of a refreshable view comes back from its source.
+func TestBindingsEmpty(t *testing.T) {
+	b := SourceBindings("CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR APPEND TO t EMPTY AS SELECT 1 AS n")
+	in := "CREATE MATERIALIZED VIEW IF NOT EXISTS r\nREFRESH EVERY 1 HOUR APPEND TO t\n(\n    `n` UInt8\n)\nAS SELECT 1 AS n;\n"
+	want := "CREATE MATERIALIZED VIEW IF NOT EXISTS r\nREFRESH EVERY 1 HOUR APPEND TO t\n(\n    `n` UInt8\n)\nEMPTY AS SELECT 1 AS n;\n"
+	if got := b.Apply(in, envsub.MapLookup(nil)); got != want {
+		t.Fatalf("got %q", got)
+	}
+	if got := b.Apply(want, envsub.MapLookup(nil)); got != want {
+		t.Fatalf("twice: %q", got)
+	}
+	if got := SourceBindings("CREATE TABLE e (a UInt8) ENGINE = Memory").Apply(in, envsub.MapLookup(nil)); got != in {
+		t.Fatalf("without EMPTY in the source: %q", got)
+	}
+}
+
+func TestUnSentinel(t *testing.T) {
+	in := "'" + Sentinel("TOPIC_PREFIX") + "x', '" + Sentinel("A_") + "__" + Sentinel("B") + "', '__modhouse_lower_end__'"
+	if got, want := UnSentinel(in), "'${TOPIC_PREFIX}x', '${A_}__${B}', '__modhouse_lower_end__'"; got != want {
+		t.Fatalf("got %s want %s", got, want)
 	}
 }
 

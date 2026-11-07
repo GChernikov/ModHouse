@@ -134,6 +134,7 @@ func Builtin() []Rule {
 		uniqueObjectNames{},
 		noSet{},
 		naming{},
+		hiddenPassword{},
 	}
 }
 

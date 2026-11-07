@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
@@ -27,7 +28,21 @@ func Checksum(raw []byte) string {
 // A SET statement is an error (ErrSet). Errors are reported with line numbers of the
 // raw file.
 func Prepare(raw string, lookup envsub.Lookup) (string, error) {
-	src, err := envsub.Expand(raw, lookup)
+	return PrepareQuoted(raw, lookup, lookup)
+}
+
+// PrepareQuoted is Prepare with placeholders inside single-quoted string literals
+// substituted via quoted (schema refresh: sentinel values, docs/DESIGN.md "Schema
+// refresh").
+func PrepareQuoted(raw string, lookup, quoted envsub.Lookup) (string, error) {
+	inString := InString(raw)
+	src, err := envsub.ExpandAt(raw, func(name string, off int) (string, bool) {
+		if inString(off) {
+			return quoted(name)
+		}
+
+		return lookup(name)
+	})
 	if err != nil {
 		return "", err
 	}
@@ -104,4 +119,20 @@ func HasDown(raw string) bool {
 	}
 
 	return false
+}
+
+// InString returns whether an offset of src is inside a single-quoted string literal.
+func InString(src string) func(off int) bool {
+	var spans []Token
+	for _, t := range Lex(src) {
+		if t.Kind == String && strings.HasPrefix(t.Text, "'") {
+			spans = append(spans, t)
+		}
+	}
+
+	return func(off int) bool {
+		i := sort.Search(len(spans), func(i int) bool { return spans[i].End > off })
+
+		return i < len(spans) && spans[i].Off < off
+	}
 }

@@ -382,3 +382,29 @@ func Writes(s Statement) bool {
 
 	return false
 }
+
+// Alters reports whether the statement is ALTER TABLE of the object name (also
+// qualified with a database or a ${VAR} placeholder).
+func Alters(s Statement, name string) bool {
+	toks := s.Tokens[:0:0]
+	for _, t := range s.Tokens {
+		if t.Kind != Comment {
+			toks = append(toks, t)
+		}
+	}
+	if len(toks) < 3 || !toks[0].Is("ALTER") || !toks[1].Is("TABLE") {
+		return false
+	}
+	i := 2
+	if i+1 < len(toks) && toks[i].Is("IF") && toks[i+1].Is("EXISTS") {
+		i += 2
+	}
+	switch {
+	case i+4 < len(toks) && toks[i].Is("$") && toks[i+1].Is("{") && toks[i+3].Is("}") && toks[i+4].Is("."):
+		i += 5
+	case i+1 < len(toks) && toks[i+1].Is("."):
+		i += 2
+	}
+
+	return i < len(toks) && (toks[i].Kind == Word || toks[i].Kind == Ident) && toks[i].Value == name
+}

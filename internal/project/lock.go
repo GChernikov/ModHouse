@@ -36,8 +36,8 @@ type LockObject struct {
 	// After maps every object the object references to the kind of reference (ref,
 	// fires_on, to, dict, …); objects of another database as db.name.
 	After map[string]string `yaml:"after,omitempty"`
-	// DDL is the canonical DDL; values of dump.vars and dump.replace rules are ${NAME}
-	// placeholders, a literal ${ is written $${.
+	// DDL is the canonical DDL; variables (from sentinel values, the sources of the
+	// object) and dump.replace rules are ${NAME} placeholders, a literal ${ is written $${.
 	DDL string `yaml:"ddl"`
 }
 

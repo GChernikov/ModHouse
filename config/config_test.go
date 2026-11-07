@@ -93,7 +93,7 @@ func TestParseErrors(t *testing.T) {
 		"bad lock":     {"lock: {enabled: sometimes}", "auto, true or false"},
 		"bad duration": {"lock: {ttl: 5}", "invalid duration"},
 		"bad var":      {"vars: {lower: x}", "lower"},
-		"bad dump var": {"dump: {vars: [lower]}", "dump.vars"},
+		"dump vars":    {"dump: {vars: [A]}", "dump.vars is removed"},
 		"dsn and hosts": {
 			"connection: {dsn: 'clickhouse://h', hosts: [h]}", "either dsn or hosts",
 		},

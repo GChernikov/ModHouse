@@ -299,3 +299,31 @@ func TestParseCreateOf(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+func TestAlters(t *testing.T) {
+	for src, want := range map[string]bool{
+		"ALTER TABLE x ADD COLUMN a UInt8":                                true,
+		"ALTER TABLE IF EXISTS db.x ON CLUSTER c MODIFY SETTING a = ${N}": true,
+		"ALTER TABLE ${CLICKHOUSE_DB}.x MODIFY SETTING a = 1":             true,
+		"alter table `x` drop column a":                                   true,
+		"ALTER TABLE y ADD COLUMN x UInt8":                                false,
+		"ALTER TABLE x_new ADD COLUMN a UInt8":                            false,
+		"CREATE TABLE x (a UInt8) ENGINE = Memory":                        false,
+	} {
+		if got := Alters(Statements(src)[0], "x"); got != want {
+			t.Errorf("%s: %v", src, got)
+		}
+	}
+}
+
+func TestPrepareQuoted(t *testing.T) {
+	lookup := envsub.MapLookup(map[string]string{"N": "1", "P": "dev_"})
+	quoted := envsub.MapLookup(map[string]string{"N": "__N__", "P": "__P__"})
+	got, err := PrepareQuoted("SELECT ${N}, '${P}x' -- '${N}\n", lookup, quoted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "-- +goose Up\nSELECT 1, '__P__x'; -- '1\n"; got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}

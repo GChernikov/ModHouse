@@ -43,9 +43,9 @@ func TestCanonicalDatabaseNamedLikeColumn(t *testing.T) {
 	diffOK(t, a, b)
 }
 
-// TestSchemaLockEnvironment: schema.lock holds canonical DDL with the values of
-// dump.vars as placeholders; another environment (an empty prefix) compares by
-// expanding them with its values, and a real difference is reported as a diff.
+// TestSchemaLockEnvironment: schema.lock written by schema refresh holds canonical DDL
+// with placeholders (sentinel values); another environment (an empty prefix) compares
+// by expanding them with its values, and a real difference is reported as a diff.
 func TestSchemaLockEnvironment(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -53,18 +53,12 @@ func TestSchemaLockEnvironment(t *testing.T) {
 		"m/schema/01_table/t.sql": f.sql("CREATE TABLE IF NOT EXISTS t%s (id UInt64, v UInt32) " +
 			"ENGINE = ReplacingMergeTree(v) ORDER BY id COMMENT '${PREFIX}orders'"),
 	}
-	dump := modhouse.WithDump(modhouse.DumpConfig{Vars: []string{"PREFIX"}})
-	install(t, f.engine(t, dump, modhouse.WithVars(modhouse.Vars{"PREFIX": "dev_"})))
-	d, err := f.engine(t, dump, modhouse.WithVars(modhouse.Vars{"PREFIX": "dev_"})).Dump(context.Background(), "m")
-	if err != nil {
-		t.Fatal(err)
+	f.engine(t, modhouse.WithVars(modhouse.Vars{"PREFIX": "dev_"})) // schema refresh writes the lock
+	lock := f.fs["m/schema.lock"]
+	if text := string(lock.Data); !strings.Contains(text, "COMMENT '${PREFIX}orders'") ||
+		strings.Contains(text, "dev_") || !strings.Contains(text, "server_version") {
+		t.Fatalf("schema.lock:\n%s", text)
 	}
-	ddl := d.Lock.Objects["t"].DDL
-	if !strings.Contains(ddl, "COMMENT '${PREFIX}orders'") || strings.Contains(ddl, dbName(t, f.db)) ||
-		d.Lock.ServerVersion == "" {
-		t.Fatalf("lock entry: %q (server %q)", ddl, d.Lock.ServerVersion)
-	}
-	lock := file(string(d.Lock.Marshal()))
 
 	other := func(t *testing.T, comment string, v string) error {
 		t.Helper()
@@ -74,7 +68,7 @@ func TestSchemaLockEnvironment(t *testing.T) {
 		g.fs = fstest.MapFS{"m/schema/01_table/t.sql": f.fs["m/schema/01_table/t.sql"], "m/schema.lock": lock}
 		g.locked = true
 
-		return g.engine(t, dump, modhouse.WithVars(modhouse.Vars{"PREFIX": v})).CheckSchemaLock(context.Background())
+		return g.engine(t, modhouse.WithVars(modhouse.Vars{"PREFIX": v})).CheckSchemaLock(context.Background())
 	}
 	t.Run("empty prefix", func(t *testing.T) {
 		t.Parallel()

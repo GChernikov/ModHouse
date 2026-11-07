@@ -11,7 +11,6 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
-	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/loader"
 	"github.com/gchernikov/modhouse/internal/rules"
 	"github.com/gchernikov/modhouse/internal/state"
@@ -37,11 +36,6 @@ func New(db *sql.DB, fsys fs.FS, opts ...Option) (*Engine, error) {
 	if _, err := state.DDLSettings(o.topology.IsCluster(), o.topology.Settings); err != nil {
 		return nil, err
 	}
-	for _, name := range o.dump.Vars {
-		if !envsub.ValidName(name) {
-			return nil, fmt.Errorf("dump.vars: %w %q", ErrInvalidVarName, name)
-		}
-	}
 	for _, r := range o.dump.Replace {
 		rule, err := ddl.CompileRule(r.Pattern, r.Replacement)
 		if err != nil {
@@ -56,20 +50,6 @@ func New(db *sql.DB, fsys fs.FS, opts ...Option) (*Engine, error) {
 	}
 
 	return &Engine{db: db, fsys: fsys, opts: o}, nil
-}
-
-// dumpVars returns dump.vars with their values from the VarSource (undefined = empty).
-func (e *Engine) dumpVars() []ddl.Var {
-	out := make([]ddl.Var, 0, len(e.opts.dump.Vars))
-	for _, name := range e.opts.dump.Vars {
-		v := ddl.Var{Name: name}
-		if e.opts.vars != nil {
-			v.Value, _ = e.opts.vars.LookupVar(name)
-		}
-		out = append(out, v)
-	}
-
-	return out
 }
 
 // Load reads the project.

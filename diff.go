@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/envsub"
 )
 
 // DiffReport is the result of Diff.
@@ -125,9 +126,12 @@ func (e *Engine) RefreshSchema(ctx context.Context, base fs.FS, module string) (
 // RefreshSchemas regenerates schema/ and schema.lock of several modules with one
 // scratch install (docs/spec/CLI.md, "schema refresh"): InstallScratch of the modules
 // (with their dependencies) from base, recording which module created each object
-// (Owners), the proof of the object graph against the server (GraphError), then Dump
-// of each module in the order given. Without modules: every module
-// with schema files. The caller creates and drops the scratch database.
+// (Owners), the proof of the object graph against the server (GraphError), then the
+// dump of each module in the order given. An object whose canonical DDL equals its
+// schema.lock entry keeps its file and entry verbatim; the others are dumped, from a
+// second install with sentinel values (WithScratch) when the sources have variables
+// (docs/DESIGN.md, "Schema refresh"). Without modules: every module with schema files.
+// The caller creates and drops the scratch database.
 func (e *Engine) RefreshSchemas(ctx context.Context, base fs.FS, modules ...string) ([]*Dump, error) {
 	if len(modules) == 0 {
 		p, err := e.Load()
@@ -154,16 +158,128 @@ func (e *Engine) RefreshSchemas(ctx context.Context, base fs.FS, modules ...stri
 	if err := head.proveGraph(ctx); err != nil {
 		return nil, err
 	}
-	out := make([]*Dump, 0, len(modules))
+	ro := newRunOptions([]RunOption{Owners(owners)})
+	ro.keepUnchanged = true
+	var (
+		p       *Project
+		out     = make([]*Dump, 0, len(modules))
+		changed bool
+	)
 	for _, m := range modules {
-		d, err := head.Dump(ctx, m, Owners(owners))
-		if err != nil {
+		var d *Dump
+		if p, d, err = head.dump(ctx, m, ro); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
+		changed = changed || len(d.changed) > 0
+	}
+	if changed {
+		vars, err := e.sourceVars(base)
+		if err != nil {
+			return nil, err
+		}
+		if vars {
+			if err := head.sentinelDump(ctx, base, modules, p, out); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, d := range out {
+		head.bind(p, d)
+		// The version that wrote the entries: kept when every entry is kept.
+		if m := p.Module(d.Module); len(d.changed) == 0 && m.Lock != nil {
+			d.Lock.ServerVersion = m.Lock.ServerVersion
+		}
 	}
 
 	return out, nil
+}
+
+// ErrNoScratch is returned by RefreshSchemas when objects changed, the sources have
+// variables and the Engine has no WithScratch.
+var ErrNoScratch = errors.New("schema refresh needs a second scratch database (WithScratch): " +
+	"objects changed and the sources have variables")
+
+// sentinelDump installs the modules again into a second scratch database with sentinel
+// values for the placeholders inside string literals and dumps the changed objects of
+// the dumps from there: their placeholders come back without guessing. Classes and
+// references stay those of the first install (e's database).
+func (e *Engine) sentinelDump(ctx context.Context, base fs.FS, modules []string, p *Project, dumps []*Dump,
+) (err error) {
+	if e.opts.scratch == nil {
+		return ErrNoScratch
+	}
+	db, drop, err := e.opts.scratch(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, drop()) }()
+	sen := &Engine{db: db, fsys: e.fsys, opts: e.opts}
+	sen.opts.sentinels = true
+	if err := sen.InstallScratch(ctx, base, Modules(modules...)); err != nil {
+		return fmt.Errorf("install with sentinel values: %w", err)
+	}
+	sh, err := sen.scratchEngine(ctx)
+	if err != nil {
+		return err
+	}
+	_, g, err := e.lockFacts(ctx)
+	if err != nil {
+		return err
+	}
+	classes := g.Classes(e.opts.classConfig())
+	for _, d := range dumps {
+		names := slices.Sorted(maps.Keys(d.changed))
+		if err := sh.dumpTables(ctx, p.Module(d.Module), names, classes, g, d, false); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// sourceVars reports whether a SQL file of the project or of base (nil: none) has a
+// placeholder other than DumpConfig.DatabaseVar.
+func (e *Engine) sourceVars(base fs.FS) (bool, error) {
+	p, err := e.Load()
+	if err != nil {
+		return false, err
+	}
+	projects := []*Project{p}
+	if base != nil {
+		bp, err := (&Engine{fsys: base, opts: e.opts}).Load()
+		switch {
+		case errors.Is(err, ErrNoModules):
+		case err != nil:
+			return false, fmt.Errorf("base: %w", err)
+		default:
+			projects = append(projects, bp)
+		}
+	}
+	for _, p := range projects {
+		for _, m := range p.Modules {
+			for _, f := range m.SQLFiles() {
+				for _, ph := range envsub.Scan(string(f.Content)) {
+					if ph.Name != e.opts.dump.DatabaseVar {
+						return true, nil
+					}
+				}
+			}
+		}
+	}
+
+	return false, nil
+}
+
+// sentinel is the lookup of the sentinel install: ddl.Sentinel for every defined
+// variable except DumpConfig.DatabaseVar.
+func (e *Engine) sentinel(name string) (string, bool) {
+	v, ok := e.opts.vars.LookupVar(name)
+	if !ok || name == e.opts.dump.DatabaseVar {
+		return v, ok
+	}
+
+	return ddl.Sentinel(name), true
 }
 
 // ErrNoSchema is returned by RefreshSchemas when no module has schema files.

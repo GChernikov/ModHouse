@@ -22,7 +22,7 @@ const DefaultParallel = 4
 
 // NewDatabase creates an empty scratch database and returns a connection to it and a
 // function that drops it.
-type NewDatabase func(ctx context.Context) (*sql.DB, func() error, error)
+type NewDatabase = modhouse.NewDatabase
 
 // Consistency checks schema(base) + migrations(head) == schema(head)
 // (docs/spec/TESTS_FORMAT.md, "check consistency"): database A gets schema/ of base and

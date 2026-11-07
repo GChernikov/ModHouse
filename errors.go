@@ -34,15 +34,6 @@ var (
 	// ErrNothingToRollBack is returned by Rollback without a version when no migration
 	// is applied.
 	ErrNothingToRollBack = errors.New("no applied migration to roll back")
-	// ErrInvalidVarName is returned by New for a dump.vars name that is not
-	// ^[A-Z][A-Z0-9_]*$.
-	ErrInvalidVarName = errors.New("invalid variable name")
-	// ErrEmptyDumpVar is returned by Dump when a variable of dump.vars is empty or
-	// undefined: its placeholder could not be written back.
-	ErrEmptyDumpVar = errors.New("dump.vars must have non-empty values for the dump")
-	// ErrAmbiguousVars is returned by Dump when variables of dump.vars have the same
-	// value: the dump cannot tell which placeholder to write.
-	ErrAmbiguousVars = errors.New("dump.vars have the same value; give them distinct values for the dump")
 	// ErrReferenceCycle is returned when the references of schema objects form a cycle:
 	// no order creates each after what it references.
 	ErrReferenceCycle = errors.New("the references of these objects form a cycle")

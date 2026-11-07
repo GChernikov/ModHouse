@@ -70,16 +70,14 @@ func dbName(t *testing.T, db *sql.DB) string {
 	return name
 }
 
-// shopEngine connects an Engine to db with the variables and dump rules of the shop.
+// shopEngine connects an Engine to db with the variables of the shop.
 func shopEngine(t *testing.T, env chtest.Env, db *sql.DB, fsys fstest.MapFS, opts ...modhouse.Option) *modhouse.Engine {
 	t.Helper()
 	base := []modhouse.Option{
 		modhouse.WithAppliedBy("test"),
 		modhouse.WithVars(modhouse.Vars{"CH_DB": dbName(t, db), "CH_PASSWORD": "modhouse", "KAFKA_BROKERS": "kafka:9092"}),
-		modhouse.WithDump(modhouse.DumpConfig{DatabaseVar: "CH_DB", Replace: []modhouse.ReplaceRule{
-			{Pattern: `PASSWORD '\[HIDDEN\]'`, Replacement: "PASSWORD '${CH_PASSWORD}'"},
-			{Pattern: `kafka_broker_list = '[^']*'`, Replacement: "kafka_broker_list = '${KAFKA_BROKERS}'"},
-		}}),
+		modhouse.WithDump(modhouse.DumpConfig{DatabaseVar: "CH_DB"}),
+		scratchDatabases(t, env),
 	}
 	if env.IsCluster() {
 		base = append(base, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
@@ -219,14 +217,10 @@ func TestDumpReproducesSchema(t *testing.T) {
 		t.Fatalf("lock differs between databases:\n%s\n%s", again.Lock.Marshal(), d.Lock.Marshal())
 	}
 
-	// Without a rule for the hidden password the dump fails.
-	noRules, err := modhouse.New(a, fsys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = noRules.Dump(ctx, "shop")
-	if !errors.Is(err, modhouse.ErrHiddenPassword) || !strings.Contains(err.Error(), "orders_dict") {
-		t.Fatalf("want ErrHiddenPassword for orders_dict, got %v", err)
+	// The hidden password comes from the source of the dictionary; without a source it
+	// is listed to restore (TestRefreshVerbatimAndSentinels).
+	if !strings.Contains(dict, "PASSWORD '${CH_PASSWORD}'") || len(d.Restore) != 0 {
+		t.Fatalf("password not restored (%+v):\n%s", d.Restore, dict)
 	}
 
 	// Write replaces schema/ and the lock on disk.

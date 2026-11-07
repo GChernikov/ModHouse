@@ -2,6 +2,8 @@ package modhouse
 
 import (
 	"cmp"
+	"context"
+	"database/sql"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -50,6 +52,10 @@ type options struct {
 	dump          DumpConfig
 	dumpRules     []ddl.Rule // compiled dump.Replace, set by New
 	graph         GraphConfig
+	scratch       NewDatabase
+	// sentinels: placeholders inside string literals get ddl.Sentinel values (the second
+	// install of schema refresh), except DumpConfig.DatabaseVar.
+	sentinels bool
 }
 
 func defaultOptions() options {
@@ -136,12 +142,6 @@ type DumpConfig struct {
 	// CLICKHOUSE_DB. Empty keeps the name (prefixes outside literals are always
 	// stripped).
 	DatabaseVar string
-	// Vars are variables whose values dump turns back into ${NAME} inside string
-	// literals, e.g. Kafka topic and group prefixes (values from WithVars, longest
-	// first), in the schema files and in schema.lock. Comparing with schema.lock expands
-	// the placeholders with the values of the environment checked, so adopt works on
-	// every environment, also where a value is empty.
-	Vars []string
 }
 
 // ReplaceRule is a regular expression rewrite; in Replacement ${NAME} is a variable
@@ -234,6 +234,15 @@ func WithAppliedBy(id string) Option { return func(o *options) { o.appliedBy = i
 // WithDump configures Dump and schema.lock.
 func WithDump(c DumpConfig) Option { return func(o *options) { o.dump = c } }
 
+// NewDatabase creates an empty scratch database and returns a connection to it and a
+// function that drops it.
+type NewDatabase func(ctx context.Context) (*sql.DB, func() error, error)
+
+// WithScratch gives schema refresh a second scratch database when objects changed and
+// the sources have variables: they are installed again with sentinel values to dump
+// placeholders (docs/DESIGN.md, "Schema refresh").
+func WithScratch(newDB NewDatabase) Option { return func(o *options) { o.scratch = newDB } }
+
 // GraphConfig configures the object graph (graph in modhouse.yaml; docs/DESIGN.md,
 // "Order"). Engine names are path.Match patterns.
 type GraphConfig struct {
@@ -312,6 +321,7 @@ type runOptions struct {
 	owners           map[string]string
 	explain          bool
 	sourceOrder      bool
+	keepUnchanged    bool
 }
 
 // Explain makes Plan / Install explain the objects of the modules they bootstrap: the

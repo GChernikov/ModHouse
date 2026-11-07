@@ -3,16 +3,15 @@
 package e2e_test
 
 import (
-	"maps"
+	"bytes"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
-	"github.com/gchernikov/modhouse/internal/ddl"
-	cproject "github.com/gchernikov/modhouse/internal/project"
 )
 
 // exampleDir is examples/shop; the binary runs there, so that check consistency
@@ -35,7 +34,7 @@ func TestExampleShop(t *testing.T) {
 	}
 	p.dir = dir
 	d := p.database()
-	d.config = exampleConfig(t, dir, d)
+	d.config = exampleConfig(t, dir, filepath.Join(dir, "modules"), d)
 
 	d.ok("validate")
 	contains(t, d.ok("plan"), "mode: fresh", "shop: bootstrap", "reports: bootstrap", "tail: 2 object(s)")
@@ -53,36 +52,36 @@ func TestExampleShop(t *testing.T) {
 	d.ok("install")
 	d.ok("verify")
 
-	// The canonical DDL of the installed objects is the committed schema.lock, whatever
-	// version wrote it.
-	for _, m := range []string{"shop", "reports"} {
-		out := filepath.Join(t.TempDir(), "schema")
-		d.ok("dump", "--module", m, "--out", out)
-		data, err := os.ReadFile(filepath.Join(filepath.Dir(out), "schema.lock"))
-		if err != nil {
-			t.Fatal(err)
+	// schema refresh keeps every file and schema.lock byte for byte, also on a server of
+	// another version than the one that wrote the lock. It writes into a copy (a git
+	// repository of the example as it is: environments of ci-local run at the same time).
+	copyDir := t.TempDir()
+	if out, err := exec.CommandContext(t.Context(), "cp", "-R", filepath.Join(dir, "modules"), copyDir).
+		CombinedOutput(); err != nil {
+		t.Fatalf("copy: %v\n%s", err, out)
+	}
+	for _, args := range [][]string{
+		{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "commit", "-qm", "example"},
+	} {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = copyDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
-		got, err := cproject.ParseLock(data)
-		if err != nil {
-			t.Fatal(err)
+	}
+	before := exampleFiles(t, copyDir)
+	example := d.config
+	d.config = exampleConfig(t, dir, filepath.Join(copyDir, "modules"), d)
+	contains(t, d.ok("schema", "refresh", "--base-ref", "HEAD"), "6 unchanged kept verbatim", "5 unchanged kept verbatim")
+	d.config = example
+	after := exampleFiles(t, copyDir)
+	for path, data := range before {
+		if !bytes.Equal(after[path], data) {
+			t.Errorf("schema refresh changed %s:\n%s", path, after[path])
 		}
-		want, err := cproject.ParseLock([]byte(p.read("modules/" + m + "/schema.lock")))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for name, o := range want.Objects {
-			g := got.Objects[name]
-			if g.DDL != o.DDL || g.Kind != o.Kind {
-				t.Errorf("schema.lock of %s, %s differs from a dump:\n%s", m, name, ddl.LineDiff(o.DDL, g.DDL))
-			}
-			if g.Class != o.Class || !maps.Equal(g.After, o.After) {
-				t.Errorf("schema.lock of %s, %s: class %s after %v, a dump has class %s after %v",
-					m, name, o.Class, o.After, g.Class, g.After)
-			}
-		}
-		if len(got.Objects) != len(want.Objects) {
-			t.Errorf("schema.lock of %s: %d objects, a dump has %d", m, len(want.Objects), len(got.Objects))
-		}
+	}
+	if len(after) != len(before) {
+		t.Errorf("schema refresh wrote %d files, the example has %d", len(after), len(before))
 	}
 
 	// schema/, migrations and schema.lock agree since the base ref (default HEAD: the
@@ -94,9 +93,31 @@ func TestExampleShop(t *testing.T) {
 	d.ok("check", "consistency", "--base-ref", base)
 }
 
+// exampleFiles returns the schema files and schema.lock of the modules under dir.
+func exampleFiles(t *testing.T, dir string) map[string][]byte {
+	t.Helper()
+	out := map[string][]byte{}
+	err := filepath.WalkDir(filepath.Join(dir, "modules"), func(path string, de os.DirEntry, err error) error {
+		if err != nil || de.IsDir() {
+			return err
+		}
+		if rel, _ := filepath.Rel(dir, path); strings.Contains(rel, "/schema/") || de.Name() == "schema.lock" {
+			out[path], err = os.ReadFile(path)
+		}
+
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return out
+}
+
 // exampleConfig writes the modhouse.yaml of the example with the connection of the
-// target database (and its password in the dictionary source) and returns its path.
-func exampleConfig(t *testing.T, dir string, d *target) string {
+// target database (and its password in the dictionary source) and modules_dir, and
+// returns its path.
+func exampleConfig(t *testing.T, dir, modules string, d *target) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, "modhouse.yaml"))
 	if err != nil {
@@ -113,7 +134,7 @@ func exampleConfig(t *testing.T, dir string, d *target) string {
 		"http_url: http://localhost:18123":                    "http_url: " + d.env.HTTPURL,
 		"CH_DB: shop":                                         "CH_DB: " + d.name(),
 		"CH_PASSWORD: shop":                                   "CH_PASSWORD: " + password,
-		"modules_dir: modules":                                "modules_dir: " + filepath.Join(dir, "modules"),
+		"modules_dir: modules":                                "modules_dir: " + modules,
 	} {
 		if strings.Count(cfg, old) != 1 {
 			t.Fatalf("examples/shop/modhouse.yaml: %q must occur once", old)
