@@ -1,4 +1,4 @@
-CREATE MATERIALIZED VIEW IF NOT EXISTS report_mv_daily_revenue ON CLUSTER '{cluster}' TO report_daily_revenue
+CREATE MATERIALIZED VIEW IF NOT EXISTS reports__mv_daily_revenue ON CLUSTER '{cluster}' TO reports__daily_revenue
 (
     `day` Date,
     `country` String,

@@ -1,12 +1,12 @@
 version: 4
 server_version: "26.8.36.3"
 objects:
-  report_customer_snapshots:
+  reports__customer_snapshots:
     kind: table
-    file: report_customer_snapshots.sql
+    file: reports__customer_snapshots.sql
     class: passive
     ddl: |-
-      CREATE TABLE report_customer_snapshots
+      CREATE TABLE reports__customer_snapshots
       (
           `snapshot_date` Date,
           `customer_id` UInt64,
@@ -17,12 +17,12 @@ objects:
       ENGINE = ReplicatedReplacingMergeTree('<path>', '<replica>', refreshed_at)
       ORDER BY (snapshot_date, customer_id)
       SETTINGS index_granularity = 8192
-  report_daily_revenue:
+  reports__daily_revenue:
     kind: table
-    file: report_daily_revenue.sql
+    file: reports__daily_revenue.sql
     class: passive
     ddl: |-
-      CREATE TABLE report_daily_revenue
+      CREATE TABLE reports__daily_revenue
       (
           `day` Date,
           `country` LowCardinality(String),
@@ -32,13 +32,13 @@ objects:
       ENGINE = ReplicatedSummingMergeTree('<path>', '<replica>')
       ORDER BY (day, country)
       SETTINGS index_granularity = 8192
-  report_mv_daily_revenue:
+  reports__mv_daily_revenue:
     kind: mv
-    file: report_mv_daily_revenue.sql
+    file: reports__mv_daily_revenue.sql
     class: trigger
-    after: {dict_customers: dict, orders: fires_on, report_daily_revenue: to}
+    after: {dict_customers: dict, orders: fires_on, reports__daily_revenue: to}
     ddl: |-
-      CREATE MATERIALIZED VIEW report_mv_daily_revenue TO report_daily_revenue
+      CREATE MATERIALIZED VIEW reports__mv_daily_revenue TO reports__daily_revenue
       (
           `day` Date,
           `country` String,
@@ -54,14 +54,14 @@ objects:
       GROUP BY
           day,
           country
-  report_rmv_customer_snapshots:
+  reports__rmv_customer_snapshots:
     kind: rmv
-    file: report_rmv_customer_snapshots.sql
+    file: reports__rmv_customer_snapshots.sql
     class: initiator
-    after: {dict_customers: dict, orders: ref, report_customer_snapshots: to}
+    after: {dict_customers: dict, orders: ref, reports__customer_snapshots: to}
     ddl: |-
-      CREATE MATERIALIZED VIEW report_rmv_customer_snapshots
-      REFRESH EVERY 1 DAY APPEND TO report_customer_snapshots
+      CREATE MATERIALIZED VIEW reports__rmv_customer_snapshots
+      REFRESH EVERY 1 DAY APPEND TO reports__customer_snapshots
       (
           `snapshot_date` Date,
           `customer_id` UInt64,
@@ -77,16 +77,16 @@ objects:
           now() AS refreshed_at
       FROM orders
       GROUP BY customer_id
-  report_v_revenue_by_period:
+  reports__v_revenue_by_period:
     kind: view
-    file: report_v_revenue_by_period.sql
+    file: reports__v_revenue_by_period.sql
     class: passive
-    after: {report_daily_revenue: ref}
+    after: {reports__daily_revenue: ref}
     ddl: |-
-      CREATE VIEW report_v_revenue_by_period
+      CREATE VIEW reports__v_revenue_by_period
       AS SELECT
           country,
           sum(revenue) AS revenue
-      FROM report_daily_revenue
+      FROM reports__daily_revenue
       WHERE (day >= {from:Date}) AND (day <= {to:Date})
       GROUP BY country

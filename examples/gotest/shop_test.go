@@ -111,7 +111,7 @@ func dailyRevenueTotals(ctx context.Context, t *testing.T, db *sql.DB) {
 		}
 	}
 	exec("TRUNCATE TABLE orders")
-	exec("TRUNCATE TABLE report_daily_revenue")
+	exec("TRUNCATE TABLE reports__daily_revenue")
 
 	want := make(map[string]decimal.Decimal)
 	start := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
@@ -137,7 +137,7 @@ func dailyRevenueTotals(ctx context.Context, t *testing.T, db *sql.DB) {
 		t.Fatal(err)
 	}
 
-	rows, err := db.QueryContext(ctx, "SELECT toString(day), sum(revenue) FROM report_daily_revenue GROUP BY day")
+	rows, err := db.QueryContext(ctx, "SELECT toString(day), sum(revenue) FROM reports__daily_revenue GROUP BY day")
 	if err != nil {
 		t.Fatal(err)
 	}

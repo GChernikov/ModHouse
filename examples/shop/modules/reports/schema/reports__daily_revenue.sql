@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS report_daily_revenue ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS reports__daily_revenue ON CLUSTER '{cluster}'
 (
     `day` Date,
     `country` LowCardinality(String),

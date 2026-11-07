@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS report_customer_snapshots ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS reports__customer_snapshots ON CLUSTER '{cluster}'
 (
     `snapshot_date` Date,
     `customer_id` UInt64,
