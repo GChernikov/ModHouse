@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"time"
@@ -35,6 +36,7 @@ type options struct {
 	topology      Topology
 	policies      []Policy
 	groups        []Group
+	naming        map[string]string
 	rules         []Rule
 	disabled      map[string]bool
 	vars          VarSource
@@ -162,6 +164,12 @@ func WithPolicies(policies ...Policy) Option {
 // subfolders included); a folder without a group is navigation only.
 func WithGroups(groups ...Group) Option {
 	return func(o *options) { o.groups = append(o.groups, groups...) }
+}
+
+// WithNaming sets the naming pattern of each object kind (path.Match, checked against
+// the name after the module prefix by rule naming); kinds without a pattern are free.
+func WithNaming(patterns map[string]string) Option {
+	return func(o *options) { o.naming = maps.Clone(patterns) }
 }
 
 // WithRules adds custom validation rules, run after the built-in ones.

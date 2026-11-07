@@ -95,6 +95,7 @@ func TestParseCreate(t *testing.T) {
 	for _, tt := range tests {
 		stmts := Statements(tt.sql)
 		got, ok := ParseCreate(stmts[0])
+		got.Off, got.End, got.At = 0, 0, 0 // TestTransform covers them
 		if ok != tt.ok || got != tt.want {
 			t.Errorf("%q:\n got %+v %v\nwant %+v %v", tt.sql, got, ok, tt.want, tt.ok)
 		}
@@ -140,11 +141,19 @@ func TestParseAlter(t *testing.T) {
 
 func TestHasOnCluster(t *testing.T) {
 	for sql, want := range map[string]bool{
-		"RENAME TABLE a TO b ON CLUSTER c":                        true,
-		"ALTER TABLE t ON CLUSTER c DROP COLUMN x":                true,
-		"CREATE VIEW v AS SELECT * FROM a JOIN b ON cluster = 1":  false,
-		"CREATE TABLE t (on_cluster UInt8) ENGINE = Memory":       false,
-		"-- ON CLUSTER\nCREATE TABLE t (x UInt8) ENGINE = Memory": false,
+		"RENAME TABLE a TO b ON CLUSTER c":                                                               true,
+		"ALTER TABLE t ON CLUSTER c DROP COLUMN x":                                                       true,
+		"CREATE VIEW v AS SELECT * FROM a JOIN b ON cluster = 1":                                         false,
+		"CREATE TABLE t (on_cluster UInt8) ENGINE = Memory":                                              false,
+		"-- ON CLUSTER\nCREATE TABLE t (x UInt8) ENGINE = Memory":                                        false,
+		"SYSTEM SYNC REPLICA ON CLUSTER c t":                                                             true,
+		"GRANT ON CLUSTER `c` SELECT ON db.t TO u":                                                       true,
+		"CREATE TABLE t ON CLUSTER '{cluster}' AS other":                                                 true,
+		"CREATE FUNCTION f ON CLUSTER c AS (x) -> x":                                                     true,
+		"DELETE FROM t ON CLUSTER c WHERE a = 1":                                                         true,
+		"CREATE TABLE t (a UInt8) ENGINE = Memory AS SELECT 1 FROM x JOIN y ON cluster c":                false,
+		"ALTER TABLE t DELETE WHERE id IN (SELECT 1 ON CLUSTER c)":                                       false,
+		"CREATE DICTIONARY d (k UInt64) PRIMARY KEY k SOURCE(CLICKHOUSE(QUERY 'SELECT 1 ON CLUSTER c'))": false,
 	} {
 		if got := HasOnCluster(Statements(sql)[0]); got != want {
 			t.Errorf("%q: got %v, want %v", sql, got, want)
@@ -264,5 +273,29 @@ func TestSourceAndWrites(t *testing.T) {
 	}
 	if !Writes(Statements("INSERT INTO t SELECT 1")[0]) || Writes(Statements("ALTER TABLE t ADD COLUMN a UInt8")[0]) {
 		t.Error("INSERT / ALTER")
+	}
+}
+
+func TestParseCreateOf(t *testing.T) {
+	for _, tc := range []struct {
+		sql, name, words string
+		ok, ifNotExists  bool
+	}{
+		{"CREATE WINDOW VIEW wv TO dst AS SELECT count() FROM src GROUP BY tumble(t, INTERVAL 1 SECOND)", "wv", "WINDOW VIEW", true, false},
+		{"CREATE LIVE VIEW IF NOT EXISTS db.lv WITH REFRESH 5 AS SELECT 1", "lv", "LIVE VIEW", true, true},
+		{"create masking policy `p` ON CLUSTER c ON t", "p", "MASKING POLICY", true, false},
+		{"CREATE VIEW view AS SELECT 1", "view", "", true, false}, // a modeled kind: ParseCreate
+		{"CREATE WINDOW VIEW other TO dst AS SELECT 1", "wv", "", false, false},
+		{"CREATE wv AS SELECT 1", "wv", "", false, false}, // no kind words
+		{"CREATE WINDOW VIEW IF NOT EXISTS other AS SELECT 1", "wv", "", false, false},
+	} {
+		c, ok := ParseCreateOf(Statements(tc.sql)[0], tc.name)
+		if ok != tc.ok || ok && (c.Words != tc.words || c.Name != tc.name || c.IfNotExists != tc.ifNotExists) {
+			t.Errorf("%s: %+v %v", tc.sql, c, ok)
+		}
+	}
+	c, _ := ParseCreateOf(Statements("CREATE WINDOW VIEW wv ON CLUSTER '{cluster}' TO dst AS SELECT 1")[0], "wv")
+	if c.Kind != Other || !c.OnCluster {
+		t.Errorf("%+v", c)
 	}
 }

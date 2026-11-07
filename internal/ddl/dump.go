@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // Rule is a project rewrite rule (dump.replace in modhouse.yaml).
@@ -88,18 +90,14 @@ type TransformOptions struct {
 	// Empty keeps them: they cannot be stripped like the prefixes outside literals,
 	// because a dictionary query does not resolve unqualified names in its DB.
 	DatabaseVar string
-	Rules       []Rule
+	// Name is the name of the object (the header is found by it).
+	Name  string
+	Rules []Rule
 	// Vars are reversed into placeholders after the rules (ReverseVars).
 	Vars []Var
 }
 
-var (
-	idempotentRe = regexp.MustCompile(`^(CREATE (?:TABLE|DICTIONARY|MATERIALIZED VIEW)) (?:IF NOT EXISTS )?`)
-	viewRe       = regexp.MustCompile(`^CREATE (?:OR REPLACE )?VIEW `)
-	headerNameRe = regexp.MustCompile(
-		"^(CREATE (?:OR REPLACE )?(?:TABLE|DICTIONARY|VIEW|MATERIALIZED VIEW)(?: IF NOT EXISTS)?) (`[^`]+`|\\S+)")
-	replicatedRe = regexp.MustCompile(`\bReplicated\w*MergeTree\(`)
-)
+var replicatedRe = regexp.MustCompile(`\bReplicated\w*MergeTree\(`)
 
 // Transform turns SHOW CREATE output into the content of a schema file
 // (docs/spec/CLI.md, "dump", built-in transforms).
@@ -107,12 +105,7 @@ func Transform(raw string, o TransformOptions) (string, error) {
 	// Literal ${ in the DDL must survive variable substitution.
 	ddl := strings.ReplaceAll(strings.TrimSpace(raw), "${", "$${")
 	ddl = rewriteDB(ddl, o.DB, o.DatabaseVar)
-	ddl = idempotentRe.ReplaceAllString(ddl, "$1 IF NOT EXISTS ")
-	ddl = viewRe.ReplaceAllString(ddl, "CREATE OR REPLACE VIEW ")
-	if o.OnCluster != "" {
-		cluster := "'" + strings.ReplaceAll(o.OnCluster, "'", `\'`) + "'"
-		ddl = headerNameRe.ReplaceAllString(ddl, "$1 $2 ON CLUSTER "+strings.ReplaceAll(cluster, "$", "$$"))
-	}
+	ddl = header(ddl, o.Name, o.OnCluster)
 	ddl = RemoveDefiner(ddl)
 	ddl = replicatedArgs(ddl, o.DB, o.ReplicatedArgs)
 	ddl = Replace(ddl, o.Rules)
@@ -122,6 +115,34 @@ func Transform(raw string, o TransformOptions) (string, error) {
 	}
 
 	return ddl + ";\n", nil
+}
+
+// header makes the CREATE of a dump re-runnable: OR REPLACE for a plain view, IF NOT
+// EXISTS for any other kind (also kinds modhouse does not model), and ON CLUSTER after
+// the name when cluster is set. The name is found by the lexer, not by a list of kinds.
+func header(ddl, name, cluster string) string {
+	sts := sqlfile.Statements(ddl)
+	if len(sts) == 0 {
+		return ddl
+	}
+	c, ok := sqlfile.ParseCreateOf(sts[0], name)
+	if !ok {
+		return ddl
+	}
+	var before, after string
+	switch {
+	case c.Kind == sqlfile.View && !c.OrReplace:
+		ddl = ddl[:c.At] + "OR REPLACE " + ddl[c.At:]
+		c.Off += len("OR REPLACE ")
+		c.End += len("OR REPLACE ")
+	case c.Kind != sqlfile.View && !c.IfNotExists && !c.OrReplace:
+		before = "IF NOT EXISTS "
+	}
+	if cluster != "" && !c.OnCluster {
+		after = " ON CLUSTER '" + strings.ReplaceAll(cluster, "'", `\'`) + "'"
+	}
+
+	return ddl[:c.Off] + before + ddl[c.Off:c.End] + after + ddl[c.End:]
 }
 
 // mapLiterals applies fn to every single-quoted literal of ddl (quotes included).

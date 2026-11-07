@@ -1,0 +1,1 @@
+CREATE WINDOW VIEW wv ON CLUSTER c TO users AS SELECT count() AS n FROM users GROUP BY tumble(now(), INTERVAL '10' SECOND)

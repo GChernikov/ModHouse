@@ -37,10 +37,14 @@ func TestGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := &Context{
-				Project:  p,
-				Policies: project.DefaultPolicies(),
-				Cluster:  true,
-				Vars:     envsub.MapLookup(map[string]string{"KAFKA_BROKERS": "kafka:9092"}),
+				Project:     p,
+				Policies:    project.DefaultPolicies(),
+				Cluster:     true,
+				Vars:        envsub.MapLookup(map[string]string{"KAFKA_BROKERS": "kafka:9092"}),
+				StateTables: []string{"modhouse_versions", "modhouse_repeatables", "modhouse_lock"},
+			}
+			if name == "naming" {
+				c.Naming = map[string]string{"view": "v_*", "mv": "mv_*", "rmv": "rmv_*"}
 			}
 			rules := Builtin()
 			if name != "schema_lock" {
@@ -187,7 +191,7 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 12 {
+	if len(seen) != 13 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 }

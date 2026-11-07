@@ -1,0 +1,1 @@
+CREATE VIEW v_orders ON CLUSTER c AS SELECT id FROM orders

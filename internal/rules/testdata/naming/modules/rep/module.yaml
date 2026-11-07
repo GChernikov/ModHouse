@@ -1,0 +1,2 @@
+prefix: rep__
+depends_on: [core]

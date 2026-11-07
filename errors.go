@@ -46,6 +46,9 @@ var (
 	// ErrReferenceCycle is returned when the references of schema objects form a cycle:
 	// no order creates each after what it references.
 	ErrReferenceCycle = errors.New("the references of these objects form a cycle")
+	// ErrNotFileName is returned by Dump for an object whose name cannot be the stem of a
+	// file on every file system (docs/DESIGN.md, "Naming and files").
+	ErrNotFileName = errors.New("object name cannot be a file name")
 	// ErrLockLost cancels an operation whose lock was taken over.
 	ErrLockLost = state.ErrLockLost
 )
@@ -240,8 +243,7 @@ func (e *VerifyError) Error() string {
 			parts = append(parts, m.Name+"/"+o+" missing")
 		}
 		for _, o := range m.Misplaced {
-			parts = append(parts, fmt.Sprintf("%s/%s on %d of %d replicas (expected %s)", m.Name, o.Object, o.Hosts,
-				o.Replicas, o.Expected))
+			parts = append(parts, fmt.Sprintf("%s/%s %s", m.Name, o.Object, o))
 		}
 	}
 

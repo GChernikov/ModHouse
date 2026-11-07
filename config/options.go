@@ -35,6 +35,7 @@ func (c *Config) Options() []modhouse.Option {
 		modhouse.WithAdopt(c.adopt()),
 		modhouse.WithDump(c.dump()),
 		modhouse.WithLock(c.lock()),
+		modhouse.WithNaming(c.Naming),
 		modhouse.WithGraph(modhouse.GraphConfig{
 			PassiveEngines: c.Graph.PassiveEngines, StreamingEngines: c.Graph.StreamingEngines, Opaque: c.Graph.Opaque,
 		}),

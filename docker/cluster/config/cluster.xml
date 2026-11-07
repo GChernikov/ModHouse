@@ -17,6 +17,25 @@
                 </replica>
             </shard>
         </modhouse>
+        <!-- the same servers as two shards of one replica: replicas: one per shard -->
+        <modhouse_shards>
+            <shard>
+                <replica>
+                    <host>ch1</host>
+                    <port>9000</port>
+                    <user>default</user>
+                    <password>modhouse</password>
+                </replica>
+            </shard>
+            <shard>
+                <replica>
+                    <host>ch2</host>
+                    <port>9000</port>
+                    <user>default</user>
+                    <password>modhouse</password>
+                </replica>
+            </shard>
+        </modhouse_shards>
     </remote_servers>
     <zookeeper>
         <node>

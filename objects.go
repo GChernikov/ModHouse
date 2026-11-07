@@ -123,7 +123,7 @@ func (r *run) firstCreate(f *File) (sqlfile.Create, string, bool) {
 		}
 	}
 	for _, st := range sqlfile.Statements(text) {
-		if c, ok := sqlfile.ParseCreate(st); ok {
+		if c, ok := sqlfile.ParseCreateOf(st, f.Stem()); ok {
 			return c, text, true
 		}
 	}

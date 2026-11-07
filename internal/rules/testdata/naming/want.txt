@@ -1,0 +1,3 @@
+core/schema/orders_view.sql:1: [naming] view orders_view does not match the naming pattern "v_*"
+rep/schema/rep__daily_mv.sql:1: [naming] rmv rep__daily_mv does not match the naming pattern "rmv_*" after the module prefix "rep__"
+rep/schema/v_rep__daily.sql:1: [module_prefix] object v_rep__daily does not start with the module prefix "rep__"

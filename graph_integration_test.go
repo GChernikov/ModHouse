@@ -5,6 +5,7 @@ package modhouse_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"maps"
@@ -337,4 +338,84 @@ func TestGraphUnqualifiedDictionaryQuery(t *testing.T) {
 	if _, err := refresh(t, env, graphFS(env, dict("${CH_DB}.t"))); err != nil {
 		t.Fatalf("qualified QUERY: %v", err)
 	}
+}
+
+// A CREATE of a kind modhouse does not model (here LIVE VIEW, experimental and gone in
+// 26.10) is an object of kind other: refresh records it, an initiator, and install
+// creates it in the tail (docs/DESIGN.md, "Unknown object kinds").
+func TestUnknownCreateKind(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	ctx := context.Background()
+	open := func() *sql.DB {
+		dbEnv, _ := chtest.NewDatabase(t, env)
+		db, err := sql.Open("clickhouse", dbEnv.DSN+"?allow_experimental_live_view=1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+
+		return db
+	}
+	db := open()
+	if _, err := db.ExecContext(ctx, "CREATE LIVE VIEW probe AS SELECT 1"); err != nil {
+		t.Skipf("the server has no LIVE VIEW: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, "DROP TABLE probe SYNC"); err != nil {
+		t.Fatal(err)
+	}
+	fsys := graphFS(env, map[string]string{
+		"t.sql":  "CREATE TABLE IF NOT EXISTS t@on (k UInt64) ENGINE = MergeTree ORDER BY k",
+		"lv.sql": "CREATE LIVE VIEW IF NOT EXISTS lv@on AS SELECT count() AS n FROM t",
+	})
+	d, err := shopEngine(t, env, db, fsys).RefreshSchema(ctx, nil, "g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lo := d.Lock.Objects["lv"]; lo.Kind != "other" || lo.Class != "initiator" || lo.File != "lv.sql" ||
+		fmtMap(lo.After) != "map[t:ref]" {
+		t.Fatalf("lv: %+v", lo)
+	}
+
+	target := open()
+	eng := shopEngine(t, env, target, withDump(fsys, d))
+	p, err := eng.Plan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Tail.Objects) != 1 || p.Tail.Objects[0].Object != "lv" {
+		t.Fatalf("tail %+v", p.Tail.Objects)
+	}
+	if _, err := eng.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var engine string
+	if err := target.QueryRowContext(ctx, "SELECT engine FROM system.tables WHERE database = currentDatabase() "+
+		"AND name = 'lv'").Scan(&engine); err != nil || engine != "LiveView" {
+		t.Fatalf("lv: %q %v", engine, err)
+	}
+	if _, err := eng.Install(ctx); err != nil {
+		t.Fatalf("second install: %v", err)
+	}
+}
+
+// A schema file that creates something system.tables does not list (a function, a
+// global object) fails refresh instead of leaving schema.lock without it.
+func TestRefreshRefusesNonDatabaseObject(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	name := "f_" + strings.TrimPrefix(dbName(t, chtest.Database(t, env)), "test_")
+	fsys := graphFS(env, map[string]string{
+		"t.sql":       "CREATE TABLE IF NOT EXISTS t@on (k UInt64) ENGINE = MergeTree ORDER BY k",
+		name + ".sql": "CREATE FUNCTION IF NOT EXISTS " + name + "@on AS (x) -> x + 1",
+	})
+	t.Cleanup(func() {
+		on := ""
+		if env.IsCluster() {
+			on = " ON CLUSTER '{cluster}'"
+		}
+		_, _ = chtest.Open(t, env).ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+name+on)
+	})
+	_, err := refresh(t, env, fsys)
+	wantProblem(t, problems(t, err), "g/schema/"+name+".sql: "+name, "system.tables does not list it")
 }

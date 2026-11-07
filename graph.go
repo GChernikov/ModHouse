@@ -3,6 +3,7 @@ package modhouse
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,6 +76,16 @@ func (e *Engine) proveGraph(ctx context.Context) error {
 	}
 	cc := e.opts.classConfig()
 	problems := g.Check(cc.Opaque)
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if g.Objects[name] == nil {
+			problems = append(problems, ddl.Problem{
+				Object: name,
+				Text:   "created, but system.tables does not list it: not an object of the database",
+				Advice: "modhouse manages tables, views, dictionaries and other objects of system.tables; " +
+					"functions come in v0.2, global objects (users, roles, policies, workloads) are another tool's job",
+			})
+		}
+	}
 	cycles, warnings := g.Cycles(cc)
 	problems = append(problems, cycles...)
 	for _, w := range warnings {
@@ -137,7 +148,7 @@ func (e *Engine) schemaFiles() (map[string]*File, error) {
 	for _, m := range p.Modules {
 		for _, f := range m.Schema {
 			for _, st := range sqlfile.Statements(string(f.Content)) {
-				if c, ok := sqlfile.ParseCreate(st); ok {
+				if c, ok := sqlfile.ParseCreateOf(st, f.Stem()); ok {
 					out[c.Name] = f
 				}
 			}

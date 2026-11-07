@@ -162,6 +162,16 @@ func TestTransform(t *testing.T) {
 			"CREATE DICTIONARY IF NOT EXISTS d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB '${CH_DB}' " +
 				"QUERY '\n  SELECT id FROM `${CH_DB}`.t1 JOIN ${CH_DB}.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'${CH_DB}\\'\n'));\n",
 		},
+		{
+			"unknown kind", "CREATE LIVE VIEW probe.lv\n(\n    `n` UInt64\n)\nAS SELECT count() AS n\nFROM probe.t1",
+			TransformOptions{DB: "probe", Name: "lv", OnCluster: "{cluster}"},
+			"CREATE LIVE VIEW IF NOT EXISTS lv ON CLUSTER '{cluster}'\n(\n    `n` UInt64\n)\nAS SELECT count() AS n\nFROM t1;\n",
+		},
+		{
+			"quoted name", "CREATE VIEW probe.`my view` AS SELECT 1",
+			TransformOptions{DB: "probe", Name: "my view", OnCluster: "c"},
+			"CREATE OR REPLACE VIEW `my view` ON CLUSTER 'c' AS SELECT 1;\n",
+		},
 	}
 	for _, c := range cases {
 		got, err := Transform(c.in, c.o)

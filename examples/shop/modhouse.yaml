@@ -35,3 +35,11 @@ dump:
       replacement: "PASSWORD '${CH_PASSWORD}'"
     - pattern: "kafka_broker_list = '[^']*'"
       replacement: "kafka_broker_list = '${KAFKA_BROKERS}'"
+
+# Names carry their kind (docs/guides/POLICY.md, "Naming"), after the module prefix:
+# reports__mv_daily_revenue. Optional: without it any name passes.
+naming:
+  view: "v_*"
+  mv: "mv_*"
+  rmv: "rmv_*"
+  dict: "dict_*"

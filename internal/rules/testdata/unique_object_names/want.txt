@@ -1,2 +1,7 @@
 a/schema/01_table/shared.sql:1: [unique_object_names] object shared is declared by modules a, b
+a/schema/02/Mixed.sql:1: [unique_object_names] object Mixed differs only in case from mixed
+a/schema/modhouse_versions.sql:1: [unique_object_names] object modhouse_versions is named like the modhouse state table modhouse_versions
 b/schema/01_table/shared.sql:1: [unique_object_names] object shared is declared by modules a, b
+b/schema/mixed.sql:1: [unique_object_names] object mixed differs only in case from Mixed
+b/schema/x/dup.sql:1: [unique_object_names] object dup is declared by files b/schema/x/dup.sql, b/schema/y/dup.sql
+b/schema/y/dup.sql:1: [unique_object_names] object dup is declared by files b/schema/x/dup.sql, b/schema/y/dup.sql

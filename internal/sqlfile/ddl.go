@@ -1,5 +1,10 @@
 package sqlfile
 
+import (
+	"slices"
+	"strings"
+)
+
 const (
 	kwIf     = "IF"
 	kwNot    = "NOT"
@@ -18,18 +23,26 @@ const (
 	View             ObjectKind = "view"
 	MaterializedView ObjectKind = "materialized_view"
 	Dictionary       ObjectKind = "dictionary"
+	// Other is a kind modhouse does not model (LIVE VIEW, WINDOW VIEW, kinds of later
+	// versions; docs/DESIGN.md, "Unknown object kinds").
+	Other ObjectKind = "other"
 )
 
 // Create describes a recognized `CREATE [OR REPLACE] TABLE | VIEW | MATERIALIZED VIEW |
 // DICTIONARY [IF NOT EXISTS] [db.]name` statement.
 type Create struct {
-	Kind        ObjectKind
+	Kind ObjectKind
+	// Words are the kind keywords of an Other kind, upper-cased ("WINDOW VIEW").
+	Words       string
 	Database    string // "" when unqualified
 	Name        string
 	OrReplace   bool
 	IfNotExists bool
 	OnCluster   bool
 	Line        int
+	// Off and End are the byte offsets of `[db.]name` in the source; At is the offset
+	// of the kind keywords.
+	Off, End, At int
 }
 
 // ParseCreate recognizes a CREATE statement of a table, view, materialized view or
@@ -39,11 +52,8 @@ func ParseCreate(s Statement) (Create, bool) {
 		return Create{}, false
 	}
 	c := Create{Line: s.Line}
-	i := 1
-	if s.Keyword(i) == "OR" && s.Keyword(i+1) == "REPLACE" {
-		c.OrReplace = true
-		i += 2
-	}
+	i := kindAt(s)
+	c.OrReplace = i > 1
 	switch s.Keyword(i) {
 	case kwTable:
 		c.Kind = Table
@@ -71,8 +81,64 @@ func ParseCreate(s Statement) (Create, bool) {
 	}
 	c.Database, c.Name = db, name
 	c.OnCluster = HasOnCluster(s)
+	c.at(s, kindAt(s), i)
 
 	return c, true
+}
+
+// kindAt is the token index of the kind keywords of a CREATE statement.
+func kindAt(s Statement) int {
+	if s.Keyword(1) == "OR" && s.Keyword(2) == "REPLACE" {
+		return 3
+	}
+
+	return 1
+}
+
+// at records the offsets of the kind keywords (token k) and of the name (token i).
+func (c *Create) at(s Statement, k, i int) {
+	c.At, c.Off, c.End = s.Tokens[k].Off, s.Tokens[i].Off, s.Tokens[i].End
+	if c.Database != "" {
+		c.End = s.Tokens[i+2].End
+	}
+}
+
+// ParseCreateOf is ParseCreate that also recognizes a CREATE of a kind it does not model
+// when it creates the object name (the stem of its schema file): `CREATE [OR REPLACE]
+// <kind words> [IF NOT EXISTS] [db.]name …`. Kinds come and go between server versions,
+// so the words of the kind are not listed; the name tells where they end.
+func ParseCreateOf(s Statement, name string) (Create, bool) {
+	if c, ok := ParseCreate(s); ok || s.Keyword(0) != kwCreate {
+		return c, ok
+	}
+	c := Create{Kind: Other, Line: s.Line}
+	i := kindAt(s)
+	c.OrReplace = i > 1
+	var words []string
+	for j := i; j < len(s.Tokens); j++ {
+		if len(words) > 0 {
+			if s.Keyword(j) == kwIf && s.Keyword(j+1) == kwNot && s.Keyword(j+2) == kwExists {
+				c.IfNotExists = true
+				j += 3
+			}
+			if db, n, ok := objectName(s, j); ok && n == name {
+				c.Words, c.Database, c.Name = strings.Join(words, " "), db, n
+				c.OnCluster = HasOnCluster(s)
+				c.at(s, i, j)
+
+				return c, true
+			}
+			if c.IfNotExists {
+				return Create{}, false
+			}
+		}
+		if s.Keyword(j) == "" {
+			return Create{}, false
+		}
+		words = append(words, s.Keyword(j))
+	}
+
+	return Create{}, false
 }
 
 // Drop describes `DROP TABLE | VIEW | DICTIONARY [IF EXISTS] [db.]name`.
@@ -184,30 +250,54 @@ func (a *Alter) addAction(s Statement, from, to int) {
 	}
 }
 
-// IsDDL reports whether the statement is DDL that accepts ON CLUSTER.
-func IsDDL(s Statement) bool {
-	switch s.Keyword(0) {
-	case kwCreate, "ALTER", kwDrop, "RENAME", "TRUNCATE", "EXCHANGE", "ATTACH", "DETACH":
-		return true
-	default:
-		return false
-	}
+// OnClusterVerbs are the first keywords of the statements that accept ON CLUSTER on
+// every supported server version; TestOnClusterVerbs pins the list against the server
+// (formatQuery), together with verbs the server refuses ON CLUSTER after.
+var OnClusterVerbs = []string{
+	kwCreate, "ALTER", kwDrop, "RENAME", "TRUNCATE", "EXCHANGE", "ATTACH", "DETACH", "OPTIMIZE", "DELETE", "UPDATE",
+	"UNDROP", "SYSTEM", "GRANT", "REVOKE", "KILL", "BACKUP", "RESTORE",
 }
 
-// HasOnCluster reports whether `ON CLUSTER` appears in the statement header: at
-// parenthesis depth 0, before the first `AS` or `(` at depth 0.
+// AcceptsOnCluster reports whether the statement starts with a verb of OnClusterVerbs.
+func AcceptsOnCluster(s Statement) bool { return slices.Contains(OnClusterVerbs, s.Keyword(0)) }
+
+// HasOnCluster reports whether the statement has an `ON CLUSTER <name>` clause: the
+// words ON CLUSTER at parenthesis depth 0, followed by a name (word, quoted identifier
+// or string) that is not the start of an expression (`ON cluster = 1` of a JOIN), before
+// the query of the statement (a SELECT or WITH at depth 0).
 func HasOnCluster(s Statement) bool {
-	for i := range len(s.Tokens) - 1 {
-		t := s.Tokens[i]
-		if t.Is("(") || t.Is("AS") {
+	depth := 0
+	for i, t := range s.Tokens {
+		switch {
+		case t.Is("("):
+			depth++
+		case t.Is(")"):
+			depth--
+		case depth > 0:
+		case t.Is("SELECT"), t.Is("WITH"):
 			return false
-		}
-		if t.Is("ON") && s.Tokens[i+1].Is("CLUSTER") {
+		case t.Is("ON") && i+2 < len(s.Tokens) && s.Tokens[i+1].Is("CLUSTER") && clusterName(s, i+2):
 			return true
 		}
 	}
 
 	return false
+}
+
+// clusterName reports whether token i is a cluster name: a word, quoted identifier or
+// string not followed by punctuation that would make it part of an expression.
+func clusterName(s Statement, i int) bool {
+	switch s.Tokens[i].Kind {
+	case Word, Ident, String:
+	default:
+		return false
+	}
+	if i+1 == len(s.Tokens) {
+		return true
+	}
+	next := s.Tokens[i+1]
+
+	return next.Kind != Punct || next.Is("(") || next.Is(",")
 }
 
 // objectName reads `name` or `db.name` (quoted or not) at token i.
@@ -253,6 +343,8 @@ func Source(c Create, text string) (string, string) {
 		}
 
 		return "mv", "MaterializedView"
+	case Other:
+		return "other", ""
 	default:
 		return "table", ScanRefs(text).Engine
 	}

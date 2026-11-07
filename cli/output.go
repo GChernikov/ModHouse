@@ -162,7 +162,7 @@ func printVerify(w io.Writer, rep *modhouse.VerifyReport) {
 			fprintf(w, "  missing %s\n", o)
 		}
 		for _, o := range m.Misplaced {
-			fprintf(w, "  misplaced %s: on %d of %d replicas, expected %s\n", o.Object, o.Hosts, o.Replicas, o.Expected)
+			fprintf(w, "  misplaced %s: %s\n", o.Object, o)
 		}
 	}
 }

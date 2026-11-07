@@ -232,10 +232,13 @@ func checkDumpVars(vars []ddl.Var) error {
 }
 
 func (e *Engine) dumpFile(t ddl.Table, raw, db string) (DumpFile, error) {
+	if why := project.NotFileName(t.Name); why != "" {
+		return DumpFile{}, fmt.Errorf("%w: %q: %s", ErrNotFileName, t.Name, why)
+	}
 	kind := ddl.KindOf(t.Engine, raw)
 	dc := e.opts.dump
 	o := ddl.TransformOptions{
-		DB: db, ReplicatedArgs: dc.ReplicatedArgs, DatabaseVar: dc.DatabaseVar, Rules: e.opts.dumpRules,
+		DB: db, Name: t.Name, ReplicatedArgs: dc.ReplicatedArgs, DatabaseVar: dc.DatabaseVar, Rules: e.opts.dumpRules,
 		Vars: e.dumpVars(),
 	}
 	if e.opts.topology.IsCluster() && !project.Apply(e.opts.policies, kind, t.Engine).Exempts("on_cluster") {
@@ -254,7 +257,7 @@ func (e *Engine) dumpFile(t ddl.Table, raw, db string) (DumpFile, error) {
 func filePath(m *Module, name string) string {
 	for _, f := range m.Schema {
 		for _, st := range sqlfile.Statements(string(f.Content)) {
-			if c, ok := sqlfile.ParseCreate(st); ok {
+			if c, ok := sqlfile.ParseCreateOf(st, name); ok {
 				if c.Name == name {
 					return m.SchemaPath(f)
 				}

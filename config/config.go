@@ -32,6 +32,7 @@ type Config struct {
 	ModulesDir      string              `yaml:"modules_dir"`
 	Policies        []Policy            `yaml:"policies"`
 	Groups          map[string]Group    `yaml:"groups"`
+	Naming          map[string]string   `yaml:"naming"`
 	Rules           map[string]Rule     `yaml:"rules"`
 	ModuleSets      map[string][]string `yaml:"module_sets"` // v0.2
 	AllowRollback   bool                `yaml:"allow_rollback"`
@@ -316,6 +317,15 @@ func (c *Config) check() error {
 		errs = append(errs, fmt.Errorf("%w: connection: use either dsn or hosts", ErrInvalid))
 	}
 	errs = append(errs, c.checkPolicies()...)
+	for _, k := range slices.Sorted(maps.Keys(c.Naming)) {
+		if !slices.Contains(Kinds, k) {
+			errs = append(errs, fmt.Errorf("%w: naming: unknown kind %q (known: %s)", ErrInvalid, k,
+				strings.Join(Kinds, ", ")))
+		}
+		if _, err := path.Match(c.Naming[k], ""); err != nil {
+			errs = append(errs, fmt.Errorf("%w: naming.%s: pattern %q: %w", ErrInvalid, k, c.Naming[k], err))
+		}
+	}
 	for name := range c.Vars {
 		if !envsub.ValidName(name) {
 			errs = append(errs, fmt.Errorf("%w: vars: invalid variable name %q (want ^[A-Z][A-Z0-9_]*$)", ErrInvalid,
@@ -366,7 +376,8 @@ var Kinds = []string{"table", "view", "mv", "rmv", "dict", "function", "other"}
 // database-level ones run by `modhouse test` and the rules of v0.2.
 var BuiltinRules = []string{
 	"module_graph", "schema_lock", "migration_names", "unique_versions", "migration_order", "file_object_name",
-	"module_prefix", "on_cluster", "idempotent_ddl", "variables", "unique_object_names", "no_set", "no_foreign_writes",
+	"module_prefix", "on_cluster", "idempotent_ddl", "variables", "unique_object_names", "no_set", "naming",
+	"no_foreign_writes",
 	"module_visibility", "external_engines_tagged", "layer_dependencies", "single_consumer",
 }
 

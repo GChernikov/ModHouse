@@ -6,6 +6,7 @@ package ddl
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -107,39 +108,48 @@ func Collect(ctx context.Context, c Conn, names []string) (map[string]string, er
 
 // Placement is where the objects of a database exist in a cluster.
 type Placement struct {
-	// Replicas is the number of replicas of the cluster.
-	Replicas int
+	// Replicas is the number of replicas of the cluster, Shards the number of its shards.
+	Replicas, Shards int
 	// Hosts is, per object name, the number of replicas that have it.
 	Hosts map[string]int
+	// PerShard is, per object name, the number of replicas of each shard (by shard
+	// number) that have it.
+	PerShard map[string]map[int]int
 }
 
 // ReplicaPlacement reads system.tables of every replica of the cluster
-// (clusterAllReplicas) for database db. An unreachable replica is an error.
+// (clusterAllReplicas) for database db, and the shard of every replica: the row of
+// system.clusters each replica marks is_local (clusterAllReplicas numbers replicas,
+// not shards). An unreachable replica is an error.
 func ReplicaPlacement(ctx context.Context, c Conn, cluster, db string) (*Placement, error) {
-	p := &Placement{Hosts: make(map[string]int)}
-	var replicas uint64
-	q := "SELECT uniqExact(hostName()) FROM clusterAllReplicas(?, system.one)"
-	if err := c.QueryRowContext(ctx, q, cluster).Scan(&replicas); err != nil {
-		return nil, fmt.Errorf("count replicas of %s: %w", cluster, err)
+	p := &Placement{Hosts: make(map[string]int), PerShard: make(map[string]map[int]int)}
+	shards, err := replicaShards(ctx, c, cluster)
+	if err != nil {
+		return nil, err
 	}
-	p.Replicas = int(replicas)
-	rows, err := c.QueryContext(ctx, `SELECT name, uniqExact(hostName())
+	p.Replicas = len(shards)
+	seen := make(map[int]bool)
+	for _, s := range shards {
+		seen[s] = true
+	}
+	p.Shards = len(seen)
+	rows, err := c.QueryContext(ctx, `SELECT DISTINCT name, hostName()
 FROM clusterAllReplicas(?, system.tables)
-WHERE database = ? AND NOT startsWith(name, '.')
-GROUP BY name`, cluster, db)
+WHERE database = ? AND NOT startsWith(name, '.')`, cluster, db)
 	if err != nil {
 		return nil, fmt.Errorf("read tables of all replicas: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var (
-			name string
-			n    uint64
-		)
-		if err := rows.Scan(&name, &n); err != nil {
+		var name, host string
+		if err := rows.Scan(&name, &host); err != nil {
 			return nil, fmt.Errorf("read tables of all replicas: %w", err)
 		}
-		p.Hosts[name] = int(n)
+		p.Hosts[name]++
+		if p.PerShard[name] == nil {
+			p.PerShard[name] = make(map[int]int)
+		}
+		p.PerShard[name][shards[host]]++
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read tables of all replicas: %w", err)
@@ -147,6 +157,49 @@ GROUP BY name`, cluster, db)
 
 	return p, nil
 }
+
+// replicaShards returns the shard number of every replica of the cluster by host name.
+func replicaShards(ctx context.Context, c Conn, cluster string) (map[string]int, error) {
+	var replicas uint64
+	q := "SELECT uniqExact(hostName()) FROM clusterAllReplicas(?, system.one)"
+	if err := c.QueryRowContext(ctx, q, cluster).Scan(&replicas); err != nil {
+		return nil, fmt.Errorf("count replicas of %s: %w", cluster, err)
+	}
+	rows, err := c.QueryContext(ctx, `SELECT hostName(), min(shard_num), uniqExact(shard_num)
+FROM clusterAllReplicas(?, system.clusters)
+WHERE cluster = ? AND is_local
+GROUP BY hostName()`, cluster, cluster)
+	if err != nil {
+		return nil, fmt.Errorf("read shards of %s: %w", cluster, err)
+	}
+	defer rows.Close()
+	out := make(map[string]int)
+	for rows.Next() {
+		var (
+			host     string
+			shard, n uint64
+		)
+		if err := rows.Scan(&host, &shard, &n); err != nil {
+			return nil, fmt.Errorf("read shards of %s: %w", cluster, err)
+		}
+		if n > 1 {
+			return nil, fmt.Errorf("%w: replica %s is local in %d shards of %s", ErrShardUnknown, host, n, cluster)
+		}
+		out[host] = int(shard)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read shards of %s: %w", cluster, err)
+	}
+	if len(out) != int(replicas) {
+		return nil, fmt.Errorf("%w: %d of %d replicas of %s find themselves in system.clusters (is_local)",
+			ErrShardUnknown, len(out), replicas, cluster)
+	}
+
+	return out, nil
+}
+
+// ErrShardUnknown is returned when the shard of a replica cannot be told.
+var ErrShardUnknown = errors.New("the shard of a replica is unknown")
 
 // Version returns the version of the server.
 func Version(ctx context.Context, c Conn) (string, error) {

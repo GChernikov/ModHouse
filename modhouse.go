@@ -95,10 +95,12 @@ func (e *Engine) validate(p *Project, ro runOptions) (*ValidationReport, error) 
 	}
 
 	c := &rules.Context{
-		Project:  p,
-		Policies: e.opts.policies,
-		Cluster:  e.opts.topology.IsCluster(),
-		Selected: selected,
+		Project:     p,
+		Policies:    e.opts.policies,
+		Cluster:     e.opts.topology.IsCluster(),
+		Selected:    selected,
+		StateTables: []string{e.opts.tables.Versions, e.opts.tables.Repeatables, e.opts.tables.Lock},
+		Naming:      e.opts.naming,
 	}
 	if e.opts.vars != nil {
 		c.Vars = e.opts.vars.LookupVar

@@ -294,7 +294,7 @@ func TestVerifyMissingAndPlacement(t *testing.T) {
 	}
 	m := verr.Report.Modules[0]
 	if env.IsCluster() {
-		want := []modhouse.Misplacement{{Object: "orders_v", Expected: modhouse.ReplicasAll, Hosts: 1, Replicas: 2}}
+		want := []modhouse.Misplacement{{Object: "orders_v", Expected: modhouse.ReplicasAll, Hosts: 1, Replicas: 2, Shards: 1}}
 		if !slices.Equal(m.Misplaced, want) || len(m.Missing) != 0 {
 			t.Fatalf("misplaced %+v missing %v", m.Misplaced, m.Missing)
 		}
@@ -305,7 +305,7 @@ func TestVerifyMissingAndPlacement(t *testing.T) {
 			"REFRESH EVERY 1 HOUR APPEND TO orders_daily AS SELECT count() AS n FROM orders")
 		rep, err = shopEngine(t, env, db, fsys).Verify(ctx)
 		if err != nil || !slices.Contains(rep.Modules[0].Misplaced,
-			modhouse.Misplacement{Object: "orders_rmv2", Expected: modhouse.ReplicasOne, Hosts: 2, Replicas: 2}) {
+			modhouse.Misplacement{Object: "orders_rmv2", Expected: modhouse.ReplicasOne, Hosts: 2, Replicas: 2, Shards: 1}) {
 			t.Fatalf("rmv on all replicas: %+v, %v", rep, err)
 		}
 		delete(fsys, "shop/schema/orders_rmv2.sql") // not in schema.lock: install refuses it

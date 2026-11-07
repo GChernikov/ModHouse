@@ -40,6 +40,11 @@ type Context struct {
 	Selected map[string]bool
 	// Base is the project at the base ref for migration_order; nil skips that rule.
 	Base *project.Project
+	// StateTables are the names of modhouse's state tables: no schema object may take one.
+	StateTables []string
+	// Naming maps an object kind to the path.Match pattern of its names (after the
+	// module prefix); rule naming checks nothing without it.
+	Naming map[string]string
 
 	stmts map[string][]sqlfile.Statement
 }
@@ -58,11 +63,12 @@ func (c *Context) Statements(f *project.File) []sqlfile.Statement {
 	return s
 }
 
-// Creates returns the recognized CREATE statements of a file.
+// Creates returns the recognized CREATE statements of a file: of a modeled kind, or of
+// any kind when they create the object named by the file.
 func (c *Context) Creates(f *project.File) []sqlfile.Create {
 	var out []sqlfile.Create
 	for _, s := range c.Statements(f) {
-		if cr, ok := sqlfile.ParseCreate(s); ok {
+		if cr, ok := sqlfile.ParseCreateOf(s, f.Stem()); ok {
 			out = append(out, cr)
 		}
 	}
@@ -88,12 +94,12 @@ func (c *Context) SchemaFiles() []SchemaFile {
 	return out
 }
 
-// Effect returns what the policies say about the object of a schema file: its kind
-// and engine from the schema.lock entry, or from the source when the lock has none.
-func (c *Context) Effect(sf SchemaFile) project.Effect {
+// Kind returns the kind and engine of the object of a schema file: the kind from the
+// schema.lock entry, from the source when the lock has none.
+func (c *Context) Kind(sf SchemaFile) (string, string) {
 	creates := c.Creates(sf.File)
 	if len(creates) == 0 {
-		return project.Apply(c.Policies, project.KindOther, "")
+		return project.KindOther, ""
 	}
 	kind, engine := sqlfile.Source(creates[0], string(sf.File.Content))
 	if l := sf.Module.Lock; l != nil {
@@ -101,6 +107,13 @@ func (c *Context) Effect(sf SchemaFile) project.Effect {
 			kind = o.Kind
 		}
 	}
+
+	return kind, engine
+}
+
+// Effect returns what the policies say about the object of a schema file.
+func (c *Context) Effect(sf SchemaFile) project.Effect {
+	kind, engine := c.Kind(sf)
 
 	return project.Apply(c.Policies, kind, engine)
 }
@@ -120,6 +133,7 @@ func Builtin() []Rule {
 		variables{},
 		uniqueObjectNames{},
 		noSet{},
+		naming{},
 	}
 }
 

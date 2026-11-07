@@ -4,6 +4,7 @@
 package project
 
 import (
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -213,3 +214,32 @@ type Migration struct {
 	Description string
 	Valid       bool // name matches YYYYMMDDHHMMSS_<description>.sql
 }
+
+// NotFileName says why an object name cannot be the stem of its schema file on every
+// file system ("" when it can): a path separator, a character Windows refuses, a
+// control character, a space, a leading dot, or a file name longer than 255 bytes
+// (docs/DESIGN.md, "Naming and files").
+func NotFileName(name string) string {
+	switch {
+	case name == "":
+		return "empty"
+	case strings.HasPrefix(name, "."):
+		return "it starts with a dot"
+	case len(name)+len(".sql") > maxFileName:
+		return fmt.Sprintf("%s.sql is longer than %d bytes", name[:16]+"…", maxFileName)
+	}
+	for _, r := range name {
+		switch {
+		case r < 0x20 || r == 0x7f:
+			return "it contains a control character"
+		case r == ' ':
+			return "it contains a space"
+		case strings.ContainsRune(`/\:*?"<>|`, r):
+			return fmt.Sprintf("it contains %q", r)
+		}
+	}
+
+	return ""
+}
+
+const maxFileName = 255
