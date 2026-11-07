@@ -115,6 +115,22 @@ test-examples-run:
 	SHOP_TEST_DSN=$(EXAMPLE_DSN) SHOP_TEST_HTTP_URL=$(EXAMPLE_HTTP_URL) go test -count=1 ./examples/... || status=$$?; \
 	$(EXAMPLE_COMPOSE) down -v; exit $$status
 
+# test-cross: schema.lock written by schema refresh on each version of CROSS_VERSIONS is
+# compared by adopt on every other one (single servers, one compose project each).
+CROSS_VERSIONS ?= 25.5 26.3 26.8 26.10
+CROSS_COMPOSE   = docker compose -f docker/single/compose.yml -p modhouse-cross-$$(echo $$v | tr -d .)$(if $(PROJECT_SUFFIX),-$(PROJECT_SUFFIX))
+
+.PHONY: test-cross
+test-cross:
+	$(V)i=0; dsns=; for v in $(CROSS_VERSIONS); do \
+		port=$$((19000 + $(PORT_OFFSET) + i)); http=$$((18123 + $(PORT_OFFSET) + i)); \
+		CH_VERSION=$$v CH_PORT=$$port CH_HTTP_PORT=$$http $(CROSS_COMPOSE) up -d --wait & \
+		dsns="$$dsns clickhouse://default:$(CH_PASSWORD)@localhost:$$port/modhouse"; i=$$((i + 1)); \
+	done; wait; status=0; \
+	MODHOUSE_TEST_CROSS_DSNS="$$dsns" go test -tags integration,cross -count=1 -v -run TestCrossVersionLock . \
+		|| status=$$?; \
+	for v in $(CROSS_VERSIONS); do $(CROSS_COMPOSE) down -v & done; wait; exit $$status
+
 .PHONY: snapshot
 snapshot:
 	$(V)go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION) release --snapshot --clean
@@ -124,19 +140,22 @@ snapshot:
 # (CI_JOBS at a time, own compose project and ports, log in .ci-local/); CI_VERSIONS /
 # CI_TOPOLOGIES narrow the matrix (the nightly one: CI_VERSIONS="25.8 26.9 head"), e.g. `make ci-local CI_VERSIONS=26.10
 # CI_TOPOLOGIES=cluster`; CI_EXAMPLES=0 skips test-examples, which runs as one more
-# environment. The GoReleaser snapshot is not part of it: `make snapshot`.
+# environment, and CI_CROSS=0 skips test-cross (one more environment). The GoReleaser snapshot is not part of it: `make snapshot`.
 CI_VERSIONS   ?= 25.5 26.3 26.8 26.10
 CI_TOPOLOGIES ?= single cluster
-CI_JOBS       ?= 9
+CI_JOBS       ?= 10
 CI_EXAMPLES   ?= 1
+CI_CROSS      ?= 1
 
 .PHONY: ci-local ci-env
 ci-local: lint test build
 	$(V)mkdir -p .ci-local
 	$(V){ i=0; for v in $(CI_VERSIONS); do for t in $(CI_TOPOLOGIES); do echo "$$v $$t $$i"; i=$$((i + 1)); done; done; \
-	if [ "$(CI_EXAMPLES)" = 1 ]; then echo "examples shop $$i"; fi; } | \
+	if [ "$(CI_EXAMPLES)" = 1 ]; then echo "examples shop $$i"; i=$$((i + 1)); fi; \
+	if [ "$(CI_CROSS)" = 1 ]; then echo "cross versions $$i"; fi; } | \
 	xargs -P $(CI_JOBS) -L 1 sh -c 'log=.ci-local/$$0-$$1.log; s=$$(date +%s); \
 		if [ $$0 = examples ]; then target=test-examples-run; name="examples/shop"; \
+		elif [ $$0 = cross ]; then target=test-cross; name="cross-version schema.lock"; \
 		else target="ci-env CH_VERSION=$$0 TOPOLOGY=$$1"; name="ClickHouse $$0, $$1"; fi; \
 		if $(MAKE) --no-print-directory $$target PORT_OFFSET=$$(($$2 * 10)) \
 			PROJECT_SUFFIX=$$(echo $$0 | tr -d .) >$$log 2>&1; \

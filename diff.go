@@ -51,6 +51,7 @@ func Diff(ctx context.Context, source, target *sql.DB, tables StateTables) (*Dif
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
+	k := &ddl.Canonicalizer{Conn: source}
 	tgt, err := canonicalDDL(ctx, target, source, tables)
 	if err != nil {
 		return nil, fmt.Errorf("target: %w", err)
@@ -63,6 +64,15 @@ func Diff(ctx context.Context, source, target *sql.DB, tables StateTables) (*Dif
 		case !ok:
 			rep.OnlySource = append(rep.OnlySource, n)
 		case t != src[n]:
+			same, err := k.Same(ctx, src[n], t)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", n, err)
+			}
+			if same {
+				rep.Matching++
+
+				continue
+			}
 			rep.Different = append(rep.Different, DDLDiff{
 				Object: n, Source: src[n], Target: t,
 				Diff: ddl.LineDiff(src[n], t),

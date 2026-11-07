@@ -1,9 +1,11 @@
 package ddl
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -63,6 +65,64 @@ func (k *Canonicalizer) Canonical(ctx context.Context, ddl string) (string, erro
 	return Normalise(f, k.DB, k.Objects), nil
 }
 
+// Same reports whether two canonical DDLs of this database describe the same object:
+// equal text, or text that differs only in parentheses with equal EXPLAIN AST on the
+// server of the Canonicalizer. 26.x keeps parentheses as written ((if(…)), f((a))), 25.x
+// drops redundant ones; the server's own parser tells which are redundant, its AST hides
+// values of SETTINGS, so the rest of the text must be equal.
+func (k *Canonicalizer) Same(ctx context.Context, a, b string) (bool, error) {
+	if a == b {
+		return true, nil
+	}
+	if !slices.Equal(unparenthesised(a), unparenthesised(b)) {
+		return false, nil
+	}
+	astA, err := explainAST(ctx, k.Conn, a)
+	if err != nil {
+		return false, err
+	}
+	astB, err := explainAST(ctx, k.Conn, b)
+	if err != nil {
+		return false, err
+	}
+
+	return astA == astB, nil
+}
+
+// unparenthesised returns the texts of the tokens of ddl without parentheses and comments.
+func unparenthesised(ddl string) []string {
+	var out []string
+	for _, t := range words(sqlfile.Lex(ddl)) {
+		if !t.Is("(") && !t.Is(")") {
+			out = append(out, t.Text)
+		}
+	}
+
+	return out
+}
+
+func explainAST(ctx context.Context, c Conn, ddl string) (string, error) {
+	rows, err := c.QueryContext(readContext(ctx), "EXPLAIN AST "+ddl)
+	if err != nil {
+		return "", fmt.Errorf("explain ast: %w", err)
+	}
+	defer rows.Close()
+	var b strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			return "", fmt.Errorf("explain ast: %w", err)
+		}
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	if err := rows.Err(); err != nil {
+		return "", fmt.Errorf("explain ast: %w", err)
+	}
+
+	return b.String(), nil
+}
+
 // Placeholders of the parts of the DDL that differ between equivalent environments.
 const (
 	DBPlaceholder       = "'<db>'"
@@ -78,10 +138,12 @@ const (
 //
 //  1. db.name → name, only where name is an object of the database (a column
 //     `db.name` of a Nested `db` is kept), also inside string literals 'db.name'
-//     (dictGet);
+//     (dictGet) and in a parameterised-view call `db.name`(…), which 25.8+ prints as one
+//     quoted name (25.5: db.name(…));
 //  2. the SQL of a dictionary QUERY / INVALIDATE_QUERY literal: qualifications as in 1,
 //     a string literal equal to db → '<db>', comments dropped, whitespace collapsed;
-//  3. dictionary DB 'db' → DB '<db>';
+//  3. dictionary DB 'db' → DB '<db>', and the database argument 'db' of the Distributed,
+//     Buffer and Merge engines → '<db>';
 //  4. Keeper path and replica name (the two leading string arguments) of replicated
 //     engines → '<path>', '<replica>'; other arguments (version, sign, …) stay;
 //  5. PASSWORD '…' → PASSWORD '[HIDDEN]', as the server shows it;
@@ -96,6 +158,8 @@ func Normalise(ddl, db string, objects map[string]bool) string {
 		case qualifier(toks, i, db, objects):
 			edits = append(edits, edit{t.Off, toks[i+2].Off, ""})
 			i++
+		case quotedCall(toks, i, db, objects):
+			edits = append(edits, edit{t.Off, t.End, bareName(strings.TrimPrefix(t.Value, db+"."))})
 		case t.Kind == sqlfile.String && strings.HasPrefix(t.Text, "'"):
 			if s := normaliseString(toks, i, db, objects); s != t.Text {
 				edits = append(edits, edit{t.Off, t.End, s})
@@ -107,8 +171,16 @@ func Normalise(ddl, db string, objects map[string]bool) string {
 			}
 		case t.Kind == sqlfile.Word && replicatedEngineRe.MatchString(t.Text) && i+1 < len(toks) && toks[i+1].Is("("):
 			edits = append(edits, keeperArgs(toks, i+2)...)
+		case t.Kind == sqlfile.Word && i+1 < len(toks) && toks[i+1].Is("("):
+			if n, ok := dbArgEngines[t.Text]; ok {
+				a := engineArg(toks, i+2, n)
+				if a >= 0 && toks[a].Kind == sqlfile.String && decodeString(toks[a].Text) == db {
+					edits = append(edits, edit{toks[a].Off, toks[a].End, DBPlaceholder})
+				}
+			}
 		}
 	}
+	slices.SortFunc(edits, func(a, b edit) int { return cmp.Compare(a.off, b.off) })
 
 	return apply(ddl, edits)
 }
@@ -124,6 +196,39 @@ func RemoveDefiner(ddl string) string {
 	}
 
 	return apply(ddl, edits)
+}
+
+// dbArgEngines are the engines with a database argument (its index), which the server
+// stores as a string literal.
+var dbArgEngines = map[string]int{"Distributed": 1, "Buffer": 0, "Merge": 0}
+
+// engineArg returns the index of the token of argument n of the call whose arguments
+// start at toks[i] when that argument is a single token, -1 otherwise.
+func engineArg(toks []sqlfile.Token, i, n int) int {
+	depth, arg, start := 0, 0, i
+	for j := i; j < len(toks); j++ {
+		switch {
+		case toks[j].Is("("):
+			depth++
+		case toks[j].Is(")") && depth == 0, toks[j].Is(",") && depth == 0:
+			if arg == n {
+				if j == start+1 {
+					return start
+				}
+
+				return -1
+			}
+			if toks[j].Is(")") {
+				return -1
+			}
+			arg++
+			start = j + 1
+		case toks[j].Is(")"):
+			depth--
+		}
+	}
+
+	return -1
 }
 
 var replicatedEngineRe = regexp.MustCompile(`^Replicated\w*MergeTree$`)
@@ -172,6 +277,27 @@ func qualifier(toks []sqlfile.Token, i int, db string, objects map[string]bool) 
 
 	return isName(t) && t.Value == db && dot.Is(".") && dot.Off == t.End && name.Off == dot.End &&
 		isName(name) && objects[name.Value]
+}
+
+// quotedCall reports whether toks[i] is `db.name` called as a function, name an object
+// of the database: a parameterised-view call as 25.8+ prints it.
+func quotedCall(toks []sqlfile.Token, i int, db string, objects map[string]bool) bool {
+	t := toks[i]
+	name, ok := strings.CutPrefix(t.Value, db+".")
+
+	return ok && db != "" && t.Kind == sqlfile.Ident && objects[name] && i+1 < len(toks) &&
+		toks[i+1].Is("(") && toks[i+1].Off == t.End
+}
+
+var bareNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// bareName writes name as formatQuery does: unquoted when it can be.
+func bareName(name string) string {
+	if bareNameRe.MatchString(name) {
+		return name
+	}
+
+	return quoteName(name)
 }
 
 // normaliseString returns the normalised text of the string literal toks[i].

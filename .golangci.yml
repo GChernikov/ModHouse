@@ -3,6 +3,8 @@ run:
   build-tags:
     - integration
     - e2e
+    - cross
+    - fault
 linters:
   default: all
   disable:

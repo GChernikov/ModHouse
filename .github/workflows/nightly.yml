@@ -41,3 +41,18 @@ jobs:
         run: docker compose -f docker/${{ matrix.topology }}/compose.yml -p modhouse-${{ matrix.topology }} logs --tail 200
       - if: always()
         run: make down
+
+  cross:
+    name: cross-version schema.lock (${{ matrix.versions }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ contains(matrix.versions, 'head') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        versions: ["25.5 25.8 26.9", "25.5 26.10 head"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make test-cross CROSS_VERSIONS="${{ matrix.versions }}"

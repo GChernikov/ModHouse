@@ -212,8 +212,12 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, m *Module,
 		return project.LockObject{}, false
 	}
 	want, err := k.Canonical(ctx, expanded)
+	if err != nil {
+		return project.LockObject{}, false
+	}
+	same, err := k.Same(ctx, want, live)
 
-	return old, err == nil && want == live
+	return old, err == nil && same
 }
 
 // bind writes into the dumped (not verbatim) files and lock entries of d what the server

@@ -51,7 +51,11 @@ func (r *run) checkLocks(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("schema.lock of %s, %s: %w", name, o.name, err)
 			}
-			if live != want {
+			same, err := k.Same(ctx, want, live)
+			if err != nil {
+				return fmt.Errorf("%s: %w", o.name, err)
+			}
+			if !same {
 				obj := name + "/" + o.name
 				lockErr.Mismatched = append(lockErr.Mismatched, obj)
 				lockErr.Diffs = append(lockErr.Diffs, DDLDiff{

@@ -62,6 +62,19 @@ func TestNormalise(t *testing.T) {
 			"CREATE VIEW v\n(\n    `events.name` Array(String)\n)\nAS SELECT\n    events.name,\n" +
 				"    dictGet('d', 'v', id) AS n,\n    'events.name' AS s\nFROM t1",
 		},
+		// Parameterised-view calls as 25.5 (db.v(…)) and 25.8+ (`db.v`(…)) print them; a
+		// quoted name of another database, or not called, stays.
+		{
+			"SELECT * FROM x.v(p = 1), `x.v`(p = 2), `y.v`(p = 3), `x.v` AS c", "x",
+			"SELECT * FROM v(p = 1), v(p = 2), `y.v`(p = 3), `x.v` AS c",
+		},
+		// The database argument of Distributed, Buffer, Merge; other databases stay.
+		{
+			"ENGINE = Distributed('default', 'x', 't1', rand())\nENGINE = Distributed('default', 'y', 't1')\n" +
+				"ENGINE = Buffer('x', 't1', 1, 10, 100, 10000, 1000000, 10000000, 100000000)\nENGINE = Merge('x', '^t')", "x",
+			"ENGINE = Distributed('default', '<db>', 't1', rand())\nENGINE = Distributed('default', 'y', 't1')\n" +
+				"ENGINE = Buffer('<db>', 't1', 1, 10, 100, 10000, 1000000, 10000000, 100000000)\nENGINE = Merge('<db>', '^t')",
+		},
 		// Engine arguments that are not path and replica stay.
 		{"ENGINE = ReplicatedMergeTree", "x", "ENGINE = ReplicatedMergeTree"},
 		{

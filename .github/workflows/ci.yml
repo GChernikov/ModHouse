@@ -63,6 +63,16 @@ jobs:
       - if: always()
         run: make down
 
+  cross:
+    name: cross-version schema.lock
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make test-cross
+
   examples:
     runs-on: ubuntu-latest
     steps:

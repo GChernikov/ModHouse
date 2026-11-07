@@ -313,6 +313,10 @@ func TestGraphBareParameterisedViewInRMV(t *testing.T) {
 	if c := string(d.Files[i].Content); !strings.Contains(c, "${CH_DB}.pv`(") && !strings.Contains(c, "${CH_DB}.pv(") {
 		t.Errorf("the dump drops the database of the call:\n%s", c)
 	}
+	// The lock entry does not depend on the database (the scratch one of the refresh).
+	if l := d.Lock.Objects["r"].DDL; !strings.Contains(l, "FROM pv(n = 10)") {
+		t.Errorf("schema.lock entry of r:\n%s", l)
+	}
 
 	_, err = refresh(t, env, graphFS(env, files))
 	if !serverFails {

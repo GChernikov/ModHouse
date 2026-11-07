@@ -49,6 +49,7 @@ func TestPartialOnCluster(t *testing.T) {
 }
 
 func partialOnCluster(t *testing.T, env chtest.Env, compose, stopAt string, created, absent []string) {
+	t.Helper()
 	ctx := context.Background()
 	fsys := graphFS(env, map[string]string{
 		"src.sql": "CREATE TABLE IF NOT EXISTS src@on (k UInt64) " +
@@ -177,7 +178,7 @@ func (h *stopHandler) WithGroup(string) slog.Handler      { return h }
 
 func run(t *testing.T, command string) {
 	t.Helper()
-	if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(context.Background(), "sh", "-c", command).CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v\n%s", command, err, out)
 	}
 }
@@ -197,6 +198,9 @@ func objects(t *testing.T, db *sql.DB) map[string]bool {
 			t.Fatal(err)
 		}
 		out[n] = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 
 	return out
