@@ -1,4 +1,4 @@
-CREATE DICTIONARY IF NOT EXISTS customers_dict ON CLUSTER '{cluster}'
+CREATE DICTIONARY IF NOT EXISTS dict_customers ON CLUSTER '{cluster}'
 (
     `id` UInt64,
     `name` String,

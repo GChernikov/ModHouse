@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS orders_queue ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS kafka_orders ON CLUSTER '{cluster}'
 (
     `id` UInt64,
     `customer_id` UInt64,

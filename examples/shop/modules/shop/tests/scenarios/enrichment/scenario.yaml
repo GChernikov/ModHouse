@@ -4,11 +4,11 @@ fixtures:
   - {name: orders, table: orders, file: fixtures/orders.jsonl}
 # The dictionary reads customers FINAL: the latest version of customer 2 wins.
 after_fixtures:
-  - SYSTEM RELOAD DICTIONARY customers_dict
+  - SYSTEM RELOAD DICTIONARY dict_customers
 checks:
   - name: count
-    query: SELECT count() FROM orders_enriched
+    query: SELECT count() FROM v_orders_enriched
     expected: "3"
   - name: enriched rows
-    query: SELECT id, customer_name, country, status FROM orders_enriched ORDER BY id
+    query: SELECT id, customer_name, country, status FROM v_orders_enriched ORDER BY id
     expected_rows_file: expected/enriched.json

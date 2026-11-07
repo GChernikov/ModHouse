@@ -1,0 +1,4 @@
+# A parameterised view: compile it with parameter values.
+table: report_v_revenue_by_period
+compile_query: SELECT * FROM report_v_revenue_by_period(from = '2026-01-01', to = '2026-01-31') LIMIT 0
+checks: [compile]

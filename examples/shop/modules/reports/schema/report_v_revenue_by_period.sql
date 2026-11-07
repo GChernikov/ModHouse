@@ -1,4 +1,4 @@
-CREATE OR REPLACE VIEW report_revenue_by_period ON CLUSTER '{cluster}'
+CREATE OR REPLACE VIEW report_v_revenue_by_period ON CLUSTER '{cluster}'
 AS SELECT
     country,
     sum(revenue) AS revenue

@@ -208,6 +208,8 @@ func rewriteLiteral(lit, db, dbVar string) string {
 	}
 	q := regexp.QuoteMeta(db)
 	out = regexp.MustCompile("`"+q+"`\\.").ReplaceAllLiteralString(out, "`"+v+"`.")
+	// A literal inside the literal (a dictionary query: WHERE database = 'db').
+	out = strings.ReplaceAll(out, `\'`+db+`\'`, `\'`+v+`\'`)
 
 	return regexp.MustCompile(`(^|[^\w.])`+q+`\.`).ReplaceAllString(out, "${1}"+strings.ReplaceAll(v, "$", "$$")+".")
 }

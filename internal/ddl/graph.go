@@ -256,9 +256,41 @@ func (g *Graph) Check(opaque map[string]bool) []Problem {
 		if o.Target != "" && !slices.Contains(o.WritesInto(), o.Target) {
 			out = append(out, unseen(name, o.Target, "system.tables.target_table"))
 		}
+		if p, ok := firesOnNothing(o); ok && !opaque[name] {
+			out = append(out, p)
+		}
 	}
 
 	return out
+}
+
+// firesOnNothing: a materialized view that reads objects of the database but that no
+// table lists in dependencies_*, so no insert fires it. Seen on an upgrade path where
+// an MV was dropped without SYNC and created again under its name (SERVER_FACTS); an MV
+// over a table of another database or a table function is left alone (its source is
+// not in the catalog of this database).
+func firesOnNothing(o *Object) (Problem, bool) {
+	if !o.IsMV() || len(o.FiresOn) > 0 ||
+		slices.ContainsFunc(o.External, func(e Edge) bool { return e.Kind == sqlfile.RefSelect }) {
+		return Problem{}, false
+	}
+	var reads []string
+	for _, e := range o.Refs {
+		if e.Kind == sqlfile.RefSelect {
+			reads = append(reads, e.To)
+		}
+	}
+	if len(reads) == 0 {
+		return Problem{}, false
+	}
+
+	return Problem{
+		Object: o.Name,
+		Text: fmt.Sprintf("reads %s but fires on no table: no table lists it in system.tables.dependencies, "+
+			"so an insert does not fire it", strings.Join(reads, ", ")),
+		Advice: "if it was dropped without SYNC and created again, re-create it with DROP TABLE … SYNC first; " +
+			"otherwise check that its FROM names the table it should fire on",
+	}, true
 }
 
 func unseen(object, dep, source string) Problem {

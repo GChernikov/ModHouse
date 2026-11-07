@@ -1,4 +1,4 @@
-CREATE MATERIALIZED VIEW IF NOT EXISTS report_daily_revenue_mv ON CLUSTER '{cluster}' TO report_daily_revenue
+CREATE MATERIALIZED VIEW IF NOT EXISTS report_mv_daily_revenue ON CLUSTER '{cluster}' TO report_daily_revenue
 (
     `day` Date,
     `country` String,
@@ -7,7 +7,7 @@ CREATE MATERIALIZED VIEW IF NOT EXISTS report_daily_revenue_mv ON CLUSTER '{clus
 )
 AS SELECT
     toDate(created_at) AS day,
-    dictGet('${CH_DB}.customers_dict', 'country', customer_id) AS country,
+    dictGet('${CH_DB}.dict_customers', 'country', customer_id) AS country,
     sum(amount) AS revenue,
     count() AS orders
 FROM orders

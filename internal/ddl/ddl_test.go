@@ -44,6 +44,13 @@ func TestNormalise(t *testing.T) {
 			"SOURCE(CLICKHOUSE(QUERY '  SELECT id -- c\\n FROM x.t1\\n WHERE s = \\'a  b\\'' INVALIDATE_QUERY ' SELECT 2 '))", "x",
 			"SOURCE(CLICKHOUSE(QUERY 'SELECT id FROM t1 WHERE s = \\'a  b\\'' INVALIDATE_QUERY 'SELECT 2'))",
 		},
+		// The database name as a literal inside a dictionary query.
+		{
+			"SOURCE(CLICKHOUSE(INVALIDATE_QUERY 'SELECT max(modification_time) FROM system.parts " +
+				"WHERE database = \\'x\\' AND table = \\'t\\''))", "x",
+			"SOURCE(CLICKHOUSE(INVALIDATE_QUERY 'SELECT max(modification_time) FROM system.parts " +
+				"WHERE database = \\'<db>\\' AND table = \\'t\\''))",
+		},
 		{"CREATE TABLE xprobe.t1 (a String) ENGINE = Memory", "probe", "CREATE TABLE xprobe.t1 (a String) ENGINE = Memory"},
 		// A database named like a column: only names of objects lose the qualification.
 		{
@@ -153,7 +160,7 @@ func TestTransform(t *testing.T) {
 				"QUERY '\\n  SELECT id FROM `probe`.t1 JOIN probe.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'probe\\'\\n'))",
 			TransformOptions{DB: "probe", DatabaseVar: "CH_DB"},
 			"CREATE DICTIONARY IF NOT EXISTS d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB '${CH_DB}' " +
-				"QUERY '\n  SELECT id FROM `${CH_DB}`.t1 JOIN ${CH_DB}.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'probe\\'\n'));\n",
+				"QUERY '\n  SELECT id FROM `${CH_DB}`.t1 JOIN ${CH_DB}.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'${CH_DB}\\'\n'));\n",
 		},
 	}
 	for _, c := range cases {
@@ -262,6 +269,15 @@ func TestGraphCheck(t *testing.T) {
 		"d":  {Name: "d", Create: "CREATE DICTIONARY p.d (a UInt8) PRIMARY KEY a SOURCE(CLICKHOUSE(TABLE 't'))"},
 		"v":  {Name: "v", Create: "CREATE VIEW p.v AS SELECT dictGet(concat('d', ''), 'a', 1)", Loading: []string{"d"}},
 		"mv": {Name: "mv", Create: "CREATE MATERIALIZED VIEW p.mv TO p.t AS SELECT 1 AS a", Target: "t2"},
+		"dead": {
+			Name: "dead", Engine: "MaterializedView",
+			Create: "CREATE MATERIALIZED VIEW p.dead TO p.t AS WITH e AS (SELECT a FROM p.t) SELECT a FROM e",
+		},
+		"far": {
+			Name: "far", Engine: "MaterializedView",
+			Create: "CREATE MATERIALIZED VIEW p.far TO p.t AS SELECT a FROM q.src JOIN p.t USING a",
+		},
+		"gen": {Name: "gen", Engine: "MaterializedView", Create: "CREATE MATERIALIZED VIEW p.gen TO p.t AS SELECT 1 AS a"},
 	}}
 	g.Objects["mv"].FiresOn = []string{"t"}
 	for _, o := range g.Objects {
@@ -272,6 +288,7 @@ func TestGraphCheck(t *testing.T) {
 		got = append(got, p.Object+": "+p.Text)
 	}
 	want := []string{
+		"dead: reads t but fires on no table: no table lists it in system.tables.dependencies, so an insert does not fire it",
 		"mv: the server records a dependency on t (system.tables.dependencies) that the scan of its DDL does not find",
 		"mv: the server records a dependency on t2 (system.tables.target_table) that the scan of its DDL does not find",
 		"v: dictGet() with a computed name",
@@ -280,8 +297,8 @@ func TestGraphCheck(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("problems\n got %q\nwant %q", got, want)
 	}
-	if n := len(g.Check(map[string]bool{"v": true})); n != 2 {
-		t.Errorf("opaque v: %d problems, want 2 (mv)", n)
+	if n := len(g.Check(map[string]bool{"v": true, "dead": true})); n != 2 {
+		t.Errorf("opaque v, dead: %d problems, want 2 (mv)", n)
 	}
 }
 

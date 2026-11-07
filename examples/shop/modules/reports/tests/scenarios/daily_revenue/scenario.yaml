@@ -6,20 +6,20 @@ setup:
     INSERT INTO customers VALUES
     (1, 'Ada', 'UK', '2026-01-01 00:00:00'),
     (2, 'Grace', 'US', '2026-01-01 00:00:00')
-  - SYSTEM RELOAD DICTIONARY customers_dict
+  - SYSTEM RELOAD DICTIONARY dict_customers
 fixtures:
   - {name: orders, table: orders, file: fixtures/orders.jsonl}
 after_fixtures:
   # The refreshable MV runs on its schedule; a test triggers it and waits.
-  - SYSTEM REFRESH VIEW report_customer_snapshots_rmv
-  - SYSTEM WAIT VIEW report_customer_snapshots_rmv
+  - SYSTEM REFRESH VIEW report_rmv_customer_snapshots
+  - SYSTEM WAIT VIEW report_rmv_customer_snapshots
 checks:
   - name: daily revenue
     query_file: assertions/daily_revenue.sql
     expected_json_file: expected/daily_revenue.json
   - name: revenue for a period
     query: >-
-      SELECT country, revenue FROM report_revenue_by_period(from = '2026-01-05', to = '2026-01-05')
+      SELECT country, revenue FROM report_v_revenue_by_period(from = '2026-01-05', to = '2026-01-05')
       ORDER BY country
     expected_rows: [["UK", "12.5"], ["US", "30"]]
   - name: customer snapshot

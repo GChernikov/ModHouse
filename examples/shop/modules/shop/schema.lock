@@ -16,13 +16,13 @@ objects:
       ENGINE = ReplicatedReplacingMergeTree('<path>', '<replica>', updated_at)
       ORDER BY id
       SETTINGS index_granularity = 8192
-  customers_dict:
+  dict_customers:
     kind: dict
-    file: customers_dict.sql
+    file: dict_customers.sql
     class: passive
     after: {customers: source}
     ddl: |-
-      CREATE DICTIONARY customers_dict
+      CREATE DICTIONARY dict_customers
       (
           `id` UInt64,
           `name` String,
@@ -32,6 +32,39 @@ objects:
       SOURCE(CLICKHOUSE(USER 'default' PASSWORD '${CH_PASSWORD}' DB '<db>' QUERY 'SELECT id, name, country FROM customers FINAL'))
       LIFETIME(MIN 60 MAX 300)
       LAYOUT(HASHED())
+  kafka_orders:
+    kind: table
+    file: kafka/kafka_orders.sql
+    class: passive
+    ddl: |-
+      CREATE TABLE kafka_orders
+      (
+          `id` UInt64,
+          `customer_id` UInt64,
+          `amount` Decimal(18, 2),
+          `created_at` DateTime
+      )
+      ENGINE = Kafka
+      SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow'
+  mv_kafka_orders:
+    kind: mv
+    file: kafka/mv_kafka_orders.sql
+    class: initiator
+    after: {kafka_orders: fires_on, orders: to}
+    ddl: |-
+      CREATE MATERIALIZED VIEW mv_kafka_orders TO orders
+      (
+          `id` UInt64,
+          `customer_id` UInt64,
+          `amount` Decimal(18, 2),
+          `created_at` DateTime
+      )
+      AS SELECT
+          id,
+          customer_id,
+          amount,
+          created_at
+      FROM kafka_orders
   orders:
     kind: table
     file: orders.sql
@@ -49,13 +82,13 @@ objects:
       PARTITION BY toYYYYMM(created_at)
       ORDER BY (created_at, id)
       SETTINGS index_granularity = 8192
-  orders_enriched:
+  v_orders_enriched:
     kind: view
-    file: orders_enriched.sql
+    file: v_orders_enriched.sql
     class: passive
-    after: {customers_dict: dict, orders: ref}
+    after: {dict_customers: dict, orders: ref}
     ddl: |-
-      CREATE VIEW orders_enriched
+      CREATE VIEW v_orders_enriched
       (
           `id` UInt64,
           `created_at` DateTime,
@@ -71,39 +104,6 @@ objects:
           o.amount AS amount,
           o.status AS status,
           o.customer_id AS customer_id,
-          dictGet('customers_dict', 'name', o.customer_id) AS customer_name,
-          dictGet('customers_dict', 'country', o.customer_id) AS country
+          dictGet('dict_customers', 'name', o.customer_id) AS customer_name,
+          dictGet('dict_customers', 'country', o.customer_id) AS country
       FROM orders AS o
-  orders_queue:
-    kind: table
-    file: kafka/orders_queue.sql
-    class: passive
-    ddl: |-
-      CREATE TABLE orders_queue
-      (
-          `id` UInt64,
-          `customer_id` UInt64,
-          `amount` Decimal(18, 2),
-          `created_at` DateTime
-      )
-      ENGINE = Kafka
-      SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow'
-  orders_queue_mv:
-    kind: mv
-    file: kafka/orders_queue_mv.sql
-    class: initiator
-    after: {orders: to, orders_queue: fires_on}
-    ddl: |-
-      CREATE MATERIALIZED VIEW orders_queue_mv TO orders
-      (
-          `id` UInt64,
-          `customer_id` UInt64,
-          `amount` Decimal(18, 2),
-          `created_at` DateTime
-      )
-      AS SELECT
-          id,
-          customer_id,
-          amount,
-          created_at
-      FROM orders_queue

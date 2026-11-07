@@ -1,4 +1,4 @@
-CREATE MATERIALIZED VIEW IF NOT EXISTS report_customer_snapshots_rmv
+CREATE MATERIALIZED VIEW IF NOT EXISTS report_rmv_customer_snapshots
 REFRESH EVERY 1 DAY APPEND TO report_customer_snapshots
 (
     `snapshot_date` Date,
@@ -10,7 +10,7 @@ REFRESH EVERY 1 DAY APPEND TO report_customer_snapshots
 AS SELECT
     today() AS snapshot_date,
     customer_id,
-    dictGet('${CH_DB}.customers_dict', 'name', customer_id) AS name,
+    dictGet('${CH_DB}.dict_customers', 'name', customer_id) AS name,
     sum(amount) AS revenue,
     now() AS refreshed_at
 FROM orders

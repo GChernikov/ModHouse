@@ -17,29 +17,6 @@ objects:
       ENGINE = ReplicatedReplacingMergeTree('<path>', '<replica>', refreshed_at)
       ORDER BY (snapshot_date, customer_id)
       SETTINGS index_granularity = 8192
-  report_customer_snapshots_rmv:
-    kind: rmv
-    file: report_customer_snapshots_rmv.sql
-    class: initiator
-    after: {customers_dict: dict, orders: ref, report_customer_snapshots: to}
-    ddl: |-
-      CREATE MATERIALIZED VIEW report_customer_snapshots_rmv
-      REFRESH EVERY 1 DAY APPEND TO report_customer_snapshots
-      (
-          `snapshot_date` Date,
-          `customer_id` UInt64,
-          `name` String,
-          `revenue` Decimal(38, 2),
-          `refreshed_at` DateTime
-      )
-      AS SELECT
-          today() AS snapshot_date,
-          customer_id,
-          dictGet('customers_dict', 'name', customer_id) AS name,
-          sum(amount) AS revenue,
-          now() AS refreshed_at
-      FROM orders
-      GROUP BY customer_id
   report_daily_revenue:
     kind: table
     file: report_daily_revenue.sql
@@ -55,13 +32,13 @@ objects:
       ENGINE = ReplicatedSummingMergeTree('<path>', '<replica>')
       ORDER BY (day, country)
       SETTINGS index_granularity = 8192
-  report_daily_revenue_mv:
+  report_mv_daily_revenue:
     kind: mv
-    file: report_daily_revenue_mv.sql
+    file: report_mv_daily_revenue.sql
     class: trigger
-    after: {customers_dict: dict, orders: fires_on, report_daily_revenue: to}
+    after: {dict_customers: dict, orders: fires_on, report_daily_revenue: to}
     ddl: |-
-      CREATE MATERIALIZED VIEW report_daily_revenue_mv TO report_daily_revenue
+      CREATE MATERIALIZED VIEW report_mv_daily_revenue TO report_daily_revenue
       (
           `day` Date,
           `country` String,
@@ -70,20 +47,43 @@ objects:
       )
       AS SELECT
           toDate(created_at) AS day,
-          dictGet('customers_dict', 'country', customer_id) AS country,
+          dictGet('dict_customers', 'country', customer_id) AS country,
           sum(amount) AS revenue,
           count() AS orders
       FROM orders
       GROUP BY
           day,
           country
-  report_revenue_by_period:
+  report_rmv_customer_snapshots:
+    kind: rmv
+    file: report_rmv_customer_snapshots.sql
+    class: initiator
+    after: {dict_customers: dict, orders: ref, report_customer_snapshots: to}
+    ddl: |-
+      CREATE MATERIALIZED VIEW report_rmv_customer_snapshots
+      REFRESH EVERY 1 DAY APPEND TO report_customer_snapshots
+      (
+          `snapshot_date` Date,
+          `customer_id` UInt64,
+          `name` String,
+          `revenue` Decimal(38, 2),
+          `refreshed_at` DateTime
+      )
+      AS SELECT
+          today() AS snapshot_date,
+          customer_id,
+          dictGet('dict_customers', 'name', customer_id) AS name,
+          sum(amount) AS revenue,
+          now() AS refreshed_at
+      FROM orders
+      GROUP BY customer_id
+  report_v_revenue_by_period:
     kind: view
-    file: report_revenue_by_period.sql
+    file: report_v_revenue_by_period.sql
     class: passive
     after: {report_daily_revenue: ref}
     ddl: |-
-      CREATE VIEW report_revenue_by_period
+      CREATE VIEW report_v_revenue_by_period
       AS SELECT
           country,
           sum(revenue) AS revenue

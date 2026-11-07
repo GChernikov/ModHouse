@@ -80,7 +80,7 @@ const (
 //     `db.name` of a Nested `db` is kept), also inside string literals 'db.name'
 //     (dictGet);
 //  2. the SQL of a dictionary QUERY / INVALIDATE_QUERY literal: qualifications as in 1,
-//     comments dropped, whitespace collapsed;
+//     a string literal equal to db → '<db>', comments dropped, whitespace collapsed;
 //  3. dictionary DB 'db' → DB '<db>';
 //  4. Keeper path and replica name (the two leading string arguments) of replicated
 //     engines → '<path>', '<replica>'; other arguments (version, sign, …) stay;
@@ -198,8 +198,9 @@ func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]
 }
 
 // collapse normalises the SQL of a dictionary query: qualifications with db of objects
-// removed (and inside its string literals), comments dropped, every run of whitespace
-// between tokens turned into one space.
+// removed (and inside its string literals), a literal equal to db → '<db>' (the query
+// runs on this server: such a literal names the database), comments dropped, every run
+// of whitespace between tokens turned into one space.
 func collapse(query, db string, objects map[string]bool) string {
 	toks := sqlfile.Lex(query)
 	var (
@@ -229,6 +230,9 @@ func collapse(query, db string, objects map[string]bool) string {
 		text := t.Text
 		if t.Kind == sqlfile.String && strings.HasPrefix(t.Text, "'") {
 			text = normaliseString(toks, i, db, objects)
+			if db != "" && decodeString(t.Text) == db {
+				text = DBPlaceholder // WHERE database = 'db' (system.parts of INVALIDATE_QUERY)
+			}
 		}
 		b.WriteString(text)
 		gap, prevEnd = false, t.End

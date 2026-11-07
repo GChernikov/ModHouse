@@ -1,4 +1,4 @@
-CREATE MATERIALIZED VIEW IF NOT EXISTS orders_queue_mv ON CLUSTER '{cluster}' TO orders
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_kafka_orders ON CLUSTER '{cluster}' TO orders
 (
     `id` UInt64,
     `customer_id` UInt64,
@@ -10,4 +10,4 @@ AS SELECT
     customer_id,
     amount,
     created_at
-FROM orders_queue;
+FROM kafka_orders;
