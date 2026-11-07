@@ -182,6 +182,8 @@ func (r *run) applyFiles(ctx context.Context, runner *goose.Runner, files []*Fil
 
 			continue
 		}
+		log.DebugContext(ctx, "schema object", "module", f.Module, "object", f.Object, "class", f.Class,
+			"outcome", "applying")
 		if err := runner.Exec(ctx, goose.Script{Name: f.Path, SQL: f.SQL}); err != nil {
 			return err
 		}

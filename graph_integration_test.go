@@ -298,7 +298,23 @@ func TestGraphBareParameterisedViewInRMV(t *testing.T) {
 		t.Error("25.5 refreshed a bare parameterised-view call; SERVER_FACTS says it fails")
 	}
 
-	_, err := refresh(t, env, graphFS(env, files))
+	// The dump keeps the database of the call (25.5 prints `db`.pv(, 25.8+ `db.pv`().
+	qualified := maps.Clone(files)
+	qualified["05_rmv/r.sql"] = "CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR TO out " +
+		"AS SELECT k FROM ${CH_DB}.pv(n = 10)"
+	d, err := refresh(t, env, graphFS(env, qualified))
+	if err != nil {
+		t.Fatalf("qualified call: %v", err)
+	}
+	i := slices.IndexFunc(d.Files, func(f modhouse.DumpFile) bool { return f.Path == "05_rmv/r.sql" })
+	if i < 0 {
+		t.Fatalf("no 05_rmv/r.sql in the dump")
+	}
+	if c := string(d.Files[i].Content); !strings.Contains(c, "${CH_DB}.pv`(") && !strings.Contains(c, "${CH_DB}.pv(") {
+		t.Errorf("the dump drops the database of the call:\n%s", c)
+	}
+
+	_, err = refresh(t, env, graphFS(env, files))
 	if !serverFails {
 		if err != nil {
 			t.Fatalf("the server refreshes it, refresh fails: %v", err)
@@ -309,13 +325,6 @@ func TestGraphBareParameterisedViewInRMV(t *testing.T) {
 	got := problems(t, err)
 	wantProblem(t, got, "g/schema/05_rmv/r.sql: r", "the first refresh fails")
 	wantProblem(t, got, "g/schema/05_rmv/r.sql: r", "pv")
-
-	qualified := maps.Clone(files)
-	qualified["05_rmv/r.sql"] = "CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR TO out " +
-		"AS SELECT k FROM ${CH_DB}.pv(n = 10)"
-	if _, err := refresh(t, env, graphFS(env, qualified)); err != nil {
-		t.Fatalf("qualified call: %v", err)
-	}
 }
 
 // The QUERY of a CLICKHOUSE dictionary source runs in the default database of the source

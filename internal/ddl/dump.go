@@ -178,13 +178,13 @@ func rewriteDB(ddl, db, dbVar string) string {
 		if ddl[i] != '\'' {
 			continue
 		}
-		b.WriteString(stripDB(ddl[start:i], db))
+		b.WriteString(stripDB(ddl[start:i], db, dbVar))
 		end := literalEnd(ddl, i)
 		b.WriteString(rewriteLiteral(ddl[i:end], db, dbVar))
 		start = end
 		i = end - 1
 	}
-	b.WriteString(stripDB(ddl[start:], db))
+	b.WriteString(stripDB(ddl[start:], db, dbVar))
 
 	return b.String()
 }
@@ -236,15 +236,26 @@ func rewriteLiteral(lit, db, dbVar string) string {
 }
 
 // stripDB removes qualifications with db (not with default: other databases may be
-// referenced on purpose).
-func stripDB(ddl, db string) string {
+// referenced on purpose), except right before a call: a parameterised view called by its
+// bare name resolves against the default database in a refreshable view on 25.5
+// (SERVER_FACTS), so the call keeps its database, as ${dbVar} (db itself without
+// dbVar). The server prints `db`.pv( or, from 25.8, `db.pv`(.
+func stripDB(ddl, db, dbVar string) string {
 	if db == "" {
 		return ddl
 	}
+	const mark = "\x00"
 	q := regexp.QuoteMeta(db)
+	ddl = regexp.MustCompile("`"+q+"\\.([^`]+)`\\(").ReplaceAllString(ddl, "`"+mark+".$1`(")
+	ddl = regexp.MustCompile("(^|[^\\w.])(?:`"+q+"`|"+q+")\\.(`[^`]+`|\\w+)\\(").ReplaceAllString(ddl, "$1"+mark+".$2(")
 	ddl = regexp.MustCompile("`"+q+"`\\.").ReplaceAllString(ddl, "")
+	ddl = regexp.MustCompile(`(^|[^\w.])`+q+`\.`).ReplaceAllString(ddl, "$1")
+	keep := db
+	if dbVar != "" {
+		keep = "${" + dbVar + "}"
+	}
 
-	return regexp.MustCompile(`(^|[^\w.])`+q+`\.`).ReplaceAllString(ddl, "$1")
+	return strings.ReplaceAll(ddl, mark, keep)
 }
 
 // replicatedArgs rewrites the leading path and replica string arguments of replicated

@@ -27,7 +27,7 @@ CH_PASSWORD = modhouse
 MODHOUSE_TEST_DSN      ?= clickhouse://default:$(CH_PASSWORD)@localhost:$(CH_PORT)/modhouse
 MODHOUSE_TEST_HTTP_URL ?= http://localhost:$(CH_HTTP_PORT)
 TEST_ENV = MODHOUSE_TEST_DSN=$(MODHOUSE_TEST_DSN) MODHOUSE_TEST_TOPOLOGY=$(TOPOLOGY) MODHOUSE_TEST_CLUSTER=modhouse \
-	MODHOUSE_TEST_HTTP_URL=$(MODHOUSE_TEST_HTTP_URL)
+	MODHOUSE_TEST_HTTP_URL=$(MODHOUSE_TEST_HTTP_URL) MODHOUSE_TEST_COMPOSE="$(COMPOSE)"
 
 GORELEASER_VERSION ?= v2.12.0
 
@@ -57,6 +57,12 @@ test:
 test-integration:
 	$(V)$(TEST_ENV) go test -race -tags integration -count=1 ./...
 
+# test-fault: the partial ON CLUSTER test (cluster topology): it stops ch2, so it runs
+# alone, after the other integration tests.
+.PHONY: test-fault
+test-fault:
+	$(V)$(TEST_ENV) go test -tags integration,fault -count=1 -run '^TestPartialOnCluster$$' .
+
 .PHONY: test-e2e test-e2e-run
 test-e2e: build
 	$(V)$(MAKE) --no-print-directory test-e2e-run
@@ -65,8 +71,14 @@ test-e2e-run:
 
 # up / down / wait: TOPOLOGY=single|cluster, CH_VERSION=26.8 (any release of the matrix, or head)
 .PHONY: up
+# The image's entrypoint answers the healthcheck from a temporary server that listens
+# only inside the container (while it creates the database); wait until the real one
+# answers on the published ports.
 up:
 	$(V)$(COMPOSE) up -d --wait
+	$(V)for port in $(CH_HTTP_PORT) $(if $(filter cluster,$(TOPOLOGY)),$(CH2_HTTP_PORT)); do \
+		for i in $$(seq 60); do curl -sf http://localhost:$$port/ping >/dev/null && break; sleep 1; done; \
+	done
 
 .PHONY: down
 down:
@@ -135,5 +147,6 @@ ci-local: lint test build
 # ci-env: one environment of the matrix: up, integration + e2e tests, down (always).
 ci-env:
 	$(V)$(MAKE) --no-print-directory up; status=0; \
-	$(MAKE) --no-print-directory test-integration test-e2e-run || status=$$?; \
+	$(MAKE) --no-print-directory test-integration $(if $(filter cluster,$(TOPOLOGY)),test-fault) test-e2e-run \
+		|| status=$$?; \
 	$(MAKE) --no-print-directory down; exit $$status
