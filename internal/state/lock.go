@@ -7,7 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"strings"
 	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // lockName is the key of the only lock row: one lock per database.
@@ -53,7 +58,8 @@ func (s *Store) EnsureLockTable(ctx context.Context, keeperPathPrefix string) er
     heartbeat_at DateTime64(3)
 )
 ENGINE = KeeperMap(%s)
-PRIMARY KEY name`, quote(s.cfg.Tables.Lock), s.onCluster(), quoteString(path.Join(keeperPathPrefix, db)))
+PRIMARY KEY name`, sqlfile.QuoteName(s.cfg.Tables.Lock), s.onCluster(),
+		sqlfile.QuoteString(path.Join(keeperPathPrefix, db)))
 	if _, err := s.db.ExecContext(s.ddlContext(ctx), q); err != nil {
 		return fmt.Errorf("create lock table %s (needs ClickHouse Keeper and keeper_map_path_prefix): %w",
 			s.cfg.Tables.Lock, err)
@@ -98,8 +104,10 @@ func (s *Store) AcquireLock(ctx context.Context, owner string, cfg LockConfig) (
 			return nil, nil, errors.Join(insertErr, err)
 		}
 		switch {
+		case !found && rowExisted(insertErr) && time.Now().Before(deadline):
+			continue // released between the insert and the read: contention, try again
 		case !found:
-			// Released between the insert and the read, or KeeperMap is unusable.
+			// The insert failed for another reason: KeeperMap is unusable.
 			if vanished++; vanished > 3 {
 				return nil, nil, fmt.Errorf("acquire lock: %w", insertErr)
 			}
@@ -107,8 +115,14 @@ func (s *Store) AcquireLock(ctx context.Context, owner string, cfg LockConfig) (
 			continue
 		case cfg.TTL > 0 && row.age > cfg.TTL:
 			log.WarnContext(ctx, "taking over stale lock", "owner", row.owner, "heartbeat_age", row.age)
-			if err := s.deleteStale(ctx, row); err != nil {
+			took, err := s.takeOver(ctx, row, owner)
+			if err != nil {
 				return nil, nil, err
+			}
+			if took {
+				l := s.startLock(ctx, owner, cfg.TTL, log)
+
+				return l.ctx, l, nil
 			}
 
 			continue
@@ -127,12 +141,28 @@ func (s *Store) AcquireLock(ctx context.Context, owner string, cfg LockConfig) (
 	}
 }
 
+// strict runs a statement on the lock table in KeeperMap's strict mode: an insert fails
+// when the row exists, an ALTER UPDATE / DELETE when a row it read changed before its
+// write (a version check), so that a takeover, a heartbeat and a release never write
+// over the row of another holder (docs/research/SOURCE_INSIGHTS.md, A1).
+func strict(ctx context.Context) context.Context {
+	return clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"keeper_map_strict_mode": 1}))
+}
+
 func (s *Store) insertLock(ctx context.Context, owner string) error {
-	q := "INSERT INTO " + quote(s.cfg.Tables.Lock) +
-		" SETTINGS keeper_map_strict_mode = 1, async_insert = 0 VALUES (?, ?, now64(3), now64(3))"
-	_, err := s.db.ExecContext(ctx, q, lockName, owner)
+	q := "INSERT INTO " + sqlfile.QuoteName(s.cfg.Tables.Lock) +
+		" SETTINGS async_insert = 0 VALUES (?, ?, now64(3), now64(3))"
+	_, err := s.db.ExecContext(strict(ctx), q, lockName, owner)
 
 	return err
+}
+
+// rowExisted reports whether a strict insert into the lock table failed because the row
+// existed (Keeper: "Node exists").
+func rowExisted(err error) bool {
+	var ex *clickhouse.Exception
+
+	return errors.As(err, &ex) && ex.Code == codeKeeperException && strings.Contains(ex.Message, "Node exists")
 }
 
 type lockRow struct {
@@ -143,7 +173,7 @@ type lockRow struct {
 
 func (s *Store) lockRow(ctx context.Context) (lockRow, bool, error) {
 	q := "SELECT owner, toString(heartbeat_at), dateDiff('millisecond', heartbeat_at, now64(3)) FROM " +
-		quote(s.cfg.Tables.Lock) + " WHERE name = ?"
+		sqlfile.QuoteName(s.cfg.Tables.Lock) + " WHERE name = ?"
 	var (
 		r  lockRow
 		ms int64
@@ -160,21 +190,35 @@ func (s *Store) lockRow(ctx context.Context) (lockRow, bool, error) {
 	return r, true, nil
 }
 
-func (s *Store) deleteStale(ctx context.Context, r lockRow) error {
-	q := "ALTER TABLE " + quote(s.cfg.Tables.Lock) +
-		" DELETE WHERE name = ? AND owner = ? AND toString(heartbeat_at) = ?"
-	if _, err := s.db.ExecContext(ctx, q, lockName, r.owner, r.heartbeat); err != nil {
-		return fmt.Errorf("delete stale lock of %s: %w", r.owner, err)
+// takeOver gives the stale row r to owner unless it changed, and reports whether owner
+// holds the lock now. The row is updated in place, not deleted and inserted again: a
+// row created again starts at the same Keeper version, so a contender that read the
+// stale row could delete the new one with a matching version (seen on 25.5, where a
+// strict DELETE is not fully atomic either). An update raises the version, so only one
+// contender's update applies; the row read afterwards tells who won.
+func (s *Store) takeOver(ctx context.Context, r lockRow, owner string) (bool, error) {
+	q := "ALTER TABLE " + sqlfile.QuoteName(s.cfg.Tables.Lock) +
+		" UPDATE owner = ?, acquired_at = now64(3), heartbeat_at = now64(3)" +
+		" WHERE name = ? AND owner = ? AND toString(heartbeat_at) = ?"
+	_, err := s.db.ExecContext(strict(ctx), q, owner, lockName, r.owner, r.heartbeat)
+	now, found, rerr := s.lockRow(ctx)
+	switch {
+	case rerr != nil:
+		return false, errors.Join(err, rerr)
+	case found && now.owner == owner:
+		return true, nil
+	case err != nil && found && now == r:
+		return false, fmt.Errorf("take over stale lock of %s: %w", r.owner, err)
+	default:
+		return false, nil // another run was first, or the row is gone: try again
 	}
-
-	return nil
 }
 
 func (s *Store) startLock(ctx context.Context, owner string, ttl time.Duration, log *slog.Logger) *Lock {
 	lctx, cancel := context.WithCancelCause(ctx)
 	l := &Lock{s: s, owner: owner, ctx: lctx, cancel: cancel, stop: make(chan struct{}), done: make(chan struct{})}
 	interval := max(ttl/3, time.Second)
-	go l.heartbeat(interval, log)
+	go l.heartbeat(interval, log) //nolint:contextcheck // runs in l.ctx, the context of the operation
 
 	return l
 }
@@ -192,19 +236,18 @@ func (l *Lock) heartbeat(interval time.Duration, log *slog.Logger) {
 			return
 		case <-t.C:
 		}
-		q := "ALTER TABLE " + quote(l.s.cfg.Tables.Lock) +
+		q := "ALTER TABLE " + sqlfile.QuoteName(l.s.cfg.Tables.Lock) +
 			" UPDATE heartbeat_at = now64(3) WHERE name = ? AND owner = ?"
-		if _, err := l.s.db.ExecContext(l.ctx, q, lockName, l.owner); err != nil {
-			log.WarnContext(l.ctx, "lock heartbeat failed", "error", err)
-
-			continue
-		}
+		_, herr := l.s.db.ExecContext(strict(l.ctx), q, lockName, l.owner)
 		row, found, err := l.s.lockRow(l.ctx)
-		if err == nil && (!found || row.owner != l.owner) {
+		switch {
+		case err == nil && (!found || row.owner != l.owner):
 			log.ErrorContext(l.ctx, "lock lost", "owner", row.owner)
 			l.cancel(ErrLockLost)
 
 			return
+		case herr != nil:
+			log.WarnContext(l.ctx, "lock heartbeat failed", "error", herr)
 		}
 	}
 }
@@ -214,8 +257,12 @@ func (l *Lock) Release(ctx context.Context) error {
 	close(l.stop)
 	<-l.done
 	defer l.cancel(context.Canceled)
-	q := "ALTER TABLE " + quote(l.s.cfg.Tables.Lock) + " DELETE WHERE name = ? AND owner = ?"
-	if _, err := l.s.db.ExecContext(ctx, q, lockName, l.owner); err != nil {
+	q := "ALTER TABLE " + sqlfile.QuoteName(l.s.cfg.Tables.Lock) + " DELETE WHERE name = ? AND owner = ?"
+	if _, err := l.s.db.ExecContext(strict(ctx), q, lockName, l.owner); err != nil {
+		if row, found, rerr := l.s.lockRow(ctx); rerr == nil && (!found || row.owner != l.owner) {
+			return nil // taken over meanwhile: nothing of ours to release
+		}
+
 		return fmt.Errorf("release lock: %w", err)
 	}
 
@@ -233,7 +280,7 @@ func (s *Store) Unlock(ctx context.Context) (string, error) {
 	if err != nil || !found {
 		return "", err
 	}
-	q := "ALTER TABLE " + quote(s.cfg.Tables.Lock) + " DELETE WHERE name = ?"
+	q := "ALTER TABLE " + sqlfile.QuoteName(s.cfg.Tables.Lock) + " DELETE WHERE name = ?"
 	if _, err := s.db.ExecContext(ctx, q, lockName); err != nil {
 		return "", fmt.Errorf("unlock: %w", err)
 	}

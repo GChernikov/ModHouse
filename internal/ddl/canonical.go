@@ -69,9 +69,15 @@ func (k *Canonicalizer) Canonical(ctx context.Context, ddl string) (string, erro
 // equal text, or text that differs only in parentheses with equal EXPLAIN AST on the
 // server of the Canonicalizer. 26.x keeps parentheses as written ((if(…)), f((a))), 25.x
 // drops redundant ones; the server's own parser tells which are redundant, its AST hides
-// values of SETTINGS, so the rest of the text must be equal.
+// values of SETTINGS, so the rest of the text must be equal. A string literal with
+// '[HIDDEN]' — a secret one server shows and another does not (a Kafka SASL password,
+// credentials in a URL, s3 keys, a setting value: which ones depends on the release) —
+// matches a literal that is equal to it with each [HIDDEN] as any text (unhide).
 func (k *Canonicalizer) Same(ctx context.Context, a, b string) (bool, error) {
 	if a == b {
+		return true, nil
+	}
+	if a, b = unhide(a, b); a == b {
 		return true, nil
 	}
 	if !slices.Equal(unparenthesised(a), unparenthesised(b)) {
@@ -87,6 +93,55 @@ func (k *Canonicalizer) Same(ctx context.Context, a, b string) (bool, error) {
 	}
 
 	return astA == astB, nil
+}
+
+// hidden is what the server shows instead of a secret, in a literal or as all of it.
+const hidden = "[HIDDEN]"
+
+// unhide returns a and b with each string literal of one that matches a literal of the
+// other with [HIDDEN] (the n-th literal of each, the two DDLs having as many) replaced by
+// that literal: what is left to compare is what both servers show.
+func unhide(a, b string) (string, string) {
+	la, lb := literals(a), literals(b)
+	if len(la) != len(lb) || (!strings.Contains(a, hidden) && !strings.Contains(b, hidden)) {
+		return a, b
+	}
+	var ea, eb []edit
+	for i := range la {
+		x, y := la[i], lb[i]
+		switch {
+		case x.Text == y.Text:
+		case strings.Contains(x.Text, hidden) && hiddenMatch(x.Text, y.Text):
+			eb = append(eb, edit{y.Off, y.End, x.Text})
+		case strings.Contains(y.Text, hidden) && hiddenMatch(y.Text, x.Text):
+			ea = append(ea, edit{x.Off, x.End, y.Text})
+		}
+	}
+
+	return apply(a, ea), apply(b, eb)
+}
+
+// literals returns the single-quoted string literals of ddl, in order.
+func literals(ddl string) []sqlfile.Token {
+	var out []sqlfile.Token
+	for _, t := range sqlfile.Lex(ddl) {
+		if t.Kind == sqlfile.String && strings.HasPrefix(t.Text, "'") {
+			out = append(out, t)
+		}
+	}
+
+	return out
+}
+
+// hiddenMatch reports whether the value of literal lit equals the value of pattern with
+// each [HIDDEN] as any text.
+func hiddenMatch(pattern, lit string) bool {
+	parts := strings.Split(sqlfile.Unquote(pattern), hidden)
+	for i, p := range parts {
+		parts[i] = regexp.QuoteMeta(p)
+	}
+
+	return regexp.MustCompile(`(?s)\A` + strings.Join(parts, ".*") + `\z`).MatchString(sqlfile.Unquote(lit))
 }
 
 // unparenthesised returns the texts of the tokens of ddl without parentheses and comments.
@@ -148,10 +203,11 @@ const (
 //     engines → '<path>', '<replica>'; other arguments (version, sign, …) stay;
 //  5. PASSWORD '…' → PASSWORD '[HIDDEN]', as the server shows it;
 //  6. DEFINER = <user> SQL SECURITY DEFINER, which the server adds with the creating
-//     user (25.3+, materialized views).
+//     user (25.3+, materialized views);
+//  7. the implicit indexes of the server (DropImplicitIndexes).
 func Normalise(ddl, db string, objects map[string]bool) string {
 	toks := words(sqlfile.Lex(ddl))
-	var edits []edit
+	edits := implicitIndexes(toks)
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
 		switch {
@@ -174,7 +230,7 @@ func Normalise(ddl, db string, objects map[string]bool) string {
 		case t.Kind == sqlfile.Word && i+1 < len(toks) && toks[i+1].Is("("):
 			if n, ok := dbArgEngines[t.Text]; ok {
 				a := engineArg(toks, i+2, n)
-				if a >= 0 && toks[a].Kind == sqlfile.String && decodeString(toks[a].Text) == db {
+				if a >= 0 && toks[a].Kind == sqlfile.String && sqlfile.Unquote(toks[a].Text) == db {
 					edits = append(edits, edit{toks[a].Off, toks[a].End, DBPlaceholder})
 				}
 			}
@@ -183,6 +239,62 @@ func Normalise(ddl, db string, objects map[string]bool) string {
 	slices.SortFunc(edits, func(a, b edit) int { return cmp.Compare(a.off, b.off) })
 
 	return apply(ddl, edits)
+}
+
+// implicitPrefix starts the name of an index the server adds itself
+// (add_minmax_index_for_numeric_columns / _string_columns); a CREATE refuses the prefix.
+const implicitPrefix = "auto_minmax_index_"
+
+// DropImplicitIndexes removes the INDEX auto_minmax_index_… elements from DDL: the
+// implicit indexes of a table under add_minmax_index_for_numeric_columns, which SHOW
+// CREATE prints after any ALTER of the table on 25.5–25.8 (not on 26.3+) and a CREATE
+// refuses ("reserved index name"). They are the server's, not the table's.
+func DropImplicitIndexes(ddl string) string {
+	if !strings.Contains(ddl, implicitPrefix) {
+		return ddl
+	}
+
+	return apply(ddl, implicitIndexes(words(sqlfile.Lex(ddl))))
+}
+
+// implicitIndexes returns the edits removing every implicit INDEX element of the column
+// list, with the comma before it.
+func implicitIndexes(toks []sqlfile.Token) []edit {
+	var (
+		out   []edit
+		depth int
+		comma = -1 // the last comma at depth 1
+	)
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		switch {
+		case t.Is("("):
+			depth++
+		case t.Is(")"):
+			depth--
+		case t.Is(",") && depth == 1:
+			comma = i
+		case depth == 1 && comma >= 0 && t.Is("INDEX") && i+1 < len(toks) &&
+			strings.HasPrefix(toks[i+1].Value, implicitPrefix):
+			end, d := i, 1
+			for end+1 < len(toks) {
+				n := toks[end+1]
+				if d == 1 && (n.Is(",") || n.Is(")")) {
+					break
+				}
+				if n.Is("(") {
+					d++
+				} else if n.Is(")") {
+					d--
+				}
+				end++
+			}
+			out = append(out, edit{toks[comma].Off, toks[end].End, ""})
+			i = end
+		}
+	}
+
+	return out
 }
 
 // RemoveDefiner removes DEFINER = <user> SQL SECURITY DEFINER (Normalise, 6).
@@ -207,12 +319,12 @@ func DatabaseLiterals(ddl, db string) map[int]bool {
 	out := make(map[int]bool)
 	for i, t := range toks {
 		switch {
-		case t.Kind == sqlfile.String && i > 0 && toks[i-1].Is("DB") && decodeString(t.Text) == db:
+		case t.Kind == sqlfile.String && i > 0 && toks[i-1].Is("DB") && sqlfile.Unquote(t.Text) == db:
 			out[t.Off] = true
 		case t.Kind == sqlfile.Word && i+1 < len(toks) && toks[i+1].Is("("):
 			if n, ok := dbArgEngines[t.Text]; ok {
 				if a := engineArg(toks, i+2, n); a >= 0 && toks[a].Kind == sqlfile.String &&
-					decodeString(toks[a].Text) == db {
+					sqlfile.Unquote(toks[a].Text) == db {
 					out[toks[a].Off] = true
 				}
 			}
@@ -321,27 +433,27 @@ func bareName(name string) string {
 		return name
 	}
 
-	return quoteName(name)
+	return sqlfile.QuoteName(name)
 }
 
 // normaliseString returns the normalised text of the string literal toks[i].
 func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]bool) string {
 	t := toks[i]
-	v := decodeString(t.Text)
+	v := sqlfile.Unquote(t.Text)
 	var prev sqlfile.Token
 	if i > 0 {
 		prev = toks[i-1]
 	}
 	switch {
 	case prev.Is("QUERY") || prev.Is("INVALIDATE_QUERY"):
-		return encodeString(collapse(v, db, objects))
+		return sqlfile.QuoteString(collapse(v, db, objects))
 	case prev.Is("PASSWORD"):
 		return PasswordPlaceholder
 	case prev.Is("DB") && v == db:
 		return DBPlaceholder
 	}
 	if name, ok := strings.CutPrefix(v, db+"."); ok && db != "" && objects[name] {
-		return encodeString(name)
+		return sqlfile.QuoteString(name)
 	}
 
 	return t.Text
@@ -380,7 +492,7 @@ func collapse(query, db string, objects map[string]bool) string {
 		text := t.Text
 		if t.Kind == sqlfile.String && strings.HasPrefix(t.Text, "'") {
 			text = normaliseString(toks, i, db, objects)
-			if db != "" && decodeString(t.Text) == db {
+			if db != "" && sqlfile.Unquote(t.Text) == db {
 				text = DBPlaceholder // WHERE database = 'db' (system.parts of INVALIDATE_QUERY)
 			}
 		}
@@ -420,43 +532,4 @@ func keeperArgs(toks []sqlfile.Token, i int) []edit {
 	}
 
 	return []edit{{path.Off, path.End, PathPlaceholder}, {replica.Off, replica.End, ReplicaPlaceholder}}
-}
-
-// decodeString returns the value of a single-quoted ClickHouse string literal.
-func decodeString(lit string) string {
-	lit = strings.TrimPrefix(lit, "'")
-	lit = strings.TrimSuffix(lit, "'")
-	var b strings.Builder
-	for i := 0; i < len(lit); i++ {
-		c := lit[i]
-		switch {
-		case c == '\'' && i+1 < len(lit) && lit[i+1] == '\'':
-			b.WriteByte('\'')
-			i++
-		case c == '\\' && i+1 < len(lit):
-			i++
-			switch lit[i] {
-			case 'n':
-				b.WriteByte('\n')
-			case 't':
-				b.WriteByte('\t')
-			case 'r':
-				b.WriteByte('\r')
-			case '0':
-				b.WriteByte(0)
-			default:
-				b.WriteByte(lit[i])
-			}
-		default:
-			b.WriteByte(c)
-		}
-	}
-
-	return b.String()
-}
-
-// encodeString returns a single-quoted literal of s, escaped as the server prints it.
-func encodeString(s string) string {
-	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\n", `\n`, "\t", `\t`, "\r", `\r`, "\x00", `\0`).
-		Replace(s) + "'"
 }

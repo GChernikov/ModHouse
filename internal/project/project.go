@@ -20,14 +20,17 @@ const (
 
 // Object kinds as the server tells them (docs/DESIGN.md, "Kinds and policies").
 const (
-	KindTable    = "table"
-	KindView     = "view"
-	KindMV       = "mv"
-	KindRMV      = "rmv"
-	KindDict     = "dict"
-	KindFunction = "function"
-	KindOther    = "other"
+	KindTable = "table"
+	KindView  = "view"
+	KindMV    = "mv"
+	KindRMV   = "rmv"
+	KindDict  = "dict"
+	KindOther = "other"
 )
+
+// Kinds are the kinds a policy or a naming pattern may name; function is a kind of
+// v0.2 (docs/DESIGN.md, "v0.2"), which no object has yet.
+var Kinds = []string{KindTable, KindView, KindMV, KindRMV, KindDict, "function", KindOther}
 
 // Selector matches objects by kind and engine; an empty list matches everything.
 // Engines are path.Match patterns.

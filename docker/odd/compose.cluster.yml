@@ -8,5 +8,9 @@ x-odd: &odd
 services:
   ch1:
     volumes: *odd
+    environment:
+      ODD_CODEC: ${ODD_CODEC:-ZSTD(1)}
   ch2:
     volumes: *odd
+    environment:
+      ODD_CODEC: ${ODD_CODEC:-ZSTD(1)}

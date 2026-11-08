@@ -241,6 +241,29 @@ func TestInstallFreshThenNoop(t *testing.T) {
 	want(t, "events after re-run", len(f.events(t)), 5)
 }
 
+// goose runs the statements validation sees (the lexer): a ; at the end of a line in a
+// // or # comment, a /* */ comment or a multi-line literal does not end the statement,
+// and two statements on a line run as two (docs/research/SOURCE_INSIGHTS.md, A3).
+func TestStatementsAsTheLexerSplitsThem(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.fs["reports/migrations/20260104000000_comments.sql"] = f.sql(
+		"CREATE TABLE IF NOT EXISTS c1%s (a UInt8) // don't end here;\n" +
+			"ENGINE = MergeTree ORDER BY a; CREATE TABLE IF NOT EXISTS c2%[1]s (a UInt8) ENGINE = Memory COMMENT 'x;\n" +
+			"y'; # two on a line;\n" +
+			"/* a block;\n   comment */ CREATE TABLE IF NOT EXISTS c3%[1]s (a UInt8) ENGINE = Memory\n")
+	install(t, f.engine(t))
+	want(t, "tables", f.tables(t), []string{"c1", "c2", "c3", "daily", "users", "users_sink", "users_v"})
+	var engine, comment string
+	if err := f.db.QueryRowContext(t.Context(), "SELECT (SELECT engine FROM system.tables WHERE database = "+
+		"currentDatabase() AND name = 'c1'), (SELECT comment FROM system.tables WHERE database = currentDatabase() "+
+		"AND name = 'c2')").Scan(&engine, &comment); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "engine of c1", engine, "MergeTree")
+	want(t, "comment of c2", comment, "x;\ny")
+}
+
 func TestInstallSkipTagAndDryRun(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -531,6 +554,41 @@ func concurrentInstall(t *testing.T, opts []modhouse.Option, setup func(*fixture
 		}
 	}
 	want(t, "events", len(events), wantEvents)
+}
+
+// An ALTER ON CLUSTER of a Replicated table runs on one replica and reaches the other by
+// replication: modhouse waits for every replica (alter_sync = 2), so replica 2 has the
+// column when the migration is done (docs/research/SOURCE_INSIGHTS.md, A2).
+func TestOnClusterAlterReachesEveryReplica(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	if !f.env.IsCluster() {
+		t.Skip("needs cluster topology")
+	}
+	f.fs["reports/migrations/20260104000000_replicated.sql"] = file("CREATE TABLE IF NOT EXISTS rt ON CLUSTER '{cluster}' " +
+		"(id UInt64) ENGINE = ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/rt', '{replica}') " +
+		"ORDER BY id;\nALTER TABLE rt ON CLUSTER '{cluster}' ADD COLUMN IF NOT EXISTS c UInt8;\n")
+	// The ALTERs are logged also where the profile does not (server config odd).
+	install(t, f.engine(t, modhouse.WithTopology(modhouse.Topology{
+		Cluster: "{cluster}", InsertQuorum: 2, Settings: map[string]string{"log_queries": "1"},
+	})))
+	var db string
+	if err := f.db.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&db); err != nil {
+		t.Fatal(err)
+	}
+	var columns uint64
+	if err := f.db.QueryRowContext(t.Context(), "SELECT count() FROM clusterAllReplicas('{cluster}', "+
+		"system.columns) WHERE database = ? AND table = 'rt' AND name = 'c'", db).Scan(&columns); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "replicas with the column", columns, 2)
+	f.exec(t, "SYSTEM FLUSH LOGS")
+	var settings []string
+	if err := f.db.QueryRowContext(t.Context(), "SELECT groupUniqArray(Settings['alter_sync']) FROM system.query_log WHERE type = 'QueryFinish' AND current_database = ? AND "+
+		"query_kind = 'Alter' AND log_comment LIKE '%20260104000000_replicated%'", db).Scan(&settings); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "alter_sync of the ALTER", settings, []string{"2"})
 }
 
 // TestOnClusterWaitsForAllHosts: a user whose profile sets distributed_ddl_output_mode

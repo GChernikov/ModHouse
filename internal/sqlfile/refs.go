@@ -1,7 +1,6 @@
 package sqlfile
 
 import (
-	"slices"
 	"strings"
 )
 
@@ -566,56 +565,7 @@ func stringValue(t Token) string {
 			return strings.TrimSuffix(strings.TrimPrefix(s, tag), tag)
 		}
 	}
-	if len(s) >= 2 && s[len(s)-1] == '\'' {
-		s = s[1 : len(s)-1]
-	} else if len(s) > 0 {
-		s = s[1:]
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		switch {
-		case s[i] == '\\' && i+1 < len(s):
-			i++
-			b.WriteByte(unescape(s[i]))
-		case s[i] == '\'' && i+1 < len(s) && s[i+1] == '\'':
-			i++
-			b.WriteByte('\'')
-		default:
-			b.WriteByte(s[i])
-		}
-	}
-
-	return b.String()
-}
-
-func unescape(c byte) byte {
-	switch c {
-	case 'n':
-		return '\n'
-	case 't':
-		return '\t'
-	case 'r':
-		return '\r'
-	case '0':
-		return 0
-	default:
-		return c
-	}
-}
-
-// RefNames returns the distinct names of refs, "db.name" when qualified, sorted.
-func RefNames(refs []Ref) []string {
-	out := make([]string, 0, len(refs))
-	for _, r := range refs {
-		n := r.Name
-		if r.Database != "" {
-			n = r.Database + "." + n
-		}
-		out = append(out, n)
-	}
-	slices.Sort(out)
-
-	return slices.Compact(out)
+	return Unquote(s)
 }
 
 // QueryAt returns the offset of the AS that starts the query of a CREATE (outside

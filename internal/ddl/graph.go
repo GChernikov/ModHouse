@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -324,14 +325,6 @@ func (g *Graph) Closure(name string) map[string]bool {
 	return out
 }
 
-// quoteName quotes an identifier with backquotes.
-func quoteName(name string) string { return "`" + strings.ReplaceAll(name, "`", "``") + "`" }
-
-// quoteString quotes a string literal.
-func quoteString(s string) string {
-	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `'`, `\'`) + "'"
-}
-
 // Locked is an object as schema.lock (or, before refresh, its schema file) records it.
 type Locked struct {
 	Name string
@@ -353,9 +346,9 @@ func GraphOf(db string, objects []Locked) *Graph {
 		o := &Object{Name: l.Name, Create: l.DDL, FiresOn: l.FiresOn, Engine: l.Engine}
 		switch {
 		case o.Engine != "":
-		case l.Kind == KindView:
+		case l.Kind == project.KindView:
 			o.Engine = engineView
-		case l.Kind == KindMV, l.Kind == KindRMV:
+		case l.Kind == project.KindMV, l.Kind == project.KindRMV:
 			o.Engine = engineMV
 		default:
 			o.Engine = sqlfile.ScanRefs(l.DDL).Engine

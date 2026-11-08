@@ -3,6 +3,8 @@ package sqlfile
 import (
 	"slices"
 	"strings"
+
+	"github.com/gchernikov/modhouse/internal/project"
 )
 
 const (
@@ -359,19 +361,19 @@ func nameAt(s Statement, i int) (string, bool) {
 func Source(c Create, text string) (string, string) {
 	switch c.Kind {
 	case View:
-		return "view", "View"
+		return project.KindView, "View"
 	case Dictionary:
-		return "dict", "Dictionary"
+		return project.KindDict, "Dictionary"
 	case MaterializedView:
 		if ScanRefs(text).Refresh {
-			return "rmv", "MaterializedView"
+			return project.KindRMV, "MaterializedView"
 		}
 
-		return "mv", "MaterializedView"
+		return project.KindMV, "MaterializedView"
 	case Other:
-		return "other", ""
+		return project.KindOther, ""
 	default:
-		return "table", ScanRefs(text).Engine
+		return project.KindTable, ScanRefs(text).Engine
 	}
 }
 

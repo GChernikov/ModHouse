@@ -365,3 +365,12 @@ func TestExpandEscapesLiterals(t *testing.T) {
 		}
 	}
 }
+
+// The server reads // as a comment to the end of the line: an apostrophe or a ; in it
+// is not SQL.
+func TestSlashComment(t *testing.T) {
+	st := Statements("SELECT 1 // don't; ok\n, 2;\nSELECT 3")
+	if len(st) != 2 || st[0].Text() != "SELECT 1 , 2" || st[1].Text() != "SELECT 3" {
+		t.Fatalf("statements: %+v", st)
+	}
+}

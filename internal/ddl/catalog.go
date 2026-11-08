@@ -8,9 +8,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // Conn is the subset of *sql.DB used by the package.
@@ -23,9 +24,6 @@ type Conn interface {
 type Table struct {
 	Name   string
 	Engine string
-	// Dependents are the objects of the same database that read from the table
-	// (system.tables.dependencies_table), e.g. materialized views.
-	Dependents []string
 }
 
 // CurrentDatabase returns the database of the connection.
@@ -42,8 +40,7 @@ func CurrentDatabase(ctx context.Context, c Conn) (string, error) {
 // and names starting with "." (the .inner tables of materialized views, whose names
 // depend on UUIDs) are skipped.
 func Tables(ctx context.Context, c Conn) ([]Table, error) {
-	rows, err := c.QueryContext(ctx, `SELECT name, engine,
-    arrayFilter((n, d) -> d = database, dependencies_table, dependencies_database)
+	rows, err := c.QueryContext(ctx, `SELECT name, engine
 FROM system.tables
 WHERE database = currentDatabase() AND NOT is_temporary AND NOT startsWith(name, '.')
 ORDER BY name`)
@@ -54,7 +51,7 @@ ORDER BY name`)
 	var out []Table
 	for rows.Next() {
 		var t Table
-		if err := rows.Scan(&t.Name, &t.Engine, &t.Dependents); err != nil {
+		if err := rows.Scan(&t.Name, &t.Engine); err != nil {
 			return nil, fmt.Errorf("list tables: %w", err)
 		}
 		out = append(out, t)
@@ -83,15 +80,16 @@ func readContext(ctx context.Context) context.Context {
 	return clickhouse.Context(ctx, clickhouse.WithSettings(ReadSettings))
 }
 
-// ShowCreate returns SHOW CREATE TABLE of an object of the current database.
+// ShowCreate returns SHOW CREATE TABLE of an object of the current database, without the
+// implicit indexes of the server (DropImplicitIndexes).
 func ShowCreate(ctx context.Context, c Conn, name string) (string, error) {
 	var ddl string
-	q := "SHOW CREATE TABLE `" + strings.ReplaceAll(name, "`", "``") + "`"
+	q := "SHOW CREATE TABLE " + sqlfile.QuoteName(name)
 	if err := c.QueryRowContext(readContext(ctx), q).Scan(&ddl); err != nil {
 		return "", fmt.Errorf("show create %s: %w", name, err)
 	}
 
-	return ddl, nil
+	return DropImplicitIndexes(ddl), nil
 }
 
 // Collect returns SHOW CREATE TABLE of every named object.

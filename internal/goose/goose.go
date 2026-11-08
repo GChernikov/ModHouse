@@ -46,7 +46,7 @@ type Script struct {
 
 // Exec runs the Up section of a script without versioning (schema files, repeatables).
 func (r *Runner) Exec(ctx context.Context, s Script) error {
-	p, err := r.provider(fstest.MapFS{"1_script.sql": {Data: []byte(s.SQL)}}, nil)
+	p, err := r.provider(fstest.MapFS{"1_script.sql": {Data: []byte(blocks(s.SQL))}}, nil)
 	if err != nil {
 		return fmt.Errorf("%s: %w", s.Name, err)
 	}
@@ -87,7 +87,7 @@ func (r *Runner) run(ctx context.Context, m Migration, up bool, action state.Act
 		name = m.File
 	}
 	store := &journalStore{state: r.State, m: m, action: action, start: time.Now()}
-	p, err := r.provider(fstest.MapFS{m.File: {Data: []byte(m.SQL)}}, store)
+	p, err := r.provider(fstest.MapFS{m.File: {Data: []byte(blocks(m.SQL))}}, store)
 	if err == nil {
 		_, err = p.ApplyVersion(r.context(ctx, name), m.Version, up)
 	}

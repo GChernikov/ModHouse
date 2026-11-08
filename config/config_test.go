@@ -94,6 +94,8 @@ func TestParseErrors(t *testing.T) {
 		"bad duration": {"lock: {ttl: 5}", "invalid duration"},
 		"bad var":      {"vars: {lower: x}", "lower"},
 		"dump vars":    {"dump: {vars: [A]}", "dump.vars is removed"},
+		"module sets":  {"module_sets: {all: [a]}", "module_sets is not implemented"},
+		"verify":       {"verify: {ignore: [tmp_*]}", "verify.ignore is not implemented"},
 		"dsn and hosts": {
 			"connection: {dsn: 'clickhouse://h', hosts: [h]}", "either dsn or hosts",
 		},
@@ -114,7 +116,7 @@ func TestLoadPathsAndEnv(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "modhouse.yaml")
 	if err := os.WriteFile(path, []byte("modules_dir: dwh\nrules: {idempotent_ddl: {enabled: false}, "+
-		"single_consumer: {enabled: false, sources: {names: [raw_*]}}}\n"), 0o600); err != nil {
+		"hidden_password: {enabled: false}, single_consumer: {enabled: false}}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := config.Load(path, false, env(nil))
@@ -140,6 +142,17 @@ func TestLoadPathsAndEnv(t *testing.T) {
 	if err := c.CheckRules("mine"); err != nil {
 		t.Fatal(err)
 	}
+	// A key other than enabled under a built-in rule: a typo would leave it on.
+	c.Rules["idempotent_ddl"] = config.Rule{Params: map[string]any{"enable": false}}
+	if err := c.CheckRules("mine"); err == nil || !strings.Contains(err.Error(), "idempotent_ddl.enable") {
+		t.Fatalf("unknown key under a built-in rule accepted: %v", err)
+	}
+	c.Rules["idempotent_ddl"] = config.Rule{}
+	c.Rules["mine"] = config.Rule{Params: map[string]any{"limit": 3}}
+	if err := c.CheckRules("mine"); err != nil {
+		t.Fatalf("parameters of a custom rule: %v", err)
+	}
+	delete(c.Rules, "mine")
 
 	c.ApplyEnv(env(map[string]string{"MODHOUSE_DSN": "clickhouse://x:9000/db", "MODHOUSE_MODULES_DIR": "m"}))
 	cwd, _ := os.Getwd()

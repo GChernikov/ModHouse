@@ -163,3 +163,26 @@ func TestScanRefsRefusals(t *testing.T) {
 		})
 	}
 }
+
+// The target after TO of a materialized view, refreshable or not, quoted or not.
+func TestScanRefsTo(t *testing.T) {
+	for ddl, want := range map[string]string{
+		"CREATE MATERIALIZED VIEW probe.mv TO probe.t2\n(\n    `id` UInt64\n)\nAS SELECT id\nFROM probe.k": "t2",
+		"CREATE MATERIALIZED VIEW probe.rmv\nREFRESH EVERY 1 HOUR APPEND TO probe.t1\n(\n    `id` UInt64\n)\n" +
+			"DEFINER = default SQL SECURITY DEFINER\nAS SELECT id\nFROM probe.t2": "t1",
+		"CREATE MATERIALIZED VIEW probe.x TO probe.`a b` (`id` UInt64) AS SELECT 1":                       "a b",
+		"CREATE MATERIALIZED VIEW `p``q`.x REFRESH EVERY 1 HOUR TO `p``q`.t (`id` UInt64) AS SELECT 1":    "t",
+		"CREATE MATERIALIZED VIEW probe.x (`id` UInt64) ENGINE = MergeTree ORDER BY id AS SELECT 1 TO":    "",
+		"CREATE MATERIALIZED VIEW probe.x REFRESH EVERY 1 HOUR (`id` UInt64) ENGINE = Memory AS SELECT 1": "",
+	} {
+		got := ""
+		for _, r := range ScanRefs(ddl).Refs {
+			if r.Kind == RefTo {
+				got = r.Name
+			}
+		}
+		if got != want {
+			t.Errorf("TO of %q = %q, want %q", ddl, got, want)
+		}
+	}
+}

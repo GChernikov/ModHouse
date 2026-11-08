@@ -91,7 +91,7 @@ func (l *lexer) next() {
 	case c == '`' || c == '"':
 		n := quotedLen(rest, c)
 		l.advance(n)
-		l.emit(Ident, start, startLine, unquote(rest[:n], c))
+		l.emit(Ident, start, startLine, Unquote(rest[:n]))
 	case c == '$':
 		if n := heredocLen(rest); n > 0 {
 			l.advance(n)
@@ -127,11 +127,13 @@ func isWordStart(c byte) bool {
 
 func isWordPart(c byte) bool { return isWordStart(c) || (c >= '0' && c <= '9') || c == '$' }
 
-// commentLen returns the length of a comment starting at s (-- ..., # ..., #!...,
-// /* ... */), or 0.
+// commentLen returns the length of a comment starting at s (-- ..., // ..., # ...,
+// #!..., /* ... */), or 0. The server reads // as a comment to the end of the line
+// (every release of the matrix, 25.3 too).
 func commentLen(s string) int {
 	switch {
-	case strings.HasPrefix(s, "--") || strings.HasPrefix(s, "# ") || strings.HasPrefix(s, "#!"):
+	case strings.HasPrefix(s, "--") || strings.HasPrefix(s, "//") || strings.HasPrefix(s, "# ") ||
+		strings.HasPrefix(s, "#!"):
 		if n := strings.IndexByte(s, '\n'); n >= 0 {
 			return n
 		}
@@ -183,17 +185,6 @@ func quotedLen(s string, q byte) int {
 	}
 
 	return len(s)
-}
-
-func unquote(s string, q byte) string {
-	if len(s) >= 2 && s[len(s)-1] == q {
-		s = s[1 : len(s)-1]
-	} else {
-		s = s[1:]
-	}
-	s = strings.ReplaceAll(s, string([]byte{q, q}), string(q))
-
-	return strings.ReplaceAll(s, "\\"+string(q), string(q))
 }
 
 // heredocLen returns the length of a $tag$...$tag$ literal starting at s, or 0.

@@ -2,7 +2,6 @@ package sqlfile
 
 import (
 	"errors"
-	"strings"
 )
 
 // ErrSet describes why a SET statement is refused.
@@ -56,8 +55,8 @@ func MacroStrings(s Statement) []string {
 
 // literal returns the value of a string literal or identifier token.
 func literal(t Token) string {
-	if t.Kind == String && strings.HasPrefix(t.Text, "'") {
-		return unquote(t.Text, '\'')
+	if t.Kind == String {
+		return stringValue(t)
 	}
 
 	return t.Value

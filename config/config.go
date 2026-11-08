@@ -19,6 +19,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/rules"
 )
 
 // ErrInvalid wraps every error in the content of a config file.
@@ -34,7 +36,7 @@ type Config struct {
 	Groups          map[string]Group    `yaml:"groups"`
 	Naming          map[string]string   `yaml:"naming"`
 	Rules           map[string]Rule     `yaml:"rules"`
-	ModuleSets      map[string][]string `yaml:"module_sets"` // v0.2
+	ModuleSets      map[string][]string `yaml:"module_sets"` // v0.2: refused when set
 	AllowRollback   bool                `yaml:"allow_rollback"`
 	TestEnvironment bool                `yaml:"test_environment"`
 	Vars            map[string]string   `yaml:"vars"`
@@ -99,7 +101,8 @@ type Group struct {
 	Tags []string `yaml:"tags"`
 }
 
-// Rule turns a rule on or off; other keys are rule parameters.
+// Rule turns a rule on or off; other keys are parameters of a custom rule (no built-in
+// rule has any, CheckRules refuses them).
 type Rule struct {
 	Enabled *bool          `yaml:"enabled"`
 	Params  map[string]any `yaml:",inline"`
@@ -118,7 +121,7 @@ type Precondition struct {
 	Query string `yaml:"query"`
 }
 
-// Verify is the verify section (v0.2).
+// Verify is the verify section (v0.2: refused when set).
 type Verify struct {
 	Ignore []string `yaml:"ignore"`
 }
@@ -333,6 +336,12 @@ func (c *Config) check() error {
 				name))
 		}
 	}
+	if len(c.ModuleSets) > 0 {
+		errs = append(errs, fmt.Errorf("%w: module_sets is not implemented yet (v0.2)", ErrInvalid))
+	}
+	if len(c.Verify.Ignore) > 0 {
+		errs = append(errs, fmt.Errorf("%w: verify.ignore is not implemented yet (v0.2)", ErrInvalid))
+	}
 	if c.Dump.Vars != nil {
 		errs = append(errs, fmt.Errorf("%w: dump.vars is removed: schema refresh keeps unchanged files verbatim "+
 			"and dumps changed objects with sentinel values (docs/guides/CONFIGURATION.md)", ErrInvalid))
@@ -370,42 +379,57 @@ func (c *Config) checkPolicies() []error {
 }
 
 // Kinds are the object kinds a policy may match (docs/spec/CONFIG.md, "policies").
-var Kinds = []string{"table", "view", "mv", "rmv", "dict", "function", "other"}
+var Kinds = project.Kinds
 
-// BuiltinRules are the rule names documented in docs/spec/CONFIG.md, including the
-// database-level ones run by `modhouse test` and the rules of v0.2.
-var BuiltinRules = []string{
-	"module_graph", "schema_lock", "migration_names", "unique_versions", "migration_order", "file_object_name",
-	"module_prefix", "on_cluster", "idempotent_ddl", "variables", "unique_object_names", "no_set", "naming",
-	"no_foreign_writes",
-	"module_visibility", "external_engines_tagged", "layer_dependencies", "single_consumer",
+// BuiltinRules are the names of the built-in rules: the static rules, the database-level
+// layer_dependencies (run by `modhouse test`) and the rules of v0.2.
+var BuiltinRules = builtinRules()
+
+func builtinRules() []string {
+	var out []string
+	for _, r := range rules.Builtin() {
+		out = append(out, r.Name())
+	}
+
+	return append(append(out, "layer_dependencies"), PlannedRules...)
 }
 
 // PlannedRules are the built-in rules of v0.2: they may be turned off, but turning one
 // on is an error until it is implemented.
 var PlannedRules = []string{"no_foreign_writes", "module_visibility", "external_engines_tagged", "single_consumer"}
 
-// CheckRules reports rules in the config that are neither built in nor in custom, and
-// planned rules turned on.
+// CheckRules reports rules in the config that are neither built in nor in custom, keys
+// other than enabled under a built-in rule (none has parameters: a typo such as
+// `enable: false` would leave the rule on), and planned rules turned on.
 func (c *Config) CheckRules(custom ...string) error {
-	var unknown, planned []string
+	var unknown, params, planned []string
 	for _, name := range slices.Sorted(maps.Keys(c.Rules)) {
 		switch {
 		case slices.Contains(custom, name):
 		case !slices.Contains(BuiltinRules, name):
 			unknown = append(unknown, name)
+		case len(c.Rules[name].Params) > 0:
+			for _, k := range slices.Sorted(maps.Keys(c.Rules[name].Params)) {
+				params = append(params, name+"."+k)
+			}
 		case slices.Contains(PlannedRules, name) && c.Rules[name].Enabled != nil && *c.Rules[name].Enabled:
 			planned = append(planned, name)
 		}
 	}
+	var errs []error
 	if len(unknown) > 0 {
-		return fmt.Errorf("%w: unknown rules: %s", ErrInvalid, strings.Join(unknown, ", "))
+		errs = append(errs, fmt.Errorf("%w: unknown rules: %s", ErrInvalid, strings.Join(unknown, ", ")))
+	}
+	if len(params) > 0 {
+		errs = append(errs, fmt.Errorf("%w: unknown keys under built-in rules (only enabled): %s", ErrInvalid,
+			strings.Join(params, ", ")))
 	}
 	if len(planned) > 0 {
-		return fmt.Errorf("%w: rules not implemented yet (v0.2): %s", ErrInvalid, strings.Join(planned, ", "))
+		errs = append(errs, fmt.Errorf("%w: rules not implemented yet (v0.2): %s", ErrInvalid,
+			strings.Join(planned, ", ")))
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 // ApplyEnv applies the MODHOUSE_* overrides (MODHOUSE_DSN, MODHOUSE_MODULES_DIR).

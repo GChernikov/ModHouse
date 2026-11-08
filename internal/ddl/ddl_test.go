@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/project"
 )
 
 // SHOW CREATE output of ClickHouse 25.3 for database "probe".
@@ -110,14 +111,14 @@ func TestLineDiff(t *testing.T) {
 
 func TestKindOf(t *testing.T) {
 	for _, tc := range []struct{ engine, create, want string }{
-		{"Dictionary", "CREATE DICTIONARY probe.d (`k` UInt64) PRIMARY KEY k SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0)", KindDict},
-		{"Dictionary", "CREATE TABLE probe.td (`k` UInt64) ENGINE = Dictionary(probe.d)", KindTable},
-		{"Kafka", "CREATE TABLE probe.k (`id` UInt64) ENGINE = Kafka SETTINGS kafka_format = 'JSONEachRow'", KindTable},
-		{"MaterializedView", showMV, KindMV},
-		{"MaterializedView", showRMV, KindRMV},
-		{"View", "CREATE VIEW probe.v (`id` UInt64) AS SELECT id FROM probe.t", KindView},
-		{"LiveView", "CREATE LIVE VIEW probe.lv AS SELECT 1", KindOther},
-		{"WindowView", "CREATE WINDOW VIEW probe.wv AS SELECT 1", KindOther},
+		{"Dictionary", "CREATE DICTIONARY probe.d (`k` UInt64) PRIMARY KEY k SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0)", project.KindDict},
+		{"Dictionary", "CREATE TABLE probe.td (`k` UInt64) ENGINE = Dictionary(probe.d)", project.KindTable},
+		{"Kafka", "CREATE TABLE probe.k (`id` UInt64) ENGINE = Kafka SETTINGS kafka_format = 'JSONEachRow'", project.KindTable},
+		{"MaterializedView", showMV, project.KindMV},
+		{"MaterializedView", showRMV, project.KindRMV},
+		{"View", "CREATE VIEW probe.v (`id` UInt64) AS SELECT id FROM probe.t", project.KindView},
+		{"LiveView", "CREATE LIVE VIEW probe.lv AS SELECT 1", project.KindOther},
+		{"WindowView", "CREATE WINDOW VIEW probe.wv AS SELECT 1", project.KindOther},
 	} {
 		if got := KindOf(tc.engine, tc.create); got != tc.want {
 			t.Errorf("%s %q: got %s, want %s", tc.engine, tc.create, got, tc.want)
@@ -394,21 +395,6 @@ func TestGraphCheck(t *testing.T) {
 	}
 }
 
-func TestMVTarget(t *testing.T) {
-	for ddl, want := range map[string]string{
-		showMV:  "t2",
-		showRMV: "t1",
-		"CREATE MATERIALIZED VIEW probe.x TO probe.`a b` (`id` UInt64) AS SELECT 1":                       "a b",
-		"CREATE MATERIALIZED VIEW `p``q`.x REFRESH EVERY 1 HOUR TO `p``q`.t (`id` UInt64) AS SELECT 1":    "t",
-		"CREATE MATERIALIZED VIEW probe.x (`id` UInt64) ENGINE = MergeTree ORDER BY id AS SELECT 1 TO":    "",
-		"CREATE MATERIALIZED VIEW probe.x REFRESH EVERY 1 HOUR (`id` UInt64) ENGINE = Memory AS SELECT 1": "",
-	} {
-		if got := mvTarget(ddl); got != want {
-			t.Errorf("mvTarget(%q) = %q, want %q", ddl, got, want)
-		}
-	}
-}
-
 func TestClassesAndCycles(t *testing.T) {
 	obj := func(name, engine, create string, firesOn ...string) *Object {
 		return &Object{Name: name, Engine: engine, Create: create, FiresOn: firesOn}
@@ -542,5 +528,51 @@ func TestFlowBehindBuffer(t *testing.T) {
 	}
 	if got := g.Unsafe("t", func(e string) bool { return e != "Kafka" }); got != "the flow writes into sink (engine Kafka)" {
 		t.Errorf("unsafe %q", got)
+	}
+}
+
+// A literal with [HIDDEN] matches a literal equal to it with each [HIDDEN] as any text:
+// a secret one release shows and another hides (docs/research/SOURCE_INSIGHTS.md, A4).
+func TestSameUnhides(t *testing.T) {
+	k := &Canonicalizer{}
+	kafka := func(pw string) string {
+		return "CREATE TABLE k (`a` UInt8) ENGINE = Kafka SETTINGS kafka_broker_list = 'b:9092', kafka_sasl_password = " +
+			pw
+	}
+	for _, tc := range []struct {
+		a, b string
+		same bool
+	}{
+		{kafka("'s3cr\\'et'"), kafka("'[HIDDEN]'"), true},
+		{kafka("'[HIDDEN]'"), kafka("'x'"), true},
+		{
+			"CREATE TABLE u (`a` UInt8) ENGINE = URL('https://u:p@host/x?X-Amz-Signature=abc', CSV)",
+			"CREATE TABLE u (`a` UInt8) ENGINE = URL('https://[HIDDEN]@host/x?X-Amz-Signature=[HIDDEN]', CSV)", true,
+		},
+		{
+			"CREATE TABLE u (`a` UInt8) ENGINE = URL('https://u:p@other/x', CSV)",
+			"CREATE TABLE u (`a` UInt8) ENGINE = URL('https://[HIDDEN]@host/x', CSV)", false,
+		},
+		{kafka("'x'") + ", kafka_topic_list = 'a'", kafka("'[HIDDEN]'") + ", kafka_topic_list = 'b'", false},
+	} {
+		if got, err := k.Same(t.Context(), tc.a, tc.b); err != nil && tc.same || got != tc.same {
+			t.Errorf("Same(%s, %s) = %v, %v; want %v", tc.a, tc.b, got, err, tc.same)
+		}
+	}
+}
+
+// The implicit indexes SHOW CREATE prints after an ALTER on 25.5–25.8 under
+// add_minmax_index_for_numeric_columns are dropped; an index of the table stays.
+func TestDropImplicitIndexes(t *testing.T) {
+	show := "CREATE TABLE p.t\n(\n    `id` UInt64,\n    `f` Float64,\n    INDEX auto_minmax_index_id id TYPE minmax() " +
+		"GRANULARITY 1,\n    INDEX ix f TYPE minmax GRANULARITY 4,\n    INDEX auto_minmax_index_f f TYPE minmax() GRANULARITY 1\n)\n" +
+		"ENGINE = MergeTree\nORDER BY id\nSETTINGS add_minmax_index_for_numeric_columns = 1, index_granularity = 8192"
+	want := "CREATE TABLE p.t\n(\n    `id` UInt64,\n    `f` Float64,\n    INDEX ix f TYPE minmax GRANULARITY 4\n)\n" +
+		"ENGINE = MergeTree\nORDER BY id\nSETTINGS add_minmax_index_for_numeric_columns = 1, index_granularity = 8192"
+	if got := DropImplicitIndexes(show); got != want {
+		t.Errorf("DropImplicitIndexes:\n%s\nwant\n%s", got, want)
+	}
+	if got := Normalise(show, "p", map[string]bool{"t": true}); got != strings.Replace(want, "p.t", "t", 1) {
+		t.Errorf("Normalise:\n%s", got)
 	}
 }

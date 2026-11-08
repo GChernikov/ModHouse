@@ -3,24 +3,13 @@ package ddl
 import (
 	"strings"
 
+	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
-)
-
-// Kinds of objects as the server tells them (docs/DESIGN.md, "Kinds and policies"),
-// recorded in schema.lock and matched by policies.
-const (
-	KindTable = "table"
-	KindView  = "view"
-	KindMV    = "mv"
-	KindRMV   = "rmv"
-	KindDict  = "dict"
-	KindOther = "other"
 )
 
 const (
 	engineView        = "View"
 	engineMV          = "MaterializedView"
-	engineDictionary  = "Dictionary"
 	engineBuffer      = "Buffer"
 	engineDistributed = "Distributed"
 )
@@ -34,27 +23,16 @@ func KindOf(engine, create string) string {
 	words := strings.Fields(create)
 	switch head := strings.ToUpper(strings.Join(words[:min(2, len(words))], " ")); {
 	case strings.HasPrefix(head, "CREATE DICTIONARY"):
-		return KindDict
+		return project.KindDict
 	case engine == engineView:
-		return KindView
+		return project.KindView
 	case engine == engineMV && sqlfile.ScanRefs(create).Refresh:
-		return KindRMV
+		return project.KindRMV
 	case engine == engineMV:
-		return KindMV
+		return project.KindMV
 	case strings.HasPrefix(head, "CREATE TABLE"):
-		return KindTable
+		return project.KindTable
 	default:
-		return KindOther
+		return project.KindOther
 	}
-}
-
-// mvTarget returns the unqualified name after TO of a materialized view, "" without TO.
-func mvTarget(ddl string) string {
-	for _, r := range sqlfile.ScanRefs(ddl).Refs {
-		if r.Kind == sqlfile.RefTo {
-			return r.Name
-		}
-	}
-
-	return ""
 }

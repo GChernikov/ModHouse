@@ -181,16 +181,9 @@ func literalValue(body string) (string, []int) {
 		c := body[i]
 		switch {
 		case c == '\\' && i+1 < len(body):
-			i++
-			c = body[i]
-			switch c {
-			case 'n':
-				c = '\n'
-			case 't':
-				c = '\t'
-			case 'r':
-				c = '\r'
-			}
+			var n int
+			c, n = unescape(body[i+1:])
+			i += n
 		case c == '\'' && i+1 < len(body) && body[i+1] == '\'':
 			i++
 		}

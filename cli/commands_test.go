@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gchernikov/modhouse"
 	"github.com/gchernikov/modhouse/cli"
 )
 
@@ -157,5 +159,70 @@ func TestNewMigrationAndRebase(t *testing.T) {
 	}
 	if code, _, _ := run(t, "--config", cfg, "migration", "rebase", filepath.Join(dir, "modhouse.yaml")); code != 1 {
 		t.Fatalf("rebase of a non-migration: exit %d", code)
+	}
+}
+
+// customRule reports every module, to see a rule registered by a wrapper run.
+type customRule struct{}
+
+func (customRule) Name() string { return "every_module" }
+
+func (customRule) Check(c *modhouse.RuleContext) []modhouse.Violation {
+	out := make([]modhouse.Violation, 0, len(c.Project.Modules))
+	for _, m := range c.Project.Modules {
+		out = append(out, modhouse.Violation{Module: m.Name, Message: "seen"})
+	}
+
+	return out
+}
+
+// The embedding API: a rule of the wrapper runs, may be configured by name in
+// modhouse.yaml, and engine options apply after those of the config.
+func TestWrapperRulesAndEngineOptions(t *testing.T) {
+	validate := func(cfg string, opts ...cli.Option) (int, []string) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		cmd := cli.NewRootCommand(append(opts, cli.WithOutput(&stdout, &stderr))...)
+		cmd.SetArgs([]string{"--config", cfg, "validate", "--format", "json"})
+		code := cli.Execute(context.Background(), cmd)
+		var rep struct {
+			Violations []struct {
+				Rule string `json:"rule"`
+			} `json:"violations"`
+		}
+		if code != cli.ExitCodeError {
+			if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+				t.Fatalf("json output: %v\n%s%s", err, stdout.String(), stderr.String())
+			}
+		}
+		rules := make([]string, 0, len(rep.Violations))
+		for _, v := range rep.Violations {
+			rules = append(rules, v.Rule)
+		}
+		slices.Sort(rules)
+
+		return code, slices.Compact(rules)
+	}
+	files := maps.Clone(shop)
+	files["modules/core/schema/users.sql"] = "CREATE TABLE users (id UInt64) ENGINE = MergeTree ORDER BY id"
+	cfg := project(t, files)
+	if code, rules := validate(cfg, cli.WithRules(customRule{})); code != cli.ExitCodeFindings ||
+		!slices.Equal(rules, []string{"every_module", "idempotent_ddl"}) {
+		t.Fatalf("custom rule: exit %d, rules %v", code, rules)
+	}
+	if code, rules := validate(cfg, cli.WithRules(customRule{}),
+		cli.WithEngineOptions(modhouse.DisableRules("idempotent_ddl"))); code != cli.ExitCodeFindings ||
+		!slices.Equal(rules, []string{"every_module"}) {
+		t.Fatalf("engine option: exit %d, rules %v", code, rules)
+	}
+
+	files["modhouse.yaml"] = "modules_dir: modules\nrules: {every_module: {enabled: false, level: 2}}\n"
+	cfg = project(t, files)
+	if code, rules := validate(cfg, cli.WithRules(customRule{})); code != cli.ExitCodeFindings ||
+		!slices.Equal(rules, []string{"idempotent_ddl"}) {
+		t.Fatalf("custom rule turned off in the config: exit %d, rules %v", code, rules)
+	}
+	if code, _ := validate(cfg); code != cli.ExitCodeError {
+		t.Fatalf("a rule of no wrapper in the config: exit %d", code)
 	}
 }

@@ -15,6 +15,8 @@ import (
 	"sync"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // Tables are the names of the state tables.
@@ -109,10 +111,27 @@ func Marker(database, file string) string {
 }
 
 // DDLSettings returns the per-query settings for DDL and user SQL: the configured
-// settings plus, on a cluster, distributed_ddl_output_mode = 'throw'. The output mode
-// and log_comment cannot be overridden.
+// settings plus, on a cluster, distributed_ddl_output_mode = 'throw', and unless
+// configured:
+//
+//   - database_atomic_wait_for_drop_and_detach_synchronously = 1: every DROP is SYNC. An
+//     MV dropped without SYNC and created again under its name loses its source edge on
+//     25.5 when the old one shuts down late (ClickHouse #86413; H10 found it in the
+//     migrations of Highlight): the new MV would fire on no table;
+//   - on a cluster, alter_sync = 2: an ALTER ON CLUSTER of a Replicated table runs on one
+//     replica of each shard and reaches the others by replication, so "finished on every
+//     host" means every replica has the change only when the initiator waits for all
+//     (docs/research/SOURCE_INSIGHTS.md, A2). Mutations stay asynchronous: a synchronous
+//     one would hold the distributed DDL queue of the cluster until it ends on every
+//     replica (a migration that needs its result sets mutations_sync itself).
+//
+// The output mode and log_comment cannot be overridden.
 func DDLSettings(cluster bool, settings map[string]string) (clickhouse.Settings, error) {
-	out := make(clickhouse.Settings, len(settings)+1)
+	out := make(clickhouse.Settings, len(settings)+3)
+	out["database_atomic_wait_for_drop_and_detach_synchronously"] = 1
+	if cluster {
+		out["alter_sync"] = 2
+	}
 	for k, v := range settings {
 		switch {
 		case k == OutputModeSetting && v != "throw":
@@ -283,11 +302,11 @@ func (s *Store) Ensure(ctx context.Context) error {
 func (s *Store) ensureTable(ctx context.Context, table string, cols []column, orderBy string) error {
 	defs := make([]string, len(cols))
 	for i, c := range cols {
-		defs[i] = "    " + quote(c.name) + " " + c.typ
+		defs[i] = "    " + sqlfile.QuoteName(c.name) + " " + c.typ
 	}
 	engine := strings.ReplaceAll(s.cfg.Engine, "{table}", table)
 	q := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s%s\n(\n%s\n)\nENGINE = %s\nORDER BY (%s)",
-		quote(table), s.onCluster(), strings.Join(defs, ",\n"), engine, orderBy)
+		sqlfile.QuoteName(table), s.onCluster(), strings.Join(defs, ",\n"), engine, orderBy)
 	if _, err := s.db.ExecContext(s.ddlContext(ctx), q); err != nil {
 		return fmt.Errorf("create %s: %w", table, err)
 	}
@@ -301,7 +320,7 @@ func (s *Store) ensureTable(ctx context.Context, table string, cols []column, or
 			continue
 		}
 		q := fmt.Sprintf("ALTER TABLE %s%s ADD COLUMN IF NOT EXISTS %s %s",
-			quote(table), s.onCluster(), quote(c.name), c.typ)
+			sqlfile.QuoteName(table), s.onCluster(), sqlfile.QuoteName(c.name), c.typ)
 		if _, err := s.db.ExecContext(s.ddlContext(ctx), q); err != nil {
 			return fmt.Errorf("add column %s.%s: %w", table, c.name, err)
 		}
@@ -334,17 +353,7 @@ func (s *Store) onCluster() string {
 		return ""
 	}
 
-	return " ON CLUSTER " + quoteString(s.cfg.Cluster)
-}
-
-// quote returns a backquoted identifier.
-func quote(name string) string {
-	return "`" + strings.ReplaceAll(strings.ReplaceAll(name, `\`, `\\`), "`", "\\`") + "`"
-}
-
-// quoteString returns a single-quoted string literal.
-func quoteString(s string) string {
-	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), "'", `\'`) + "'"
+	return " ON CLUSTER " + sqlfile.QuoteString(s.cfg.Cluster)
 }
 
 // placeholders returns "(?, ?, ...)" with n placeholders.

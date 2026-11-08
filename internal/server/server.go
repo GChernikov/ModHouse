@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // Conn is the subset of *sql.DB used by the package.
@@ -239,9 +241,9 @@ var ErrNoCheckGrant = errors.New("CHECK GRANT is not supported by the server")
 // (CHECK GRANT, roles included), e.g. CheckGrant(ctx, c, "CREATE TABLE", "db", "t").
 // An empty table means every table of the database.
 func CheckGrant(ctx context.Context, c Conn, privilege, database, table string) (bool, error) {
-	target := quote(database) + ".*"
+	target := sqlfile.QuoteName(database) + ".*"
 	if table != "" {
-		target = quote(database) + "." + quote(table)
+		target = sqlfile.QuoteName(database) + "." + sqlfile.QuoteName(table)
 	}
 	var ok uint8
 	if err := c.QueryRowContext(ctx, "CHECK GRANT "+privilege+" ON "+target).Scan(&ok); err != nil {
@@ -254,11 +256,6 @@ func CheckGrant(ctx context.Context, c Conn, privilege, database, table string) 
 	}
 
 	return ok == 1, nil
-}
-
-// quote returns a backquoted identifier.
-func quote(name string) string {
-	return "`" + strings.ReplaceAll(strings.ReplaceAll(name, `\`, `\\`), "`", "\\`") + "`"
 }
 
 // Grant is a privilege on an object, as checked by CHECK GRANT.

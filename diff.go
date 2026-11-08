@@ -9,11 +9,13 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
+	"github.com/gchernikov/modhouse/internal/state"
 )
 
 // DiffReport is the result of Diff.
@@ -197,8 +199,44 @@ func (e *Engine) RefreshSchemas(ctx context.Context, base fs.FS, modules ...stri
 			d.Lock.ServerVersion = m.Lock.ServerVersion
 		}
 	}
+	if err := e.proveOrder(ctx, out); err != nil {
+		return nil, err
+	}
 
 	return out, nil
+}
+
+// proveOrder drops the objects of the dumps from the scratch database in the reverse of
+// the order their schema.lock gives (After), with check_referential_table_dependencies:
+// a refusal (*ddl.UnprovedOrderError) is an object that depends on another without an
+// edge in the lock, which install could create before it.
+func (e *Engine) proveOrder(ctx context.Context, dumps []*Dump) error {
+	var nodes []*object
+	for _, d := range dumps {
+		for name, lo := range d.Lock.Objects {
+			nodes = append(nodes, &object{
+				module: d.Module, name: name, kind: lo.Kind, after: slices.Sorted(maps.Keys(lo.After)),
+			})
+		}
+	}
+	sorted, err := topo(nodes, func(a, b *object) int { return strings.Compare(a.name, b.name) })
+	if err != nil {
+		return err
+	}
+	drops := make([]ddl.Dropped, 0, len(sorted))
+	for _, o := range slices.Backward(sorted) {
+		drops = append(drops, ddl.Dropped{Name: o.name, Kind: o.kind})
+	}
+	on := ""
+	if e.opts.topology.IsCluster() {
+		on = " ON CLUSTER " + sqlfile.QuoteString(e.opts.topology.Cluster)
+	}
+	settings, err := state.DDLSettings(e.opts.topology.IsCluster(), e.opts.topology.Settings)
+	if err != nil {
+		return err
+	}
+
+	return ddl.DropInOrder(ctx, e.db, drops, on, settings) //nolint:wrapcheck // names the object
 }
 
 // ErrNoScratch is returned by RefreshSchemas when objects changed, the sources have

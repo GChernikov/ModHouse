@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // HTTP is the ClickHouse HTTP interface for expected_json_file checks
@@ -56,7 +57,7 @@ func (r *runner) contract(ctx context.Context, c contract) []Case {
 func (r *runner) compile(ctx context.Context, c contract) error {
 	q := c.CompileQuery
 	if q == "" {
-		q = "SELECT 1 FROM " + quote(c.Table) + " LIMIT 0"
+		q = "SELECT 1 FROM " + sqlfile.QuoteName(c.Table) + " LIMIT 0"
 	}
 	if _, err := r.s.DB.ExecContext(ctx, q); err != nil {
 		return fmt.Errorf("compile check failed: %w", err)
@@ -173,7 +174,7 @@ func (r *runner) truncate(ctx context.Context) error {
 		return fmt.Errorf("list non-empty tables: %w", err)
 	}
 	for _, n := range names {
-		if _, err := r.s.DB.ExecContext(ctx, "TRUNCATE TABLE IF EXISTS "+quote(n)); err != nil {
+		if _, err := r.s.DB.ExecContext(ctx, "TRUNCATE TABLE IF EXISTS "+sqlfile.QuoteName(n)); err != nil {
 			return fmt.Errorf("truncate %s: %w", n, err)
 		}
 	}
@@ -431,5 +432,3 @@ func compareStringRows(got, want [][]string) error {
 
 	return nil
 }
-
-func quote(name string) string { return "`" + strings.ReplaceAll(name, "`", "``") + "`" }

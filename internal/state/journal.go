@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // Action is the kind of a journal event.
@@ -68,7 +70,7 @@ func (s *Store) Record(ctx context.Context, c Conn, events ...Event) error {
 			cmp.Or(e.ToolVersion, s.cfg.ToolVersion))
 	}
 	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES %s",
-		quote(s.cfg.Tables.Versions), eventColumns, strings.Join(rows, ", "))
+		sqlfile.QuoteName(s.cfg.Tables.Versions), eventColumns, strings.Join(rows, ", "))
 	wctx, err := s.writeContext(ctx)
 	if err != nil {
 		return err
@@ -100,7 +102,7 @@ func (s *Store) ModuleJournal(ctx context.Context, c Conn, module string) (*Modu
 
 func (s *Store) journal(ctx context.Context, c Conn, module string) (Journal, error) {
 	q := "SELECT module, version, action, file, checksum, error, event_at, duration_ms, applied_by, tool_version" +
-		" FROM " + quote(s.cfg.Tables.Versions)
+		" FROM " + sqlfile.QuoteName(s.cfg.Tables.Versions)
 	var args []any
 	if module != "" {
 		q += " WHERE module = ?"
@@ -149,7 +151,7 @@ var ErrNoContent = errors.New("no applying event")
 // Content returns the content of the latest applying event of a version: the file as
 // it was applied, whose Down section rollback and reapply run.
 func (s *Store) Content(ctx context.Context, module string, version int64) (string, error) {
-	q := "SELECT content FROM " + quote(s.cfg.Tables.Versions) +
+	q := "SELECT content FROM " + sqlfile.QuoteName(s.cfg.Tables.Versions) +
 		" WHERE module = ? AND version = ? AND action IN ('bootstrap', 'adopt', 'executed', 'reapply')" +
 		" ORDER BY event_at DESC LIMIT 1"
 	rctx, err := s.readContext(ctx)

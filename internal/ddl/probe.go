@@ -106,7 +106,8 @@ func (p *Probes) Reads(ctx context.Context) ([]Problem, error) {
 		case p.Opaque[name] || len(o.Refusals) > 0:
 			continue // the scan cannot see all its references; refused or declared
 		case o.Engine == engineView && !queryParam.MatchString(o.Select):
-			q = "DESCRIBE (SELECT * FROM " + quoteName(name) + ")" //nolint:unqueryvet // every column of the view
+			// every column of the view
+			q = "DESCRIBE (SELECT * FROM " + sqlfile.QuoteName(name) + ")" //nolint:unqueryvet // see above
 		case o.Engine == engineMV && o.Select != "":
 			q = "DESCRIBE (" + o.Select + ")"
 		default:
@@ -279,7 +280,8 @@ func (p *Probes) insert(ctx context.Context, o *Object) error {
 		"log_query_views": 1, "materialized_views_ignore_errors": 1, "distributed_foreground_insert": 1,
 		"insert_deduplicate": 0, "async_insert": 0, "prefer_localhost_replica": 1,
 	})
-	q := "INSERT INTO " + quoteName(o.Name) + " (" + strings.Join(cols, ", ") + ") SELECT " + strings.Join(values, ", ")
+	q := "INSERT INTO " + sqlfile.QuoteName(o.Name) + " (" + strings.Join(cols, ", ") + ") SELECT " +
+		strings.Join(values, ", ")
 
 	return p.exec(ictx, q)
 }
@@ -303,8 +305,8 @@ ORDER BY default_kind != '', position`, table)
 		if kind != "" && len(cols) > 0 {
 			break // plain columns come first; a DEFAULT column only when there is none
 		}
-		cols = append(cols, quoteName(name))
-		values = append(values, "assumeNotNull(defaultValueOfTypeName("+quoteString(typ)+"))")
+		cols = append(cols, sqlfile.QuoteName(name))
+		values = append(values, "assumeNotNull(defaultValueOfTypeName("+sqlfile.QuoteString(typ)+"))")
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("columns of %s: %w", table, err)
@@ -474,7 +476,7 @@ func (p *Probes) Dictionaries(ctx context.Context) []Problem {
 		if !strings.HasPrefix(o.Create, "CREATE DICTIONARY") || !localSource(o.Create) {
 			continue
 		}
-		q := "SYSTEM RELOAD DICTIONARY " + quoteName(p.Graph.Database) + "." + quoteName(name)
+		q := "SYSTEM RELOAD DICTIONARY " + sqlfile.QuoteName(p.Graph.Database) + "." + sqlfile.QuoteName(name)
 		if err := p.exec(ctx, q); err != nil {
 			out = append(out, Problem{Object: name, Text: "the dictionary does not load: " + firstLine(err)})
 		}
@@ -510,7 +512,7 @@ func (p *Probes) Refreshes(ctx context.Context) []Problem {
 		if !o.IsRMV() {
 			continue
 		}
-		view := quoteName(p.Graph.Database) + "." + quoteName(name)
+		view := sqlfile.QuoteName(p.Graph.Database) + "." + sqlfile.QuoteName(name)
 		if o.Empty {
 			if why := p.Graph.unsafeRefresh(o, p.Insertable); why != "" {
 				p.log().InfoContext(ctx, "graph probe: not refreshing", "view", name, "reason", why)

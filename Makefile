@@ -7,7 +7,8 @@ LD_FLAGS   := -s -w -X github.com/gchernikov/modhouse.Version=$(VERSION)
 # ClickHouse for integration / e2e tests. PORT_OFFSET shifts the host ports and
 # PROJECT_SUFFIX names the compose project, so that several environments can run at
 # once (ci-local). SERVER_CONFIG=odd adds docker/odd: server settings and a default
-# profile that differ from the defaults (H9, the server-config matrix).
+# profile that differ from the defaults (H9, the server-config matrix); its default codec
+# of MergeTree is one of ODD_CODECS picked by ODD_SEED (default: the time).
 CH_VERSION     ?= 26.8
 TOPOLOGY       ?= single
 SERVER_CONFIG  ?=
@@ -23,7 +24,10 @@ else
 CH_PORT       = $(shell echo $$((19000 + $(PORT_OFFSET))))
 CH_HTTP_PORT  = $(shell echo $$((18123 + $(PORT_OFFSET))))
 endif
-COMPOSE     = CH_VERSION=$(CH_VERSION) CH_PORT=$(CH_PORT) CH_HTTP_PORT=$(CH_HTTP_PORT) CH2_PORT=$(CH2_PORT) \
+ODD_CODECS  := ZSTD(1) LZ4HC(9) ZSTD(3) LZ4
+ODD_SEED   := $(or $(ODD_SEED),$(shell date +%s))
+ODD_CODEC  := $(or $(ODD_CODEC),$(word $(shell expr $(ODD_SEED) % $(words $(ODD_CODECS)) + 1),$(ODD_CODECS)))
+COMPOSE     = ODD_CODEC='$(ODD_CODEC)' CH_VERSION=$(CH_VERSION) CH_PORT=$(CH_PORT) CH_HTTP_PORT=$(CH_HTTP_PORT) CH2_PORT=$(CH2_PORT) \
 	CH2_HTTP_PORT=$(CH2_HTTP_PORT) docker compose -f docker/$(TOPOLOGY)/compose.yml \
 	$(if $(SERVER_CONFIG),-f docker/$(SERVER_CONFIG)/compose.$(TOPOLOGY).yml) -p $(COMPOSE_PROJECT)
 CH_PASSWORD = modhouse
@@ -84,6 +88,7 @@ test-e2e-run:
 # only inside the container (while it creates the database); wait until the real one
 # answers on the published ports.
 up:
+	$(V)$(if $(filter odd,$(SERVER_CONFIG)),echo "odd: default_compression_codec $(ODD_CODEC) (ODD_SEED=$(ODD_SEED))")
 	$(V)$(COMPOSE) up -d --wait
 	$(V)for port in $(CH_HTTP_PORT) $(if $(filter cluster,$(TOPOLOGY)),$(CH2_HTTP_PORT)); do \
 		for i in $$(seq 60); do curl -sf http://localhost:$$port/ping >/dev/null && break; sleep 1; done; \
@@ -136,7 +141,9 @@ test-cross:
 		port=$$((19000 + $(PORT_OFFSET) + i)); http=$$((18123 + $(PORT_OFFSET) + i)); \
 		CH_VERSION=$$v CH_PORT=$$port CH_HTTP_PORT=$$http $(CROSS_COMPOSE) up -d --wait & \
 		dsns="$$dsns clickhouse://default:$(CH_PASSWORD)@localhost:$$port/modhouse"; i=$$((i + 1)); \
-	done; wait; status=0; \
+	done; wait; i=0; for v in $(CROSS_VERSIONS); do http=$$((18123 + $(PORT_OFFSET) + i)); i=$$((i + 1)); \
+		for n in $$(seq 60); do curl -sf http://localhost:$$http/ping >/dev/null && break; sleep 1; done; \
+	done; status=0; \
 	MODHOUSE_TEST_CROSS_DSNS="$$dsns" go test -tags integration,cross -count=1 -v -run TestCrossVersionLock . \
 		|| status=$$?; \
 	for v in $(CROSS_VERSIONS); do $(CROSS_COMPOSE) down -v & done; wait; exit $$status

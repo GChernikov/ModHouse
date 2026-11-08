@@ -1,6 +1,13 @@
 <!-- Server settings of the odd environment (SERVER_CONFIG=odd): with
      format_display_secrets_in_show_and_select of the profile, SHOW CREATE prints
-     passwords instead of '[HIDDEN]'. -->
+     passwords instead of '[HIDDEN]'. A MergeTree default of the server that a table does
+     not name must not reach its DDL: a default codec picked by the Makefile with a seed
+     (ODD_CODEC, printed by `make up`). Not add_minmax_index_for_numeric_columns: on 25.5
+     its implicit indexes fail mutations of ordinary migrations ("breaks skip index
+     auto_minmax_index_…"); TestImplicitMinmaxIndexes sets it per table. -->
 <clickhouse>
     <display_secrets_in_show_and_select>1</display_secrets_in_show_and_select>
+    <merge_tree>
+        <default_compression_codec from_env="ODD_CODEC"/>
+    </merge_tree>
 </clickhouse>

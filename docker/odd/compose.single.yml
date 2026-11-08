@@ -5,3 +5,5 @@ services:
     volumes:
       - ./../odd/server.xml:/etc/clickhouse-server/config.d/odd.xml:ro
       - ./../odd/profile.xml:/etc/clickhouse-server/users.d/odd.xml:ro
+    environment:
+      ODD_CODEC: ${ODD_CODEC:-ZSTD(1)}

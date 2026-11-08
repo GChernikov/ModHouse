@@ -203,15 +203,7 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, m *Module,
 	if !ok {
 		return project.LockObject{}, false
 	}
-	lookup := envsub.Lookup(func(string) (string, bool) { return "", false })
-	if e.opts.vars != nil {
-		lookup = e.opts.vars.LookupVar
-	}
-	expanded, err := sqlfile.Expand(old.DDL, lookup)
-	if err != nil {
-		return project.LockObject{}, false
-	}
-	want, err := k.Canonical(ctx, expanded)
+	want, err := e.lockDDL(ctx, k, old.DDL)
 	if err != nil {
 		return project.LockObject{}, false
 	}

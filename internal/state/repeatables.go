@@ -3,6 +3,8 @@ package state
 import (
 	"context"
 	"fmt"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // RepeatableKey identifies a repeatable.
@@ -14,7 +16,7 @@ type RepeatableKey struct {
 // Repeatables returns the current checksum of every recorded repeatable: the checksum
 // of its latest row.
 func (s *Store) Repeatables(ctx context.Context) (map[RepeatableKey]string, error) {
-	q := "SELECT module, name, argMax(checksum, applied_at) FROM " + quote(s.cfg.Tables.Repeatables) +
+	q := "SELECT module, name, argMax(checksum, applied_at) FROM " + sqlfile.QuoteName(s.cfg.Tables.Repeatables) +
 		" GROUP BY module, name"
 	rctx, err := s.readContext(ctx)
 	if err != nil {
@@ -43,7 +45,7 @@ func (s *Store) Repeatables(ctx context.Context) (map[RepeatableKey]string, erro
 
 // RecordRepeatable appends a row for a repeatable.
 func (s *Store) RecordRepeatable(ctx context.Context, module, name, checksum string) error {
-	q := "INSERT INTO " + quote(s.cfg.Tables.Repeatables) +
+	q := "INSERT INTO " + sqlfile.QuoteName(s.cfg.Tables.Repeatables) +
 		" (module, name, checksum, applied_by, tool_version) VALUES " + placeholders(5)
 	wctx, err := s.writeContext(ctx)
 	if err != nil {

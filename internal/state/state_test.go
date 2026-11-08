@@ -46,10 +46,14 @@ func TestModuleState(t *testing.T) {
 
 func TestDDLSettings(t *testing.T) {
 	s, err := DDLSettings(true, map[string]string{"distributed_ddl_task_timeout": "300"})
-	if err != nil || s[OutputModeSetting] != "throw" || s["distributed_ddl_task_timeout"] != "300" {
+	if err != nil || s[OutputModeSetting] != "throw" || s["distributed_ddl_task_timeout"] != "300" ||
+		s["alter_sync"] != 2 || s["database_atomic_wait_for_drop_and_detach_synchronously"] != 1 {
 		t.Fatalf("cluster: %v %v", s, err)
 	}
-	if s, _ := DDLSettings(false, nil); len(s) != 0 {
+	if s, _ := DDLSettings(true, map[string]string{"alter_sync": "3"}); s["alter_sync"] != "3" {
+		t.Fatalf("alter_sync configured: %v", s)
+	}
+	if s, _ := DDLSettings(false, nil); len(s) != 1 || s["database_atomic_wait_for_drop_and_detach_synchronously"] != 1 {
 		t.Fatalf("single: %v", s)
 	}
 	if _, err := DDLSettings(true, map[string]string{OutputModeSetting: "none"}); !errors.Is(err, ErrOutputModeOverride) {
@@ -60,13 +64,7 @@ func TestDDLSettings(t *testing.T) {
 	}
 }
 
-func TestQuote(t *testing.T) {
-	if got := quote("a`b"); got != "`a\\`b`" {
-		t.Fatal(got)
-	}
-	if got := quoteString("it's"); got != `'it\'s'` {
-		t.Fatal(got)
-	}
+func TestPlaceholders(t *testing.T) {
 	if got := placeholders(3); got != "(?, ?, ?)" {
 		t.Fatal(got)
 	}

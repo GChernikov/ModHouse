@@ -445,9 +445,10 @@ func (noSet) Check(c *Context) []Violation {
 	return out
 }
 
-// hiddenPassword: no PASSWORD '[HIDDEN]' in a SQL file. The server never shows a
-// password; a dump writes what it shows and lists the line (docs/DESIGN.md, "Schema
-// refresh"): the author writes the placeholder there.
+// hiddenPassword: no '[HIDDEN]' in a string literal of a CREATE. The server never
+// shows a password or another secret (a Kafka SASL password, credentials in a URL, s3
+// keys, …: which ones depends on the release); a dump writes what it shows and lists the
+// line (docs/DESIGN.md, "Schema refresh"): the author writes the placeholder there.
 type hiddenPassword struct{}
 
 func (hiddenPassword) Name() string { return "hidden_password" }
@@ -457,12 +458,16 @@ func (hiddenPassword) Check(c *Context) []Violation {
 	for _, m := range c.Project.Modules {
 		for _, f := range m.SQLFiles() {
 			for _, s := range c.Statements(f) {
-				for i, t := range s.Tokens {
-					if t.Is("PASSWORD") && i+1 < len(s.Tokens) && s.Tokens[i+1].Text == "'[HIDDEN]'" {
+				if _, ok := sqlfile.ParseCreate(s); !ok {
+					continue
+				}
+				for _, t := range s.Tokens {
+					if t.Kind == sqlfile.String && strings.HasPrefix(t.Text, "'") &&
+						strings.Contains(sqlfile.Unquote(t.Text), "[HIDDEN]") {
 						out = append(out, Violation{
-							Module: m.Name, Path: f.Path, Line: s.Tokens[i+1].Line,
-							Message: "PASSWORD '[HIDDEN]' is what the server shows, not the password: " +
-								"write the placeholder of the password (e.g. '${CLICKHOUSE_PASSWORD}')",
+							Module: m.Name, Path: f.Path, Line: t.Line,
+							Message: "'[HIDDEN]' is what the server shows instead of a secret, not the secret: " +
+								"write its placeholder (e.g. PASSWORD '${CLICKHOUSE_PASSWORD}')",
 						})
 					}
 				}

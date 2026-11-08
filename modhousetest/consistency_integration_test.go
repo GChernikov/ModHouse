@@ -12,6 +12,7 @@ import (
 
 	"github.com/gchernikov/modhouse"
 	"github.com/gchernikov/modhouse/internal/chtest"
+	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/modhousetest"
 )
 
@@ -250,5 +251,88 @@ func TestRefreshSeveralModules(t *testing.T) {
 	}
 	if strings.Join(got["core"], ",") != "scores,users" || strings.Join(got["reports"], ",") != "daily,weekly" {
 		t.Fatalf("dumped objects: %v", got)
+	}
+}
+
+// With data_type_default_nullable in the profile, CREATE makes a column without NULL /
+// NOT NULL Nullable and ALTER ADD COLUMN does not before 26.10: the upgrade path and a
+// fresh install differ, and the report names it a fact of the server
+// (docs/research/SOURCE_INSIGHTS.md, A5).
+func TestConsistencyNullableProfile(t *testing.T) {
+	t.Parallel()
+	c := newConsistencyEnv(t)
+	sep := "?"
+	if strings.Contains(c.env.DSN, "?") {
+		sep = "&"
+	}
+	env := c.env
+	env.DSN += sep + "data_type_default_nullable=1"
+	cluster := ""
+	if env.IsCluster() {
+		cluster = env.Cluster
+	}
+	c.newDB = modhousetest.ScratchDatabases(chtest.Open(t, env), cluster, chtest.Opener(env))
+	c.opts = append(c.opts, modhouse.WithScratch(c.newDB))
+	files := map[string]string{
+		"core/schema/01_table/t.sql":           "CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY tuple()",
+		"core/migrations/20260101000000_t.sql": "CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY tuple()",
+	}
+	base := t.TempDir()
+	c.write(t, base, files)
+	c.refresh(t, base, "")
+	head := t.TempDir()
+	if err := os.CopyFS(head, os.DirFS(base)); err != nil {
+		t.Fatal(err)
+	}
+	c.write(t, head, map[string]string{
+		"core/migrations/20260102000000_v.sql": "ALTER TABLE t@on ADD COLUMN IF NOT EXISTS v UInt8",
+		"core/schema/01_table/t.sql":           "CREATE TABLE IF NOT EXISTS t@on (id UInt64, v UInt8) ENGINE = MergeTree ORDER BY tuple()",
+	})
+	c.refresh(t, head, base)
+	var version string
+	if err := chtest.Open(t, env).QueryRowContext(t.Context(), "SELECT version()").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	got := problems(c.check(t, base, head))["core"]
+	if server.Older(version, "26.10") {
+		if !strings.Contains(got, "object t: DDL mismatch") || !strings.Contains(got, "differ in Nullable only") {
+			t.Fatalf("ClickHouse %s: want the Nullable difference named, got %s", version, got)
+		}
+	} else if got != "" {
+		t.Fatalf("ClickHouse %s: %s", version, got)
+	}
+}
+
+// A table with add_minmax_index_for_numeric_columns: after an ALTER, 25.5–25.8 print its
+// implicit auto_minmax_index_* indexes, which a CREATE refuses. Refresh writes a file
+// without them, and the upgrade path equals a fresh install (GUESSES #56).
+func TestImplicitMinmaxIndexes(t *testing.T) {
+	t.Parallel()
+	c := newConsistencyEnv(t)
+	const settings = " ENGINE = MergeTree ORDER BY id SETTINGS add_minmax_index_for_numeric_columns = 1"
+	files := map[string]string{
+		"core/schema/01_table/t.sql":           "CREATE TABLE IF NOT EXISTS t@on (id UInt64, f Float64)" + settings,
+		"core/migrations/20260101000000_t.sql": "CREATE TABLE IF NOT EXISTS t@on (id UInt64, f Float64)" + settings,
+	}
+	base := t.TempDir()
+	c.write(t, base, files)
+	c.refresh(t, base, "")
+	head := t.TempDir()
+	if err := os.CopyFS(head, os.DirFS(base)); err != nil {
+		t.Fatal(err)
+	}
+	c.write(t, head, map[string]string{
+		"core/migrations/20260102000000_n.sql": "ALTER TABLE t@on ADD COLUMN IF NOT EXISTS n UInt32",
+	})
+	c.refresh(t, head, base)
+	written, err := os.ReadFile(filepath.Join(head, "core", "schema", "01_table", "t.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(written), "auto_minmax_index") || !strings.Contains(string(written), "`n` UInt32") {
+		t.Fatalf("refreshed t.sql:\n%s", written)
+	}
+	if got := problems(c.check(t, base, head))["core"]; got != "" {
+		t.Fatalf("consistency: %s", got)
 	}
 }

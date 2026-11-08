@@ -17,12 +17,13 @@ import (
 	"encoding/hex"
 	"net/url"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
 	// Registers the "clickhouse" database/sql driver.
 	_ "github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // Env describes the ClickHouse under test.
@@ -110,7 +111,7 @@ func NamedDatabase(tb testing.TB, env Env, name string) (Env, *sql.DB) {
 	if env.IsCluster() {
 		onCluster = " ON CLUSTER '" + env.Cluster + "'"
 	}
-	quoted := "`" + strings.ReplaceAll(name, "`", "``") + "`"
+	quoted := sqlfile.QuoteName(name)
 	ctx := context.Background()
 	drop := "DROP DATABASE IF EXISTS " + quoted + onCluster + " SYNC"
 	if _, err := admin.ExecContext(ctx, drop); err != nil {

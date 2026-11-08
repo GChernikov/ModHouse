@@ -11,11 +11,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // ErrNotTestEnvironment is returned by Create when the environment is not marked as a
@@ -117,7 +118,7 @@ func (s *Scratch) dropTables(ctx context.Context) {
 		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			q := "DROP TABLE IF EXISTS " + s.Name + ".`" + strings.ReplaceAll(n, "`", "\\`") + "`" + s.env.onCluster()
+			q := "DROP TABLE IF EXISTS " + s.Name + "." + sqlfile.QuoteName(n) + s.env.onCluster()
 			_, _ = s.env.Admin.ExecContext(ctx, q)
 		})
 	}
