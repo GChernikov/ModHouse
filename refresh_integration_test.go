@@ -31,7 +31,8 @@ func scratchDatabases(t *testing.T, env chtest.Env) modhouse.Option {
 // back from sentinel values whatever the values are (empty, equal), a variable outside
 // string literals and a password from the sources of the object; an unchanged object
 // keeps its file byte for byte; what has no source is listed to restore by hand; EMPTY
-// of a refreshable view comes back from its source.
+// of a refreshable view comes back from its source. A server that loads dictionaries at
+// CREATE is refused (ErrEagerDictionaries).
 func TestRefreshVerbatimAndSentinels(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
@@ -89,8 +90,17 @@ func TestRefreshVerbatimAndSentinels(t *testing.T) {
 		return ""
 	}
 
-	// 1. No lock yet: everything is dumped, with empty and equal prefixes.
+	// 1. No lock yet: everything is dumped, with empty and equal prefixes. A server that
+	// loads dictionaries at CREATE cannot create d with a sentinel password: refused
+	// before the install with sentinel values.
 	first, err := engine(chtest.Database(t, env), fsys, "").RefreshSchema(ctx, nil, "m")
+	if chtest.EagerDictionaries(t, env) {
+		if !errors.Is(err, modhouse.ErrEagerDictionaries) || !strings.Contains(err.Error(), "m/schema/d.sql") {
+			t.Fatalf("want ErrEagerDictionaries for m/schema/d.sql, got %v", err)
+		}
+
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

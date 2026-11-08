@@ -75,13 +75,13 @@ func ParseCreate(s Statement) (Create, bool) {
 		c.IfNotExists = true
 		i += 3
 	}
-	db, name, ok := objectName(s, i)
+	db, name, last, ok := objectNameAt(s, i)
 	if !ok {
 		return Create{}, false
 	}
 	c.Database, c.Name = db, name
 	c.OnCluster = HasOnCluster(s)
-	c.at(s, kindAt(s), i)
+	c.at(s, kindAt(s), i, last)
 
 	return c, true
 }
@@ -95,12 +95,10 @@ func kindAt(s Statement) int {
 	return 1
 }
 
-// at records the offsets of the kind keywords (token k) and of the name (token i).
-func (c *Create) at(s Statement, k, i int) {
-	c.At, c.Off, c.End = s.Tokens[k].Off, s.Tokens[i].Off, s.Tokens[i].End
-	if c.Database != "" {
-		c.End = s.Tokens[i+2].End
-	}
+// at records the offsets of the kind keywords (token k) and of `[db.]name` (tokens i
+// to last).
+func (c *Create) at(s Statement, k, i, last int) {
+	c.At, c.Off, c.End = s.Tokens[k].Off, s.Tokens[i].Off, s.Tokens[last].End
 }
 
 // ParseCreateOf is ParseCreate that also recognizes a CREATE of a kind it does not model
@@ -121,10 +119,10 @@ func ParseCreateOf(s Statement, name string) (Create, bool) {
 				c.IfNotExists = true
 				j += 3
 			}
-			if db, n, ok := objectName(s, j); ok && n == name {
+			if db, n, last, ok := objectNameAt(s, j); ok && n == name {
 				c.Words, c.Database, c.Name = strings.Join(words, " "), db, n
 				c.OnCluster = HasOnCluster(s)
-				c.at(s, i, j)
+				c.at(s, i, j, last)
 
 				return c, true
 			}
@@ -302,17 +300,44 @@ func clusterName(s Statement, i int) bool {
 
 // objectName reads `name` or `db.name` (quoted or not) at token i.
 func objectName(s Statement, i int) (string, string, bool) {
-	first, ok := nameAt(s, i)
-	if !ok {
-		return "", "", false
+	db, name, _, ok := objectNameAt(s, i)
+
+	return db, name, ok
+}
+
+// objectNameAt is objectName that also returns the index of the last token of the
+// name. The database may be a placeholder: ${NAME}.name (the database variable of a
+// project, unexpanded).
+func objectNameAt(s Statement, i int) (string, string, int, bool) {
+	first, n := placeholderAt(s, i)
+	if n == 0 {
+		var ok bool
+		if first, ok = nameAt(s, i); !ok {
+			return "", "", 0, false
+		}
+		n = 1
 	}
-	if i+2 < len(s.Tokens) && s.Tokens[i+1].Is(".") {
-		if second, ok := nameAt(s, i+2); ok {
-			return first, second, true
+	if j := i + n; j+1 < len(s.Tokens) && s.Tokens[j].Is(".") {
+		if second, ok := nameAt(s, j+1); ok {
+			return first, second, j + 1, true
 		}
 	}
+	if n > 1 {
+		return "", "", 0, false // a placeholder is not a name
+	}
 
-	return "", first, true
+	return "", first, i, true
+}
+
+// placeholderAt returns ${NAME} written as tokens from i ($ { NAME }, adjacent) and
+// the number of its tokens, 0 when there is none.
+func placeholderAt(s Statement, i int) (string, int) {
+	if i+3 >= len(s.Tokens) || !s.Tokens[i].Is("$") || !s.Tokens[i+1].Is("{") || s.Tokens[i+2].Kind != Word ||
+		!s.Tokens[i+3].Is("}") || s.Tokens[i+1].Off != s.Tokens[i].End || s.Tokens[i+3].Off != s.Tokens[i+2].End {
+		return "", 0
+	}
+
+	return "${" + s.Tokens[i+2].Text + "}", 4
 }
 
 func nameAt(s Statement, i int) (string, bool) {

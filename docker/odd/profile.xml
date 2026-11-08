@@ -1,0 +1,33 @@
+<!-- Default profile of the odd environment (SERVER_CONFIG=odd): settings a production
+     profile may carry that change the text the server prints or what CREATE does.
+     modhouse pins what it reads; what CREATE does is the environment's (the same on
+     every install against it). -->
+<clickhouse>
+    <profiles>
+        <default>
+            <!-- display: identifiers in double quotes, always; UUIDs; real secrets -->
+            <show_create_query_identifier_quoting_rule>always</show_create_query_identifier_quoting_rule>
+            <show_create_query_identifier_quoting_style>DoubleQuotes</show_create_query_identifier_quoting_style>
+            <show_table_uuid_in_table_create_query_if_not_nil>1</show_table_uuid_in_table_create_query_if_not_nil>
+            <format_display_secrets_in_show_and_select>1</format_display_secrets_in_show_and_select>
+            <!-- defaults of an older release; analyzer off -->
+            <compatibility>24.8</compatibility>
+            <enable_analyzer>0</enable_analyzer>
+            <!-- compatibility 24.8 turns the JSON and Dynamic types off; a production that
+                 pins it and uses them turns them on again (explicit settings win) -->
+            <enable_json_type>1</enable_json_type>
+            <enable_dynamic_type>1</enable_dynamic_type>
+            <!-- what CREATE does: Nested kept, the engine of CREATE TABLE without ENGINE
+                 (data_type_default_nullable would make the schemas of the tests invalid,
+                 nullable sorting keys; the state tables are tested with it) -->
+            <flatten_nested>0</flatten_nested>
+            <default_table_engine>Log</default_table_engine>
+            <!-- logs modhouse asks for per query -->
+            <log_queries>0</log_queries>
+            <log_query_views>0</log_query_views>
+            <!-- SELECT * of views reads MATERIALIZED / ALIAS columns too -->
+            <asterisk_include_materialized_columns>1</asterisk_include_materialized_columns>
+            <asterisk_include_alias_columns>1</asterisk_include_alias_columns>
+        </default>
+    </profiles>
+</clickhouse>

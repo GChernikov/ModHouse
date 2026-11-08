@@ -96,6 +96,16 @@ func settings(ctx context.Context, c Conn) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
+// LazyDictionaries reports whether the server loads a dictionary on first use, not at
+// CREATE (server setting dictionaries_lazy_load); true when it cannot be read.
+func LazyDictionaries(ctx context.Context, c Conn) bool {
+	var v string
+	err := c.QueryRowContext(ctx, "SELECT value FROM system.server_settings WHERE name = 'dictionaries_lazy_load'").
+		Scan(&v)
+
+	return err != nil || (v != "0" && v != "false")
+}
+
 // setting returns the value of a session setting ("" when it cannot be read).
 func setting(ctx context.Context, c Conn, name string) string {
 	var v string

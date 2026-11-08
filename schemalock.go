@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
-	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // checkLocks compares every schema object of the selected modules (not skipped by
@@ -78,7 +78,7 @@ func (r *run) lockDDL(ctx context.Context, k *ddl.Canonicalizer, entry string) (
 	if lookup == nil {
 		lookup = func(string) (string, bool) { return "", false }
 	}
-	expanded, err := envsub.Expand(entry, lookup)
+	expanded, err := sqlfile.Expand(entry, lookup)
 	if err != nil {
 		return "", err //nolint:wrapcheck // names the variable and line
 	}

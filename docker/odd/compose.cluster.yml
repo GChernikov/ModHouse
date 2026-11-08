@@ -1,0 +1,12 @@
+# SERVER_CONFIG=odd on the cluster topology: server settings and default profile that
+# differ from the defaults (docker/odd/*.xml) on both replicas.
+x-odd: &odd
+  - ./config/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
+  - ./../odd/server.xml:/etc/clickhouse-server/config.d/odd.xml:ro
+  - ./../odd/profile.xml:/etc/clickhouse-server/users.d/odd.xml:ro
+
+services:
+  ch1:
+    volumes: *odd
+  ch2:
+    volumes: *odd

@@ -3,6 +3,7 @@
 package state_test
 
 import (
+	"database/sql"
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
@@ -55,5 +56,33 @@ func TestRepeatedEventsAreKept(t *testing.T) {
 	}
 	if got := r[state.RepeatableKey{Module: "shop", Name: "v"}]; got != "A" {
 		t.Fatalf("latest repeatable checksum %q, want A", got)
+	}
+}
+
+// The state tables are created the same under a profile that makes columns Nullable by
+// default (data_type_default_nullable, H9 server-config matrix).
+func TestEnsureUnderNullableProfile(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	dbEnv, _ := chtest.NewDatabase(t, env)
+	db, err := sql.Open("clickhouse", dbEnv.DSN+"?data_type_default_nullable=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	cfg := state.Config{
+		Tables: state.Tables{Versions: "v", Repeatables: "r", Lock: "l"}, Engine: "MergeTree", AppliedBy: "test",
+	}
+	if env.IsCluster() {
+		cfg.Cluster = env.Cluster
+		cfg.Engine = "ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/{table}', '{replica}')"
+	}
+	if err := state.New(db, cfg).Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var nullable uint64
+	if err := db.QueryRowContext(t.Context(), "SELECT count() FROM system.columns WHERE database = currentDatabase() "+
+		"AND type LIKE '%Nullable%'").Scan(&nullable); err != nil || nullable != 0 {
+		t.Fatalf("Nullable columns in the state tables: %d %v", nullable, err)
 	}
 }

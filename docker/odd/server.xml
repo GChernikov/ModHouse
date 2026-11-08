@@ -1,0 +1,6 @@
+<!-- Server settings of the odd environment (SERVER_CONFIG=odd): with
+     format_display_secrets_in_show_and_select of the profile, SHOW CREATE prints
+     passwords instead of '[HIDDEN]'. -->
+<clickhouse>
+    <display_secrets_in_show_and_select>1</display_secrets_in_show_and_select>
+</clickhouse>

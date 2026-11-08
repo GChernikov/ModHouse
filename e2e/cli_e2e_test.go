@@ -246,6 +246,14 @@ func TestCLI(t *testing.T) {
 
 	// The order of an install comes from schema.lock, which schema refresh writes.
 	contains(t, a.expect(2, "validate"), "module has schema files but no schema.lock; run modhouse schema refresh")
+	if chtest.EagerDictionaries(t, p.env) {
+		// orders_dict has a password placeholder, which the install with sentinel values
+		// cannot load at CREATE.
+		contains(t, a.expect(1, "schema", "refresh", "--base-ref", "base"),
+			"dictionaries_lazy_load = 0", "shop/schema/orders_dict.sql")
+
+		return
+	}
 	contains(t, a.ok("schema", "refresh", "--base-ref", "base"), "9 object(s) of shop")
 	a.ok("validate")
 	p.git("add", ".")

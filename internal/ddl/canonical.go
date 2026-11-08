@@ -198,6 +198,30 @@ func RemoveDefiner(ddl string) string {
 	return apply(ddl, edits)
 }
 
+// DatabaseLiterals returns the offsets of the string literals of ddl that name db in a
+// position of a database (Normalise, 3): DB 'db' of a dictionary source, the database
+// argument of the Distributed, Buffer and Merge engines. A literal equal to db elsewhere
+// (a Kafka topic, a dictionary attribute) is not the database.
+func DatabaseLiterals(ddl, db string) map[int]bool {
+	toks := words(sqlfile.Lex(ddl))
+	out := make(map[int]bool)
+	for i, t := range toks {
+		switch {
+		case t.Kind == sqlfile.String && i > 0 && toks[i-1].Is("DB") && decodeString(t.Text) == db:
+			out[t.Off] = true
+		case t.Kind == sqlfile.Word && i+1 < len(toks) && toks[i+1].Is("("):
+			if n, ok := dbArgEngines[t.Text]; ok {
+				if a := engineArg(toks, i+2, n); a >= 0 && toks[a].Kind == sqlfile.String &&
+					decodeString(toks[a].Text) == db {
+					out[toks[a].Off] = true
+				}
+			}
+		}
+	}
+
+	return out
+}
+
 // dbArgEngines are the engines with a database argument (its index), which the server
 // stores as a string literal.
 var dbArgEngines = map[string]int{"Distributed": 1, "Buffer": 0, "Merge": 0}

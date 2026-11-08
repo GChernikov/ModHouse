@@ -1,0 +1,6 @@
+<!-- SERVER_CONFIG=eager: the odd environment whose server loads dictionaries at CREATE,
+     not on first use; schema refresh with sentinel values refuses it
+     (ErrEagerDictionaries). -->
+<clickhouse>
+    <dictionaries_lazy_load>0</dictionaries_lazy_load>
+</clickhouse>

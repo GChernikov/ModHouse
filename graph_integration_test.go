@@ -70,6 +70,7 @@ func wantProblem(t *testing.T, got []string, object, text string) {
 func TestGraphRefusesUnseenReferences(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
+	chtest.SkipEagerDictionaries(t, env)
 	fsys := graphFS(env, map[string]string{
 		"01_table/t.sql": "CREATE TABLE IF NOT EXISTS t@on (k UInt64, v String) ENGINE = MergeTree ORDER BY k",
 		"01_table/t_merge.sql": "CREATE TABLE IF NOT EXISTS t_merge@on (k UInt64, v String) " +
@@ -157,6 +158,11 @@ func TestGraphProbesFailures(t *testing.T) {
 		"05_rmv/r.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR TO t_out " +
 			"AS SELECT toUInt64(throwIf(count() = 0, 'no rows')) AS k FROM t",
 	}))
+	if chtest.EagerDictionaries(t, env) {
+		wantCreateError(t, err, "g/schema/02_dict/d.sql", "nope")
+
+		return
+	}
 	got := problems(t, err)
 	wantProblem(t, got, "g/schema/02_dict/d.sql: d", "the dictionary does not load")
 	wantProblem(t, got, "g/schema/02_dict/d.sql: d", "nope")
@@ -170,6 +176,7 @@ func TestGraphProbesFailures(t *testing.T) {
 func TestGraphEdgesAndClasses(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
+	chtest.SkipEagerDictionaries(t, env)
 	d, err := refresh(t, env, graphFS(env, map[string]string{
 		"01_table/t.sql":     "CREATE TABLE IF NOT EXISTS t@on (k UInt64, v String) ENGINE = MergeTree ORDER BY k",
 		"01_table/t_j.sql":   "CREATE TABLE IF NOT EXISTS t_j@on (k UInt64, n String) ENGINE = MergeTree ORDER BY k",
@@ -217,6 +224,17 @@ func TestGraphEdgesAndClasses(t *testing.T) {
 		if c := d.Lock.Objects[o].Class; c != want {
 			t.Errorf("%s: class %q, want %s", o, c, want)
 		}
+	}
+}
+
+// wantCreateError: on a server that loads dictionaries at CREATE, a dictionary whose
+// source does not load fails the install at its file with the server's error.
+func wantCreateError(t *testing.T, err error, file, text string) {
+	t.Helper()
+	var ge *modhouse.GraphError
+	if err == nil || errors.As(err, &ge) || !strings.Contains(err.Error(), file+": ") ||
+		!strings.Contains(err.Error(), text) {
+		t.Fatalf("want the install to fail at %s with %q, got %v", file, text, err)
 	}
 }
 
@@ -346,6 +364,11 @@ func TestGraphUnqualifiedDictionaryQuery(t *testing.T) {
 		}
 	}
 	_, err := refresh(t, env, graphFS(env, dict("t")))
+	if chtest.EagerDictionaries(t, env) {
+		wantCreateError(t, err, "g/schema/02_dict/d.sql", "t")
+
+		return
+	}
 	got := problems(t, err)
 	wantProblem(t, got, "g/schema/02_dict/d.sql: d", "the dictionary does not load")
 	if _, err := refresh(t, env, graphFS(env, dict("${CH_DB}.t"))); err != nil {

@@ -57,9 +57,43 @@ jobs:
           go-version-file: go.mod
       - run: make up
       - run: make test-integration
+      - run: make test-corpus
+      - if: matrix.topology == 'cluster'
+        run: make test-fault
       - run: make test-e2e
       - if: failure()
         run: docker compose -f docker/${{ matrix.topology }}/compose.yml -p modhouse-${{ matrix.topology }} logs --tail 200
+      - if: always()
+        run: make down
+
+  server-config:
+    # The server-config matrix (docs/DESIGN.md, "The server is the oracle"): the suite on
+    # servers whose settings and default profile differ from the defaults (docker/odd,
+    # docker/eager).
+    name: integration (${{ matrix.clickhouse }}, ${{ matrix.topology }}, server config ${{ matrix.config }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {config: odd, clickhouse: "25.5", topology: cluster}
+          - {config: eager, clickhouse: "26.10", topology: single}
+    env:
+      SERVER_CONFIG: ${{ matrix.config }}
+      CH_VERSION: ${{ matrix.clickhouse }}
+      TOPOLOGY: ${{ matrix.topology }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # consistency tests resolve git refs
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make up
+      - run: make test-integration
+      - if: matrix.topology == 'cluster'
+        run: make test-fault
+      - run: make test-e2e
       - if: always()
         run: make down
 

@@ -1,0 +1,8 @@
+# SERVER_CONFIG=eager on the single topology: docker/odd plus dictionaries loaded at
+# CREATE.
+services:
+  clickhouse:
+    volumes:
+      - ./../odd/server.xml:/etc/clickhouse-server/config.d/odd.xml:ro
+      - ./../odd/profile.xml:/etc/clickhouse-server/users.d/odd.xml:ro
+      - ./../eager/server.xml:/etc/clickhouse-server/config.d/eager.xml:ro

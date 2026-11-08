@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,22 +92,34 @@ func Database(tb testing.TB, env Env) *sql.DB {
 func NewDatabase(tb testing.TB, env Env) (Env, *sql.DB) {
 	tb.Helper()
 
-	admin := Open(tb, env)
 	var b [4]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		tb.Fatal(err)
 	}
-	name := "test_" + hex.EncodeToString(b[:])
+
+	return NamedDatabase(tb, env, "test_"+hex.EncodeToString(b[:]))
+}
+
+// NamedDatabase is NewDatabase with a given name, dropped first if it exists: a name
+// only one test uses.
+func NamedDatabase(tb testing.TB, env Env, name string) (Env, *sql.DB) {
+	tb.Helper()
+
+	admin := Open(tb, env)
 	onCluster := ""
 	if env.IsCluster() {
 		onCluster = " ON CLUSTER '" + env.Cluster + "'"
 	}
+	quoted := "`" + strings.ReplaceAll(name, "`", "``") + "`"
 	ctx := context.Background()
-	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+name+onCluster); err != nil {
+	drop := "DROP DATABASE IF EXISTS " + quoted + onCluster + " SYNC"
+	if _, err := admin.ExecContext(ctx, drop); err != nil {
+		tb.Fatalf("drop database %s: %v", name, err)
+	}
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+quoted+onCluster); err != nil {
 		tb.Fatalf("create database: %v", err)
 	}
 	tb.Cleanup(func() {
-		drop := "DROP DATABASE IF EXISTS " + name + onCluster + " SYNC"
 		if _, err := admin.ExecContext(context.Background(), drop); err != nil {
 			tb.Logf("drop database %s: %v", name, err)
 		}
@@ -142,5 +155,28 @@ func Opener(env Env) func(ctx context.Context, database string) (*sql.DB, error)
 		}
 
 		return db, nil
+	}
+}
+
+// EagerDictionaries reports whether the server loads dictionaries at CREATE
+// (dictionaries_lazy_load = 0, `make up SERVER_CONFIG=eager`).
+func EagerDictionaries(tb testing.TB, env Env) bool {
+	tb.Helper()
+	var v string
+	if err := Open(tb, env).QueryRowContext(context.Background(),
+		"SELECT value FROM system.server_settings WHERE name = 'dictionaries_lazy_load'").Scan(&v); err != nil {
+		tb.Fatalf("read dictionaries_lazy_load: %v", err)
+	}
+
+	return v == "0" || v == "false"
+}
+
+// SkipEagerDictionaries skips a test whose schema refresh installs a dictionary with a
+// sentinel value, refused on a server that loads dictionaries at CREATE
+// (TestRefreshVerbatimAndSentinels checks the refusal).
+func SkipEagerDictionaries(tb testing.TB, env Env) {
+	tb.Helper()
+	if EagerDictionaries(tb, env) {
+		tb.Skip("the server loads dictionaries at CREATE: schema refresh with sentinel values refuses it")
 	}
 }

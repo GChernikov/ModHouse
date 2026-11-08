@@ -118,13 +118,14 @@ func rewriteDB(ddl, db, dbVar string) string {
 		b     strings.Builder
 		start int
 	)
+	dbArgs := DatabaseLiterals(ddl, db)
 	for i := 0; i < len(ddl); i++ {
 		if ddl[i] != '\'' {
 			continue
 		}
 		b.WriteString(stripDB(ddl[start:i], db, dbVar))
 		end := literalEnd(ddl, i)
-		b.WriteString(rewriteLiteral(ddl[i:end], db, dbVar))
+		b.WriteString(rewriteLiteral(ddl[i:end], db, dbVar, dbArgs[i]))
 		start = end
 		i = end - 1
 	}
@@ -149,7 +150,11 @@ func literalEnd(s string, i int) int {
 	return len(s)
 }
 
-func rewriteLiteral(lit, db, dbVar string) string {
+// rewriteLiteral unescapes \n in a literal and turns references to db into ${dbVar}:
+// the whole literal when it is in the position of a database (dbArg,
+// DatabaseLiterals), db.name, `db`.name and a literal 'db' inside it (a dictionary
+// query: WHERE database = 'db').
+func rewriteLiteral(lit, db, dbVar string, dbArg bool) string {
 	var b strings.Builder
 	for j := 0; j < len(lit); j++ {
 		switch {
@@ -169,6 +174,10 @@ func rewriteLiteral(lit, db, dbVar string) string {
 	}
 	v := "${" + dbVar + "}"
 	if out == "'"+db+"'" {
+		if !dbArg {
+			return out
+		}
+
 		return "'" + v + "'"
 	}
 	q := regexp.QuoteMeta(db)

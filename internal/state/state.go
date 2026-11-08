@@ -139,6 +139,9 @@ func (s *Store) ddlContext(ctx context.Context) context.Context {
 		settings = clickhouse.Settings{OutputModeSetting: "throw"}
 	}
 	settings[CommentSetting] = Marker(s.cfg.Database, "")
+	// A profile with data_type_default_nullable makes every column Nullable, which
+	// LowCardinality and the sorting key refuse.
+	settings["data_type_default_nullable"] = 0
 
 	return clickhouse.Context(ctx, clickhouse.WithSettings(settings))
 }

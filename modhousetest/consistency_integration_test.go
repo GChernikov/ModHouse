@@ -106,6 +106,7 @@ func problems(rep *modhousetest.ConsistencyReport) map[string]string {
 func TestConsistency(t *testing.T) {
 	t.Parallel()
 	c := newConsistencyEnv(t)
+	chtest.SkipEagerDictionaries(t, c.env)
 	baseFiles := map[string]string{
 		"core/schema/01_table/users.sql": "CREATE TABLE IF NOT EXISTS users@on (id UInt64, name String) " +
 			"ENGINE = MergeTree ORDER BY id",

@@ -31,7 +31,7 @@ func TestCanonicalDatabaseNamedLikeColumn(t *testing.T) {
 				"v UInt32) ENGINE = ReplacingMergeTree(v) ORDER BY id",
 			"CREATE DICTIONARY " + db + ".d (id UInt64, name String) PRIMARY KEY id " +
 				"SOURCE(CLICKHOUSE(QUERY 'SELECT id, " + col + ".name[1] AS name\n  FROM " + db + ".t' DB '" + db +
-				"' PASSWORD '')) LIFETIME(0) LAYOUT(FLAT())",
+				"' PASSWORD 'modhouse')) LIFETIME(0) LAYOUT(FLAT())",
 			"CREATE VIEW " + db + ".v AS SELECT id, " + col + ".name, dictGet('" + db + ".d', 'name', id) AS n " +
 				"FROM " + db + ".t",
 		} {

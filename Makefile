@@ -6,9 +6,11 @@ LD_FLAGS   := -s -w -X github.com/gchernikov/modhouse.Version=$(VERSION)
 
 # ClickHouse for integration / e2e tests. PORT_OFFSET shifts the host ports and
 # PROJECT_SUFFIX names the compose project, so that several environments can run at
-# once (ci-local).
+# once (ci-local). SERVER_CONFIG=odd adds docker/odd: server settings and a default
+# profile that differ from the defaults (H9, the server-config matrix).
 CH_VERSION     ?= 26.8
 TOPOLOGY       ?= single
+SERVER_CONFIG  ?=
 PORT_OFFSET    ?= 0
 PROJECT_SUFFIX ?=
 COMPOSE_PROJECT = modhouse-$(TOPOLOGY)$(if $(PROJECT_SUFFIX),-$(PROJECT_SUFFIX))
@@ -22,7 +24,8 @@ CH_PORT       = $(shell echo $$((19000 + $(PORT_OFFSET))))
 CH_HTTP_PORT  = $(shell echo $$((18123 + $(PORT_OFFSET))))
 endif
 COMPOSE     = CH_VERSION=$(CH_VERSION) CH_PORT=$(CH_PORT) CH_HTTP_PORT=$(CH_HTTP_PORT) CH2_PORT=$(CH2_PORT) \
-	CH2_HTTP_PORT=$(CH2_HTTP_PORT) docker compose -f docker/$(TOPOLOGY)/compose.yml -p $(COMPOSE_PROJECT)
+	CH2_HTTP_PORT=$(CH2_HTTP_PORT) docker compose -f docker/$(TOPOLOGY)/compose.yml \
+	$(if $(SERVER_CONFIG),-f docker/$(SERVER_CONFIG)/compose.$(TOPOLOGY).yml) -p $(COMPOSE_PROJECT)
 CH_PASSWORD = modhouse
 MODHOUSE_TEST_DSN      ?= clickhouse://default:$(CH_PASSWORD)@localhost:$(CH_PORT)/modhouse
 MODHOUSE_TEST_HTTP_URL ?= http://localhost:$(CH_HTTP_PORT)
@@ -62,6 +65,12 @@ test-integration:
 .PHONY: test-fault
 test-fault:
 	$(V)$(TEST_ENV) go test -tags integration,fault -count=1 -run '^TestPartialOnCluster$$' .
+
+# test-corpus: the foreign schemas corpus (docs/research/CORPUS.md), fetched from GitHub at
+# pinned commits into MODHOUSE_CORPUS_CACHE (default: the user cache directory).
+.PHONY: test-corpus
+test-corpus:
+	$(V)$(TEST_ENV) go test -tags integration,corpus -count=1 -v -run '^TestCorpus$$' .
 
 .PHONY: test-e2e test-e2e-run
 test-e2e: build
@@ -109,6 +118,7 @@ test-examples: build
 	$(V)$(MAKE) --no-print-directory test-examples-run
 test-examples-run:
 	$(V)$(EXAMPLE_COMPOSE) up -d --wait; status=0; \
+	for i in $$(seq 60); do curl -sf http://localhost:$(EXAMPLE_HTTP_PORT)/ping >/dev/null && break; sleep 1; done; \
 	MODHOUSE_TEST_DSN=$(EXAMPLE_DSN) MODHOUSE_TEST_TOPOLOGY=cluster MODHOUSE_TEST_CLUSTER=shop \
 		MODHOUSE_TEST_HTTP_URL=$(EXAMPLE_HTTP_URL) MODHOUSE_BIN=$(abspath $(OUT_DIR))/modhouse \
 		go test -tags e2e -count=1 -run TestExampleShop ./e2e/... || status=$$?; \
@@ -140,32 +150,46 @@ snapshot:
 # (CI_JOBS at a time, own compose project and ports, log in .ci-local/); CI_VERSIONS /
 # CI_TOPOLOGIES narrow the matrix (the nightly one: CI_VERSIONS="25.8 26.9 head"), e.g. `make ci-local CI_VERSIONS=26.10
 # CI_TOPOLOGIES=cluster`; CI_EXAMPLES=0 skips test-examples, which runs as one more
-# environment, and CI_CROSS=0 skips test-cross (one more environment). The GoReleaser snapshot is not part of it: `make snapshot`.
+# environment, and CI_CROSS=0 skips test-cross (one more environment). CI_CONFIGS lists
+# the environments of the server-config matrix as config:version:topology
+# (SERVER_CONFIG, docker/<config>); empty skips them. Offsets of the ports start at 10,
+# so `make up` (offset 0) runs beside ci-local. The GoReleaser snapshot is not part of
+# it: `make snapshot`.
 CI_VERSIONS   ?= 25.5 26.3 26.8 26.10
 CI_TOPOLOGIES ?= single cluster
-CI_JOBS       ?= 10
+CI_CONFIGS    ?= odd:25.5:cluster eager:26.10:single
+CI_JOBS       ?= 8
 CI_EXAMPLES   ?= 1
 CI_CROSS      ?= 1
 
 .PHONY: ci-local ci-env
+# Each line given to xargs: server config (- for none) or examples / cross, version,
+# topology, index of the environment.
 ci-local: lint test build
 	$(V)mkdir -p .ci-local
-	$(V){ i=0; for v in $(CI_VERSIONS); do for t in $(CI_TOPOLOGIES); do echo "$$v $$t $$i"; i=$$((i + 1)); done; done; \
-	if [ "$(CI_EXAMPLES)" = 1 ]; then echo "examples shop $$i"; i=$$((i + 1)); fi; \
-	if [ "$(CI_CROSS)" = 1 ]; then echo "cross versions $$i"; fi; } | \
-	xargs -P $(CI_JOBS) -L 1 sh -c 'log=.ci-local/$$0-$$1.log; s=$$(date +%s); \
-		if [ $$0 = examples ]; then target=test-examples-run; name="examples/shop"; \
-		elif [ $$0 = cross ]; then target=test-cross; name="cross-version schema.lock"; \
-		else target="ci-env CH_VERSION=$$0 TOPOLOGY=$$1"; name="ClickHouse $$0, $$1"; fi; \
-		if $(MAKE) --no-print-directory $$target PORT_OFFSET=$$(($$2 * 10)) \
-			PROJECT_SUFFIX=$$(echo $$0 | tr -d .) >$$log 2>&1; \
+	$(V){ i=1; for v in $(CI_VERSIONS); do for t in $(CI_TOPOLOGIES); do echo "- $$v $$t $$i"; i=$$((i + 1)); done; done; \
+	for c in $(CI_CONFIGS); do echo "$$c $$i" | tr : ' '; i=$$((i + 1)); done; \
+	if [ "$(CI_EXAMPLES)" = 1 ]; then echo "examples - - $$i"; i=$$((i + 1)); fi; \
+	if [ "$(CI_CROSS)" = 1 ]; then echo "cross - - $$i"; fi; } | \
+	xargs -P $(CI_JOBS) -L 1 sh -c 's=$$(date +%s); \
+		if [ $$0 = examples ]; then target=test-examples-run; name="examples/shop"; log=examples-shop; \
+		elif [ $$0 = cross ]; then target=test-cross; name="cross-version schema.lock"; log=cross-versions; \
+		elif [ $$0 = - ]; then target="ci-env CH_VERSION=$$1 TOPOLOGY=$$2"; name="ClickHouse $$1, $$2"; \
+			log=$$1-$$2; \
+		else target="ci-env SERVER_CONFIG=$$0 CH_VERSION=$$1 TOPOLOGY=$$2"; \
+			name="ClickHouse $$1, $$2, server config $$0"; log=$$0-$$1-$$2; fi; \
+		log=.ci-local/$$log.log; \
+		if $(MAKE) --no-print-directory $$target PORT_OFFSET=$$(($$3 * 10)) \
+			PROJECT_SUFFIX=$$(echo $$0$$1 | tr -d .-) >$$log 2>&1; \
 		then echo "=== ok   $$name ($$(($$(date +%s) - s))s)"; \
 		else echo "=== FAIL $$name ($$log)"; tail -40 $$log; exit 1; fi' \
 	&& echo "=== ci-local: all green"
 
-# ci-env: one environment of the matrix: up, integration + e2e tests, down (always).
+# ci-env: one environment of the matrix: up, integration, corpus (default server
+# configuration only: the schemas of the corpus assume it) and e2e tests, down (always).
 ci-env:
 	$(V)$(MAKE) --no-print-directory up; status=0; \
-	$(MAKE) --no-print-directory test-integration $(if $(filter cluster,$(TOPOLOGY)),test-fault) test-e2e-run \
+	$(MAKE) --no-print-directory test-integration $(if $(SERVER_CONFIG),,test-corpus) \
+		$(if $(filter cluster,$(TOPOLOGY)),test-fault) test-e2e-run \
 		|| status=$$?; \
 	$(MAKE) --no-print-directory down; exit $$status

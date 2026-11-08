@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
-	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -118,7 +117,7 @@ func (r *run) newObject(m *Module, f *File, db string) (*object, ddl.Locked, boo
 func (r *run) firstCreate(f *File) (sqlfile.Create, string, bool) {
 	text := string(f.Content)
 	if lookup := r.lookup(); lookup != nil {
-		if expanded, err := envsub.Expand(text, lookup); err == nil {
+		if expanded, err := sqlfile.Expand(text, lookup); err == nil {
 			text = expanded
 		}
 	}

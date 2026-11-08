@@ -1,0 +1,7 @@
+# SERVER_CONFIG=odd on the single topology: server settings and default profile that
+# differ from the defaults (docker/odd/*.xml).
+services:
+  clickhouse:
+    volumes:
+      - ./../odd/server.xml:/etc/clickhouse-server/config.d/odd.xml:ro
+      - ./../odd/profile.xml:/etc/clickhouse-server/users.d/odd.xml:ro

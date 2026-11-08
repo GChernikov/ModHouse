@@ -36,6 +36,9 @@ jobs:
           go-version-file: go.mod
       - run: make up
       - run: make test-integration
+      - run: make test-corpus
+      - if: matrix.topology == 'cluster'
+        run: make test-fault
       - run: make test-e2e
       - if: failure()
         run: docker compose -f docker/${{ matrix.topology }}/compose.yml -p modhouse-${{ matrix.topology }} logs --tail 200

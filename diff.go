@@ -12,6 +12,8 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/server"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // DiffReport is the result of Diff.
@@ -184,14 +186,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, base fs.FS, modules ...stri
 		changed = changed || len(d.changed) > 0
 	}
 	if changed {
-		vars, err := e.sourceVars(base)
-		if err != nil {
+		if err := e.redumpWithSentinels(ctx, head, base, modules, p, out); err != nil {
 			return nil, err
-		}
-		if vars {
-			if err := head.sentinelDump(ctx, base, modules, p, out); err != nil {
-				return nil, err
-			}
 		}
 	}
 	for _, d := range out {
@@ -209,6 +205,23 @@ func (e *Engine) RefreshSchemas(ctx context.Context, base fs.FS, modules ...stri
 // variables and the Engine has no WithScratch.
 var ErrNoScratch = errors.New("schema refresh needs a second scratch database (WithScratch): " +
 	"objects changed and the sources have variables")
+
+// redumpWithSentinels dumps the changed objects again from an install with sentinel
+// values when the sources have variables; a dictionary with a variable in a string
+// literal needs a server that loads dictionaries on first use.
+func (e *Engine) redumpWithSentinels(ctx context.Context, head *Engine, base fs.FS, modules []string, p *Project,
+	dumps []*Dump,
+) error {
+	vars, dict, err := e.sourceVars(base)
+	if err != nil || !vars {
+		return err
+	}
+	if dict != "" && !server.LazyDictionaries(ctx, head.db) {
+		return fmt.Errorf("%w (%s)", ErrEagerDictionaries, dict)
+	}
+
+	return head.sentinelDump(ctx, base, modules, p, dumps)
+}
 
 // sentinelDump installs the modules again into a second scratch database with sentinel
 // values for the placeholders inside string literals and dumps the changed objects of
@@ -249,11 +262,13 @@ func (e *Engine) sentinelDump(ctx context.Context, base fs.FS, modules []string,
 }
 
 // sourceVars reports whether a SQL file of the project or of base (nil: none) has a
-// placeholder other than DumpConfig.DatabaseVar.
-func (e *Engine) sourceVars(base fs.FS) (bool, error) {
+// placeholder other than DumpConfig.DatabaseVar, and the first file (by module and
+// path) that creates a dictionary with such a placeholder inside a string literal,
+// which the install with sentinel values gives a sentinel.
+func (e *Engine) sourceVars(base fs.FS) (bool, string, error) {
 	p, err := e.Load()
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	projects := []*Project{p}
 	if base != nil {
@@ -261,24 +276,47 @@ func (e *Engine) sourceVars(base fs.FS) (bool, error) {
 		switch {
 		case errors.Is(err, ErrNoModules):
 		case err != nil:
-			return false, fmt.Errorf("base: %w", err)
+			return false, "", fmt.Errorf("base: %w", err)
 		default:
 			projects = append(projects, bp)
 		}
 	}
+	vars, dict := false, ""
 	for _, p := range projects {
 		for _, m := range p.Modules {
 			for _, f := range m.SQLFiles() {
-				for _, ph := range envsub.Scan(string(f.Content)) {
-					if ph.Name != e.opts.dump.DatabaseVar {
-						return true, nil
-					}
+				if !slices.ContainsFunc(envsub.Scan(string(f.Content)), e.isVar) {
+					continue
+				}
+				vars = true
+				if dict == "" && quotedDictionaryVar(string(f.Content), e.isVar) {
+					dict = f.Path
 				}
 			}
 		}
 	}
 
-	return false, nil
+	return vars, dict, nil
+}
+
+// isVar reports whether a placeholder is a variable of the sources (not the database).
+func (e *Engine) isVar(ph envsub.Placeholder) bool { return ph.Name != e.opts.dump.DatabaseVar }
+
+// quotedDictionaryVar reports whether a CREATE DICTIONARY of src has a placeholder that
+// isVar accepts inside a string literal.
+func quotedDictionaryVar(src string, isVar func(envsub.Placeholder) bool) bool {
+	for _, s := range sqlfile.Statements(src) {
+		if c, ok := sqlfile.ParseCreate(s); !ok || c.Kind != sqlfile.Dictionary {
+			continue
+		}
+		for _, t := range s.Tokens {
+			if t.Kind == sqlfile.String && slices.ContainsFunc(envsub.Scan(t.Text), isVar) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // sentinel is the lookup of the sentinel install: ddl.Sentinel for every defined

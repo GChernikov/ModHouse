@@ -5,6 +5,7 @@ run:
     - e2e
     - cross
     - fault
+    - corpus
 linters:
   default: all
   disable:

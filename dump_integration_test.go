@@ -154,6 +154,7 @@ func diffOK(t *testing.T, a, b *sql.DB) {
 func TestDumpReproducesSchema(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
+	chtest.SkipEagerDictionaries(t, env)
 	ctx := context.Background()
 	a := chtest.Database(t, env)
 	fsys := shopLocks(t, env, shopFS(env))
@@ -262,6 +263,7 @@ func TestDumpReproducesSchema(t *testing.T) {
 func TestVerifyMissingAndPlacement(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
+	chtest.SkipEagerDictionaries(t, env)
 	ctx := context.Background()
 	db := chtest.Database(t, env)
 	fsys := shopLocks(t, env, shopFS(env))
@@ -315,6 +317,7 @@ func TestVerifyMissingAndPlacement(t *testing.T) {
 func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
+	chtest.SkipEagerDictionaries(t, env)
 	ctx := context.Background()
 	base := shopLocks(t, env, shopFS(env))
 	on := ""

@@ -72,12 +72,14 @@ func (p *Probes) settings(ctx context.Context, object string, extra clickhouse.S
 	return clickhouse.Context(ctx, clickhouse.WithSettings(s))
 }
 
-// flushLogs flushes the system logs of the server of the connection, where every
-// probe runs and, on one shard, every view it fires (Distributed writes to the local
-// replica, prefer_localhost_replica = 1). Not ON CLUSTER: that is a distributed DDL
-// task, queued behind (and blocking) every other DDL of the cluster.
+// flushLogs flushes the logs the probes read (query_log, query_views_log) on the
+// server of the connection, where every probe runs and, on one shard, every view it
+// fires (Distributed writes to the local replica, prefer_localhost_replica = 1). Only
+// those two: a busy server can take minutes to flush trace_log and the others (H9,
+// ci-local under load: code 159 after 180 s). Not ON CLUSTER: that is a distributed
+// DDL task, queued behind (and blocking) every other DDL of the cluster.
 func (p *Probes) flushLogs(ctx context.Context) error {
-	if err := p.exec(ctx, "SYSTEM FLUSH LOGS"); err != nil {
+	if err := p.exec(ctx, "SYSTEM FLUSH LOGS query_log, query_views_log"); err != nil {
 		return fmt.Errorf("flush logs: %w", err)
 	}
 
@@ -200,9 +202,11 @@ GROUP BY log_comment`, len(p.marker)+1, p.marker)
 // the materialized views that fired (system.query_views_log, attributed to the insert
 // through initial_query_id, so also through Buffer and Distributed) with the graph:
 // the MVs firing on the table (system.tables.dependencies_*), on their targets, and on
-// the destinations of Buffer / Distributed, transitively. A Buffer is flushed with
-// OPTIMIZE. Errors of MVs are ignored (materialized_views_ignore_errors): the probe
-// asks which views fire, not whether they accept a row of defaults.
+// the destinations of Buffer / Distributed, transitively. A Buffer is not probed: its
+// flush writes in the server's context, logged only when the default profile of the
+// server has log_query_views (its destination is probed itself). Errors of MVs are
+// ignored (materialized_views_ignore_errors): the probe asks which views fire, not
+// whether they accept a row of defaults.
 func (p *Probes) Flow(ctx context.Context) ([]Problem, error) {
 	if err := p.newMarker(); err != nil {
 		return nil, err
@@ -213,7 +217,7 @@ func (p *Probes) Flow(ctx context.Context) ([]Problem, error) {
 	)
 	for _, name := range p.Graph.Names() {
 		o := p.Graph.Objects[name]
-		if !p.Insertable(o.Engine) || o.IsDictionary() {
+		if !p.Insertable(o.Engine) || o.IsDictionary() || o.Engine == engineBuffer {
 			continue
 		}
 		if why := p.Graph.Unsafe(name, p.Insertable); why != "" {
@@ -276,16 +280,8 @@ func (p *Probes) insert(ctx context.Context, o *Object) error {
 		"insert_deduplicate": 0, "async_insert": 0, "prefer_localhost_replica": 1,
 	})
 	q := "INSERT INTO " + quoteName(o.Name) + " (" + strings.Join(cols, ", ") + ") SELECT " + strings.Join(values, ", ")
-	if err := p.exec(ictx, q); err != nil {
-		return err
-	}
-	if o.Engine == engineBuffer {
-		if err := p.exec(ictx, "OPTIMIZE TABLE "+quoteName(o.Name)); err != nil {
-			return fmt.Errorf("flush buffer: %w", err)
-		}
-	}
 
-	return nil
+	return p.exec(ictx, q)
 }
 
 // probeRow returns the columns and values of the probe row of a table. The rows are
@@ -411,29 +407,40 @@ func (g *Graph) unsafeRefresh(o *Object, insertable func(engine string) bool) st
 var readOnlyLocal = map[string]bool{"Merge": true, "Dictionary": true, "GenerateRandom": true}
 
 // flow returns the materialized views an insert into name fires and the tables they
-// (and Buffer / Distributed on the way) write into, transitively.
+// (and Buffer / Distributed on the way) write into, transitively. The views behind a
+// Buffer fire at its flush, in the server's context, not as part of the insert: they
+// are not in the first map.
 func (g *Graph) flow(name string) (map[string]bool, map[string]bool) {
 	mvs := make(map[string]bool)
 	writes := make(map[string]bool)
-	var walk func(string)
-	walk = func(t string) {
+	type visit struct {
+		table   string
+		delayed bool
+	}
+	seen := make(map[visit]bool)
+	var walk func(t string, delayed bool)
+	walk = func(t string, delayed bool) {
+		if seen[visit{t, delayed}] || seen[visit{t, false}] {
+			return
+		}
+		seen[visit{t, delayed}] = true
 		if o := g.Objects[t]; o != nil && o.forwards() {
 			for _, d := range o.WritesInto() {
-				if !writes[d] {
-					writes[d] = true
-					walk(d)
-				}
+				writes[d] = true
+				walk(d, delayed || o.Engine == engineBuffer)
 			}
 		}
 		for _, n := range g.Names() {
 			mv := g.Objects[n]
-			if !mv.IsMV() || mvs[n] || !slices.Contains(mv.FiresOn, t) {
+			if !mv.IsMV() || !slices.Contains(mv.FiresOn, t) {
 				continue
 			}
-			mvs[n] = true
+			if !delayed {
+				mvs[n] = true
+			}
 			for _, d := range mv.WritesInto() {
 				writes[d] = true
-				walk(d)
+				walk(d, delayed)
 			}
 			for _, e := range mv.External {
 				if e.Kind == sqlfile.RefTo {
@@ -442,14 +449,14 @@ func (g *Graph) flow(name string) (map[string]bool, map[string]bool) {
 			}
 		}
 	}
-	walk(name)
+	walk(name, false)
 
 	return mvs, writes
 }
 
 // Fires returns the materialized views that an insert into name fires, by the graph:
-// the MVs firing on it, on their targets, and on the destination of a Buffer /
-// Distributed table, transitively.
+// the MVs firing on it, on their targets, and on the destination of a Distributed
+// table, transitively (not behind a Buffer: those fire at its flush).
 func (g *Graph) Fires(name string) map[string]bool {
 	mvs, _ := g.flow(name)
 

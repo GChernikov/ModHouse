@@ -185,6 +185,14 @@ func TestTransform(t *testing.T) {
 				"FROM ${CH_DB}.pv(n = 1) AS a, ${CH_DB}.`pv`(n = 2) AS b, `${CH_DB}.pv`(n = 3) AS c, t;\n",
 		},
 		{
+			// A literal equal to the database is the database only where a database goes.
+			"literals named like the database", "CREATE TABLE probe.b AS probe.t ENGINE = Buffer('probe', 't', 1, 1, 1, 1, 1, 1, 1)\n" +
+				"SETTINGS kafka_topic_list = 'probe', x = dictGet('probe.d', 'probe', 1)",
+			TransformOptions{DB: "probe", Name: "b", DatabaseVar: "CH_DB"},
+			"CREATE TABLE IF NOT EXISTS b AS t ENGINE = Buffer('${CH_DB}', 't', 1, 1, 1, 1, 1, 1, 1)\n" +
+				"SETTINGS kafka_topic_list = 'probe', x = dictGet('${CH_DB}.d', 'probe', 1);\n",
+		},
+		{
 			"call without database var", "CREATE VIEW probe.v AS SELECT k FROM probe.pv(n = 1), probe.t",
 			TransformOptions{DB: "probe", Name: "v"},
 			"CREATE OR REPLACE VIEW v AS SELECT k FROM probe.pv(n = 1), t;\n",
@@ -500,5 +508,39 @@ func TestUnsafeFlow(t *testing.T) {
 	}
 	if got := sortedKeys(g.Fires("t")); fmt.Sprint(got) != "[m_ok m_sink]" {
 		t.Errorf("fires %v", got)
+	}
+}
+
+// The views behind a Buffer fire at its flush, not as part of the insert; the flow
+// still reaches what they write into.
+func TestFlowBehindBuffer(t *testing.T) {
+	g := &Graph{Database: "p", Objects: map[string]*Object{}}
+	for _, o := range []*Object{
+		{Name: "t", Engine: "MergeTree", Create: "CREATE TABLE p.t (a UInt8) ENGINE = MergeTree"},
+		{Name: "dst", Engine: "MergeTree", Create: "CREATE TABLE p.dst (a UInt8) ENGINE = MergeTree"},
+		{Name: "buf", Engine: engineBuffer, Create: "CREATE TABLE p.buf (a UInt8) ENGINE = Buffer('p', 'dst', 1, 1, 1, 1, 1, 1, 1)"},
+		{Name: "sink", Engine: "Kafka", Create: "CREATE TABLE p.sink (a UInt8) ENGINE = Kafka"},
+		{
+			Name: "m_buf", Engine: engineMV, Create: "CREATE MATERIALIZED VIEW p.m_buf TO p.buf AS SELECT a FROM p.t",
+			FiresOn: []string{"t"},
+		},
+		{
+			Name: "m_dst", Engine: engineMV, Create: "CREATE MATERIALIZED VIEW p.m_dst TO p.sink AS SELECT a FROM p.dst",
+			FiresOn: []string{"dst"},
+		},
+	} {
+		g.Objects[o.Name] = o
+	}
+	for _, o := range g.Objects {
+		g.scan(o)
+	}
+	if got := sortedKeys(g.Fires("t")); fmt.Sprint(got) != "[m_buf]" {
+		t.Errorf("fires %v, want [m_buf]", got)
+	}
+	if got := sortedKeys(g.Fires("dst")); fmt.Sprint(got) != "[m_dst]" {
+		t.Errorf("fires on dst %v, want [m_dst]", got)
+	}
+	if got := g.Unsafe("t", func(e string) bool { return e != "Kafka" }); got != "the flow writes into sink (engine Kafka)" {
+		t.Errorf("unsafe %q", got)
 	}
 }

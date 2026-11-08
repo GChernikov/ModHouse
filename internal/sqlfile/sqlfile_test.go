@@ -88,6 +88,14 @@ func TestParseCreate(t *testing.T) {
 			want: Create{Kind: Dictionary, Name: "d", IfNotExists: true, OnCluster: true, Line: 1},
 			ok:   true,
 		},
+		{
+			// The database variable of the project, unexpanded (a migration of a schema
+			// taken over).
+			sql:  "CREATE DICTIONARY ${CH_DB}.d (k UInt64) PRIMARY KEY k",
+			want: Create{Kind: Dictionary, Database: "${CH_DB}", Name: "d", Line: 1},
+			ok:   true,
+		},
+		{sql: "CREATE TABLE ${CH_DB} (k UInt64)"},
 		{sql: "CREATE FUNCTION f AS (x) -> x"},
 		{sql: "CREATE MATERIALIZED x"},
 		{sql: "SELECT 1"},
@@ -99,6 +107,17 @@ func TestParseCreate(t *testing.T) {
 		if ok != tt.ok || got != tt.want {
 			t.Errorf("%q:\n got %+v %v\nwant %+v %v", tt.sql, got, ok, tt.want, tt.ok)
 		}
+	}
+}
+
+func TestParseCreateOfPlaceholderDatabase(t *testing.T) {
+	src := "CREATE TABLE IF NOT EXISTS ${CH_DB}.t (k UInt64) ENGINE = Memory"
+	c, ok := ParseCreateOf(Statements(src)[0], "t")
+	if !ok || c.Database != "${CH_DB}" || src[c.Off:c.End] != "${CH_DB}.t" {
+		t.Fatalf("got %+v %v", c, ok)
+	}
+	if a, ok := ParseAlter(Statements("ALTER TABLE ${CH_DB}.t ADD COLUMN v String")[0]); !ok || a.Name != "t" {
+		t.Fatalf("alter: %+v %v", a, ok)
 	}
 }
 
@@ -325,5 +344,24 @@ func TestPrepareQuoted(t *testing.T) {
 	}
 	if want := "-- +goose Up\nSELECT 1, '__P__x'; -- '1\n"; got != want {
 		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+// A value inside a string literal means its characters: escaped once per level of
+// literals, so the SQL stays valid and the server reads the value back.
+func TestExpandEscapesLiterals(t *testing.T) {
+	lookup := envsub.MapLookup(map[string]string{"P": `co'h\use`, "N": "1"})
+	for _, c := range []struct{ in, want string }{
+		{"SELECT ${N}", "SELECT 1"},
+		{"PASSWORD '${P}'", `PASSWORD 'co\'h\\use'`},
+		{"QUERY 'SELECT 1 WHERE p = \\'${P}\\' AND n = ${N}'", `QUERY 'SELECT 1 WHERE p = \'co\\\'h\\\\use\' AND n = 1'`},
+		{"QUERY 'SELECT 1 WHERE p = ''${P}'''", `QUERY 'SELECT 1 WHERE p = ''co\\\'h\\\\use'''`},
+		{"QUERY 'SELECT 1\\n-- it''s\nWHERE p = ${P}'", "QUERY 'SELECT 1\\n-- it''s\nWHERE p = co\\'h\\\\use'"},
+		{"x = $t$ ${P} $t$", `x = $t$ co'h\use $t$`},
+	} {
+		got, err := Expand(c.in, lookup)
+		if err != nil || got != c.want {
+			t.Errorf("Expand(%s) = %s, %v; want %s", c.in, got, err, c.want)
+		}
 	}
 }
