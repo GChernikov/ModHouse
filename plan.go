@@ -235,6 +235,7 @@ func (r *run) filePlans(objs []*object) ([]*FilePlan, error) {
 	for _, o := range objs {
 		fp := &FilePlan{
 			Module: o.module, Object: o.name, Path: o.file.Path, Class: string(o.class.Class), Skipped: o.skipped != "",
+			raw: string(o.file.Content),
 		}
 		if !fp.Skipped {
 			var err error
@@ -256,7 +257,9 @@ func (r *run) planRepeatables(m *Module, snap *snapshot, step Step) ([]*Repeatab
 		if snap.repeatables[state.RepeatableKey{Module: m.Name, Name: f.Name()}] == sum {
 			continue
 		}
-		rp := &RepeatablePlan{Name: f.Name(), Path: f.Path, Step: step, checksum: sum, writes: writes(f)}
+		rp := &RepeatablePlan{
+			Name: f.Name(), Path: f.Path, Step: step, raw: string(f.Content), checksum: sum, writes: writes(f),
+		}
 		if step == StepExecute {
 			var err error
 			if rp.SQL, err = r.prepare(f); err != nil {

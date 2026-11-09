@@ -3,6 +3,7 @@
 package modhousetest_test
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -60,6 +61,23 @@ func (c *consistencyEnv) write(t *testing.T, dir string, files map[string]string
 // `schema refresh`.
 func (c *consistencyEnv) refresh(t *testing.T, dir, base string) {
 	t.Helper()
+	if err := c.tryRefresh(t, dir, base); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// one returns the dump of the one module of a schema refresh.
+func one(ds []*modhouse.Dump, err error) (*modhouse.Dump, error) {
+	if err != nil {
+		return nil, err
+	}
+
+	return ds[0], nil
+}
+
+// tryRefresh is refresh returning the error of schema refresh.
+func (c *consistencyEnv) tryRefresh(t *testing.T, dir, base string) error {
+	t.Helper()
 	db, drop, err := c.newDB(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -73,13 +91,12 @@ func (c *consistencyEnv) refresh(t *testing.T, dir, base string) {
 	if base != "" {
 		baseFS = os.DirFS(base)
 	}
-	d, err := eng.RefreshSchema(t.Context(), baseFS, "core")
+	d, err := one(eng.RefreshSchemas(t.Context(), baseFS, "core"))
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
-	if err := d.Write(filepath.Join(dir, "core", "schema"), filepath.Join(dir, "core", "schema.lock")); err != nil {
-		t.Fatal(err)
-	}
+
+	return d.Write(filepath.Join(dir, "core", "schema"), filepath.Join(dir, "core", "schema.lock"))
 }
 
 func (c *consistencyEnv) check(t *testing.T, base, head string, isolated ...bool) *modhousetest.ConsistencyReport {
@@ -107,7 +124,6 @@ func problems(rep *modhousetest.ConsistencyReport) map[string]string {
 func TestConsistency(t *testing.T) {
 	t.Parallel()
 	c := newConsistencyEnv(t)
-	chtest.SkipEagerDictionaries(t, c.env)
 	baseFiles := map[string]string{
 		"core/schema/01_table/users.sql": "CREATE TABLE IF NOT EXISTS users@on (id UInt64, name String) " +
 			"ENGINE = MergeTree ORDER BY id",
@@ -256,8 +272,8 @@ func TestRefreshSeveralModules(t *testing.T) {
 
 // With data_type_default_nullable in the profile, CREATE makes a column without NULL /
 // NOT NULL Nullable and ALTER ADD COLUMN does not before 26.10: the upgrade path and a
-// fresh install differ, and the report names it a fact of the server
-// (docs/research/SOURCE_INSIGHTS.md, A5).
+// fresh install differ, the proof of schema refresh and the report of check consistency
+// name it a fact of the server (docs/research/SOURCE_INSIGHTS.md, A5).
 func TestConsistencyNullableProfile(t *testing.T) {
 	t.Parallel()
 	c := newConsistencyEnv(t)
@@ -288,10 +304,17 @@ func TestConsistencyNullableProfile(t *testing.T) {
 		"core/migrations/20260102000000_v.sql": "ALTER TABLE t@on ADD COLUMN IF NOT EXISTS v UInt8",
 		"core/schema/01_table/t.sql":           "CREATE TABLE IF NOT EXISTS t@on (id UInt64, v UInt8) ENGINE = MergeTree ORDER BY tuple()",
 	})
-	c.refresh(t, head, base)
 	var version string
 	if err := chtest.Open(t, env).QueryRowContext(t.Context(), "SELECT version()").Scan(&version); err != nil {
 		t.Fatal(err)
+	}
+	err := c.tryRefresh(t, head, base)
+	var pe *modhouse.ProofError
+	switch {
+	case !server.Older(version, "26.10") && err != nil:
+		t.Fatal(err)
+	case server.Older(version, "26.10") && (!errors.As(err, &pe) || !strings.Contains(err.Error(), "differ in Nullable only")):
+		t.Fatalf("ClickHouse %s: want the proof of refresh to name the Nullable difference, got %v", version, err)
 	}
 	got := problems(c.check(t, base, head))["core"]
 	if server.Older(version, "26.10") {

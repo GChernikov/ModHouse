@@ -106,6 +106,14 @@ func withDump(fsys fstest.MapFS, d *modhouse.Dump) fstest.MapFS {
 	return out
 }
 
+// restorePasswords writes the placeholder of the password where a dump of a live
+// database has the server's '[HIDDEN]': the step of the author (rule hidden_password).
+func restorePasswords(d *modhouse.Dump) {
+	for i, f := range d.Files {
+		d.Files[i].Content = bytes.ReplaceAll(f.Content, []byte("PASSWORD '[HIDDEN]'"), []byte("PASSWORD '${CH_PASSWORD}'"))
+	}
+}
+
 // withLocks returns fsys with the schema.lock of every module with schema files as
 // schema refresh writes it, from a scratch database (engine connects an Engine to a
 // database): install takes its order from the lock.
@@ -154,7 +162,6 @@ func diffOK(t *testing.T, a, b *sql.DB) {
 func TestDumpReproducesSchema(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	chtest.SkipEagerDictionaries(t, env)
 	ctx := context.Background()
 	a := chtest.Database(t, env)
 	fsys := shopLocks(t, env, shopFS(env))
@@ -188,8 +195,15 @@ func TestDumpReproducesSchema(t *testing.T) {
 		}
 	}
 
-	// The dump installs into another database with the same DDL, and the lock computed
-	// there is the same.
+	// A live database has no history: the password is the server's '[HIDDEN]', which
+	// the author replaces (rule hidden_password). Then the dump installs into another
+	// database with the same DDL, and the lock computed there is the same.
+	if dict := string(d.Files[slices.IndexFunc(d.Files, func(f modhouse.DumpFile) bool {
+		return f.Object == "orders_dict"
+	})].Content); !strings.Contains(dict, "PASSWORD '[HIDDEN]'") {
+		t.Fatalf("dictionary without the hidden password:\n%s", dict)
+	}
+	restorePasswords(d)
 	b := chtest.Database(t, env)
 	dumped := withDump(fsys, d)
 	if _, err := shopEngine(t, env, b, dumped).Install(ctx); err != nil {
@@ -202,8 +216,13 @@ func TestDumpReproducesSchema(t *testing.T) {
 	if !strings.Contains(dict, "FROM `${CH_DB}`.orders\n") {
 		t.Fatalf("dictionary query not preserved:\n%s", dict)
 	}
-	if _, err := b.ExecContext(t.Context(), "INSERT INTO orders (id, amount) VALUES (7, 1.5)"); err != nil {
-		t.Fatal(err)
+	for _, q := range []string{
+		"INSERT INTO orders (id, amount) VALUES (7, 1.5)",
+		"SYSTEM RELOAD DICTIONARY orders_dict", // loaded at CREATE on a server with eager dictionaries
+	} {
+		if _, err := b.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var amount string
 	if err := b.QueryRowContext(t.Context(), "SELECT toString(dictGet('orders_dict', 'amount', toUInt64(7)))").
@@ -216,12 +235,6 @@ func TestDumpReproducesSchema(t *testing.T) {
 	}
 	if !reflect.DeepEqual(again.Lock.Objects, d.Lock.Objects) {
 		t.Fatalf("lock differs between databases:\n%s\n%s", again.Lock.Marshal(), d.Lock.Marshal())
-	}
-
-	// The hidden password comes from the source of the dictionary; without a source it
-	// is listed to restore (TestRefreshVerbatimAndSentinels).
-	if !strings.Contains(dict, "PASSWORD '${CH_PASSWORD}'") || len(d.Restore) != 0 {
-		t.Fatalf("password not restored (%+v):\n%s", d.Restore, dict)
 	}
 
 	// Write replaces schema/ and the lock on disk.
@@ -263,7 +276,6 @@ func TestDumpReproducesSchema(t *testing.T) {
 func TestVerifyMissingAndPlacement(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	chtest.SkipEagerDictionaries(t, env)
 	ctx := context.Background()
 	db := chtest.Database(t, env)
 	fsys := shopLocks(t, env, shopFS(env))
@@ -317,7 +329,6 @@ func TestVerifyMissingAndPlacement(t *testing.T) {
 func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	chtest.SkipEagerDictionaries(t, env)
 	ctx := context.Background()
 	base := shopLocks(t, env, shopFS(env))
 	on := ""
@@ -331,14 +342,14 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 		" (id UInt64) ENGINE = MergeTree ORDER BY id")
 
 	scratch := chtest.Database(t, env)
-	d, err := shopEngine(t, env, scratch, head).RefreshSchema(ctx, base, "shop")
+	d, err := one(shopEngine(t, env, scratch, head).RefreshSchemas(ctx, base, "shop"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(d.Files, func(f modhouse.DumpFile) bool { return f.Path == "refunds.sql" }) {
 		t.Fatalf("new table not dumped: %+v", d.Files)
 	}
-	if _, err := shopEngine(t, env, scratch, head).RefreshSchema(ctx, base, "shop"); !errors.Is(err,
+	if _, err := one(shopEngine(t, env, scratch, head).RefreshSchemas(ctx, base, "shop")); !errors.Is(err,
 		modhouse.ErrDatabaseNotEmpty) {
 		t.Fatalf("want ErrDatabaseNotEmpty, got %v", err)
 	}

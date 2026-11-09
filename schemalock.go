@@ -61,7 +61,7 @@ func (r *run) checkLocks(ctx context.Context) error {
 				lockErr.Mismatched = append(lockErr.Mismatched, obj)
 				lockErr.Diffs = append(lockErr.Diffs, DDLDiff{
 					Object: obj, Source: want, Target: live,
-					Diff: ddl.LineDiff(want, live),
+					Diff: k.LineDiff(ctx, want, live),
 				})
 			}
 		}

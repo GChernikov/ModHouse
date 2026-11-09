@@ -1,6 +1,11 @@
 package ddl
 
-import "strings"
+import (
+	"slices"
+	"strings"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
+)
 
 // diffContext is the number of unchanged lines shown around a change.
 const diffContext = 2
@@ -90,4 +95,52 @@ func render(lines []line) string {
 	}
 
 	return strings.TrimSuffix(out.String(), "\n")
+}
+
+// NullableFact explains a difference of Nullable only (docs/research/SOURCE_INSIGHTS.md,
+// A5).
+const NullableFact = "the columns differ in Nullable only: with data_type_default_nullable in the profile, " +
+	"CREATE makes a column without NULL / NOT NULL Nullable and ALTER ADD / MODIFY COLUMN does not before " +
+	"ClickHouse 26.10 (before 26.6 NOT NULL under ON CLUSTER also became Nullable) — a fact of the server, not " +
+	"of the migration: write Nullable(…) or the plain type with NOT NULL in both"
+
+// NullableOnly reports whether two DDLs differ, and are equal once every Nullable(T)
+// is T and NULL / NOT NULL after a type are dropped.
+func NullableOnly(a, b string) bool {
+	return a != b && slices.Equal(withoutNullable(a), withoutNullable(b))
+}
+
+func withoutNullable(ddl string) []string {
+	var (
+		out    []string
+		closes []int // depths of the parentheses of Nullable(
+		depth  int
+	)
+	toks := sqlfile.Lex(ddl)
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		switch {
+		case t.Kind == sqlfile.Comment:
+		case t.Is("Nullable") && i+1 < len(toks) && toks[i+1].Is("("):
+			depth++
+			closes = append(closes, depth)
+			i++
+		case t.Is("("):
+			depth++
+			out = append(out, t.Text)
+		case t.Is(")") && len(closes) > 0 && closes[len(closes)-1] == depth:
+			closes = closes[:len(closes)-1]
+			depth--
+		case t.Is(")"):
+			depth--
+			out = append(out, t.Text)
+		case strings.EqualFold(t.Text, "NOT") && i+1 < len(toks) && strings.EqualFold(toks[i+1].Text, "NULL"):
+			i++
+		case strings.EqualFold(t.Text, "NULL") && t.Kind == sqlfile.Word:
+		default:
+			out = append(out, t.Text)
+		}
+	}
+
+	return out
 }

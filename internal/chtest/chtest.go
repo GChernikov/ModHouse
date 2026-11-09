@@ -160,7 +160,8 @@ func Opener(env Env) func(ctx context.Context, database string) (*sql.DB, error)
 }
 
 // EagerDictionaries reports whether the server loads dictionaries at CREATE
-// (dictionaries_lazy_load = 0, `make up SERVER_CONFIG=eager`).
+// (dictionaries_lazy_load = 0, `make up SERVER_CONFIG=eager`): a dictionary that
+// does not load fails its CREATE.
 func EagerDictionaries(tb testing.TB, env Env) bool {
 	tb.Helper()
 	var v string
@@ -170,14 +171,4 @@ func EagerDictionaries(tb testing.TB, env Env) bool {
 	}
 
 	return v == "0" || v == "false"
-}
-
-// SkipEagerDictionaries skips a test whose schema refresh installs a dictionary with a
-// sentinel value, refused on a server that loads dictionaries at CREATE
-// (TestRefreshVerbatimAndSentinels checks the refusal).
-func SkipEagerDictionaries(tb testing.TB, env Env) {
-	tb.Helper()
-	if EagerDictionaries(tb, env) {
-		tb.Skip("the server loads dictionaries at CREATE: schema refresh with sentinel values refuses it")
-	}
 }

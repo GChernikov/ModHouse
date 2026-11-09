@@ -206,7 +206,8 @@ func execMigrations(t *testing.T, db *sql.DB, migrations fstest.MapFS) {
 //  1. its migrations run into database A, statement by statement (its own tool);
 //  2. dump of A writes schema/ of module c, whose migrations are those of the schema;
 //  3. schema refresh from an empty base (the migrations replayed by modhouse) writes the
-//     files of the dump and schema.lock;
+//     files of the dump and schema.lock; without schema/ it writes every file from the
+//     history of its object;
 //  4. check consistency: the migrations replayed by modhouse equal a fresh install;
 //  5. a fresh install into database B equals A (diff);
 //  6. adopt of A with the lock (no scratch database) passes.
@@ -249,14 +250,12 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	if err != nil {
 		t.Fatalf("dump: %v", err)
 	}
-	if len(dumped.Restore) > 0 {
-		t.Logf("dump: to restore by hand: %+v", dumped.Restore)
-	}
+	restorePasswords(dumped)
 	head := withDump(migrations, dumped)
 
 	// 3. schema refresh from an empty base: the migrations replayed by modhouse.
 	base := fstest.MapFS{"c/migrations/.keep": file("")}
-	refreshed, err := engine(chtest.Database(t, env), head).RefreshSchema(ctx, base, "c")
+	refreshed, err := one(engine(chtest.Database(t, env), head).RefreshSchemas(ctx, base, "c"))
 	if err != nil {
 		t.Fatalf("schema refresh: %v", explain(err))
 	}
@@ -266,6 +265,17 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 		}
 	}
 	head = withDump(head, refreshed)
+
+	// 3b. schema refresh of the migrations alone (no schema/ yet): every file comes from
+	// the history of its object, proven by an install of the written files.
+	fromHistory, err := one(engine(chtest.Database(t, env), migrations).RefreshSchemas(ctx, base, "c"))
+	if err != nil {
+		t.Fatalf("schema refresh from the history: %v", explain(err))
+	}
+	if len(fromHistory.Files) != len(refreshed.Files) {
+		t.Errorf("schema refresh from the history writes %d files, the dump %d", len(fromHistory.Files),
+			len(refreshed.Files))
+	}
 
 	// 4. check consistency.
 	copts := append(slices.Clone(opts),

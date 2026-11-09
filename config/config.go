@@ -344,7 +344,8 @@ func (c *Config) check() error {
 	}
 	if c.Dump.Vars != nil {
 		errs = append(errs, fmt.Errorf("%w: dump.vars is removed: schema refresh keeps unchanged files verbatim "+
-			"and dumps changed objects with sentinel values (docs/guides/CONFIGURATION.md)", ErrInvalid))
+			"and takes changed objects from the statements that defined them (docs/guides/CONFIGURATION.md)",
+			ErrInvalid))
 	}
 	for i, p := range c.Adopt.Preconditions {
 		if p.Name == "" || p.Query == "" {

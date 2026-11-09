@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // VarSource provides values for ${NAME} placeholders in SQL files.
@@ -53,9 +54,6 @@ type options struct {
 	dumpRules     []ddl.Rule // compiled dump.Replace, set by New
 	graph         GraphConfig
 	scratch       NewDatabase
-	// sentinels: placeholders inside string literals get ddl.Sentinel values (the second
-	// install of schema refresh), except DumpConfig.DatabaseVar.
-	sentinels bool
 }
 
 func defaultOptions() options {
@@ -127,10 +125,11 @@ type AdoptConfig struct {
 
 // DumpConfig configures Dump and the schema.lock hashes (dump in modhouse.yaml).
 type DumpConfig struct {
-	// Replace rules are applied in order after the built-in transforms; they turn
-	// environment values (broker lists, topic prefixes, credentials) into ${VAR}
-	// placeholders. They are also applied to the canonical DDL of schema.lock; comparing
-	// expands the placeholders with the values of the environment checked.
+	// Replace rules are applied in order after the built-in transforms of Dump (a live
+	// database, no history), to the files and the canonical DDL of schema.lock; comparing
+	// expands the placeholders with the values of the environment checked. Deprecated:
+	// a regular expression guesses which value is a variable; schema refresh takes the
+	// placeholders from the statements that defined the objects and ignores the rules.
 	Replace []ReplaceRule
 	// ReplicatedArgs replaces the path and replica arguments of replicated engines,
 	// e.g. "'/clickhouse/{cluster}/{shard}/{database}/{table}-{uuid}', '{replica}'".
@@ -238,9 +237,9 @@ func WithDump(c DumpConfig) Option { return func(o *options) { o.dump = c } }
 // function that drops it.
 type NewDatabase func(ctx context.Context) (*sql.DB, func() error, error)
 
-// WithScratch gives schema refresh a second scratch database when objects changed and
-// the sources have variables: they are installed again with sentinel values to dump
-// placeholders (docs/DESIGN.md, "Schema refresh").
+// WithScratch gives schema refresh a second scratch database when objects changed: the
+// written schema/ is installed there and compared with the first one, the proof of the
+// written files (docs/DESIGN.md, "Schema refresh").
 func WithScratch(newDB NewDatabase) Option { return func(o *options) { o.scratch = newDB } }
 
 // GraphConfig configures the object graph (graph in modhouse.yaml; docs/DESIGN.md,
@@ -321,7 +320,7 @@ type runOptions struct {
 	owners           map[string]string
 	explain          bool
 	sourceOrder      bool
-	keepUnchanged    bool
+	history          *[]sqlfile.Script
 }
 
 // Explain makes Plan / Install explain the objects of the modules they bootstrap: the
@@ -392,6 +391,10 @@ func Objects(patterns ...string) RunOption {
 // schema.lock (InstallScratch: schema refresh writes the lock, check consistency installs
 // revisions whose lock may be stale); the server proves the graph afterwards.
 func sourceOrder() RunOption { return func(o *runOptions) { o.sourceOrder = true } }
+
+// recordHistory records in h every script the run executes, as written, in order: the
+// history schema refresh takes the definitions of objects from (sqlfile.History).
+func recordHistory(h *[]sqlfile.Script) RunOption { return func(o *runOptions) { o.history = h } }
 
 func newRunOptions(opts []RunOption) runOptions {
 	var o runOptions

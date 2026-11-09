@@ -1,4 +1,4 @@
-package modhousetest
+package ddl
 
 import "testing"
 
@@ -13,8 +13,8 @@ func TestNullableOnly(t *testing.T) {
 		{"CREATE TABLE t (`v` UInt8)", "CREATE TABLE t (`v` UInt16)", false},
 		{"CREATE TABLE t (`v` UInt8)", "CREATE TABLE t (`v` UInt8)", false},
 	} {
-		if got := nullableOnly(tc.a, tc.b); got != tc.want {
-			t.Errorf("nullableOnly(%s, %s) = %v", tc.a, tc.b, got)
+		if got := NullableOnly(tc.a, tc.b); got != tc.want {
+			t.Errorf("NullableOnly(%s, %s) = %v", tc.a, tc.b, got)
 		}
 	}
 }

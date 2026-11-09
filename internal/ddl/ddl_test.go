@@ -1,8 +1,8 @@
 package ddl
 
 import (
+	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -67,7 +67,7 @@ func TestNormalise(t *testing.T) {
 		// quoted name of another database, or not called, stays.
 		{
 			"SELECT * FROM x.v(p = 1), `x.v`(p = 2), `y.v`(p = 3), `x.v` AS c", "x",
-			"SELECT * FROM v(p = 1), v(p = 2), `y.v`(p = 3), `x.v` AS c",
+			"SELECT * FROM v(p = 1), `v`(p = 2), `y.v`(p = 3), `x.v` AS c",
 		},
 		// The database argument of Distributed, Buffer, Merge; other databases stay.
 		{
@@ -77,6 +77,10 @@ func TestNormalise(t *testing.T) {
 				"ENGINE = Buffer('<db>', 't1', 1, 10, 100, 10000, 1000000, 10000000, 100000000)\nENGINE = Merge('<db>', '^t')",
 		},
 		// Engine arguments that are not path and replica stay.
+		{
+			"SELECT k FROM cluster('c', 'x', 't') JOIN remote('h', 'y', 't') USING k", "x",
+			"SELECT k FROM cluster('c', '<db>', 't') JOIN remote('h', 'y', 't') USING k",
+		},
 		{"ENGINE = ReplicatedMergeTree", "x", "ENGINE = ReplicatedMergeTree"},
 		{
 			"ENGINE = ReplicatedVersionedCollapsingMergeTree(sign, ver)", "x",
@@ -91,9 +95,6 @@ func TestNormalise(t *testing.T) {
 		if again := Normalise(got, c.db, objects); again != got {
 			t.Errorf("not idempotent:\n%q\n%q", got, again)
 		}
-	}
-	if got := RemoveDefiner(showRMV); got != strings.Replace(showRMV, "\nDEFINER = default SQL SECURITY DEFINER", "", 1) {
-		t.Errorf("RemoveDefiner: %q", got)
 	}
 }
 
@@ -139,49 +140,54 @@ func TestTransform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cluster := TransformOptions{DB: "probe", OnCluster: "{cluster}", Rules: []Rule{broker, topic, pw}}
+	objects := map[string]bool{"t": true, "t1": true, "t2": true, "k": true, "d": true, "pv": true}
+	cluster := func(name string) TransformOptions {
+		return TransformOptions{
+			DB: "probe", Name: name, Objects: objects, OnCluster: "{cluster}", Rules: []Rule{broker, topic, pw},
+		}
+	}
 	cases := []struct {
 		name string
 		in   string
 		o    TransformOptions
 		want string
 	}{
-		{"replicated table", showTable, cluster, "CREATE TABLE IF NOT EXISTS t1 ON CLUSTER '{cluster}'\n(\n    `id` UInt64,\n" +
+		{"replicated table", showTable, cluster("t1"), "CREATE TABLE IF NOT EXISTS t1 ON CLUSTER '{cluster}'\n(\n    `id` UInt64,\n" +
 			"    `v` UInt32\n)\nENGINE = ReplicatedReplacingMergeTree('/clickhouse/{cluster}/{shard}/{database}/t1-{uuid}', " +
 			"'{replica}', v)\nORDER BY id\nSETTINGS index_granularity = 8192;\n"},
 		{
 			"template", showTable,
-			TransformOptions{DB: "probe", ReplicatedArgs: "'/t/{table}', '{replica}'"},
+			TransformOptions{DB: "probe", Name: "t1", Objects: objects, ReplicatedArgs: "'/t/{table}', '{replica}'"},
 			"CREATE TABLE IF NOT EXISTS t1\n(\n    `id` UInt64,\n    `v` UInt32\n)\n" +
 				"ENGINE = ReplicatedReplacingMergeTree('/t/{table}', '{replica}', v)\nORDER BY id\nSETTINGS index_granularity = 8192;\n",
 		},
-		{"kafka", showKafka, cluster, "CREATE TABLE IF NOT EXISTS k ON CLUSTER '{cluster}'\n(\n    `id` UInt64\n)\nENGINE = Kafka\n" +
+		{"kafka", showKafka, cluster("k"), "CREATE TABLE IF NOT EXISTS k ON CLUSTER '{cluster}'\n(\n    `id` UInt64\n)\nENGINE = Kafka\n" +
 			"SETTINGS kafka_broker_list = '${KAFKA_BROKER_LIST}', kafka_topic_list = '${TOPIC_PREFIX}topic', " +
 			"kafka_group_name = 'grp', kafka_format = 'JSONEachRow', kafka_num_consumers = 1;\n"},
 		{
 			"rmv without cluster", showRMV,
-			TransformOptions{DB: "probe"},
+			TransformOptions{DB: "probe", Name: "rmv", Objects: objects},
 			"CREATE MATERIALIZED VIEW IF NOT EXISTS rmv\nREFRESH EVERY 1 HOUR APPEND TO t1\n(\n    `id` UInt64,\n    `v` UInt32\n)\n" +
 				"AS SELECT\n    id,\n    v\nFROM t2;\n",
 		},
-		{"mv", showMV, cluster, "CREATE MATERIALIZED VIEW IF NOT EXISTS mv ON CLUSTER '{cluster}' TO t2\n(\n    `id` UInt64,\n" +
+		{"mv", showMV, cluster("mv"), "CREATE MATERIALIZED VIEW IF NOT EXISTS mv ON CLUSTER '{cluster}' TO t2\n(\n    `id` UInt64,\n" +
 			"    `v` UInt8\n)\nAS SELECT\n    id,\n    1 AS v\nFROM k;\n"},
-		{"view", showView + " AND x = '${y}'", cluster, "CREATE OR REPLACE VIEW v ON CLUSTER '{cluster}'\n(\n    `id` UInt64\n)\n" +
+		{"view", showView + " AND x = '${y}'", cluster("v"), "CREATE OR REPLACE VIEW v ON CLUSTER '{cluster}'\n(\n    `id` UInt64\n)\n" +
 			"AS SELECT id\nFROM t1\nWHERE id > 1 AND x = '$${y}';\n"},
-		{"dict", showDict, cluster, "CREATE DICTIONARY IF NOT EXISTS d ON CLUSTER '{cluster}'\n(\n    `id` UInt64,\n    `v` UInt32\n)\n" +
+		{"dict", showDict, cluster("d"), "CREATE DICTIONARY IF NOT EXISTS d ON CLUSTER '{cluster}'\n(\n    `id` UInt64,\n    `v` UInt32\n)\n" +
 			"PRIMARY KEY id\nSOURCE(CLICKHOUSE(TABLE 't1' DB 'probe' USER 'default' PASSWORD '${CH_PASSWORD}' " +
 			"QUERY 'SELECT id, v FROM probe.t1'))\nLIFETIME(MIN 0 MAX 300)\nLAYOUT(HASHED());\n"},
 		{
 			"dict with database var", "CREATE DICTIONARY probe.d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB 'probe' " +
 				"QUERY '\\n  SELECT id FROM `probe`.t1 JOIN probe.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'probe\\'\\n'))",
-			TransformOptions{DB: "probe", DatabaseVar: "CH_DB"},
+			TransformOptions{DB: "probe", Name: "d", Objects: objects, DatabaseVar: "CH_DB"},
 			"CREATE DICTIONARY IF NOT EXISTS d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB '${CH_DB}' " +
 				"QUERY '\n  SELECT id FROM `${CH_DB}`.t1 JOIN ${CH_DB}.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'${CH_DB}\\'\n'));\n",
 		},
 		{
 			"parameterised view calls keep the database", "CREATE MATERIALIZED VIEW probe.r\nREFRESH EVERY 1 HOUR TO probe.t\n" +
 				"(\n    `k` UInt64\n)\nAS SELECT k\nFROM probe.pv(n = 1) AS a, `probe`.`pv`(n = 2) AS b, `probe.pv`(n = 3) AS c, probe.t",
-			TransformOptions{DB: "probe", Name: "r", DatabaseVar: "CH_DB"},
+			TransformOptions{DB: "probe", Objects: objects, Name: "r", DatabaseVar: "CH_DB"},
 			"CREATE MATERIALIZED VIEW IF NOT EXISTS r\nREFRESH EVERY 1 HOUR TO t\n(\n    `k` UInt64\n)\nAS SELECT k\n" +
 				"FROM ${CH_DB}.pv(n = 1) AS a, ${CH_DB}.`pv`(n = 2) AS b, `${CH_DB}.pv`(n = 3) AS c, t;\n",
 		},
@@ -189,124 +195,121 @@ func TestTransform(t *testing.T) {
 			// A literal equal to the database is the database only where a database goes.
 			"literals named like the database", "CREATE TABLE probe.b AS probe.t ENGINE = Buffer('probe', 't', 1, 1, 1, 1, 1, 1, 1)\n" +
 				"SETTINGS kafka_topic_list = 'probe', x = dictGet('probe.d', 'probe', 1)",
-			TransformOptions{DB: "probe", Name: "b", DatabaseVar: "CH_DB"},
+			TransformOptions{DB: "probe", Objects: objects, Name: "b", DatabaseVar: "CH_DB"},
 			"CREATE TABLE IF NOT EXISTS b AS t ENGINE = Buffer('${CH_DB}', 't', 1, 1, 1, 1, 1, 1, 1)\n" +
 				"SETTINGS kafka_topic_list = 'probe', x = dictGet('${CH_DB}.d', 'probe', 1);\n",
 		},
 		{
 			"call without database var", "CREATE VIEW probe.v AS SELECT k FROM probe.pv(n = 1), probe.t",
-			TransformOptions{DB: "probe", Name: "v"},
+			TransformOptions{DB: "probe", Objects: objects, Name: "v"},
 			"CREATE OR REPLACE VIEW v AS SELECT k FROM probe.pv(n = 1), t;\n",
 		},
 		{
 			"unknown kind", "CREATE LIVE VIEW probe.lv\n(\n    `n` UInt64\n)\nAS SELECT count() AS n\nFROM probe.t1",
-			TransformOptions{DB: "probe", Name: "lv", OnCluster: "{cluster}"},
+			TransformOptions{DB: "probe", Objects: objects, Name: "lv", OnCluster: "{cluster}"},
 			"CREATE LIVE VIEW IF NOT EXISTS lv ON CLUSTER '{cluster}'\n(\n    `n` UInt64\n)\nAS SELECT count() AS n\nFROM t1;\n",
 		},
 		{
 			"quoted name", "CREATE VIEW probe.`my view` AS SELECT 1",
-			TransformOptions{DB: "probe", Name: "my view", OnCluster: "c"},
+			TransformOptions{DB: "probe", Objects: objects, Name: "my view", OnCluster: "c"},
 			"CREATE OR REPLACE VIEW `my view` ON CLUSTER 'c' AS SELECT 1;\n",
 		},
 	}
 	for _, c := range cases {
-		got, err := Transform(c.in, c.o)
-		if err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		if got != c.want {
+		if got := Transform(c.in, c.o); got != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
 		}
 	}
 
-	// A hidden password stays: Bindings or the author restore it (Restores).
-	if got, err := Transform(showDict, TransformOptions{DB: "probe"}); err != nil || !strings.Contains(got, "'[HIDDEN]'") {
-		t.Fatalf("hidden password: %q %v", got, err)
+	// A hidden password stays (rule hidden_password refuses it); a qualifier of a name
+	// that is not an object of the database is not the database: a column of a Nested
+	// probe, or a table alias named like it.
+	if got := Transform(showDict, TransformOptions{DB: "probe", Name: "d", Objects: objects}); !strings.Contains(got, "'[HIDDEN]'") {
+		t.Fatalf("hidden password: %q", got)
+	}
+	in := "CREATE VIEW probe.v AS SELECT probe.x, probe.t1 FROM probe.t1 AS probe JOIN probe.t2 USING id"
+	want := "CREATE OR REPLACE VIEW v AS SELECT probe.x, t1 FROM t1 AS probe JOIN t2 USING id;\n"
+	if got := Transform(in, TransformOptions{DB: "probe", Name: "v", Objects: objects}); got != want {
+		t.Fatalf("alias:\n got %q\nwant %q", got, want)
 	}
 }
 
-// TestLockDDL: sentinels and the project rules become placeholders; a literal ${ is
-// escaped.
+// TestLockDDL: the project rules become placeholders; a literal ${ is escaped.
 func TestLockDDL(t *testing.T) {
 	broker, err := CompileRule(`kafka_broker_list = '[^']*'`, `kafka_broker_list = '${KAFKA_BROKER_LIST}'`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	in := "CREATE TABLE k\n(\n    `id` UInt64 DEFAULT '${x}'\n)\nENGINE = Kafka\n" +
-		"SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = '__modhouse_TOPIC_PREFIX_end__limits'"
+		"SETTINGS kafka_broker_list = 'kafka:9092'"
 	want := "CREATE TABLE k\n(\n    `id` UInt64 DEFAULT '$${x}'\n)\nENGINE = Kafka\n" +
-		"SETTINGS kafka_broker_list = '${KAFKA_BROKER_LIST}', kafka_topic_list = '${TOPIC_PREFIX}limits'"
+		"SETTINGS kafka_broker_list = '${KAFKA_BROKER_LIST}'"
 	if got := LockDDL(in, []Rule{broker}); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }
 
-// TestBindings: a setting bound to a variable in the sources gets the placeholder back
-// when the value matches; the single PASSWORD literal of the sources replaces
-// '[HIDDEN]'; what is left is listed by Restores.
-func TestBindings(t *testing.T) {
-	b := SourceBindings(
-		"CREATE TABLE k (a String) ENGINE = Kafka SETTINGS kafka_topic_list = 'x = ${N}', "+
-			"kafka_num_consumers = ${N} -- kafka_max_block_size = ${M}\n",
-		"ALTER TABLE k MODIFY SETTING kafka_poll_max_batch_size = ${A}, kafka_skip_broken_messages = ${A}",
-		"CREATE TABLE k2 (a String) ENGINE = Kafka SETTINGS kafka_poll_max_batch_size = ${B}",
-		"CREATE DICTIONARY d (k UInt64) PRIMARY KEY k SOURCE(CLICKHOUSE(USER 'u' PASSWORD '${PW}'))",
-	)
-	want := map[string]string{"kafka_num_consumers": "N", "kafka_poll_max_batch_size": "", "kafka_skip_broken_messages": "A"}
-	if !reflect.DeepEqual(b.Settings, want) || b.Password != "'${PW}'" {
-		t.Fatalf("bindings %v %q", b.Settings, b.Password)
+// TestTemplate: the placeholders of the statement that defined an object are written
+// into its lock entry where the server shows their values; a value that does not tell
+// one place is refused.
+func TestTemplate(t *testing.T) {
+	lookup := envsub.MapLookup(map[string]string{
+		"B": "kafka:9092", "P": "", "N": "1", "PW": "secret", "DB": "scratch", "SAME": "orders",
+	})
+	isVar := func(ph envsub.Placeholder) bool { return ph.Name != "DB" }
+	def := "CREATE TABLE IF NOT EXISTS ${DB}.k (id UInt64, s String DEFAULT 'kafka') ENGINE = Kafka\n" +
+		"SETTINGS kafka_broker_list = '${B}', kafka_topic_list = '${P}orders', kafka_group_name = '${P}g',\n" +
+		"  kafka_format = 'JSONEachRow', kafka_num_consumers = ${N}, kafka_max_block_size = 1"
+	entry := "CREATE TABLE k\n(\n    `id` UInt64,\n    `s` String DEFAULT 'kafka'\n)\nENGINE = Kafka\n" +
+		"SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = 'orders', kafka_group_name = 'g', " +
+		"kafka_format = 'JSONEachRow', kafka_num_consumers = 1, kafka_max_block_size = 1"
+	want := "CREATE TABLE k\n(\n    `id` UInt64,\n    `s` String DEFAULT 'kafka'\n)\nENGINE = Kafka\n" +
+		"SETTINGS kafka_broker_list = '${B}', kafka_topic_list = '${P}orders', kafka_group_name = '${P}g', " +
+		"kafka_format = 'JSONEachRow', kafka_num_consumers = ${N}, kafka_max_block_size = 1"
+	got, err := Template(entry, def, lookup, isVar, "scratch", nil)
+	if err != nil || got != want {
+		t.Fatalf("got %s, %v\nwant %s", got, err, want)
 	}
-	lookup := envsub.MapLookup(map[string]string{"N": "1", "A": "7"})
-	in := "CREATE TABLE k (`a` String) ENGINE = Kafka SETTINGS kafka_topic_list = 'kafka_num_consumers = 1', " +
-		"kafka_num_consumers = 1, kafka_skip_broken_messages = 8;\n" +
-		"CREATE DICTIONARY d (`k` UInt64) PRIMARY KEY k\nSOURCE(CLICKHOUSE(USER 'u' PASSWORD '[HIDDEN]'));\n"
-	got := b.Apply(in, lookup)
-	wantDDL := "CREATE TABLE k (`a` String) ENGINE = Kafka SETTINGS kafka_topic_list = 'kafka_num_consumers = 1', " +
-		"kafka_num_consumers = ${N}, kafka_skip_broken_messages = 8;\n" +
-		"CREATE DICTIONARY d (`k` UInt64) PRIMARY KEY k\nSOURCE(CLICKHOUSE(USER 'u' PASSWORD '${PW}'));\n"
-	if got != wantDDL {
-		t.Fatalf("Apply:\n got %s\nwant %s", got, wantDDL)
+	dict := "CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB '${DB}' USER 'default' " +
+		"PASSWORD '${PW}' TABLE 't')) LIFETIME(0) LAYOUT(FLAT())"
+	dictEntry := "CREATE DICTIONARY d\n(\n    `id` UInt64\n)\nPRIMARY KEY id\n" +
+		"SOURCE(CLICKHOUSE(DB '<db>' USER 'default' PASSWORD '[HIDDEN]' TABLE 't'))\nLIFETIME(MIN 0 MAX 0)\nLAYOUT(FLAT())"
+	if got, err = Template(dictEntry, dict, lookup, isVar, "scratch", nil); err != nil || got != dictEntry {
+		t.Fatalf("dictionary: %s, %v", got, err)
 	}
-	project := SourceBindings("CREATE TABLE x (a String) ENGINE = Kafka SETTINGS kafka_num_consumers = ${N}")
-	rs := Restores(in, project, lookup)
-	if len(rs) != 2 || rs[0].Line != 1 || rs[1].Line != 3 || !strings.HasPrefix(rs[1].Text, "SOURCE(") {
-		t.Fatalf("Restores %+v", rs)
+	// The SQL of a dictionary query is compared as the canonical DDL normalises it.
+	query := "QUERY '\n  SELECT id\n  FROM ${DB}.t WHERE s != \\'${B}\\''"
+	qDef := "CREATE DICTIONARY q (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(" + query + ")) LIFETIME(0) LAYOUT(FLAT())"
+	qEntry := "CREATE DICTIONARY q\n(\n    `id` UInt64\n)\nPRIMARY KEY id\n" +
+		"SOURCE(CLICKHOUSE(QUERY 'SELECT id FROM t WHERE s != \\'kafka:9092\\''))\nLIFETIME(MIN 0 MAX 0)\nLAYOUT(FLAT())"
+	got, err = Template(qEntry, qDef, lookup, isVar, "scratch", map[string]bool{"t": true})
+	if want := strings.Replace(qEntry, "QUERY 'SELECT id FROM t WHERE s != \\'kafka:9092\\''", query, 1); err != nil ||
+		got != want {
+		t.Fatalf("query: %s, %v\nwant %s", got, err, want)
 	}
-	if rs := Restores(got, project, lookup); len(rs) != 0 {
-		t.Fatalf("Restores after Apply %+v", rs)
-	}
-}
-
-// TestBindingsEmpty: EMPTY of a refreshable view comes back from its source.
-func TestBindingsEmpty(t *testing.T) {
-	b := SourceBindings("CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR APPEND TO t EMPTY AS SELECT 1 AS n")
-	in := "CREATE MATERIALIZED VIEW IF NOT EXISTS r\nREFRESH EVERY 1 HOUR APPEND TO t\n(\n    `n` UInt8\n)\nAS SELECT 1 AS n;\n"
-	want := "CREATE MATERIALIZED VIEW IF NOT EXISTS r\nREFRESH EVERY 1 HOUR APPEND TO t\n(\n    `n` UInt8\n)\nEMPTY AS SELECT 1 AS n;\n"
-	if got := b.Apply(in, envsub.MapLookup(nil)); got != want {
-		t.Fatalf("got %q", got)
-	}
-	if got := b.Apply(want, envsub.MapLookup(nil)); got != want {
-		t.Fatalf("twice: %q", got)
-	}
-	if got := SourceBindings("CREATE TABLE e (a UInt8) ENGINE = Memory").Apply(in, envsub.MapLookup(nil)); got != in {
-		t.Fatalf("without EMPTY in the source: %q", got)
-	}
-}
-
-func TestUnSentinel(t *testing.T) {
-	in := "'" + Sentinel("TOPIC_PREFIX") + "x', '" + Sentinel("A_") + "__" + Sentinel("B") + "', '__modhouse_lower_end__'"
-	if got, want := UnSentinel(in), "'${TOPIC_PREFIX}x', '${A_}__${B}', '__modhouse_lower_end__'"; got != want {
-		t.Fatalf("got %s want %s", got, want)
-	}
-}
-
-func TestSplitArgs(t *testing.T) {
-	args, n := splitArgs("'a,b', f(x, y), 'c)'), rest")
-	if len(args) != 3 || args[1] != "f(x, y)" || args[2] != "'c)'" || n != len("'a,b', f(x, y), 'c)')") {
-		t.Fatalf("%q %d", args, n)
-	}
-	if args, _ := splitArgs(")"); len(args) != 0 {
-		t.Fatalf("%q", args)
+	for _, c := range []struct{ def, entry, variable string }{
+		// 'orders' is also written as a value: which one is ${SAME}?
+		{
+			"CREATE TABLE x (a String DEFAULT 'orders') ENGINE = Kafka SETTINGS kafka_topic_list = '${SAME}'",
+			"CREATE TABLE x (`a` String DEFAULT 'orders') ENGINE = Kafka SETTINGS kafka_topic_list = 'orders'", "SAME",
+		},
+		// Two variables with one value.
+		{
+			"CREATE TABLE x (a String) ENGINE = Kafka SETTINGS kafka_topic_list = '${SAME}', kafka_group_name = '${P}orders'",
+			"CREATE TABLE x (`a` String) ENGINE = Kafka SETTINGS kafka_topic_list = 'orders', kafka_group_name = 'orders'",
+			"P",
+		},
+		// The server shows the value where the statement does not write it.
+		{
+			"CREATE TABLE x (a String) ENGINE = Kafka SETTINGS kafka_topic_list = '${P}'",
+			"CREATE TABLE x (`a` String DEFAULT '') ENGINE = Kafka SETTINGS kafka_topic_list = ''", "P",
+		},
+	} {
+		_, err := Template(c.entry, c.def, lookup, isVar, "scratch", nil)
+		var te *TemplateError
+		if !errors.As(err, &te) || te.Variable != c.variable {
+			t.Errorf("%s: want a TemplateError of %s, got %v", c.def, c.variable, err)
+		}
 	}
 }
 

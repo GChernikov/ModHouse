@@ -59,24 +59,7 @@ func (a *app) writeDump(eng *modhouse.Engine, d *modhouse.Dump, out string) erro
 		return err
 	}
 
-	if err := a.output(d, func(w io.Writer) { printDump(w, d, out) }, "json"); err != nil {
-		return err
-	}
-
-	return restoreFindings(d)
-}
-
-// errRestore is the finding of a dump with placeholders to write by hand.
-var errRestore = errors.New("write the placeholders listed above by hand, then run schema refresh again")
-
-func restoreFindings(ds ...*modhouse.Dump) error {
-	for _, d := range ds {
-		if len(d.Restore) > 0 {
-			return findings(errRestore)
-		}
-	}
-
-	return nil
+	return a.output(d, func(w io.Writer) { printDump(w, d, out) }, "json")
 }
 
 // saveDump writes the dump and returns the schema directory written.
@@ -188,16 +171,11 @@ func (a *app) schemaCommand() *cobra.Command {
 				}
 			}
 
-			err = a.output(ds, func(w io.Writer) {
+			return a.output(ds, func(w io.Writer) {
 				for i, d := range ds {
 					printDump(w, d, dirs[i])
 				}
 			}, "json")
-			if err != nil {
-				return err
-			}
-
-			return restoreFindings(ds...)
 		},
 	}
 	refresh.Flags().StringSliceVar(&modules, "module", nil,

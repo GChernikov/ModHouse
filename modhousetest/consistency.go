@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/gchernikov/modhouse"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
+	"github.com/gchernikov/modhouse/internal/ddl"
 )
 
 // DefaultParallel is the default number of modules checked at the same time.
@@ -118,61 +118,13 @@ func (m *ModuleConsistency) Problems() []string {
 	for _, d := range m.Diff.Different {
 		p := fmt.Sprintf("object %s: DDL mismatch (- upgrade, + fresh)\n  %s", d.Object,
 			strings.ReplaceAll(d.Diff, "\n", "\n  "))
-		if nullableOnly(d.Source, d.Target) {
-			p += "\n  " + nullableFact
+		if ddl.NullableOnly(d.Source, d.Target) {
+			p += "\n  " + ddl.NullableFact
 		}
 		out = append(out, p)
 	}
 	for _, p := range m.SchemaLock {
 		out = append(out, "schema.lock: "+p)
-	}
-
-	return out
-}
-
-// nullableFact explains a difference of Nullable only (docs/research/SOURCE_INSIGHTS.md,
-// A5).
-const nullableFact = "the columns differ in Nullable only: with data_type_default_nullable in the profile, " +
-	"CREATE makes a column without NULL / NOT NULL Nullable and ALTER ADD / MODIFY COLUMN does not before " +
-	"ClickHouse 26.10 (before 26.6 NOT NULL under ON CLUSTER also became Nullable) — a fact of the server, not " +
-	"of the migration: write Nullable(…) or the plain type with NOT NULL in both"
-
-// nullableOnly reports whether two DDLs differ, and are equal once every Nullable(T)
-// is T and NULL / NOT NULL after a type are dropped.
-func nullableOnly(a, b string) bool {
-	return a != b && slices.Equal(withoutNullable(a), withoutNullable(b))
-}
-
-func withoutNullable(ddl string) []string {
-	var (
-		out    []string
-		closes []int // depths of the parentheses of Nullable(
-		depth  int
-	)
-	toks := sqlfile.Lex(ddl)
-	for i := 0; i < len(toks); i++ {
-		t := toks[i]
-		switch {
-		case t.Kind == sqlfile.Comment:
-		case t.Is("Nullable") && i+1 < len(toks) && toks[i+1].Is("("):
-			depth++
-			closes = append(closes, depth)
-			i++
-		case t.Is("("):
-			depth++
-			out = append(out, t.Text)
-		case t.Is(")") && len(closes) > 0 && closes[len(closes)-1] == depth:
-			closes = closes[:len(closes)-1]
-			depth--
-		case t.Is(")"):
-			depth--
-			out = append(out, t.Text)
-		case strings.EqualFold(t.Text, "NOT") && i+1 < len(toks) && strings.EqualFold(toks[i+1].Text, "NULL"):
-			i++
-		case strings.EqualFold(t.Text, "NULL") && t.Kind == sqlfile.Word:
-		default:
-			out = append(out, t.Text)
-		}
 	}
 
 	return out

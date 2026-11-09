@@ -13,6 +13,15 @@ import (
 
 func file(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
 
+// one returns the dump of the one module of a schema refresh.
+func one(ds []*modhouse.Dump, err error) (*modhouse.Dump, error) {
+	if err != nil {
+		return nil, err
+	}
+
+	return ds[0], nil
+}
+
 func project() fstest.MapFS {
 	return fstest.MapFS{
 		"core/schema/users.sql": file(
@@ -193,7 +202,7 @@ func TestOperationsNeedDatabase(t *testing.T) {
 	if _, err := eng.Dump(context.Background(), "core"); !errors.Is(err, modhouse.ErrNoDatabase) {
 		t.Fatalf("dump: %v", err)
 	}
-	if _, err := eng.RefreshSchema(context.Background(), project(), "core"); !errors.Is(err, modhouse.ErrNoDatabase) {
+	if _, err := one(eng.RefreshSchemas(context.Background(), project(), "core")); !errors.Is(err, modhouse.ErrNoDatabase) {
 		t.Fatalf("refresh: %v", err)
 	}
 }

@@ -134,7 +134,7 @@ func DDLSettings(cluster bool, settings map[string]string) (clickhouse.Settings,
 	}
 	for k, v := range settings {
 		switch {
-		case k == OutputModeSetting && v != "throw":
+		case k == OutputModeSetting && v != outputModeThrow:
 			return nil, ErrOutputModeOverride
 		case k == CommentSetting:
 			return nil, ErrCommentOverride
@@ -142,11 +142,14 @@ func DDLSettings(cluster bool, settings map[string]string) (clickhouse.Settings,
 		out[k] = v
 	}
 	if cluster {
-		out[OutputModeSetting] = "throw"
+		out[OutputModeSetting] = outputModeThrow
 	}
 
 	return out, nil
 }
+
+// outputModeThrow fails a distributed DDL statement unless every host executed it.
+const outputModeThrow = "throw"
 
 func (s *Store) cluster() bool { return s.cfg.Cluster != "" }
 
@@ -155,7 +158,7 @@ func (s *Store) ddlContext(ctx context.Context) context.Context {
 	settings, err := DDLSettings(s.cluster(), s.cfg.Settings)
 	if err != nil {
 		// Rejected when the Engine is created; keep only the safe part here.
-		settings = clickhouse.Settings{OutputModeSetting: "throw"}
+		settings = clickhouse.Settings{OutputModeSetting: outputModeThrow}
 	}
 	settings[CommentSetting] = Marker(s.cfg.Database, "")
 	// A profile with data_type_default_nullable makes every column Nullable, which

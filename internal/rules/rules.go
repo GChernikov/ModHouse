@@ -38,8 +38,12 @@ type Context struct {
 	Vars     envsub.Lookup    // values for ${NAME}; nil means none are defined
 	// Selected limits reported violations to these modules; nil means all.
 	Selected map[string]bool
-	// Base is the project at the base ref for migration_order; nil skips that rule.
+	// Base is the project at the base ref for migration_order and
+	// alter_of_templated_object; nil skips them.
 	Base *project.Project
+	// DatabaseVar is the variable of the project's database (dump.database_var): not a
+	// value schema refresh carries (alter_of_templated_object).
+	DatabaseVar string
 	// StateTables are the names of modhouse's state tables: no schema object may take one.
 	StateTables []string
 	// Naming maps an object kind to the path.Match pattern of its names (after the
@@ -135,6 +139,7 @@ func Builtin() []Rule {
 		noSet{},
 		naming{},
 		hiddenPassword{},
+		alterOfTemplatedObject{},
 	}
 }
 

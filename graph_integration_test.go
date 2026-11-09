@@ -37,7 +37,7 @@ func graphFS(env chtest.Env, files map[string]string) fstest.MapFS {
 func refresh(t *testing.T, env chtest.Env, fsys fstest.MapFS, opts ...modhouse.Option) (*modhouse.Dump, error) {
 	t.Helper()
 
-	return shopEngine(t, env, chtest.Database(t, env), fsys, opts...).RefreshSchema(context.Background(), nil, "g")
+	return one(shopEngine(t, env, chtest.Database(t, env), fsys, opts...).RefreshSchemas(context.Background(), nil, "g"))
 }
 
 // problems returns the problems of a GraphError as "object: text".
@@ -70,7 +70,6 @@ func wantProblem(t *testing.T, got []string, object, text string) {
 func TestGraphRefusesUnseenReferences(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	chtest.SkipEagerDictionaries(t, env)
 	fsys := graphFS(env, map[string]string{
 		"01_table/t.sql": "CREATE TABLE IF NOT EXISTS t@on (k UInt64, v String) ENGINE = MergeTree ORDER BY k",
 		"01_table/t_merge.sql": "CREATE TABLE IF NOT EXISTS t_merge@on (k UInt64, v String) " +
@@ -176,7 +175,6 @@ func TestGraphProbesFailures(t *testing.T) {
 func TestGraphEdgesAndClasses(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	chtest.SkipEagerDictionaries(t, env)
 	d, err := refresh(t, env, graphFS(env, map[string]string{
 		"01_table/t.sql":     "CREATE TABLE IF NOT EXISTS t@on (k UInt64, v String) ENGINE = MergeTree ORDER BY k",
 		"01_table/t_j.sql":   "CREATE TABLE IF NOT EXISTS t_j@on (k UInt64, n String) ENGINE = MergeTree ORDER BY k",
@@ -404,7 +402,9 @@ func TestUnknownCreateKind(t *testing.T) {
 		"t.sql":  "CREATE TABLE IF NOT EXISTS t@on (k UInt64) ENGINE = MergeTree ORDER BY k",
 		"lv.sql": "CREATE LIVE VIEW IF NOT EXISTS lv@on AS SELECT count() AS n FROM t",
 	})
-	d, err := shopEngine(t, env, db, fsys).RefreshSchema(ctx, nil, "g")
+	d, err := one(shopEngine(t, env, db, fsys, modhouse.WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+		return open(), func() error { return nil }, nil
+	})).RefreshSchemas(ctx, nil, "g"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,8 @@
 package rules
 
 import (
+	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -630,4 +632,90 @@ func (naming) Check(c *Context) []Violation {
 	}
 
 	return out
+}
+
+// alterOfTemplatedObject: an object the new migrations change, with a placeholder in its
+// history, is defined by one statement that schema refresh can write as its file: a full
+// CREATE, renamed at most (docs/DESIGN.md, "Schema refresh"). The history is the schema
+// of the base ref and the migrations and repeatables added since, per module.
+type alterOfTemplatedObject struct{}
+
+func (alterOfTemplatedObject) Name() string { return "alter_of_templated_object" }
+
+func (alterOfTemplatedObject) Check(c *Context) []Violation {
+	if c.Base == nil {
+		return nil
+	}
+	isVar := func(ph envsub.Placeholder) bool { return ph.Name != c.DatabaseVar }
+	var out []Violation
+	for _, m := range c.Project.Modules {
+		base := c.Base.Module(m.Name)
+		if base == nil {
+			continue
+		}
+		scripts, before := refreshScripts(base, m)
+		h := sqlfile.History(scripts)
+		for _, name := range slices.Sorted(maps.Keys(h)) {
+			o := h[name]
+			if o.Verbatim() || (o.Definition.Script < before && !slices.ContainsFunc(o.Changes,
+				func(l sqlfile.Located) bool { return l.Script >= before })) {
+				continue
+			}
+			l, ok := o.Templated(scripts, isVar)
+			if !ok {
+				continue
+			}
+			why := "is created by CREATE … AS"
+			if len(o.Altered) > 0 {
+				a := o.Altered[0]
+				why = fmt.Sprintf("is changed by ALTER at %s:%d after its definition", scripts[a.Script].Path, a.Line)
+			}
+			out = append(out, Violation{
+				Module: m.Name, Path: scripts[l.Script].Path, Line: l.Line,
+				Message: fmt.Sprintf("%s has a placeholder in its history and %s: schema refresh cannot write "+
+					"its file; redefine it with a full CREATE in a migration", name, why),
+			})
+		}
+	}
+
+	return out
+}
+
+// refreshScripts are the scripts a schema refresh of module m from base runs: the
+// schema files of base (the first before), the migrations added since by version, the
+// repeatables added or changed.
+func refreshScripts(base, m *project.Module) ([]sqlfile.Script, int) {
+	var scripts []sqlfile.Script
+	for _, f := range base.Schema {
+		scripts = append(scripts, sqlfile.Script{Module: m.Name, Path: f.Path, Raw: string(f.Content), Schema: true})
+	}
+	before := len(scripts)
+	applied := make(map[int64]bool)
+	for _, mig := range base.Migrations {
+		applied[mig.Version] = true
+	}
+	migs := slices.Clone(m.Migrations)
+	slices.SortFunc(migs, func(a, b *project.Migration) int { return cmp.Compare(a.Version, b.Version) })
+	for _, mig := range migs {
+		if !applied[mig.Version] {
+			scripts = append(scripts, sqlfile.Script{Module: m.Name, Path: mig.Path, Raw: string(mig.Content)})
+		}
+	}
+	for _, f := range m.Repeatables {
+		if old := baseFile(base.Repeatables, f.Name()); old == nil || !bytes.Equal(old.Content, f.Content) {
+			scripts = append(scripts, sqlfile.Script{Module: m.Name, Path: f.Path, Raw: string(f.Content)})
+		}
+	}
+
+	return scripts, before
+}
+
+func baseFile(files []*project.File, name string) *project.File {
+	for _, f := range files {
+		if f.Name() == name {
+			return f
+		}
+	}
+
+	return nil
 }

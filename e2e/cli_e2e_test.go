@@ -246,14 +246,6 @@ func TestCLI(t *testing.T) {
 
 	// The order of an install comes from schema.lock, which schema refresh writes.
 	contains(t, a.expect(2, "validate"), "module has schema files but no schema.lock; run modhouse schema refresh")
-	if chtest.EagerDictionaries(t, p.env) {
-		// orders_dict has a password placeholder, which the install with sentinel values
-		// cannot load at CREATE.
-		contains(t, a.expect(1, "schema", "refresh", "--base-ref", "base"),
-			"dictionaries_lazy_load = 0", "shop/schema/orders_dict.sql")
-
-		return
-	}
 	contains(t, a.ok("schema", "refresh", "--base-ref", "base"), "9 object(s) of shop")
 	a.ok("validate")
 	p.git("add", ".")
@@ -328,7 +320,8 @@ func TestCLI(t *testing.T) {
 	a.exec("CREATE VIEW orders_v AS SELECT id, amount FROM orders")
 	a.ok("verify")
 
-	// dump writes files with variables instead of environment values. Without
+	// dump writes the database as its variable; a live database has no history, so the
+	// password is the server's '[HIDDEN]' (rule hidden_password). Without
 	// --objects it would also take daily: reports has no schema/ that declares it.
 	out := filepath.Join(t.TempDir(), "schema")
 	contains(t, a.ok("dump", "--module", "shop", "--objects", "orders*", "--out", out), "9 object(s) of shop")
@@ -336,7 +329,7 @@ func TestCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contains(t, string(dict), "DB '${CH_DB}'", "PASSWORD '${CH_PASSWORD}'", "`${CH_DB}`.orders")
+	contains(t, string(dict), "DB '${CH_DB}'", "PASSWORD '[HIDDEN]'", "`${CH_DB}`.orders")
 	if _, err := os.Stat(filepath.Join(filepath.Dir(out), "schema.lock")); err != nil {
 		t.Fatal(err)
 	}

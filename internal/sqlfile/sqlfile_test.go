@@ -2,7 +2,9 @@ package sqlfile
 
 import (
 	"errors"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -335,15 +337,67 @@ func TestAlters(t *testing.T) {
 	}
 }
 
-func TestPrepareQuoted(t *testing.T) {
-	lookup := envsub.MapLookup(map[string]string{"N": "1", "P": "dev_"})
-	quoted := envsub.MapLookup(map[string]string{"N": "__N__", "P": "__P__"})
-	got, err := PrepareQuoted("SELECT ${N}, '${P}x' -- '${N}\n", lookup, quoted)
-	if err != nil {
-		t.Fatal(err)
+// TestHistory follows objects through CREATE, DROP, RENAME, EXCHANGE and ALTER in the
+// order the scripts ran.
+func TestHistory(t *testing.T) {
+	scripts := []Script{
+		{Path: "schema/a.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS a (x UInt8) ENGINE = Memory"},
+		{Path: "schema/k.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS k (x UInt8) ENGINE = Kafka " +
+			"SETTINGS kafka_broker_list = '${B}'"},
+		{Path: "m1.sql", Raw: "-- +goose Up\n" +
+			"CREATE TABLE IF NOT EXISTS a (x UInt16) ENGINE = Memory;\n" + // a exists: skipped
+			"ALTER TABLE k DELETE WHERE 1;\n" + // a mutation: the definition stays
+			"CREATE TABLE b_tmp (x UInt8) ENGINE = Memory;\n" +
+			"RENAME TABLE b_tmp TO b;\n" +
+			"CREATE TABLE c AS a;\n" +
+			"ALTER TABLE IF EXISTS a ON CLUSTER x MODIFY SETTING s = ${S}, DROP PARTITION 1;\n" +
+			"CREATE TABLE d1 (x UInt8) ENGINE = Memory;\nCREATE TABLE d2 (x UInt8) ENGINE = Memory;\n" +
+			"EXCHANGE TABLES d1 AND d2;\nDROP TABLE d2;\n" +
+			"-- +goose Down\nDROP TABLE b;\n"},
 	}
-	if want := "-- +goose Up\nSELECT 1, '__P__x'; -- '1\n"; got != want {
-		t.Fatalf("got %q want %q", got, want)
+	h := History(scripts)
+	if got := slices.Sorted(maps.Keys(h)); !slices.Equal(got, []string{"a", "b", "c", "d1", "k"}) {
+		t.Fatalf("objects %v", got)
+	}
+	isVar := func(envsub.Placeholder) bool { return true }
+	if o := h["a"]; o.Definition.Script != 0 || len(o.Altered) != 1 || o.Verbatim() {
+		t.Errorf("a: %+v", o)
+	} else if l, ok := o.Templated(scripts, isVar); !ok || l.Script != 2 {
+		t.Errorf("a: the ALTER has a placeholder: %+v", l)
+	}
+	if o := h["k"]; !o.Verbatim() || len(o.Changes) != 1 || o.Renamed {
+		t.Errorf("k: %+v", o)
+	}
+	if o := h["b"]; !o.Verbatim() || !o.Renamed || o.Definition.Source(scripts) != "CREATE TABLE b_tmp (x UInt8) ENGINE = Memory" {
+		t.Errorf("b: %+v", o)
+	}
+	if o := h["c"]; o.Full || o.Verbatim() {
+		t.Errorf("c: %+v", o)
+	} else if _, ok := o.Templated(scripts, isVar); ok {
+		t.Errorf("c: no placeholder")
+	}
+	if o := h["d1"]; !o.Renamed || o.Definition.Source(scripts) != "CREATE TABLE d2 (x UInt8) ENGINE = Memory" {
+		t.Errorf("d1: %+v", o)
+	}
+}
+
+func TestNameEdit(t *testing.T) {
+	for _, c := range []struct{ in, name, want string }{
+		{
+			"CREATE TABLE b_tmp ON CLUSTER c (x UInt8) ENGINE = Memory", "b",
+			"CREATE TABLE IF NOT EXISTS b ON CLUSTER c (x UInt8) ENGINE = Memory",
+		},
+		{"CREATE OR REPLACE VIEW ${DB}.`v tmp` AS SELECT 1", "v", "CREATE OR REPLACE VIEW `v` AS SELECT 1"},
+		{"CREATE TABLE db.`t` (x UInt8) ENGINE = Memory", "t", "CREATE TABLE IF NOT EXISTS `t` (x UInt8) ENGINE = Memory"},
+		{"CREATE VIEW v AS SELECT 1", "my view", "CREATE VIEW `my view` AS SELECT 1"},
+		{
+			"CREATE DICTIONARY IF NOT EXISTS d (k UInt8) PRIMARY KEY k", "d",
+			"CREATE DICTIONARY IF NOT EXISTS d (k UInt8) PRIMARY KEY k",
+		},
+	} {
+		if got := NameEdit(c.in, c.name); got != c.want {
+			t.Errorf("NameEdit(%s, %s) = %s; want %s", c.in, c.name, got, c.want)
+		}
 	}
 }
 

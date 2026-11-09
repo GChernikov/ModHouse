@@ -6,6 +6,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/goose"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
 
@@ -187,11 +188,19 @@ func (r *run) applyFiles(ctx context.Context, runner *goose.Runner, files []*Fil
 		if err := runner.Exec(ctx, goose.Script{Name: f.Path, SQL: f.SQL}); err != nil {
 			return err
 		}
+		r.ran(sqlfile.Script{Module: f.Module, Path: f.Path, Raw: f.raw, Schema: true})
 		log.InfoContext(ctx, "schema object", "module", f.Module, "object", f.Object, "class", f.Class,
 			"outcome", "applied")
 	}
 
 	return nil
+}
+
+// ran records an executed script in the history of the run (History).
+func (r *run) ran(s sqlfile.Script) {
+	if r.ro.history != nil {
+		*r.ro.history = append(*r.ro.history, s)
+	}
 }
 
 // objectsSeen lists the objects of the database for Owners: true for the objects not in
@@ -233,6 +242,7 @@ func (r *run) migrate(ctx context.Context, runner *goose.Runner, mp *ModulePlan)
 		if err := runner.Up(ctx, r.gooseMigration(mp.Name, m), state.Executed); err != nil {
 			return err
 		}
+		r.ran(sqlfile.Script{Module: mp.Name, Path: m.Path, Raw: m.content})
 		r.e.opts.logger.InfoContext(ctx, "migration", "module", mp.Name, "file", m.Path, "outcome", "applied")
 	}
 
@@ -290,6 +300,7 @@ func (r *run) repeatable(ctx context.Context, runner *goose.Runner, module strin
 		if err := runner.Exec(ctx, goose.Script{Name: rp.Path, SQL: rp.SQL}); err != nil {
 			return err
 		}
+		r.ran(sqlfile.Script{Module: module, Path: rp.Path, Raw: rp.raw})
 		outcome = "applied"
 	}
 	if err := r.st.RecordRepeatable(ctx, module, rp.Name, rp.checksum); err != nil {

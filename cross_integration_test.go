@@ -58,7 +58,7 @@ func TestCrossVersionLock(t *testing.T) {
 		}
 		eng := shopEngine(t, s.env, db, zoo(s.env))
 		wg.Go(func() {
-			d, err := eng.RefreshSchema(ctx, nil, "z")
+			d, err := one(eng.RefreshSchemas(ctx, nil, "z"))
 			if err != nil {
 				t.Errorf("schema refresh on %s: %v", s.version, err)
 

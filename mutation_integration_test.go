@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"math/rand/v2"
 	"os"
 	"reflect"
@@ -119,7 +120,7 @@ func randomCase(w string, rnd *rand.Rand) string {
 // lockOf runs schema refresh of module z in a new scratch database.
 func lockOf(t *testing.T, env chtest.Env, fsys fstest.MapFS) *modhouse.Dump {
 	t.Helper()
-	d, err := shopEngine(t, env, chtest.Database(t, env), fsys).RefreshSchema(context.Background(), nil, "z")
+	d, err := one(shopEngine(t, env, chtest.Database(t, env), fsys).RefreshSchemas(context.Background(), nil, "z"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,6 @@ func sameLock(t *testing.T, got, want *modhouse.Dump) {
 func TestMutatedKeywordCase(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	chtest.SkipEagerDictionaries(t, env)
 	rnd := rand.New(rand.NewPCG(seed(t), 0))
 	fsys := zooFS(env)
 	want := lockOf(t, env, fsys)
@@ -168,17 +168,18 @@ func TestMutatedKeywordCase(t *testing.T) {
 	}
 }
 
-// A database named like a table, a column, a literal of the schema or a keyword: the
-// lock written in a scratch database is accepted there (adopt), and dump of it writes
-// the files it writes of a database with a random name.
+// A database named like a table, a column, a table alias, a literal of the schema or a
+// keyword: the lock written in a scratch database is accepted there (adopt), and dump
+// of it writes the files it writes of a database with a random name (a.id of the alias
+// a is kept: id is not an object of the database).
 func TestDatabaseNamedLikeSchemaWords(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	chtest.SkipEagerDictionaries(t, env)
 	if env.IsCluster() {
 		t.Skip("the name of the database does not depend on the topology (single topology; cluster DDL is slow)")
 	}
 	fsys := zooFS(env)
+	fsys["z/schema/v_alias.sql"] = file("CREATE OR REPLACE VIEW v_alias AS SELECT a.id, a.s FROM types AS a")
 	want := lockOf(t, env, fsys)
 	locked := withDump(fsys, want)
 	dump := func(t *testing.T, db *sql.DB) map[string]string {
@@ -203,9 +204,9 @@ func TestDatabaseNamedLikeSchemaWords(t *testing.T) {
 		return out
 	}
 	ref := dump(t, chtest.Database(t, env))
-	// types and out: tables; id, s: columns; zoo: the Kafka topic and group; order,
-	// select: keywords.
-	for _, name := range []string{"types", "out", "id", "s", "zoo", "order", "select"} {
+	// types and out: tables; id, s: columns; a: a table alias; zoo: the Kafka topic and
+	// group; order, select: keywords.
+	for _, name := range []string{"types", "out", "id", "s", "a", "zoo", "order", "select"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, db := chtest.NamedDatabase(t, env, name)
@@ -218,13 +219,14 @@ func TestDatabaseNamedLikeSchemaWords(t *testing.T) {
 	}
 }
 
-// Values of a variable: empty, equal to another, with a quote and a backslash, inside a
-// literal and inside a literal of a dictionary query. Refresh writes the same files
+// Values of a variable: empty, equal to a column, with a quote and a backslash, inside
+// a literal and inside a literal of a dictionary query. Refresh writes the same files
 // and lock for each, install and adopt accept them, and the server stores the value.
+// A value equal to the value of another variable of the object does not tell which
+// placeholder the lock gets: refused.
 func TestVarValues(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	chtest.SkipEagerDictionaries(t, env)
 	if env.IsCluster() {
 		t.Skip("the values of variables do not depend on the topology (single topology; cluster DDL is slow)")
 	}
@@ -245,8 +247,13 @@ func TestVarValues(t *testing.T) {
 		}))
 	}
 	var first *modhouse.Dump
-	for _, mark := range []string{"x", "", `it's \ ok`, `''\'`} {
-		d, err := engine(chtest.Database(t, env), fsys, mark).RefreshSchema(ctx, nil, "z")
+	_, err := one(engine(chtest.Database(t, env), fsys, "x").RefreshSchemas(ctx, nil, "z"))
+	var pe *modhouse.ProvenanceError
+	if !errors.As(err, &pe) || len(pe.Problems) != 1 || pe.Problems[0].Object != "v_mark" {
+		t.Fatalf("MARK equal to OTHER: want a ProvenanceError of v_mark, got %v", err)
+	}
+	for _, mark := range []string{"", "s", `it's \ ok`, `''\'`} {
+		d, err := one(engine(chtest.Database(t, env), fsys, mark).RefreshSchemas(ctx, nil, "z"))
 		if err != nil {
 			t.Fatalf("refresh with MARK=%q: %v", mark, err)
 		}
@@ -273,9 +280,9 @@ func TestVarValues(t *testing.T) {
 		if err := db.QueryRowContext(ctx, "SELECT count() FROM v_mark").Scan(&n); err != nil {
 			t.Fatalf("MARK=%q: %v", mark, err)
 		}
-		var as string
+		var as string // the quoting of names is the profile's (config eager: "s")
 		if err := db.QueryRowContext(ctx, "SELECT as_select FROM system.tables WHERE database = currentDatabase() "+
-			"AND name = 'v_mark'").Scan(&as); err != nil || !strings.Contains(as, "s != '"+
+			"AND name = 'v_mark'").Scan(&as); err != nil || !strings.Contains(as, "!= '"+
 			strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(mark)+"'") {
 			t.Errorf("MARK=%q: v_mark stores %s %v", mark, as, err)
 		}

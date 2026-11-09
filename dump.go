@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
-	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -27,21 +26,11 @@ type Dump struct {
 	Lock   *SchemaLock `json:"-"`
 	// Partial is set when Objects limited the dump; Write then keeps other files.
 	Partial bool `json:"partial"`
-	// Restore are the places of written files where the author must write a
-	// placeholder: a password the server hides, a variable outside string literals
-	// (docs/DESIGN.md, "Schema refresh"). Write writes the files anyway.
-	Restore []Restore `json:"restore,omitempty"`
-	// changed are the objects dumped from the server (not kept verbatim), by index of
-	// Files.
+	// changed are the objects not kept verbatim, by index of Files.
 	changed map[string]int
-}
-
-// Restore is a line of a dumped schema file that needs a placeholder by hand.
-type Restore struct {
-	Path   string `json:"path"` // relative to the schema directory
-	Line   int    `json:"line"`
-	Text   string `json:"text"`
-	Reason string `json:"reason"`
+	// ran are the changed objects whose file is the schema file the install ran, byte
+	// for byte: installing it again proves nothing.
+	ran map[string]bool
 }
 
 // DumpFile is one generated schema file.
@@ -59,21 +48,17 @@ type DumpFile struct {
 // other module declares (and that start with the module prefix, if it has one),
 // skipping state tables and .inner tables; Objects narrows them further. An object
 // keeps the schema file it has in the module (any folder); a new one goes to the root
-// of schema/ (docs/DESIGN.md, "Naming and files"). What the server cannot give back as
-// a placeholder is taken from the sources of the object or listed in Dump.Restore.
+// of schema/ (docs/DESIGN.md, "Naming and files"). A live database has no history: the
+// files are the server's DDL by the built-in transforms, with no placeholder but the
+// database variable.
 func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*Dump, error) {
-	p, d, err := e.dump(ctx, module, newRunOptions(opts))
-	if err != nil {
-		return nil, err
-	}
-	e.bind(p, d)
+	_, d, err := e.dump(ctx, module, newRunOptions(opts), nil)
 
-	return d, nil
+	return d, err
 }
 
-// dump is Dump without bind; with keepUnchanged (schema refresh) an object whose
-// canonical DDL equals its schema.lock entry keeps its file and entry verbatim.
-func (e *Engine) dump(ctx context.Context, module string, ro runOptions) (*Project, *Dump, error) {
+// dump is Dump; with the history of schema refresh (pv) the objects come from it.
+func (e *Engine) dump(ctx context.Context, module string, ro runOptions, pv *provenance) (*Project, *Dump, error) {
 	if e.db == nil {
 		return nil, nil, ErrNoDatabase
 	}
@@ -102,7 +87,7 @@ func (e *Engine) dump(ctx context.Context, module string, ro runOptions) (*Proje
 		Lock: &SchemaLock{
 			Version: project.LockVersion, ServerVersion: version, Objects: map[string]project.LockObject{},
 		},
-		changed: map[string]int{},
+		changed: map[string]int{}, ran: map[string]bool{},
 	}
 	var names []string
 	for _, t := range tables {
@@ -110,16 +95,17 @@ func (e *Engine) dump(ctx context.Context, module string, ro runOptions) (*Proje
 			names = append(names, t.Name)
 		}
 	}
-	err = e.dumpTables(ctx, m, names, g.Classes(e.opts.classConfig()), g, d, ro.keepUnchanged)
+	err = e.dumpTables(ctx, m, names, g.Classes(e.opts.classConfig()), g, d, pv)
 
 	return p, d, err
 }
 
 // dumpTables dumps the tables names of the current database into d: the files (at the
 // path of the module's file of the object) and the lock entries with their class and
-// references from g.
+// references from g. With the history of schema refresh (pv) an unchanged object keeps
+// its file and entry verbatim and a changed one comes from its definition (fromHistory).
 func (e *Engine) dumpTables(ctx context.Context, m *Module, names []string, classes map[string]ddl.ClassOf,
-	g *ddl.Graph, d *Dump, keepUnchanged bool,
+	g *ddl.Graph, d *Dump, pv *provenance,
 ) error {
 	db, err := ddl.CurrentDatabase(ctx, e.db)
 	if err != nil {
@@ -147,17 +133,16 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, names []string, clas
 		if !slices.Contains(names, t.Name) {
 			continue
 		}
-		f, err := e.dumpFile(t, raw[t.Name], db)
-		if err != nil {
-			return err
+		if why := project.NotFileName(t.Name); why != "" {
+			return fmt.Errorf("%w: %q: %s", ErrNotFileName, t.Name, why)
 		}
 		canonical, err := k.Canonical(ctx, raw[t.Name])
 		if err != nil {
 			return fmt.Errorf("%s: %w", t.Name, err)
 		}
+		f := DumpFile{Object: t.Name, Kind: ddl.KindOf(t.Engine, raw[t.Name])}
 		lo := project.LockObject{
 			Kind: f.Kind, Class: string(classes[t.Name].Class), After: lockAfter(g.Objects[t.Name]),
-			DDL: ddl.LockDDL(canonical, e.opts.dumpRules),
 		}
 		sf := schemaFile(m, t.Name)
 		if sf != nil {
@@ -166,29 +151,59 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, names []string, clas
 			f.Path = t.Name + ".sql"
 		}
 		lo.File = f.Path
-		if keepUnchanged {
-			if old, ok := e.unchanged(ctx, k, m, sf, t.Name, canonical); ok {
-				f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
-			}
+		cluster := e.dumpCluster(f.Kind, t.Engine)
+		var (
+			old project.LockObject
+			ok  bool
+		)
+		if pv != nil {
+			old, ok = e.unchanged(ctx, k, m, sf, t.Name, canonical)
 		}
-		if i, ok := d.changed[t.Name]; ok { // dumped again (sentinels)
-			d.Files[i] = f
-		} else {
-			d.Files = append(d.Files, f)
-			if !f.Verbatim {
-				d.changed[t.Name] = len(d.Files) - 1
+		switch {
+		case ok:
+			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
+		case pv != nil:
+			content, entry, ran := pv.fromHistory(k, m.Name, t.Name, ddl.LockDDL(canonical, nil), cluster)
+			d.ran[t.Name] = ran
+			if content == "" {
+				content = ddl.Transform(raw[t.Name], e.transformOptions(t.Name, db, k.Objects, cluster, nil))
 			}
+			f.Content, lo.DDL = []byte(content), entry
+		default:
+			content := ddl.Transform(raw[t.Name], e.transformOptions(t.Name, db, k.Objects, cluster, e.opts.dumpRules))
+			f.Content, lo.DDL = []byte(content), ddl.LockDDL(canonical, e.opts.dumpRules)
 		}
+		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo
 	}
 	slices.SortFunc(d.Files, func(a, b DumpFile) int { return strings.Compare(a.Path, b.Path) })
 	for i, f := range d.Files {
-		if _, ok := d.changed[f.Object]; ok {
+		if !f.Verbatim {
 			d.changed[f.Object] = i
 		}
 	}
 
 	return nil
+}
+
+// dumpCluster is the cluster a dumped CREATE of the kind and engine gets ON CLUSTER for:
+// "" on a single node and for objects exempt from on_cluster.
+func (e *Engine) dumpCluster(kind, engine string) string {
+	if e.opts.topology.IsCluster() && !project.Apply(e.opts.policies, kind, engine).Exempts("on_cluster") {
+		return e.opts.topology.Cluster
+	}
+
+	return ""
+}
+
+func (e *Engine) transformOptions(name, db string, objects map[string]bool, cluster string, rules []ddl.Rule,
+) ddl.TransformOptions {
+	dc := e.opts.dump
+
+	return ddl.TransformOptions{
+		DB: db, Objects: objects, Name: name, OnCluster: cluster, ReplicatedArgs: dc.ReplicatedArgs,
+		DatabaseVar: dc.DatabaseVar, Rules: rules,
+	}
 }
 
 // unchanged returns the schema.lock entry of an object when its canonical DDL, its
@@ -210,59 +225,6 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, m *Module,
 	same, err := k.Same(ctx, want, live)
 
 	return old, err == nil && same
-}
-
-// bind writes into the dumped (not verbatim) files and lock entries of d what the server
-// cannot give back as a placeholder, from the sources of each object (ddl.Bindings), and
-// lists what is left in d.Restore.
-func (e *Engine) bind(p *Project, d *Dump) {
-	lookup := envsub.Lookup(func(string) (string, bool) { return "", false })
-	if e.opts.vars != nil {
-		lookup = e.opts.vars.LookupVar
-	}
-	var all []string
-	for _, m := range p.Modules {
-		for _, f := range m.SQLFiles() {
-			all = append(all, string(f.Content))
-		}
-	}
-	projectBindings := ddl.SourceBindings(all...)
-	m := p.Module(d.Module)
-	d.Restore = nil
-	for i, f := range d.Files {
-		if f.Verbatim {
-			continue
-		}
-		b := ddl.SourceBindings(objectSources(m, f.Object)...)
-		content := b.Apply(string(f.Content), lookup)
-		d.Files[i].Content = []byte(content)
-		lo := d.Lock.Objects[f.Object]
-		lo.DDL = ddl.Bindings{Settings: b.Settings}.Apply(lo.DDL, lookup) // the lock keeps '[HIDDEN]'
-		d.Lock.Objects[f.Object] = lo
-		for _, r := range ddl.Restores(content, projectBindings, lookup) {
-			d.Restore = append(d.Restore, Restore{Path: f.Path, Line: r.Line, Text: r.Text, Reason: r.Reason})
-		}
-	}
-}
-
-// objectSources are the statements of the module that create or alter the object: in
-// its schema file, its migrations (Up and Down) and repeatables, placeholders not
-// expanded.
-func objectSources(m *Module, name string) []string {
-	var out []string
-	for _, f := range m.SQLFiles() {
-		src := string(f.Content)
-		for _, st := range sqlfile.Statements(src) {
-			if len(st.Tokens) == 0 {
-				continue
-			}
-			if c, ok := sqlfile.ParseCreateOf(st, name); (ok && c.Name == name) || sqlfile.Alters(st, name) {
-				out = append(out, src[st.Tokens[0].Off:st.Tokens[len(st.Tokens)-1].End])
-			}
-		}
-	}
-
-	return out
 }
 
 // lockFacts are the server version and the object graph of the database.
@@ -316,26 +278,6 @@ func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, ro *runO
 	}
 
 	return keep, nil
-}
-
-func (e *Engine) dumpFile(t ddl.Table, raw, db string) (DumpFile, error) {
-	if why := project.NotFileName(t.Name); why != "" {
-		return DumpFile{}, fmt.Errorf("%w: %q: %s", ErrNotFileName, t.Name, why)
-	}
-	kind := ddl.KindOf(t.Engine, raw)
-	dc := e.opts.dump
-	o := ddl.TransformOptions{
-		DB: db, Name: t.Name, ReplicatedArgs: dc.ReplicatedArgs, DatabaseVar: dc.DatabaseVar, Rules: e.opts.dumpRules,
-	}
-	if e.opts.topology.IsCluster() && !project.Apply(e.opts.policies, kind, t.Engine).Exempts("on_cluster") {
-		o.OnCluster = e.opts.topology.Cluster
-	}
-	content, err := ddl.Transform(raw, o)
-	if err != nil {
-		return DumpFile{}, err
-	}
-
-	return DumpFile{Object: t.Name, Kind: kind, Content: []byte(content)}, nil
 }
 
 // schemaFile is the file of the module that creates the object, nil when none.

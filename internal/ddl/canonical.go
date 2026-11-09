@@ -11,13 +11,24 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// Format returns ddl as the server formats it (formatQuery) with ReadSettings: the
-// formatter of one server gives the same text for the same object whatever version
-// printed it, and it is a fixed point of that server's SHOW CREATE.
+// Format returns ddl as the server formats it for a person (formatQuery, multi-line)
+// with ReadSettings: the form of schema files and of the diffs modhouse shows.
 func Format(ctx context.Context, c Conn, ddl string) (string, error) {
+	return format(ctx, c, "formatQuery", ddl)
+}
+
+// formatLine returns ddl as the server formats it on one line (formatQuerySingleLine)
+// with ReadSettings: the only form whose format → parse → format the server asserts
+// (docs/research/SOURCE_INSIGHTS.md, B). The formatter of one server gives the same text
+// for the same object whatever version printed it.
+func formatLine(ctx context.Context, c Conn, ddl string) (string, error) {
+	return format(ctx, c, "formatQuerySingleLine", ddl)
+}
+
+func format(ctx context.Context, c Conn, function, ddl string) (string, error) {
 	var out string
-	if err := c.QueryRowContext(readContext(ctx), "SELECT formatQuery(?)", ddl).Scan(&out); err != nil {
-		return "", fmt.Errorf("formatQuery: %w", err)
+	if err := c.QueryRowContext(readContext(ctx), "SELECT "+function+"(?)", ddl).Scan(&out); err != nil {
+		return "", fmt.Errorf("%s: %w", function, err)
 	}
 
 	return out, nil
@@ -55,14 +66,33 @@ func NewCanonicalizer(ctx context.Context, c, formatter Conn) (*Canonicalizer, e
 	return k, nil
 }
 
-// Canonical returns the canonical DDL of ddl.
+// Canonical returns the canonical DDL of ddl: formatted on one line, normalised, and
+// formatted again when Normalise wrote a name in backquotes (the server decides which
+// names it quotes, a per-release keyword list).
 func (k *Canonicalizer) Canonical(ctx context.Context, ddl string) (string, error) {
-	f, err := Format(ctx, k.Conn, ddl)
+	f, err := formatLine(ctx, k.Conn, ddl)
 	if err != nil {
 		return "", err
 	}
+	n, quoted := normalise(f, k.DB, k.Objects)
+	if !quoted {
+		return n, nil
+	}
 
-	return Normalise(f, k.DB, k.Objects), nil
+	return formatLine(ctx, k.Conn, n)
+}
+
+// LineDiff is LineDiff of two DDLs of this database formatted for a person (Format);
+// a text the server cannot format is compared as it is.
+func (k *Canonicalizer) LineDiff(ctx context.Context, a, b string) string {
+	if f, err := Format(ctx, k.Conn, a); err == nil {
+		a = f
+	}
+	if f, err := Format(ctx, k.Conn, b); err == nil {
+		b = f
+	}
+
+	return LineDiff(a, b)
 }
 
 // Same reports whether two canonical DDLs of this database describe the same object:
@@ -206,6 +236,15 @@ const (
 //     user (25.3+, materialized views);
 //  7. the implicit indexes of the server (DropImplicitIndexes).
 func Normalise(ddl, db string, objects map[string]bool) string {
+	n, _ := normalise(ddl, db, objects)
+
+	return n
+}
+
+// normalise is Normalise; quoted reports a name written in backquotes, which formatQuery
+// may print unquoted.
+func normalise(ddl, db string, objects map[string]bool) (string, bool) {
+	quoted := false
 	toks := words(sqlfile.Lex(ddl))
 	edits := implicitIndexes(toks)
 	for i := 0; i < len(toks); i++ {
@@ -215,7 +254,8 @@ func Normalise(ddl, db string, objects map[string]bool) string {
 			edits = append(edits, edit{t.Off, toks[i+2].Off, ""})
 			i++
 		case quotedCall(toks, i, db, objects):
-			edits = append(edits, edit{t.Off, t.End, bareName(strings.TrimPrefix(t.Value, db+"."))})
+			edits = append(edits, edit{t.Off, t.End, sqlfile.QuoteName(strings.TrimPrefix(t.Value, db+"."))})
+			quoted = true
 		case t.Kind == sqlfile.String && strings.HasPrefix(t.Text, "'"):
 			if s := normaliseString(toks, i, db, objects); s != t.Text {
 				edits = append(edits, edit{t.Off, t.End, s})
@@ -238,7 +278,7 @@ func Normalise(ddl, db string, objects map[string]bool) string {
 	}
 	slices.SortFunc(edits, func(a, b edit) int { return cmp.Compare(a.off, b.off) })
 
-	return apply(ddl, edits)
+	return apply(ddl, edits), quoted
 }
 
 // implicitPrefix starts the name of an index the server adds itself
@@ -297,46 +337,14 @@ func implicitIndexes(toks []sqlfile.Token) []edit {
 	return out
 }
 
-// RemoveDefiner removes DEFINER = <user> SQL SECURITY DEFINER (Normalise, 6).
-func RemoveDefiner(ddl string) string {
-	toks := words(sqlfile.Lex(ddl))
-	var edits []edit
-	for i := range toks {
-		if e, n := definer(toks, i); n > 0 {
-			edits = append(edits, e)
-		}
-	}
-
-	return apply(ddl, edits)
-}
-
-// DatabaseLiterals returns the offsets of the string literals of ddl that name db in a
-// position of a database (Normalise, 3): DB 'db' of a dictionary source, the database
-// argument of the Distributed, Buffer and Merge engines. A literal equal to db elsewhere
-// (a Kafka topic, a dictionary attribute) is not the database.
-func DatabaseLiterals(ddl, db string) map[int]bool {
-	toks := words(sqlfile.Lex(ddl))
-	out := make(map[int]bool)
-	for i, t := range toks {
-		switch {
-		case t.Kind == sqlfile.String && i > 0 && toks[i-1].Is("DB") && sqlfile.Unquote(t.Text) == db:
-			out[t.Off] = true
-		case t.Kind == sqlfile.Word && i+1 < len(toks) && toks[i+1].Is("("):
-			if n, ok := dbArgEngines[t.Text]; ok {
-				if a := engineArg(toks, i+2, n); a >= 0 && toks[a].Kind == sqlfile.String &&
-					sqlfile.Unquote(toks[a].Text) == db {
-					out[toks[a].Off] = true
-				}
-			}
-		}
-	}
-
-	return out
-}
-
-// dbArgEngines are the engines with a database argument (its index), which the server
+// dbArgEngines are the engines and table functions with a database argument (its
+// index), which the server stores as a string literal (currentDatabase() of a table
+// function is evaluated at CREATE).
 // stores as a string literal.
-var dbArgEngines = map[string]int{"Distributed": 1, "Buffer": 0, "Merge": 0}
+var dbArgEngines = map[string]int{
+	"Distributed": 1, "Buffer": 0, "Merge": 0,
+	"merge": 0, "remote": 1, "remoteSecure": 1, "cluster": 1, "clusterAllReplicas": 1,
+}
 
 // engineArg returns the index of the token of argument n of the call whose arguments
 // start at toks[i] when that argument is a single token, -1 otherwise.
@@ -423,17 +431,6 @@ func quotedCall(toks []sqlfile.Token, i int, db string, objects map[string]bool)
 
 	return ok && db != "" && t.Kind == sqlfile.Ident && objects[name] && i+1 < len(toks) &&
 		toks[i+1].Is("(") && toks[i+1].Off == t.End
-}
-
-var bareNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-// bareName writes name as formatQuery does: unquoted when it can be.
-func bareName(name string) string {
-	if bareNameRe.MatchString(name) {
-		return name
-	}
-
-	return sqlfile.QuoteName(name)
 }
 
 // normaliseString returns the normalised text of the string literal toks[i].

@@ -15,6 +15,7 @@ const (
 	kwCreate = "CREATE"
 	kwTable  = "TABLE"
 	kwView   = "VIEW"
+	kwDict   = "DICTIONARY"
 )
 
 // ObjectKind is the kind of a schema object.
@@ -61,7 +62,7 @@ func ParseCreate(s Statement) (Create, bool) {
 		c.Kind = Table
 	case kwView:
 		c.Kind = View
-	case "DICTIONARY":
+	case kwDict:
 		c.Kind = Dictionary
 	case "MATERIALIZED":
 		if s.Keyword(i+1) != kwView {
@@ -161,7 +162,7 @@ func ParseDrop(s Statement) (Drop, bool) {
 	}
 	d := Drop{Kind: s.Keyword(i), Line: s.Line}
 	switch d.Kind {
-	case kwTable, kwView, "DICTIONARY":
+	case kwTable, kwView, kwDict:
 	default:
 		return Drop{}, false
 	}

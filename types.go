@@ -156,6 +156,8 @@ type FilePlan struct {
 	// object.
 	Skipped bool   `json:"skipped,omitempty"`
 	SQL     string `json:"-"`
+
+	raw string
 }
 
 // MigrationPlan is a migration executed or recorded. SQL is set for executed ones.
@@ -177,6 +179,7 @@ type RepeatablePlan struct {
 	Step   Step   `json:"step"`
 	SQL    string `json:"-"`
 
+	raw      string
 	checksum string
 	writes   bool // writes data: runs in the tail
 }

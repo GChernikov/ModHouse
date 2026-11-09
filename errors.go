@@ -42,13 +42,6 @@ var (
 	ErrNotFileName = errors.New("object name cannot be a file name")
 	// ErrLockLost cancels an operation whose lock was taken over.
 	ErrLockLost = state.ErrLockLost
-	// ErrEagerDictionaries is returned by schema refresh when the install with sentinel
-	// values is needed and would create a dictionary with a placeholder inside a string
-	// literal on a server that loads dictionaries at CREATE: the sentinel (a password,
-	// a user) fails the load.
-	ErrEagerDictionaries = errors.New("the test server loads dictionaries at CREATE (dictionaries_lazy_load = 0), " +
-		"so schema refresh cannot install them with sentinel values; set dictionaries_lazy_load to 1 (the default) " +
-		"on the test server")
 )
 
 // LockTimeoutError is returned when the lock is still held after LockConfig.Timeout.

@@ -96,15 +96,7 @@ func (r *run) lookup() envsub.Lookup {
 
 // prepare turns a raw file into the SQL given to goose.
 func (r *run) prepare(f *File) (string, error) {
-	var (
-		sql string
-		err error
-	)
-	if lookup := r.lookup(); r.e.opts.sentinels && lookup != nil {
-		sql, err = sqlfile.PrepareQuoted(string(f.Content), lookup, r.e.sentinel)
-	} else {
-		sql, err = sqlfile.Prepare(string(f.Content), lookup)
-	}
+	sql, err := sqlfile.Prepare(string(f.Content), r.lookup())
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", f.Path, err)
 	}

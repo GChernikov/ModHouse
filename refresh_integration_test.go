@@ -18,7 +18,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/chtest"
 )
 
-// scratchDatabases gives schema refresh its second scratch database (sentinel values).
+// scratchDatabases gives schema refresh its second scratch database (the proof).
 func scratchDatabases(t *testing.T, env chtest.Env) modhouse.Option {
 	t.Helper()
 
@@ -27,13 +27,15 @@ func scratchDatabases(t *testing.T, env chtest.Env) modhouse.Option {
 	})
 }
 
-// TestRefreshVerbatimAndSentinels (docs/DESIGN.md, "Schema refresh"): placeholders come
-// back from sentinel values whatever the values are (empty, equal), a variable outside
-// string literals and a password from the sources of the object; an unchanged object
-// keeps its file byte for byte; what has no source is listed to restore by hand; EMPTY
-// of a refreshable view comes back from its source. A server that loads dictionaries at
-// CREATE is refused (ErrEagerDictionaries).
-func TestRefreshVerbatimAndSentinels(t *testing.T) {
+// TestRefreshFromHistory (docs/DESIGN.md, "Schema refresh"): the file of a changed object
+// is the statement that defined it, with its placeholders (a schema file verbatim, a
+// migration statement renamed, EMPTY and comments kept), and its lock entry has the
+// placeholders of that statement whatever the values are (empty, equal to a name, a
+// number); an unchanged object keeps its file byte for byte; an object ALTERed after a
+// definition with a placeholder is refused, without one it is dumped. The values are
+// real: a dictionary loads with its password, also on a server that loads dictionaries
+// at CREATE.
+func TestRefreshFromHistory(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
 	ctx := context.Background()
@@ -43,20 +45,21 @@ func TestRefreshVerbatimAndSentinels(t *testing.T) {
 	}
 	f := func(s string) *fstest.MapFile { return file(strings.ReplaceAll(s, "@on", on)) }
 	queue := func(name, columns string) string {
-		return "CREATE TABLE IF NOT EXISTS " + name + "@on (" + columns + ")\n" +
-			"  ENGINE = Kafka SETTINGS kafka_broker_list = '${BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders',\n" +
-			"    kafka_group_name = '${GROUP_PREFIX}shop', kafka_format = 'JSONEachRow', kafka_num_consumers = ${N}"
+		return strings.ReplaceAll("CREATE TABLE IF NOT EXISTS "+name+"@on ("+columns+")\n"+
+			"  ENGINE = Kafka SETTINGS kafka_broker_list = '${BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders',\n"+
+			"    kafka_group_name = '${GROUP_PREFIX}shop', kafka_format = 'JSONEachRow', kafka_num_consumers = ${N}",
+			"@on", on)
 	}
 	dict := func(name string) string {
-		return "CREATE DICTIONARY IF NOT EXISTS " + name + "@on (id UInt64)\nPRIMARY KEY id\n" +
-			"SOURCE(CLICKHOUSE(USER 'default' PASSWORD '${CH_PASSWORD}' QUERY 'SELECT id FROM ${CH_DB}.t'))\n" +
-			"LIFETIME(0) LAYOUT(FLAT())"
+		return strings.ReplaceAll("CREATE DICTIONARY IF NOT EXISTS "+name+"@on (id UInt64)\nPRIMARY KEY id\n"+
+			"SOURCE(CLICKHOUSE(USER 'default' PASSWORD '${CH_PASSWORD}' QUERY 'SELECT id FROM ${CH_DB}.t'))\n"+
+			"LIFETIME(0) LAYOUT(FLAT())", "@on", on)
 	}
 	handwritten := "-- orders from the shop\n" + queue("q", "id UInt64") + "\n"
 	fsys := fstest.MapFS{
-		"m/schema/kafka/q.sql":                 f(handwritten),
+		"m/schema/kafka/q.sql":                 file(handwritten),
 		"m/schema/t.sql":                       f("CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY id"),
-		"m/schema/d.sql":                       f(dict("d")),
+		"m/schema/d.sql":                       file(dict("d")),
 		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
 	}
 	engine := func(db *sql.DB, fsys fstest.MapFS, prefix string) *modhouse.Engine {
@@ -89,43 +92,35 @@ func TestRefreshVerbatimAndSentinels(t *testing.T) {
 
 		return ""
 	}
-
-	// 1. No lock yet: everything is dumped, with empty and equal prefixes. A server that
-	// loads dictionaries at CREATE cannot create d with a sentinel password: refused
-	// before the install with sentinel values.
-	first, err := engine(chtest.Database(t, env), fsys, "").RefreshSchema(ctx, nil, "m")
-	if chtest.EagerDictionaries(t, env) {
-		if !errors.Is(err, modhouse.ErrEagerDictionaries) || !strings.Contains(err.Error(), "m/schema/d.sql") {
-			t.Fatalf("want ErrEagerDictionaries for m/schema/d.sql, got %v", err)
-		}
-
-		return
+	placeholders := []string{
+		"kafka_broker_list = '${BROKERS}'", "kafka_topic_list = '${TOPIC_PREFIX}orders'",
+		"kafka_group_name = '${GROUP_PREFIX}shop'", "kafka_num_consumers = ${N}",
 	}
+
+	// 1. No lock yet, empty prefixes: every file is its schema file, byte for byte; the
+	// lock has the placeholders.
+	first, err := one(engine(chtest.Database(t, env), fsys, "").RefreshSchemas(ctx, nil, "m"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := content(first, "kafka/q.sql")
-	for _, want := range []string{
-		"kafka_broker_list = '${BROKERS}'", "kafka_topic_list = '${TOPIC_PREFIX}orders'",
-		"kafka_group_name = '${GROUP_PREFIX}shop'", "kafka_num_consumers = ${N}",
-	} {
-		if !strings.Contains(q, want) || !strings.Contains(first.Lock.Objects["q"].DDL, want) {
-			t.Errorf("q.sql or its lock entry without %s:\n%s\n%s", want, q, first.Lock.Objects["q"].DDL)
+	for _, df := range first.Files {
+		if df.Verbatim || !bytes.Equal(df.Content, fsys["m/schema/"+df.Path].Data) {
+			t.Errorf("%s:\n%s", df.Path, df.Content)
 		}
 	}
-	if d := content(first, "d.sql"); !strings.Contains(d, "PASSWORD '${CH_PASSWORD}'") ||
-		!strings.Contains(d, "${CH_DB}") {
-		t.Errorf("d.sql:\n%s", d)
+	for _, want := range placeholders {
+		if !strings.Contains(first.Lock.Objects["q"].DDL, want) {
+			t.Errorf("lock entry of q without %s:\n%s", want, first.Lock.Objects["q"].DDL)
+		}
 	}
-	if len(first.Restore) != 0 {
-		t.Errorf("restore: %+v", first.Restore)
+	if e := first.Lock.Objects["d"].DDL; !strings.Contains(e, "PASSWORD '[HIDDEN]'") || strings.Contains(e, "unused") {
+		t.Errorf("lock entry of d:\n%s", e)
 	}
 
-	// 2. With the lock, other values: every file and lock entry kept verbatim, also the
-	// hand-written q.sql.
+	// 2. With the lock and prefixes equal to a name of the schema: every file and lock
+	// entry kept verbatim.
 	locked := withDump(fsys, first)
-	locked["m/schema/kafka/q.sql"] = f(handwritten)
-	second, err := engine(chtest.Database(t, env), locked, "dev_").RefreshSchema(ctx, nil, "m")
+	second, err := one(engine(chtest.Database(t, env), locked, "q").RefreshSchemas(ctx, nil, "m"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,22 +129,23 @@ func TestRefreshVerbatimAndSentinels(t *testing.T) {
 			t.Errorf("%s not kept verbatim:\n%s", f.Path, f.Content)
 		}
 	}
-	if !reflect.DeepEqual(second.Lock.Objects, first.Lock.Objects) || len(second.Restore) != 0 {
+	if !reflect.DeepEqual(second.Lock.Objects, first.Lock.Objects) {
 		t.Errorf("lock changed:\n%s\n%s", second.Lock.Marshal(), first.Lock.Marshal())
 	}
 
-	// 3. Migrations change q, create q2 and d2 under another name: q is dumped with its
-	// placeholders from its migration, t and d stay verbatim, q2 and d2 have no source
-	// of their own and are listed to restore.
+	// 3. Migrations recreate q, create q2 and d2 under other names and rename them,
+	// create an RMV with EMPTY and ALTER t (no placeholder): q, q2, d2 and r are their
+	// statements, t is dumped, d stays verbatim.
 	base := maps.Clone(locked)
 	head := maps.Clone(locked)
-	head["m/migrations/20260102000000_note.sql"] = f("DROP TABLE IF EXISTS q@on SYNC;\n" +
-		queue("q", "id UInt64, note String") + ";\n")
-	head["m/migrations/20260103000000_renamed.sql"] = f(queue("q2_tmp", "id UInt64") + ";\n" +
-		"RENAME TABLE q2_tmp TO q2@on;\n" + dict("d2_tmp") + ";\nRENAME DICTIONARY d2_tmp TO d2@on;\n")
+	head["m/migrations/20260102000000_note.sql"] = file("DROP TABLE IF EXISTS q" + on + " SYNC;\n" +
+		"-- the note\n" + queue("q", "id UInt64, note String /* why */") + ";\n")
+	head["m/migrations/20260103000000_renamed.sql"] = file(queue("q2_tmp", "id UInt64") + ";\n" +
+		"RENAME TABLE q2_tmp TO q2" + on + ";\n" + dict("d2_tmp") + ";\nRENAME DICTIONARY d2_tmp TO d2" + on + ";\n")
 	head["m/migrations/20260104000000_rmv.sql"] = file("CREATE MATERIALIZED VIEW IF NOT EXISTS r " +
 		"REFRESH EVERY 1 HOUR APPEND TO t EMPTY AS SELECT 1 AS id")
-	third, err := engine(chtest.Database(t, env), head, "").RefreshSchema(ctx, base, "m")
+	head["m/migrations/20260105000000_alter.sql"] = f("ALTER TABLE t@on ADD COLUMN IF NOT EXISTS v UInt8")
+	third, err := one(engine(chtest.Database(t, env), head, "").RefreshSchemas(ctx, base, "m"))
 	if verr := (*modhouse.ValidationError)(nil); errors.As(err, &verr) {
 		t.Fatalf("%v: %+v", err, verr.Violations)
 	}
@@ -162,27 +158,50 @@ func TestRefreshVerbatimAndSentinels(t *testing.T) {
 			verbatim = append(verbatim, f.Path)
 		}
 	}
-	if want := []string{"d.sql", "t.sql"}; !slices.Equal(verbatim, want) {
+	if want := []string{"d.sql"}; !slices.Equal(verbatim, want) {
 		t.Errorf("verbatim %v, want %v", verbatim, want)
 	}
-	if q := content(third, "kafka/q.sql"); !strings.Contains(q, "`note` String") ||
-		!strings.Contains(q, "kafka_num_consumers = ${N}") || !strings.Contains(q, "'${TOPIC_PREFIX}orders'") {
-		t.Errorf("q.sql:\n%s", q)
+	for p, want := range map[string]string{
+		"kafka/q.sql": queue("q", "id UInt64, note String /* why */"),
+		"q2.sql":      queue("q2", "id UInt64"),
+		"d2.sql":      dict("d2"),
+		"r.sql":       "CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR APPEND TO t EMPTY AS SELECT 1 AS id",
+	} {
+		if got := content(third, p); got != want+";\n" {
+			t.Errorf("%s:\n%s\nwant\n%s", p, got, want)
+		}
 	}
-	if r := content(third, "r.sql"); !strings.Contains(r, "EMPTY AS") { // the server drops EMPTY (GUESSES 38)
-		t.Errorf("r.sql:\n%s", r)
+	if tt := content(third, "t.sql"); !strings.Contains(tt, "`v` UInt8") || strings.Contains(tt, "ALTER") {
+		t.Errorf("t.sql:\n%s", tt)
 	}
-	if q2 := content(third, "q2.sql"); !strings.Contains(q2, "'${TOPIC_PREFIX}orders'") ||
-		!strings.Contains(q2, "kafka_num_consumers = 1") {
-		t.Errorf("q2.sql:\n%s", q2)
+	for _, name := range []string{"q", "q2"} {
+		for _, want := range placeholders {
+			if !strings.Contains(third.Lock.Objects[name].DDL, want) {
+				t.Errorf("lock entry of %s without %s:\n%s", name, want, third.Lock.Objects[name].DDL)
+			}
+		}
 	}
-	restore := make([]string, 0, len(third.Restore))
-	for _, r := range third.Restore {
-		restore = append(restore, r.Path+":"+r.Text)
+
+	// 4. An ALTER of an object whose definition has a placeholder: refused, nothing
+	// written, at the statement with the placeholder; validate finds it first.
+	refreshed := withDump(head, third)
+	altered := maps.Clone(refreshed)
+	altered["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64) " +
+		"ENGINE = MergeTree ORDER BY id COMMENT '${TOPIC_PREFIX}c';\nALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8")
+	_, err = one(engine(chtest.Database(t, env), altered, "").RefreshSchemas(ctx, refreshed, "m"))
+	var pe *modhouse.ProvenanceError
+	if !errors.As(err, &pe) || len(pe.Problems) != 1 || pe.Problems[0].Object != "c" || pe.Problems[0].Line != 1 ||
+		pe.Problems[0].Path != "m/migrations/20260106000000_c.sql" || !strings.Contains(pe.Problems[0].Reason, "c.sql:2") {
+		t.Fatalf("want a ProvenanceError of c, got %v", err)
 	}
-	slices.Sort(restore)
-	if len(restore) != 2 || !strings.HasPrefix(restore[0], "d2.sql:") || !strings.Contains(restore[0], "'[HIDDEN]'") ||
-		!strings.HasPrefix(restore[1], "q2.sql:") || !strings.Contains(restore[1], "kafka_num_consumers = 1") {
-		t.Errorf("restore %q", restore)
+	if !modhouse.IsFinding(err) {
+		t.Errorf("not a finding: %v", err)
+	}
+	rep, err := engine(nil, altered, "").Validate(ctx, modhouse.BaseFS(refreshed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Violations) != 1 || rep.Violations[0].Rule != "alter_of_templated_object" {
+		t.Errorf("validate: %+v", rep.Violations)
 	}
 }

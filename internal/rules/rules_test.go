@@ -3,6 +3,7 @@ package rules
 import (
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -183,6 +184,39 @@ func TestMigrationOrder(t *testing.T) {
 	}
 }
 
+// TestAlterOfTemplatedObject: an object with a placeholder in its history that the new
+// migrations ALTER, or create with CREATE … AS, is refused; renamed, recreated, without
+// a placeholder (or with the database variable only), or untouched since the base it is
+// not.
+func TestAlterOfTemplatedObject(t *testing.T) {
+	k := func(name string) string {
+		return "CREATE TABLE IF NOT EXISTS " + name + " (x UInt8) ENGINE = Kafka SETTINGS kafka_broker_list = '${B}'"
+	}
+	base := fstest.MapFS{
+		"a/schema/k.sql":                    file(k("k")),
+		"a/schema/q.sql":                    file(k("q")),
+		"a/schema/t.sql":                    file("CREATE TABLE IF NOT EXISTS t (x UInt8) ENGINE = Memory"),
+		"a/schema/d.sql":                    file("CREATE TABLE IF NOT EXISTS d (x UInt8) ENGINE = Merge(${DB}, '^t$')"),
+		"a/migrations/20260101000000_x.sql": file("ALTER TABLE q MODIFY SETTING kafka_max_block_size = 1"),
+	}
+	head := maps.Clone(base)
+	head["a/migrations/20260102000000_y.sql"] = file("ALTER TABLE k ADD COLUMN y UInt8;\n" +
+		"ALTER TABLE t MODIFY SETTING s = ${S};\n" +
+		"ALTER TABLE d ADD COLUMN y UInt8;\n" +
+		k("r_tmp") + ";\nRENAME TABLE r_tmp TO r;\n" +
+		"CREATE TABLE c AS t ENGINE = Kafka SETTINGS kafka_broker_list = '${B}'")
+	c := &Context{Project: load(t, head), Base: load(t, base), Policies: project.DefaultPolicies(), DatabaseVar: "DB"}
+	vs := Run(c, []Rule{alterOfTemplatedObject{}})
+	got := make([]string, 0, len(vs))
+	for _, v := range vs {
+		got = append(got, fmt.Sprintf("%s:%d %s", v.Path, v.Line, strings.Fields(v.Message)[0]))
+	}
+	want := []string{"a/migrations/20260102000000_y.sql:2 t", "a/migrations/20260102000000_y.sql:6 c", "a/schema/k.sql:1 k"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+}
+
 func TestBuiltinNamesUnique(t *testing.T) {
 	seen := make(map[string]bool)
 	for _, r := range Builtin() {
@@ -191,7 +225,7 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 14 {
+	if len(seen) != 15 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 }

@@ -29,21 +29,7 @@ func Checksum(raw []byte) string {
 // A SET statement is an error (ErrSet). Errors are reported with line numbers of the
 // raw file.
 func Prepare(raw string, lookup envsub.Lookup) (string, error) {
-	return PrepareQuoted(raw, lookup, lookup)
-}
-
-// PrepareQuoted is Prepare with placeholders inside single-quoted string literals
-// substituted via quoted (schema refresh: sentinel values, docs/DESIGN.md "Schema
-// refresh").
-func PrepareQuoted(raw string, lookup, quoted envsub.Lookup) (string, error) {
-	inString := InString(raw)
-	src, err := expand(raw, func(name string, off int) (string, bool) {
-		if inString(off) {
-			return quoted(name)
-		}
-
-		return lookup(name)
-	})
+	src, err := Expand(raw, lookup)
 	if err != nil {
 		return "", err
 	}
@@ -127,15 +113,11 @@ func HasDown(raw string) bool {
 // once per level of literals around it (a literal inside the QUERY of a dictionary is
 // escaped twice), so that any value, a password with a quote, keeps the SQL valid.
 func Expand(src string, lookup envsub.Lookup) (string, error) {
-	return expand(src, func(name string, _ int) (string, bool) { return lookup(name) })
-}
-
-func expand(src string, lookup func(name string, off int) (string, bool)) (string, error) {
 	depth := LiteralDepth(src)
 
 	//nolint:wrapcheck // names the variable and line
 	return envsub.ExpandAt(src, func(name string, off int) (string, bool) {
-		v, ok := lookup(name, off)
+		v, ok := lookup(name)
 		for range depth(off) {
 			v = literalEscaper.Replace(v)
 		}
@@ -192,20 +174,4 @@ func literalValue(body string) (string, []int) {
 	}
 
 	return b.String(), at
-}
-
-// InString returns whether an offset of src is inside a single-quoted string literal.
-func InString(src string) func(off int) bool {
-	var spans []Token
-	for _, t := range Lex(src) {
-		if t.Kind == String && strings.HasPrefix(t.Text, "'") {
-			spans = append(spans, t)
-		}
-	}
-
-	return func(off int) bool {
-		i := sort.Search(len(spans), func(i int) bool { return spans[i].End > off })
-
-		return i < len(spans) && spans[i].Off < off
-	}
 }
