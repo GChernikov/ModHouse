@@ -163,7 +163,10 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, names []string, clas
 		case ok:
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 		case pv != nil:
-			content, entry, ran := pv.fromHistory(k, m.Name, t.Name, ddl.LockDDL(canonical, nil), cluster)
+			content, entry, ran, err := pv.fromHistory(ctx, k, m.Name, t.Name, ddl.LockDDL(canonical, nil), cluster)
+			if err != nil {
+				return err
+			}
 			d.ran[t.Name] = ran
 			if content == "" {
 				content = ddl.Transform(raw[t.Name], e.transformOptions(t.Name, db, k.Objects, cluster, nil))

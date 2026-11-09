@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"errors"
 	"math/rand/v2"
 	"os"
 	"reflect"
@@ -220,10 +219,10 @@ func TestDatabaseNamedLikeSchemaWords(t *testing.T) {
 }
 
 // Values of a variable: empty, equal to a column, with a quote and a backslash, inside
-// a literal and inside a literal of a dictionary query. Refresh writes the same files
-// and lock for each, install and adopt accept them, and the server stores the value.
-// A value equal to the value of another variable of the object does not tell which
-// placeholder the lock gets: refused.
+// a literal and inside a literal of a dictionary query, equal to the value of another
+// variable of the object. Refresh writes the same files and lock for each (the
+// placeholders of the lock by position), install and adopt accept them, and the server
+// stores the value.
 func TestVarValues(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
@@ -247,12 +246,7 @@ func TestVarValues(t *testing.T) {
 		}))
 	}
 	var first *modhouse.Dump
-	_, err := one(engine(chtest.Database(t, env), fsys, "x").RefreshSchemas(ctx, nil, "z"))
-	var pe *modhouse.ProvenanceError
-	if !errors.As(err, &pe) || len(pe.Problems) != 1 || pe.Problems[0].Object != "v_mark" {
-		t.Fatalf("MARK equal to OTHER: want a ProvenanceError of v_mark, got %v", err)
-	}
-	for _, mark := range []string{"", "s", `it's \ ok`, `''\'`} {
+	for _, mark := range []string{"", "s", "x", `it's \ ok`, `''\'`} {
 		d, err := one(engine(chtest.Database(t, env), fsys, mark).RefreshSchemas(ctx, nil, "z"))
 		if err != nil {
 			t.Fatalf("refresh with MARK=%q: %v", mark, err)
@@ -286,6 +280,10 @@ func TestVarValues(t *testing.T) {
 			strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(mark)+"'") {
 			t.Errorf("MARK=%q: v_mark stores %s %v", mark, as, err)
 		}
+	}
+	if e := first.Lock.Objects["v_mark"].DDL; !strings.Contains(e, "'${MARK}'") ||
+		strings.Index(e, "'${MARK}'") > strings.Index(e, "'${OTHER}'") {
+		t.Errorf("lock entry of v_mark:\n%s", e)
 	}
 	for _, f := range first.Files {
 		if f.Path == "v_mark.sql" && !strings.Contains(string(f.Content), "'${MARK}'") {

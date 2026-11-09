@@ -3,6 +3,7 @@ package ddl
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -250,13 +251,23 @@ func TestLockDDL(t *testing.T) {
 }
 
 // TestTemplate: the placeholders of the statement that defined an object are written
-// into its lock entry where the server shows their values; a value that does not tell
-// one place is refused.
+// into its lock entry where the server shows their values, by position: equal values,
+// also a value written as a plain literal, go to their places; a value the server shows
+// where the statement does not write it is refused. The canonical DDL of the marked
+// statement is Normalise here (the server formats it in Template).
 func TestTemplate(t *testing.T) {
 	lookup := envsub.MapLookup(map[string]string{
 		"B": "kafka:9092", "P": "", "N": "1", "PW": "secret", "DB": "scratch", "SAME": "orders",
 	})
 	isVar := func(ph envsub.Placeholder) bool { return ph.Name != "DB" }
+	template := func(entry, def string, objects map[string]bool) (string, error) {
+		m, err := Mark(def, lookup, isVar, "scratch", objects)
+		if err != nil {
+			return "", err
+		}
+
+		return m.Place(entry, LockDDL(Normalise(m.SQL, "scratch", objects), nil))
+	}
 	def := "CREATE TABLE IF NOT EXISTS ${DB}.k (id UInt64, s String DEFAULT 'kafka') ENGINE = Kafka\n" +
 		"SETTINGS kafka_broker_list = '${B}', kafka_topic_list = '${P}orders', kafka_group_name = '${P}g',\n" +
 		"  kafka_format = 'JSONEachRow', kafka_num_consumers = ${N}, kafka_max_block_size = 1"
@@ -266,7 +277,7 @@ func TestTemplate(t *testing.T) {
 	want := "CREATE TABLE k\n(\n    `id` UInt64,\n    `s` String DEFAULT 'kafka'\n)\nENGINE = Kafka\n" +
 		"SETTINGS kafka_broker_list = '${B}', kafka_topic_list = '${P}orders', kafka_group_name = '${P}g', " +
 		"kafka_format = 'JSONEachRow', kafka_num_consumers = ${N}, kafka_max_block_size = 1"
-	got, err := Template(entry, def, lookup, isVar, "scratch", nil)
+	got, err := template(entry, def, nil)
 	if err != nil || got != want {
 		t.Fatalf("got %s, %v\nwant %s", got, err, want)
 	}
@@ -274,7 +285,7 @@ func TestTemplate(t *testing.T) {
 		"PASSWORD '${PW}' TABLE 't')) LIFETIME(0) LAYOUT(FLAT())"
 	dictEntry := "CREATE DICTIONARY d\n(\n    `id` UInt64\n)\nPRIMARY KEY id\n" +
 		"SOURCE(CLICKHOUSE(DB '<db>' USER 'default' PASSWORD '[HIDDEN]' TABLE 't'))\nLIFETIME(MIN 0 MAX 0)\nLAYOUT(FLAT())"
-	if got, err = Template(dictEntry, dict, lookup, isVar, "scratch", nil); err != nil || got != dictEntry {
+	if got, err = template(dictEntry, dict, nil); err != nil || got != dictEntry {
 		t.Fatalf("dictionary: %s, %v", got, err)
 	}
 	// The SQL of a dictionary query is compared as the canonical DDL normalises it.
@@ -282,33 +293,85 @@ func TestTemplate(t *testing.T) {
 	qDef := "CREATE DICTIONARY q (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(" + query + ")) LIFETIME(0) LAYOUT(FLAT())"
 	qEntry := "CREATE DICTIONARY q\n(\n    `id` UInt64\n)\nPRIMARY KEY id\n" +
 		"SOURCE(CLICKHOUSE(QUERY 'SELECT id FROM t WHERE s != \\'kafka:9092\\''))\nLIFETIME(MIN 0 MAX 0)\nLAYOUT(FLAT())"
-	got, err = Template(qEntry, qDef, lookup, isVar, "scratch", map[string]bool{"t": true})
+	got, err = template(qEntry, qDef, map[string]bool{"t": true})
 	if want := strings.Replace(qEntry, "QUERY 'SELECT id FROM t WHERE s != \\'kafka:9092\\''", query, 1); err != nil ||
 		got != want {
 		t.Fatalf("query: %s, %v\nwant %s", got, err, want)
 	}
-	for _, c := range []struct{ def, entry, variable string }{
-		// 'orders' is also written as a value: which one is ${SAME}?
-		{
+	// Equal values: each placeholder at its place.
+	for _, c := range []struct{ def, entry, want string }{
+		{ // 'orders' is also written as a plain literal
 			"CREATE TABLE x (a String DEFAULT 'orders') ENGINE = Kafka SETTINGS kafka_topic_list = '${SAME}'",
-			"CREATE TABLE x (`a` String DEFAULT 'orders') ENGINE = Kafka SETTINGS kafka_topic_list = 'orders'", "SAME",
+			"CREATE TABLE x (`a` String DEFAULT 'orders') ENGINE = Kafka SETTINGS kafka_topic_list = 'orders'",
+			"CREATE TABLE x (`a` String DEFAULT 'orders') ENGINE = Kafka SETTINGS kafka_topic_list = '${SAME}'",
 		},
-		// Two variables with one value.
-		{
-			"CREATE TABLE x (a String) ENGINE = Kafka SETTINGS kafka_topic_list = '${SAME}', kafka_group_name = '${P}orders'",
+		{ // two variables with one value
+			"CREATE TABLE x (a String) ENGINE = Kafka SETTINGS kafka_topic_list = '${P}orders', kafka_group_name = '${SAME}'",
 			"CREATE TABLE x (`a` String) ENGINE = Kafka SETTINGS kafka_topic_list = 'orders', kafka_group_name = 'orders'",
-			"P",
+			"CREATE TABLE x (`a` String) ENGINE = Kafka SETTINGS kafka_topic_list = '${P}orders', kafka_group_name = '${SAME}'",
 		},
-		// The server shows the value where the statement does not write it.
-		{
-			"CREATE TABLE x (a String) ENGINE = Kafka SETTINGS kafka_topic_list = '${P}'",
-			"CREATE TABLE x (`a` String DEFAULT '') ENGINE = Kafka SETTINGS kafka_topic_list = ''", "P",
+		{ // empty values, a number equal to a plain one
+			"CREATE TABLE x (a String DEFAULT '${P}', b String DEFAULT '') ENGINE = Kafka " +
+				"SETTINGS kafka_topic_list = '${P}', kafka_max_block_size = 1, kafka_num_consumers = ${N}",
+			"CREATE TABLE x (`a` String DEFAULT '', `b` String DEFAULT '') ENGINE = Kafka " +
+				"SETTINGS kafka_topic_list = '', kafka_max_block_size = 1, kafka_num_consumers = 1",
+			"CREATE TABLE x (`a` String DEFAULT '${P}', `b` String DEFAULT '') ENGINE = Kafka " +
+				"SETTINGS kafka_topic_list = '${P}', kafka_max_block_size = 1, kafka_num_consumers = ${N}",
 		},
 	} {
-		_, err := Template(c.entry, c.def, lookup, isVar, "scratch", nil)
-		var te *TemplateError
-		if !errors.As(err, &te) || te.Variable != c.variable {
-			t.Errorf("%s: want a TemplateError of %s, got %v", c.def, c.variable, err)
+		if got, err := template(c.entry, c.def, nil); err != nil || got != c.want {
+			t.Errorf("%s:\ngot  %s, %v\nwant %s", c.def, got, err, c.want)
+		}
+	}
+	// The server shows the value where the statement does not write it.
+	_, err = template("CREATE TABLE x (`a` String DEFAULT '') ENGINE = Kafka SETTINGS kafka_topic_list = ''",
+		"CREATE TABLE x (a String) ENGINE = Kafka SETTINGS kafka_topic_list = '${P}'", nil)
+	var te *TemplateError
+	if !errors.As(err, &te) || te.Variable != "P" {
+		t.Errorf("want a TemplateError of P, got %v", err)
+	}
+}
+
+// TestAlign: align finds a longest common subsequence (its length by the table of
+// LineDiff), its pairs equal and in order.
+func TestAlign(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(1, 2))
+	word := func() []string {
+		w := make([]string, rnd.IntN(12))
+		for i := range w {
+			w[i] = string(rune('a' + rnd.IntN(3)))
+		}
+
+		return w
+	}
+	for range 2000 {
+		a, b := word(), word()
+		match := align(len(a), len(b), func(i, j int) bool { return a[i] == b[j] })
+		n, last := 0, -1
+		for i, j := range match {
+			if j < 0 {
+				continue
+			}
+			if j <= last || a[i] != b[j] {
+				t.Fatalf("%v %v: %v", a, b, match)
+			}
+			n, last = n+1, j
+		}
+		lcs := make([][]int, len(a)+1)
+		for i := range lcs {
+			lcs[i] = make([]int, len(b)+1)
+		}
+		for i := len(a) - 1; i >= 0; i-- {
+			for j := len(b) - 1; j >= 0; j-- {
+				if a[i] == b[j] {
+					lcs[i][j] = lcs[i+1][j+1] + 1
+				} else {
+					lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+				}
+			}
+		}
+		if n != lcs[0][0] {
+			t.Fatalf("%v %v: %d matched, LCS %d", a, b, n, lcs[0][0])
 		}
 	}
 }

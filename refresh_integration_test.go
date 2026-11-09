@@ -31,7 +31,7 @@ func scratchDatabases(t *testing.T, env chtest.Env) modhouse.Option {
 // is the statement that defined it, with its placeholders (a schema file verbatim, a
 // migration statement renamed, EMPTY and comments kept), and its lock entry has the
 // placeholders of that statement whatever the values are (empty, equal to a name, a
-// number); an unchanged object keeps its file byte for byte; an object ALTERed after a
+// number, two variables with one value: by position); an unchanged object keeps its file byte for byte; an object ALTERed after a
 // definition with a placeholder is refused, without one it is dumped. The values are
 // real: a dictionary loads with its password, also on a server that loads dictionaries
 // at CREATE.
@@ -47,7 +47,7 @@ func TestRefreshFromHistory(t *testing.T) {
 	queue := func(name, columns string) string {
 		return strings.ReplaceAll("CREATE TABLE IF NOT EXISTS "+name+"@on ("+columns+")\n"+
 			"  ENGINE = Kafka SETTINGS kafka_broker_list = '${BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders',\n"+
-			"    kafka_group_name = '${GROUP_PREFIX}shop', kafka_format = 'JSONEachRow', kafka_num_consumers = ${N}",
+			"    kafka_group_name = '${GROUP_PREFIX}orders', kafka_format = 'JSONEachRow', kafka_num_consumers = ${N}",
 			"@on", on)
 	}
 	dict := func(name string) string {
@@ -94,11 +94,11 @@ func TestRefreshFromHistory(t *testing.T) {
 	}
 	placeholders := []string{
 		"kafka_broker_list = '${BROKERS}'", "kafka_topic_list = '${TOPIC_PREFIX}orders'",
-		"kafka_group_name = '${GROUP_PREFIX}shop'", "kafka_num_consumers = ${N}",
+		"kafka_group_name = '${GROUP_PREFIX}orders'", "kafka_num_consumers = ${N}",
 	}
 
-	// 1. No lock yet, empty prefixes: every file is its schema file, byte for byte; the
-	// lock has the placeholders.
+	// 1. No lock yet, empty prefixes (the topic and the group both 'orders'): every file is
+	// its schema file, byte for byte; the lock has the placeholders, each at its place.
 	first, err := one(engine(chtest.Database(t, env), fsys, "").RefreshSchemas(ctx, nil, "m"))
 	if err != nil {
 		t.Fatal(err)

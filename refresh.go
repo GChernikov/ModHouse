@@ -110,13 +110,13 @@ type provenance struct {
 //   - a full CREATE changed by nothing but its name: the schema file that ran it
 //     verbatim, or the statement (a migration, a renamed object) with the final name,
 //     IF NOT EXISTS where idempotent_ddl needs it and ON CLUSTER where cluster is set;
-//     the placeholders of the statement are written into the entry (ddl.Template);
-//     ran reports the schema file the install ran, byte for byte;
+//     the placeholders of the statement are written into the entry by position
+//     (ddl.Template); ran reports the schema file the install ran, byte for byte;
 //   - otherwise (ALTERed after its definition, CREATE … AS, no definition seen): ""
 //     (dumped from the server) when no statement of its history has a placeholder, a
 //     problem when one has.
-func (pv *provenance) fromHistory(k *ddl.Canonicalizer, module, name, entry, cluster string,
-) (string, string, bool) {
+func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, module, name, entry, cluster string,
+) (string, string, bool, error) {
 	o := pv.origins[name]
 	problem := func(l sqlfile.Located, reason string) {
 		pv.problems = append(pv.problems, ProvenanceProblem{
@@ -125,18 +125,20 @@ func (pv *provenance) fromHistory(k *ddl.Canonicalizer, module, name, entry, clu
 	}
 	switch {
 	case o == nil:
-		return "", entry, false
+		return "", entry, false, nil
 	case o.Verbatim():
 		def := o.Definition.Source(pv.scripts)
-		t, err := ddl.Template(entry, def, pv.e.lookup(), pv.e.isVar, k.DB, k.Objects)
-		if err != nil {
+		t, err := ddl.Template(ctx, k, entry, def, pv.e.lookup(), pv.e.isVar)
+		if te := (*ddl.TemplateError)(nil); errors.As(err, &te) {
 			problem(o.Definition, err.Error())
+		} else if err != nil {
+			return "", "", false, fmt.Errorf("%s: %w", name, err)
 		}
 		if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
-			return sc.Raw, t, true
+			return sc.Raw, t, true, nil
 		}
 
-		return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", t, false
+		return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", t, false, nil
 	}
 	if l, ok := o.Templated(pv.scripts, pv.e.isVar); ok {
 		why := "it is defined by CREATE … AS"
@@ -148,7 +150,7 @@ func (pv *provenance) fromHistory(k *ddl.Canonicalizer, module, name, entry, clu
 			": redefine the object with a full CREATE in a migration")
 	}
 
-	return "", entry, false
+	return "", entry, false, nil
 }
 
 // isVar reports whether a placeholder is a variable of the sources (not the database).
