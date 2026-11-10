@@ -1,0 +1,3 @@
+version: 4
+objects:
+  mv_events_report: {kind: mv, file: mv_events_report.sql, class: initiator, after: {events: fires_on, raw: to}, ddl: x}

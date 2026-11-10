@@ -53,8 +53,8 @@ type Context struct {
 	Vars     envsub.Lookup    // values for ${NAME}; nil means none are defined
 	// Selected limits reported violations to these modules; nil means all.
 	Selected map[string]bool
-	// Base is the project at the base ref for migration_order and
-	// alter_of_templated_object; nil skips them.
+	// Base is the project at the base ref for migration_order,
+	// alter_of_templated_object and rename_of_view_source; nil skips them.
 	Base *project.Project
 	// DatabaseVar is the variable of the project's database (dump.database_var): not a
 	// value schema refresh carries (alter_of_templated_object).
@@ -64,6 +64,9 @@ type Context struct {
 	// Naming maps an object kind to the path.Match pattern of its names (after the
 	// module prefix); rule naming checks nothing without it.
 	Naming map[string]string
+	// Streaming reports whether a table engine is a lazy streaming engine (graph in
+	// modhouse.yaml); rule one_view_per_stream checks nothing without it.
+	Streaming func(engine string) bool
 
 	stmts map[string][]sqlfile.Statement
 }
@@ -155,6 +158,8 @@ func Builtin() []Rule {
 		naming{},
 		hiddenPassword{},
 		alterOfTemplatedObject{},
+		oneViewPerStream{},
+		renameOfViewSource{},
 	}
 }
 

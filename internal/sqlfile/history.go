@@ -160,9 +160,19 @@ func createsAs(st Statement, c Create) bool {
 	return false
 }
 
+// RenamedTables returns the pairs [from, to] of RENAME TABLE a TO b[, c TO d]; nil for
+// another statement.
+func RenamedTables(st Statement) [][2]string {
+	if st.Keyword(0) != "RENAME" || (st.Keyword(1) != kwTable && st.Keyword(1) != kwTables) {
+		return nil
+	}
+
+	return renames(st)
+}
+
 // renames returns the pairs [from, to] of RENAME TABLE | DICTIONARY a TO b[, c TO d].
 func renames(st Statement) [][2]string {
-	if k := st.Keyword(1); k != kwTable && k != kwDict && k != "TABLES" && k != "DICTIONARIES" {
+	if k := st.Keyword(1); k != kwTable && k != kwDict && k != kwTables && k != "DICTIONARIES" {
 		return nil
 	}
 	var out [][2]string
@@ -187,7 +197,7 @@ func renames(st Statement) [][2]string {
 
 // exchange returns the names of EXCHANGE TABLES | DICTIONARIES a AND b.
 func exchange(st Statement) (string, string, bool) {
-	if k := st.Keyword(1); k != "TABLES" && k != "DICTIONARIES" {
+	if k := st.Keyword(1); k != kwTables && k != "DICTIONARIES" {
 		return "", "", false
 	}
 	_, a, last, ok := objectNameAt(st, 2)

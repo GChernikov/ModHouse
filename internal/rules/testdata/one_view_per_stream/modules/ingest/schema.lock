@@ -1,0 +1,10 @@
+version: 4
+objects:
+  events: {kind: table, file: events.sql, class: passive, ddl: x}
+  orders: {kind: table, file: orders.sql, class: passive, ddl: x}
+  logs: {kind: table, file: logs.sql, class: passive, ddl: x}
+  raw: {kind: table, file: raw.sql, class: passive, ddl: x}
+  mv_events_raw: {kind: mv, file: mv_events_raw.sql, class: initiator, after: {events: fires_on, raw: to}, ddl: x}
+  mv_events_audit: {kind: mv, file: mv_events_audit.sql, class: initiator, after: {events: fires_on, raw: to}, ddl: x}
+  mv_orders: {kind: mv, file: mv_orders.sql, class: initiator, after: {orders: fires_on, raw: to}, ddl: x}
+  mv_logs: {kind: mv, file: mv_logs.sql, class: initiator, after: {logs: fires_on, raw: to}, ddl: x}

@@ -16,6 +16,7 @@ const (
 	kwTable  = "TABLE"
 	kwView   = "VIEW"
 	kwDict   = "DICTIONARY"
+	kwTables = "TABLES"
 )
 
 // ObjectKind is the kind of a schema object.

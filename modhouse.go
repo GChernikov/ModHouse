@@ -82,6 +82,7 @@ func (e *Engine) validate(p *Project, ro runOptions) (*ValidationReport, error) 
 		StateTables: []string{e.opts.tables.Versions, e.opts.tables.Repeatables, e.opts.tables.Lock},
 		Naming:      e.opts.naming,
 		DatabaseVar: e.opts.dump.DatabaseVar,
+		Streaming:   e.opts.classConfig().Streaming,
 	}
 	if e.opts.vars != nil {
 		c.Vars = e.opts.vars.LookupVar

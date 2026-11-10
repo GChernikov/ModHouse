@@ -43,6 +43,7 @@ func TestGolden(t *testing.T) {
 				Cluster:     true,
 				Vars:        envsub.MapLookup(map[string]string{"KAFKA_BROKERS": "kafka:9092"}),
 				StateTables: []string{"modhouse_versions", "modhouse_repeatables", "modhouse_lock"},
+				Streaming:   func(engine string) bool { return engine == "Kafka" || engine == "FileLog" },
 			}
 			if name == "naming" {
 				c.Naming = map[string]string{"view": "v_*", "mv": "mv_*", "rmv": "rmv_*"}
@@ -225,7 +226,48 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 15 {
+	if len(seen) != 17 {
 		t.Fatalf("got %d rules", len(seen))
+	}
+}
+
+// TestRenameOfViewSource: a new migration that renames a table materialized views fire
+// on (by the lock at the base ref or now) is refused, in a list of pairs too; a rename of
+// another table, an EXCHANGE, a CREATE OR REPLACE and a migration of the base are not.
+func TestRenameOfViewSource(t *testing.T) {
+	lock := "version: 4\nobjects:\n" +
+		"  s: {kind: table, file: s.sql, ddl: x}\n" +
+		"  t: {kind: table, file: t.sql, ddl: x}\n" +
+		"  mv: {kind: mv, file: mv.sql, after: {s: fires_on, t: to}, ddl: x}\n"
+	base := fstest.MapFS{
+		"a/schema/s.sql":                    file("CREATE TABLE IF NOT EXISTS s (x UInt8) ENGINE = Memory"),
+		"a/schema/t.sql":                    file("CREATE TABLE IF NOT EXISTS t (x UInt8) ENGINE = Memory"),
+		"a/schema/mv.sql":                   file("CREATE MATERIALIZED VIEW IF NOT EXISTS mv TO t AS SELECT x FROM s"),
+		"a/schema.lock":                     file(lock),
+		"a/migrations/20260101000000_x.sql": file("RENAME TABLE s TO s0;\nRENAME TABLE s0 TO s"),
+		"b/module.yaml":                     file("depends_on: [a]\n"),
+		"b/schema/u.sql":                    file("CREATE TABLE IF NOT EXISTS u (x UInt8) ENGINE = Memory"),
+		"b/schema/mv_u.sql":                 file("CREATE MATERIALIZED VIEW IF NOT EXISTS mv_u TO t AS SELECT x FROM u"),
+	}
+	head := maps.Clone(base)
+	head["b/schema.lock"] = file("version: 4\nobjects:\n  u: {kind: table, file: u.sql, ddl: x}\n" +
+		"  mv_u: {kind: mv, file: mv_u.sql, after: {u: fires_on, t: to}, ddl: x}\n")
+	head["a/migrations/20260102000000_y.sql"] = file("RENAME TABLE t TO t_old;\n" +
+		"EXCHANGE TABLES s AND s_new;\n" +
+		"CREATE OR REPLACE TABLE s (x UInt8) ENGINE = Memory;\n" +
+		"RENAME TABLE ${DB}.s TO s_old, t_old TO t")
+	head["b/migrations/20260102000001_z.sql"] = file("RENAME TABLE u TO u_old")
+	c := &Context{Project: load(t, head), Base: load(t, base), Policies: project.DefaultPolicies()}
+	vs := Run(c, []Rule{renameOfViewSource{}})
+	got := make([]string, 0, len(vs))
+	for _, v := range vs {
+		got = append(got, fmt.Sprintf("%s:%d %s", v.Path, v.Line, strings.Fields(v.Message)[2]))
+	}
+	want := []string{"a/migrations/20260102000000_y.sql:4 s,", "b/migrations/20260102000001_z.sql:1 u,"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+	if !strings.Contains(vs[0].Message, "(mv)") || !strings.Contains(vs[0].Message, "EXCHANGE TABLES") {
+		t.Errorf("the message names neither the views nor the advice: %s", vs[0].Message)
 	}
 }

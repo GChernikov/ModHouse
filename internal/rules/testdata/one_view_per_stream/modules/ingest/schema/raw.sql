@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS raw ON CLUSTER '{cluster}' (id UInt64) ENGINE = MergeTree ORDER BY id;

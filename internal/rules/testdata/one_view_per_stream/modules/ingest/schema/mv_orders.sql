@@ -1,0 +1,1 @@
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_orders ON CLUSTER '{cluster}' TO raw AS SELECT id FROM orders;
