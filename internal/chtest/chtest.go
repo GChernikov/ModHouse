@@ -24,6 +24,7 @@ import (
 	_ "github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/gchernikov/modhouse/internal/sqlfile"
+	"github.com/gchernikov/modhouse/internal/testenv"
 )
 
 // Env describes the ClickHouse under test.
@@ -135,6 +136,25 @@ func NamedDatabase(tb testing.TB, env Env, name string) (Env, *sql.DB) {
 	dbEnv.DSN = u.String()
 
 	return dbEnv, Open(tb, dbEnv)
+}
+
+// Scratch returns a factory of scratch databases on the server under test
+// (modhouse.NewDatabase), made as config.ScratchDatabases makes them (testenv).
+func Scratch(tb testing.TB, env Env) func(context.Context) (*sql.DB, func() error, error) {
+	tb.Helper()
+	e := &testenv.Env{Admin: Open(tb, env), Open: Opener(env)}
+	if env.IsCluster() {
+		e.Cluster = env.Cluster
+	}
+
+	return func(ctx context.Context) (*sql.DB, func() error, error) {
+		s, err := e.Create(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		return s.DB, s.Close, nil
+	}
 }
 
 // Opener returns a function that connects to a database of the server under test.

@@ -94,10 +94,16 @@ func RunConsistency(t *testing.T, c *Consistency) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Unchanged {
+	rep.subtests(t)
+}
+
+// subtests reports every module as a subtest.
+func (r *ConsistencyReport) subtests(t *testing.T) {
+	t.Helper()
+	if r.Unchanged {
 		t.Skip("no changes between base and head")
 	}
-	for _, m := range rep.Modules {
+	for _, m := range r.Modules {
 		t.Run(m.Name, func(t *testing.T) {
 			for _, p := range m.Problems() {
 				t.Error(p)
@@ -246,7 +252,7 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 			return nil, nil, err
 		}
 
-		err = eng.InstallScratch(ctx, base, append(slices.Clone(opts), modhouse.Owners(owners))...)
+		err = eng.InstallScratch(ctx, append(slices.Clone(opts), modhouse.BaseFS(base), modhouse.Owners(owners))...)
 
 		return db, eng, err
 	}

@@ -255,7 +255,7 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 
 	// 3. schema refresh from an empty base: the migrations replayed by modhouse.
 	base := fstest.MapFS{"c/migrations/.keep": file("")}
-	refreshed, err := one(engine(chtest.Database(t, env), head).RefreshSchemas(ctx, base, "c"))
+	refreshed, err := one(engine(chtest.Database(t, env), head).RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("c")))
 	if err != nil {
 		t.Fatalf("schema refresh: %v", explain(err))
 	}
@@ -268,7 +268,7 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 
 	// 3b. schema refresh of the migrations alone (no schema/ yet): every file comes from
 	// the history of its object, proven by an install of the written files.
-	fromHistory, err := one(engine(chtest.Database(t, env), migrations).RefreshSchemas(ctx, base, "c"))
+	fromHistory, err := one(engine(chtest.Database(t, env), migrations).RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("c")))
 	if err != nil {
 		t.Fatalf("schema refresh from the history: %v", explain(err))
 	}

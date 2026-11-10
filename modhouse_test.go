@@ -202,7 +202,7 @@ func TestOperationsNeedDatabase(t *testing.T) {
 	if _, err := eng.Dump(context.Background(), "core"); !errors.Is(err, modhouse.ErrNoDatabase) {
 		t.Fatalf("dump: %v", err)
 	}
-	if _, err := one(eng.RefreshSchemas(context.Background(), project(), "core")); !errors.Is(err, modhouse.ErrNoDatabase) {
+	if _, err := one(eng.RefreshSchemas(context.Background(), modhouse.BaseFS(project()), modhouse.Modules("core"))); !errors.Is(err, modhouse.ErrNoDatabase) {
 		t.Fatalf("refresh: %v", err)
 	}
 }

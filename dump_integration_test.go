@@ -126,7 +126,7 @@ func withLocks(t *testing.T, env chtest.Env, fsys fstest.MapFS,
 	if err != nil {
 		t.Fatal(err)
 	}
-	ds, err := eng.RefreshSchemas(context.Background(), nil)
+	ds, err := eng.RefreshSchemas(context.Background())
 	if err != nil {
 		t.Fatalf("schema refresh for the locks: %v", err)
 	}
@@ -342,14 +342,14 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 		" (id UInt64) ENGINE = MergeTree ORDER BY id")
 
 	scratch := chtest.Database(t, env)
-	d, err := one(shopEngine(t, env, scratch, head).RefreshSchemas(ctx, base, "shop"))
+	d, err := one(shopEngine(t, env, scratch, head).RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("shop")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(d.Files, func(f modhouse.DumpFile) bool { return f.Path == "refunds.sql" }) {
 		t.Fatalf("new table not dumped: %+v", d.Files)
 	}
-	if _, err := one(shopEngine(t, env, scratch, head).RefreshSchemas(ctx, base, "shop")); !errors.Is(err,
+	if _, err := one(shopEngine(t, env, scratch, head).RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("shop"))); !errors.Is(err,
 		modhouse.ErrDatabaseNotEmpty) {
 		t.Fatalf("want ErrDatabaseNotEmpty, got %v", err)
 	}

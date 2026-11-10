@@ -526,6 +526,7 @@ func concurrentInstall(t *testing.T, opts []modhouse.Option, setup func(*fixture
 	)
 	for i := range 2 {
 		wg.Go(func() {
+			//nolint:contextcheck // the scratch databases live as long as the test
 			plans[i], errs[i] = f.engineOn(t, f.db, f.fs, opts...).Install(ctx, run...)
 		})
 	}

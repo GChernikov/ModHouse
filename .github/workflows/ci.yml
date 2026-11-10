@@ -17,7 +17,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Jobs are named by check zone (docs/DESIGN.md, "Check zones"): "library" checks modhouse
+  # against ClickHouse across schemas, "project" runs a project's CI on examples/shop.
   lint:
+    name: "library: lint"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,6 +32,7 @@ jobs:
           version: v2.11.3
 
   unit:
+    name: "library: unit"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +42,7 @@ jobs:
       - run: make test
 
   integration:
-    name: integration (${{ matrix.clickhouse }}, ${{ matrix.topology }})
+    name: "library: integration (${{ matrix.clickhouse }}, ${{ matrix.topology }})"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -70,7 +74,7 @@ jobs:
     # The server-config matrix (docs/DESIGN.md, "The server is the oracle"): the suite on
     # servers whose settings and default profile differ from the defaults (docker/odd,
     # docker/eager).
-    name: integration (${{ matrix.clickhouse }}, ${{ matrix.topology }}, server config ${{ matrix.config }})
+    name: "library: integration (${{ matrix.clickhouse }}, ${{ matrix.topology }}, server config ${{ matrix.config }})"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -98,7 +102,7 @@ jobs:
         run: make down
 
   cross:
-    name: cross-version schema.lock
+    name: "library: cross-version schema.lock"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,6 +112,8 @@ jobs:
       - run: make test-cross
 
   examples:
+    # modhouse check on examples/shop as a project's CI runs it, then its e2e and Go tests.
+    name: "project: shop"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -119,6 +125,7 @@ jobs:
       - run: make test-examples
 
   snapshot:
+    name: "library: snapshot"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

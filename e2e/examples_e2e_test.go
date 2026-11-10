@@ -14,7 +14,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/chtest"
 )
 
-// exampleDir is examples/shop; the binary runs there, so that check consistency
+// exampleDir is examples/shop; the binary runs there, so that check (consistency)
 // resolves the base ref in this repository.
 const exampleDir = "../examples/shop"
 
@@ -91,6 +91,9 @@ func TestExampleShop(t *testing.T) {
 		base = "HEAD"
 	}
 	d.ok("check", "consistency", "--base-ref", base)
+	// The same and the other checks of a project's CI in one run (on the two-replica
+	// cluster of the matrix here; make test-examples runs it on the cluster of one).
+	contains(t, d.ok("check", "--base-ref", base), "== consistency: ok", "all checks passed")
 }
 
 // exampleFiles returns the schema files and schema.lock of the modules under dir.

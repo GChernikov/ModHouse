@@ -118,12 +118,19 @@ EXAMPLE_COMPOSE     = CH_VERSION=$(EXAMPLE_CH_VERSION) CH_PORT=$(EXAMPLE_PORT) C
 EXAMPLE_DSN         = clickhouse://default:shop@localhost:$(EXAMPLE_PORT)/shop
 EXAMPLE_HTTP_URL    = http://localhost:$(EXAMPLE_HTTP_PORT)
 
+# The project zone (docs/DESIGN.md, "Check zones"): first `modhouse check` on the example
+# exactly as a project's CI runs it (its modhouse.yaml with the ports of this compose
+# project), then the e2e test of the example and the Go tests of examples/gotest.
 .PHONY: test-examples test-examples-run
 test-examples: build
 	$(V)$(MAKE) --no-print-directory test-examples-run
 test-examples-run:
 	$(V)$(EXAMPLE_COMPOSE) up -d --wait; status=0; \
 	for i in $$(seq 60); do curl -sf http://localhost:$(EXAMPLE_HTTP_PORT)/ping >/dev/null && break; sleep 1; done; \
+	cfg=$$(mktemp -d)/modhouse.yaml; sed -e 's|localhost:19000|localhost:$(EXAMPLE_PORT)|' \
+		-e 's|localhost:18123|localhost:$(EXAMPLE_HTTP_PORT)|' examples/shop/modhouse.yaml > $$cfg; \
+	(cd examples/shop && MODHOUSE_MODULES_DIR=modules $(abspath $(OUT_DIR))/modhouse check --config $$cfg \
+		--base-ref $${MODHOUSE_EXAMPLES_BASE_REF:-HEAD}) || status=$$?; \
 	MODHOUSE_TEST_DSN=$(EXAMPLE_DSN) MODHOUSE_TEST_TOPOLOGY=cluster MODHOUSE_TEST_CLUSTER=shop \
 		MODHOUSE_TEST_HTTP_URL=$(EXAMPLE_HTTP_URL) MODHOUSE_BIN=$(abspath $(OUT_DIR))/modhouse \
 		go test -tags e2e -count=1 -run TestExampleShop ./e2e/... || status=$$?; \
@@ -168,6 +175,15 @@ CI_CONFIGS    ?= odd:25.5:cluster eager:26.10:single
 CI_JOBS       ?= 8
 CI_EXAMPLES   ?= 1
 CI_CROSS      ?= 1
+
+# ci-library is the library zone of ci-local (docs/DESIGN.md, "Check zones": the matrix,
+# the server configs, cross-version), ci-project the project zone (examples/shop through
+# modhouse check, as a project's CI runs it); ci-local runs both.
+.PHONY: ci-library ci-project
+ci-library:
+	$(V)$(MAKE) --no-print-directory ci-local CI_EXAMPLES=0
+ci-project: build
+	$(V)$(MAKE) --no-print-directory test-examples-run
 
 .PHONY: ci-local ci-env
 # Each line given to xargs: server config (- for none) or examples / cross, version,

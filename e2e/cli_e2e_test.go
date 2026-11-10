@@ -338,6 +338,10 @@ func TestCLI(t *testing.T) {
 	// until schema refresh.
 	contains(t, a.expect(2, "check", "consistency", "--base-ref", "base"), "object orders: DDL mismatch",
 		"2 module(s), 1 inconsistent")
+	// modhouse check runs every step and names the one that did not pass: the lock and
+	// schema/ not refreshed.
+	contains(t, a.expect(2, "check", "--base-ref", "base"), "== validate: ok", "== install: ok", "== test: ok",
+		"== consistency: failed", "object orders: DDL mismatch", "did not pass: consistency")
 	b := p.database()
 	b.ok("install")
 	contains(t, a.expect(2, "diff", "--source", a.env.DSN, "--target", b.env.DSN), "different: orders")
@@ -356,6 +360,36 @@ func TestCLI(t *testing.T) {
 	c.ok("install")
 	contains(t, a.ok("diff", "--source", a.env.DSN, "--target", c.env.DSN), "0 different")
 	contains(t, a.ok("check", "consistency", "--base-ref", "base"), "shop: consistent", "reports: consistent")
+	contains(t, a.ok("check", "--base-ref", "base"), "== validate: ok", "shop: bootstrap", "== test: ok",
+		"shop: 19 passed, 0 failed", "== consistency: ok", "shop: consistent", "all checks passed")
+	var checked struct {
+		Steps []struct {
+			Name   string `json:"name"`
+			Status string `json:"status"`
+		} `json:"steps"`
+	}
+	code, stdout, _ := a.run("check", "--base-ref", "base", "--module", "reports", "--format", "json")
+	if err := json.Unmarshal([]byte(stdout), &checked); code != 0 || err != nil || len(checked.Steps) != 4 ||
+		checked.Steps[3].Status != "ok" {
+		t.Fatalf("check --format json: exit %d %+v %v", code, checked, err)
+	}
+	// A failing contract: the test step fails, consistency does not run.
+	p.write("modules/shop/tests/contracts/orders.yaml", "table: orders\nchecks: [columns]\n"+
+		"columns: [{name: amount, type: 'Decimal(18, 3)'}]\n")
+	contains(t, a.expect(2, "check", "--base-ref", "base"), "== test: failed", "FAIL shop/contract/orders/columns",
+		"== consistency: not run", "did not pass: test")
+	if err := os.Remove(filepath.Join(p.dir, "modules", "shop", "tests", "contracts", "orders.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	// A broken migration: a fresh install bootstraps from schema/, the upgrade path of
+	// consistency runs the migration and stops (exit 1, not a finding).
+	p.write("modules/shop/migrations/20260301000000_broken.sql",
+		p.sql("ALTER TABLE no_such_table@on ADD COLUMN IF NOT EXISTS x UInt8"))
+	contains(t, a.expect(1, "check", "--base-ref", "base"), "== install: ok", "== consistency: error",
+		"no_such_table", "did not pass: consistency")
+	if err := os.Remove(filepath.Join(p.dir, "modules", "shop", "migrations", "20260301000000_broken.sql")); err != nil {
+		t.Fatal(err)
+	}
 
 	// migration_order against the base ref.
 	p.write("modules/shop/migrations/20251231000000_old.sql", "SELECT 1")

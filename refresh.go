@@ -24,7 +24,8 @@ var ErrDatabaseNotEmpty = errors.New("needs an empty scratch database")
 
 // RefreshSchemas regenerates schema/ and schema.lock of several modules with one
 // scratch install (docs/spec/CLI.md, "schema refresh"): InstallScratch of the modules
-// (with their dependencies) from base with the real values of the variables, recording
+// (Modules, with their dependencies) from BaseFS with the real values of the variables,
+// recording
 // which module created each object (Owners) and every script it ran, the proof of the
 // object graph against the server (GraphError), then the dump of each module in the
 // order given. An object whose canonical DDL equals its schema.lock entry keeps its file
@@ -32,9 +33,11 @@ var ErrDatabaseNotEmpty = errors.New("needs an empty scratch database")
 // with its placeholders (sqlfile.History; *ProvenanceError when that cannot be), and the
 // written files are proven by an install into a second scratch database (WithScratch)
 // compared with the first (*ProofError; docs/DESIGN.md, "Schema refresh"). Without
-// modules: every module with schema files. The caller creates and drops the scratch
+// Modules: every module with schema files. The caller creates and drops the scratch
 // database.
-func (e *Engine) RefreshSchemas(ctx context.Context, base fs.FS, modules ...string) ([]*Dump, error) {
+func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump, error) {
+	ro := newRunOptions(opts)
+	modules := ro.modules
 	if len(modules) == 0 {
 		p, err := e.Load()
 		if err != nil {
@@ -51,10 +54,11 @@ func (e *Engine) RefreshSchemas(ctx context.Context, base fs.FS, modules ...stri
 	}
 	owners := make(map[string]string)
 	var scripts []sqlfile.Script
-	if err := e.InstallScratch(ctx, base, Modules(modules...), Owners(owners), recordHistory(&scripts)); err != nil {
+	if err := e.InstallScratch(ctx, BaseFS(ro.base), Modules(modules...), Owners(owners),
+		recordHistory(&scripts)); err != nil {
 		return nil, err
 	}
-	head, err := e.scratchEngine(ctx)
+	head, err := e.ForScratch(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +66,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, base fs.FS, modules ...stri
 		return nil, err
 	}
 	pv := &provenance{e: head, scripts: scripts, origins: sqlfile.History(scripts)}
-	ro := newRunOptions([]RunOption{Owners(owners)})
+	ro = newRunOptions([]RunOption{Owners(owners)})
 	var (
 		p       *Project
 		out     = make([]*Dump, 0, len(modules))
@@ -309,7 +313,7 @@ func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump) 
 		modules[i] = d.Module
 	}
 	proof := &Engine{db: db, fsys: fsys, opts: e.opts}
-	if err := proof.InstallScratch(ctx, nil, Modules(modules...)); err != nil {
+	if err := proof.InstallScratch(ctx, Modules(modules...)); err != nil {
 		return nil, errors.Join(fmt.Errorf("install of the written schema: %w", err), drop())
 	}
 	written, err := canonicalDDL(ctx, db, e.db, e.opts.tables)
@@ -387,14 +391,14 @@ func (e *Engine) proveOrder(ctx context.Context, dumps []*Dump) error {
 var ErrNoSchema = errors.New("no module has schema files")
 
 // InstallScratch installs the selected modules (with their dependencies) into the
-// Engine's database, which must be an empty scratch database: first from base, the
-// modules at an earlier revision (nil or without the modules: skipped), then the
+// Engine's database, which must be an empty scratch database: first from BaseFS, the
+// modules at an earlier revision (none or without the modules: skipped), then the
 // Engine's modules on top, so that new migrations and changed repeatables run. Every
 // object is installed unless SkipTags is given, in order C by the references of the
 // schema files (schema.lock is what schema refresh writes). With DumpConfig.DatabaseVar, that
 // variable is set to the scratch database. No verify, no lock. Used by schema refresh
 // and check consistency.
-func (e *Engine) InstallScratch(ctx context.Context, base fs.FS, opts ...RunOption) error {
+func (e *Engine) InstallScratch(ctx context.Context, opts ...RunOption) error {
 	if e.db == nil {
 		return ErrNoDatabase
 	}
@@ -405,12 +409,13 @@ func (e *Engine) InstallScratch(ctx context.Context, base fs.FS, opts ...RunOpti
 	if len(tables) > 0 {
 		return ErrDatabaseNotEmpty
 	}
-	head, err := e.scratchEngine(ctx)
+	head, err := e.ForScratch(ctx)
 	if err != nil {
 		return err
 	}
-	run := append(slices.Clone(opts), NoVerify(), NoLock(), sourceOrder())
-	if base != nil {
+	// BaseFS is what to install first, not a base for the rules of the installs.
+	run := append(slices.Clone(opts), BaseFS(nil), NoVerify(), NoLock(), sourceOrder())
+	if base := newRunOptions(opts).base; base != nil {
 		baseEng := &Engine{db: e.db, fsys: base, opts: head.opts}
 		bp, err := baseEng.Load()
 		switch {
@@ -438,10 +443,11 @@ func (e *Engine) InstallScratch(ctx context.Context, base fs.FS, opts ...RunOpti
 	return nil
 }
 
-// scratchEngine returns the Engine with DumpConfig.DatabaseVar set to the current
-// database: the schema refers to its own database through the variable, here the
-// scratch database (which a dump turns back into the variable).
-func (e *Engine) scratchEngine(ctx context.Context) (*Engine, error) {
+// ForScratch returns the Engine with DumpConfig.DatabaseVar set to the current database
+// of its connection: the schema refers to its own database through the variable, here a
+// scratch database (which a dump turns back into the variable). InstallScratch, schema
+// refresh and modhouse check install with it.
+func (e *Engine) ForScratch(ctx context.Context) (*Engine, error) {
 	opts := e.opts
 	if v := opts.dump.DatabaseVar; v != "" {
 		name, err := ddl.CurrentDatabase(ctx, e.db)

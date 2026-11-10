@@ -16,7 +16,7 @@ env:
 
 jobs:
   integration:
-    name: integration (${{ matrix.clickhouse }}, ${{ matrix.topology }})
+    name: "library: integration (${{ matrix.clickhouse }}, ${{ matrix.topology }})"
     runs-on: ubuntu-latest
     continue-on-error: ${{ matrix.clickhouse == 'head' }}
     strategy:
@@ -46,7 +46,7 @@ jobs:
         run: make down
 
   cross:
-    name: cross-version schema.lock (${{ matrix.versions }})
+    name: "library: cross-version schema.lock (${{ matrix.versions }})"
     runs-on: ubuntu-latest
     continue-on-error: ${{ contains(matrix.versions, 'head') }}
     strategy:

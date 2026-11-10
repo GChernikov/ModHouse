@@ -5,7 +5,6 @@ package testenv_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"net/url"
 	"testing"
 
@@ -37,11 +36,6 @@ func TestScratch(t *testing.T) {
 	if env.IsCluster() {
 		e.Cluster = env.Cluster
 	}
-	if _, err := e.Create(t.Context()); !errors.Is(err, testenv.ErrNotTestEnvironment) {
-		t.Fatalf("want ErrNotTestEnvironment, got %v", err)
-	}
-
-	e.Allowed = true
 	s, err := e.Create(t.Context())
 	if err != nil {
 		t.Fatal(err)

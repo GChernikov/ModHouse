@@ -31,13 +31,11 @@ func newConsistencyEnv(t *testing.T) *consistencyEnv {
 		modhouse.WithVars(modhouse.Vars{"CH_DB": "unused", "CH_PASSWORD": "modhouse"}),
 		modhouse.WithDump(modhouse.DumpConfig{DatabaseVar: "CH_DB"}),
 	}}
-	cluster := ""
 	if env.IsCluster() {
-		cluster = env.Cluster
 		c.on = " ON CLUSTER '{cluster}'"
 		c.opts = append(c.opts, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
 	}
-	c.newDB = modhousetest.ScratchDatabases(chtest.Open(t, env), cluster, chtest.Opener(env))
+	c.newDB = chtest.Scratch(t, env)
 	c.opts = append(c.opts, modhouse.WithScratch(c.newDB))
 
 	return c
@@ -91,7 +89,7 @@ func (c *consistencyEnv) tryRefresh(t *testing.T, dir, base string) error {
 	if base != "" {
 		baseFS = os.DirFS(base)
 	}
-	d, err := one(eng.RefreshSchemas(t.Context(), baseFS, "core"))
+	d, err := one(eng.RefreshSchemas(t.Context(), modhouse.BaseFS(baseFS), modhouse.Modules("core")))
 	if err != nil {
 		return err
 	}
@@ -252,7 +250,7 @@ func TestRefreshSeveralModules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ds, err := eng.RefreshSchemas(t.Context(), os.DirFS(base))
+	ds, err := eng.RefreshSchemas(t.Context(), modhouse.BaseFS(os.DirFS(base)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,11 +281,7 @@ func TestConsistencyNullableProfile(t *testing.T) {
 	}
 	env := c.env
 	env.DSN += sep + "data_type_default_nullable=1"
-	cluster := ""
-	if env.IsCluster() {
-		cluster = env.Cluster
-	}
-	c.newDB = modhousetest.ScratchDatabases(chtest.Open(t, env), cluster, chtest.Opener(env))
+	c.newDB = chtest.Scratch(t, env)
 	c.opts = append(c.opts, modhouse.WithScratch(c.newDB))
 	files := map[string]string{
 		"core/schema/01_table/t.sql":           "CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY tuple()",

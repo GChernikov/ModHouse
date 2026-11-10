@@ -22,9 +22,7 @@ import (
 func scratchDatabases(t *testing.T, env chtest.Env) modhouse.Option {
 	t.Helper()
 
-	return modhouse.WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-		return chtest.Database(t, env), func() error { return nil }, nil //nolint:contextcheck // the database lives as long as the test
-	})
+	return modhouse.WithScratch(chtest.Scratch(t, env))
 }
 
 // TestRefreshFromHistory (docs/DESIGN.md, "Schema refresh"): the file of a changed object
@@ -99,7 +97,7 @@ func TestRefreshFromHistory(t *testing.T) {
 
 	// 1. No lock yet, empty prefixes (the topic and the group both 'orders'): every file is
 	// its schema file, byte for byte; the lock has the placeholders, each at its place.
-	first, err := one(engine(chtest.Database(t, env), fsys, "").RefreshSchemas(ctx, nil, "m"))
+	first, err := one(engine(chtest.Database(t, env), fsys, "").RefreshSchemas(ctx, modhouse.Modules("m")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +118,7 @@ func TestRefreshFromHistory(t *testing.T) {
 	// 2. With the lock and prefixes equal to a name of the schema: every file and lock
 	// entry kept verbatim.
 	locked := withDump(fsys, first)
-	second, err := one(engine(chtest.Database(t, env), locked, "q").RefreshSchemas(ctx, nil, "m"))
+	second, err := one(engine(chtest.Database(t, env), locked, "q").RefreshSchemas(ctx, modhouse.Modules("m")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +143,7 @@ func TestRefreshFromHistory(t *testing.T) {
 	head["m/migrations/20260104000000_rmv.sql"] = file("CREATE MATERIALIZED VIEW IF NOT EXISTS r " +
 		"REFRESH EVERY 1 HOUR APPEND TO t EMPTY AS SELECT 1 AS id")
 	head["m/migrations/20260105000000_alter.sql"] = f("ALTER TABLE t@on ADD COLUMN IF NOT EXISTS v UInt8")
-	third, err := one(engine(chtest.Database(t, env), head, "").RefreshSchemas(ctx, base, "m"))
+	third, err := one(engine(chtest.Database(t, env), head, "").RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("m")))
 	if verr := (*modhouse.ValidationError)(nil); errors.As(err, &verr) {
 		t.Fatalf("%v: %+v", err, verr.Violations)
 	}
@@ -188,7 +186,7 @@ func TestRefreshFromHistory(t *testing.T) {
 	altered := maps.Clone(refreshed)
 	altered["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64) " +
 		"ENGINE = MergeTree ORDER BY id COMMENT '${TOPIC_PREFIX}c';\nALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8")
-	_, err = one(engine(chtest.Database(t, env), altered, "").RefreshSchemas(ctx, refreshed, "m"))
+	_, err = one(engine(chtest.Database(t, env), altered, "").RefreshSchemas(ctx, modhouse.BaseFS(refreshed), modhouse.Modules("m")))
 	var pe *modhouse.ProvenanceError
 	if !errors.As(err, &pe) || len(pe.Problems) != 1 || pe.Problems[0].Object != "c" || pe.Problems[0].Line != 1 ||
 		pe.Problems[0].Path != "m/migrations/20260106000000_c.sql" || !strings.Contains(pe.Problems[0].Reason, "c.sql:2") {

@@ -45,10 +45,10 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		var scripts []sqlfile.Script
-		if err := eng.InstallScratch(ctx, nil, recordHistory(&scripts)); err != nil {
+		if err := eng.InstallScratch(ctx, recordHistory(&scripts)); err != nil {
 			t.Fatal(err)
 		}
-		head, err := eng.scratchEngine(ctx)
+		head, err := eng.ForScratch(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

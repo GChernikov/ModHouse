@@ -11,7 +11,6 @@ import (
 
 	"github.com/gchernikov/modhouse"
 	"github.com/gchernikov/modhouse/internal/gitref"
-	"github.com/gchernikov/modhouse/internal/testenv"
 )
 
 func (a *app) dumpCommand() *cobra.Command {
@@ -157,7 +156,7 @@ func (a *app) schemaCommand() *cobra.Command {
 				if eng, err = a.newEngine(db, modhouse.WithScratch(more)); err != nil {
 					return err
 				}
-				ds, err = eng.RefreshSchemas(cmd.Context(), base, modules...)
+				ds, err = eng.RefreshSchemas(cmd.Context(), modhouse.BaseFS(base), modhouse.Modules(modules...))
 
 				return err
 			})
@@ -194,34 +193,16 @@ func (a *app) scratch(ctx context.Context, fn func(db *sql.DB, more modhouse.New
 	if err != nil {
 		return err
 	}
-	if !c.TestEnvironment {
-		return testenv.ErrNotTestEnvironment
-	}
-	admin, err := c.Connection.Open(ctx, "")
+	more, closeAdmin, err := c.ScratchDatabases(ctx, a.logger)
 	if err != nil {
 		return err
 	}
-	defer admin.Close()
-	env := &testenv.Env{Allowed: true, Admin: admin, Open: c.Connection.Open}
-	if c.Topology.Mode == "cluster" {
-		env.Cluster = c.Topology.Cluster
-	}
-	s, err := env.Create(ctx)
+	defer func() { err = errors.Join(err, closeAdmin()) }()
+	db, drop, err := more(ctx)
 	if err != nil {
 		return err
 	}
-	a.logger.InfoContext(ctx, "scratch database", "name", s.Name)
-	defer func() { err = errors.Join(err, s.Close()) }() //nolint:contextcheck // see Scratch.Close
+	defer func() { err = errors.Join(err, drop()) }()
 
-	more := func(ctx context.Context) (*sql.DB, func() error, error) {
-		next, err := env.Create(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		a.logger.InfoContext(ctx, "scratch database", "name", next.Name)
-
-		return next.DB, next.Close, nil
-	}
-
-	return fn(s.DB, more)
+	return fn(db, more)
 }

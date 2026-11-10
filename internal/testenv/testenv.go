@@ -1,6 +1,6 @@
 // Package testenv creates scratch databases for schema refresh, consistency checks and
-// test scenarios. They exist only where the project marks the environment as
-// disposable (test_environment in modhouse.yaml).
+// modhouse check. They exist only where the project marks the environment as disposable
+// (test_environment in modhouse.yaml): the caller checks it (config.ScratchDatabases).
 package testenv
 
 import (
@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -19,8 +20,8 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// ErrNotTestEnvironment is returned by Create when the environment is not marked as a
-// test environment.
+// ErrNotTestEnvironment is returned where scratch databases are needed and the
+// environment is not marked as a test environment.
 var ErrNotTestEnvironment = errors.New("not a test environment: set test_environment: true " +
 	"(only on disposable CI or local ClickHouse) to create scratch databases")
 
@@ -32,8 +33,6 @@ type Opener func(ctx context.Context, database string) (*sql.DB, error)
 
 // Env creates scratch databases.
 type Env struct {
-	// Allowed is test_environment of the project.
-	Allowed bool
 	// Cluster is the cluster for ON CLUSTER; empty in single-node topology.
 	Cluster string
 	// Admin executes CREATE / DROP DATABASE.
@@ -42,6 +41,8 @@ type Env struct {
 	Open Opener
 	// CleanupTimeout bounds DROP DATABASE; default DefaultCleanupTimeout.
 	CleanupTimeout time.Duration
+	// Logger, when set, logs the name of every database created.
+	Logger *slog.Logger
 }
 
 // Scratch is an empty database that Close drops.
@@ -54,9 +55,6 @@ type Scratch struct {
 // Create creates an empty scratch database named modhouse_scratch_<random> and connects
 // to it.
 func (e *Env) Create(ctx context.Context) (*Scratch, error) {
-	if !e.Allowed {
-		return nil, ErrNotTestEnvironment
-	}
 	var b [6]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return nil, err
@@ -64,6 +62,9 @@ func (e *Env) Create(ctx context.Context) (*Scratch, error) {
 	s := &Scratch{Name: "modhouse_scratch_" + hex.EncodeToString(b[:]), env: e}
 	if _, err := e.Admin.ExecContext(ctx, "CREATE DATABASE "+s.Name+e.onCluster()); err != nil {
 		return nil, fmt.Errorf("create scratch database: %w", err)
+	}
+	if e.Logger != nil {
+		e.Logger.InfoContext(ctx, "scratch database", "name", s.Name)
 	}
 	db, err := e.Open(ctx, s.Name)
 	if err != nil {

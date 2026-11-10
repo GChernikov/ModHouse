@@ -37,7 +37,7 @@ func graphFS(env chtest.Env, files map[string]string) fstest.MapFS {
 func refresh(t *testing.T, env chtest.Env, fsys fstest.MapFS, opts ...modhouse.Option) (*modhouse.Dump, error) {
 	t.Helper()
 
-	return one(shopEngine(t, env, chtest.Database(t, env), fsys, opts...).RefreshSchemas(context.Background(), nil, "g"))
+	return one(shopEngine(t, env, chtest.Database(t, env), fsys, opts...).RefreshSchemas(context.Background(), modhouse.Modules("g")))
 }
 
 // problems returns the problems of a GraphError as "object: text".
@@ -404,7 +404,7 @@ func TestUnknownCreateKind(t *testing.T) {
 	})
 	d, err := one(shopEngine(t, env, db, fsys, modhouse.WithScratch(func(context.Context) (*sql.DB, func() error, error) {
 		return open(), func() error { return nil }, nil
-	})).RefreshSchemas(ctx, nil, "g"))
+	})).RefreshSchemas(ctx, modhouse.Modules("g")))
 	if err != nil {
 		t.Fatal(err)
 	}

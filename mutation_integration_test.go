@@ -119,7 +119,7 @@ func randomCase(w string, rnd *rand.Rand) string {
 // lockOf runs schema refresh of module z in a new scratch database.
 func lockOf(t *testing.T, env chtest.Env, fsys fstest.MapFS) *modhouse.Dump {
 	t.Helper()
-	d, err := one(shopEngine(t, env, chtest.Database(t, env), fsys).RefreshSchemas(context.Background(), nil, "z"))
+	d, err := one(shopEngine(t, env, chtest.Database(t, env), fsys).RefreshSchemas(context.Background(), modhouse.Modules("z")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestVarValues(t *testing.T) {
 	}
 	var first *modhouse.Dump
 	for _, mark := range []string{"", "s", "x", `it's \ ok`, `''\'`} {
-		d, err := one(engine(chtest.Database(t, env), fsys, mark).RefreshSchemas(ctx, nil, "z"))
+		d, err := one(engine(chtest.Database(t, env), fsys, mark).RefreshSchemas(ctx, modhouse.Modules("z")))
 		if err != nil {
 			t.Fatalf("refresh with MARK=%q: %v", mark, err)
 		}

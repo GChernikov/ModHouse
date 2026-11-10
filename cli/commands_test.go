@@ -226,3 +226,17 @@ func TestWrapperRulesAndEngineOptions(t *testing.T) {
 		t.Fatalf("a rule of no wrapper in the config: exit %d", code)
 	}
 }
+
+// TestCheckNeedsBaseRefAndTestEnvironment: modhouse check refuses to run without
+// --base-ref, and without test_environment before it connects anywhere.
+func TestCheckNeedsBaseRefAndTestEnvironment(t *testing.T) {
+	cfg := project(t, shop)
+	if code, _, errOut := run(t, "--config", cfg, "check"); code != cli.ExitCodeError ||
+		!strings.Contains(errOut, "base-ref") {
+		t.Errorf("without --base-ref: %d %s", code, errOut)
+	}
+	if code, _, errOut := run(t, "--config", cfg, "--dsn", "clickhouse://localhost:1/x", "check", "--base-ref",
+		"HEAD"); code != cli.ExitCodeError || !strings.Contains(errOut, "not a test environment") {
+		t.Errorf("without test_environment: %d %s", code, errOut)
+	}
+}

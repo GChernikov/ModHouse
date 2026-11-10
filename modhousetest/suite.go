@@ -116,7 +116,13 @@ func Run(t *testing.T, s *Suite) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range rep.Modules {
+	rep.subtests(t)
+}
+
+// subtests reports every module and case as a subtest.
+func (r *Report) subtests(t *testing.T) {
+	t.Helper()
+	for _, m := range r.Modules {
 		t.Run(m.Name, func(t *testing.T) {
 			for _, c := range m.Cases {
 				t.Run(c.Name, func(t *testing.T) {

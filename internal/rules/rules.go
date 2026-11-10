@@ -4,6 +4,7 @@ package rules
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
@@ -18,6 +19,20 @@ type Violation struct {
 	Path    string `json:"path,omitempty"`
 	Line    int    `json:"line,omitempty"`
 	Message string `json:"message"`
+}
+
+// String is the violation as the CLI prints it: where, what, [rule].
+func (v Violation) String() string {
+	switch {
+	case v.Path != "" && v.Line > 0:
+		return fmt.Sprintf("%s:%d: %s [%s]", v.Path, v.Line, v.Message, v.Rule)
+	case v.Path != "":
+		return fmt.Sprintf("%s: %s [%s]", v.Path, v.Message, v.Rule)
+	case v.Module != "":
+		return fmt.Sprintf("module %s: %s [%s]", v.Module, v.Message, v.Rule)
+	default:
+		return fmt.Sprintf("%s [%s]", v.Message, v.Rule)
+	}
 }
 
 // Rule is a static check of the project.

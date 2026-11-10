@@ -25,16 +25,7 @@ func printSQL(w io.Writer, sql string) {
 
 func printViolations(w io.Writer, vs []modhouse.Violation) {
 	for _, v := range vs {
-		switch {
-		case v.Path != "" && v.Line > 0:
-			fprintf(w, "%s:%d: %s [%s]\n", v.Path, v.Line, v.Message, v.Rule)
-		case v.Path != "":
-			fprintf(w, "%s: %s [%s]\n", v.Path, v.Message, v.Rule)
-		case v.Module != "":
-			fprintf(w, "module %s: %s [%s]\n", v.Module, v.Message, v.Rule)
-		default:
-			fprintf(w, "%s [%s]\n", v.Message, v.Rule)
-		}
+		fprintf(w, "%s\n", v)
 	}
 }
 
@@ -293,4 +284,42 @@ func printConsistency(w io.Writer, rep *modhousetest.ConsistencyReport) {
 		}
 	}
 	fprintf(w, "%d module(s), %d inconsistent\n", len(rep.Modules), failed)
+}
+
+// printProject prints the steps of modhouse check, each with the output of its command.
+func printProject(w io.Writer, rep *modhousetest.ProjectReport) {
+	for _, s := range rep.Steps {
+		fprintf(w, "== %s: %s\n", s.Name, strings.ReplaceAll(string(s.Status), "_", " "))
+		switch {
+		case s.Validation != nil:
+			printViolations(w, s.Validation.Violations)
+			fprintf(w, "%d violation(s) in %d module(s)\n", len(s.Validation.Violations), len(s.Validation.Modules))
+		case s.Install != nil:
+			printPlan(w, s.Install.Plan, false)
+			for _, setting := range s.Install.Settings {
+				fprintf(w, "setting of the profile, not of tier Production (production needs it too): %s\n", setting)
+			}
+		case s.Tests != nil:
+			printTests(w, s.Tests)
+		case s.Consistency != nil:
+			printConsistency(w, s.Consistency)
+		}
+		if s.Error != "" {
+			fprintf(w, "error: %s\n", s.Error)
+		}
+		if s.Hint != "" {
+			fprintf(w, "hint: %s\n", s.Hint)
+		}
+	}
+	failed := []string{}
+	for _, s := range rep.Steps {
+		if s.Status == modhousetest.StatusFailed || s.Status == modhousetest.StatusError {
+			failed = append(failed, s.Name)
+		}
+	}
+	if len(failed) == 0 {
+		fprintf(w, "all checks passed\n")
+	} else {
+		fprintf(w, "did not pass: %s\n", strings.Join(failed, ", "))
+	}
 }

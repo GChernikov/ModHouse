@@ -339,8 +339,9 @@ func Modules(names ...string) RunOption {
 	}
 }
 
-// BaseFS is the modules fs.FS at the base ref; Validate then also runs rule
-// migration_order.
+// BaseFS is the modules fs.FS at the base revision: Validate then also runs the rules
+// that compare with it (migration_order, alter_of_templated_object); InstallScratch and
+// RefreshSchemas install it before the modules of the Engine. nil is no base.
 func BaseFS(fsys fs.FS) RunOption { return func(o *runOptions) { o.base = fsys } }
 
 // SkipTags skips the schema objects with any of the tags (from policies and groups) and

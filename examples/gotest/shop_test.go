@@ -1,6 +1,7 @@
 // Package gotest shows a Go test suite for a modhouse project: it installs the modules
 // of examples/shop into a scratch database, checks schema.lock, runs the tests of the
-// modules (modhousetest) and adds an assertion written in Go.
+// modules (modhousetest) and adds an assertion written in Go; TestShopCheck runs the
+// steps of `modhouse check` (modhousetest.RunProject).
 //
 // Start the ClickHouse of examples/shop (`docker compose up -d --wait` there) and run
 //
@@ -49,7 +50,7 @@ func TestShop(t *testing.T) {
 		t.Fatal(err)
 	}
 	// InstallScratch points ${CH_DB} at the scratch database.
-	if err := eng.InstallScratch(ctx, nil); err != nil {
+	if err := eng.InstallScratch(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -80,15 +81,47 @@ func TestShop(t *testing.T) {
 	})
 }
 
-func scratch(t *testing.T, cfg *config.Config) *sql.DB {
-	t.Helper()
-	ctx := t.Context()
-	admin, err := cfg.Connection.Open(ctx, "")
+// TestShopCheck runs what `modhouse check` runs, from go test: validate, a fresh install
+// into a scratch database, the tests of the modules, check consistency — each step a
+// subtest. The base revision here is the working tree itself (no new migrations); a
+// pipeline gives the modules at the base ref of the change.
+func TestShopCheck(t *testing.T) {
+	dsn := os.Getenv("SHOP_TEST_DSN")
+	if dsn == "" {
+		t.Skip("SHOP_TEST_DSN is not set")
+	}
+	cfg, err := config.Load("../shop/modhouse.yaml", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = admin.Close() })
-	newDB := modhousetest.ScratchDatabases(admin, cfg.Topology.Cluster, cfg.Connection.Open)
+	cfg.SetDSN(dsn)
+	newDB, closeAdmin, err := cfg.ScratchDatabases(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = closeAdmin() })
+	auth, err := cfg.Connection.Auth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := os.DirFS(cfg.ModulesPath())
+	http := &modhousetest.HTTP{URL: cfg.Connection.HTTPURL, User: auth.Username, Password: auth.Password}
+	if u := os.Getenv("SHOP_TEST_HTTP_URL"); u != "" {
+		http.URL = u
+	}
+	modhousetest.RunProject(t, &modhousetest.Project{
+		Base: fsys, Head: fsys, Options: cfg.Options(), NewDatabase: newDB, HTTP: http,
+	})
+}
+
+func scratch(t *testing.T, cfg *config.Config) *sql.DB {
+	t.Helper()
+	ctx := t.Context()
+	newDB, closeAdmin, err := cfg.ScratchDatabases(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = closeAdmin() })
 	db, drop, err := newDB(ctx)
 	if err != nil {
 		t.Fatal(err)

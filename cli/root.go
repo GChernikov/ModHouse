@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/gchernikov/modhouse"
+	"github.com/gchernikov/modhouse/internal/server"
 )
 
 // Exit codes of the CLI (docs/spec/CLI.md).
@@ -113,7 +114,7 @@ func NewRootCommand(opts ...Option) *cobra.Command {
 
 // Execute runs the command and maps the result to an exit code: ExitError carries its
 // code, findings (modhouse.IsFinding) exit with ExitCodeFindings, other errors with
-// ExitCodeError.
+// ExitCodeError. An error of the server with a known code gets a hint line.
 func Execute(ctx context.Context, cmd *cobra.Command) int {
 	err := cmd.ExecuteContext(ctx)
 	if err == nil {
@@ -126,6 +127,9 @@ func Execute(ctx context.Context, cmd *cobra.Command) int {
 		printViolations(w, verr.Violations)
 	}
 	_, _ = fmt.Fprintln(w, "error:", err)
+	if hint := server.Explain(err); hint != "" {
+		_, _ = fmt.Fprintln(w, "hint:", hint)
+	}
 
 	var exitErr *ExitError
 	switch {
@@ -156,6 +160,7 @@ var (
 	errDiff       = errors.New("the databases differ")
 	errTests      = errors.New("tests failed")
 	errConsistent = errors.New("schema and migrations are not consistent")
+	errCheck      = errors.New("the checks of the project did not pass")
 )
 
 // findings returns an ExitError with ExitCodeFindings.
