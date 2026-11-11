@@ -40,6 +40,9 @@ type Config struct {
 	// Cluster is the cluster of ON CLUSTER for state DDL and of the distributed DDL
 	// queue, with macros expanded; "" in single topology.
 	Cluster string
+	// DDLQueue is the Keeper path of the distributed DDL queue (distributed_ddl.path of
+	// the server); "" is DefaultDDLQueue.
+	DDLQueue string
 	// Engine of the state tables; "{table}" is replaced with the table name.
 	Engine string
 	// InsertQuorum of state writes in cluster topology: > 0 as given, 0 the number of
@@ -96,9 +99,9 @@ const CommentSetting = "log_comment"
 var ErrCommentOverride = errors.New(CommentSetting + " marks the statements of modhouse and cannot be set")
 
 // Marker is the log_comment of the statements modhouse sends: a JSON object with the
-// tool, the database and, for user SQL, the file. Queued distributed DDL keeps it in
-// system.distributed_ddl_queue.settings, which is how UnfinishedDDL finds the tasks of
-// the database without parsing their query text; query_log shows it too.
+// tool, the database and, for user SQL, the file. Queued distributed DDL keeps it in the
+// settings of its entry, which is how UnfinishedDDL finds the tasks of the database
+// without parsing their query text; query_log shows it too.
 func Marker(database, file string) string {
 	m := struct {
 		Tool     string `json:"tool"`

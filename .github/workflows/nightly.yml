@@ -13,6 +13,9 @@ permissions:
 
 env:
   MODHOUSE_EXAMPLES_BASE_REF: HEAD~1
+  # the corpus checks consistency from a random migration of each history (a failure
+  # logs the MODHOUSE_TEST_SEED that repeats it); pull requests take the middle one
+  MODHOUSE_CORPUS_RANDOM_CUT: "1"
 
 jobs:
   integration:
@@ -36,10 +39,36 @@ jobs:
           go-version-file: go.mod
       - run: make up
       - run: make test-integration
-      - run: make test-corpus
       - if: matrix.topology == 'cluster'
         run: make test-fault
       - run: make test-e2e
+      - if: failure()
+        run: docker compose -f docker/${{ matrix.topology }}/compose.yml -p modhouse-${{ matrix.topology }} logs --tail 200
+      - if: always()
+        run: make down
+
+  corpus:
+    # The foreign schemas of the corpus (docs/research/CORPUS.md), a job of its own since
+    # H13b: with the data step and consistency from the middle of each history it took
+    # more than the rest of an integration job.
+    name: "library: corpus (${{ matrix.clickhouse }}, ${{ matrix.topology }})"
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.clickhouse == 'head' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        clickhouse: ["25.8", "26.9", "head"]
+        topology: [single, cluster]
+    env:
+      CH_VERSION: ${{ matrix.clickhouse }}
+      TOPOLOGY: ${{ matrix.topology }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make up
+      - run: make test-corpus
       - if: failure()
         run: docker compose -f docker/${{ matrix.topology }}/compose.yml -p modhouse-${{ matrix.topology }} logs --tail 200
       - if: always()

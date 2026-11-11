@@ -74,7 +74,7 @@ test-fault:
 # pinned commits into MODHOUSE_CORPUS_CACHE (default: the user cache directory).
 .PHONY: test-corpus
 test-corpus:
-	$(V)$(TEST_ENV) go test -tags integration,corpus -count=1 -v -run '^TestCorpus$$' .
+	$(V)$(TEST_ENV) go test -tags integration,corpus -count=1 -timeout 45m -v -run '^TestCorpus$$' .
 
 .PHONY: test-e2e test-e2e-run
 test-e2e: build
@@ -166,12 +166,15 @@ snapshot:
 # CI_TOPOLOGIES=cluster`; CI_EXAMPLES=0 skips test-examples, which runs as one more
 # environment, and CI_CROSS=0 skips test-cross (one more environment). CI_CONFIGS lists
 # the environments of the server-config matrix as config:version:topology
-# (SERVER_CONFIG, docker/<config>); empty skips them. Offsets of the ports start at 10,
+# (SERVER_CONFIG, docker/<config>); empty skips them. CI_CORPUS lists the environments
+# of the corpus as version:topology (its own job since H13b: the matrix of the PR runs it
+# on every release, ci-local on these); empty skips it. Offsets of the ports start at 10,
 # so `make up` (offset 0) runs beside ci-local. The GoReleaser snapshot is not part of
 # it: `make snapshot`.
 CI_VERSIONS   ?= 25.5 26.3 26.8 26.10
 CI_TOPOLOGIES ?= single cluster
 CI_CONFIGS    ?= odd:25.5:cluster eager:26.10:single
+CI_CORPUS     ?= 26.3:single 26.3:cluster 26.10:single 26.10:cluster
 CI_JOBS       ?= 8
 CI_EXAMPLES   ?= 1
 CI_CROSS      ?= 1
@@ -185,18 +188,21 @@ ci-library:
 ci-project: build
 	$(V)$(MAKE) --no-print-directory test-examples-run
 
-.PHONY: ci-local ci-env
-# Each line given to xargs: server config (- for none) or examples / cross, version,
+.PHONY: ci-local ci-env ci-corpus-env
+# Each line given to xargs: server config (- for none) or examples / cross / corpus, version,
 # topology, index of the environment.
 ci-local: lint test build
 	$(V)mkdir -p .ci-local
 	$(V){ i=1; for v in $(CI_VERSIONS); do for t in $(CI_TOPOLOGIES); do echo "- $$v $$t $$i"; i=$$((i + 1)); done; done; \
 	for c in $(CI_CONFIGS); do echo "$$c $$i" | tr : ' '; i=$$((i + 1)); done; \
+	for c in $(CI_CORPUS); do echo "corpus:$$c $$i" | tr : ' '; i=$$((i + 1)); done; \
 	if [ "$(CI_EXAMPLES)" = 1 ]; then echo "examples - - $$i"; i=$$((i + 1)); fi; \
 	if [ "$(CI_CROSS)" = 1 ]; then echo "cross - - $$i"; fi; } | \
 	xargs -P $(CI_JOBS) -L 1 sh -c 's=$$(date +%s); \
 		if [ $$0 = examples ]; then target=test-examples-run; name="examples/shop"; log=examples-shop; \
 		elif [ $$0 = cross ]; then target=test-cross; name="cross-version schema.lock"; log=cross-versions; \
+		elif [ $$0 = corpus ]; then target="ci-corpus-env CH_VERSION=$$1 TOPOLOGY=$$2"; \
+			name="corpus, ClickHouse $$1, $$2"; log=corpus-$$1-$$2; \
 		elif [ $$0 = - ]; then target="ci-env CH_VERSION=$$1 TOPOLOGY=$$2"; name="ClickHouse $$1, $$2"; \
 			log=$$1-$$2; \
 		else target="ci-env SERVER_CONFIG=$$0 CH_VERSION=$$1 TOPOLOGY=$$2"; \
@@ -208,11 +214,16 @@ ci-local: lint test build
 		else echo "=== FAIL $$name ($$log)"; tail -40 $$log; exit 1; fi' \
 	&& echo "=== ci-local: all green"
 
-# ci-env: one environment of the matrix: up, integration, corpus (default server
-# configuration only: the schemas of the corpus assume it) and e2e tests, down (always).
+# ci-env: one environment of the matrix: up, integration and e2e tests, down (always).
+# ci-corpus-env: one environment of the corpus (default server configuration: the
+# schemas of the corpus assume it).
 ci-env:
 	$(V)$(MAKE) --no-print-directory up; status=0; \
-	$(MAKE) --no-print-directory test-integration $(if $(SERVER_CONFIG),,test-corpus) \
+	$(MAKE) --no-print-directory test-integration \
 		$(if $(filter cluster,$(TOPOLOGY)),test-fault) test-e2e-run \
 		|| status=$$?; \
+	$(MAKE) --no-print-directory down; exit $$status
+ci-corpus-env:
+	$(V)$(MAKE) --no-print-directory up; status=0; \
+	$(MAKE) --no-print-directory test-corpus || status=$$?; \
 	$(MAKE) --no-print-directory down; exit $$status

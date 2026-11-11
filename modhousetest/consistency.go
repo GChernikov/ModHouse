@@ -114,7 +114,8 @@ func (r *ConsistencyReport) subtests(t *testing.T) {
 
 // Problems describes every difference of the module, one per item.
 func (m *ModuleConsistency) Problems() []string {
-	out := make([]string, 0, len(m.Diff.OnlySource)+len(m.Diff.OnlyTarget)+len(m.Diff.Different)+len(m.SchemaLock))
+	out := make([]string, 0, len(m.Diff.OnlySource)+len(m.Diff.OnlyTarget)+len(m.Diff.Different)+len(m.Diff.Fires)+
+		len(m.SchemaLock))
 	for _, n := range m.Diff.OnlySource {
 		out = append(out, fmt.Sprintf("object %s: present after upgrade but missing in the fresh schema", n))
 	}
@@ -129,11 +130,23 @@ func (m *ModuleConsistency) Problems() []string {
 		}
 		out = append(out, p)
 	}
+	for _, f := range m.Diff.Fires {
+		out = append(out, fmt.Sprintf("view %s: fires on %s after upgrade but on %s in the fresh schema (the DDL "+
+			"does not show it: system.tables.dependencies_table)", f.View, tableList(f.Source), tableList(f.Target)))
+	}
 	for _, p := range m.SchemaLock {
 		out = append(out, "schema.lock: "+p)
 	}
 
 	return out
+}
+
+func tableList(tables []string) string {
+	if len(tables) == 0 {
+		return "no table"
+	}
+
+	return strings.Join(tables, ", ")
 }
 
 // ErrNoScratch is returned by Check without NewDatabase.
@@ -321,6 +334,7 @@ func newReports(inv *modhouse.Inventory, into string) *reports {
 		r.index[n] = i
 		r.list = append(r.list, ModuleConsistency{Name: n, Diff: &modhouse.DiffReport{
 			OnlySource: []string{}, OnlyTarget: []string{}, Different: []modhouse.DDLDiff{},
+			Fires: []modhouse.FiresDiff{},
 		}})
 	}
 
@@ -357,6 +371,11 @@ func (r *reports) addDiff(diff *modhouse.DiffReport, owner func(string) *ModuleC
 		m := owner(d.Object)
 		m.Diff.Different = append(m.Diff.Different, d)
 		differs[d.Object] = true
+	}
+	for _, f := range diff.Fires {
+		m := owner(f.View)
+		m.Diff.Fires = append(m.Diff.Fires, f)
+		differs[f.View] = true
 	}
 	for n := range fresh {
 		if !differs[n] {

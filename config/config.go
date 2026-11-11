@@ -73,6 +73,7 @@ type Topology struct {
 	StateEngine  string            `yaml:"state_engine"`
 	InsertQuorum *int              `yaml:"insert_quorum"` // nil: replicas of the versions table; 0: off
 	Settings     map[string]string `yaml:"settings"`
+	DDLQueuePath string            `yaml:"ddl_queue_path"`
 }
 
 // State names the state tables.

@@ -71,31 +71,71 @@ func TestPlaceholders(t *testing.T) {
 }
 
 func TestRetryKeeper(t *testing.T) {
-	keeperBackoff = time.Millisecond
+	keeperBackoff, keeperBudget = time.Millisecond, 50*time.Millisecond
 	keeper := &clickhouse.Exception{Code: codeKeeperException, Message: "Transaction failed (No node)"}
 	other := &clickhouse.Exception{Code: 60, Message: "Unknown table"}
 	for name, tc := range map[string]struct {
-		errs  []error
+		errs []error // then Keeper errors
+		// calls is the number of calls; 0: more than one, until the budget is spent
 		calls int
 		want  error
 	}{
 		"ok":                   {errs: []error{nil}, calls: 1},
 		"keeper then ok":       {errs: []error{keeper, keeper, nil}, calls: 3},
 		"other is not retried": {errs: []error{other, nil}, calls: 1, want: other},
-		"keeper every time": {
-			errs: append(slices.Repeat([]error{keeper}, keeperRetries), nil), calls: keeperRetries, want: keeper,
-		},
+		"keeper every time":    {want: keeper},
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls := 0
 			err := retryKeeper(t.Context(), func() error {
 				calls++
+				if calls > len(tc.errs) {
+					return keeper
+				}
 
 				return tc.errs[calls-1]
 			})
-			if calls != tc.calls || !errors.Is(err, tc.want) {
+			if (tc.calls > 0 && calls != tc.calls) || (tc.calls == 0 && calls < 2) || !errors.Is(err, tc.want) {
 				t.Fatalf("calls %d, err %v; want %d, %v", calls, err, tc.calls, tc.want)
 			}
 		})
+	}
+}
+
+// TestParseDDLEntry: the text of a queue entry as Keeper keeps it (version 5, 25.5): the
+// query unescaped, the hosts, the marker of the database from the log_comment among other
+// settings; another database, another tool or no marker is not ours.
+func TestParseDDLEntry(t *testing.T) {
+	entry := func(settings string) string {
+		return "version: 5\n" +
+			"query: CREATE TABLE IF NOT EXISTS db.t UUID \\'bb17\\' ON CLUSTER c (`x` UInt8) ENGINE = Memory\n" +
+			"hosts: ['ch1:9000','ch2:9000']\n" +
+			"initiator: ch1:9000\n" +
+			"settings: " + settings + "\n" +
+			"tracing: 00000000-0000-0000-0000-000000000000\n0\n\n0\ninitial_query_id: d03b\n"
+	}
+	e, ok := parseDDLEntry(entry(`alter_sync = 2, log_comment = '{"tool":"modhouse","database":"db","file":"a/b.sql"}'`), "db")
+	if !ok {
+		t.Fatal("not recognized as an entry of db")
+	}
+	if want := "CREATE TABLE IF NOT EXISTS db.t UUID 'bb17' ON CLUSTER c (`x` UInt8) ENGINE = Memory"; e.query != want {
+		t.Errorf("query %q, want %q", e.query, want)
+	}
+	if !slices.Equal(e.hosts, []string{"ch1:9000", "ch2:9000"}) {
+		t.Errorf("hosts %q", e.hosts)
+	}
+	for _, settings := range []string{
+		`log_comment = '{"tool":"modhouse","database":"other"}'`,
+		`log_comment = '{"tool":"other","database":"db"}'`,
+		`alter_sync = 2`,
+		`log_comment = 'not json'`,
+	} {
+		if _, ok := parseDDLEntry(entry(settings), "db"); ok {
+			t.Errorf("%s: recognized as an entry of db", settings)
+		}
+	}
+	quoted := `log_comment = '{"tool":"modhouse","database":"it\'s"}'`
+	if _, ok := parseDDLEntry(entry(quoted), "it's"); !ok {
+		t.Error("a database with a quote is not recognized")
 	}
 }

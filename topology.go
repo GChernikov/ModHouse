@@ -1,5 +1,7 @@
 package modhouse
 
+import "github.com/gchernikov/modhouse/internal/state"
+
 // Topology describes how modhouse talks to ClickHouse (docs/DESIGN.md, "Topology").
 // User SQL is never rewritten; the topology affects the state tables, the on_cluster
 // rule and verification.
@@ -18,7 +20,14 @@ type Topology struct {
 	// user SQL (for example distributed_ddl_task_timeout). In cluster topology
 	// distributed_ddl_output_mode is always 'throw'; New rejects another value.
 	Settings map[string]string
+	// DDLQueuePath is the Keeper path of the distributed DDL queue (distributed_ddl.path
+	// in the configuration of the server), read for unfinished DDL of the database; empty
+	// is DefaultDDLQueuePath.
+	DDLQueuePath string
 }
+
+// DefaultDDLQueuePath is distributed_ddl.path of a server that does not set it.
+const DefaultDDLQueuePath = state.DefaultDDLQueue
 
 // NoInsertQuorum as Topology.InsertQuorum writes the state without insert_quorum.
 const NoInsertQuorum = -1

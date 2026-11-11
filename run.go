@@ -78,6 +78,7 @@ func (e *Engine) stateConfig(srv *server.Info) state.Config {
 		},
 		Database:     srv.Database,
 		Cluster:      srv.Cluster,
+		DDLQueue:     t.DDLQueuePath,
 		Engine:       t.Engine(),
 		InsertQuorum: t.InsertQuorum,
 		Settings:     t.Settings,

@@ -63,7 +63,9 @@ func (c *Config) Options() []modhouse.Option {
 }
 
 func (c *Config) topology() modhouse.Topology {
-	t := modhouse.Topology{StateEngine: c.Topology.StateEngine, Settings: c.Topology.Settings}
+	t := modhouse.Topology{
+		StateEngine: c.Topology.StateEngine, Settings: c.Topology.Settings, DDLQueuePath: c.Topology.DDLQueuePath,
+	}
 	switch q := c.Topology.InsertQuorum; {
 	case q == nil:
 	case *q == 0:

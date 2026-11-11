@@ -210,7 +210,11 @@ func execMigrations(t *testing.T, db *sql.DB, migrations fstest.MapFS) {
 //     history of its object;
 //  4. check consistency: the migrations replayed by modhouse equal a fresh install;
 //  5. a fresh install into database B equals A (diff);
-//  6. adopt of A with the lock (no scratch database) passes.
+//  6. adopt of A with the lock (no scratch database) passes;
+//  7. the same generated rows give the same data in A and B (corpus_data_integration_test.go);
+//  8. check consistency from the middle of the history: schema/ of the first half of the
+//     migrations (a random cut in the nightly run) upgraded by the rest equals a fresh
+//     install.
 func TestCorpus(t *testing.T) {
 	env := chtest.LoadEnv(t)
 	for _, s := range corpus {
@@ -303,6 +307,37 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	if err := engine(a, head).CheckSchemaLock(ctx); err != nil {
 		t.Errorf("adopt check: %v", err)
 	}
+
+	// 7. the same rows give the same data in A and B; a fresh install with the views on
+	// the roots detached must differ.
+	control := chtest.Database(t, env)
+	if _, err := engine(control, head).Install(ctx); err != nil {
+		t.Fatalf("install of the data control: %v", err)
+	}
+	sameData(t, s.name, a, b, control)
+
+	// 8. check consistency from the middle of the history: schema/ written from the first
+	// k migrations is the base.
+	paths := sortedPaths(migrations)
+	if len(paths) < 4 {
+		return
+	}
+	k := cut(t, len(paths))
+	half := fstest.MapFS{}
+	for _, p := range paths[:k] {
+		half[p] = migrations[p]
+	}
+	middle, err := one(engine(chtest.Database(t, env), half).RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("c")))
+	if err != nil {
+		t.Fatalf("schema refresh of the first %d of %d migrations: %v", k, len(paths), explain(err))
+	}
+	t.Logf("consistency from migration %d of %d (%s)", k, len(paths), paths[k-1])
+	modhousetest.RunConsistency(t, &modhousetest.Consistency{
+		Base: withDump(half, middle), Head: head, Options: copts,
+		NewDatabase: func(context.Context) (*sql.DB, func() error, error) {
+			return chtest.Database(t, env), func() error { return nil }, nil //nolint:contextcheck // the database lives as long as the test
+		},
+	})
 }
 
 // explain lists the violations of a ValidationError.

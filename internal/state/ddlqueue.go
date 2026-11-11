@@ -1,20 +1,27 @@
 package state
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// DDLTask is an unfinished entry of system.distributed_ddl_queue on one host.
+// DDLTask is an unfinished task of the distributed DDL queue on one host.
 type DDLTask struct {
-	Entry  string
-	Host   string
+	Entry string
+	Host  string
+	// Status is Active (the host runs it) or Inactive (the host has not taken it).
 	Status string
 	Query  string
 }
@@ -35,82 +42,193 @@ func (e *PendingDDLError) Error() string {
 	return b.String()
 }
 
-// UnfinishedDDL lists entries of system.distributed_ddl_queue of the cluster that are
-// not finished on some host and were sent by modhouse for the connection database: the
-// log_comment of the entry's settings is a Marker of the database. Empty in single
-// topology.
+// DefaultDDLQueue is distributed_ddl.path of a server that does not set it.
+const DefaultDDLQueue = "/clickhouse/task_queue/ddl"
+
+// ErrDDLQueue is returned when the distributed DDL queue is not at Config.DDLQueue.
+var ErrDDLQueue = errors.New("the distributed DDL queue is not in Keeper at this path; " +
+	"set topology.ddl_queue_path to distributed_ddl.path of the server")
+
+// UnfinishedDDL lists the tasks of the distributed DDL queue that some host has not
+// finished and that modhouse sent for the connection database: the log_comment of the
+// settings of the entry is a Marker of the database. Empty in single topology.
+//
+// The queue is read from Keeper through system.zookeeper, not system.distributed_ddl_queue:
+// up to 25.x that table reads every node of the queue in one transaction and fails with
+// "No node" while ClickHouse removes old tasks (more than distributed_ddl.max_tasks_in_queue),
+// which on a busy cluster is minutes at a time; system.zookeeper skips a vanished node.
+// The entries of other tools and databases are not read past their text.
 func (s *Store) UnfinishedDDL(ctx context.Context) ([]DDLTask, error) {
 	if !s.cluster() {
 		return nil, nil
 	}
-	q := `SELECT entry, ifNull(host, ''), toString(status), query
-FROM system.distributed_ddl_queue
-WHERE cluster = ? AND status IN ('Inactive', 'Active')
-  AND JSONExtractString(settings['` + CommentSetting + `'], 'tool') = 'modhouse'
-  AND JSONExtractString(settings['` + CommentSetting + `'], 'database') = currentDatabase()
-ORDER BY entry, host`
 	var (
 		out []DDLTask
 		err error
 	)
 	err = retryKeeper(ctx, func() error {
-		out, err = s.readDDLQueue(ctx, q, s.cfg.Cluster)
+		out, err = s.readDDLQueue(ctx)
 
 		return err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("read system.distributed_ddl_queue: %w", err)
+		return nil, fmt.Errorf("read the distributed DDL queue %s: %w", s.queue(), err)
 	}
 
 	return out, nil
 }
 
-func (s *Store) readDDLQueue(ctx context.Context, q, cluster string) ([]DDLTask, error) {
-	rows, err := s.db.QueryContext(ctx, q, cluster)
+func (s *Store) queue() string { return cmp.Or(s.cfg.DDLQueue, DefaultDDLQueue) }
+
+func (s *Store) readDDLQueue(ctx context.Context) ([]DDLTask, error) {
+	queue := s.queue()
+	var n uint64
+	if err := s.db.QueryRowContext(ctx, "SELECT count() FROM system.zookeeper WHERE path = ? AND name = ?",
+		path.Dir(queue), path.Base(queue)).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, ErrDDLQueue
+	}
+	entries, err := s.ownEntries(ctx, queue)
+	if err != nil || len(entries) == 0 {
+		return nil, err
+	}
+	paths := make([]string, 0, 2*len(entries))
+	for _, e := range entries {
+		paths = append(paths, sqlfile.QuoteString(queue+"/"+e.name+"/finished"),
+			sqlfile.QuoteString(queue+"/"+e.name+"/active"))
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT path, name FROM system.zookeeper WHERE path IN ("+
+		strings.Join(paths, ", ")+")")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []DDLTask
+	done := make(map[string]bool)
 	for rows.Next() {
-		var t DDLTask
-		if err := rows.Scan(&t.Entry, &t.Host, &t.Status, &t.Query); err != nil {
+		var p, host string
+		if err := rows.Scan(&p, &host); err != nil {
 			return nil, err
 		}
-		out = append(out, t)
+		done[p+"/"+host] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []DDLTask
+	for _, e := range entries {
+		for _, h := range e.hosts {
+			if done[queue+"/"+e.name+"/finished/"+h] {
+				continue
+			}
+			status := "Inactive"
+			if done[queue+"/"+e.name+"/active/"+h] {
+				status = "Active"
+			}
+			out = append(out, DDLTask{Entry: e.name, Host: h, Status: status, Query: e.query})
+		}
+	}
+
+	return out, nil
+}
+
+// ddlEntry is a task of the distributed DDL queue: the node and the parts of its text
+// (DDLLogEntry: "key: value" lines) modhouse reads.
+type ddlEntry struct {
+	name, query string
+	hosts       []string
+}
+
+// ownEntries returns the entries of the queue marked for the connection database, by
+// name.
+func (s *Store) ownEntries(ctx context.Context, queue string) ([]ddlEntry, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT name, value FROM system.zookeeper WHERE path = ? "+
+		"AND position(value, '\"tool\":\"modhouse\"') > 0 ORDER BY name", queue)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ddlEntry
+	for rows.Next() {
+		var name, value string
+		if err := rows.Scan(&name, &value); err != nil {
+			return nil, err
+		}
+		if e, ok := parseDDLEntry(value, s.cfg.Database); ok {
+			e.name = name
+			out = append(out, e)
+		}
 	}
 
 	return out, rows.Err()
 }
 
+// quotedRe matches a literal quoted with ' and backslash escapes.
+var quotedRe = regexp.MustCompile(`'(?:[^'\\]|\\.)*'`)
+
+// parseDDLEntry reads the query, the hosts and the log_comment of the text of a queue
+// entry; ok when the log_comment is a Marker of database.
+func parseDDLEntry(text, database string) (ddlEntry, bool) {
+	var (
+		e      ddlEntry
+		marked bool
+	)
+	for line := range strings.SplitSeq(text, "\n") {
+		key, value, _ := strings.Cut(line, ": ")
+		switch key {
+		case "query":
+			e.query = sqlfile.Unquote("'" + value + "'")
+		case "hosts":
+			for _, h := range quotedRe.FindAllString(value, -1) {
+				e.hosts = append(e.hosts, sqlfile.Unquote(h))
+			}
+		case "settings":
+			_, comment, ok := strings.Cut(value, CommentSetting+" = ")
+			if lit := quotedRe.FindString(comment); ok && strings.HasPrefix(comment, lit) && lit != "" {
+				var m struct {
+					Tool     string `json:"tool"`
+					Database string `json:"database"`
+				}
+				marked = json.Unmarshal([]byte(sqlfile.Unquote(lit)), &m) == nil && m.Tool == "modhouse" &&
+					m.Database == database
+			}
+		}
+	}
+
+	return e, marked
+}
+
 // codeKeeperException is ClickHouse's KEEPER_EXCEPTION.
 const codeKeeperException = 999
 
-// keeperRetries bounds the attempts of retryKeeper; keeperBackoff is the pause before
-// the second attempt and grows linearly.
+// keeperBudget bounds the time retryKeeper retries for; keeperBackoff is the pause
+// before the second attempt, growing linearly up to keeperMaxBackoff.
 var (
-	keeperRetries = 10
-	keeperBackoff = 200 * time.Millisecond
+	keeperBudget     = time.Minute
+	keeperBackoff    = 200 * time.Millisecond
+	keeperMaxBackoff = 2 * time.Second
 )
 
-// retryKeeper runs fn again after a Keeper error. Reading system.distributed_ddl_queue
-// lists the task nodes and then reads each one; ClickHouse removes old tasks meanwhile
-// (more than distributed_ddl.max_tasks_in_queue, default 1000), and the read fails with
-// "No node". The next read does not see the removed task.
+// retryKeeper runs fn again after a Keeper error (a connection lost, a session expired),
+// for up to keeperBudget.
 func retryKeeper(ctx context.Context, fn func() error) error {
-	var err error
-	for i := range keeperRetries {
-		if err = fn(); err == nil || !isKeeperError(err) || i == keeperRetries-1 {
+	start := time.Now()
+	for i := 1; ; i++ {
+		err := fn()
+		if err == nil || !isKeeperError(err) {
+			return err
+		}
+		pause := min(time.Duration(i)*keeperBackoff, keeperMaxBackoff)
+		if time.Since(start)+pause > keeperBudget {
 			return err
 		}
 		select {
 		case <-ctx.Done():
 			return context.Cause(ctx)
-		case <-time.After(time.Duration(i+1) * keeperBackoff):
+		case <-time.After(pause):
 		}
 	}
-
-	return err
 }
 
 func isKeeperError(err error) bool {

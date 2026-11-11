@@ -63,6 +63,40 @@ ORDER BY name`)
 	return out, nil
 }
 
+// FiresOn maps every view of the current database that an insert into a table of the
+// database fires to those tables, sorted: system.tables.dependencies_table, an edge the
+// DDL of the view does not show (a view dropped without SYNC and re-created has been
+// seen without it).
+func FiresOn(ctx context.Context, c Conn) (map[string][]string, error) {
+	rows, err := c.QueryContext(ctx, `SELECT name,
+    arrayFilter((n, d) -> d = database, dependencies_table, dependencies_database)
+FROM system.tables
+WHERE database = currentDatabase() AND NOT is_temporary
+ORDER BY name`)
+	if err != nil {
+		return nil, fmt.Errorf("read dependencies: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string][]string)
+	for rows.Next() {
+		var (
+			table string
+			views []string
+		)
+		if err := rows.Scan(&table, &views); err != nil {
+			return nil, fmt.Errorf("read dependencies: %w", err)
+		}
+		for _, v := range views {
+			out[v] = append(out[v], table)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read dependencies: %w", err)
+	}
+
+	return out, nil
+}
+
 // ReadSettings are pinned on every read of DDL text (SHOW CREATE, create_table_query),
 // so that the text does not depend on the profile of the user: multi-line named Tuple
 // and Map types (25.x+), table UUIDs, displayed secrets, the quoting of identifiers.

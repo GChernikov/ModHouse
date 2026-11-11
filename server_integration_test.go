@@ -231,13 +231,14 @@ func TestDDLMarkedForTheQueue(t *testing.T) {
 		t.Skip("needs cluster topology")
 	}
 	install(t, f.engine(t))
+	// The entries in Keeper (state.UnfinishedDDL reads them there): "settings: …,
+	// log_comment = '{…}'" in their text.
+	marker := `log_comment = '{"tool":"modhouse","database":"` + dbName(t, f.db) + `"`
 	var state, user uint64
 	err := f.db.QueryRowContext(t.Context(), `SELECT
-    countIf(JSONExtractString(settings['log_comment'], 'file') = ''),
-    countIf(JSONExtractString(settings['log_comment'], 'file') LIKE 'core/%')
-FROM system.distributed_ddl_queue
-WHERE JSONExtractString(settings['log_comment'], 'tool') = 'modhouse'
-  AND JSONExtractString(settings['log_comment'], 'database') = currentDatabase()`).Scan(&state, &user)
+    countIf(position(value, ?) > 0 AND position(value, '"file":') = 0),
+    countIf(position(value, ?) > 0 AND position(value, '"file":"core/') > 0)
+FROM system.zookeeper WHERE path = ?`, marker, marker, modhouse.DefaultDDLQueuePath).Scan(&state, &user)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -224,8 +224,12 @@ func printDiff(w io.Writer, rep *modhouse.DiffReport) {
 	for _, d := range rep.Different {
 		fprintf(w, "different: %s (- source, + target)\n  %s\n", d.Object, strings.ReplaceAll(d.Diff, "\n", "\n  "))
 	}
-	fprintf(w, "%d matching, %d only in source, %d only in target, %d different\n", rep.Matching,
-		len(rep.OnlySource), len(rep.OnlyTarget), len(rep.Different))
+	for _, f := range rep.Fires {
+		fprintf(w, "fires differently: %s fires on [%s] in source, on [%s] in target\n", f.View,
+			strings.Join(f.Source, ", "), strings.Join(f.Target, ", "))
+	}
+	fprintf(w, "%d matching, %d only in source, %d only in target, %d different, %d firing differently\n",
+		rep.Matching, len(rep.OnlySource), len(rep.OnlyTarget), len(rep.Different), len(rep.Fires))
 }
 
 func firstLine(s string) string {
