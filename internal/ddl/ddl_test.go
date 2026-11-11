@@ -642,3 +642,22 @@ func TestDropImplicitIndexes(t *testing.T) {
 		t.Errorf("Normalise:\n%s", got)
 	}
 }
+
+// TestFiresOn: only materialized views fire; a plain view listed among the dependents
+// of a table (ClickHouse PR #92472) gets no edge.
+func TestFiresOn(t *testing.T) {
+	t.Parallel()
+	got := firesOn(map[string][]string{
+		"t2": {"mv", "v"},
+		"t1": {"mv"},
+		"k":  {"mv_k", "v_k"},
+		"mv": nil,
+	}, map[string]string{
+		"t1": "MergeTree", "t2": "MergeTree", "k": "Kafka",
+		"mv": engineMV, "mv_k": engineMV, "v": "View", "v_k": "View",
+	})
+	want := map[string][]string{"mv": {"t1", "t2"}, "mv_k": {"k"}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("firesOn = %v, want %v", got, want)
+	}
+}

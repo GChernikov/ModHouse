@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
@@ -63,38 +65,53 @@ ORDER BY name`)
 	return out, nil
 }
 
-// FiresOn maps every view of the current database that an insert into a table of the
-// database fires to those tables, sorted: system.tables.dependencies_table, an edge the
-// DDL of the view does not show (a view dropped without SYNC and re-created has been
-// seen without it).
+// FiresOn maps every materialized view of the current database that an insert into a
+// table of the database fires to those tables, sorted: system.tables.dependencies_table,
+// an edge the DDL of the view does not show (a view dropped without SYNC and re-created
+// has been seen without it).
 func FiresOn(ctx context.Context, c Conn) (map[string][]string, error) {
-	rows, err := c.QueryContext(ctx, `SELECT name,
+	rows, err := c.QueryContext(ctx, `SELECT name, engine,
     arrayFilter((n, d) -> d = database, dependencies_table, dependencies_database)
 FROM system.tables
-WHERE database = currentDatabase() AND NOT is_temporary
-ORDER BY name`)
+WHERE database = currentDatabase() AND NOT is_temporary`)
 	if err != nil {
 		return nil, fmt.Errorf("read dependencies: %w", err)
 	}
 	defer rows.Close()
-	out := make(map[string][]string)
+	engines := make(map[string]string)
+	dependents := make(map[string][]string)
 	for rows.Next() {
 		var (
-			table string
-			views []string
+			table, engine string
+			views         []string
 		)
-		if err := rows.Scan(&table, &views); err != nil {
+		if err := rows.Scan(&table, &engine, &views); err != nil {
 			return nil, fmt.Errorf("read dependencies: %w", err)
 		}
-		for _, v := range views {
-			out[v] = append(out[v], table)
-		}
+		engines[table], dependents[table] = engine, views
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read dependencies: %w", err)
 	}
 
-	return out, nil
+	return firesOn(dependents, engines), nil
+}
+
+// firesOn reverses the dependents of each table (system.tables.dependencies_table) into
+// the tables each materialized view fires on, sorted. Only materialized views fire: a
+// server may list plain views there too (ClickHouse PR #92472, "Show views in
+// dependencies in system.tables"), which an insert never fires.
+func firesOn(dependents map[string][]string, engines map[string]string) map[string][]string {
+	out := make(map[string][]string)
+	for _, table := range slices.Sorted(maps.Keys(dependents)) {
+		for _, v := range dependents[table] {
+			if engines[v] == engineMV {
+				out[v] = append(out[v], table)
+			}
+		}
+	}
+
+	return out
 }
 
 // ReadSettings are pinned on every read of DDL text (SHOW CREATE, create_table_query),

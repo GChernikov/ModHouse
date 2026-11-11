@@ -150,12 +150,12 @@ ORDER BY name`)
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read graph: %w", err)
 	}
-	for _, name := range g.Names() {
-		for _, d := range dependents[name] {
-			if mv, ok := g.Objects[d]; ok {
-				mv.FiresOn = append(mv.FiresOn, name)
-			}
-		}
+	engines := make(map[string]string, len(g.Objects))
+	for name, o := range g.Objects {
+		engines[name] = o.Engine
+	}
+	for mv, tables := range firesOn(dependents, engines) {
+		g.Objects[mv].FiresOn = tables
 	}
 	for _, o := range g.Objects {
 		g.scan(o)
