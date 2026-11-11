@@ -147,6 +147,7 @@ func TestTransform(t *testing.T) {
 			DB: "probe", Name: name, Objects: objects, OnCluster: "{cluster}", Rules: []Rule{broker, topic, pw},
 		}
 	}
+	written := "'/x/{shard}/{database}/{table}', '{replica}'"
 	cases := []struct {
 		name string
 		in   string
@@ -161,6 +162,38 @@ func TestTransform(t *testing.T) {
 			TransformOptions{DB: "probe", Name: "t1", Objects: objects, ReplicatedArgs: "'/t/{table}', '{replica}'"},
 			"CREATE TABLE IF NOT EXISTS t1\n(\n    `id` UInt64,\n    `v` UInt32\n)\n" +
 				"ENGINE = ReplicatedReplacingMergeTree('/t/{table}', '{replica}', v)\nORDER BY id\nSETTINGS index_granularity = 8192;\n",
+		},
+		{
+			"omit defaults", showTable,
+			TransformOptions{
+				DB: "probe", Name: "t1", Objects: objects, ReplicatedArgs: OmitReplicatedArgs,
+				ReplicaDefaults: [2]string{"/clickhouse/{cluster}/{shard}/{database}/{table}-{uuid}", "{replica}"},
+			},
+			"CREATE TABLE IF NOT EXISTS t1\n(\n    `id` UInt64,\n    `v` UInt32\n)\n" +
+				"ENGINE = ReplicatedReplacingMergeTree(v)\nORDER BY id\nSETTINGS index_granularity = 8192;\n",
+		},
+		{
+			"omit, not defaults", showTable,
+			TransformOptions{
+				DB: "probe", Name: "t1", Objects: objects, ReplicatedArgs: OmitReplicatedArgs,
+				ReplicaDefaults: [2]string{"/clickhouse/tables/{uuid}/{shard}", "{replica}"},
+			},
+			"CREATE TABLE IF NOT EXISTS t1\n(\n    `id` UInt64,\n    `v` UInt32\n)\n" +
+				"ENGINE = ReplicatedReplacingMergeTree('/clickhouse/{cluster}/{shard}/{database}/t1-{uuid}', '{replica}', v)\n" +
+				"ORDER BY id\nSETTINGS index_granularity = 8192;\n",
+		},
+		{
+			"defined without arguments", strings.Replace(showTable, "', v)", "')", 1),
+			TransformOptions{DB: "probe", Name: "t1", Objects: objects, ReplicatedArgs: "'/t', 'r'", Defined: new(string)},
+			"CREATE TABLE IF NOT EXISTS t1\n(\n    `id` UInt64,\n    `v` UInt32\n)\n" +
+				"ENGINE = ReplicatedReplacingMergeTree\nORDER BY id\nSETTINGS index_granularity = 8192;\n",
+		},
+		{
+			"defined with arguments", showTable,
+			TransformOptions{DB: "probe", Name: "t1", Objects: objects, ReplicatedArgs: OmitReplicatedArgs, Defined: &written},
+			"CREATE TABLE IF NOT EXISTS t1\n(\n    `id` UInt64,\n    `v` UInt32\n)\n" +
+				"ENGINE = ReplicatedReplacingMergeTree('/x/{shard}/{database}/{table}', '{replica}', v)\n" +
+				"ORDER BY id\nSETTINGS index_granularity = 8192;\n",
 		},
 		{"kafka", showKafka, cluster("k"), "CREATE TABLE IF NOT EXISTS k ON CLUSTER '{cluster}'\n(\n    `id` UInt64\n)\nENGINE = Kafka\n" +
 			"SETTINGS kafka_broker_list = '${KAFKA_BROKER_LIST}', kafka_topic_list = '${TOPIC_PREFIX}topic', " +

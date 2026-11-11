@@ -110,7 +110,8 @@ var createPrivilege = map[sqlfile.ObjectKind]string{
 	sqlfile.Dictionary: "CREATE DICTIONARY",
 }
 
-// requirements are the macros and grants of the scripts and of the state tables. Of
+// requirements are the macros and grants of the scripts and of the state tables, and
+// whether a replicated engine takes the server's defaults (replicaDefaults). Of
 // the statements, CREATE, DROP and INSERT give grants; ALTER is not checked (its
 // privileges are per action).
 func (r *run) requirements(scripts []script) server.Requirements {
@@ -138,6 +139,7 @@ func (r *run) requirements(scripts []script) server.Requirements {
 
 		return stmtDB
 	}
+	req.ReplicaDefaults = replicaDefaults(scripts)
 	for _, sc := range scripts {
 		for _, s := range sqlfile.Statements(sc.sql) {
 			if s.Section != sc.section {
@@ -165,4 +167,19 @@ func (r *run) requirements(scripts []script) server.Requirements {
 	}
 
 	return req
+}
+
+// replicaDefaults reports whether a CREATE of the scripts has a Replicated*MergeTree
+// without its Keeper arguments, which the server fills in from default_replica_path
+// and default_replica_name.
+func replicaDefaults(scripts []script) bool {
+	for _, sc := range scripts {
+		for _, s := range sqlfile.Statements(sc.sql) {
+			if args, ok := sqlfile.ReplicatedArgs(s.Tokens); ok && args == "" && s.Section == sc.section {
+				return true
+			}
+		}
+	}
+
+	return false
 }

@@ -157,6 +157,22 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 	return "", entry, false, nil
 }
 
+// defined returns the Keeper arguments of the replicated engine as the definition of
+// the object wrote them, "" when it left them out (sqlfile.ReplicatedArgs); nil without
+// a definition or such an engine.
+func (pv *provenance) defined(name string) *string {
+	o := pv.origins[name]
+	if o == nil {
+		return nil
+	}
+	args, ok := sqlfile.ReplicatedArgs(o.Definition.Tokens)
+	if !ok {
+		return nil
+	}
+
+	return &args
+}
+
 // isVar reports whether a placeholder is a variable of the sources (not the database).
 func (e *Engine) isVar(ph envsub.Placeholder) bool { return ph.Name != e.opts.dump.DatabaseVar }
 

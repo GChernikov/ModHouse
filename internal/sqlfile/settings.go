@@ -2,6 +2,7 @@ package sqlfile
 
 import (
 	"errors"
+	"strings"
 )
 
 // ErrSet describes why a SET statement is refused.
@@ -51,6 +52,45 @@ func MacroStrings(s Statement) []string {
 	}
 
 	return out
+}
+
+// ReplicatedArgs returns the Keeper path and replica name arguments of the
+// Replicated*MergeTree engine of a statement as written (`'path', 'replica'`), "" when
+// they are left out (the server fills in default_replica_path and
+// default_replica_name), and false when the statement has no such engine.
+func ReplicatedArgs(tokens []Token) (string, bool) {
+	var toks []Token
+	for _, t := range tokens {
+		if t.Kind != Comment {
+			toks = append(toks, t)
+		}
+	}
+	for i, t := range toks {
+		if t.Kind != Word || !strings.HasPrefix(t.Text, "Replicated") || !strings.HasSuffix(t.Text, "MergeTree") ||
+			!afterEngine(toks, i) {
+			continue
+		}
+		if i+4 < len(toks) && toks[i+1].Is("(") && toks[i+2].Kind == String && toks[i+3].Is(",") &&
+			toks[i+4].Kind == String {
+			return toks[i+2].Text + ", " + toks[i+4].Text, true
+		}
+
+		return "", true
+	}
+
+	return "", false
+}
+
+// afterEngine reports whether toks[i] follows `ENGINE` or `ENGINE =`.
+func afterEngine(toks []Token, i int) bool {
+	switch {
+	case i > 0 && toks[i-1].Is("ENGINE"):
+		return true
+	case i > 1 && toks[i-1].Is("="):
+		return toks[i-2].Is("ENGINE")
+	default:
+		return false
+	}
 }
 
 // literal returns the value of a string literal or identifier token.

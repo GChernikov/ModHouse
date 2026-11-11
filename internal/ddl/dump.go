@@ -11,6 +11,10 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
+// OmitReplicatedArgs is the value of TransformOptions.ReplicatedArgs (dump.replicated_args)
+// that leaves out the path and replica arguments equal to the server's defaults.
+const OmitReplicatedArgs = "omit"
+
 // Rule is a project rewrite rule (dump.replace in modhouse.yaml, deprecated).
 type Rule struct {
 	Pattern     *regexp.Regexp
@@ -56,9 +60,17 @@ type TransformOptions struct {
 	OnCluster string
 	// ReplicatedArgs replaces the path and replica arguments of replicated engines,
 	// e.g. "'/clickhouse/{cluster}/{shard}/{database}/{table}-{uuid}', '{replica}'".
-	// Empty keeps them as reported, with the database name in the path replaced by
-	// {database}.
+	// OmitReplicatedArgs ("omit") leaves out the arguments equal to ReplicaDefaults and
+	// keeps the others as reported. Empty keeps them as reported, with the database name
+	// in the path replaced by {database}.
 	ReplicatedArgs string
+	// ReplicaDefaults are default_replica_path and default_replica_name of the server.
+	ReplicaDefaults [2]string
+	// Defined are the path and replica arguments as the statement that defined the
+	// object wrote them (schema refresh; sqlfile.ReplicatedArgs), "" when it left them
+	// out. They replace the reported ones, and ReplicatedArgs is not applied. Nil (no
+	// such statement) applies ReplicatedArgs.
+	Defined *string
 	// DatabaseVar is the variable for references to DB inside string literals
 	// (dictionary DB '...', qualified names in dictionary queries), e.g. CLICKHOUSE_DB.
 	// Empty keeps them: they cannot be stripped like the qualifiers outside literals,
@@ -122,7 +134,7 @@ func transformTokens(ddl string, o TransformOptions) string {
 				i += n - 1
 			}
 		case t.Kind == sqlfile.Word && replicatedEngineRe.MatchString(t.Text) && i+1 < len(toks) && toks[i+1].Is("("):
-			edits = append(edits, replicatedArgs(toks, i+2, db, o.ReplicatedArgs)...)
+			edits = append(edits, replicatedArgs(toks, i+1, o)...)
 			i += 4
 		}
 	}
@@ -232,26 +244,58 @@ func lineBreaks(lit string) string {
 }
 
 // replicatedArgs rewrites the Keeper path and replica name of a replicated engine
-// whose arguments start at toks[i]: with a template both are replaced by it, otherwise
-// the database in the path becomes {database}.
-func replicatedArgs(toks []sqlfile.Token, i int, db, template string) []edit {
-	if i+3 >= len(toks) {
+// whose arguments open at toks[open], when both are string literals: by o.Defined,
+// else by o.ReplicatedArgs (a template, or OmitReplicatedArgs); otherwise the database
+// name in the path becomes {database}. Left out, `Engine('p', 'r')` becomes `Engine`
+// and `Engine('p', 'r', v)` becomes `Engine(v)`.
+func replicatedArgs(toks []sqlfile.Token, open int, o TransformOptions) []edit {
+	if open+4 >= len(toks) {
 		return nil
 	}
-	path, comma, replica, after := toks[i], toks[i+1], toks[i+2], toks[i+3]
+	path, comma, replica, after := toks[open+1], toks[open+2], toks[open+3], toks[open+4]
 	if path.Kind != sqlfile.String || !comma.Is(",") || replica.Kind != sqlfile.String ||
 		(!after.Is(",") && !after.Is(")")) {
 		return nil
 	}
-	if template != "" {
-		return []edit{{path.Off, replica.End, template}}
+	omit := func() []edit {
+		if after.Is(")") {
+			return []edit{{toks[open].Off, after.End, ""}}
+		}
+		if open+5 >= len(toks) {
+			return nil
+		}
+
+		return []edit{{path.Off, toks[open+5].Off, ""}}
 	}
 	v := sqlfile.Unquote(path.Text)
-	if db == "" || !strings.Contains(v, "/"+db+"/") {
+	switch {
+	case o.Defined != nil && *o.Defined == "":
+		return omit()
+	case o.Defined != nil:
+		return []edit{{path.Off, replica.End, *o.Defined}}
+	case o.ReplicatedArgs == OmitReplicatedArgs:
+		if isDefault(v, sqlfile.Unquote(replica.Text), o) {
+			return omit()
+		}
+	case o.ReplicatedArgs != "":
+		return []edit{{path.Off, replica.End, o.ReplicatedArgs}}
+	}
+	if o.DB == "" || !strings.Contains(v, "/"+o.DB+"/") {
 		return nil
 	}
 
-	return []edit{{path.Off, path.End, sqlfile.QuoteString(strings.ReplaceAll(v, "/"+db+"/", "/{database}/"))}}
+	return []edit{{path.Off, path.End, sqlfile.QuoteString(strings.ReplaceAll(v, "/"+o.DB+"/", "/{database}/"))}}
+}
+
+// isDefault reports whether the reported path and replica are o.ReplicaDefaults, in
+// which the server has expanded {database} and {table} when it created the object.
+func isDefault(path, replica string, o TransformOptions) bool {
+	if o.ReplicaDefaults[0] == "" {
+		return false
+	}
+	expand := strings.NewReplacer("{database}", o.DB, "{table}", o.Name).Replace
+
+	return path == expand(o.ReplicaDefaults[0]) && replica == expand(o.ReplicaDefaults[1])
 }
 
 // header makes the CREATE of a dump re-runnable: OR REPLACE for a plain view, IF NOT

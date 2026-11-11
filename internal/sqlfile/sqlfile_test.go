@@ -235,6 +235,28 @@ func TestMacroStrings(t *testing.T) {
 	}
 }
 
+func TestReplicatedArgs(t *testing.T) {
+	for src, want := range map[string]string{
+		"CREATE TABLE t (x UInt8) ENGINE = ReplicatedMergeTree ORDER BY x":                                     "",
+		"CREATE TABLE t (x UInt8) ENGINE = ReplicatedMergeTree() ORDER BY x":                                   "",
+		"CREATE TABLE t (x UInt8, v UInt8) ENGINE ReplicatedReplacingMergeTree(v) ORDER BY x":                  "",
+		"CREATE TABLE t (x UInt8) ENGINE = ReplicatedMergeTree(\n'/t/{uuid}' /* p */, '{replica}') ORDER BY x": "'/t/{uuid}', '{replica}'",
+	} {
+		got, ok := ReplicatedArgs(Statements(src)[0].Tokens)
+		if !ok || got != want {
+			t.Errorf("%s: %q %v, want %q", src, got, ok, want)
+		}
+	}
+	for _, src := range []string{
+		"CREATE TABLE t (x UInt8) ENGINE = MergeTree ORDER BY x",
+		"CREATE VIEW v AS SELECT 'ReplicatedMergeTree' AS e",
+	} {
+		if got, ok := ReplicatedArgs(Statements(src)[0].Tokens); ok {
+			t.Errorf("%s: %q", src, got)
+		}
+	}
+}
+
 func TestParseInsert(t *testing.T) {
 	for src, want := range map[string]Insert{
 		"INSERT INTO t VALUES (1)":            {Name: "t"},

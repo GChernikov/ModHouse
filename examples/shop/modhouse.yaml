@@ -26,9 +26,10 @@ vars:
 # How `dump` and `schema refresh` write live objects back as files.
 dump:
   database_var: CH_DB                # the database name inside string literals → ${CH_DB}
-  # {uuid}, not {table}: the Keeper path stays with the table when a migration recreates
-  # it with EXCHANGE TABLES (docs/guides/MIGRATION_PLAYBOOK.md).
-  replicated_args: "'/clickhouse/{cluster}/tables/{uuid}', '{replica}'"
+  # The tables leave out the Keeper path and replica name: the server fills in its
+  # default_replica_path and default_replica_name (docs/guides/MIGRATION_PLAYBOOK.md).
+  # A dump of a live database leaves out the arguments equal to them too.
+  replicated_args: omit
 
 # Names carry their kind (docs/guides/POLICY.md, "Naming"), after the module prefix:
 # reports__mv_daily_revenue. Optional: without it any name passes.

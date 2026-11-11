@@ -203,3 +203,87 @@ func TestRefreshFromHistory(t *testing.T) {
 		t.Errorf("validate: %+v", rep.Violations)
 	}
 }
+
+// TestRefreshReplicatedArgs: a replicated table changed by ALTER keeps the Keeper
+// arguments as its definition wrote them, left out or explicit, whatever
+// dump.replicated_args is; dump of a live database with replicated_args "omit" leaves
+// out only the arguments equal to the server's defaults. The install passes the
+// preflight check of default_replica_path on every replica.
+func TestRefreshReplicatedArgs(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if !env.IsCluster() {
+		t.Skip("a Replicated*MergeTree without arguments needs ON CLUSTER")
+	}
+	ctx := context.Background()
+	short := "CREATE TABLE IF NOT EXISTS s ON CLUSTER '{cluster}' (id UInt64, v UInt64)\n" +
+		"ENGINE = ReplicatedReplacingMergeTree(v) ORDER BY id"
+	explicit := "CREATE TABLE IF NOT EXISTS x ON CLUSTER '{cluster}' (id UInt64)\n" +
+		"ENGINE = ReplicatedMergeTree('/clickhouse/{cluster}/tables/{uuid}/{shard}', '{replica}') ORDER BY id"
+	base := fstest.MapFS{
+		"m/schema/s.sql":                       file(short + ";\n"),
+		"m/schema/x.sql":                       file(explicit + ";\n"),
+		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
+	}
+	engine := func(db *sql.DB, fsys fstest.MapFS, args string) *modhouse.Engine {
+		eng, err := modhouse.New(db, fsys, modhouse.WithAppliedBy("test"), scratchDatabases(t, env),
+			modhouse.WithDump(modhouse.DumpConfig{ReplicatedArgs: args}),
+			modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return eng
+	}
+	content := func(d *modhouse.Dump, p string) string {
+		t.Helper()
+		for _, f := range d.Files {
+			if f.Path == p {
+				return string(f.Content)
+			}
+		}
+		t.Fatalf("%s not dumped: %+v", p, d.Files)
+
+		return ""
+	}
+
+	first, err := one(engine(chtest.Database(t, env), base, "").RefreshSchemas(ctx, modhouse.Modules("m")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := withDump(base, first)
+	head := maps.Clone(locked)
+	head["m/migrations/20260102000000_alter.sql"] = file(
+		"ALTER TABLE s ON CLUSTER '{cluster}' ADD COLUMN IF NOT EXISTS w UInt8;\n" +
+			"ALTER TABLE x ON CLUSTER '{cluster}' ADD COLUMN IF NOT EXISTS w UInt8;\n")
+	second, err := one(engine(chtest.Database(t, env), head, "'/t/{uuid}', '{replica}'").
+		RefreshSchemas(ctx, modhouse.BaseFS(locked), modhouse.Modules("m")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]string{
+		"s.sql": "ENGINE = ReplicatedReplacingMergeTree(v)\n",
+		"x.sql": "ENGINE = ReplicatedMergeTree('/clickhouse/{cluster}/tables/{uuid}/{shard}', '{replica}')\n",
+	} {
+		if got := content(second, p); !strings.Contains(got, want) || !strings.Contains(got, "`w` UInt8") {
+			t.Errorf("%s:\n%s\nwant %s", p, got, want)
+		}
+	}
+
+	db := chtest.Database(t, env)
+	if _, err := engine(db, head, "").Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	live, err := engine(db, head, "omit").Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]string{
+		"s.sql": "ENGINE = ReplicatedReplacingMergeTree(v)\n",
+		"x.sql": "ENGINE = ReplicatedMergeTree('/clickhouse/{cluster}/tables/{uuid}/{shard}', '{replica}')\n",
+	} {
+		if got := content(live, p); !strings.Contains(got, want) {
+			t.Errorf("dump %s:\n%s\nwant %s", p, got, want)
+		}
+	}
+}

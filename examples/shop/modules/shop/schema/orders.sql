@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS orders ON CLUSTER '{cluster}'
     `status` LowCardinality(String) DEFAULT 'new',
     `created_at` DateTime
 )
-ENGINE = ReplicatedMergeTree('/clickhouse/{cluster}/tables/{uuid}', '{replica}')
+ENGINE = ReplicatedMergeTree
 PARTITION BY toYYYYMM(created_at)
 ORDER BY (created_at, id)
 SETTINGS index_granularity = 8192;

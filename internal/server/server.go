@@ -218,6 +218,38 @@ ORDER BY h`, cluster, cluster)
 	return out, rows.Err()
 }
 
+// ReplicaDefaults returns default_replica_path and default_replica_name (server
+// settings) per replica of the cluster (hostName()), of the connected server when
+// cluster is "". A Replicated*MergeTree written without its Keeper arguments gets them.
+func ReplicaDefaults(ctx context.Context, c Conn, cluster string) (map[string][2]string, error) {
+	from, args := "system.server_settings", []any{}
+	if cluster != "" {
+		from, args = "clusterAllReplicas(?, system.server_settings)", []any{cluster}
+	}
+	rows, err := c.QueryContext(ctx, `SELECT hostName(), name, value FROM `+from+`
+WHERE name IN ('default_replica_path', 'default_replica_name')`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read default_replica_path and default_replica_name: %w", accessHint(err))
+	}
+	defer rows.Close()
+	out := make(map[string][2]string)
+	for rows.Next() {
+		var host, name, value string
+		if err := rows.Scan(&host, &name, &value); err != nil {
+			return nil, fmt.Errorf("read default_replica_path and default_replica_name: %w", err)
+		}
+		d := out[host]
+		if name == "default_replica_path" {
+			d[0] = value
+		} else {
+			d[1] = value
+		}
+		out[host] = d
+	}
+
+	return out, rows.Err()
+}
+
 // ClickHouse error codes.
 const (
 	codeSyntaxError  = 62
@@ -292,11 +324,16 @@ type Requirements struct {
 	// Objects of other databases the objects of the run reference ("db.name"), with the
 	// referring object; they must exist (docs/DESIGN.md, "Naming and files").
 	Objects map[string]string
+	// ReplicaDefaults is set when the SQL of the run has a Replicated*MergeTree without
+	// its Keeper arguments: default_replica_path and default_replica_name must be equal
+	// on every replica, and their macros defined.
+	ReplicaDefaults bool
 }
 
 // Preflight checks the environment and the requirements before anything is applied:
-// not ClickHouse Cloud, not a Replicated database, every macro on every replica (on
-// the connected server in single topology), every grant. All problems are returned
+// not ClickHouse Cloud, not a Replicated database, the same default_replica_path and
+// default_replica_name on every replica when the SQL relies on them, every macro on
+// every replica (on the connected server in single topology), every grant. All problems are returned
 // together in a *PreflightError; other errors are returned as they are.
 func Preflight(ctx context.Context, c Conn, i *Info, req Requirements) error {
 	var problems []Problem
@@ -312,6 +349,14 @@ func Preflight(ctx context.Context, c Conn, i *Info, req Requirements) error {
 		return &PreflightError{Problems: problems}
 	}
 
+	if req.ReplicaDefaults {
+		ps, names, err := checkReplicaDefaults(ctx, c, i)
+		if err != nil {
+			return err
+		}
+		problems = append(problems, ps...)
+		req.Macros = append(slices.Clone(req.Macros), names...)
+	}
 	ps, err := checkMacros(ctx, c, i, req.Macros)
 	if err != nil {
 		return err
@@ -365,6 +410,44 @@ WHERE has(?, concat(database, '.', name))`, names)
 	}
 
 	return out, nil
+}
+
+// checkReplicaDefaults reports default_replica_path or default_replica_name that differ
+// between the replicas: with ON CLUSTER every replica fills in its own, and the
+// replicas of one table would not replicate. It returns the macros of the defaults.
+func checkReplicaDefaults(ctx context.Context, c Conn, i *Info) ([]Problem, []string, error) {
+	hosts, err := ReplicaDefaults(ctx, c, i.Cluster)
+	var ex *clickhouse.Exception
+	switch {
+	case errors.As(err, &ex) && ex.Code == codeAccessDenied:
+		return []Problem{Problem("cannot read default_replica_path and default_replica_name: " + ex.Message)}, nil, nil
+	case err != nil:
+		return nil, nil, err
+	}
+	var (
+		out   []Problem
+		names []string
+	)
+	for k, setting := range []string{"default_replica_path", "default_replica_name"} {
+		values := make(map[string][]string)
+		for _, h := range slices.Sorted(maps.Keys(hosts)) {
+			values[hosts[h][k]] = append(values[hosts[h][k]], h)
+		}
+		if len(values) > 1 {
+			var parts []string
+			for _, v := range slices.Sorted(maps.Keys(values)) {
+				parts = append(parts, fmt.Sprintf("'%s' on %s", v, strings.Join(values[v], ", ")))
+			}
+			out = append(out, Problem(fmt.Sprintf("%s differs between the replicas (%s): a Replicated*MergeTree "+
+				"without Keeper arguments would get a different path on each and not replicate",
+				setting, strings.Join(parts, "; "))))
+		}
+		for v := range values {
+			names = append(names, MacroNames(v)...)
+		}
+	}
+
+	return out, names, nil
 }
 
 func checkMacros(ctx context.Context, c Conn, i *Info, names []string) ([]Problem, error) {

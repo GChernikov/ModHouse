@@ -13,6 +13,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -95,7 +96,11 @@ func (e *Engine) dump(ctx context.Context, module string, ro runOptions, pv *pro
 			names = append(names, t.Name)
 		}
 	}
-	err = e.dumpTables(ctx, m, names, g.Classes(e.opts.classConfig()), g, d, pv)
+	defaults, err := e.replicaDefaults(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	err = e.dumpTables(ctx, m, names, g.Classes(e.opts.classConfig()), g, d, pv, defaults)
 
 	return p, d, err
 }
@@ -104,8 +109,9 @@ func (e *Engine) dump(ctx context.Context, module string, ro runOptions, pv *pro
 // path of the module's file of the object) and the lock entries with their class and
 // references from g. With the history of schema refresh (pv) an unchanged object keeps
 // its file and entry verbatim and a changed one comes from its definition (fromHistory).
+// defaults are the server's default_replica_path and default_replica_name (replicaDefaults).
 func (e *Engine) dumpTables(ctx context.Context, m *Module, names []string, classes map[string]ddl.ClassOf,
-	g *ddl.Graph, d *Dump, pv *provenance,
+	g *ddl.Graph, d *Dump, pv *provenance, defaults [2]string,
 ) error {
 	db, err := ddl.CurrentDatabase(ctx, e.db)
 	if err != nil {
@@ -169,11 +175,15 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, names []string, clas
 			}
 			d.ran[t.Name] = ran
 			if content == "" {
-				content = ddl.Transform(raw[t.Name], e.transformOptions(t.Name, db, k.Objects, cluster, nil))
+				o := e.transformOptions(t.Name, db, k.Objects, cluster, nil)
+				o.ReplicaDefaults, o.Defined = defaults, pv.defined(t.Name)
+				content = ddl.Transform(raw[t.Name], o)
 			}
 			f.Content, lo.DDL = []byte(content), entry
 		default:
-			content := ddl.Transform(raw[t.Name], e.transformOptions(t.Name, db, k.Objects, cluster, e.opts.dumpRules))
+			o := e.transformOptions(t.Name, db, k.Objects, cluster, e.opts.dumpRules)
+			o.ReplicaDefaults = defaults
+			content := ddl.Transform(raw[t.Name], o)
 			f.Content, lo.DDL = []byte(content), ddl.LockDDL(canonical, e.opts.dumpRules)
 		}
 		d.Files = append(d.Files, f)
@@ -187,6 +197,23 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, names []string, clas
 	}
 
 	return nil
+}
+
+// replicaDefaults are default_replica_path and default_replica_name of the connected
+// server, read only for dump.replicated_args "omit".
+func (e *Engine) replicaDefaults(ctx context.Context) ([2]string, error) {
+	if e.opts.dump.ReplicatedArgs != ddl.OmitReplicatedArgs {
+		return [2]string{}, nil
+	}
+	hosts, err := server.ReplicaDefaults(ctx, e.db, "")
+	if err != nil {
+		return [2]string{}, err
+	}
+	for _, d := range hosts {
+		return d, nil
+	}
+
+	return [2]string{}, nil
 }
 
 // dumpCluster is the cluster a dumped CREATE of the kind and engine gets ON CLUSTER for:

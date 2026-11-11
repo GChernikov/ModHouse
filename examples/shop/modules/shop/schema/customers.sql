@@ -5,6 +5,6 @@ CREATE TABLE IF NOT EXISTS customers ON CLUSTER '{cluster}'
     `country` LowCardinality(String),
     `updated_at` DateTime
 )
-ENGINE = ReplicatedReplacingMergeTree('/clickhouse/{cluster}/tables/{uuid}', '{replica}', updated_at)
+ENGINE = ReplicatedReplacingMergeTree(updated_at)
 ORDER BY id
 SETTINGS index_granularity = 8192;
