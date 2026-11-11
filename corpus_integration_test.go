@@ -231,6 +231,11 @@ func TestCorpus(t *testing.T) {
 func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	t.Helper()
 	ctx := context.Background()
+	start := time.Now()
+	timed := func(step string) {
+		t.Logf("step %s: %s", step, time.Since(start).Round(time.Second))
+		start = time.Now()
+	}
 	a := chtest.Database(t, env)
 	var version string
 	if err := a.QueryRowContext(ctx, "SELECT version()").Scan(&version); err != nil {
@@ -240,26 +245,30 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 		t.Skipf("the schema runs on ClickHouse %s to %s, not on %s: %s", s.since, s.refusedFrom, version, s.why)
 	}
 	execMigrations(t, a, s.migrations(t, corpusVars{db: dbName(t, a), password: "modhouse"}))
+	timed("1 (migrations by the schema's own tool)")
 
 	// The history of the schema was written without the policy of modhouse: its
 	// migrations are not idempotent (a team taking it over keeps them).
 	opts := []modhouse.Option{modhouse.DisableRules("idempotent_ddl")}
-	engine := func(db *sql.DB, fsys fstest.MapFS) *modhouse.Engine {
+	engine := func(t *testing.T, db *sql.DB, fsys fstest.MapFS) *modhouse.Engine {
+		t.Helper()
+
 		return shopEngine(t, env, db, fsys, opts...)
 	}
 	// 2. dump: the migrations are those of the schema, with the placeholder of the
 	// database where the schema names it.
 	migrations := s.migrations(t, corpusVars{db: "${CH_DB}", password: "${CH_PASSWORD}"})
-	dumped, err := engine(a, migrations).Dump(ctx, "c")
+	dumped, err := engine(t, a, migrations).Dump(ctx, "c")
 	if err != nil {
 		t.Fatalf("dump: %v", err)
 	}
 	restorePasswords(dumped)
 	head := withDump(migrations, dumped)
+	timed("2 (dump)")
 
 	// 3. schema refresh from an empty base: the migrations replayed by modhouse.
 	base := fstest.MapFS{"c/migrations/.keep": file("")}
-	refreshed, err := one(engine(chtest.Database(t, env), head).RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("c")))
+	refreshed, err := one(engine(t, chtest.Database(t, env), head).RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("c")))
 	if err != nil {
 		t.Fatalf("schema refresh: %v", explain(err))
 	}
@@ -269,19 +278,8 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 		}
 	}
 	head = withDump(head, refreshed)
+	timed("3 (schema refresh)")
 
-	// 3b. schema refresh of the migrations alone (no schema/ yet): every file comes from
-	// the history of its object, proven by an install of the written files.
-	fromHistory, err := one(engine(chtest.Database(t, env), migrations).RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("c")))
-	if err != nil {
-		t.Fatalf("schema refresh from the history: %v", explain(err))
-	}
-	if len(fromHistory.Files) != len(refreshed.Files) {
-		t.Errorf("schema refresh from the history writes %d files, the dump %d", len(fromHistory.Files),
-			len(refreshed.Files))
-	}
-
-	// 4. check consistency.
 	copts := append(slices.Clone(opts),
 		modhouse.WithVars(modhouse.Vars{"CH_DB": "unused", "CH_PASSWORD": "modhouse", "KAFKA_BROKERS": "kafka:9092"}),
 		modhouse.WithDump(modhouse.DumpConfig{DatabaseVar: "CH_DB"}),
@@ -289,32 +287,72 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	if env.IsCluster() {
 		copts = append(copts, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
 	}
-	modhousetest.RunConsistency(t, &modhousetest.Consistency{
-		Base: base, Head: head, Options: copts,
-		NewDatabase: func(context.Context) (*sql.DB, func() error, error) {
-			return chtest.Database(t, env), func() error { return nil }, nil //nolint:contextcheck // the database lives as long as the test
-		},
+	consistency := func(t *testing.T, base fstest.MapFS) {
+		t.Helper()
+		modhousetest.RunConsistency(t, &modhousetest.Consistency{
+			Base: base, Head: head, Options: copts,
+			NewDatabase: func(context.Context) (*sql.DB, func() error, error) {
+				return chtest.Database(t, env), func() error { return nil }, nil //nolint:contextcheck // the database lives as long as the test
+			},
+		})
+	}
+	// The other steps are independent, each in databases of its own: they run in
+	// parallel after this function returns (A is read by step 6 and written by step 7
+	// only).
+	step := func(name string, f func(t *testing.T)) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			start := time.Now()
+			f(t)
+			t.Logf("step %s: %s", name, time.Since(start).Round(time.Second))
+		})
+	}
+
+	// 3b. schema refresh of the migrations alone (no schema/ yet): every file comes from
+	// the history of its object, proven by an install of the written files.
+	step("3b refresh from the history", func(t *testing.T) {
+		t.Helper()
+		ctx := context.Background()
+		fromHistory, err := one(engine(t, chtest.Database(t, env), migrations).RefreshSchemas(ctx, modhouse.BaseFS(base),
+			modhouse.Modules("c")))
+		if err != nil {
+			t.Fatalf("schema refresh from the history: %v", explain(err))
+		}
+		if len(fromHistory.Files) != len(refreshed.Files) {
+			t.Errorf("schema refresh from the history writes %d files, the dump %d", len(fromHistory.Files),
+				len(refreshed.Files))
+		}
 	})
 
-	// 5. a fresh install equals the database of the schema's own tool.
-	b := chtest.Database(t, env)
-	if _, err := engine(b, head).Install(ctx); err != nil {
-		t.Fatalf("install: %v", err)
-	}
-	diffOK(t, a, b)
+	// 4. check consistency.
+	step("4 consistency", func(t *testing.T) {
+		t.Helper()
+		consistency(t, base)
+	})
 
-	// 6. adopt of the database of the schema's own tool.
-	if err := engine(a, head).CheckSchemaLock(ctx); err != nil {
-		t.Errorf("adopt check: %v", err)
-	}
+	step("5-7 fresh install", func(t *testing.T) {
+		t.Helper()
+		ctx := context.Background()
+		// 5. a fresh install equals the database of the schema's own tool.
+		b := chtest.Database(t, env)
+		if _, err := engine(t, b, head).Install(ctx); err != nil {
+			t.Fatalf("install: %v", err)
+		}
+		diffOK(t, a, b)
 
-	// 7. the same rows give the same data in A and B; a fresh install with the views on
-	// the roots detached must differ.
-	control := chtest.Database(t, env)
-	if _, err := engine(control, head).Install(ctx); err != nil {
-		t.Fatalf("install of the data control: %v", err)
-	}
-	sameData(t, s.name, a, b, control)
+		// 6. adopt of the database of the schema's own tool.
+		if err := engine(t, a, head).CheckSchemaLock(ctx); err != nil {
+			t.Errorf("adopt check: %v", err)
+		}
+
+		// 7. the same rows give the same data in A and B; a fresh install with the views
+		// on the roots detached must differ.
+		control := chtest.Database(t, env)
+		if _, err := engine(t, control, head).Install(ctx); err != nil {
+			t.Fatalf("install of the data control: %v", err)
+		}
+		sameData(t, env, s.name, a, b, control)
+	})
 
 	// 8. check consistency from the middle of the history: schema/ written from the first
 	// k migrations is the base.
@@ -323,20 +361,20 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 		return
 	}
 	k := cut(t, len(paths))
-	half := fstest.MapFS{}
-	for _, p := range paths[:k] {
-		half[p] = migrations[p]
-	}
-	middle, err := one(engine(chtest.Database(t, env), half).RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("c")))
-	if err != nil {
-		t.Fatalf("schema refresh of the first %d of %d migrations: %v", k, len(paths), explain(err))
-	}
-	t.Logf("consistency from migration %d of %d (%s)", k, len(paths), paths[k-1])
-	modhousetest.RunConsistency(t, &modhousetest.Consistency{
-		Base: withDump(half, middle), Head: head, Options: copts,
-		NewDatabase: func(context.Context) (*sql.DB, func() error, error) {
-			return chtest.Database(t, env), func() error { return nil }, nil //nolint:contextcheck // the database lives as long as the test
-		},
+	step("8 consistency from the middle", func(t *testing.T) {
+		t.Helper()
+		ctx := context.Background()
+		half := fstest.MapFS{}
+		for _, p := range paths[:k] {
+			half[p] = migrations[p]
+		}
+		middle, err := one(engine(t, chtest.Database(t, env), half).RefreshSchemas(ctx, modhouse.BaseFS(base),
+			modhouse.Modules("c")))
+		if err != nil {
+			t.Fatalf("schema refresh of the first %d of %d migrations: %v", k, len(paths), explain(err))
+		}
+		t.Logf("consistency from migration %d of %d (%s)", k, len(paths), paths[k-1])
+		consistency(t, withDump(half, middle))
 	})
 }
 

@@ -169,12 +169,15 @@ snapshot:
 # (SERVER_CONFIG, docker/<config>); empty skips them. CI_CORPUS lists the environments
 # of the corpus as version:topology (its own job since H13b: the matrix of the PR runs it
 # on every release, ci-local on these); empty skips it. Offsets of the ports start at 10,
-# so `make up` (offset 0) runs beside ci-local. The GoReleaser snapshot is not part of
+# so `make up` (offset 0) runs beside ci-local. The longest environments go first, so
+# that none of them is left running alone at the end: the corpus, the server configs,
+# the clusters, the single servers, then examples and cross (the defaults of
+# CI_TOPOLOGIES and CI_CORPUS are in that order). The GoReleaser snapshot is not part of
 # it: `make snapshot`.
 CI_VERSIONS   ?= 25.5 26.3 26.8 26.10
-CI_TOPOLOGIES ?= single cluster
+CI_TOPOLOGIES ?= cluster single
 CI_CONFIGS    ?= odd:25.5:cluster eager:26.10:single
-CI_CORPUS     ?= 26.3:single 26.3:cluster 26.10:single 26.10:cluster
+CI_CORPUS     ?= 26.3:cluster 26.10:cluster 26.3:single 26.10:single
 CI_JOBS       ?= 8
 CI_EXAMPLES   ?= 1
 CI_CROSS      ?= 1
@@ -193,9 +196,9 @@ ci-project: build
 # topology, index of the environment.
 ci-local: lint test build
 	$(V)mkdir -p .ci-local
-	$(V){ i=1; for v in $(CI_VERSIONS); do for t in $(CI_TOPOLOGIES); do echo "- $$v $$t $$i"; i=$$((i + 1)); done; done; \
+	$(V){ i=1; for c in $(CI_CORPUS); do echo "corpus:$$c $$i" | tr : ' '; i=$$((i + 1)); done; \
 	for c in $(CI_CONFIGS); do echo "$$c $$i" | tr : ' '; i=$$((i + 1)); done; \
-	for c in $(CI_CORPUS); do echo "corpus:$$c $$i" | tr : ' '; i=$$((i + 1)); done; \
+	for t in $(CI_TOPOLOGIES); do for v in $(CI_VERSIONS); do echo "- $$v $$t $$i"; i=$$((i + 1)); done; done; \
 	if [ "$(CI_EXAMPLES)" = 1 ]; then echo "examples - - $$i"; i=$$((i + 1)); fi; \
 	if [ "$(CI_CROSS)" = 1 ]; then echo "cross - - $$i"; fi; } | \
 	xargs -P $(CI_JOBS) -L 1 sh -c 's=$$(date +%s); \

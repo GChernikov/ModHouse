@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -36,7 +37,7 @@ var corpusDataDiffs = map[string]map[string]string{
 // into), brings the derived objects up to date and compares every object that holds
 // data. control is another fresh install whose views on the roots are detached: it gets
 // the same rows and must differ from a, or the comparison could not fail.
-func sameData(t *testing.T, schema string, a, b, control *sql.DB) {
+func sameData(t *testing.T, env chtest.Env, schema string, a, b, control *sql.DB) {
 	t.Helper()
 	ctx := context.Background()
 	g, err := ddl.ReadGraph(ctx, a)
@@ -45,7 +46,7 @@ func sameData(t *testing.T, schema string, a, b, control *sql.DB) {
 	}
 	dbs := []*sql.DB{a, b, control}
 	for _, db := range dbs {
-		stopMerges(t, db, g)
+		stopMerges(t, env, db, g)
 	}
 	written := make(map[string]bool)
 	for _, o := range g.Objects {
@@ -128,15 +129,20 @@ func holdsData(o *ddl.Object) bool {
 
 // stopMerges stops the merges and TTL merges of every table of db: the rows of a merge
 // depend on when it runs (TTL deletes, the generated dates are anywhere in the range);
-// FINAL merges at read time.
-func stopMerges(t *testing.T, db *sql.DB, g *ddl.Graph) {
+// FINAL merges at read time. On a cluster on every replica: the replica that assigns a
+// merge (a TTL drop of a part) may be the other one, and the drop replicates.
+func stopMerges(t *testing.T, env chtest.Env, db *sql.DB, g *ddl.Graph) {
 	t.Helper()
+	on := ""
+	if env.IsCluster() {
+		on = "ON CLUSTER '{cluster}' " + sqlfile.QuoteName(dbName(t, db)) + "."
+	}
 	for _, name := range g.Names() {
 		if !strings.HasSuffix(g.Objects[name].Engine, "MergeTree") {
 			continue
 		}
-		execOK(t, db, "SYSTEM STOP MERGES "+sqlfile.QuoteName(name))
-		execOK(t, db, "SYSTEM STOP TTL MERGES "+sqlfile.QuoteName(name))
+		execOK(t, db, "SYSTEM STOP MERGES "+on+sqlfile.QuoteName(name))
+		execOK(t, db, "SYSTEM STOP TTL MERGES "+on+sqlfile.QuoteName(name))
 	}
 }
 
