@@ -108,12 +108,17 @@ func (p *Plan) Empty() bool {
 		return false
 	}
 	for _, m := range p.Modules {
-		if m.Action != ActionMigrate || len(m.Migrations) > 0 || len(m.Repeatables) > 0 {
+		if !m.noop() {
 			return false
 		}
 	}
 
 	return true
+}
+
+// noop reports whether the module plan runs and records nothing.
+func (m *ModulePlan) noop() bool {
+	return m.Action == ActionMigrate && len(m.Migrations) == 0 && len(m.Repeatables) == 0
 }
 
 // ModulePlan is the plan of one module.

@@ -72,7 +72,7 @@ func (r *RepeatableStatus) Changed() bool {
 // Status reads the state of the selected modules. It is read-only, validates nothing
 // and works on a database without state tables (Mode fresh).
 func (e *Engine) Status(ctx context.Context, opts ...RunOption) (*Status, error) {
-	r, err := e.begin(ctx, opts, false)
+	r, err := e.begin(ctx, opts, unvalidated)
 	if err != nil {
 		return nil, err
 	}

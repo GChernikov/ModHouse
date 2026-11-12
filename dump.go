@@ -90,43 +90,34 @@ func (e *Engine) dump(ctx context.Context, module string, ro runOptions, pv *pro
 		},
 		changed: map[string]bool{}, ran: map[string]bool{},
 	}
-	var names []string
-	for _, t := range tables {
-		if keep[t.Name] {
-			names = append(names, t.Name)
-		}
-	}
-	defaults, err := e.replicaDefaults(ctx)
+	defaults, err := e.serverReplicaDefaults(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	err = e.dumpTables(ctx, m, names, g.Classes(e.opts.classConfig()), g, d, pv, defaults)
+	err = e.dumpTables(ctx, m, tables, keep, g, d, pv, defaults)
 
 	return p, d, err
 }
 
-// dumpTables dumps the tables names of the current database into d: the files (at the
+// dumpTables dumps the tables to keep of the current database into d: the files (at the
 // path of the module's file of the object) and the lock entries with their class and
 // references from g. With the history of schema refresh (pv) an unchanged object keeps
 // its file and entry verbatim and a changed one comes from its definition (fromHistory).
-// defaults are the server's default_replica_path and default_replica_name (replicaDefaults).
-func (e *Engine) dumpTables(ctx context.Context, m *Module, names []string, classes map[string]ddl.ClassOf,
-	g *ddl.Graph, d *Dump, pv *provenance, defaults [2]string,
+// defaults are the server's default_replica_path and default_replica_name (serverReplicaDefaults).
+func (e *Engine) dumpTables(ctx context.Context, m *Module, tables []ddl.Table, keep map[string]bool,
+	g *ddl.Graph, d *Dump, pv *provenance, defaults server.ReplicaDefault,
 ) error {
 	db, err := ddl.CurrentDatabase(ctx, e.db)
 	if err != nil {
 		return err
 	}
-	tables, err := ddl.Tables(ctx, e.db)
-	if err != nil {
-		return err
-	}
-	collect := slices.Clone(names)
+	var collect []string
 	for _, t := range tables {
-		if t.Engine == "MaterializedView" {
+		if keep[t.Name] || t.Engine == "MaterializedView" {
 			collect = append(collect, t.Name)
 		}
 	}
+	classes := g.Classes(e.opts.classes)
 	raw, err := ddl.Collect(ctx, e.db, collect)
 	if err != nil {
 		return err
@@ -136,7 +127,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, names []string, clas
 		return err
 	}
 	for _, t := range tables {
-		if !slices.Contains(names, t.Name) {
+		if !keep[t.Name] {
 			continue
 		}
 		if why := project.NotFileName(t.Name); why != "" {
@@ -176,13 +167,14 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, names []string, clas
 			d.ran[t.Name] = ran
 			if content == "" {
 				o := e.transformOptions(t.Name, db, k.Objects, cluster, nil)
-				o.ReplicaDefaults, o.Defined = defaults, pv.defined(t.Name)
+				o.DefaultReplicaPath, o.DefaultReplicaName = defaults.Path, defaults.Name
+				o.Defined = pv.defined(t.Name)
 				content = ddl.Transform(raw[t.Name], o)
 			}
 			f.Content, lo.DDL = []byte(content), entry
 		default:
 			o := e.transformOptions(t.Name, db, k.Objects, cluster, e.opts.dumpRules)
-			o.ReplicaDefaults = defaults
+			o.DefaultReplicaPath, o.DefaultReplicaName = defaults.Path, defaults.Name
 			content := ddl.Transform(raw[t.Name], o)
 			f.Content, lo.DDL = []byte(content), ddl.LockDDL(canonical, e.opts.dumpRules)
 		}
@@ -199,21 +191,18 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, names []string, clas
 	return nil
 }
 
-// replicaDefaults are default_replica_path and default_replica_name of the connected
-// server, read only for dump.replicated_args "omit".
-func (e *Engine) replicaDefaults(ctx context.Context) ([2]string, error) {
+// serverReplicaDefaults are default_replica_path and default_replica_name of the
+// connected server (one host), read only for dump.replicated_args "omit".
+func (e *Engine) serverReplicaDefaults(ctx context.Context) (server.ReplicaDefault, error) {
 	if e.opts.dump.ReplicatedArgs != ddl.OmitReplicatedArgs {
-		return [2]string{}, nil
+		return server.ReplicaDefault{}, nil
 	}
 	hosts, err := server.ReplicaDefaults(ctx, e.db, "")
-	if err != nil {
-		return [2]string{}, err
-	}
 	for _, d := range hosts {
-		return d, nil
+		return d, err
 	}
 
-	return [2]string{}, nil
+	return server.ReplicaDefault{}, err
 }
 
 // dumpCluster is the cluster a dumped CREATE of the kind and engine gets ON CLUSTER for:
@@ -295,11 +284,10 @@ func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, ro *runO
 			declared[n] = true
 		}
 	}
-	st := e.opts.tables
 	keep := make(map[string]bool)
 	for _, t := range tables {
 		switch {
-		case declared[t.Name], t.Name == st.Versions, t.Name == st.Repeatables, t.Name == st.Lock:
+		case declared[t.Name], e.opts.tables.Has(t.Name):
 			continue
 		case !own[t.Name] && ro.owners[t.Name] != "" && ro.owners[t.Name] != m.Name:
 			continue // created by another module (Owners)

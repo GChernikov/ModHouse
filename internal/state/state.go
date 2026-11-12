@@ -5,12 +5,14 @@
 package state
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -19,17 +21,34 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// Tables are the names of the state tables.
+// Tables are the names of the state tables (docs/spec/STATE_TABLES.md).
 type Tables struct {
 	Versions    string
 	Repeatables string
 	Lock        string
 }
 
-// DefaultTables returns the default state table names.
+// DefaultTables returns modhouse_versions, modhouse_repeatables, modhouse_lock.
 func DefaultTables() Tables {
 	return Tables{Versions: "modhouse_versions", Repeatables: "modhouse_repeatables", Lock: "modhouse_lock"}
 }
+
+// WithDefaults returns t with its empty names set to the defaults.
+func (t Tables) WithDefaults() Tables {
+	d := DefaultTables()
+
+	return Tables{
+		Versions:    cmp.Or(t.Versions, d.Versions),
+		Repeatables: cmp.Or(t.Repeatables, d.Repeatables),
+		Lock:        cmp.Or(t.Lock, d.Lock),
+	}
+}
+
+// Names returns the names of the tables.
+func (t Tables) Names() []string { return []string{t.Versions, t.Repeatables, t.Lock} }
+
+// Has reports whether name is one of the tables.
+func (t Tables) Has(name string) bool { return slices.Contains(t.Names(), name) }
 
 // Config configures a Store.
 type Config struct {
@@ -75,9 +94,7 @@ type Store struct {
 
 // New returns a Store.
 func New(db *sql.DB, cfg Config) *Store {
-	if cfg.Tables == (Tables{}) {
-		cfg.Tables = DefaultTables()
-	}
+	cfg.Tables = cfg.Tables.WithDefaults()
 
 	return &Store{db: db, cfg: cfg}
 }

@@ -18,7 +18,7 @@ import (
 //
 // The returned plan is the one executed (with DryRun: the one that would be).
 func (e *Engine) Install(ctx context.Context, opts ...RunOption) (*Plan, error) {
-	r, err := e.begin(ctx, opts, true)
+	r, err := e.begin(ctx, opts, validated)
 	if err != nil {
 		return nil, err
 	}
@@ -31,7 +31,7 @@ func (e *Engine) Install(ctx context.Context, opts ...RunOption) (*Plan, error) 
 // recorded and the repeatables recorded (or executed with ApplyRepeatables). Schema
 // objects are not touched.
 func (e *Engine) Adopt(ctx context.Context, opts ...RunOption) (*Plan, error) {
-	r, err := e.begin(ctx, opts, true)
+	r, err := e.begin(ctx, opts, validated)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +110,7 @@ func (r *run) apply(ctx context.Context, p *Plan) error {
 		}
 	}
 	for _, mp := range p.Modules {
-		if mp.Action != ActionMigrate || len(mp.Migrations) > 0 || len(mp.Repeatables) > 0 {
+		if !mp.noop() {
 			log.InfoContext(ctx, "module", "module", mp.Name, "action", mp.Action)
 		}
 		var err error
@@ -164,8 +164,7 @@ func (r *run) tail(ctx context.Context, runner *goose.Runner, p *Plan) error {
 	}
 	for _, mp := range p.Modules {
 		if mp.Action == ActionBootstrap && mp.hasSchema {
-			installed := state.Event{Module: mp.Name, Version: 0, Action: state.Bootstrap}
-			if err := r.st.Record(ctx, nil, installed); err != nil {
+			if err := r.recordModule(ctx, mp.Name, state.Bootstrap); err != nil {
 				return err
 			}
 		}
@@ -230,7 +229,7 @@ func (r *run) bootstrap(ctx context.Context, runner *goose.Runner, mp *ModulePla
 
 		return r.recordMigrations(ctx, mp, state.Bootstrap)
 	}
-	if err := r.st.Record(ctx, nil, state.Event{Module: mp.Name, Version: 0, Action: state.Bootstrap}); err != nil {
+	if err := r.recordModule(ctx, mp.Name, state.Bootstrap); err != nil {
 		return err
 	}
 
@@ -239,7 +238,7 @@ func (r *run) bootstrap(ctx context.Context, runner *goose.Runner, mp *ModulePla
 
 func (r *run) migrate(ctx context.Context, runner *goose.Runner, mp *ModulePlan) error {
 	for _, m := range mp.Migrations {
-		if err := runner.Up(ctx, r.gooseMigration(mp.Name, m), state.Executed); err != nil {
+		if err := runner.Up(ctx, m.gooseMigration(mp.Name), state.Executed); err != nil {
 			return err
 		}
 		r.ran(sqlfile.Script{Module: mp.Name, Path: m.Path, Raw: m.content})
@@ -249,7 +248,7 @@ func (r *run) migrate(ctx context.Context, runner *goose.Runner, mp *ModulePlan)
 	return nil
 }
 
-func (r *run) gooseMigration(module string, m *MigrationPlan) goose.Migration {
+func (m *MigrationPlan) gooseMigration(module string) goose.Migration {
 	return goose.Migration{
 		Module: module, Version: m.Version, File: path.Base(m.Path), Path: m.Path,
 		Content: m.content, Checksum: m.checksum, SQL: m.SQL,
@@ -262,7 +261,13 @@ func (r *run) record(ctx context.Context, mp *ModulePlan, action state.Action) e
 		return err
 	}
 
-	return r.st.Record(ctx, nil, state.Event{Module: mp.Name, Version: 0, Action: action})
+	return r.recordModule(ctx, mp.Name, action)
+}
+
+// recordModule writes the event of a module as a whole: version 0
+// (docs/spec/STATE_TABLES.md).
+func (r *run) recordModule(ctx context.Context, module string, action state.Action) error {
+	return r.st.Record(ctx, nil, state.Event{Module: module, Version: 0, Action: action})
 }
 
 // recordMigrations writes events of the given action for the planned migrations.

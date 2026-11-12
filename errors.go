@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/loader"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
@@ -243,8 +244,8 @@ func (e *VerifyError) Error() string {
 
 func (*VerifyError) finding() {}
 
-// SchemaLockError is returned by Adopt when a module has no schema.lock or live objects
-// differ from it.
+// SchemaLockError is returned by Adopt (wrapped: cannot adopt) and CheckSchemaLock when
+// a module has no schema.lock or live objects differ from it.
 type SchemaLockError struct {
 	NoLock     []string // modules without schema.lock
 	Mismatched []string // module/object
@@ -262,7 +263,7 @@ func (e *SchemaLockError) Error() string {
 		parts = append(parts, "objects differ from schema.lock: "+list(e.Mismatched))
 	}
 	var b strings.Builder
-	b.WriteString("cannot adopt: " + strings.Join(parts, "; "))
+	b.WriteString(strings.Join(parts, "; "))
 	for _, d := range e.Diffs {
 		b.WriteString("\n" + d.Object + " (- schema.lock, + live):\n" + indent(d.Diff, "  "))
 	}
@@ -276,3 +277,112 @@ func (*SchemaLockError) finding() {}
 func indent(s, prefix string) string {
 	return prefix + strings.ReplaceAll(s, "\n", "\n"+prefix)
 }
+
+// GraphProblem is a reason why the object graph of a scratch install cannot be the
+// order of a fresh install (docs/DESIGN.md, "Order"): a reference schema refresh cannot
+// resolve, an edge the server sees and the scan does not, a failed probe, a cycle.
+type GraphProblem struct {
+	Object string `json:"object"`
+	// File and Line locate a refused reference in the schema file of the object
+	// (relative to the modules directory; Line 0: the object as a whole).
+	File   string `json:"file,omitempty"`
+	Line   int    `json:"line,omitempty"`
+	Text   string `json:"text"`
+	Advice string `json:"advice,omitempty"`
+}
+
+func (p GraphProblem) String() string {
+	s := ddl.Problem{Object: p.Object, Text: p.Text, Advice: p.Advice}.String()
+	switch {
+	case p.File != "" && p.Line > 0:
+		return fmt.Sprintf("%s:%d: %s", p.File, p.Line, s)
+	case p.File != "":
+		return p.File + ": " + s
+	default:
+		return s
+	}
+}
+
+// GraphError is returned by RefreshSchemas when the object graph has problems.
+type GraphError struct {
+	Problems []GraphProblem
+}
+
+func (e *GraphError) Error() string {
+	parts := make([]string, len(e.Problems))
+	for i, p := range e.Problems {
+		parts[i] = "  " + p.String()
+	}
+
+	return "the object graph cannot order a fresh install:\n" + strings.Join(parts, "\n")
+}
+
+func (*GraphError) finding() {}
+
+// ErrDatabaseNotEmpty is returned by InstallScratch and RefreshSchema when the database
+// has objects.
+var ErrDatabaseNotEmpty = errors.New("needs an empty scratch database")
+
+// ProvenanceError is returned by schema refresh when the file of a changed object cannot
+// come from the statement that defined it (docs/DESIGN.md, "Schema refresh"): a
+// placeholder in the history of an object whose definition is not one statement, or a
+// placeholder whose value is ambiguous in the DDL of the server. Nothing is written.
+type ProvenanceError struct {
+	Problems []ProvenanceProblem
+}
+
+// ProvenanceProblem is one object of a ProvenanceError, at the statement of its history
+// with the placeholder.
+type ProvenanceProblem struct {
+	Module string `json:"module"`
+	Object string `json:"object"`
+	Path   string `json:"path"`
+	Line   int    `json:"line"`
+	Reason string `json:"reason"`
+}
+
+func (p ProvenanceProblem) String() string {
+	return fmt.Sprintf("%s/%s (%s:%d): %s", p.Module, p.Object, p.Path, p.Line, p.Reason)
+}
+
+func (e *ProvenanceError) Error() string {
+	parts := make([]string, len(e.Problems))
+	for i, p := range e.Problems {
+		parts[i] = "  " + p.String()
+	}
+
+	return "schema refresh cannot take these objects from the statements that defined them:\n" +
+		strings.Join(parts, "\n")
+}
+
+func (*ProvenanceError) finding() {}
+
+// ErrNoScratch is returned by RefreshSchemas when the file of a changed object is not a
+// schema file the install ran and the Engine has no WithScratch for the proof.
+var ErrNoScratch = errors.New("schema refresh needs a second scratch database (WithScratch) " +
+	"to prove the files of changed objects")
+
+// ProofError is returned by schema refresh when the written schema/, installed into a
+// second scratch database, differs from the first one (a file that does not create what
+// the history created), or when a schema.lock entry, its placeholders expanded, differs
+// from its object. Nothing is written.
+type ProofError struct {
+	Diffs []DDLDiff
+}
+
+func (e *ProofError) Error() string {
+	parts := make([]string, len(e.Diffs))
+	for i, d := range e.Diffs {
+		parts[i] = "  " + d.Object + " (- history, + written)\n" + indent(d.Diff, "    ")
+		if ddl.NullableOnly(d.Source, d.Target) {
+			parts[i] += "\n    " + ddl.NullableFact
+		}
+	}
+
+	return "the written schema does not reproduce the history:\n" + strings.Join(parts, "\n")
+}
+
+func (*ProofError) finding() {}
+
+// ErrNoSchema is returned by RefreshSchemas when no module has schema files.
+var ErrNoSchema = errors.New("no module has schema files")

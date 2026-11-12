@@ -60,12 +60,14 @@ type TransformOptions struct {
 	OnCluster string
 	// ReplicatedArgs replaces the path and replica arguments of replicated engines,
 	// e.g. "'/clickhouse/{cluster}/{shard}/{database}/{table}-{uuid}', '{replica}'".
-	// OmitReplicatedArgs ("omit") leaves out the arguments equal to ReplicaDefaults and
+	// OmitReplicatedArgs ("omit") leaves out the arguments equal to DefaultReplica* and
 	// keeps the others as reported. Empty keeps them as reported, with the database name
 	// in the path replaced by {database}.
 	ReplicatedArgs string
-	// ReplicaDefaults are default_replica_path and default_replica_name of the server.
-	ReplicaDefaults [2]string
+	// DefaultReplicaPath and DefaultReplicaName are the server settings
+	// default_replica_path and default_replica_name.
+	DefaultReplicaPath string
+	DefaultReplicaName string
 	// Defined are the path and replica arguments as the statement that defined the
 	// object wrote them (schema refresh; sqlfile.ReplicatedArgs), "" when it left them
 	// out. They replace the reported ones, and ReplicatedArgs is not applied. Nil (no
@@ -284,15 +286,16 @@ func replicatedArgs(toks []sqlfile.Token, open int, o TransformOptions) []edit {
 	return []edit{{path.Off, path.End, sqlfile.QuoteString(strings.ReplaceAll(v, "/"+o.DB+"/", "/{database}/"))}}
 }
 
-// isDefault reports whether the reported path and replica are o.ReplicaDefaults, in
-// which the server has expanded {database} and {table} when it created the object.
+// isDefault reports whether the reported path and replica are o.DefaultReplicaPath and
+// o.DefaultReplicaName, in which the server has expanded {database} and {table} when it
+// created the object.
 func isDefault(path, replica string, o TransformOptions) bool {
-	if o.ReplicaDefaults[0] == "" {
+	if o.DefaultReplicaPath == "" {
 		return false
 	}
 	expand := strings.NewReplacer("{database}", o.DB, "{table}", o.Name).Replace
 
-	return path == expand(o.ReplicaDefaults[0]) && replica == expand(o.ReplicaDefaults[1])
+	return path == expand(o.DefaultReplicaPath) && replica == expand(o.DefaultReplicaName)
 }
 
 // header makes the CREATE of a dump re-runnable: OR REPLACE for a plain view, IF NOT

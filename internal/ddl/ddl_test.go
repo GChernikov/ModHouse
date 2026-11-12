@@ -169,7 +169,7 @@ func TestTransform(t *testing.T) {
 			"omit defaults", showTable,
 			TransformOptions{
 				DB: "probe", Name: "t1", Objects: objects, ReplicatedArgs: OmitReplicatedArgs,
-				ReplicaDefaults: [2]string{"/clickhouse/{cluster}/{shard}/{database}/{table}-{uuid}", "{replica}"},
+				DefaultReplicaPath: "/clickhouse/{cluster}/{shard}/{database}/{table}-{uuid}", DefaultReplicaName: "{replica}",
 			},
 			"CREATE TABLE IF NOT EXISTS t1\n(\n    `id` UInt64,\n    `v` UInt32\n)\n" +
 				"ENGINE = ReplicatedReplacingMergeTree(v)\nORDER BY id\nSETTINGS index_granularity = 8192;\n",
@@ -178,7 +178,7 @@ func TestTransform(t *testing.T) {
 			"omit, not defaults", showTable,
 			TransformOptions{
 				DB: "probe", Name: "t1", Objects: objects, ReplicatedArgs: OmitReplicatedArgs,
-				ReplicaDefaults: [2]string{"/clickhouse/tables/{uuid}/{shard}", "{replica}"},
+				DefaultReplicaPath: "/clickhouse/tables/{uuid}/{shard}", DefaultReplicaName: "{replica}",
 			},
 			"CREATE TABLE IF NOT EXISTS t1\n(\n    `id` UInt64,\n    `v` UInt32\n)\n" +
 				"ENGINE = ReplicatedReplacingMergeTree('/clickhouse/{cluster}/{shard}/{database}/t1-{uuid}', '{replica}', v)\n" +

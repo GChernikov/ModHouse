@@ -1,7 +1,6 @@
 package modhouse
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -43,21 +42,28 @@ type DDLDiff struct {
 	Diff string `json:"diff"`
 }
 
+// compareDDL returns the diff of two canonical DDLs of object, nil when the server
+// reads them as the same statement (Canonicalizer.Same).
+func compareDDL(ctx context.Context, k *ddl.Canonicalizer, object, source, target string) (*DDLDiff, error) {
+	same, err := k.Same(ctx, source, target)
+	if err != nil || same {
+		return nil, err //nolint:wrapcheck // the caller names the object
+	}
+
+	return &DDLDiff{Object: object, Source: source, Target: target, Diff: k.LineDiff(ctx, source, target)}, nil
+}
+
 // Diff compares the canonical DDL (docs/spec/TESTS_FORMAT.md) of all objects of the
 // current databases of source and target, both formatted by the source server, and the
 // tables each view of both fires on; state tables (tables, zero value: the defaults) and
 // .inner tables are excluded (docs/spec/CLI.md, "diff").
 func Diff(ctx context.Context, source, target *sql.DB, tables StateTables) (*DiffReport, error) {
-	d := DefaultStateTables()
-	tables = StateTables{
-		Versions:    cmp.Or(tables.Versions, d.Versions),
-		Repeatables: cmp.Or(tables.Repeatables, d.Repeatables),
-		Lock:        cmp.Or(tables.Lock, d.Lock),
-	}
+	tables = tables.WithDefaults()
 	src, err := canonicalDDL(ctx, source, source, tables)
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
+	// Same and LineDiff need only the formatting server: the DDL is canonical already.
 	k := &ddl.Canonicalizer{Conn: source}
 	tgt, err := canonicalDDL(ctx, target, source, tables)
 	if err != nil {
@@ -71,19 +77,16 @@ func Diff(ctx context.Context, source, target *sql.DB, tables StateTables) (*Dif
 		case !ok:
 			rep.OnlySource = append(rep.OnlySource, n)
 		case t != src[n]:
-			same, err := k.Same(ctx, src[n], t)
+			d, err := compareDDL(ctx, k, n, src[n], t)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", n, err)
 			}
-			if same {
+			if d == nil {
 				rep.Matching++
 
 				continue
 			}
-			rep.Different = append(rep.Different, DDLDiff{
-				Object: n, Source: src[n], Target: t,
-				Diff: k.LineDiff(ctx, src[n], t),
-			})
+			rep.Different = append(rep.Different, *d)
 		default:
 			rep.Matching++
 		}
@@ -147,7 +150,7 @@ func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables) (m
 	}
 	out := make(map[string]string, len(tables))
 	for _, t := range tables {
-		if t.Name == st.Versions || t.Name == st.Repeatables || t.Name == st.Lock {
+		if st.Has(t.Name) {
 			continue
 		}
 		raw, err := ddl.ShowCreate(ctx, db, t.Name)

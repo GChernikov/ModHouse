@@ -28,9 +28,20 @@ type run struct {
 	objs  *objectSet // objects(), computed once
 }
 
-// begin loads the project, validates the selection (when validate is true), reads the
-// facts of the server and opens the state store.
-func (e *Engine) begin(ctx context.Context, opts []RunOption, validate bool) (*run, error) {
+// validation tells begin whether to validate the selection first.
+type validation bool
+
+const (
+	// validated: the run executes the files of the project.
+	validated validation = true
+	// unvalidated: the run only reads (status, verify, CheckSchemaLock) or executes
+	// the applied content of the journal (Rollback).
+	unvalidated validation = false
+)
+
+// begin loads the project, validates the selection (validated), reads the facts of the
+// server and opens the state store.
+func (e *Engine) begin(ctx context.Context, opts []RunOption, validate validation) (*run, error) {
 	if e.db == nil {
 		return nil, ErrNoDatabase
 	}
@@ -43,7 +54,7 @@ func (e *Engine) begin(ctx context.Context, opts []RunOption, validate bool) (*r
 	if err != nil {
 		return nil, err
 	}
-	if validate && !rep.OK() {
+	if validate == validated && !rep.OK() {
 		return nil, &ValidationError{Violations: rep.Violations}
 	}
 
@@ -73,9 +84,7 @@ func (e *Engine) stateConfig(srv *server.Info) state.Config {
 	t := e.opts.topology
 
 	return state.Config{
-		Tables: state.Tables{
-			Versions: e.opts.tables.Versions, Repeatables: e.opts.tables.Repeatables, Lock: e.opts.tables.Lock,
-		},
+		Tables:       e.opts.tables,
 		Database:     srv.Database,
 		Cluster:      srv.Cluster,
 		DDLQueue:     t.DDLQueuePath,

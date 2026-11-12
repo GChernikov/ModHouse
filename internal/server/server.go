@@ -218,10 +218,16 @@ ORDER BY h`, cluster, cluster)
 	return out, rows.Err()
 }
 
-// ReplicaDefaults returns default_replica_path and default_replica_name (server
-// settings) per replica of the cluster (hostName()), of the connected server when
-// cluster is "". A Replicated*MergeTree written without its Keeper arguments gets them.
-func ReplicaDefaults(ctx context.Context, c Conn, cluster string) (map[string][2]string, error) {
+// ReplicaDefault are the Keeper arguments a Replicated*MergeTree written without them
+// gets: the server settings default_replica_path and default_replica_name.
+type ReplicaDefault struct {
+	Path string
+	Name string
+}
+
+// ReplicaDefaults returns the ReplicaDefault per replica of the cluster (hostName()),
+// of the connected server only when cluster is "".
+func ReplicaDefaults(ctx context.Context, c Conn, cluster string) (map[string]ReplicaDefault, error) {
 	from, args := "system.server_settings", []any{}
 	if cluster != "" {
 		from, args = "clusterAllReplicas(?, system.server_settings)", []any{cluster}
@@ -232,7 +238,7 @@ WHERE name IN ('default_replica_path', 'default_replica_name')`, args...)
 		return nil, fmt.Errorf("read default_replica_path and default_replica_name: %w", accessHint(err))
 	}
 	defer rows.Close()
-	out := make(map[string][2]string)
+	out := make(map[string]ReplicaDefault)
 	for rows.Next() {
 		var host, name, value string
 		if err := rows.Scan(&host, &name, &value); err != nil {
@@ -240,9 +246,9 @@ WHERE name IN ('default_replica_path', 'default_replica_name')`, args...)
 		}
 		d := out[host]
 		if name == "default_replica_path" {
-			d[0] = value
+			d.Path = value
 		} else {
-			d[1] = value
+			d.Name = value
 		}
 		out[host] = d
 	}
@@ -428,10 +434,17 @@ func checkReplicaDefaults(ctx context.Context, c Conn, i *Info) ([]Problem, []st
 		out   []Problem
 		names []string
 	)
-	for k, setting := range []string{"default_replica_path", "default_replica_name"} {
+	for _, setting := range []struct {
+		name  string
+		value func(ReplicaDefault) string
+	}{
+		{"default_replica_path", func(d ReplicaDefault) string { return d.Path }},
+		{"default_replica_name", func(d ReplicaDefault) string { return d.Name }},
+	} {
 		values := make(map[string][]string)
 		for _, h := range slices.Sorted(maps.Keys(hosts)) {
-			values[hosts[h][k]] = append(values[hosts[h][k]], h)
+			v := setting.value(hosts[h])
+			values[v] = append(values[v], h)
 		}
 		if len(values) > 1 {
 			var parts []string
@@ -440,7 +453,7 @@ func checkReplicaDefaults(ctx context.Context, c Conn, i *Info) ([]Problem, []st
 			}
 			out = append(out, Problem(fmt.Sprintf("%s differs between the replicas (%s): a Replicated*MergeTree "+
 				"without Keeper arguments would get a different path on each and not replicate",
-				setting, strings.Join(parts, "; "))))
+				setting.name, strings.Join(parts, "; "))))
 		}
 		for v := range values {
 			names = append(names, MacroNames(v)...)

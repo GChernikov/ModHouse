@@ -64,7 +64,7 @@ func (r *run) objects() *objectSet {
 		}
 	}
 	g := ddl.GraphOf(db, locked)
-	classes := g.Classes(r.e.opts.classConfig())
+	classes := g.Classes(r.e.opts.classes)
 	for name, o := range set.byName {
 		o.class = classes[name]
 		if after, ok := lockAfter[name]; ok {

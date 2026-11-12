@@ -57,7 +57,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if err != nil || len(pv.problems) > 0 {
 			t.Fatalf("dump: %v %+v", err, pv.problems)
 		}
-		if err := head.prove(ctx, p, []*Dump{d}); err != nil {
+		if err := head.proveWritten(ctx, p, []*Dump{d}); err != nil {
 			t.Fatalf("the files of the history: %v", err)
 		}
 
@@ -76,7 +76,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		head, p, d := dump(t)
 		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "ORDER BY id", "ORDER BY (id, s)", 1))
 		d.ran["t"] = false // a file the install did not run
-		wantProof(t, head.prove(ctx, p, []*Dump{d}), "m/t")
+		wantProof(t, head.proveWritten(ctx, p, []*Dump{d}), "m/t")
 	})
 	t.Run("lock", func(t *testing.T) {
 		t.Parallel()
@@ -87,6 +87,6 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		}
 		lo.DDL = strings.Replace(lo.DDL, "'${P}x'", "'${P}y'", 1)
 		d.Lock.Objects["t"] = lo
-		wantProof(t, head.prove(ctx, p, []*Dump{d}), "m/t (schema.lock)")
+		wantProof(t, head.proveWritten(ctx, p, []*Dump{d}), "m/t (schema.lock)")
 	})
 }

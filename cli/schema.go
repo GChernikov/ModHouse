@@ -104,9 +104,7 @@ func (a *app) diffCommand() *cobra.Command {
 				return err
 			}
 			defer dst.Close()
-			rep, err := modhouse.Diff(cmd.Context(), src, dst, modhouse.StateTables{
-				Versions: c.State.VersionsTable, Repeatables: c.State.RepeatableTable, Lock: c.State.LockTable,
-			})
+			rep, err := modhouse.Diff(cmd.Context(), src, dst, c.StateTables())
 			if err != nil {
 				return err
 			}

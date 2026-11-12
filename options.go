@@ -13,6 +13,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
+	"github.com/gchernikov/modhouse/internal/state"
 )
 
 // VarSource provides values for ${NAME} placeholders in SQL files.
@@ -51,7 +52,8 @@ type options struct {
 	allowRollback bool
 	appliedBy     string
 	dump          DumpConfig
-	dumpRules     []ddl.Rule // compiled dump.Replace, set by New
+	dumpRules     []ddl.Rule      // compiled dump.Replace, set by New
+	classes       ddl.ClassConfig // of graph, set by New
 	graph         GraphConfig
 	scratch       NewDatabase
 }
@@ -70,16 +72,10 @@ func defaultOptions() options {
 }
 
 // StateTables are the names of the state tables (docs/spec/STATE_TABLES.md).
-type StateTables struct {
-	Versions    string
-	Repeatables string
-	Lock        string
-}
+type StateTables = state.Tables
 
 // DefaultStateTables returns modhouse_versions, modhouse_repeatables, modhouse_lock.
-func DefaultStateTables() StateTables {
-	return StateTables{Versions: "modhouse_versions", Repeatables: "modhouse_repeatables", Lock: "modhouse_lock"}
-}
+func DefaultStateTables() StateTables { return state.DefaultTables() }
 
 // LockMode tells when the Keeper lock is used.
 type LockMode int
@@ -196,14 +192,7 @@ func WithRootModuleName(name string) Option { return func(o *options) { o.rootNa
 
 // WithStateTables sets the state table names; empty names keep the defaults.
 func WithStateTables(t StateTables) Option {
-	return func(o *options) {
-		d := DefaultStateTables()
-		o.tables = StateTables{
-			Versions:    cmp.Or(t.Versions, d.Versions),
-			Repeatables: cmp.Or(t.Repeatables, d.Repeatables),
-			Lock:        cmp.Or(t.Lock, d.Lock),
-		}
-	}
+	return func(o *options) { o.tables = t.WithDefaults() }
 }
 
 // WithLock configures the Keeper lock; zero durations and an empty prefix keep the

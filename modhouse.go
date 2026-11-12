@@ -48,6 +48,7 @@ func New(db *sql.DB, fsys fs.FS, opts ...Option) (*Engine, error) {
 			return nil, fmt.Errorf("graph: engine pattern %q: %w", p, err)
 		}
 	}
+	o.classes = o.classConfig()
 
 	return &Engine{db: db, fsys: fsys, opts: o}, nil
 }
@@ -79,10 +80,10 @@ func (e *Engine) validate(p *Project, ro runOptions) (*ValidationReport, error) 
 		Policies:    e.opts.policies,
 		Cluster:     e.opts.topology.IsCluster(),
 		Selected:    selected,
-		StateTables: []string{e.opts.tables.Versions, e.opts.tables.Repeatables, e.opts.tables.Lock},
+		StateTables: e.opts.tables.Names(),
 		Naming:      e.opts.naming,
 		DatabaseVar: e.opts.dump.DatabaseVar,
-		Streaming:   e.opts.classConfig().Streaming,
+		Streaming:   e.opts.classes.Streaming,
 	}
 	if e.opts.vars != nil {
 		c.Vars = e.opts.vars.LookupVar
@@ -160,3 +161,6 @@ func InstallOrder(p *Project, modules ...string) ([]string, error) {
 
 	return slices.DeleteFunc(order, func(n string) bool { return !selected[n] }), nil
 }
+
+// StateTables returns the names of the state tables.
+func (e *Engine) StateTables() StateTables { return e.opts.tables }

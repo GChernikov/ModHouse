@@ -22,14 +22,19 @@ var ErrNoConnection = errors.New("no connection: set connection in modhouse.yaml
 // DefaultDialTimeout bounds connect + ping.
 const DefaultDialTimeout = 5 * time.Second
 
+// StateTables returns the names of the state tables of the config (state.*_table).
+func (c *Config) StateTables() modhouse.StateTables {
+	return modhouse.StateTables{
+		Versions: c.State.VersionsTable, Repeatables: c.State.RepeatableTable, Lock: c.State.LockTable,
+	}
+}
+
 // Options returns the engine options of the config: topology, state tables, policies, groups,
 // disabled rules, vars, adopt, dump, lock, graph, rollback and the name of a root module.
 func (c *Config) Options() []modhouse.Option {
 	opts := []modhouse.Option{
 		modhouse.WithTopology(c.topology()),
-		modhouse.WithStateTables(modhouse.StateTables{
-			Versions: c.State.VersionsTable, Repeatables: c.State.RepeatableTable, Lock: c.State.LockTable,
-		}),
+		modhouse.WithStateTables(c.StateTables()),
 		modhouse.WithVars(modhouse.Vars(c.Vars)),
 		modhouse.WithAllowRollback(c.AllowRollback),
 		modhouse.WithAdopt(c.adopt()),

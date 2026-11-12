@@ -58,7 +58,7 @@ func (m Misplacement) String() string {
 // every shard for objects with replicas: one (docs/spec/TESTS_FORMAT.md, "verify"). Differences are
 // in the report, not an error. No modhouse state is read.
 func (e *Engine) Verify(ctx context.Context, opts ...RunOption) (*VerifyReport, error) {
-	r, err := e.begin(ctx, opts, false)
+	r, err := e.begin(ctx, opts, unvalidated)
 	if err != nil {
 		return nil, err
 	}

@@ -13,47 +13,6 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// GraphProblem is a reason why the object graph of a scratch install cannot be the
-// order of a fresh install (docs/DESIGN.md, "Order"): a reference schema refresh cannot
-// resolve, an edge the server sees and the scan does not, a failed probe, a cycle.
-type GraphProblem struct {
-	Object string `json:"object"`
-	// File and Line locate a refused reference in the schema file of the object
-	// (relative to the modules directory; Line 0: the object as a whole).
-	File   string `json:"file,omitempty"`
-	Line   int    `json:"line,omitempty"`
-	Text   string `json:"text"`
-	Advice string `json:"advice,omitempty"`
-}
-
-func (p GraphProblem) String() string {
-	s := ddl.Problem{Object: p.Object, Text: p.Text, Advice: p.Advice}.String()
-	switch {
-	case p.File != "" && p.Line > 0:
-		return fmt.Sprintf("%s:%d: %s", p.File, p.Line, s)
-	case p.File != "":
-		return p.File + ": " + s
-	default:
-		return s
-	}
-}
-
-// GraphError is returned by RefreshSchemas when the object graph has problems.
-type GraphError struct {
-	Problems []GraphProblem
-}
-
-func (e *GraphError) Error() string {
-	parts := make([]string, len(e.Problems))
-	for i, p := range e.Problems {
-		parts[i] = "  " + p.String()
-	}
-
-	return "the object graph cannot order a fresh install:\n" + strings.Join(parts, "\n")
-}
-
-func (*GraphError) finding() {}
-
 // proveGraph reads the object graph of the scratch database and proves it against the
 // server (docs/DESIGN.md, "Order"): the server's own dependency columns, the tables a
 // DESCRIBE of every view logs, the views an insert into every local table fires, the
@@ -74,7 +33,7 @@ func (e *Engine) proveGraph(ctx context.Context) error {
 			o.Empty = sqlfile.ScanRefs(string(f.Content)).Empty
 		}
 	}
-	cc := e.opts.classConfig()
+	cc := e.opts.classes
 	problems := g.Check(cc.Opaque)
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		if g.Objects[name] == nil {

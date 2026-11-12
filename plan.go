@@ -12,7 +12,7 @@ import (
 
 // Plan returns what Install would do. It is read-only and never locks.
 func (e *Engine) Plan(ctx context.Context, opts ...RunOption) (*Plan, error) {
-	r, err := e.begin(ctx, opts, true)
+	r, err := e.begin(ctx, opts, validated)
 	if err != nil {
 		return nil, err
 	}
@@ -22,7 +22,7 @@ func (e *Engine) Plan(ctx context.Context, opts ...RunOption) (*Plan, error) {
 
 // PlanAdopt returns what Adopt would do, including the precondition checks.
 func (e *Engine) PlanAdopt(ctx context.Context, opts ...RunOption) (*Plan, error) {
-	r, err := e.begin(ctx, opts, true)
+	r, err := e.begin(ctx, opts, validated)
 	if err != nil {
 		return nil, err
 	}
@@ -305,7 +305,7 @@ func (r *run) planAdopt(ctx context.Context, snap *snapshot, applyRepeatables bo
 		return nil, &MissingObjectsError{Objects: flatten(r.order, missing)}
 	}
 	if err := r.checkLocks(ctx); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot adopt: %w", err)
 	}
 
 	step := StepRecord

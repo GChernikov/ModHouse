@@ -51,17 +51,13 @@ func (r *run) checkLocks(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("schema.lock of %s, %s: %w", name, o.name, err)
 			}
-			same, err := k.Same(ctx, want, live)
+			d, err := compareDDL(ctx, k, name+"/"+o.name, want, live)
 			if err != nil {
 				return fmt.Errorf("%s: %w", o.name, err)
 			}
-			if !same {
-				obj := name + "/" + o.name
-				lockErr.Mismatched = append(lockErr.Mismatched, obj)
-				lockErr.Diffs = append(lockErr.Diffs, DDLDiff{
-					Object: obj, Source: want, Target: live,
-					Diff: k.LineDiff(ctx, want, live),
-				})
+			if d != nil {
+				lockErr.Mismatched = append(lockErr.Mismatched, d.Object)
+				lockErr.Diffs = append(lockErr.Diffs, *d)
 			}
 		}
 	}
@@ -88,7 +84,7 @@ func (e *Engine) lockDDL(ctx context.Context, k *ddl.Canonicalizer, entry string
 // schema.lock of their modules, as adopt does. Modules without schema objects need no
 // schema.lock. Differences are returned as *SchemaLockError. No modhouse state is read.
 func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
-	r, err := e.begin(ctx, opts, false)
+	r, err := e.begin(ctx, opts, unvalidated)
 	if err != nil {
 		return err
 	}
@@ -99,6 +95,3 @@ func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
 
 	return r.checkLocks(ctx)
 }
-
-// StateTables returns the names of the state tables.
-func (e *Engine) StateTables() StateTables { return e.opts.tables }

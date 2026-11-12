@@ -25,28 +25,21 @@ func (e *Engine) Rollback(ctx context.Context, version int64, opts ...RunOption)
 	if !e.opts.allowRollback {
 		return nil, ErrRollbackNotAllowed
 	}
-	r, err := e.begin(ctx, opts, false)
+	r, err := e.begin(ctx, opts, unvalidated)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := r.planRollback(ctx, version)
-	if err != nil || r.ro.dryRun {
-		return plan, err
-	}
-	var scripts []script
-	for _, s := range plan.Steps {
-		scripts = append(scripts, script{s.SQL, sqlfile.Down})
-	}
-	if err := r.preflight(ctx, scripts, nil); err != nil {
-		return nil, err
-	}
-	err = r.locked(ctx, func(ctx context.Context) error {
-		if plan, err = r.planRollback(ctx, version); err != nil {
-			return err
+	plan := func(ctx context.Context) (*RollbackPlan, error) { return r.planRollback(ctx, version) }
+	scripts := func(plan *RollbackPlan) []script {
+		out := make([]script, 0, len(plan.Steps))
+		for _, s := range plan.Steps {
+			out = append(out, script{s.SQL, sqlfile.Down})
 		}
-		if err := r.awaitDDL(ctx); err != nil {
-			return err
-		}
+
+		return out
+	}
+
+	return lockedRun(ctx, r, plan, scripts, func(ctx context.Context, plan *RollbackPlan) error {
 		runner := r.runner()
 		for _, s := range plan.Steps {
 			if err := runner.Down(ctx, s.gooseMigration()); err != nil {
@@ -57,11 +50,37 @@ func (e *Engine) Rollback(ctx context.Context, version int64, opts ...RunOption)
 
 		return nil
 	})
+}
+
+// lockedRun plans, returns the plan on a dry run, runs the preflight of its scripts,
+// then plans again and applies under the lock once distributed DDL of the database has
+// finished (Rollback, Reapply; Install has its own: execute).
+func lockedRun[P any](ctx context.Context, r *run, plan func(context.Context) (P, error),
+	scripts func(P) []script, apply func(context.Context, P) error,
+) (P, error) {
+	var zero P
+	p, err := plan(ctx)
+	if err != nil || r.ro.dryRun {
+		return p, err
+	}
+	if err := r.preflight(ctx, scripts(p), nil); err != nil {
+		return zero, err
+	}
+	err = r.locked(ctx, func(ctx context.Context) error {
+		if p, err = plan(ctx); err != nil {
+			return err
+		}
+		if err := r.awaitDDL(ctx); err != nil {
+			return err
+		}
+
+		return apply(ctx, p)
+	})
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 
-	return plan, nil
+	return p, nil
 }
 
 func (s *RollbackStep) gooseMigration() goose.Migration {
@@ -207,31 +226,22 @@ func (e *Engine) Reapply(ctx context.Context, version int64, opts ...RunOption) 
 	if !e.opts.allowRollback {
 		return nil, ErrRollbackNotAllowed
 	}
-	r, err := e.begin(ctx, opts, true)
+	r, err := e.begin(ctx, opts, validated)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := r.planReapply(ctx, version)
-	if err != nil || r.ro.dryRun {
-		return plan, err
+	plan := func(ctx context.Context) (*ReapplyPlan, error) { return r.planReapply(ctx, version) }
+	scripts := func(plan *ReapplyPlan) []script {
+		return append([]script{{plan.Down.SQL, sqlfile.Down}, {plan.Up.SQL, sqlfile.Up}},
+			repeatableScripts(plan.Repeatables)...)
 	}
-	scripts := append([]script{{plan.Down.SQL, sqlfile.Down}, {plan.Up.SQL, sqlfile.Up}},
-		repeatableScripts(plan.Repeatables)...)
-	if err := r.preflight(ctx, scripts, nil); err != nil {
-		return nil, err
-	}
-	err = r.locked(ctx, func(ctx context.Context) error {
-		if plan, err = r.planReapply(ctx, version); err != nil {
-			return err
-		}
-		if err := r.awaitDDL(ctx); err != nil {
-			return err
-		}
+
+	return lockedRun(ctx, r, plan, scripts, func(ctx context.Context, plan *ReapplyPlan) error {
 		runner := r.runner()
 		if err := runner.Down(ctx, plan.Down.gooseMigration()); err != nil {
 			return err
 		}
-		if err := runner.Up(ctx, r.gooseMigration(plan.Down.Module, plan.Up), state.Reapply); err != nil {
+		if err := runner.Up(ctx, plan.Up.gooseMigration(plan.Down.Module), state.Reapply); err != nil {
 			return err
 		}
 		r.e.opts.logger.InfoContext(ctx, "migration", "module", plan.Down.Module, "file", plan.Up.Path,
@@ -239,11 +249,6 @@ func (e *Engine) Reapply(ctx context.Context, version int64, opts ...RunOption) 
 
 		return r.repeatables(ctx, runner, &ModulePlan{Name: plan.Down.Module, Repeatables: plan.Repeatables})
 	})
-	if err != nil {
-		return nil, err
-	}
-
-	return plan, nil
 }
 
 func (r *run) planReapply(ctx context.Context, version int64) (*ReapplyPlan, error) {
