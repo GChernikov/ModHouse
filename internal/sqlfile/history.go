@@ -144,15 +144,8 @@ func createsAs(st Statement, c Create) bool {
 	if c.Kind != Table {
 		return false
 	}
-	depth := 0
-	for _, t := range st.Tokens {
-		switch {
-		case t.Off < c.End:
-		case t.Is("("):
-			depth++
-		case t.Is(")"):
-			depth--
-		case depth == 0 && t.Is("AS"):
+	for _, t := range topLevel(st.Tokens) {
+		if t.Off >= c.End && t.Is("AS") {
 			return true
 		}
 	}
@@ -217,17 +210,9 @@ func alterOf(st Statement) (string, bool, bool) {
 	if !ok {
 		return "", false, false
 	}
-	defines, depth, start := false, 0, i
-	for j := i; j <= len(st.Tokens); j++ {
-		switch {
-		case j == len(st.Tokens), st.Tokens[j].Is(",") && depth == 0:
-			defines = defines || definesCommand(st, start)
-			start = j + 1
-		case st.Tokens[j].Is("("):
-			depth++
-		case st.Tokens[j].Is(")"):
-			depth--
-		}
+	defines := false
+	for _, cmd := range alterCommands(st, i) {
+		defines = defines || definesCommand(st, cmd[0])
 	}
 
 	return name, defines, true

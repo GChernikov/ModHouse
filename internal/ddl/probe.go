@@ -31,7 +31,6 @@ type Probes struct {
 	// refreshes an EMPTY view only when everything its refresh writes is local).
 	Insertable func(engine string) bool
 	Logger     *slog.Logger
-	marker     string
 }
 
 func (p *Probes) log() *slog.Logger {
@@ -55,18 +54,22 @@ func (p *Probes) exec(ctx context.Context, q string) error {
 // ErrNoQueryLog is returned when the system logs hold no row of a probe.
 var ErrNoQueryLog = errors.New("system.query_log has no row of the probe (is query logging enabled on the server?)")
 
-func (p *Probes) newMarker() error {
+// marker is the log_comment prefix of the queries of one probe run, by which their
+// rows are read back from the system logs.
+type marker string
+
+func newMarker() (marker, error) {
 	var b [6]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Errorf("probe marker: %w", err)
+		return "", fmt.Errorf("probe marker: %w", err)
 	}
-	p.marker = "modhouse:probe:" + hex.EncodeToString(b[:]) + ":"
 
-	return nil
+	return marker("modhouse:probe:" + hex.EncodeToString(b[:]) + ":"), nil
 }
 
-func (p *Probes) settings(ctx context.Context, object string, extra clickhouse.Settings) context.Context {
-	s := clickhouse.Settings{"log_comment": p.marker + object, "log_queries": 1}
+// settings marks the queries run with the returned context as probes of object.
+func (m marker) settings(ctx context.Context, object string, extra clickhouse.Settings) context.Context {
+	s := clickhouse.Settings{"log_comment": string(m) + object, "log_queries": 1}
 	maps.Copy(s, extra)
 
 	return clickhouse.Context(ctx, clickhouse.WithSettings(s))
@@ -94,7 +97,8 @@ var queryParam = regexp.MustCompile(`\{\w+:[^{}]+\}`)
 // references of the graph: a table the server reads and the scan does not reach is a
 // problem. Parameterised views are not probed (their SELECT needs values).
 func (p *Probes) Reads(ctx context.Context) ([]Problem, error) {
-	if err := p.newMarker(); err != nil {
+	m, err := newMarker()
+	if err != nil {
 		return nil, err
 	}
 	var out []Problem
@@ -113,8 +117,8 @@ func (p *Probes) Reads(ctx context.Context) ([]Problem, error) {
 		default:
 			continue
 		}
-		if err := p.describe(p.settings(ctx, name, nil), q); err != nil {
-			out = append(out, Problem{Object: name, Text: "DESCRIBE of its SELECT fails: " + firstLine(err)})
+		if err := p.describe(m.settings(ctx, name, nil), q); err != nil {
+			out = append(out, Problem{Object: name, Text: "DESCRIBE of its SELECT fails: " + serverMessage(err)})
 
 			continue
 		}
@@ -123,7 +127,7 @@ func (p *Probes) Reads(ctx context.Context) ([]Problem, error) {
 	if probed == 0 {
 		return out, nil
 	}
-	logged, err := p.logged(ctx, "tables")
+	logged, err := p.logged(ctx, m, "tables")
 	if err != nil {
 		return nil, err
 	}
@@ -165,14 +169,14 @@ func (p *Probes) describe(ctx context.Context, q string) error {
 
 // logged returns, per object, the values of an Array(String) column of the
 // QueryFinish rows of query_log carrying the marker.
-func (p *Probes) logged(ctx context.Context, column string) (map[string][]string, error) {
+func (p *Probes) logged(ctx context.Context, m marker, column string) (map[string][]string, error) {
 	if err := p.flushLogs(ctx); err != nil {
 		return nil, err
 	}
 	rows, err := p.DB.QueryContext(ctx, `SELECT substring(log_comment, ?), groupUniqArrayArray(`+column+`)
 FROM system.query_log
 WHERE type = 'QueryFinish' AND event_date >= yesterday() AND startsWith(log_comment, ?)
-GROUP BY log_comment`, len(p.marker)+1, p.marker)
+GROUP BY log_comment`, len(m)+1, string(m))
 	if err != nil {
 		return nil, fmt.Errorf("read query_log: %w", err)
 	}
@@ -209,7 +213,8 @@ GROUP BY log_comment`, len(p.marker)+1, p.marker)
 // ignored (materialized_views_ignore_errors): the probe asks which views fire, not
 // whether they accept a row of defaults.
 func (p *Probes) Flow(ctx context.Context) ([]Problem, error) {
-	if err := p.newMarker(); err != nil {
+	m, err := newMarker()
+	if err != nil {
 		return nil, err
 	}
 	var (
@@ -226,10 +231,10 @@ func (p *Probes) Flow(ctx context.Context) ([]Problem, error) {
 
 			continue
 		}
-		if err := p.insert(ctx, o); err != nil {
+		if err := p.insert(ctx, m, o); err != nil {
 			// A row of defaults the table refuses says nothing about the graph.
 			p.log().WarnContext(ctx, "graph probe: insert fails, table not probed", "table", name,
-				"error", firstLine(err))
+				"error", serverMessage(err))
 
 			continue
 		}
@@ -238,14 +243,14 @@ func (p *Probes) Flow(ctx context.Context) ([]Problem, error) {
 	if len(probed) == 0 {
 		return out, nil
 	}
-	fired, err := p.fired(ctx)
+	fired, err := p.fired(ctx, m)
 	if err != nil {
 		return nil, err
 	}
 	for _, name := range probed {
 		want := p.Graph.Fires(name)
 		got := fired[name]
-		for _, mv := range sortedKeys(got) {
+		for _, mv := range slices.Sorted(maps.Keys(got)) {
 			if !want[mv] {
 				out = append(out, Problem{
 					Object: mv, Text: fmt.Sprintf(
@@ -254,7 +259,7 @@ func (p *Probes) Flow(ctx context.Context) ([]Problem, error) {
 				})
 			}
 		}
-		for _, mv := range sortedKeys(want) {
+		for _, mv := range slices.Sorted(maps.Keys(want)) {
 			if !got[mv] {
 				out = append(out, Problem{
 					Object: mv, Text: fmt.Sprintf(
@@ -271,12 +276,12 @@ func (p *Probes) Flow(ctx context.Context) ([]Problem, error) {
 // insert writes one row: every column without a default expression gets the default
 // of its type, never NULL (a DEFAULT computed from a NULL may fail, e.g.
 // cityHash64(…) into UInt64); the others take their defaults.
-func (p *Probes) insert(ctx context.Context, o *Object) error {
+func (p *Probes) insert(ctx context.Context, m marker, o *Object) error {
 	cols, values, err := p.probeRow(ctx, o.Name)
 	if err != nil {
 		return err
 	}
-	ictx := p.settings(ctx, o.Name, clickhouse.Settings{
+	ictx := m.settings(ctx, o.Name, clickhouse.Settings{
 		"log_query_views": 1, "materialized_views_ignore_errors": 1, "distributed_foreground_insert": 1,
 		"insert_deduplicate": 0, "async_insert": 0, "prefer_localhost_replica": 1,
 	})
@@ -316,7 +321,7 @@ ORDER BY default_kind != '', position`, table)
 }
 
 // fired returns, per probed table, the materialized views of the database that fired.
-func (p *Probes) fired(ctx context.Context) (map[string]map[string]bool, error) {
+func (p *Probes) fired(ctx context.Context, m marker) (map[string]map[string]bool, error) {
 	if err := p.flushLogs(ctx); err != nil {
 		return nil, err
 	}
@@ -324,7 +329,7 @@ func (p *Probes) fired(ctx context.Context) (map[string]map[string]bool, error) 
 FROM (SELECT DISTINCT query_id, log_comment FROM system.query_log
       WHERE event_date >= yesterday() AND startsWith(log_comment, ?) AND is_initial_query) AS q
 INNER JOIN (SELECT initial_query_id, view_name FROM system.query_views_log
-      WHERE event_date >= yesterday()) AS v ON v.initial_query_id = q.query_id`, len(p.marker)+1, p.marker)
+      WHERE event_date >= yesterday()) AS v ON v.initial_query_id = q.query_id`, len(m)+1, string(m))
 	if err != nil {
 		return nil, fmt.Errorf("read query_views_log: %w", err)
 	}
@@ -350,121 +355,6 @@ INNER JOIN (SELECT initial_query_id, view_name FROM system.query_views_log
 	return out, nil
 }
 
-// Unsafe returns why an insert into name may reach outside this ClickHouse ("" when it
-// may not): a materialized view it fires (transitively) writes into a table of an
-// engine insertable does not accept (Kafka, URL, S3, …) or of another database, or
-// reads such a table or a dictionary with a source outside this server. The probes
-// never insert there: in a scratch environment connected to real brokers the row would
-// be produced.
-func (g *Graph) Unsafe(name string, insertable func(engine string) bool) string {
-	mvs, writes := g.flow(name)
-	for _, w := range sortedKeys(writes) {
-		o := g.Objects[w]
-		switch {
-		case o == nil:
-			return "the flow writes into " + w + " of another database"
-		case !o.IsMV() && o.Engine != engineView && !insertable(o.Engine):
-			return fmt.Sprintf("the flow writes into %s (engine %s)", w, o.Engine)
-		}
-	}
-	for _, mv := range sortedKeys(mvs) {
-		if len(g.Objects[mv].External) > 0 {
-			return fmt.Sprintf("%s reads %s of another database", mv, g.Objects[mv].External[0].To)
-		}
-		for _, r := range sortedKeys(g.Closure(mv)) {
-			o := g.Objects[r]
-			switch {
-			case o.IsDictionary() && !localSource(o.Create):
-				return fmt.Sprintf("%s reads dictionary %s with a source outside this server", mv, r)
-			case o.IsDictionary(), o.Engine == engineView, o.Engine == engineMV, insertable(o.Engine),
-				readOnlyLocal[o.Engine]:
-			default:
-				return fmt.Sprintf("%s reads %s (engine %s)", mv, r, o.Engine)
-			}
-		}
-	}
-
-	return ""
-}
-
-// unsafeRefresh returns why a refresh of an RMV may reach outside this ClickHouse: its
-// target, or what an insert into the target fires, is not local storage.
-func (g *Graph) unsafeRefresh(o *Object, insertable func(engine string) bool) string {
-	if len(o.External) > 0 {
-		return "it reads or writes " + o.External[0].To + " of another database"
-	}
-	for _, t := range o.WritesInto() {
-		if d := g.Objects[t]; d != nil && !insertable(d.Engine) {
-			return fmt.Sprintf("it writes into %s (engine %s)", t, d.Engine)
-		}
-		if why := g.Unsafe(t, insertable); why != "" {
-			return why
-		}
-	}
-
-	return ""
-}
-
-// readOnlyLocal engines read tables of this server only.
-var readOnlyLocal = map[string]bool{"Merge": true, "Dictionary": true, "GenerateRandom": true}
-
-// flow returns the materialized views an insert into name fires and the tables they
-// (and Buffer / Distributed on the way) write into, transitively. The views behind a
-// Buffer fire at its flush, in the server's context, not as part of the insert: they
-// are not in the first map.
-func (g *Graph) flow(name string) (map[string]bool, map[string]bool) {
-	mvs := make(map[string]bool)
-	writes := make(map[string]bool)
-	type visit struct {
-		table   string
-		delayed bool
-	}
-	seen := make(map[visit]bool)
-	var walk func(t string, delayed bool)
-	walk = func(t string, delayed bool) {
-		if seen[visit{t, delayed}] || seen[visit{t, false}] {
-			return
-		}
-		seen[visit{t, delayed}] = true
-		if o := g.Objects[t]; o != nil && o.forwards() {
-			for _, d := range o.WritesInto() {
-				writes[d] = true
-				walk(d, delayed || o.Engine == engineBuffer)
-			}
-		}
-		for _, n := range g.Names() {
-			mv := g.Objects[n]
-			if !mv.IsMV() || !slices.Contains(mv.FiresOn, t) {
-				continue
-			}
-			if !delayed {
-				mvs[n] = true
-			}
-			for _, d := range mv.WritesInto() {
-				writes[d] = true
-				walk(d, delayed)
-			}
-			for _, e := range mv.External {
-				if e.Kind == sqlfile.RefTo {
-					writes[e.To] = true
-				}
-			}
-		}
-	}
-	walk(name, false)
-
-	return mvs, writes
-}
-
-// Fires returns the materialized views that an insert into name fires, by the graph:
-// the MVs firing on it, on their targets, and on the destination of a Distributed
-// table, transitively (not behind a Buffer: those fire at its flush).
-func (g *Graph) Fires(name string) map[string]bool {
-	mvs, _ := g.flow(name)
-
-	return mvs
-}
-
 // Dictionaries loads every dictionary whose source is a table or query of this server
 // (SYSTEM RELOAD DICTIONARY; CREATE does not check the source): a dictionary that
 // does not load is a problem with the server's error. Dictionaries with another
@@ -473,33 +363,16 @@ func (p *Probes) Dictionaries(ctx context.Context) []Problem {
 	var out []Problem
 	for _, name := range p.Graph.Names() {
 		o := p.Graph.Objects[name]
-		if !strings.HasPrefix(o.Create, "CREATE DICTIONARY") || !localSource(o.Create) {
+		if !o.IsDictionary() || !localSource(o.Create) {
 			continue
 		}
 		q := "SYSTEM RELOAD DICTIONARY " + sqlfile.QuoteName(p.Graph.Database) + "." + sqlfile.QuoteName(name)
 		if err := p.exec(ctx, q); err != nil {
-			out = append(out, Problem{Object: name, Text: "the dictionary does not load: " + firstLine(err)})
+			out = append(out, Problem{Object: name, Text: "the dictionary does not load: " + serverMessage(err)})
 		}
 	}
 
 	return out
-}
-
-// localSource reports whether a dictionary reads a CLICKHOUSE source of this server
-// (no HOST).
-func localSource(create string) bool {
-	toks := sqlfile.Lex(create)
-	src := false
-	for i, t := range toks {
-		if t.Is("CLICKHOUSE") && i > 0 && toks[i-1].Is("(") {
-			src = true
-		}
-		if src && t.Is("HOST") {
-			return false
-		}
-	}
-
-	return src
 }
 
 // Refreshes waits for the first refresh of every refreshable materialized view
@@ -520,13 +393,13 @@ func (p *Probes) Refreshes(ctx context.Context) []Problem {
 				continue
 			}
 			if err := p.exec(ctx, "SYSTEM REFRESH VIEW "+view); err != nil {
-				out = append(out, Problem{Object: name, Text: "the refresh cannot start: " + firstLine(err)})
+				out = append(out, Problem{Object: name, Text: "the refresh cannot start: " + serverMessage(err)})
 
 				continue
 			}
 		}
 		if err := p.firstRefresh(ctx, name, view); err != nil {
-			out = append(out, Problem{Object: name, Text: "the first refresh fails: " + firstLine(err)})
+			out = append(out, Problem{Object: name, Text: "the first refresh fails: " + serverMessage(err)})
 		}
 	}
 
@@ -578,7 +451,8 @@ func (p *Probes) firstRefresh(ctx context.Context, name, view string) error {
 	}
 }
 
-func firstLine(err error) string {
+// serverMessage is the message of a server error without its stack trace.
+func serverMessage(err error) string {
 	s := err.Error()
 	if i := strings.Index(s, "Stack trace"); i > 0 {
 		s = s[:i]
@@ -587,14 +461,4 @@ func firstLine(err error) string {
 	s = strings.TrimSuffix(s, ",")
 
 	return s
-}
-
-func sortedKeys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-
-	return out
 }

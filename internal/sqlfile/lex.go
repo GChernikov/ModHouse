@@ -42,6 +42,25 @@ func (t Token) Is(s string) bool {
 	}
 }
 
+// IsName reports whether t is a name: a word or a quoted identifier.
+func (t Token) IsName() bool { return t.Kind == Word || t.Kind == Ident }
+
+// IsQuoted reports whether t is a single-quoted string literal (not a heredoc).
+func (t Token) IsQuoted() bool { return t.Kind == String && strings.HasPrefix(t.Text, "'") }
+
+// LexCode is Lex without the comments.
+func LexCode(src string) []Token {
+	toks := Lex(src)
+	out := toks[:0:0]
+	for _, t := range toks {
+		if t.Kind != Comment {
+			out = append(out, t)
+		}
+	}
+
+	return out
+}
+
 // Lex splits src into tokens, including comments. Unterminated strings, identifiers
 // and comments extend to the end of the input.
 func Lex(src string) []Token {

@@ -113,7 +113,7 @@ func HasDown(raw string) bool {
 // once per level of literals around it (a literal inside the QUERY of a dictionary is
 // escaped twice), so that any value, a password with a quote, keeps the SQL valid.
 func Expand(src string, lookup envsub.Lookup) (string, error) {
-	depth := LiteralDepth(src)
+	depth := literalDepth(src)
 
 	//nolint:wrapcheck // names the variable and line
 	return envsub.ExpandAt(src, func(name string, off int) (string, bool) {
@@ -128,28 +128,31 @@ func Expand(src string, lookup envsub.Lookup) (string, error) {
 
 var literalEscaper = strings.NewReplacer(`\`, `\\`, `'`, `\'`)
 
-// LiteralDepth returns the number of single-quoted string literals around an offset of
+// literalDepth returns the number of single-quoted string literals around an offset of
 // src: 0 outside, 1 inside a literal, 2 inside a literal written in a literal (\'…\'
-// or ”…” in the QUERY of a dictionary), and so on.
-func LiteralDepth(src string) func(off int) int {
-	return func(off int) int { return literalDepth(src, off) }
-}
-
-func literalDepth(src string, off int) int {
+// or ”…” in the QUERY of a dictionary), and so on. src is lexed once.
+func literalDepth(src string) func(off int) int {
+	var literals []Token
 	for _, t := range Lex(src) {
-		if t.Kind != String || !strings.HasPrefix(t.Text, "'") || off <= t.Off || off >= t.End-1 {
-			continue
+		if t.IsQuoted() {
+			literals = append(literals, t)
 		}
+	}
+
+	return func(off int) int {
+		// Literals do not overlap: the one around off is the first that ends after it.
+		i := sort.Search(len(literals), func(i int) bool { return literals[i].End-1 > off })
+		if i == len(literals) || off <= literals[i].Off {
+			return 0
+		}
+		t := literals[i]
 		body, at := literalValue(src[t.Off+1 : t.End-1])
-		i := sort.SearchInts(at, off-t.Off-1)
-		if i < len(at) && at[i] == off-t.Off-1 {
-			return 1 + literalDepth(body, i)
+		if j := sort.SearchInts(at, off-t.Off-1); j < len(at) && at[j] == off-t.Off-1 {
+			return 1 + literalDepth(body)(j)
 		}
 
 		return 1
 	}
-
-	return 0
 }
 
 // literalValue returns the value of the body of a single-quoted literal and, for each

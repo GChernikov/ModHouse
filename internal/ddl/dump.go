@@ -113,29 +113,29 @@ func transformTokens(ddl string, o TransformOptions) string {
 		}
 		o.Objects[o.Name] = true
 	}
-	toks := words(sqlfile.Lex(ddl))
+	toks := sqlfile.LexCode(ddl)
 	var edits []edit
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
-		switch {
-		case qualifier(toks, i, db, o.Objects):
+		switch constructAt(toks, i, db, o.Objects) {
+		case qualifiedName:
 			edits = append(edits, unqualify(toks, i, db, keep)...)
 			i += 2
-		case quotedCall(toks, i, db, o.Objects):
+		case quotedCall:
 			name := strings.TrimPrefix(t.Value, db+".")
 			edits = append(edits, edit{t.Off, t.End, sqlfile.QuoteName(keep + "." + name)})
-		case t.Kind == sqlfile.String && strings.HasPrefix(t.Text, "'"):
+		case quotedString: // the database argument of dbArgEngine too (dumpString)
 			if s := dumpString(toks, i, db, keep, o.Objects); s != t.Text {
 				edits = append(edits, edit{t.Off, t.End, s})
 			}
-		case t.Is("DEFINER"):
-			if e, n := definer(toks, i); n > 0 {
-				edits = append(edits, e)
-				i += n - 1
-			}
-		case t.Kind == sqlfile.Word && replicatedEngineRe.MatchString(t.Text) && i+1 < len(toks) && toks[i+1].Is("("):
+		case definerClause:
+			e, n := definer(toks, i)
+			edits = append(edits, e)
+			i += n - 1
+		case replicatedEngine:
 			edits = append(edits, replicatedArgs(toks, i+1, o)...)
 			i += 4
+		case plain, dbArgEngine:
 		}
 	}
 	slices.SortFunc(edits, func(a, b edit) int { return cmp.Compare(a.off, b.off) })
@@ -195,7 +195,7 @@ func dumpQuery(query, db, keep string, objects map[string]bool) string {
 			edits = append(edits, edit{t.Off, t.End, "`" + keep + "`"})
 		case qualifier(toks, i, db, objects):
 			edits = append(edits, edit{t.Off, t.End, keep})
-		case t.Kind == sqlfile.String && strings.HasPrefix(t.Text, "'") && sqlfile.Unquote(t.Text) == db:
+		case t.IsQuoted() && sqlfile.Unquote(t.Text) == db:
 			edits = append(edits, edit{t.Off, t.End, sqlfile.QuoteString(keep)})
 		}
 	}

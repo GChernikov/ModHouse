@@ -19,36 +19,35 @@ func IsSet(s Statement) bool { return s.Keyword(0) == "SET" }
 // the cluster of a Distributed one.
 func MacroStrings(s Statement) []string {
 	var out []string
+	if i := onClusterAt(s); i >= 0 {
+		out = append(out, literal(s.Tokens[i]))
+	}
 	for i := 0; i < len(s.Tokens); i++ {
-		t := s.Tokens[i]
-		switch {
-		case t.Is("ON") && i+2 < len(s.Tokens) && s.Tokens[i+1].Is("CLUSTER"):
-			out = append(out, literal(s.Tokens[i+2]))
-			i += 2
-		case t.Is("ENGINE"):
-			j := i + 1
-			if j < len(s.Tokens) && s.Tokens[j].Is("=") {
-				j++
-			}
-			if j+1 >= len(s.Tokens) || s.Tokens[j].Kind != Word || !s.Tokens[j+1].Is("(") {
-				continue
-			}
-			depth := 0
-			for j++; j < len(s.Tokens); j++ {
-				switch u := s.Tokens[j]; {
-				case u.Is("("):
-					depth++
-				case u.Is(")"):
-					depth--
-				case u.Kind == String:
-					out = append(out, literal(u))
-				}
-				if depth == 0 {
-					break
-				}
-			}
-			i = j
+		if !s.Tokens[i].Is("ENGINE") {
+			continue
 		}
+		j := i + 1
+		if j < len(s.Tokens) && s.Tokens[j].Is("=") {
+			j++
+		}
+		if j+1 >= len(s.Tokens) || s.Tokens[j].Kind != Word || !s.Tokens[j+1].Is("(") {
+			continue
+		}
+		depth := 0
+		for j++; j < len(s.Tokens); j++ {
+			switch u := s.Tokens[j]; {
+			case u.Is("("):
+				depth++
+			case u.Is(")"):
+				depth--
+			case u.Kind == String:
+				out = append(out, literal(u))
+			}
+			if depth == 0 {
+				break
+			}
+		}
+		i = j
 	}
 
 	return out

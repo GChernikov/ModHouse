@@ -169,7 +169,7 @@ func TestHasOnCluster(t *testing.T) {
 	for sql, want := range map[string]bool{
 		"RENAME TABLE a TO b ON CLUSTER c":                                                               true,
 		"ALTER TABLE t ON CLUSTER c DROP COLUMN x":                                                       true,
-		"CREATE VIEW v AS SELECT * FROM a JOIN b ON cluster = 1":                                         false,
+		"CREATE VIEW v AS SELECT x FROM a JOIN b ON cluster = 1":                                         false,
 		"CREATE TABLE t (on_cluster UInt8) ENGINE = Memory":                                              false,
 		"-- ON CLUSTER\nCREATE TABLE t (x UInt8) ENGINE = Memory":                                        false,
 		"SYSTEM SYNC REPLICA ON CLUSTER c t":                                                             true,
@@ -237,6 +237,9 @@ func TestMacroStrings(t *testing.T) {
 	}
 	if got := MacroStrings(Statements("CREATE TABLE d ENGINE Distributed('{c}', db, t)")[0]); len(got) != 1 || got[0] != "{c}" {
 		t.Fatalf("Distributed: %q", got)
+	}
+	if got := MacroStrings(Statements("CREATE VIEW v AS SELECT x FROM a JOIN b ON cluster = 1")[0]); len(got) != 0 {
+		t.Fatalf("a join on a column named cluster: %q", got)
 	}
 }
 

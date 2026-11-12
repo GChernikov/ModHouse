@@ -1,6 +1,7 @@
 package sqlfile
 
 import (
+	"iter"
 	"strings"
 )
 
@@ -114,4 +115,23 @@ func Statements(src string) []Statement {
 	flush()
 
 	return out
+}
+
+// topLevel yields the indexes and tokens of toks outside parentheses; the parentheses
+// themselves are not yielded.
+func topLevel(toks []Token) iter.Seq2[int, Token] {
+	return func(yield func(int, Token) bool) {
+		depth := 0
+		for i, t := range toks {
+			switch {
+			case t.Is("("):
+				depth++
+			case t.Is(")"):
+				depth--
+			case depth > 0:
+			case !yield(i, t):
+				return
+			}
+		}
+	}
 }

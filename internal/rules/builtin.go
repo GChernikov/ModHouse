@@ -464,7 +464,7 @@ func (hiddenPassword) Check(c *Context) []Violation {
 					continue
 				}
 				for _, t := range s.Tokens {
-					if t.Kind == sqlfile.String && strings.HasPrefix(t.Text, "'") &&
+					if t.IsQuoted() &&
 						strings.Contains(sqlfile.Unquote(t.Text), "[HIDDEN]") {
 						out = append(out, Violation{
 							Module: m.Name, Path: f.Path, Line: t.Line,

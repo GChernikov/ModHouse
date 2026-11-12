@@ -3,6 +3,7 @@ package ddl
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -99,15 +100,7 @@ func (o *Object) refers(name string) bool {
 }
 
 // Names returns the names of the objects, sorted.
-func (g *Graph) Names() []string {
-	out := make([]string, 0, len(g.Objects))
-	for n := range g.Objects {
-		out = append(out, n)
-	}
-	slices.Sort(out)
-
-	return out
-}
+func (g *Graph) Names() []string { return slices.Sorted(maps.Keys(g.Objects)) }
 
 // ReadGraph reads the objects of the current database and scans their DDL. Temporary
 // tables and .inner tables are skipped.

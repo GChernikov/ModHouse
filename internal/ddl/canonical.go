@@ -155,7 +155,7 @@ func unhide(a, b string) (string, string) {
 func literals(ddl string) []sqlfile.Token {
 	var out []sqlfile.Token
 	for _, t := range sqlfile.Lex(ddl) {
-		if t.Kind == sqlfile.String && strings.HasPrefix(t.Text, "'") {
+		if t.IsQuoted() {
 			out = append(out, t)
 		}
 	}
@@ -177,7 +177,7 @@ func hiddenMatch(pattern, lit string) bool {
 // unparenthesised returns the texts of the tokens of ddl without parentheses and comments.
 func unparenthesised(ddl string) []string {
 	var out []string
-	for _, t := range words(sqlfile.Lex(ddl)) {
+	for _, t := range sqlfile.LexCode(ddl) {
 		if !t.Is("(") && !t.Is(")") {
 			out = append(out, t.Text)
 		}
@@ -245,40 +245,77 @@ func Normalise(ddl, db string, objects map[string]bool) string {
 // may print unquoted.
 func normalise(ddl, db string, objects map[string]bool) (string, bool) {
 	quoted := false
-	toks := words(sqlfile.Lex(ddl))
+	toks := sqlfile.LexCode(ddl)
 	edits := implicitIndexes(toks)
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
-		switch {
-		case qualifier(toks, i, db, objects):
+		switch constructAt(toks, i, db, objects) {
+		case qualifiedName:
 			edits = append(edits, edit{t.Off, toks[i+2].Off, ""})
 			i++
-		case quotedCall(toks, i, db, objects):
+		case quotedCall:
 			edits = append(edits, edit{t.Off, t.End, sqlfile.QuoteName(strings.TrimPrefix(t.Value, db+"."))})
 			quoted = true
-		case t.Kind == sqlfile.String && strings.HasPrefix(t.Text, "'"):
+		case quotedString:
 			if s := normaliseString(toks, i, db, objects); s != t.Text {
 				edits = append(edits, edit{t.Off, t.End, s})
 			}
-		case t.Is("DEFINER"):
-			if e, n := definer(toks, i); n > 0 {
-				edits = append(edits, e)
-				i += n - 1
-			}
-		case t.Kind == sqlfile.Word && replicatedEngineRe.MatchString(t.Text) && i+1 < len(toks) && toks[i+1].Is("("):
+		case definerClause:
+			e, n := definer(toks, i)
+			edits = append(edits, e)
+			i += n - 1
+		case replicatedEngine:
 			edits = append(edits, keeperArgs(toks, i+1)...)
-		case t.Kind == sqlfile.Word && i+1 < len(toks) && toks[i+1].Is("("):
-			if n, ok := dbArgEngines[t.Text]; ok {
-				a := engineArg(toks, i+2, n)
-				if a >= 0 && toks[a].Kind == sqlfile.String && sqlfile.Unquote(toks[a].Text) == db {
-					edits = append(edits, edit{toks[a].Off, toks[a].End, DBPlaceholder})
-				}
+		case dbArgEngine:
+			a := engineArg(toks, i+2, dbArgEngines[t.Text])
+			if a >= 0 && toks[a].Kind == sqlfile.String && sqlfile.Unquote(toks[a].Text) == db {
+				edits = append(edits, edit{toks[a].Off, toks[a].End, DBPlaceholder})
 			}
+		case plain:
 		}
 	}
 	slices.SortFunc(edits, func(a, b edit) int { return cmp.Compare(a.off, b.off) })
 
 	return apply(ddl, edits), quoted
+}
+
+// construct is what a rewrite of DDL (Normalise, Transform) may change at a token.
+type construct int
+
+const (
+	plain            construct = iota
+	qualifiedName              // db.name of an object of the database: 3 tokens
+	quotedCall                 // `db.name`(…): a parameterised view as 25.8+ prints it
+	quotedString               // a single-quoted string literal
+	definerClause              // DEFINER = user SQL SECURITY DEFINER (definer)
+	replicatedEngine           // Replicated*MergeTree(
+	dbArgEngine                // an engine or table function with a database argument (dbArgEngines)
+)
+
+// constructAt recognizes the construct at toks[i] of DDL read from database db with
+// objects; the walks of Normalise and Transform share it, so a new form the server
+// prints is recognized once for both.
+func constructAt(toks []sqlfile.Token, i int, db string, objects map[string]bool) construct {
+	t := toks[i]
+	call := t.Kind == sqlfile.Word && i+1 < len(toks) && toks[i+1].Is("(")
+	switch {
+	case qualifier(toks, i, db, objects):
+		return qualifiedName
+	case isQuotedCall(toks, i, db, objects):
+		return quotedCall
+	case t.IsQuoted():
+		return quotedString
+	case t.Is("DEFINER"):
+		if _, n := definer(toks, i); n > 0 {
+			return definerClause
+		}
+	case call && replicatedEngineRe.MatchString(t.Text):
+		return replicatedEngine
+	case call && isDBArgEngine(t.Text):
+		return dbArgEngine
+	}
+
+	return plain
 }
 
 // implicitPrefix starts the name of an index the server adds itself
@@ -294,7 +331,7 @@ func dropImplicitIndexes(ddl string) string {
 		return ddl
 	}
 
-	return apply(ddl, implicitIndexes(words(sqlfile.Lex(ddl))))
+	return apply(ddl, implicitIndexes(sqlfile.LexCode(ddl)))
 }
 
 // implicitIndexes returns the edits removing every implicit INDEX element of the column
@@ -340,10 +377,15 @@ func implicitIndexes(toks []sqlfile.Token) []edit {
 // dbArgEngines are the engines and table functions with a database argument (its
 // index), which the server stores as a string literal (currentDatabase() of a table
 // function is evaluated at CREATE).
-// stores as a string literal.
 var dbArgEngines = map[string]int{
 	"Distributed": 1, "Buffer": 0, "Merge": 0,
 	"merge": 0, "remote": 1, "remoteSecure": 1, "cluster": 1, "clusterAllReplicas": 1,
+}
+
+func isDBArgEngine(name string) bool {
+	_, ok := dbArgEngines[name]
+
+	return ok
 }
 
 // engineArg returns the index of the token of argument n of the call whose arguments
@@ -398,20 +440,6 @@ func apply(s string, edits []edit) string {
 	return b.String()
 }
 
-// words drops comments.
-func words(toks []sqlfile.Token) []sqlfile.Token {
-	out := toks[:0:0]
-	for _, t := range toks {
-		if t.Kind != sqlfile.Comment {
-			out = append(out, t)
-		}
-	}
-
-	return out
-}
-
-func isName(t sqlfile.Token) bool { return t.Kind == sqlfile.Word || t.Kind == sqlfile.Ident }
-
 // qualifier reports whether toks[i:i+3] is db.name with name an object of the database.
 func qualifier(toks []sqlfile.Token, i int, db string, objects map[string]bool) bool {
 	if i+2 >= len(toks) || db == "" {
@@ -419,13 +447,13 @@ func qualifier(toks []sqlfile.Token, i int, db string, objects map[string]bool) 
 	}
 	t, dot, name := toks[i], toks[i+1], toks[i+2]
 
-	return isName(t) && t.Value == db && dot.Is(".") && dot.Off == t.End && name.Off == dot.End &&
-		isName(name) && objects[name.Value]
+	return t.IsName() && t.Value == db && dot.Is(".") && dot.Off == t.End && name.Off == dot.End &&
+		name.IsName() && objects[name.Value]
 }
 
-// quotedCall reports whether toks[i] is `db.name` called as a function, name an object
+// isQuotedCall reports whether toks[i] is `db.name` called as a function, name an object
 // of the database: a parameterised-view call as 25.8+ prints it.
-func quotedCall(toks []sqlfile.Token, i int, db string, objects map[string]bool) bool {
+func isQuotedCall(toks []sqlfile.Token, i int, db string, objects map[string]bool) bool {
 	t := toks[i]
 	name, ok := strings.CutPrefix(t.Value, db+".")
 
@@ -487,7 +515,7 @@ func collapse(query, db string, objects map[string]bool) string {
 			b.WriteByte(' ')
 		}
 		text := t.Text
-		if t.Kind == sqlfile.String && strings.HasPrefix(t.Text, "'") {
+		if t.IsQuoted() {
 			text = normaliseString(toks, i, db, objects)
 			if db != "" && sqlfile.Unquote(t.Text) == db {
 				text = DBPlaceholder // WHERE database = 'db' (system.parts of INVALIDATE_QUERY)

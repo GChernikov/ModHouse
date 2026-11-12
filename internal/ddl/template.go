@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -70,7 +69,7 @@ func Mark(def string, lookup envsub.Lookup, isVar func(envsub.Placeholder) bool,
 ) (Marked, error) {
 	m := Marked{marks: map[string]mark{}}
 	var edits []edit
-	toks := words(sqlfile.Lex(def))
+	toks := sqlfile.LexCode(def)
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
 		var (
@@ -78,9 +77,10 @@ func Mark(def string, lookup envsub.Lookup, isVar func(envsub.Placeholder) bool,
 			marker string
 			end    = t.End
 		)
+		variable, n := sqlfile.PlaceholderAt(toks, i)
 		switch {
-		case t.Kind == sqlfile.String && strings.HasPrefix(t.Text, "'"):
-			v, name, err := stringValue(toks, i, lookup, isVar, db, objects)
+		case t.IsQuoted():
+			v, name, err := markedLiteral(toks, i, lookup, isVar, db, objects)
 			if err != nil {
 				return Marked{}, err
 			}
@@ -89,16 +89,16 @@ func Mark(def string, lookup envsub.Lookup, isVar func(envsub.Placeholder) bool,
 			}
 			mk = mark{text: t.Text, name: name, value: v}
 			marker = sqlfile.QuoteString(fmt.Sprintf("modhouse_placeholder_%d", len(m.marks)))
-		case setting(toks, i) != "" && t.Is("$") && i+3 < len(toks) && toks[i+1].Is("{") && toks[i+3].Is("}"):
-			ph := envsub.Placeholder{Name: toks[i+2].Text, Valid: true}
+		case n > 0 && setting(toks, i) != "":
+			ph := envsub.Placeholder{Name: variable, Valid: true}
 			v, ok := lookup(ph.Name)
 			if !ok || !isVar(ph) {
 				continue
 			}
 			mk = mark{text: "${" + ph.Name + "}", name: ph.Name, value: v, setting: setting(toks, i)}
 			marker = strconv.Itoa(markerBase + len(m.marks))
-			end = toks[i+3].End
-			i += 3
+			end = toks[i+n-1].End
+			i += n - 1
 		default:
 			continue
 		}
@@ -114,10 +114,10 @@ func Mark(def string, lookup envsub.Lookup, isVar func(envsub.Placeholder) bool,
 	return m, nil
 }
 
-// stringValue returns the value of the string literal toks[i] of def as the canonical DDL
+// markedLiteral returns the value of the string literal toks[i] of def as the canonical DDL
 // shows it (escaped as in LockDDL) and its first variable that isVar accepts; "" for a
 // literal without one or that the server does not show (a password).
-func stringValue(toks []sqlfile.Token, i int, lookup envsub.Lookup, isVar func(envsub.Placeholder) bool, db string,
+func markedLiteral(toks []sqlfile.Token, i int, lookup envsub.Lookup, isVar func(envsub.Placeholder) bool, db string,
 	objects map[string]bool,
 ) (string, string, error) {
 	phs := envsub.Scan(toks[i].Text)
@@ -144,13 +144,13 @@ func stringValue(toks []sqlfile.Token, i int, lookup envsub.Lookup, isVar func(e
 // token of the statement matches is refused (*TemplateError): the server shows the value
 // where the statement does not write it, and the placeholder could be in either place.
 func (m Marked) Place(entry, canonical string) (string, error) {
-	a, b := words(sqlfile.Lex(canonical)), words(sqlfile.Lex(entry))
+	a, b := sqlfile.LexCode(canonical), sqlfile.LexCode(entry)
 	shows := func(mk mark, j int) bool {
 		if mk.setting != "" {
 			return b[j].Kind == sqlfile.Number && b[j].Text == mk.value
 		}
 
-		return b[j].Kind == sqlfile.String && strings.HasPrefix(b[j].Text, "'") &&
+		return b[j].IsQuoted() &&
 			sqlfile.Unquote(b[j].Text) == mk.value
 	}
 	match := align(len(a), len(b), func(i, j int) bool {

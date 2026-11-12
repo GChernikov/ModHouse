@@ -3,7 +3,9 @@ package ddl
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -591,7 +593,7 @@ func TestUnsafeFlow(t *testing.T) {
 			t.Errorf("%s: %q, want %q", name, got, want)
 		}
 	}
-	if got := sortedKeys(g.Fires("t")); fmt.Sprint(got) != "[m_ok m_sink]" {
+	if got := slices.Sorted(maps.Keys(g.Fires("t"))); fmt.Sprint(got) != "[m_ok m_sink]" {
 		t.Errorf("fires %v", got)
 	}
 }
@@ -619,10 +621,10 @@ func TestFlowBehindBuffer(t *testing.T) {
 	for _, o := range g.Objects {
 		g.scan(o)
 	}
-	if got := sortedKeys(g.Fires("t")); fmt.Sprint(got) != "[m_buf]" {
+	if got := slices.Sorted(maps.Keys(g.Fires("t"))); fmt.Sprint(got) != "[m_buf]" {
 		t.Errorf("fires %v, want [m_buf]", got)
 	}
-	if got := sortedKeys(g.Fires("dst")); fmt.Sprint(got) != "[m_dst]" {
+	if got := slices.Sorted(maps.Keys(g.Fires("dst"))); fmt.Sprint(got) != "[m_dst]" {
 		t.Errorf("fires on dst %v, want [m_dst]", got)
 	}
 	if got := g.Unsafe("t", func(e string) bool { return e != "Kafka" }); got != "the flow writes into sink (engine Kafka)" {

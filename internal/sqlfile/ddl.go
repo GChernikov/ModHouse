@@ -85,7 +85,7 @@ func ParseCreate(s Statement) (Create, bool) {
 	}
 	c.Database, c.Name = db, name
 	c.OnCluster = HasOnCluster(s)
-	c.at(s, kindAt(s), i, last)
+	c.setOffsets(s, kindAt(s), i, last)
 
 	return c, true
 }
@@ -99,9 +99,9 @@ func kindAt(s Statement) int {
 	return 1
 }
 
-// at records the offsets of the kind keywords (token k) and of `[db.]name` (tokens i
+// setOffsets records the offsets of the kind keywords (token k) and of `[db.]name` (tokens i
 // to last).
-func (c *Create) at(s Statement, k, i, last int) {
+func (c *Create) setOffsets(s Statement, k, i, last int) {
 	c.At, c.Off, c.End = s.Tokens[k].Off, s.Tokens[i].Off, s.Tokens[last].End
 }
 
@@ -126,7 +126,7 @@ func ParseCreateOf(s Statement, name string) (Create, bool) {
 			if db, n, last, ok := objectNameAt(s, j); ok && n == name {
 				c.Words, c.Database, c.Name = strings.Join(words, " "), db, n
 				c.OnCluster = HasOnCluster(s)
-				c.at(s, i, j, last)
+				c.setOffsets(s, i, j, last)
 
 				return c, true
 			}
@@ -209,24 +209,26 @@ func ParseAlter(s Statement) (Alter, bool) {
 		return Alter{}, false
 	}
 	a := Alter{Name: name, Line: s.Line}
+	for _, cmd := range alterCommands(s, body) {
+		a.addAction(s, cmd[0], cmd[1])
+	}
 
+	return a, true
+}
+
+// alterCommands returns the token ranges [from, to) of the commands of an ALTER whose
+// first command starts at token body, split at the commas outside parentheses.
+func alterCommands(s Statement, body int) [][2]int {
+	var out [][2]int
 	start := body
-	depth := 0
-	for i := body; i < len(s.Tokens); i++ {
-		t := s.Tokens[i]
-		switch {
-		case t.Is("("):
-			depth++
-		case t.Is(")"):
-			depth--
-		case t.Is(",") && depth == 0:
-			a.addAction(s, start, i)
+	for i, t := range topLevel(s.Tokens) {
+		if i >= body && t.Is(",") {
+			out = append(out, [2]int{start, i})
 			start = i + 1
 		}
 	}
-	a.addAction(s, start, len(s.Tokens))
 
-	return a, true
+	return append(out, [2]int{start, len(s.Tokens)})
 }
 
 // alterHeader reads `ALTER TABLE [IF EXISTS] [db.]name [ON CLUSTER c]` and returns the
@@ -289,23 +291,21 @@ func AcceptsOnCluster(s Statement) bool { return slices.Contains(OnClusterVerbs,
 // words ON CLUSTER at parenthesis depth 0, followed by a name (word, quoted identifier
 // or string) that is not the start of an expression (`ON cluster = 1` of a JOIN), before
 // the query of the statement (a SELECT or WITH at depth 0).
-func HasOnCluster(s Statement) bool {
-	depth := 0
-	for i, t := range s.Tokens {
+func HasOnCluster(s Statement) bool { return onClusterAt(s) >= 0 }
+
+// onClusterAt returns the index of the cluster name of the statement's ON CLUSTER
+// (outside parentheses and before a query), -1 when it has none.
+func onClusterAt(s Statement) int {
+	for i, t := range topLevel(s.Tokens) {
 		switch {
-		case t.Is("("):
-			depth++
-		case t.Is(")"):
-			depth--
-		case depth > 0:
 		case t.Is("SELECT"), t.Is("WITH"):
-			return false
+			return -1
 		case t.Is("ON") && i+2 < len(s.Tokens) && s.Tokens[i+1].Is("CLUSTER") && clusterName(s, i+2):
-			return true
+			return i + 2
 		}
 	}
 
-	return false
+	return -1
 }
 
 // clusterName reports whether token i is a cluster name: a word, quoted identifier or
@@ -335,8 +335,10 @@ func objectName(s Statement, i int) (string, string, bool) {
 // name. The database may be a placeholder: ${NAME}.name (the database variable of a
 // project, unexpanded).
 func objectNameAt(s Statement, i int) (string, string, int, bool) {
-	first, n := placeholderAt(s, i)
-	if n == 0 {
+	first, n := PlaceholderAt(s.Tokens, i)
+	if n > 0 {
+		first = "${" + first + "}"
+	} else {
 		var ok bool
 		if first, ok = nameAt(s, i); !ok {
 			return "", "", 0, false
@@ -355,15 +357,15 @@ func objectNameAt(s Statement, i int) (string, string, int, bool) {
 	return "", first, i, true
 }
 
-// placeholderAt returns ${NAME} written as tokens from i ($ { NAME }, adjacent) and
-// the number of its tokens, 0 when there is none.
-func placeholderAt(s Statement, i int) (string, int) {
-	if i+3 >= len(s.Tokens) || !s.Tokens[i].Is("$") || !s.Tokens[i+1].Is("{") || s.Tokens[i+2].Kind != Word ||
-		!s.Tokens[i+3].Is("}") || s.Tokens[i+1].Off != s.Tokens[i].End || s.Tokens[i+3].Off != s.Tokens[i+2].End {
+// PlaceholderAt returns the NAME of ${NAME} written as tokens from toks[i] ($ { NAME },
+// adjacent) and the number of its tokens, 0 when there is none.
+func PlaceholderAt(toks []Token, i int) (string, int) {
+	if i+3 >= len(toks) || !toks[i].Is("$") || !toks[i+1].Is("{") || toks[i+2].Kind != Word ||
+		!toks[i+3].Is("}") || toks[i+1].Off != toks[i].End || toks[i+3].Off != toks[i+2].End {
 		return "", 0
 	}
 
-	return "${" + s.Tokens[i+2].Text + "}", 4
+	return toks[i+2].Text, 4
 }
 
 func nameAt(s Statement, i int) (string, bool) {
@@ -371,7 +373,7 @@ func nameAt(s Statement, i int) (string, bool) {
 		return "", false
 	}
 	t := s.Tokens[i]
-	if t.Kind != Word && t.Kind != Ident {
+	if !t.IsName() {
 		return "", false
 	}
 
@@ -415,14 +417,8 @@ func Writes(s Statement) bool {
 	if !ok {
 		return false
 	}
-	depth := 0
-	for i, t := range s.Tokens {
+	for i, t := range topLevel(s.Tokens) {
 		switch {
-		case t.Is("("):
-			depth++
-		case t.Is(")"):
-			depth--
-		case depth > 0:
 		case t.Is("POPULATE"), t.Is("REFRESH") && c.Kind == MaterializedView:
 			return true
 		case c.Kind == Table && t.Is("AS") && i+1 < len(s.Tokens) &&

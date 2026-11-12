@@ -71,12 +71,7 @@ var refusedTableFunctions = map[string]string{
 // skipped, names of common table expressions are not references, the QUERY of a
 // CLICKHOUSE dictionary source is scanned as SQL.
 func ScanRefs(src string) Scan {
-	var toks []Token
-	for _, t := range Lex(src) {
-		if t.Kind != Comment {
-			toks = append(toks, t)
-		}
-	}
+	toks := LexCode(src)
 	s := scanner{toks: toks, ctes: cteNames(toks)}
 	s.header()
 	s.body(RefSelect)
@@ -133,7 +128,7 @@ func (s *scanner) header() {
 			s.out.Empty = true
 		case t.Is("DEPENDS") && s.at(i+1).Is("ON"):
 			i = s.nameList(i+2, RefDependsOn)
-		case t.Is("TO") && isName(s.at(i+1)) && !s.at(i+1).Is("DISK") && !s.at(i+1).Is("VOLUME"):
+		case t.Is("TO") && s.at(i+1).IsName() && !s.at(i+1).Is("DISK") && !s.at(i+1).Is("VOLUME"):
 			db, name, n := s.name(i + 1)
 			s.ref(db, name, RefTo, t.Line)
 			i = n - 1
@@ -154,7 +149,7 @@ func startsQuery(toks []Token, i int) bool {
 
 // nameList reads `name [, name …]` at i and returns the index after it.
 func (s *scanner) nameList(i int, kind RefKind) int {
-	for isName(s.at(i)) {
+	for s.at(i).IsName() {
 		db, name, n := s.name(i)
 		s.ref(db, name, kind, s.at(i).Line)
 		i = n
@@ -170,14 +165,12 @@ func (s *scanner) nameList(i int, kind RefKind) int {
 // name reads `name` or `db.name` at i and returns the index after it.
 func (s *scanner) name(i int) (string, string, int) {
 	first := s.at(i).Value
-	if s.at(i+1).Is(".") && isName(s.at(i+2)) {
+	if s.at(i+1).Is(".") && s.at(i+2).IsName() {
 		return first, s.at(i + 2).Value, i + 3
 	}
 
 	return "", first, i + 1
 }
-
-func isName(t Token) bool { return t.Kind == Word || t.Kind == Ident }
 
 // engine reads the destination of ENGINE = Buffer | Distributed | Dictionary and
 // refuses Merge.
@@ -235,7 +228,7 @@ func (s *scanner) databaseArg(arg []Token) (string, bool) {
 // literalName returns the value of an argument that is one name, `db.name` or one
 // string.
 func (s *scanner) literalName(arg []Token) (string, bool) {
-	if len(arg) == 3 && isName(arg[0]) && arg[1].Is(".") && isName(arg[2]) {
+	if len(arg) == 3 && arg[0].IsName() && arg[1].Is(".") && arg[2].IsName() {
 		return arg[0].Value + "." + arg[2].Value, true
 	}
 	if len(arg) != 1 {
@@ -329,7 +322,7 @@ func (s *scanner) nameEnd(i int) int {
 
 // inTable reports whether a table name ([db.]name, not a call) follows IN at i.
 func (s *scanner) inTable(i int) bool {
-	if !isName(s.at(i)) {
+	if !s.at(i).IsName() {
 		return false
 	}
 	_, _, n := s.name(i)
@@ -368,7 +361,7 @@ func (s *scanner) skipTableExpr(i int) int {
 	switch {
 	case s.at(i).Is("("):
 		i = s.closing(i) + 1
-	case isName(s.at(i)):
+	case s.at(i).IsName():
 		_, _, i = s.name(i)
 		if s.at(i).Is("(") {
 			i = s.closing(i) + 1
@@ -379,7 +372,7 @@ func (s *scanner) skipTableExpr(i int) int {
 	if s.at(i).Is("AS") {
 		return i + 2
 	}
-	if t := s.at(i); isName(t) && (t.Kind != Word || !clauseWords[strings.ToUpper(t.Text)]) {
+	if t := s.at(i); t.IsName() && (t.Kind != Word || !clauseWords[strings.ToUpper(t.Text)]) {
 		return i + 1
 	}
 
@@ -408,7 +401,7 @@ func (s *scanner) closing(i int) int {
 // a [db.]name.
 func (s *scanner) table(i int, kind RefKind) {
 	t := s.at(i)
-	if !isName(t) {
+	if !t.IsName() {
 		return
 	}
 	db, name, n := s.name(i)
@@ -537,7 +530,7 @@ func argValue(t Token) string {
 func cteNames(toks []Token) map[string]bool {
 	out := make(map[string]bool)
 	for i := 0; i+2 < len(toks); i++ {
-		if isName(toks[i]) && toks[i+1].Is("AS") && toks[i+2].Is("(") && startsQuery(toks, i+2) {
+		if toks[i].IsName() && toks[i+1].Is("AS") && toks[i+2].Is("(") && startsQuery(toks, i+2) {
 			out[toks[i].Value] = true
 		}
 	}
