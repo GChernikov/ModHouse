@@ -60,6 +60,9 @@ func (s *Store) EnsureLockTable(ctx context.Context, keeperPathPrefix string) er
 ENGINE = KeeperMap(%s)
 PRIMARY KEY name`, sqlfile.QuoteName(s.cfg.Tables.Lock), s.onCluster(),
 		sqlfile.QuoteString(path.Join(keeperPathPrefix, db)))
+	if s.everywhere(ctx, s.cfg.Tables.Lock) {
+		return nil
+	}
 	if _, err := s.db.ExecContext(s.ddlContext(ctx), q); err != nil {
 		return fmt.Errorf("create lock table %s (needs ClickHouse Keeper and keeper_map_path_prefix): %w",
 			s.cfg.Tables.Lock, err)

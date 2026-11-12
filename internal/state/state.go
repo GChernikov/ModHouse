@@ -313,8 +313,10 @@ func (s *Store) ensureTable(ctx context.Context, table string, cols []column, or
 	engine := strings.ReplaceAll(s.cfg.Engine, "{table}", table)
 	q := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s%s\n(\n%s\n)\nENGINE = %s\nORDER BY (%s)",
 		sqlfile.QuoteName(table), s.onCluster(), strings.Join(defs, ",\n"), engine, orderBy)
-	if _, err := s.db.ExecContext(s.ddlContext(ctx), q); err != nil {
-		return fmt.Errorf("create %s: %w", table, err)
+	if !s.everywhere(ctx, table) {
+		if _, err := s.db.ExecContext(s.ddlContext(ctx), q); err != nil {
+			return fmt.Errorf("create %s: %w", table, err)
+		}
 	}
 
 	have, err := s.columns(ctx, table)
@@ -333,6 +335,27 @@ func (s *Store) ensureTable(ctx context.Context, table string, cols []column, or
 	}
 
 	return nil
+}
+
+// everywhere reports whether table exists in the database on the server, on every
+// replica of the cluster in cluster topology: its CREATE … IF NOT EXISTS can be skipped,
+// which saves an ON CLUSTER round trip on every run. Any error is false (the CREATE runs).
+// The database is a scalar subquery: the initiator computes it, the replicas do not
+// have the connection's database.
+func (s *Store) everywhere(ctx context.Context, table string) bool {
+	q := `SELECT count() = 1 FROM system.tables WHERE database = currentDatabase() AND name = ?`
+	args := []any{table}
+	if s.cluster() {
+		q = `SELECT (SELECT count() FROM clusterAllReplicas(?, system.tables)
+    WHERE database = (SELECT currentDatabase()) AND name = ?) = (SELECT count() FROM system.clusters WHERE cluster = ?)`
+		args = []any{s.cfg.Cluster, table, s.cfg.Cluster}
+	}
+	var ok bool
+	if err := s.db.QueryRowContext(ctx, q, args...).Scan(&ok); err != nil {
+		return false
+	}
+
+	return ok
 }
 
 func (s *Store) columns(ctx context.Context, table string) (map[string]bool, error) {

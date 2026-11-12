@@ -241,6 +241,7 @@ func contains(t *testing.T, out string, want ...string) {
 // rollback / reapply, verify, status, dump, diff, schema refresh, adopt, unlock and the
 // file commands.
 func TestCLI(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	a := p.database()
 

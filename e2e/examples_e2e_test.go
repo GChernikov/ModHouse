@@ -23,6 +23,7 @@ const exampleDir = "../examples/shop"
 // the connection, the database and the password in modhouse.yaml are replaced. The
 // committed schema.lock must match what this ClickHouse version reports.
 func TestExampleShop(t *testing.T) {
+	t.Parallel()
 	env := chtest.LoadEnv(t)
 	if !env.IsCluster() {
 		t.Skip("examples/shop is written for a cluster")

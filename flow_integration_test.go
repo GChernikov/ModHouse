@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -212,7 +213,26 @@ func at(rows []string, i int) string {
 	return "(none)"
 }
 
-// tableRows returns the rows of table as text, sorted.
+// arbitrary reports whether a column outside the sorting key of a table of the engine
+// holds the value of any of the rows of a key once they are merged (ClickHouse
+// documents it so): a SummingMergeTree column that is not summed (not a number), an
+// AggregatingMergeTree column without an aggregate function. Which row it is depends on
+// the order of the rows within a part, so the column is not compared.
+func arbitrary(engine, typ string) bool {
+	switch strings.TrimPrefix(engine, "Replicated") {
+	case "SummingMergeTree":
+		return !numericRe.MatchString(typ)
+	case "AggregatingMergeTree":
+		return !strings.HasPrefix(typ, "AggregateFunction(") && !strings.HasPrefix(typ, "SimpleAggregateFunction(")
+	default:
+		return false
+	}
+}
+
+var numericRe = regexp.MustCompile(`^(Nullable\()?(U?Int\d+|Float\d+|Decimal\d*\(|BFloat16)`)
+
+// tableRows returns the rows of table as text, sorted; columns that are arbitrary
+// after a merge are left out.
 func tableRows(t *testing.T, db *sql.DB, table string) []string {
 	t.Helper()
 	ctx := context.Background()
@@ -221,17 +241,23 @@ func tableRows(t *testing.T, db *sql.DB, table string) []string {
 		table).Scan(&engine); err != nil {
 		t.Fatalf("%s: %v", table, err)
 	}
-	rows, err := db.QueryContext(ctx, "SELECT name, type FROM system.columns WHERE database = currentDatabase() "+
-		"AND table = ? ORDER BY position", table)
+	rows, err := db.QueryContext(ctx, "SELECT name, type, is_in_sorting_key FROM system.columns "+
+		"WHERE database = currentDatabase() AND table = ? ORDER BY position", table)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
 	var cols []string
 	for rows.Next() {
-		var name, typ string
-		if err := rows.Scan(&name, &typ); err != nil {
+		var (
+			name, typ string
+			key       uint8
+		)
+		if err := rows.Scan(&name, &typ, &key); err != nil {
 			t.Fatal(err)
+		}
+		if key == 0 && arbitrary(engine, typ) {
+			continue
 		}
 		c := "`" + name + "`"
 		if strings.HasPrefix(typ, "AggregateFunction(") {

@@ -525,12 +525,57 @@ func (p *Probes) Refreshes(ctx context.Context) []Problem {
 				continue
 			}
 		}
-		if err := p.exec(ctx, "SYSTEM WAIT VIEW "+view); err != nil {
+		if err := p.firstRefresh(ctx, name, view); err != nil {
 			out = append(out, Problem{Object: name, Text: "the first refresh fails: " + firstLine(err)})
 		}
 	}
 
 	return out
+}
+
+// firstRefreshTimeout bounds the wait for the first refresh of a view.
+const firstRefreshTimeout = time.Minute
+
+// firstRefresh waits until the first refresh of view has run and returns its error.
+// SYSTEM WAIT VIEW waits for a refresh that runs, and returns at once when the first one
+// has not started yet (a view just created is refreshed by a background task): so it is
+// repeated while system.view_refreshes shows no attempt (last_refresh_time) and the
+// refresh is due (next_refresh_time; a view created EMPTY and not refreshed by the probe
+// is due at its schedule, and is not waited for). The exception of the attempt is the
+// result; a refresh that does not start within firstRefreshTimeout is logged.
+func (p *Probes) firstRefresh(ctx context.Context, name, view string) error {
+	deadline := time.Now().Add(firstRefreshTimeout)
+	for {
+		if err := p.exec(ctx, "SYSTEM WAIT VIEW "+view); err != nil {
+			return err
+		}
+		var (
+			ran, due  bool
+			exception string
+		)
+		err := p.DB.QueryRowContext(ctx, "SELECT last_refresh_time IS NOT NULL, "+
+			"ifNull(next_refresh_time <= now() + INTERVAL 5 SECOND, false), exception "+
+			"FROM system.view_refreshes WHERE database = ? AND view = ?", p.Graph.Database, name).
+			Scan(&ran, &due, &exception)
+		switch {
+		case err != nil:
+			return fmt.Errorf("read system.view_refreshes: %w", err)
+		case ran && exception != "":
+			return errors.New(exception) //nolint:err113 // the server's error of the refresh
+		case ran || !due:
+			return nil
+		case time.Now().After(deadline):
+			p.log().WarnContext(ctx, "graph probe: the first refresh did not start", "view", name,
+				"waited", firstRefreshTimeout)
+
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err() //nolint:wrapcheck // the caller's context
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func firstLine(err error) string {

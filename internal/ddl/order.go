@@ -43,20 +43,23 @@ type Dropped struct{ Name, Kind string }
 // drop an object while a view, a materialized view or a dictionary of the database
 // depends on it, so objects dropped in the reverse of an order of creation prove that
 // order (docs/research/SOURCE_INSIGHTS.md, "proof of order"). onCluster is " ON CLUSTER
-// '…'" or "".
+// '…'" or "". Not SYNC: the refusal comes without it, and nothing is created again
+// under the names; a SYNC drop of a view a stream fires waits until the stream's read
+// ends (14 s for a Kafka table without a broker).
 func DropInOrder(ctx context.Context, c Execer, objects []Dropped, onCluster string,
 	settings clickhouse.Settings,
 ) error {
 	s := make(clickhouse.Settings, len(settings)+1)
 	maps.Copy(s, settings)
 	s["check_referential_table_dependencies"] = 1
+	s["database_atomic_wait_for_drop_and_detach_synchronously"] = 0
 	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(s))
 	for _, o := range objects {
 		what := "TABLE"
 		if o.Kind == project.KindDict {
 			what = "DICTIONARY"
 		}
-		q := "DROP " + what + " IF EXISTS " + sqlfile.QuoteName(o.Name) + onCluster + " SYNC"
+		q := "DROP " + what + " IF EXISTS " + sqlfile.QuoteName(o.Name) + onCluster
 		_, err := c.ExecContext(ctx, q)
 		var ex *clickhouse.Exception
 		switch {

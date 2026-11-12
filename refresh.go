@@ -1,6 +1,7 @@
 package modhouse
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -171,6 +172,19 @@ func (pv *provenance) defined(name string) *string {
 	}
 
 	return &args
+}
+
+// dropRank orders the creation proveOrder reverses: passive objects, triggers, then
+// initiators (as install does).
+func dropRank(o *object) int {
+	switch o.class.Class {
+	case ddl.Passive:
+		return 0
+	case ddl.Initiator:
+		return 2
+	default:
+		return 1
+	}
 }
 
 // isVar reports whether a placeholder is a variable of the sources (not the database).
@@ -373,17 +387,21 @@ func writtenFS(fsys fs.FS, p *Project, dumps []*Dump) (fstest.MapFS, error) {
 // proveOrder drops the objects of the dumps from the scratch database in the reverse of
 // the order their schema.lock gives (After), with check_referential_table_dependencies:
 // a refusal (*ddl.UnprovedOrderError) is an object that depends on another without an
-// edge in the lock, which install could create before it.
+// edge in the lock, which install could create before it. As install creates the
+// initiators last, they are dropped first.
 func (e *Engine) proveOrder(ctx context.Context, dumps []*Dump) error {
 	var nodes []*object
 	for _, d := range dumps {
 		for name, lo := range d.Lock.Objects {
 			nodes = append(nodes, &object{
 				module: d.Module, name: name, kind: lo.Kind, after: slices.Sorted(maps.Keys(lo.After)),
+				class: ddl.ClassOf{Class: ddl.Class(lo.Class)},
 			})
 		}
 	}
-	sorted, err := topo(nodes, func(a, b *object) int { return strings.Compare(a.name, b.name) })
+	sorted, err := topo(nodes, func(a, b *object) int {
+		return cmp.Or(cmp.Compare(dropRank(a), dropRank(b)), cmp.Compare(a.name, b.name))
+	})
 	if err != nil {
 		return err
 	}
