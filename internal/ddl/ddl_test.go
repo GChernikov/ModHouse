@@ -668,8 +668,8 @@ func TestDropImplicitIndexes(t *testing.T) {
 		"ENGINE = MergeTree\nORDER BY id\nSETTINGS add_minmax_index_for_numeric_columns = 1, index_granularity = 8192"
 	want := "CREATE TABLE p.t\n(\n    `id` UInt64,\n    `f` Float64,\n    INDEX ix f TYPE minmax GRANULARITY 4\n)\n" +
 		"ENGINE = MergeTree\nORDER BY id\nSETTINGS add_minmax_index_for_numeric_columns = 1, index_granularity = 8192"
-	if got := DropImplicitIndexes(show); got != want {
-		t.Errorf("DropImplicitIndexes:\n%s\nwant\n%s", got, want)
+	if got := dropImplicitIndexes(show); got != want {
+		t.Errorf("dropImplicitIndexes:\n%s\nwant\n%s", got, want)
 	}
 	if got := Normalise(show, "p", map[string]bool{"t": true}); got != strings.Replace(want, "p.t", "t", 1) {
 		t.Errorf("Normalise:\n%s", got)

@@ -114,11 +114,11 @@ func firesOn(dependents map[string][]string, engines map[string]string) map[stri
 	return out
 }
 
-// ReadSettings are pinned on every read of DDL text (SHOW CREATE, create_table_query),
+// readSettings are pinned on every read of DDL text (SHOW CREATE, create_table_query),
 // so that the text does not depend on the profile of the user: multi-line named Tuple
 // and Map types (25.x+), table UUIDs, displayed secrets, the quoting of identifiers.
 // Setting a value equal to the current one is allowed even with readonly = 1.
-var ReadSettings = clickhouse.Settings{
+var readSettings = clickhouse.Settings{
 	"print_pretty_type_names":                          0,
 	"show_table_uuid_in_table_create_query_if_not_nil": 0,
 	"format_display_secrets_in_show_and_select":        0,
@@ -126,13 +126,13 @@ var ReadSettings = clickhouse.Settings{
 	"show_create_query_identifier_quoting_style":       "Backticks",
 }
 
-// readContext carries ReadSettings.
+// readContext carries readSettings.
 func readContext(ctx context.Context) context.Context {
-	return clickhouse.Context(ctx, clickhouse.WithSettings(ReadSettings))
+	return clickhouse.Context(ctx, clickhouse.WithSettings(readSettings))
 }
 
 // ShowCreate returns SHOW CREATE TABLE of an object of the current database, without the
-// implicit indexes of the server (DropImplicitIndexes).
+// implicit indexes of the server (dropImplicitIndexes).
 func ShowCreate(ctx context.Context, c Conn, name string) (string, error) {
 	var ddl string
 	q := "SHOW CREATE TABLE " + sqlfile.QuoteName(name)
@@ -140,7 +140,7 @@ func ShowCreate(ctx context.Context, c Conn, name string) (string, error) {
 		return "", fmt.Errorf("show create %s: %w", name, err)
 	}
 
-	return DropImplicitIndexes(ddl), nil
+	return dropImplicitIndexes(ddl), nil
 }
 
 // Collect returns SHOW CREATE TABLE of every named object.

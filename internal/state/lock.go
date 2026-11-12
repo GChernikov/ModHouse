@@ -1,6 +1,7 @@
 package state
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -25,10 +26,8 @@ type LockConfig struct {
 	// Timeout is how long to wait for a held lock.
 	Timeout time.Duration
 	// Poll is the interval between attempts; default 1s.
-	Poll time.Duration
-	// KeeperPathPrefix is the KeeperMap root; the table uses <prefix>/<database>.
-	KeeperPathPrefix string
-	Logger           *slog.Logger
+	Poll   time.Duration
+	Logger *slog.Logger
 }
 
 // LockTimeoutError is returned when the lock is still held after the timeout.
@@ -107,8 +106,13 @@ func (s *Store) AcquireLock(ctx context.Context, owner string, cfg LockConfig) (
 			return nil, nil, errors.Join(insertErr, err)
 		}
 		switch {
-		case !found && rowExisted(insertErr) && time.Now().Before(deadline):
-			continue // released between the insert and the read: contention, try again
+		case !found && rowExisted(insertErr):
+			// Released between the insert and the read: contention, try again.
+			if !time.Now().Before(deadline) {
+				return nil, nil, &LockTimeoutError{Owner: cmp.Or(lastOwner, "another run")}
+			}
+
+			continue
 		case !found:
 			// The insert failed for another reason: KeeperMap is unusable.
 			if vanished++; vanished > 3 {

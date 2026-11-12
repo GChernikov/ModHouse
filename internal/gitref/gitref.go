@@ -16,14 +16,14 @@ import (
 	"testing/fstest"
 )
 
-// ErrUnknownRef is returned for a ref that is not a commit of the repository.
-var ErrUnknownRef = errors.New("unknown git ref")
+// errUnknownRef is returned for a ref that is not a commit of the repository.
+var errUnknownRef = errors.New("unknown git ref")
 
 // FS returns the content of dir (a directory inside a git working tree) at ref. A
 // directory that does not exist at ref is an empty fs.FS.
 func FS(ctx context.Context, dir, ref string) (fs.FS, error) {
 	if strings.HasPrefix(ref, "-") {
-		return nil, fmt.Errorf("%w %q", ErrUnknownRef, ref)
+		return nil, fmt.Errorf("%w %q", errUnknownRef, ref)
 	}
 	out, err := git(ctx, dir, "rev-parse", "--show-prefix")
 	if err != nil {
@@ -31,7 +31,7 @@ func FS(ctx context.Context, dir, ref string) (fs.FS, error) {
 	}
 	prefix := strings.TrimSuffix(strings.TrimSpace(string(out)), "/")
 	if _, err := git(ctx, dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
-		return nil, fmt.Errorf("%w %q (CI needs the full history, e.g. fetch-depth: 0)", ErrUnknownRef, ref)
+		return nil, fmt.Errorf("%w %q (CI needs the full history, e.g. fetch-depth: 0)", errUnknownRef, ref)
 	}
 	spec := ref + ":" + prefix
 	if _, err := git(ctx, dir, "cat-file", "-e", spec); err != nil {

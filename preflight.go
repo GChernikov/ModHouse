@@ -175,7 +175,7 @@ func (r *run) requirements(scripts []script) server.Requirements {
 func replicaDefaults(scripts []script) bool {
 	for _, sc := range scripts {
 		for _, s := range sqlfile.Statements(sc.sql) {
-			if args, ok := sqlfile.ReplicatedArgs(s.Tokens); ok && args == "" && s.Section == sc.section {
+			if args, ok := sqlfile.ReplicatedArgs(s); ok && args == "" && s.Section == sc.section {
 				return true
 			}
 		}

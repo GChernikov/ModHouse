@@ -57,28 +57,42 @@ func MacroStrings(s Statement) []string {
 // ReplicatedArgs returns the Keeper path and replica name arguments of the
 // Replicated*MergeTree engine of a statement as written (`'path', 'replica'`), "" when
 // they are left out (the server fills in default_replica_path and
-// default_replica_name), and false when the statement has no such engine.
-func ReplicatedArgs(tokens []Token) (string, bool) {
-	var toks []Token
-	for _, t := range tokens {
-		if t.Kind != Comment {
-			toks = append(toks, t)
-		}
-	}
+// default_replica_name), and false when the statement has no such engine or writes
+// them as expressions.
+func ReplicatedArgs(s Statement) (string, bool) {
+	toks := s.Tokens
 	for i, t := range toks {
 		if t.Kind != Word || !strings.HasPrefix(t.Text, "Replicated") || !strings.HasSuffix(t.Text, "MergeTree") ||
 			!afterEngine(toks, i) {
 			continue
 		}
-		if i+4 < len(toks) && toks[i+1].Is("(") && toks[i+2].Kind == String && toks[i+3].Is(",") &&
-			toks[i+4].Kind == String {
-			return toks[i+2].Text + ", " + toks[i+4].Text, true
+		if i+2 >= len(toks) || !toks[i+1].Is("(") || toks[i+2].Kind != String {
+			return "", true
+		}
+		path, replica, ok := KeeperArgs(toks, i+1)
+		if !ok {
+			return "", false
 		}
 
-		return "", true
+		return toks[path].Text + ", " + toks[replica].Text, true
 	}
 
 	return "", false
+}
+
+// KeeperArgs returns the indexes of the Keeper path and replica name of a replicated
+// engine whose arguments open at toks[open], and true when they are its first two
+// arguments and both are string literals.
+func KeeperArgs(toks []Token, open int) (int, int, bool) {
+	if open+4 >= len(toks) || !toks[open].Is("(") {
+		return 0, 0, false
+	}
+	p, comma, r, after := toks[open+1], toks[open+2], toks[open+3], toks[open+4]
+	if p.Kind != String || !comma.Is(",") || r.Kind != String || (!after.Is(",") && !after.Is(")")) {
+		return 0, 0, false
+	}
+
+	return open + 1, open + 3, true
 }
 
 // afterEngine reports whether toks[i] follows `ENGINE` or `ENGINE =`.

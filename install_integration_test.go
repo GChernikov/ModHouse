@@ -486,6 +486,21 @@ func TestRollbackAndReapply(t *testing.T) {
 	}
 }
 
+// TestRollbackWithoutVars: an Engine without WithVars rolls back a migration whose Down
+// has a placeholder with an error naming the variable (it used to panic on a nil lookup).
+func TestRollbackWithoutVars(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.fs["reports/migrations/20260104000000_weekly.sql"] = f.sql("CREATE TABLE IF NOT EXISTS weekly%s (d Date) " +
+		"ENGINE = MergeTree ORDER BY d\n-- +goose Down\nDROP TABLE IF EXISTS ${WEEKLY}%[1]s SYNC")
+	install(t, f.engine(t, modhouse.WithVars(modhouse.Vars{"WEEKLY": "weekly"})))
+
+	_, err := f.engine(t).Rollback(context.Background(), 0)
+	if err == nil || !strings.Contains(err.Error(), "WEEKLY") {
+		t.Fatalf("want an error naming WEEKLY, got %v", err)
+	}
+}
+
 // TestConcurrentInstall: two runs on a fresh and on an adoptable database; exactly one
 // applies, the other waits for the lock, re-plans and finds nothing to do.
 func TestConcurrentInstall(t *testing.T) {

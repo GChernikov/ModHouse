@@ -213,20 +213,9 @@ func exchange(st Statement) (string, string, bool) {
 // commands changes the definition: any command but a mutation (DELETE, UPDATE) or an
 // operation on parts and partitions, whose data changes and definition does not.
 func alterOf(st Statement) (string, bool, bool) {
-	if st.Keyword(1) != kwTable {
-		return "", false, false
-	}
-	i := 2
-	if st.Keyword(i) == kwIf && st.Keyword(i+1) == kwExists {
-		i += 2
-	}
-	_, name, last, ok := objectNameAt(st, i)
+	name, i, ok := alterHeader(st)
 	if !ok {
 		return "", false, false
-	}
-	i = last + 1
-	if st.Keyword(i) == "ON" && st.Keyword(i+1) == "CLUSTER" {
-		i += 3
 	}
 	defines, depth, start := false, 0, i
 	for j := i; j <= len(st.Tokens); j++ {

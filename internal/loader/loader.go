@@ -36,8 +36,8 @@ var migrationPattern = regexp.MustCompile(`^(\d{14})_(.*)\.sql$`)
 var (
 	// ErrNoModules is returned when the project contains no modules.
 	ErrNoModules = errors.New("no modules found")
-	// ErrInvalidManifest is returned for a module.yaml with unknown keys or values.
-	ErrInvalidManifest = errors.New("invalid module.yaml")
+	// errInvalidManifest is returned for a module.yaml with unknown keys or values.
+	errInvalidManifest = errors.New("invalid module.yaml")
 )
 
 // Options control loading.
@@ -165,7 +165,7 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 	}
 	for k := range keys {
 		if !slices.Contains(manifestKeys, k) && !strings.HasPrefix(k, "x-") {
-			return fmt.Errorf("%w: %s: unknown key %q", ErrInvalidManifest, p, k)
+			return fmt.Errorf("%w: %s: unknown key %q", errInvalidManifest, p, k)
 		}
 	}
 	var mf manifest
@@ -183,7 +183,7 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 	case project.Public, project.Private:
 		m.Visibility = mf.Visibility
 	default:
-		return fmt.Errorf("%w: %s: visibility must be public or private, got %q", ErrInvalidManifest, p, mf.Visibility)
+		return fmt.Errorf("%w: %s: visibility must be public or private, got %q", errInvalidManifest, p, mf.Visibility)
 	}
 
 	return nil

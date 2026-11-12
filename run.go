@@ -87,17 +87,18 @@ func (e *Engine) stateConfig(srv *server.Info) state.Config {
 	}
 }
 
-func (r *run) lookup() envsub.Lookup {
-	if r.e.opts.vars == nil {
-		return nil
+// lookup returns the values of the variables (none without WithVars).
+func (e *Engine) lookup() envsub.Lookup {
+	if e.opts.vars == nil {
+		return func(string) (string, bool) { return "", false }
 	}
 
-	return r.e.opts.vars.LookupVar
+	return e.opts.vars.LookupVar
 }
 
 // prepare turns a raw file into the SQL given to goose.
 func (r *run) prepare(f *File) (string, error) {
-	sql, err := sqlfile.Prepare(string(f.Content), r.lookup())
+	sql, err := sqlfile.Prepare(string(f.Content), r.e.lookup())
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", f.Path, err)
 	}
@@ -178,7 +179,7 @@ func (r *run) locked(ctx context.Context, fn func(ctx context.Context) error) er
 		return err
 	}
 	lctx, l, err := r.st.AcquireLock(ctx, owner, state.LockConfig{
-		TTL: cfg.TTL, Timeout: cfg.Timeout, KeeperPathPrefix: cfg.KeeperPathPrefix, Logger: r.e.opts.logger,
+		TTL: cfg.TTL, Timeout: cfg.Timeout, Logger: r.e.opts.logger,
 	})
 	if err != nil {
 		return err

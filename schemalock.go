@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
-	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -76,11 +75,7 @@ func (r *run) checkLocks(ctx context.Context) error {
 // lockDDL returns the canonical DDL of a schema.lock entry in this environment: its
 // placeholders expanded with the values of the Engine, formatted by this server.
 func (e *Engine) lockDDL(ctx context.Context, k *ddl.Canonicalizer, entry string) (string, error) {
-	lookup := envsub.Lookup(func(string) (string, bool) { return "", false })
-	if e.opts.vars != nil {
-		lookup = e.opts.vars.LookupVar
-	}
-	expanded, err := sqlfile.Expand(entry, lookup)
+	expanded, err := sqlfile.Expand(entry, e.lookup())
 	if err != nil {
 		return "", err //nolint:wrapcheck // names the variable and line
 	}

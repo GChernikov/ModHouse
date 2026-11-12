@@ -166,7 +166,7 @@ func (pv *provenance) defined(name string) *string {
 	if o == nil {
 		return nil
 	}
-	args, ok := sqlfile.ReplicatedArgs(o.Definition.Tokens)
+	args, ok := sqlfile.ReplicatedArgs(o.Definition.Statement)
 	if !ok {
 		return nil
 	}
@@ -189,15 +189,6 @@ func dropRank(o *object) int {
 
 // isVar reports whether a placeholder is a variable of the sources (not the database).
 func (e *Engine) isVar(ph envsub.Placeholder) bool { return ph.Name != e.opts.dump.DatabaseVar }
-
-// lookup returns the values of the variables (none without WithVars).
-func (e *Engine) lookup() envsub.Lookup {
-	if e.opts.vars == nil {
-		return func(string) (string, bool) { return "", false }
-	}
-
-	return e.opts.vars.LookupVar
-}
 
 // ProvenanceError is returned by schema refresh when the file of a changed object cannot
 // come from the statement that defined it (docs/DESIGN.md, "Schema refresh"): a

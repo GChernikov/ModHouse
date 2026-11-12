@@ -495,7 +495,7 @@ func (variables) Check(c *Context) []Violation {
 				case !p.Valid:
 					v.Message = fmt.Sprintf(
 						"malformed placeholder %q: use ${NAME} with NAME matching ^[A-Z][A-Z0-9_]*$",
-						placeholderText(p.Name))
+						p.Text())
 				case !defined(c.Vars, p.Name):
 					v.Message = fmt.Sprintf("variable ${%s} is not defined in vars", p.Name)
 				default:
@@ -507,14 +507,6 @@ func (variables) Check(c *Context) []Violation {
 	}
 
 	return out
-}
-
-func placeholderText(name string) string {
-	if strings.HasPrefix(name, "${") {
-		return name
-	}
-
-	return "${" + name + "}"
 }
 
 func defined(vars envsub.Lookup, name string) bool {

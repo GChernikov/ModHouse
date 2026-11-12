@@ -148,15 +148,15 @@ func (e *UnknownClusterError) Error() string {
 // macroRe matches a macro reference {name}. ClickHouse macro names are identifiers.
 var macroRe = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
-// Implicit are the macros the server fills in itself in engine arguments of a
+// implicitMacros are the macros the server fills in itself in engine arguments of a
 // Replicated table; they need no entry in system.macros.
-var Implicit = []string{"database", "table", "uuid"}
+var implicitMacros = []string{"database", "table", "uuid"}
 
-// MacroNames returns the macro names referenced in s ({name}), excluding Implicit.
+// MacroNames returns the macro names referenced in s ({name}), excluding implicitMacros.
 func MacroNames(s string) []string {
 	var out []string
 	for _, m := range macroRe.FindAllStringSubmatch(s, -1) {
-		if !slices.Contains(Implicit, m[1]) && !slices.Contains(out, m[1]) {
+		if !slices.Contains(implicitMacros, m[1]) && !slices.Contains(out, m[1]) {
 			out = append(out, m[1])
 		}
 	}
@@ -164,8 +164,8 @@ func MacroNames(s string) []string {
 	return out
 }
 
-// ErrUndefinedMacro is returned by ExpandMacros for a macro not in system.macros.
-var ErrUndefinedMacro = errors.New("macro not defined in system.macros")
+// errUndefinedMacro is returned by ExpandMacros for a macro not in system.macros.
+var errUndefinedMacro = errors.New("macro not defined in system.macros")
 
 // ExpandMacros replaces every {name} in s with its value; an undefined macro is an
 // error.
@@ -181,16 +181,16 @@ func ExpandMacros(s string, macros map[string]string) (string, error) {
 		return v
 	})
 	if len(missing) > 0 {
-		return "", fmt.Errorf("%w: %s", ErrUndefinedMacro, strings.Join(missing, ", "))
+		return "", fmt.Errorf("%w: %s", errUndefinedMacro, strings.Join(missing, ", "))
 	}
 
 	return out, nil
 }
 
-// ReplicaMacros returns, per replica of the cluster (hostName()), the names of its
+// replicaMacros returns, per replica of the cluster (hostName()), the names of its
 // macros. Every replica is listed, also one without macros; an unreachable replica is
 // an error.
-func ReplicaMacros(ctx context.Context, c Conn, cluster string) (map[string][]string, error) {
+func replicaMacros(ctx context.Context, c Conn, cluster string) (map[string][]string, error) {
 	rows, err := c.QueryContext(ctx, `SELECT h, arraySort(groupArrayIf(macro, macro != ''))
 FROM (
     SELECT hostName() AS h, macro FROM clusterAllReplicas(?, system.macros)
@@ -256,13 +256,13 @@ const (
 	codeAccessDenied = 497
 )
 
-// ErrNoCheckGrant is returned by CheckGrant when the server has no CHECK GRANT.
+// ErrNoCheckGrant is returned by checkGrant when the server has no CHECK GRANT.
 var ErrNoCheckGrant = errors.New("CHECK GRANT is not supported by the server")
 
-// CheckGrant reports whether the current user has the privilege on the target
-// (CHECK GRANT, roles included), e.g. CheckGrant(ctx, c, "CREATE TABLE", "db", "t").
+// checkGrant reports whether the current user has the privilege on the target
+// (CHECK GRANT, roles included), e.g. checkGrant(ctx, c, "CREATE TABLE", "db", "t").
 // An empty table means every table of the database.
-func CheckGrant(ctx context.Context, c Conn, privilege, database, table string) (bool, error) {
+func checkGrant(ctx context.Context, c Conn, privilege, database, table string) (bool, error) {
 	target := sqlfile.QuoteName(database) + ".*"
 	if table != "" {
 		target = sqlfile.QuoteName(database) + "." + sqlfile.QuoteName(table)
@@ -464,7 +464,7 @@ func checkMacros(ctx context.Context, c Conn, i *Info, names []string) ([]Proble
 		local, err = macros(ctx, c)
 		hosts = map[string][]string{"the server": slices.Collect(maps.Keys(local))}
 	} else {
-		hosts, err = ReplicaMacros(ctx, c, i.Cluster)
+		hosts, err = replicaMacros(ctx, c, i.Cluster)
 	}
 	switch {
 	case errors.As(err, &ex) && ex.Code == codeAccessDenied:
@@ -497,7 +497,7 @@ func checkGrants(ctx context.Context, c Conn, grants []Grant) ([]Problem, error)
 			continue
 		}
 		seen[g] = true
-		ok, err := CheckGrant(ctx, c, g.Privilege, g.Database, g.Table)
+		ok, err := checkGrant(ctx, c, g.Privilege, g.Database, g.Table)
 		switch {
 		case errors.Is(err, ErrNoCheckGrant):
 			return out, nil

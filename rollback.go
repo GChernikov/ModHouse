@@ -192,7 +192,7 @@ func (r *run) rollbackStep(ctx context.Context, a appliedVersion) (*RollbackStep
 	if !sqlfile.HasDown(content) {
 		return step, false, nil
 	}
-	if step.SQL, err = sqlfile.Prepare(content, r.lookup()); err != nil {
+	if step.SQL, err = sqlfile.Prepare(content, r.e.lookup()); err != nil {
 		return nil, false, fmt.Errorf("%s/%s: %w", a.module, a.event.File, err)
 	}
 

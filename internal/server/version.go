@@ -21,19 +21,19 @@ var Tested = []string{"25.5", "25.8", "26.3", "26.8", "26.9", "26.10"}
 func Release(version string) (int, int, error) {
 	parts := strings.SplitN(version, ".", 3)
 	if len(parts) < 2 {
-		return 0, 0, fmt.Errorf("%w: %q", ErrVersion, version)
+		return 0, 0, fmt.Errorf("%w: %q", errVersion, version)
 	}
 	major, errMajor := strconv.Atoi(parts[0])
 	minor, errMinor := strconv.Atoi(parts[1])
 	if errMajor != nil || errMinor != nil {
-		return 0, 0, fmt.Errorf("%w: %q", ErrVersion, version)
+		return 0, 0, fmt.Errorf("%w: %q", errVersion, version)
 	}
 
 	return major, minor, nil
 }
 
-// ErrVersion is returned by Release for a version that is not major.minor[.…].
-var ErrVersion = errors.New("ClickHouse version is not major.minor")
+// errVersion is returned by Release for a version that is not major.minor[.…].
+var errVersion = errors.New("ClickHouse version is not major.minor")
 
 // Older reports whether release a (major.minor) is older than release b.
 func Older(a, b string) bool {

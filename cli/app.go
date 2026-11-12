@@ -23,7 +23,7 @@ const formatText = "text"
 // app is the state shared by the commands of one invocation.
 type app struct {
 	s              *settings
-	flags          *GlobalFlags
+	flags          *globalFlags
 	configExplicit bool
 	logger         *slog.Logger
 	cfg            *config.Config

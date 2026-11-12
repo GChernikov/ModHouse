@@ -20,7 +20,6 @@ type object struct {
 	name   string
 	file   *File
 	kind   string
-	engine string
 	// after are the objects of the project the object references, sorted.
 	after  []string
 	class  ddl.ClassOf
@@ -94,8 +93,9 @@ func (r *run) newObject(m *Module, f *File, db string) (*object, ddl.Locked, boo
 		return nil, ddl.Locked{}, false
 	}
 	o := &object{module: m.Name, name: c.Name, file: f}
-	o.kind, o.engine = sqlfile.Source(c, text)
-	l := ddl.Locked{Name: c.Name, Kind: o.kind, Engine: o.engine, DDL: text}
+	var engine string
+	o.kind, engine = sqlfile.Source(c, text)
+	l := ddl.Locked{Name: c.Name, Kind: o.kind, Engine: engine, DDL: text}
 	if entry, ok := r.lockEntry(m, c.Name); ok {
 		o.kind, l.Kind, l.DDL = entry.Kind, entry.Kind, entry.DDL
 		for to, kind := range entry.After {
@@ -106,7 +106,7 @@ func (r *run) newObject(m *Module, f *File, db string) (*object, ddl.Locked, boo
 	} else if o.kind == project.KindMV {
 		l.FiresOn = selectRefs(text, db)
 	}
-	o.effect = project.Apply(r.e.opts.policies, o.kind, o.engine)
+	o.effect = project.Apply(r.e.opts.policies, o.kind, engine)
 	o.tags = append(slices.Clone(o.effect.Tags), project.GroupTags(r.e.opts.groups, m.SchemaPath(f))...)
 
 	return o, l, true
@@ -116,10 +116,8 @@ func (r *run) newObject(m *Module, f *File, db string) (*object, ddl.Locked, boo
 // expanded (the raw file when a variable is undefined: validate reports it).
 func (r *run) firstCreate(f *File) (sqlfile.Create, string, bool) {
 	text := string(f.Content)
-	if lookup := r.lookup(); lookup != nil {
-		if expanded, err := sqlfile.Expand(text, lookup); err == nil {
-			text = expanded
-		}
+	if expanded, err := sqlfile.Expand(text, r.e.lookup()); err == nil {
+		text = expanded
 	}
 	for _, st := range sqlfile.Statements(text) {
 		if c, ok := sqlfile.ParseCreateOf(st, f.Stem()); ok {

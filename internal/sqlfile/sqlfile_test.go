@@ -158,6 +158,11 @@ func TestParseAlter(t *testing.T) {
 	if !reflect.DeepEqual(a.Actions, want) {
 		t.Fatalf("actions:\n got %+v\nwant %+v", a.Actions, want)
 	}
+
+	a, ok = ParseAlter(Statements("ALTER TABLE IF EXISTS db.t ADD COLUMN v String")[0])
+	if !ok || a.Name != "t" || len(a.Actions) != 1 {
+		t.Fatalf("IF EXISTS: %+v %v", a, ok)
+	}
 }
 
 func TestHasOnCluster(t *testing.T) {
@@ -242,7 +247,7 @@ func TestReplicatedArgs(t *testing.T) {
 		"CREATE TABLE t (x UInt8, v UInt8) ENGINE ReplicatedReplacingMergeTree(v) ORDER BY x":                  "",
 		"CREATE TABLE t (x UInt8) ENGINE = ReplicatedMergeTree(\n'/t/{uuid}' /* p */, '{replica}') ORDER BY x": "'/t/{uuid}', '{replica}'",
 	} {
-		got, ok := ReplicatedArgs(Statements(src)[0].Tokens)
+		got, ok := ReplicatedArgs(Statements(src)[0])
 		if !ok || got != want {
 			t.Errorf("%s: %q %v, want %q", src, got, ok, want)
 		}
@@ -250,8 +255,10 @@ func TestReplicatedArgs(t *testing.T) {
 	for _, src := range []string{
 		"CREATE TABLE t (x UInt8) ENGINE = MergeTree ORDER BY x",
 		"CREATE VIEW v AS SELECT 'ReplicatedMergeTree' AS e",
+		"CREATE TABLE t (x UInt8) ENGINE = ReplicatedMergeTree('/t/' || 'x', '{replica}') ORDER BY x",
+		"CREATE TABLE t (x UInt8) ENGINE = ReplicatedMergeTree('/t/x', '{replica}' || '') ORDER BY x",
 	} {
-		if got, ok := ReplicatedArgs(Statements(src)[0].Tokens); ok {
+		if got, ok := ReplicatedArgs(Statements(src)[0]); ok {
 			t.Errorf("%s: %q", src, got)
 		}
 	}
@@ -340,22 +347,6 @@ func TestParseCreateOf(t *testing.T) {
 	c, _ := ParseCreateOf(Statements("CREATE WINDOW VIEW wv ON CLUSTER '{cluster}' TO dst AS SELECT 1")[0], "wv")
 	if c.Kind != Other || !c.OnCluster {
 		t.Errorf("%+v", c)
-	}
-}
-
-func TestAlters(t *testing.T) {
-	for src, want := range map[string]bool{
-		"ALTER TABLE x ADD COLUMN a UInt8":                                true,
-		"ALTER TABLE IF EXISTS db.x ON CLUSTER c MODIFY SETTING a = ${N}": true,
-		"ALTER TABLE ${CLICKHOUSE_DB}.x MODIFY SETTING a = 1":             true,
-		"alter table `x` drop column a":                                   true,
-		"ALTER TABLE y ADD COLUMN x UInt8":                                false,
-		"ALTER TABLE x_new ADD COLUMN a UInt8":                            false,
-		"CREATE TABLE x (a UInt8) ENGINE = Memory":                        false,
-	} {
-		if got := Alters(Statements(src)[0], "x"); got != want {
-			t.Errorf("%s: %v", src, got)
-		}
 	}
 }
 

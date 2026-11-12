@@ -61,6 +61,13 @@ func TestExpandErrors(t *testing.T) {
 	}
 }
 
+func TestExpandUnterminated(t *testing.T) {
+	_, err := Expand("SELECT 1 -- ${FOO\n", MapLookup(nil))
+	if err == nil || !strings.Contains(err.Error(), "malformed placeholder ${FOO:") {
+		t.Fatalf("message: %v", err)
+	}
+}
+
 func unwrapAll(err error) []error {
 	if j, ok := err.(interface{ Unwrap() []error }); ok {
 		return j.Unwrap()

@@ -22,8 +22,8 @@ const (
 	ExitCodeFindings = 2
 )
 
-// GlobalFlags are the flags shared by all commands.
-type GlobalFlags struct {
+// globalFlags are the flags shared by all commands.
+type globalFlags struct {
 	Config    string
 	DSN       string
 	Format    string
@@ -67,7 +67,7 @@ func NewRootCommand(opts ...Option) *cobra.Command {
 		opt(s)
 	}
 
-	a := &app{s: s, flags: &GlobalFlags{}}
+	a := &app{s: s, flags: &globalFlags{}}
 	root := &cobra.Command{
 		Use:           "modhouse",
 		Short:         "Schema management for a shared ClickHouse data warehouse",

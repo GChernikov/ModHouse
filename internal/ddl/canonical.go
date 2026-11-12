@@ -12,13 +12,13 @@ import (
 )
 
 // Format returns ddl as the server formats it for a person (formatQuery, multi-line)
-// with ReadSettings: the form of schema files and of the diffs modhouse shows.
+// with readSettings: the form of schema files and of the diffs modhouse shows.
 func Format(ctx context.Context, c Conn, ddl string) (string, error) {
 	return format(ctx, c, "formatQuery", ddl)
 }
 
 // formatLine returns ddl as the server formats it on one line (formatQuerySingleLine)
-// with ReadSettings: the only form whose format → parse → format the server asserts
+// with readSettings: the only form whose format → parse → format the server asserts
 // (docs/research/SOURCE_INSIGHTS.md, B). The formatter of one server gives the same text
 // for the same object whatever version printed it.
 func formatLine(ctx context.Context, c Conn, ddl string) (string, error) {
@@ -234,7 +234,7 @@ const (
 //  5. PASSWORD '…' → PASSWORD '[HIDDEN]', as the server shows it;
 //  6. DEFINER = <user> SQL SECURITY DEFINER, which the server adds with the creating
 //     user (25.3+, materialized views);
-//  7. the implicit indexes of the server (DropImplicitIndexes).
+//  7. the implicit indexes of the server (dropImplicitIndexes).
 func Normalise(ddl, db string, objects map[string]bool) string {
 	n, _ := normalise(ddl, db, objects)
 
@@ -266,7 +266,7 @@ func normalise(ddl, db string, objects map[string]bool) (string, bool) {
 				i += n - 1
 			}
 		case t.Kind == sqlfile.Word && replicatedEngineRe.MatchString(t.Text) && i+1 < len(toks) && toks[i+1].Is("("):
-			edits = append(edits, keeperArgs(toks, i+2)...)
+			edits = append(edits, keeperArgs(toks, i+1)...)
 		case t.Kind == sqlfile.Word && i+1 < len(toks) && toks[i+1].Is("("):
 			if n, ok := dbArgEngines[t.Text]; ok {
 				a := engineArg(toks, i+2, n)
@@ -285,11 +285,11 @@ func normalise(ddl, db string, objects map[string]bool) (string, bool) {
 // (add_minmax_index_for_numeric_columns / _string_columns); a CREATE refuses the prefix.
 const implicitPrefix = "auto_minmax_index_"
 
-// DropImplicitIndexes removes the INDEX auto_minmax_index_… elements from DDL: the
+// dropImplicitIndexes removes the INDEX auto_minmax_index_… elements from DDL: the
 // implicit indexes of a table under add_minmax_index_for_numeric_columns, which SHOW
 // CREATE prints after any ALTER of the table on 25.5–25.8 (not on 26.3+) and a CREATE
 // refuses ("reserved index name"). They are the server's, not the table's.
-func DropImplicitIndexes(ddl string) string {
+func dropImplicitIndexes(ddl string) string {
 	if !strings.Contains(ddl, implicitPrefix) {
 		return ddl
 	}
@@ -517,16 +517,14 @@ func definer(toks []sqlfile.Token, i int) (edit, int) {
 }
 
 // keeperArgs replaces the Keeper path and replica name, the first two arguments of
-// a replicated engine starting at toks[i], when both are string literals.
-func keeperArgs(toks []sqlfile.Token, i int) []edit {
-	if i+3 >= len(toks) {
-		return nil
-	}
-	path, comma, replica, after := toks[i], toks[i+1], toks[i+2], toks[i+3]
-	if path.Kind != sqlfile.String || !comma.Is(",") || replica.Kind != sqlfile.String ||
-		(!after.Is(",") && !after.Is(")")) {
+// a replicated engine opening at toks[open], when both are string literals.
+func keeperArgs(toks []sqlfile.Token, open int) []edit {
+	path, replica, ok := sqlfile.KeeperArgs(toks, open)
+	if !ok {
 		return nil
 	}
 
-	return []edit{{path.Off, path.End, PathPlaceholder}, {replica.Off, replica.End, ReplicaPlaceholder}}
+	return []edit{
+		{toks[path].Off, toks[path].End, PathPlaceholder}, {toks[replica].Off, toks[replica].End, ReplicaPlaceholder},
+	}
 }

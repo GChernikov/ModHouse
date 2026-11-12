@@ -27,8 +27,8 @@ type Dump struct {
 	Lock   *SchemaLock `json:"-"`
 	// Partial is set when Objects limited the dump; Write then keeps other files.
 	Partial bool `json:"partial"`
-	// changed are the objects not kept verbatim, by index of Files.
-	changed map[string]int
+	// changed are the objects not kept verbatim.
+	changed map[string]bool
 	// ran are the changed objects whose file is the schema file the install ran, byte
 	// for byte: installing it again proves nothing.
 	ran map[string]bool
@@ -88,7 +88,7 @@ func (e *Engine) dump(ctx context.Context, module string, ro runOptions, pv *pro
 		Lock: &SchemaLock{
 			Version: project.LockVersion, ServerVersion: version, Objects: map[string]project.LockObject{},
 		},
-		changed: map[string]int{}, ran: map[string]bool{},
+		changed: map[string]bool{}, ran: map[string]bool{},
 	}
 	var names []string
 	for _, t := range tables {
@@ -190,9 +190,9 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, names []string, clas
 		d.Lock.Objects[t.Name] = lo
 	}
 	slices.SortFunc(d.Files, func(a, b DumpFile) int { return strings.Compare(a.Path, b.Path) })
-	for i, f := range d.Files {
+	for _, f := range d.Files {
 		if !f.Verbatim {
-			d.changed[f.Object] = i
+			d.changed[f.Object] = true
 		}
 	}
 
@@ -248,13 +248,23 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, m *Module,
 	if !ok {
 		return project.LockObject{}, false
 	}
+	// An entry this run cannot compare (a variable it does not define, a text this
+	// server does not format) counts as changed: the object is then taken from the
+	// history, which proves its own result.
 	want, err := e.lockDDL(ctx, k, old.DDL)
 	if err != nil {
+		e.opts.logger.DebugContext(ctx, "schema.lock entry not compared", "object", name, "error", err)
+
 		return project.LockObject{}, false
 	}
 	same, err := k.Same(ctx, want, live)
+	if err != nil {
+		e.opts.logger.DebugContext(ctx, "schema.lock entry not compared", "object", name, "error", err)
 
-	return old, err == nil && same
+		return project.LockObject{}, false
+	}
+
+	return old, same
 }
 
 // lockFacts are the server version and the object graph of the database.

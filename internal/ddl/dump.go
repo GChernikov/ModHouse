@@ -249,14 +249,11 @@ func lineBreaks(lit string) string {
 // name in the path becomes {database}. Left out, `Engine('p', 'r')` becomes `Engine`
 // and `Engine('p', 'r', v)` becomes `Engine(v)`.
 func replicatedArgs(toks []sqlfile.Token, open int, o TransformOptions) []edit {
-	if open+4 >= len(toks) {
+	p, r, ok := sqlfile.KeeperArgs(toks, open)
+	if !ok {
 		return nil
 	}
-	path, comma, replica, after := toks[open+1], toks[open+2], toks[open+3], toks[open+4]
-	if path.Kind != sqlfile.String || !comma.Is(",") || replica.Kind != sqlfile.String ||
-		(!after.Is(",") && !after.Is(")")) {
-		return nil
-	}
+	path, replica, after := toks[p], toks[r], toks[r+1]
 	omit := func() []edit {
 		if after.Is(")") {
 			return []edit{{toks[open].Off, after.End, ""}}

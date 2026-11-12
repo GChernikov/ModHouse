@@ -193,27 +193,27 @@ type AlterAction struct {
 
 // Alter describes an `ALTER TABLE [db.]name ...` statement.
 type Alter struct {
-	Database string
-	Name     string
-	Actions  []AlterAction // only ADD / DROP of COLUMN, INDEX, PROJECTION
-	Line     int
+	Name    string
+	Actions []AlterAction // only ADD / DROP of COLUMN, INDEX, PROJECTION
+	Line    int
 }
 
 // ParseAlter recognizes ALTER TABLE and lists its ADD / DROP COLUMN | INDEX | PROJECTION
 // actions.
 func ParseAlter(s Statement) (Alter, bool) {
-	if s.Keyword(0) != "ALTER" || s.Keyword(1) != kwTable {
+	if s.Keyword(0) != "ALTER" {
 		return Alter{}, false
 	}
-	db, name, ok := objectName(s, 2)
+	name, body, ok := alterHeader(s)
 	if !ok {
 		return Alter{}, false
 	}
-	a := Alter{Database: db, Name: name, Line: s.Line}
+	a := Alter{Name: name, Line: s.Line}
 
-	start := 0
+	start := body
 	depth := 0
-	for i, t := range s.Tokens {
+	for i := body; i < len(s.Tokens); i++ {
+		t := s.Tokens[i]
 		switch {
 		case t.Is("("):
 			depth++
@@ -227,6 +227,28 @@ func ParseAlter(s Statement) (Alter, bool) {
 	a.addAction(s, start, len(s.Tokens))
 
 	return a, true
+}
+
+// alterHeader reads `ALTER TABLE [IF EXISTS] [db.]name [ON CLUSTER c]` and returns the
+// object name, the index of its first command and whether the header was read.
+func alterHeader(s Statement) (string, int, bool) {
+	if s.Keyword(1) != kwTable {
+		return "", 0, false
+	}
+	i := 2
+	if s.Keyword(i) == kwIf && s.Keyword(i+1) == kwExists {
+		i += 2
+	}
+	_, name, last, ok := objectNameAt(s, i)
+	if !ok {
+		return "", 0, false
+	}
+	body := last + 1
+	if s.Keyword(body) == "ON" && s.Keyword(body+1) == "CLUSTER" {
+		body += 3
+	}
+
+	return name, body, true
 }
 
 // addAction inspects tokens [from, to) for `ADD|DROP COLUMN|INDEX|PROJECTION`.
@@ -410,30 +432,4 @@ func Writes(s Statement) bool {
 	}
 
 	return false
-}
-
-// Alters reports whether the statement is ALTER TABLE of the object name (also
-// qualified with a database or a ${VAR} placeholder).
-func Alters(s Statement, name string) bool {
-	toks := s.Tokens[:0:0]
-	for _, t := range s.Tokens {
-		if t.Kind != Comment {
-			toks = append(toks, t)
-		}
-	}
-	if len(toks) < 3 || !toks[0].Is("ALTER") || !toks[1].Is("TABLE") {
-		return false
-	}
-	i := 2
-	if i+1 < len(toks) && toks[i].Is("IF") && toks[i+1].Is("EXISTS") {
-		i += 2
-	}
-	switch {
-	case i+4 < len(toks) && toks[i].Is("$") && toks[i+1].Is("{") && toks[i+3].Is("}") && toks[i+4].Is("."):
-		i += 5
-	case i+1 < len(toks) && toks[i+1].Is("."):
-		i += 2
-	}
-
-	return i < len(toks) && (toks[i].Kind == Word || toks[i].Kind == Ident) && toks[i].Value == name
 }

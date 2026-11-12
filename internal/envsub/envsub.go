@@ -27,6 +27,15 @@ type Placeholder struct {
 	Valid bool
 }
 
+// Text is the placeholder as written: ${NAME}, or the raw text of an unterminated one.
+func (p Placeholder) Text() string {
+	if strings.HasPrefix(p.Name, "${") {
+		return p.Name
+	}
+
+	return "${" + p.Name + "}"
+}
+
 // Scan returns all placeholders in src in order of appearance. Escaped $${ are skipped.
 func Scan(src string) []Placeholder {
 	var out []Placeholder
@@ -91,7 +100,8 @@ type Error struct {
 
 func (e *Error) Error() string {
 	if e.Malformed {
-		return fmt.Sprintf("line %d: malformed placeholder ${%s}: names must match %s", e.Line, e.Name, namePattern)
+		return fmt.Sprintf("line %d: malformed placeholder %s: names must match %s", e.Line,
+			Placeholder{Name: e.Name}.Text(), namePattern)
 	}
 
 	return fmt.Sprintf("line %d: variable ${%s} is not defined", e.Line, e.Name)
@@ -99,7 +109,7 @@ func (e *Error) Error() string {
 
 // Expand substitutes every placeholder in src using lookup and turns $${ into ${.
 // All malformed and undefined placeholders are reported together; an unterminated
-// placeholder is kept as text.
+// placeholder is reported as malformed and kept as text.
 func Expand(src string, lookup Lookup) (string, error) {
 	return ExpandAt(src, func(name string, _ int) (string, bool) { return lookup(name) })
 }
