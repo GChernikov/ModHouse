@@ -3,7 +3,6 @@
 package modhouse_test
 
 import (
-	"context"
 	"errors"
 	"maps"
 	"os"
@@ -28,7 +27,7 @@ func TestCrossVersionLock(t *testing.T) {
 	if len(dsns) < 2 {
 		t.Skip("MODHOUSE_TEST_CROSS_DSNS needs two servers or more: `make test-cross`")
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	zoo := func(env chtest.Env) fstest.MapFS {
 		fsys := zooFS(env)
 		fsys["z/schema/k_sasl.sql"] = file("CREATE TABLE IF NOT EXISTS k_sasl (a UInt8) ENGINE = Kafka SETTINGS " +
@@ -56,7 +55,7 @@ func TestCrossVersionLock(t *testing.T) {
 		if err := db.QueryRowContext(ctx, "SELECT version()").Scan(&s.version); err != nil {
 			t.Fatal(err)
 		}
-		eng := shopEngine(t, s.env, db, zoo(s.env))
+		eng := testEngine(t, s.env, db, zoo(s.env))
 		wg.Go(func() {
 			d, err := one(eng.RefreshSchemas(ctx, modhouse.Modules("z")))
 			if err != nil {
@@ -75,18 +74,18 @@ func TestCrossVersionLock(t *testing.T) {
 	for _, c := range servers {
 		t.Run(c.version, func(t *testing.T) {
 			t.Parallel()
-			ctx := context.Background()
+			ctx := t.Context()
 			db := chtest.Database(t, c.env)
 			own := zoo(c.env)
 			own["z/schema.lock"] = c.lock
-			if _, err := shopEngine(t, c.env, db, own).Install(ctx); err != nil {
+			if _, err := testEngine(t, c.env, db, own).Install(ctx); err != nil {
 				t.Fatal(err)
 			}
 			check := func(lock *fstest.MapFile) error {
 				fsys := maps.Clone(zoo(c.env))
 				fsys["z/schema.lock"] = lock
 
-				return shopEngine(t, c.env, db, fsys).CheckSchemaLock(ctx) //nolint:contextcheck // the engine lives as long as the test
+				return testEngine(t, c.env, db, fsys).CheckSchemaLock(ctx) //nolint:contextcheck // the engine lives as long as the test
 			}
 			for _, w := range servers {
 				if err := check(w.lock); err != nil {

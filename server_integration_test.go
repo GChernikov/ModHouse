@@ -23,10 +23,7 @@ func (f *fixture) newUser(t *testing.T, settings string, grants ...string) *sql.
 	t.Helper()
 	db := dbName(t, f.db)
 	user := "u_" + db
-	on := ""
-	if f.env.IsCluster() {
-		on = " ON CLUSTER '{cluster}'"
-	}
+	on := f.env.OnCluster()
 	q := "CREATE USER " + user + on + " IDENTIFIED WITH plaintext_password BY 'p'"
 	if settings != "" {
 		q += " SETTINGS " + settings
@@ -51,10 +48,10 @@ func (f *fixture) newUser(t *testing.T, settings string, grants ...string) *sql.
 func TestPreflightMissingMacro(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.unlocked() // schema refresh fails the same preflight
+	f.withoutSchemaLock() // schema refresh fails the same preflight
 	f.fs["core/schema/01_table/users.sql"] = f.sql("CREATE TABLE IF NOT EXISTS users%s (id UInt64) " +
 		"ENGINE = ReplicatedMergeTree('/clickhouse/{database}/users/{no_such_macro}', '{replica}') ORDER BY id")
-	_, err := f.engine(t).Install(context.Background())
+	_, err := f.engine(t).Install(t.Context())
 	var pe *modhouse.PreflightError
 	if !errors.As(err, &pe) || !strings.Contains(err.Error(), "{no_such_macro}") {
 		t.Fatalf("want a preflight error naming the macro, got %v", err)
@@ -89,7 +86,7 @@ func TestPreflightMissingGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = eng.Install(context.Background())
+	_, err = eng.Install(t.Context())
 	var pe *modhouse.PreflightError
 	if !errors.As(err, &pe) || len(pe.Problems) != 1 || !strings.Contains(err.Error(), "CREATE DICTIONARY ON") {
 		t.Fatalf("want a preflight error with the dictionary grant, got %v", err)
@@ -109,7 +106,7 @@ func TestUnknownCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	var uc *modhouse.UnknownClusterError
-	if _, err := eng.Install(context.Background()); !errors.As(err, &uc) || uc.Name != "no_such_cluster" {
+	if _, err := eng.Install(t.Context()); !errors.As(err, &uc) || uc.Name != "no_such_cluster" {
 		t.Fatalf("want an unknown cluster, got %v", err)
 	}
 	// A cluster built from macros is expanded first; an undefined macro is named.
@@ -118,7 +115,7 @@ func TestUnknownCluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := eng.Plan(context.Background()); err == nil || !strings.Contains(err.Error(), "no_such_macro") {
+	if _, err := eng.Plan(t.Context()); err == nil || !strings.Contains(err.Error(), "no_such_macro") {
 		t.Fatalf("want the undefined macro, got %v", err)
 	}
 }
@@ -158,16 +155,16 @@ func TestPreflightReplicatedDatabase(t *testing.T) {
 func TestSetRefused(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.unlocked()
+	f.withoutSchemaLock()
 	f.fs = fstest.MapFS{
 		"a/schema/01_table/lc.sql": f.sql("SET allow_suspicious_low_cardinality_types = 1;\n" +
 			"CREATE TABLE IF NOT EXISTS lc%s (x LowCardinality(UInt8)) ENGINE = MergeTree ORDER BY tuple()"),
 	}
 	var ve *modhouse.ValidationError
-	if _, err := f.engine(t).Install(context.Background()); !errors.As(err, &ve) || ve.Violations[0].Rule != "no_set" {
+	if _, err := f.engine(t).Install(t.Context()); !errors.As(err, &ve) || ve.Violations[0].Rule != "no_set" {
 		t.Fatalf("want a no_set violation, got %v", err)
 	}
-	_, err := f.engine(t, modhouse.DisableRules("no_set")).Install(context.Background())
+	_, err := f.engine(t, modhouse.DisableRules("no_set")).Install(t.Context())
 	if !errors.Is(err, modhouse.ErrSet) || !strings.Contains(err.Error(), "a/schema/01_table/lc.sql: line 1") {
 		t.Fatalf("want the SET refused, got %v", err)
 	}
@@ -195,7 +192,7 @@ func TestDumpIndependentOfProfile(t *testing.T) {
 		t.Fatalf("control: profile setting not in effect: %q", pretty)
 	}
 
-	ctx := context.Background()
+	ctx := t.Context()
 	a, err := f.engine(t).Dump(ctx, "m")
 	if err != nil {
 		t.Fatal(err)

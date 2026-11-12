@@ -237,10 +237,7 @@ func (c *Consistency) module(ctx context.Context, module string) (ModuleConsiste
 func (c *Consistency) compare(ctx context.Context, modules []string, into string,
 	drops *[]func() error,
 ) ([]ModuleConsistency, error) {
-	opts := []modhouse.RunOption{modhouse.Modules(modules...)}
-	if len(c.SkipTags) > 0 {
-		opts = append(opts, modhouse.SkipTags(c.SkipTags...))
-	}
+	opts := []modhouse.RunOption{modhouse.Modules(modules...), modhouse.SkipTags(c.SkipTags...)}
 	head, err := modhouse.New(nil, c.Head, c.Options...)
 	if err != nil {
 		return nil, err

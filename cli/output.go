@@ -29,6 +29,12 @@ func printViolations(w io.Writer, vs []modhouse.Violation) {
 	}
 }
 
+// printValidation prints the violations of a validation and their count.
+func printValidation(w io.Writer, rep *modhouse.ValidationReport) {
+	printViolations(w, rep.Violations)
+	fprintf(w, "%d violation(s) in %d module(s)\n", len(rep.Violations), len(rep.Modules))
+}
+
 // printObjects prints the explained objects of a module (plan --explain).
 func printObjects(w io.Writer, objects []*modhouse.ObjectPlan) {
 	for _, o := range objects {
@@ -296,8 +302,7 @@ func printProject(w io.Writer, rep *modhousetest.ProjectReport) {
 		fprintf(w, "== %s: %s\n", s.Name, strings.ReplaceAll(string(s.Status), "_", " "))
 		switch {
 		case s.Validation != nil:
-			printViolations(w, s.Validation.Violations)
-			fprintf(w, "%d violation(s) in %d module(s)\n", len(s.Validation.Violations), len(s.Validation.Modules))
+			printValidation(w, s.Validation)
 		case s.Install != nil:
 			printPlan(w, s.Install.Plan, false)
 			for _, setting := range s.Install.Settings {

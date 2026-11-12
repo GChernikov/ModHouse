@@ -3,7 +3,6 @@
 package state
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -32,7 +31,7 @@ func TestUnfinishedDDL(t *testing.T) {
 	// A task each host runs for about 4 s, sent without waiting for it.
 	slow := func(table, database string) {
 		t.Helper()
-		ctx := clickhouse.Context(context.Background(), clickhouse.WithSettings(clickhouse.Settings{
+		ctx := clickhouse.Context(t.Context(), clickhouse.WithSettings(clickhouse.Settings{
 			CommentSetting: Marker(database, ""), OutputModeSetting: "none", "distributed_ddl_task_timeout": 0,
 			"function_sleep_max_microseconds_per_block": 10_000_000,
 		}))

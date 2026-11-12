@@ -203,7 +203,7 @@ func (a *app) checkProject(ctx context.Context, sel selection, baseRef string, t
 	case err != nil:
 		return err
 	case rep.Worst() == modhousetest.StatusError:
-		return &ExitError{Code: ExitCodeError, Err: errCheck}
+		return errCheck // not a finding: ExitCodeError
 	case rep.Worst() == modhousetest.StatusFailed:
 		return findings(errCheck)
 	}

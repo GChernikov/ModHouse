@@ -21,13 +21,9 @@ import (
 // graphFS builds module g from files folder/name → SQL; @on is ON CLUSTER in cluster
 // topology, @cluster the cluster of Distributed tables.
 func graphFS(env chtest.Env, files map[string]string) fstest.MapFS {
-	on, cluster := "", "default"
-	if env.IsCluster() {
-		on, cluster = " ON CLUSTER '{cluster}'", "{cluster}"
-	}
 	out := fstest.MapFS{}
 	for p, sql := range files {
-		out["g/schema/"+p] = file(strings.NewReplacer("@on", on, "@cluster", cluster).Replace(sql))
+		out["g/schema/"+p] = file(env.SQL(sql))
 	}
 
 	return out
@@ -37,7 +33,7 @@ func graphFS(env chtest.Env, files map[string]string) fstest.MapFS {
 func refresh(t *testing.T, env chtest.Env, fsys fstest.MapFS, opts ...modhouse.Option) (*modhouse.Dump, error) {
 	t.Helper()
 
-	return one(shopEngine(t, env, chtest.Database(t, env), fsys, opts...).RefreshSchemas(context.Background(), modhouse.Modules("g")))
+	return one(testEngine(t, env, chtest.Database(t, env), fsys, opts...).RefreshSchemas(t.Context(), modhouse.Modules("g")))
 }
 
 // problems returns the problems of a GraphError as "object: text".
@@ -268,7 +264,7 @@ func TestGraphExternalReferences(t *testing.T) {
 	lock.After = map[string]string{"system.one": "ref", "nodb.t": "ref"}
 	d.Lock.Objects["v"] = lock
 	fsys["g/schema.lock"] = &fstest.MapFile{Data: d.Lock.Marshal()}
-	_, err = shopEngine(t, env, chtest.Database(t, env), fsys).Install(context.Background())
+	_, err = testEngine(t, env, chtest.Database(t, env), fsys).Install(t.Context())
 	var pe *modhouse.PreflightError
 	if !errors.As(err, &pe) || !strings.Contains(err.Error(), "nodb.t, referenced by g/v, does not exist") ||
 		strings.Contains(err.Error(), "system.one") {
@@ -284,7 +280,7 @@ func TestGraphExternalReferences(t *testing.T) {
 func TestGraphBareParameterisedViewInRMV(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	files := map[string]string{
 		"01_table/t.sql":   "CREATE TABLE IF NOT EXISTS t@on (k UInt64) ENGINE = MergeTree ORDER BY k",
 		"01_table/out.sql": "CREATE TABLE IF NOT EXISTS out@on (k UInt64) ENGINE = MergeTree ORDER BY k",
@@ -402,7 +398,7 @@ func TestUnknownCreateKind(t *testing.T) {
 		"t.sql":  "CREATE TABLE IF NOT EXISTS t@on (k UInt64) ENGINE = MergeTree ORDER BY k",
 		"lv.sql": "CREATE LIVE VIEW IF NOT EXISTS lv@on AS SELECT count() AS n FROM t",
 	})
-	d, err := one(shopEngine(t, env, db, fsys, modhouse.WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+	d, err := one(testEngine(t, env, db, fsys, modhouse.WithScratch(func(context.Context) (*sql.DB, func() error, error) {
 		return open(), func() error { return nil }, nil
 	})).RefreshSchemas(ctx, modhouse.Modules("g")))
 	if err != nil {
@@ -414,7 +410,7 @@ func TestUnknownCreateKind(t *testing.T) {
 	}
 
 	target := open()
-	eng := shopEngine(t, env, target, withDump(fsys, d))
+	eng := testEngine(t, env, target, withDump(fsys, d))
 	p, err := eng.Plan(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -446,11 +442,7 @@ func TestRefreshRefusesNonDatabaseObject(t *testing.T) {
 		name + ".sql": "CREATE FUNCTION IF NOT EXISTS " + name + "@on AS (x) -> x + 1",
 	})
 	t.Cleanup(func() {
-		on := ""
-		if env.IsCluster() {
-			on = " ON CLUSTER '{cluster}'"
-		}
-		_, _ = chtest.Open(t, env).ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+name+on)
+		_, _ = chtest.Open(t, env).ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+name+env.OnCluster())
 	})
 	_, err := refresh(t, env, fsys)
 	wantProblem(t, problems(t, err), "g/schema/"+name+".sql: "+name, "system.tables does not list it")

@@ -23,22 +23,14 @@ func (a *app) dumpCommand() *cobra.Command {
 		Use:   "dump --module M",
 		Short: "Generate schema/ and schema.lock of a module from the live database",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
-			eng, done, err := a.engine(cmd.Context(), true)
-			if err != nil {
-				return err
-			}
-			defer done()
+		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *modhouse.Engine) error {
 			d, err := eng.Dump(cmd.Context(), module, modhouse.Objects(objects...))
 			if err != nil {
 				return err
 			}
 
 			return a.writeDump(eng, d, out)
-		},
+		}),
 	}
 	f := cmd.Flags()
 	f.StringVar(&module, "module", "", "module to dump (required)")

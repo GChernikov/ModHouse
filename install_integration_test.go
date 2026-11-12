@@ -24,16 +24,16 @@ import (
 // fixture builds modules for the topology under test: core (schema + migrations +
 // repeatable) and reports (migration-only, depends on core).
 type fixture struct {
-	env    chtest.Env
-	db     *sql.DB
-	fs     fstest.MapFS
-	locked bool // schema.lock written (engine), or not wanted (unlocked)
-	noLock bool // rule schema_lock off
+	env          chtest.Env
+	db           *sql.DB
+	fs           fstest.MapFS
+	lockWritten  bool // schema.lock written (engine), or not wanted (withoutSchemaLock)
+	noSchemaLock bool // rule schema_lock off
 }
 
-// unlocked makes the fixture's engines run without schema.lock (rule schema_lock off),
+// withoutSchemaLock makes the fixture's engines run without schema.lock (rule schema_lock off),
 // for tests of what fails before or instead of a schema refresh.
-func (f *fixture) unlocked() { f.locked, f.noLock = true, true }
+func (f *fixture) withoutSchemaLock() { f.lockWritten, f.noSchemaLock = true, true }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
@@ -60,22 +60,14 @@ func newFixture(t *testing.T) *fixture {
 
 // sql formats a statement with ON CLUSTER in cluster topology.
 func (f *fixture) sql(format string) *fstest.MapFile {
-	on := ""
-	if f.env.IsCluster() {
-		on = " ON CLUSTER '{cluster}'"
-	}
-
-	return file(fmt.Sprintf(format, on))
+	return file(fmt.Sprintf(format, f.env.OnCluster()))
 }
 
 // createLockTable creates the lock table as modhouse does and inserts a row held by owner
 // with a heartbeat age.
 func (f *fixture) createLockTable(t *testing.T, owner string, age time.Duration) {
 	t.Helper()
-	var db string
-	if err := f.db.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&db); err != nil {
-		t.Fatal(err)
-	}
+	db := dbName(t, f.db)
 	f.exec(t, "CREATE TABLE modhouse_lock ON CLUSTER '{cluster}' (name String, owner String, "+
 		"acquired_at DateTime64(3), heartbeat_at DateTime64(3)) ENGINE = KeeperMap('/modhouse/"+db+"') "+
 		"PRIMARY KEY name")
@@ -87,8 +79,8 @@ func (f *fixture) createLockTable(t *testing.T, owner string, age time.Duration)
 // of the modules with schema files (withLocks). 07_sink is tagged external by a group.
 func (f *fixture) engine(t *testing.T, opts ...modhouse.Option) *modhouse.Engine {
 	t.Helper()
-	if !f.locked {
-		f.locked = true
+	if !f.lockWritten {
+		f.lockWritten = true
 		f.fs = withLocks(t, f.env, f.fs, func(db *sql.DB, fsys fstest.MapFS) *modhouse.Engine {
 			return f.engineOn(t, db, fsys, opts...)
 		})
@@ -107,7 +99,7 @@ func (f *fixture) engineOn(t *testing.T, db *sql.DB, fsys fstest.MapFS, opts ...
 	if f.env.IsCluster() {
 		base = append(base, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
 	}
-	if f.noLock {
+	if f.noSchemaLock {
 		base = append(base, modhouse.DisableRules("schema_lock"))
 	}
 	eng, err := modhouse.New(db, fsys, append(base, opts...)...)
@@ -269,7 +261,7 @@ func TestInstallSkipTagAndDryRun(t *testing.T) {
 	f := newFixture(t)
 	eng := f.engine(t)
 
-	plan, err := eng.Install(context.Background(), modhouse.DryRun())
+	plan, err := eng.Install(t.Context(), modhouse.DryRun())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +290,7 @@ func TestManagedUpgradeEditedAndOutOfOrder(t *testing.T) {
 
 	f.fs["core/migrations/20260103500000_late.sql"] = f.sql(
 		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS late UInt8")
-	_, err := f.engine(t).Install(context.Background())
+	_, err := f.engine(t).Install(t.Context())
 	var ooo *modhouse.OutOfOrderError
 	if !errors.As(err, &ooo) || !modhouse.IsFinding(err) {
 		t.Fatalf("want OutOfOrderError, got %v", err)
@@ -310,7 +302,7 @@ func TestManagedUpgradeEditedAndOutOfOrder(t *testing.T) {
 
 	f.fs["core/migrations/20260104000000_email.sql"] = f.sql(
 		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS email String -- edited")
-	_, err = f.engine(t).Install(context.Background())
+	_, err = f.engine(t).Install(t.Context())
 	var edited *modhouse.EditedMigrationError
 	if !errors.As(err, &edited) {
 		t.Fatalf("want EditedMigrationError, got %v", err)
@@ -325,7 +317,7 @@ func TestFailedMigrationIsRetried(t *testing.T) {
 
 	f.fs["core/migrations/20260105000000_bad.sql"] = f.sql(
 		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS ok UInt8;\nSELECT no_such_function()")
-	if _, err := f.engine(t).Install(context.Background()); err == nil {
+	if _, err := f.engine(t).Install(t.Context()); err == nil {
 		t.Fatal("bad migration applied")
 	}
 	var msg string
@@ -358,14 +350,14 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 	f.exec(t, "INSERT INTO legacy VALUES ('X1')")
 	core := modhouse.Modules("core")
 
-	_, err := f.engine(t).Install(context.Background(), core)
+	_, err := f.engine(t).Install(t.Context(), core)
 	var unmanaged *modhouse.UnmanagedSchemaError
 	if !errors.As(err, &unmanaged) {
 		t.Fatalf("want UnmanagedSchemaError, got %v", err)
 	}
 
 	delete(f.fs, "core/schema.lock")
-	_, err = f.engine(t).Adopt(context.Background(), core)
+	_, err = f.engine(t).Adopt(t.Context(), core)
 	var invalid *modhouse.ValidationError
 	if !errors.As(err, &invalid) || invalid.Violations[0].Rule != "schema_lock" {
 		t.Fatalf("want a schema_lock violation without lock, got %v", err)
@@ -373,7 +365,7 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 	f.lockFromDB(t, "core")
 	var lockErr *modhouse.SchemaLockError
 	f.exec(t, "ALTER TABLE users ADD COLUMN extra UInt8")
-	_, err = f.engine(t).Adopt(context.Background(), core)
+	_, err = f.engine(t).Adopt(t.Context(), core)
 	if !errors.As(err, &lockErr) || !slices.Equal(lockErr.Mismatched, []string{"core/users"}) || !modhouse.IsFinding(err) {
 		t.Fatalf("want SchemaLockError for users, got %v", err)
 	}
@@ -387,13 +379,13 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 	failing := modhouse.WithAdopt(modhouse.AdoptConfig{Preconditions: []modhouse.Precondition{
 		{Name: "legacy reached X2", Query: "SELECT max(v) >= 'X2' FROM legacy"},
 	}})
-	_, err = f.engine(t, failing).Adopt(context.Background(), core)
+	_, err = f.engine(t, failing).Adopt(t.Context(), core)
 	var pre *modhouse.PreconditionError
 	if !errors.As(err, &pre) {
 		t.Fatalf("want PreconditionError, got %v", err)
 	}
 
-	_, err = f.engine(t).Adopt(context.Background()) // reports has no schema/
+	_, err = f.engine(t).Adopt(t.Context()) // reports has no schema/
 	var notAdoptable *modhouse.NotAdoptableError
 	if !errors.As(err, &notAdoptable) {
 		t.Fatalf("want NotAdoptableError, got %v", err)
@@ -428,7 +420,7 @@ func TestAdoptMissingObjects(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.exec(t, string(f.fs["core/schema/01_table/users.sql"].Data))
-	_, err := f.engine(t).Adopt(context.Background(), modhouse.Modules("core"))
+	_, err := f.engine(t).Adopt(t.Context(), modhouse.Modules("core"))
 	var missing *modhouse.MissingObjectsError
 	if !errors.As(err, &missing) {
 		t.Fatalf("want MissingObjectsError, got %v", err)
@@ -440,7 +432,7 @@ func TestRollbackAndReapply(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	install(t, f.engine(t))
-	ctx := context.Background()
+	ctx := t.Context()
 
 	if _, err := f.engine(t, modhouse.WithAllowRollback(false)).Rollback(ctx, 0); !errors.Is(err,
 		modhouse.ErrRollbackNotAllowed) {
@@ -495,7 +487,7 @@ func TestRollbackWithoutVars(t *testing.T) {
 		"ENGINE = MergeTree ORDER BY d\n-- +goose Down\nDROP TABLE IF EXISTS ${WEEKLY}%[1]s SYNC")
 	install(t, f.engine(t, modhouse.WithVars(modhouse.Vars{"WEEKLY": "weekly"})))
 
-	_, err := f.engine(t).Rollback(context.Background(), 0)
+	_, err := f.engine(t).Rollback(t.Context(), 0)
 	if err == nil || !strings.Contains(err.Error(), "WEEKLY") {
 		t.Fatalf("want an error naming WEEKLY, got %v", err)
 	}
@@ -588,10 +580,7 @@ func TestOnClusterAlterReachesEveryReplica(t *testing.T) {
 	install(t, f.engine(t, modhouse.WithTopology(modhouse.Topology{
 		Cluster: "{cluster}", InsertQuorum: 2, Settings: map[string]string{"log_queries": "1"},
 	})))
-	var db string
-	if err := f.db.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&db); err != nil {
-		t.Fatal(err)
-	}
+	db := dbName(t, f.db)
 	var columns uint64
 	if err := f.db.QueryRowContext(t.Context(), "SELECT count() FROM clusterAllReplicas('{cluster}', "+
 		"system.columns) WHERE database = ? AND table = 'rt' AND name = 'c'", db).Scan(&columns); err != nil {
@@ -616,10 +605,7 @@ func TestOnClusterWaitsForAllHosts(t *testing.T) {
 	if !f.env.IsCluster() {
 		t.Skip("needs cluster topology")
 	}
-	var db string
-	if err := f.db.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&db); err != nil {
-		t.Fatal(err)
-	}
+	db := dbName(t, f.db)
 	user := "u_" + db
 	f.exec(t, "CREATE USER "+user+" ON CLUSTER '{cluster}' IDENTIFIED WITH plaintext_password BY 'p' "+
 		"SETTINGS distributed_ddl_output_mode = 'never_throw'")
@@ -658,7 +644,7 @@ func TestLockTimeoutAndUnlock(t *testing.T) {
 	if !f.env.IsCluster() {
 		t.Skip("the Keeper lock needs cluster topology")
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	f.createLockTable(t, "other:1:x", 0)
 
 	eng := f.engine(t, modhouse.WithLock(modhouse.LockConfig{Timeout: 2 * time.Second}))
@@ -682,7 +668,7 @@ func TestStaleLockTakeover(t *testing.T) {
 		t.Skip("the Keeper lock needs cluster topology")
 	}
 	eng := f.engine(t, modhouse.WithLock(modhouse.LockConfig{TTL: time.Second, Timeout: 10 * time.Second}))
-	if _, err := eng.Unlock(context.Background()); err != nil { // creates nothing, lock table absent
+	if _, err := eng.Unlock(t.Context()); err != nil { // creates nothing, lock table absent
 		t.Fatal(err)
 	}
 	f.createLockTable(t, "crashed:1:x", time.Minute)

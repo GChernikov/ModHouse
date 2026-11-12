@@ -253,7 +253,7 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	engine := func(t *testing.T, db *sql.DB, fsys fstest.MapFS) *modhouse.Engine {
 		t.Helper()
 
-		return shopEngine(t, env, db, fsys, opts...)
+		return testEngine(t, env, db, fsys, opts...)
 	}
 	// 2. dump: the migrations are those of the schema, with the placeholder of the
 	// database where the schema names it.

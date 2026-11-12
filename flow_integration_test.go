@@ -56,13 +56,6 @@ func writeBacklog(t *testing.T, db *sql.DB, dir string) {
 	}
 }
 
-func execOK(t *testing.T, db *sql.DB, q string) {
-	t.Helper()
-	if _, err := db.ExecContext(context.Background(), q); err != nil {
-		t.Fatalf("%s: %v", q, err)
-	}
-}
-
 // flowFS is a pipeline in two modules: src reads the stream (FileLog events → MV → raw),
 // agg depends on src and aggregates raw (an MV into an AggregatingMergeTree) and
 // refreshes a total from it (an RMV). Order C creates mv_events, the only view of the
@@ -83,13 +76,9 @@ func flowFS(env chtest.Env) fstest.MapFS {
 		"agg/schema/rmv_top.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS rmv_top REFRESH EVERY 1 HOUR TO top AS " +
 			"SELECT s, sum(amount) AS total FROM raw GROUP BY s",
 	}
-	on := ""
-	if env.IsCluster() {
-		on = " ON CLUSTER '{cluster}'"
-	}
 	out := fstest.MapFS{"agg/module.yaml": file("depends_on: [src]\n")}
 	for p, sql := range files {
-		out[p] = file(strings.ReplaceAll(sql, "@on", on))
+		out[p] = file(env.SQL(sql))
 	}
 
 	return out
@@ -102,7 +91,7 @@ var flowTables = []string{"raw", "daily", "top"}
 func flowEngine(t *testing.T, env chtest.Env, db *sql.DB, fsys fstest.MapFS, dir string) *modhouse.Engine {
 	t.Helper()
 
-	return shopEngine(t, env, db, fsys, modhouse.WithVars(modhouse.Vars{
+	return testEngine(t, env, db, fsys, modhouse.WithVars(modhouse.Vars{
 		"CH_DB": dbName(t, db), "BACKLOG_DIR": userFiles + dir + "/",
 	}))
 }
@@ -114,7 +103,7 @@ func flowEngine(t *testing.T, env chtest.Env, db *sql.DB, fsys fstest.MapFS, dir
 func TestBacklog(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	a := chtest.Database(t, env)
 	dirA := backlogDir(t, a)
@@ -355,7 +344,7 @@ func TestStreamFacts(t *testing.T) {
 		db := chtest.Database(t, env)
 		execOK(t, db, "CREATE TABLE s (id UInt64) ENGINE = MergeTree ORDER BY id")
 		gate(t, db, "s")
-		_, err := db.ExecContext(context.Background(), "INSERT INTO s VALUES (1)")
+		_, err := db.ExecContext(t.Context(), "INSERT INTO s VALUES (1)")
 		if code := exceptionCode(err); code != 60 {
 			t.Errorf("insert into a source whose view has no target: want code 60, got %v", err)
 		}
@@ -391,26 +380,6 @@ func TestStreamFacts(t *testing.T) {
 		t.Logf("ClickHouse %s: after RENAME of its source the view gets %q from a new table of the old name",
 			serverVersion(t, db), strings.TrimSpace(strings.TrimPrefix(got, "(1) (2)")))
 	})
-}
-
-func count(t *testing.T, db *sql.DB, table string) uint64 {
-	t.Helper()
-	var n uint64
-	if err := db.QueryRowContext(context.Background(), "SELECT count() FROM "+table).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-
-	return n
-}
-
-func serverVersion(t *testing.T, db *sql.DB) string {
-	t.Helper()
-	var v string
-	if err := db.QueryRowContext(context.Background(), "SELECT version()").Scan(&v); err != nil {
-		t.Fatal(err)
-	}
-
-	return v
 }
 
 // exceptionCode is the code of the ClickHouse exception in err, 0 for none.

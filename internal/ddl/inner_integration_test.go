@@ -3,7 +3,6 @@
 package ddl_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
@@ -16,7 +15,7 @@ import (
 func TestInnerTableSkipped(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	db := chtest.Database(t, env)
 	for _, q := range []string{
 		"CREATE TABLE t (k UInt64) ENGINE = MergeTree ORDER BY k",

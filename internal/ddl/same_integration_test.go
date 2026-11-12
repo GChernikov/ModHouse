@@ -3,7 +3,6 @@
 package ddl_test
 
 import (
-	"context"
 	"fmt"
 	"testing"
 
@@ -30,7 +29,7 @@ func TestSame(t *testing.T) {
 		{"tuple((a))", "tuple(a)", true},
 	} {
 		for _, threads := range []int{2, 3} {
-			got, err := k.Same(context.Background(), fmt.Sprintf(view, c.a, 2), fmt.Sprintf(view, c.b, threads))
+			got, err := k.Same(t.Context(), fmt.Sprintf(view, c.a, 2), fmt.Sprintf(view, c.b, threads))
 			if err != nil {
 				t.Fatal(err)
 			}

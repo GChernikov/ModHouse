@@ -3,7 +3,6 @@
 package modhouse_test
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -66,9 +65,9 @@ func TestSchemaLockEnvironment(t *testing.T) {
 		g.exec(t, strings.Replace(string(g.sql("CREATE TABLE t%s (id UInt64, v UInt32) "+
 			"ENGINE = ReplacingMergeTree(v) ORDER BY id COMMENT 'X'").Data), "'X'", "'"+comment+"'", 1))
 		g.fs = fstest.MapFS{"m/schema/01_table/t.sql": f.fs["m/schema/01_table/t.sql"], "m/schema.lock": lock}
-		g.locked = true
+		g.lockWritten = true
 
-		return g.engine(t, modhouse.WithVars(modhouse.Vars{"PREFIX": v})).CheckSchemaLock(context.Background())
+		return g.engine(t, modhouse.WithVars(modhouse.Vars{"PREFIX": v})).CheckSchemaLock(t.Context())
 	}
 	t.Run("empty prefix", func(t *testing.T) {
 		t.Parallel()

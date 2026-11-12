@@ -82,7 +82,7 @@ func TestValidateSelection(t *testing.T) {
 	}
 
 	eng, _ := modhouse.New(nil, project())
-	_, err := eng.Validate(context.Background(), modhouse.Modules("nope"))
+	_, err := eng.Validate(t.Context(), modhouse.Modules("nope"))
 	var unknown *modhouse.UnknownModuleError
 	if !errors.As(err, &unknown) || unknown.Name != "nope" {
 		t.Fatalf("got %v", err)
@@ -157,7 +157,7 @@ func TestInstallOrder(t *testing.T) {
 func TestSingleModuleName(t *testing.T) {
 	eng, _ := modhouse.New(nil, fstest.MapFS{"migrations/20260101000000_a.sql": file("SELECT 1")},
 		modhouse.WithRootModuleName("shop"))
-	rep, err := eng.Validate(context.Background())
+	rep, err := eng.Validate(t.Context())
 	if err != nil || !reflect.DeepEqual(rep.Modules, []string{"shop"}) {
 		t.Fatalf("got %+v %v", rep, err)
 	}
@@ -190,19 +190,19 @@ func TestOperationsNeedDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := eng.Install(context.Background()); !errors.Is(err, modhouse.ErrNoDatabase) {
+	if _, err := eng.Install(t.Context()); !errors.Is(err, modhouse.ErrNoDatabase) {
 		t.Fatalf("install: %v", err)
 	}
-	if _, err := eng.Rollback(context.Background(), 0); !errors.Is(err, modhouse.ErrRollbackNotAllowed) {
+	if _, err := eng.Rollback(t.Context(), 0); !errors.Is(err, modhouse.ErrRollbackNotAllowed) {
 		t.Fatalf("rollback: %v", err)
 	}
-	if _, err := eng.Verify(context.Background()); !errors.Is(err, modhouse.ErrNoDatabase) {
+	if _, err := eng.Verify(t.Context()); !errors.Is(err, modhouse.ErrNoDatabase) {
 		t.Fatalf("verify: %v", err)
 	}
-	if _, err := eng.Dump(context.Background(), "core"); !errors.Is(err, modhouse.ErrNoDatabase) {
+	if _, err := eng.Dump(t.Context(), "core"); !errors.Is(err, modhouse.ErrNoDatabase) {
 		t.Fatalf("dump: %v", err)
 	}
-	if _, err := one(eng.RefreshSchemas(context.Background(), modhouse.BaseFS(project()), modhouse.Modules("core"))); !errors.Is(err, modhouse.ErrNoDatabase) {
+	if _, err := one(eng.RefreshSchemas(t.Context(), modhouse.BaseFS(project()), modhouse.Modules("core"))); !errors.Is(err, modhouse.ErrNoDatabase) {
 		t.Fatalf("refresh: %v", err)
 	}
 }

@@ -24,14 +24,13 @@ import (
 // shop is a module with every dump kind except sinks: replicated table (cluster),
 // dictionary with a hidden password, view, MV, RMV, Kafka source and its MV.
 func shopFS(env chtest.Env) fstest.MapFS {
-	on, engine := "", func(string) string { return "MergeTree" }
+	engine := func(string) string { return "MergeTree" }
 	if env.IsCluster() {
-		on = " ON CLUSTER '{cluster}'"
 		engine = func(name string) string {
 			return "ReplicatedMergeTree('/clickhouse/{cluster}/{database}/" + name + "-{uuid}', '{replica}')"
 		}
 	}
-	f := func(s string) *fstest.MapFile { return file(strings.ReplaceAll(s, "@on", on)) }
+	f := func(s string) *fstest.MapFile { return file(env.SQL(s)) }
 
 	return fstest.MapFS{
 		"shop/schema/orders.sql": f("CREATE TABLE IF NOT EXISTS orders@on (id UInt64, amount Decimal(18, 2)) " +
@@ -58,36 +57,6 @@ func shopFS(env chtest.Env) fstest.MapFS {
 		"shop/migrations/20260101000000_orders.sql": f("CREATE TABLE IF NOT EXISTS orders@on (id UInt64) " +
 			"ENGINE = " + engine("orders") + " ORDER BY id"),
 	}
-}
-
-func dbName(t *testing.T, db *sql.DB) string {
-	t.Helper()
-	var name string
-	if err := db.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&name); err != nil {
-		t.Fatal(err)
-	}
-
-	return name
-}
-
-// shopEngine connects an Engine to db with the variables of the shop.
-func shopEngine(t *testing.T, env chtest.Env, db *sql.DB, fsys fstest.MapFS, opts ...modhouse.Option) *modhouse.Engine {
-	t.Helper()
-	base := []modhouse.Option{
-		modhouse.WithAppliedBy("test"),
-		modhouse.WithVars(modhouse.Vars{"CH_DB": dbName(t, db), "CH_PASSWORD": "modhouse", "KAFKA_BROKERS": "kafka:9092"}),
-		modhouse.WithDump(modhouse.DumpConfig{DatabaseVar: "CH_DB"}),
-		scratchDatabases(t, env),
-	}
-	if env.IsCluster() {
-		base = append(base, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
-	}
-	eng, err := modhouse.New(db, fsys, append(base, opts...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return eng
 }
 
 // withDump returns fsys with schema/ and schema.lock of module replaced by the dump.
@@ -143,7 +112,7 @@ func shopLocks(t *testing.T, env chtest.Env, fsys fstest.MapFS, opts ...modhouse
 	t.Helper()
 
 	return withLocks(t, env, fsys, func(db *sql.DB, fsys fstest.MapFS) *modhouse.Engine {
-		return shopEngine(t, env, db, fsys, opts...)
+		return testEngine(t, env, db, fsys, opts...)
 	})
 }
 
@@ -162,14 +131,14 @@ func diffOK(t *testing.T, a, b *sql.DB) {
 func TestDumpReproducesSchema(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	a := chtest.Database(t, env)
 	fsys := shopLocks(t, env, shopFS(env))
-	if _, err := shopEngine(t, env, a, fsys).Install(ctx); err != nil {
+	if _, err := testEngine(t, env, a, fsys).Install(ctx); err != nil {
 		t.Fatal(err)
 	}
 
-	d, err := shopEngine(t, env, a, fsys).Dump(ctx, "shop")
+	d, err := testEngine(t, env, a, fsys).Dump(ctx, "shop")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +175,7 @@ func TestDumpReproducesSchema(t *testing.T) {
 	restorePasswords(d)
 	b := chtest.Database(t, env)
 	dumped := withDump(fsys, d)
-	if _, err := shopEngine(t, env, b, dumped).Install(ctx); err != nil {
+	if _, err := testEngine(t, env, b, dumped).Install(ctx); err != nil {
 		t.Fatalf("install dump: %v", err)
 	}
 	diffOK(t, a, b)
@@ -229,7 +198,7 @@ func TestDumpReproducesSchema(t *testing.T) {
 		Scan(&amount); err != nil || amount != "1.5" {
 		t.Fatalf("dictGet from the dumped dictionary: %q, %v", amount, err)
 	}
-	again, err := shopEngine(t, env, b, dumped).Dump(ctx, "shop")
+	again, err := testEngine(t, env, b, dumped).Dump(ctx, "shop")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,10 +245,10 @@ func TestDumpReproducesSchema(t *testing.T) {
 func TestVerifyMissingAndPlacement(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	db := chtest.Database(t, env)
 	fsys := shopLocks(t, env, shopFS(env))
-	eng := shopEngine(t, env, db, fsys)
+	eng := testEngine(t, env, db, fsys)
 	if _, err := eng.Install(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +280,7 @@ func TestVerifyMissingAndPlacement(t *testing.T) {
 			"AS SELECT count() AS n FROM orders")
 		fsys["shop/schema/orders_rmv2.sql"] = file("CREATE MATERIALIZED VIEW IF NOT EXISTS orders_rmv2 " +
 			"REFRESH EVERY 1 HOUR APPEND TO orders_daily AS SELECT count() AS n FROM orders")
-		rep, err = shopEngine(t, env, db, fsys).Verify(ctx)
+		rep, err = testEngine(t, env, db, fsys).Verify(ctx)
 		if err != nil || !slices.Contains(rep.Modules[0].Misplaced,
 			modhouse.Misplacement{Object: "orders_rmv2", Expected: modhouse.ReplicasOne, Hosts: 2, Replicas: 2, Shards: 1}) {
 			t.Fatalf("rmv on all replicas: %+v, %v", rep, err)
@@ -329,12 +298,9 @@ func TestVerifyMissingAndPlacement(t *testing.T) {
 func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	base := shopLocks(t, env, shopFS(env))
-	on := ""
-	if env.IsCluster() {
-		on = " ON CLUSTER '{cluster}'"
-	}
+	on := env.OnCluster()
 	head := maps.Clone(base)
 	head["shop/migrations/20260102000000_status.sql"] = file("ALTER TABLE orders" + on +
 		" ADD COLUMN IF NOT EXISTS status LowCardinality(String) DEFAULT 'new'")
@@ -342,14 +308,14 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 		" (id UInt64) ENGINE = MergeTree ORDER BY id")
 
 	scratch := chtest.Database(t, env)
-	d, err := one(shopEngine(t, env, scratch, head).RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("shop")))
+	d, err := one(testEngine(t, env, scratch, head).RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("shop")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(d.Files, func(f modhouse.DumpFile) bool { return f.Path == "refunds.sql" }) {
 		t.Fatalf("new table not dumped: %+v", d.Files)
 	}
-	if _, err := one(shopEngine(t, env, scratch, head).RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("shop"))); !errors.Is(err,
+	if _, err := one(testEngine(t, env, scratch, head).RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules("shop"))); !errors.Is(err,
 		modhouse.ErrDatabaseNotEmpty) {
 		t.Fatalf("want ErrDatabaseNotEmpty, got %v", err)
 	}
@@ -359,7 +325,7 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 		t.Helper()
 		db := chtest.Database(t, env)
 		for _, step := range []fstest.MapFS{base, fsys} {
-			if _, err := shopEngine(t, env, db, step).Install(t.Context()); err != nil {
+			if _, err := testEngine(t, env, db, step).Install(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -371,7 +337,7 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 	t.Run("consistent after refresh", func(t *testing.T) {
 		t.Parallel()
 		fresh := chtest.Database(t, env)
-		if _, err := shopEngine(t, env, fresh, refreshed).Install(t.Context()); err != nil {
+		if _, err := testEngine(t, env, fresh, refreshed).Install(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		diffOK(t, upgraded(t, refreshed), fresh)
@@ -380,7 +346,7 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 	t.Run("different before refresh", func(t *testing.T) {
 		t.Parallel()
 		stale := chtest.Database(t, env)
-		if _, err := shopEngine(t, env, stale, head).Install(t.Context()); err != nil {
+		if _, err := testEngine(t, env, stale, head).Install(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		rep, err := modhouse.Diff(t.Context(), upgraded(t, refreshed), stale, modhouse.StateTables{})
@@ -398,7 +364,7 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 		t.Parallel()
 		adoptable := chtest.Database(t, env)
 		// The schema files in the order of the lock, as a dry run plans them.
-		plan, err := shopEngine(t, env, adoptable, refreshed).Install(t.Context(), modhouse.DryRun())
+		plan, err := testEngine(t, env, adoptable, refreshed).Install(t.Context(), modhouse.DryRun())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -407,7 +373,7 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 				t.Fatalf("%s: %v", f.Path, err)
 			}
 		}
-		if _, err := shopEngine(t, env, adoptable, refreshed).Adopt(t.Context()); err != nil {
+		if _, err := testEngine(t, env, adoptable, refreshed).Adopt(t.Context()); err != nil {
 			t.Fatalf("adopt with the refreshed lock: %v", err)
 		}
 	})

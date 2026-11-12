@@ -7,10 +7,8 @@ import (
 	"context"
 	"database/sql"
 	"math/rand/v2"
-	"os"
 	"reflect"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -23,19 +21,6 @@ import (
 
 // Mutation tests on the source (docs/ROADMAP.md, H9): the same schema written or
 // installed differently gives the same schema.lock.
-
-// seed returns the random seed of a mutation test: MODHOUSE_TEST_SEED, or a new one,
-// logged to reproduce a failure.
-func seed(t *testing.T) uint64 {
-	t.Helper()
-	s, err := strconv.ParseUint(os.Getenv("MODHOUSE_TEST_SEED"), 10, 64)
-	if err != nil {
-		s = rand.Uint64()
-	}
-	t.Logf("MODHOUSE_TEST_SEED=%d", s)
-
-	return s
-}
 
 var placeholderRe = regexp.MustCompile(`\$\{[A-Z][A-Z0-9_]*\}`)
 
@@ -119,7 +104,7 @@ func randomCase(w string, rnd *rand.Rand) string {
 // lockOf runs schema refresh of module z in a new scratch database.
 func lockOf(t *testing.T, env chtest.Env, fsys fstest.MapFS) *modhouse.Dump {
 	t.Helper()
-	d, err := one(shopEngine(t, env, chtest.Database(t, env), fsys).RefreshSchemas(context.Background(), modhouse.Modules("z")))
+	d, err := one(testEngine(t, env, chtest.Database(t, env), fsys).RefreshSchemas(t.Context(), modhouse.Modules("z")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,11 +143,11 @@ func TestMutatedKeywordCase(t *testing.T) {
 
 	mutated["z/schema.lock"] = file(string(want.Lock.Marshal()))
 	db := chtest.Database(t, env)
-	eng := shopEngine(t, env, db, mutated)
-	if _, err := eng.Install(context.Background()); err != nil {
+	eng := testEngine(t, env, db, mutated)
+	if _, err := eng.Install(t.Context()); err != nil {
 		t.Fatalf("install of the mutated files with the lock: %v", err)
 	}
-	if err := eng.CheckSchemaLock(context.Background()); err != nil {
+	if err := eng.CheckSchemaLock(t.Context()); err != nil {
 		t.Fatalf("adopt check of the mutated files: %v", err)
 	}
 }
@@ -183,8 +168,8 @@ func TestDatabaseNamedLikeSchemaWords(t *testing.T) {
 	locked := withDump(fsys, want)
 	dump := func(t *testing.T, db *sql.DB) map[string]string {
 		t.Helper()
-		ctx := context.Background()
-		eng := shopEngine(t, env, db, locked)
+		ctx := t.Context()
+		eng := testEngine(t, env, db, locked)
 		if _, err := eng.Install(ctx); err != nil {
 			t.Fatalf("install: %v", err)
 		}
@@ -229,11 +214,8 @@ func TestVarValues(t *testing.T) {
 	if env.IsCluster() {
 		t.Skip("the values of variables do not depend on the topology (single topology; cluster DDL is slow)")
 	}
-	ctx := context.Background()
-	on := ""
-	if env.IsCluster() {
-		on = " ON CLUSTER '{cluster}'"
-	}
+	ctx := t.Context()
+	on := env.OnCluster()
 	fsys := zooFS(env)
 	fsys["z/schema/v_mark.sql"] = file("CREATE OR REPLACE VIEW v_mark" + on + " AS SELECT id FROM types " +
 		"WHERE s != '${MARK}' AND s != '${OTHER}'")
@@ -241,7 +223,7 @@ func TestVarValues(t *testing.T) {
 		"PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' PASSWORD '${CH_PASSWORD}' " +
 		"QUERY 'SELECT id, s FROM ${CH_DB}.types WHERE s != \\'${MARK}\\'')) LIFETIME(0) LAYOUT(HASHED())")
 	engine := func(db *sql.DB, fsys fstest.MapFS, mark string) *modhouse.Engine {
-		return shopEngine(t, env, db, fsys, modhouse.WithVars(modhouse.Vars{
+		return testEngine(t, env, db, fsys, modhouse.WithVars(modhouse.Vars{
 			"CH_DB": dbName(t, db), "CH_PASSWORD": "modhouse", "KAFKA_BROKERS": "kafka:9092", "MARK": mark, "OTHER": "x",
 		}))
 	}

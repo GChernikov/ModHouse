@@ -3,7 +3,6 @@
 package e2e_test
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"strings"
@@ -22,7 +21,7 @@ func binary(t *testing.T) string {
 }
 
 func TestVersion(t *testing.T) {
-	out, err := exec.CommandContext(context.Background(), binary(t), "version").CombinedOutput()
+	out, err := exec.CommandContext(t.Context(), binary(t), "version").CombinedOutput()
 	if err != nil {
 		t.Fatalf("modhouse version: %v\n%s", err, out)
 	}

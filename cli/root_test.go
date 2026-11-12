@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -16,7 +15,7 @@ func TestVersion(t *testing.T) {
 	cmd := cli.NewRootCommand(cli.WithOutput(&stdout, &stderr))
 	cmd.SetArgs([]string{"version"})
 
-	if code := cli.Execute(context.Background(), cmd); code != cli.ExitCodeOK {
+	if code := cli.Execute(t.Context(), cmd); code != cli.ExitCodeOK {
 		t.Fatalf("exit code %d, stderr: %s", code, stderr.String())
 	}
 	if got := strings.TrimSpace(stdout.String()); got != modhouse.Version {
@@ -29,7 +28,7 @@ func TestUnknownCommandIsError(t *testing.T) {
 	cmd := cli.NewRootCommand(cli.WithOutput(&stdout, &stderr))
 	cmd.SetArgs([]string{"no-such-command"})
 
-	if code := cli.Execute(context.Background(), cmd); code != cli.ExitCodeError {
+	if code := cli.Execute(t.Context(), cmd); code != cli.ExitCodeError {
 		t.Fatalf("exit code %d, want %d", code, cli.ExitCodeError)
 	}
 	if !strings.Contains(stderr.String(), "error:") {

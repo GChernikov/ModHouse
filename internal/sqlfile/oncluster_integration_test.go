@@ -3,7 +3,6 @@
 package sqlfile_test
 
 import (
-	"context"
 	"slices"
 	"testing"
 
@@ -50,7 +49,7 @@ func TestOnClusterVerbs(t *testing.T) {
 	}
 	format := func(q string) (string, error) {
 		var out string
-		err := db.QueryRowContext(context.Background(), "SELECT formatQuery(?)", q).Scan(&out)
+		err := db.QueryRowContext(t.Context(), "SELECT formatQuery(?)", q).Scan(&out)
 
 		return out, err
 	}

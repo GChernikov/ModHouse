@@ -3,7 +3,10 @@
 // dependencies (Suite), and the schema / migration consistency check (Consistency).
 // It reads no modhouse state: the schema may have been created by any migrator.
 //
-// Use Suite.Execute for a report (the CLI) or Run inside a Go test.
+// Project runs every check of a project the way `modhouse check` does (validate, a
+// fresh install, the Suite, Consistency). From a Go test of the project call RunProject
+// (every check) or Run (the Suite); Project.Check, Suite.Execute and Consistency.Check
+// return a report instead (the CLI).
 package modhousetest
 
 import (
@@ -148,10 +151,7 @@ func (s *Suite) Execute(ctx context.Context) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts := []modhouse.RunOption{modhouse.Modules(s.Modules...)}
-	if len(s.SkipTags) > 0 {
-		opts = append(opts, modhouse.SkipTags(s.SkipTags...))
-	}
+	opts := []modhouse.RunOption{modhouse.Modules(s.Modules...), modhouse.SkipTags(s.SkipTags...)}
 	inv, err := eng.Inventory(opts...)
 	if err != nil {
 		return nil, err

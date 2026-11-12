@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +38,27 @@ type Env struct {
 
 // IsCluster reports whether the tests run against a cluster.
 func (e Env) IsCluster() bool { return e.Topology == "cluster" }
+
+// OnCluster is " ON CLUSTER '{cluster}'" in cluster topology, "" otherwise.
+func (e Env) OnCluster() string {
+	if e.IsCluster() {
+		return " ON CLUSTER '{cluster}'"
+	}
+
+	return ""
+}
+
+// SQL fills the placeholders of test SQL for the topology under test: @on is
+// OnCluster, @cluster the cluster of a Distributed table ({cluster}, or default on a
+// single server).
+func (e Env) SQL(s string) string {
+	cluster := "default"
+	if e.IsCluster() {
+		cluster = "{cluster}"
+	}
+
+	return strings.NewReplacer("@on", e.OnCluster(), "@cluster", cluster).Replace(s)
+}
 
 // LoadEnv reads the environment; the test is skipped when MODHOUSE_TEST_DSN is not set.
 func LoadEnv(tb testing.TB) Env {

@@ -3,7 +3,6 @@
 package chtest_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
@@ -13,7 +12,7 @@ func TestEnvironment(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
 	db := chtest.Open(t, env)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	var version string
 	if err := db.QueryRowContext(ctx, "SELECT version()").Scan(&version); err != nil {

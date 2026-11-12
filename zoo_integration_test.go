@@ -3,7 +3,6 @@
 package modhouse_test
 
 import (
-	"strings"
 	"testing/fstest"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
@@ -60,13 +59,9 @@ func zooFS(env chtest.Env) fstest.MapFS {
 			"kafka_format = 'JSONEachRow', kafka_num_consumers = 1",
 		"kafka/queue_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS queue_mv@on TO null_sink AS SELECT id FROM queue",
 	}
-	on, cluster := "", "default"
-	if env.IsCluster() {
-		on, cluster = " ON CLUSTER '{cluster}'", "{cluster}"
-	}
 	out := fstest.MapFS{"z/migrations/20260101000000_init.sql": file("SELECT 1")}
 	for p, sql := range files {
-		out["z/schema/"+p] = file(strings.NewReplacer("@on", on, "@cluster", cluster).Replace(sql))
+		out["z/schema/"+p] = file(env.SQL(sql))
 	}
 
 	return out

@@ -78,7 +78,7 @@ func partialOnCluster(t *testing.T, env chtest.Env, compose, stopAt string, crea
 		Cluster: "{cluster}", InsertQuorum: 2, Settings: map[string]string{"distributed_ddl_task_timeout": "5"},
 	})
 	eng := func(opts ...modhouse.Option) *modhouse.Engine {
-		return shopEngine(t, env, db, fsys, append([]modhouse.Option{graph, topology}, opts...)...)
+		return testEngine(t, env, db, fsys, append([]modhouse.Option{graph, topology}, opts...)...)
 	}
 
 	_, err := eng(modhouse.WithLogger(slog.New(stop))).Install(ctx)

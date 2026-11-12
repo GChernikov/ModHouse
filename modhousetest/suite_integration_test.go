@@ -3,7 +3,6 @@
 package modhousetest_test
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"io/fs"
@@ -250,7 +249,7 @@ func TestSuiteSelectionAndSafety(t *testing.T) {
 
 	// Read-only checks run anywhere; reports selects core and secret too.
 	s.NoScenarios = true
-	rep, err := s.Execute(context.Background())
+	rep, err := s.Execute(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

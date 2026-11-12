@@ -20,15 +20,7 @@ func (a *app) validateCommand() *cobra.Command {
 		Use:   "validate",
 		Short: "Run the static checks (no database)",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
-			eng, done, err := a.engine(cmd.Context(), false)
-			if err != nil {
-				return err
-			}
-			defer done()
+		RunE: a.engineRun(false, withJSON, func(cmd *cobra.Command, eng *modhouse.Engine) error {
 			opts := sel.options()
 			if baseRef != "" {
 				base, err := gitref.FS(cmd.Context(), a.cfg.ModulesPath(), baseRef)
@@ -41,10 +33,7 @@ func (a *app) validateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.output(rep, func(w io.Writer) {
-				printViolations(w, rep.Violations)
-				fprintf(w, "%d violation(s) in %d module(s)\n", len(rep.Violations), len(rep.Modules))
-			}, "json"); err != nil {
+			if err := a.output(rep, func(w io.Writer) { printValidation(w, rep) }, "json"); err != nil {
 				return err
 			}
 			if !rep.OK() {
@@ -52,7 +41,7 @@ func (a *app) validateCommand() *cobra.Command {
 			}
 
 			return nil
-		},
+		}),
 	}
 	sel.add(cmd, false)
 	cmd.Flags().StringVar(&baseRef, "base-ref", "", "also check migration_order against this git ref")
@@ -69,15 +58,7 @@ func (a *app) planCommand() *cobra.Command {
 		Use:   "plan",
 		Short: "Show what install (or adopt) would do; read-only",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
-			eng, done, err := a.engine(cmd.Context(), true)
-			if err != nil {
-				return err
-			}
-			defer done()
+		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *modhouse.Engine) error {
 			plan := eng.Plan
 			if adopt {
 				plan = eng.PlanAdopt
@@ -85,7 +66,7 @@ func (a *app) planCommand() *cobra.Command {
 			p, err := plan(cmd.Context(), appendIf(sel.options(), explain, modhouse.Explain())...)
 
 			return a.planResult(p, err, false)
-		},
+		}),
 	}
 	sel.add(cmd, true)
 	cmd.Flags().BoolVar(&adopt, "adopt", false, "plan adopt instead of install")
@@ -115,15 +96,7 @@ func (a *app) installCommand() *cobra.Command {
 		Use:   "install",
 		Short: "Install modules and apply pending migrations and repeatables",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
-			eng, done, err := a.engine(cmd.Context(), true)
-			if err != nil {
-				return err
-			}
-			defer done()
+		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *modhouse.Engine) error {
 			opts := sel.options()
 			opts = appendIf(opts, dryRun, modhouse.DryRun())
 			opts = appendIf(opts, noVerify, modhouse.NoVerify())
@@ -132,7 +105,7 @@ func (a *app) installCommand() *cobra.Command {
 			p, err := eng.Install(cmd.Context(), opts...)
 
 			return a.planResult(p, err, dryRun)
-		},
+		}),
 	}
 	sel.add(cmd, true)
 	f := cmd.Flags()
@@ -154,15 +127,7 @@ func (a *app) adoptCommand() *cobra.Command {
 		Use:   "adopt",
 		Short: "Take over a database whose schema matches schema/ and schema.lock",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
-			eng, done, err := a.engine(cmd.Context(), true)
-			if err != nil {
-				return err
-			}
-			defer done()
+		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *modhouse.Engine) error {
 			opts := sel.options()
 			if cmd.Flags().Changed("apply-repeatables") {
 				opts = append(opts, modhouse.ApplyRepeatables(applyRepeatables))
@@ -172,7 +137,7 @@ func (a *app) adoptCommand() *cobra.Command {
 			p, err := eng.Adopt(cmd.Context(), opts...)
 
 			return a.planResult(p, err, false)
-		},
+		}),
 	}
 	sel.add(cmd, true)
 	f := cmd.Flags()
@@ -281,15 +246,7 @@ func (a *app) verifyCommand() *cobra.Command {
 		Use:   "verify",
 		Short: "Check that the objects of schema/ exist on the expected replicas",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
-			eng, done, err := a.engine(cmd.Context(), true)
-			if err != nil {
-				return err
-			}
-			defer done()
+		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *modhouse.Engine) error {
 			rep, err := eng.Verify(cmd.Context(), sel.options()...)
 			if err != nil {
 				return err
@@ -302,7 +259,7 @@ func (a *app) verifyCommand() *cobra.Command {
 			}
 
 			return nil
-		},
+		}),
 	}
 	sel.add(cmd, true)
 
@@ -315,22 +272,14 @@ func (a *app) statusCommand() *cobra.Command {
 		Use:   "status",
 		Short: "Show installed modules, applied and pending migrations, repeatables",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
-			eng, done, err := a.engine(cmd.Context(), true)
-			if err != nil {
-				return err
-			}
-			defer done()
+		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *modhouse.Engine) error {
 			st, err := eng.Status(cmd.Context(), sel.options()...)
 			if err != nil {
 				return err
 			}
 
 			return a.output(st, func(w io.Writer) { printStatus(w, st) }, "json")
-		},
+		}),
 	}
 	sel.add(cmd, false)
 
@@ -342,15 +291,7 @@ func (a *app) unlockCommand() *cobra.Command {
 		Use:   "unlock",
 		Short: "Delete the lock row unconditionally (after a crashed run)",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.checkFormat(); err != nil {
-				return err
-			}
-			eng, done, err := a.engine(cmd.Context(), true)
-			if err != nil {
-				return err
-			}
-			defer done()
+		RunE: a.engineRun(true, textOnly, func(cmd *cobra.Command, eng *modhouse.Engine) error {
 			owner, err := eng.Unlock(cmd.Context())
 			if err != nil {
 				return err
@@ -362,7 +303,7 @@ func (a *app) unlockCommand() *cobra.Command {
 			}
 
 			return nil
-		},
+		}),
 	}
 }
 

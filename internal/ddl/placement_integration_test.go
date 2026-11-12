@@ -3,7 +3,6 @@
 package ddl_test
 
 import (
-	"context"
 	"maps"
 	"testing"
 
@@ -20,7 +19,7 @@ func TestReplicaPlacementPerShard(t *testing.T) {
 	if !env.IsCluster() {
 		t.Skip("cluster topology")
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	db := chtest.Database(t, env)
 	var shards uint64
 	if err := db.QueryRowContext(ctx, "SELECT count() FROM system.clusters WHERE cluster = 'modhouse_shards'").

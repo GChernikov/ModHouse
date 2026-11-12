@@ -20,8 +20,8 @@ import (
 func TestProofFailsOnAWrongFile(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	ctx := context.Background()
-	on := ""
+	ctx := t.Context()
+	on := env.OnCluster()
 	opts := []Option{
 		WithAppliedBy("test"), WithVars(Vars{"P": "dev_"}),
 		WithScratch(func(context.Context) (*sql.DB, func() error, error) {
@@ -30,7 +30,6 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		}),
 	}
 	if env.IsCluster() {
-		on = " ON CLUSTER '{cluster}'"
 		opts = append(opts, WithTopology(Topology{Cluster: "{cluster}", InsertQuorum: 2}))
 	}
 	fsys := fstest.MapFS{

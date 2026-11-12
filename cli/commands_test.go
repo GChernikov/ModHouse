@@ -184,7 +184,7 @@ func TestWrapperRulesAndEngineOptions(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		cmd := cli.NewRootCommand(append(opts, cli.WithOutput(&stdout, &stderr))...)
 		cmd.SetArgs([]string{"--config", cfg, "validate", "--format", "json"})
-		code := cli.Execute(context.Background(), cmd)
+		code := cli.Execute(t.Context(), cmd)
 		var rep struct {
 			Violations []struct {
 				Rule string `json:"rule"`

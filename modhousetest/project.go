@@ -200,10 +200,7 @@ func (s *Step) fail(err error) {
 }
 
 func (p *Project) runOptions() []modhouse.RunOption {
-	opts := []modhouse.RunOption{modhouse.Modules(p.Modules...)}
-	if len(p.SkipTags) > 0 {
-		opts = append(opts, modhouse.SkipTags(p.SkipTags...))
-	}
+	opts := []modhouse.RunOption{modhouse.Modules(p.Modules...), modhouse.SkipTags(p.SkipTags...)}
 
 	return opts
 }

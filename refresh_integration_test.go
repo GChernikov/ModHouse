@@ -4,7 +4,6 @@ package modhouse_test
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"errors"
 	"maps"
@@ -18,13 +17,6 @@ import (
 	"github.com/gchernikov/modhouse/internal/chtest"
 )
 
-// scratchDatabases gives schema refresh its second scratch database (the proof).
-func scratchDatabases(t *testing.T, env chtest.Env) modhouse.Option {
-	t.Helper()
-
-	return modhouse.WithScratch(chtest.Scratch(t, env))
-}
-
 // TestRefreshFromHistory (docs/DESIGN.md, "Schema refresh"): the file of a changed object
 // is the statement that defined it, with its placeholders (a schema file verbatim, a
 // migration statement renamed, EMPTY and comments kept), and its lock entry has the
@@ -36,12 +28,9 @@ func scratchDatabases(t *testing.T, env chtest.Env) modhouse.Option {
 func TestRefreshFromHistory(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	ctx := context.Background()
-	on := ""
-	if env.IsCluster() {
-		on = " ON CLUSTER '{cluster}'"
-	}
-	f := func(s string) *fstest.MapFile { return file(strings.ReplaceAll(s, "@on", on)) }
+	ctx := t.Context()
+	on := env.OnCluster()
+	f := func(s string) *fstest.MapFile { return file(env.SQL(s)) }
 	queue := func(name, columns string) string {
 		return strings.ReplaceAll("CREATE TABLE IF NOT EXISTS "+name+"@on ("+columns+")\n"+
 			"  ENGINE = Kafka SETTINGS kafka_broker_list = '${BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders',\n"+
@@ -215,7 +204,7 @@ func TestRefreshReplicatedArgs(t *testing.T) {
 	if !env.IsCluster() {
 		t.Skip("a Replicated*MergeTree without arguments needs ON CLUSTER")
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	short := "CREATE TABLE IF NOT EXISTS s ON CLUSTER '{cluster}' (id UInt64, v UInt64)\n" +
 		"ENGINE = ReplicatedReplacingMergeTree(v) ORDER BY id"
 	explicit := "CREATE TABLE IF NOT EXISTS x ON CLUSTER '{cluster}' (id UInt64)\n" +

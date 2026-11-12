@@ -97,6 +97,31 @@ func (a *app) engine(ctx context.Context, connect bool) (*modhouse.Engine, func(
 	return eng, closeDB, nil
 }
 
+// The formats of commands besides text (checkFormat).
+var (
+	withJSON = []string{"json"}
+	textOnly []string
+)
+
+// engineRun is the RunE of a command that works with the Engine: the --format check
+// (text and formats), the Engine (connected to the database with connect), then fn.
+func (a *app) engineRun(connect bool, formats []string,
+	fn func(cmd *cobra.Command, eng *modhouse.Engine) error,
+) func(*cobra.Command, []string) error {
+	return func(cmd *cobra.Command, _ []string) error {
+		if err := a.checkFormat(formats...); err != nil {
+			return err
+		}
+		eng, done, err := a.engine(cmd.Context(), connect)
+		if err != nil {
+			return err
+		}
+		defer done()
+
+		return fn(cmd, eng)
+	}
+}
+
 func (a *app) newEngine(db *sql.DB, extra ...modhouse.Option) (*modhouse.Engine, error) {
 	fsys, err := a.modulesFS()
 	if err != nil {
@@ -166,10 +191,7 @@ func (s *selection) add(cmd *cobra.Command, skipTags bool) {
 }
 
 func (s *selection) options() []modhouse.RunOption {
-	opts := []modhouse.RunOption{modhouse.Modules(s.modules...)}
-	if len(s.skipTags) > 0 {
-		opts = append(opts, modhouse.SkipTags(s.skipTags...))
-	}
+	opts := []modhouse.RunOption{modhouse.Modules(s.modules...), modhouse.SkipTags(s.skipTags...)}
 
 	return opts
 }
