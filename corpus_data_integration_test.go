@@ -10,8 +10,10 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/ddl"
@@ -62,10 +64,13 @@ func sameData(t *testing.T, env chtest.Env, schema string, a, b, control *sql.DB
 			detached = append(detached, name)
 		}
 	}
-	types := make(map[string]bool)
+	f := &fixtures{g: g, types: make(map[string]bool), today: time.Now().UTC().Format(time.DateOnly) + " 00:00:00"}
+	if os.Getenv("MODHOUSE_CORPUS_RANDOM_DATA") == "1" {
+		f.seed = seed(t)
+	}
 	filled := 0
 	for _, name := range g.Names() {
-		if isRoot(name) && insertFixtures(t, dbs, name, types) {
+		if isRoot(name) && f.insert(t, dbs, name) {
 			filled++
 		}
 	}
@@ -146,31 +151,85 @@ func stopMerges(t *testing.T, env chtest.Env, db *sql.DB, g *ddl.Graph) {
 	}
 }
 
-// insertFixtures inserts the same generated rows into table of a and b: the ordinary and
-// DEFAULT columns of a type generateRandom supports (the others keep their defaults), the
-// is_deleted column of a ReplacingMergeTree 0 or 1, a seed of the name of the table, one
-// insert of one thread (the blocks the MVs see are the same). Both databases must take
-// the rows or both refuse them (a CHECK constraint, an MV that cannot cast them: the rows
-// written before the refusal stay in both).
-func insertFixtures(t *testing.T, dbs []*sql.DB, table string, types map[string]bool) bool {
+// fixtures generates the rows of the roots. Every row takes one of dateAnchors as its
+// slot: its dates are near that point of time and the other columns of the partition
+// key take one of len(dateAnchors) generated values, so an insert writes a few parts
+// per table (a part per partition: hundreds of them made an insert into a replicated
+// table take seconds), and the slots are the cases worth having.
+type fixtures struct {
+	g     *ddl.Graph
+	types map[string]bool // the types generateRandom can generate
+	// seed is mixed into the seed of every table (the nightly run, MODHOUSE_CORPUS_RANDOM_DATA=1);
+	// 0 takes the name of the table alone.
+	seed uint64
+	// today is the anchor of the rows a TTL keeps, the same for the whole run.
+	today string
+}
+
+// dateAnchors are the points of time of the slots, aligned to 3 minutes (the narrowest
+// partition of the corpus): the epoch, before 1970 (Date32 and DateTime64; the epoch
+// for the others), a leap day, the end of a year (the 60 seconds of a slot cross into
+// the next day, month and year), today (TODAY), the end of the range of DateTime.
+var dateAnchors = []string{
+	"1970-01-01 00:00:00", "1900-01-01 00:00:00", "2000-02-29 12:00:00", "2025-12-31 23:59:30", "TODAY",
+	"2105-12-31 00:00:00",
+}
+
+// edgeSlots are the slots at the ends of the ranges of the types. A schema may refuse
+// them (toUnixTimestamp of a date before 1970 overflows); the rows are then inserted
+// again without them, so that the table is still compared.
+var edgeSlots = []int{0, 1, 5}
+
+// dateTypeRe is a column type of dates: the type of the dates and whether it is Nullable.
+var dateTypeRe = regexp.MustCompile(`^(?:LowCardinality\()?(Nullable\()?(Date32|DateTime64|DateTime|Date)\b`)
+
+// slotColumn is the generated column that picks the slot of a row.
+const slotColumn = "_modhouse_slot"
+
+// insert inserts the same generated rows into table of a and b (and the controls): the
+// ordinary and DEFAULT columns of a type generateRandom supports (the others keep their
+// defaults), dates by the slot of the row, the other columns of the partition key one
+// of the values of the slots, the is_deleted column of a ReplacingMergeTree 0 or 1, a
+// seed of the name of the table, one insert of one thread (the blocks the MVs see are
+// the same). Both databases must take the rows or both refuse them (a CHECK constraint,
+// an MV that cannot cast them: the rows written before the refusal stay in both). An
+// insert that writes more parts than its slots explain is an error: a partition key
+// the generator does not narrow.
+func (f *fixtures) insert(t *testing.T, dbs []*sql.DB, table string) bool {
 	t.Helper()
 	a, b := dbs[0], dbs[1]
 	ctx := context.Background()
+	h := fnv.New64a()
+	h.Write([]byte(table))
+	tableSeed := (h.Sum64() ^ f.seed) >> 1
 	deleted := isDeletedColumn(t, a, table)
-	var cols, structure, exprs []string
+	var cols, exprs []string
+	structure := []string{slotColumn + " UInt8"}
+	slot := fmt.Sprintf("%s %% %d + 1", slotColumn, len(dateAnchors))
 	for _, c := range insertable(t, a, table) {
-		name, typ := c[0], c[1]
-		ok, seen := types[typ]
-		if !seen {
-			_, err := a.ExecContext(ctx, "SELECT x FROM generateRandom("+sqlfile.QuoteString("x "+typ)+", 1, 10, 3) "+
-				"LIMIT 1 FORMAT Null")
-			ok, types[typ] = err == nil, err == nil
+		if !f.generates(t, a, c.typ) {
+			continue
 		}
-		if ok {
-			cols = append(cols, sqlfile.QuoteName(name))
-			structure = append(structure, sqlfile.QuoteName(name)+" "+typ)
-			e := sqlfile.QuoteName(name)
-			if name == deleted {
+		name := sqlfile.QuoteName(c.name)
+		cols = append(cols, name)
+		switch m := dateTypeRe.FindStringSubmatch(c.typ); {
+		case m != nil:
+			offset := "UInt32"
+			if m[1] != "" {
+				offset = "Nullable(UInt32)"
+			}
+			structure = append(structure, name+" "+offset)
+			exprs = append(exprs, fmt.Sprintf("CAST(toDateTime64(%s[%s], 3, 'UTC') + toIntervalMillisecond(%s %% 60000), %s)",
+				f.anchors(m[2]), slot, name, sqlfile.QuoteString(c.typ)))
+		case c.partition:
+			values := fmt.Sprintf("(SELECT arrayMap(x -> x.1, groupArray(tuple(v))) FROM "+
+				"(SELECT v FROM generateRandom(%s, %d, 10, 3) LIMIT %d))", sqlfile.QuoteString("v "+c.typ),
+				tableSeed^uint64(len(cols)), len(dateAnchors))
+			exprs = append(exprs, values+"["+slot+"]")
+		default:
+			structure = append(structure, name+" "+c.typ)
+			e := name
+			if c.name == deleted {
 				e += " % 2"
 			}
 			exprs = append(exprs, e)
@@ -181,16 +240,30 @@ func insertFixtures(t *testing.T, dbs []*sql.DB, table string, types map[string]
 
 		return false
 	}
-	h := fnv.New64a()
-	h.Write([]byte(table))
-	q := fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM generateRandom(%s, %d, 10, 3) LIMIT %d "+
-		"SETTINGS max_insert_threads = 1, max_partitions_per_insert_block = 0, async_insert = 0", sqlfile.QuoteName(table),
-		strings.Join(cols, ", "), strings.Join(exprs, ", "), sqlfile.QuoteString(strings.Join(structure, ", ")),
-		h.Sum64()>>1, fixtureRows)
-	_, errA := a.ExecContext(ctx, q)
-	_, errB := b.ExecContext(ctx, q)
-	for _, db := range dbs[2:] {
-		_, _ = db.ExecContext(ctx, q) // a control: its outcome is compared, not its errors
+	run := func(where string) (error, error) {
+		q := fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM generateRandom(%s, %d, 10, 3)%s LIMIT %d "+
+			"SETTINGS max_threads = 1, max_insert_threads = 1, max_partitions_per_insert_block = 0, async_insert = 0, "+
+			"insert_deduplicate = 0", sqlfile.QuoteName(table), strings.Join(cols, ", "), strings.Join(exprs, ", "),
+			sqlfile.QuoteString(strings.Join(structure, ", ")), tableSeed, where, fixtureRows)
+		_, errA := a.ExecContext(ctx, q)
+		_, errB := b.ExecContext(ctx, q)
+		for _, db := range dbs[2:] {
+			_, _ = db.ExecContext(ctx, q) // a control: its outcome is compared, not its errors
+		}
+
+		return errA, errB
+	}
+	before, inserts := parts(t, a), 1
+	errA, errB := run("")
+	if errA != nil && errB != nil {
+		t.Logf("%s: both databases refuse the rows of all the slots, inserted again without the slots %v: %v",
+			table, edgeSlots, errA)
+		inserts++
+		edge := make([]string, len(edgeSlots))
+		for i, e := range edgeSlots {
+			edge[i] = strconv.Itoa(e)
+		}
+		errA, errB = run(fmt.Sprintf(" WHERE %s %% %d NOT IN (%s)", slotColumn, len(dateAnchors), strings.Join(edge, ", ")))
 	}
 	switch {
 	case errA != nil && errB != nil:
@@ -199,25 +272,114 @@ func insertFixtures(t *testing.T, dbs []*sql.DB, table string, types map[string]
 		t.Errorf("%s: the generated rows are refused by one database only: schema's own tool: %v; "+
 			"modhouse's fresh install: %v", table, errA, errB)
 	}
+	// A slot gives a partition, the end of a year two; every table the insert reaches
+	// gets a part per partition.
+	if n, most := parts(t, a)-before, inserts*(len(dateAnchors)+1)*f.reach(table); n > most {
+		t.Errorf("%s: one insert wrote %d parts, more than %d (%d slots, %d tables it reaches): a partition "+
+			"key the generator does not narrow", table, n, most, len(dateAnchors), f.reach(table))
+	}
 
 	return errA == nil
 }
 
-// insertable returns the name and type of the ordinary and DEFAULT columns of table.
-func insertable(t *testing.T, db *sql.DB, table string) [][2]string {
+// generates reports whether generateRandom generates the type.
+func (f *fixtures) generates(t *testing.T, db *sql.DB, typ string) bool {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), "SELECT name, type FROM system.columns "+
+	ok, seen := f.types[typ]
+	if !seen {
+		_, err := db.ExecContext(context.Background(), "SELECT x FROM generateRandom("+
+			sqlfile.QuoteString("x "+typ)+", 1, 10, 3) LIMIT 1 FORMAT Null")
+		ok = err == nil
+		f.types[typ] = ok
+	}
+
+	return ok
+}
+
+// anchors is the array of the slots for a type of dates: before 1970 only where the
+// type has it.
+func (f *fixtures) anchors(typ string) string {
+	out := make([]string, len(dateAnchors))
+	for i, v := range dateAnchors {
+		switch {
+		case v == "TODAY":
+			v = f.today
+		case strings.HasPrefix(v, "1900") && typ != "Date32" && typ != "DateTime64":
+			v = dateAnchors[0]
+		}
+		out[i] = sqlfile.QuoteString(v)
+	}
+
+	return "[" + strings.Join(out, ", ") + "]"
+}
+
+// reach is the number of tables an insert into table writes: the table, and the targets
+// (or inner tables) of the views it fires, transitively.
+func (f *fixtures) reach(table string) int {
+	seen := map[string]bool{table: true}
+	queue := []string{table}
+	for len(queue) > 0 {
+		from := queue[0]
+		queue = queue[1:]
+		for _, name := range f.g.Names() {
+			o := f.g.Objects[name]
+			if !o.IsMV() || !slices.Contains(o.FiresOn, from) {
+				continue
+			}
+			to := o.WritesInto()
+			if len(to) == 0 {
+				to = []string{name}
+			}
+			for _, w := range to {
+				if !seen[w] {
+					seen[w] = true
+					queue = append(queue, w)
+				}
+			}
+		}
+	}
+
+	return len(seen)
+}
+
+// parts is the number of parts of the database of db, active or not (merges are
+// stopped).
+func parts(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	var n uint64
+	if err := db.QueryRowContext(context.Background(),
+		"SELECT count() FROM system.parts WHERE database = currentDatabase()").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+
+	return int(n)
+}
+
+// column is a column the fixtures fill.
+type column struct {
+	name, typ string
+	partition bool // in the partition key
+}
+
+// insertable returns the ordinary and DEFAULT columns of table.
+func insertable(t *testing.T, db *sql.DB, table string) []column {
+	t.Helper()
+	rows, err := db.QueryContext(context.Background(), "SELECT name, type, is_in_partition_key FROM system.columns "+
 		"WHERE database = currentDatabase() AND table = ? AND default_kind IN ('', 'DEFAULT') ORDER BY position", table)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	var out [][2]string
+	var out []column
 	for rows.Next() {
-		var c [2]string
-		if err := rows.Scan(&c[0], &c[1]); err != nil {
+		var (
+			c    column
+			part uint8
+		)
+		if err := rows.Scan(&c.name, &c.typ, &part); err != nil {
 			t.Fatal(err)
 		}
+		c.partition = part == 1
 		out = append(out, c)
 	}
 	if err := rows.Err(); err != nil {

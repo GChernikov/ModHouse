@@ -16,6 +16,8 @@ env:
   # the corpus checks consistency from a random migration of each history (a failure
   # logs the MODHOUSE_TEST_SEED that repeats it); pull requests take the middle one
   MODHOUSE_CORPUS_RANDOM_CUT: "1"
+  # and mixes a random seed into the generated rows of its data step (the same log line)
+  MODHOUSE_CORPUS_RANDOM_DATA: "1"
 
 jobs:
   integration:

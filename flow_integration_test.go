@@ -246,7 +246,10 @@ func tableRows(t *testing.T, db *sql.DB, table string) []string {
 	if strings.HasSuffix(engine, "MergeTree") && strings.TrimPrefix(engine, "Replicated") != "MergeTree" {
 		final = " FINAL"
 	}
-	q := fmt.Sprintf("SELECT toString(tuple(%s)) AS r FROM %s%s ORDER BY r", strings.Join(cols, ", "), table, final)
+	// One thread: FINAL keeps one of the rows of a key for the columns it does not sum or
+	// aggregate, and with several threads which one varies from read to read.
+	q := fmt.Sprintf("SELECT toString(tuple(%s)) AS r FROM %s%s ORDER BY r SETTINGS max_threads = 1, max_final_threads = 1",
+		strings.Join(cols, ", "), table, final)
 	res, err := db.QueryContext(ctx, q)
 	if err != nil {
 		t.Fatalf("%s: %v", q, err)
