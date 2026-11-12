@@ -93,14 +93,14 @@ func dirs(ms []*project.Module) string {
 // of an install comes from it.
 type schemaLock struct{}
 
-func (schemaLock) Name() string { return "schema_lock" }
+func (schemaLock) Name() string { return project.RuleSchemaLock }
 
 const refreshHint = "run modhouse schema refresh"
 
 func (schemaLock) Check(c *Context) []Violation {
 	var out []Violation
 	for _, m := range c.Project.Modules {
-		lockPath := path.Join(m.Dir, "schema.lock")
+		lockPath := path.Join(m.Dir, project.LockFile)
 		switch {
 		case len(m.Schema) == 0 && !m.HasLock:
 			continue
@@ -330,7 +330,7 @@ func objectNames(c *Context, f *project.File) []object {
 // ON CLUSTER has it.
 type onCluster struct{}
 
-func (onCluster) Name() string { return "on_cluster" }
+func (onCluster) Name() string { return project.RuleOnCluster }
 
 func (onCluster) Check(c *Context) []Violation {
 	if !c.Cluster {

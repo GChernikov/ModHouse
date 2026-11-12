@@ -43,6 +43,7 @@ func importRules() []importRule {
 	internal := modulePkgs("internal")
 
 	return []importRule{
+		{pkg: "internal/chsql", forbid: append(modulePkgs("."), internal...)},
 		{pkg: "internal/project", forbid: append(modulePkgs("."), append(internal, dbDrivers...)...)},
 		{pkg: "internal/loader", forbid: noDB},
 		{pkg: "internal/graph", forbid: noDB},

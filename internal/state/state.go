@@ -12,12 +12,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -54,7 +56,7 @@ func (t Tables) Has(name string) bool { return slices.Contains(t.Names(), name) 
 type Config struct {
 	Tables Tables
 	// Database is the connection database, recorded in the log_comment of every
-	// statement (Marker).
+	// statement (Marker); the Keeper path of the lock table ends with it.
 	Database string
 	// Cluster is the cluster of ON CLUSTER for state DDL and of the distributed DDL
 	// queue, with macros expanded; "" in single topology.
@@ -86,6 +88,7 @@ type Conn interface {
 type Store struct {
 	db  *sql.DB
 	cfg Config
+	ddl clickhouse.Settings // DDLSettings of cfg
 
 	mu       sync.Mutex
 	quorum   int
@@ -95,8 +98,13 @@ type Store struct {
 // New returns a Store.
 func New(db *sql.DB, cfg Config) *Store {
 	cfg.Tables = cfg.Tables.WithDefaults()
+	ddl, err := DDLSettings(cfg.Cluster != "", cfg.Settings)
+	if err != nil {
+		// Rejected when the Engine is created; keep only the safe part here.
+		ddl = clickhouse.Settings{OutputModeSetting: outputModeThrow}
+	}
 
-	return &Store{db: db, cfg: cfg}
+	return &Store{db: db, cfg: cfg, ddl: ddl}
 }
 
 // Tables returns the state table names.
@@ -120,15 +128,23 @@ var ErrCommentOverride = errors.New(CommentSetting + " marks the statements of m
 // settings of its entry, which is how UnfinishedDDL finds the tasks of the database
 // without parsing their query text; query_log shows it too.
 func Marker(database, file string) string {
-	m := struct {
-		Tool     string `json:"tool"`
-		Database string `json:"database"`
-		File     string `json:"file,omitempty"`
-	}{"modhouse", database, file}
-	b, _ := json.Marshal(m) //nolint:errchkjson // strings only
+	b, _ := json.Marshal(marker{markerTool, database, file}) //nolint:errchkjson // strings only
 
 	return string(b)
 }
+
+// marker is the JSON of Marker. Tool comes first: ownEntries finds the entries of
+// modhouse by the text markerPrefix, which json.Marshal writes without spaces.
+type marker struct {
+	Tool     string `json:"tool"`
+	Database string `json:"database"`
+	File     string `json:"file,omitempty"`
+}
+
+const (
+	markerTool   = "modhouse"
+	markerPrefix = `{"tool":"` + markerTool + `"`
+)
 
 // DDLSettings returns the per-query settings for DDL and user SQL: the configured
 // settings plus, on a cluster, distributed_ddl_output_mode = 'throw', and unless
@@ -175,11 +191,7 @@ func (s *Store) cluster() bool { return s.cfg.Cluster != "" }
 
 // ddlContext carries the settings of state DDL.
 func (s *Store) ddlContext(ctx context.Context) context.Context {
-	settings, err := DDLSettings(s.cluster(), s.cfg.Settings)
-	if err != nil {
-		// Rejected when the Engine is created; keep only the safe part here.
-		settings = clickhouse.Settings{OutputModeSetting: outputModeThrow}
-	}
+	settings := maps.Clone(s.ddl)
 	settings[CommentSetting] = Marker(s.cfg.Database, "")
 	// A profile with data_type_default_nullable makes every column Nullable, which
 	// LowCardinality and the sorting key refuse.
@@ -295,21 +307,13 @@ func ExistingTables(ctx context.Context, db Conn, names []string) (map[string]bo
 	if len(names) == 0 {
 		return out, nil
 	}
-	rows, err := db.QueryContext(ctx,
+	out, err := chsql.Set(ctx, db,
 		"SELECT name FROM system.tables WHERE database = currentDatabase() AND has(?, name)", names)
 	if err != nil {
 		return nil, fmt.Errorf("list tables: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			return nil, err
-		}
-		out[n] = true
-	}
 
-	return out, rows.Err()
+	return out, nil
 }
 
 // Ensure creates the versions and repeatables tables and adds missing columns
@@ -376,22 +380,13 @@ func (s *Store) everywhere(ctx context.Context, table string) bool {
 }
 
 func (s *Store) columns(ctx context.Context, table string) (map[string]bool, error) {
-	rows, err := s.db.QueryContext(ctx,
+	out, err := chsql.Set(ctx, s.db,
 		"SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ?", table)
 	if err != nil {
 		return nil, fmt.Errorf("list columns of %s: %w", table, err)
 	}
-	defer rows.Close()
-	out := make(map[string]bool)
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			return nil, err
-		}
-		out[n] = true
-	}
 
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *Store) onCluster() string {

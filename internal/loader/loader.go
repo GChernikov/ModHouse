@@ -22,15 +22,6 @@ import (
 	"github.com/gchernikov/modhouse/internal/project"
 )
 
-// Paths and patterns of docs/spec/MODULE_FORMAT.md.
-const (
-	ManifestFile  = "module.yaml"
-	SchemaDir     = "schema"
-	MigrationsDir = "migrations"
-	RepeatableDir = "repeatable"
-	LockFile      = "schema.lock"
-)
-
 var migrationPattern = regexp.MustCompile(`^(\d{14})_(.*)\.sql$`)
 
 var (
@@ -97,7 +88,7 @@ func Load(fsys fs.FS, opts Options) (*project.Project, error) {
 
 // isModuleDir reports whether dir contains module.yaml, schema/ or migrations/.
 func isModuleDir(fsys fs.FS, dir string) (bool, error) {
-	for _, name := range []string{ManifestFile, SchemaDir, MigrationsDir} {
+	for _, name := range []string{project.ManifestFile, project.SchemaDir, project.MigrationsDir} {
 		_, err := fs.Stat(fsys, path.Join(dir, name))
 		switch {
 		case err == nil:
@@ -121,7 +112,7 @@ func loadModule(fsys fs.FS, dir, defaultName string) (*project.Module, error) {
 	if err := readMigrations(fsys, m); err != nil {
 		return nil, err
 	}
-	lockPath := path.Join(dir, LockFile)
+	lockPath := path.Join(dir, project.LockFile)
 	data, err := fs.ReadFile(fsys, lockPath)
 	switch {
 	case err == nil:
@@ -146,7 +137,7 @@ type manifest struct {
 var manifestKeys = []string{"name", "depends_on", "prefix", "visibility"}
 
 func readManifest(fsys fs.FS, m *project.Module) error {
-	p := path.Join(m.Dir, ManifestFile)
+	p := path.Join(m.Dir, project.ManifestFile)
 	data, err := fs.ReadFile(fsys, p)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -192,7 +183,7 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 // readSchema reads the .sql files of schema/ and of its subfolders at any depth
 // (hidden folders skipped), sorted by path.
 func readSchema(fsys fs.FS, m *project.Module) error {
-	dir := path.Join(m.Dir, SchemaDir)
+	dir := path.Join(m.Dir, project.SchemaDir)
 	if _, err := fs.Stat(fsys, dir); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -224,7 +215,7 @@ func readSchema(fsys fs.FS, m *project.Module) error {
 }
 
 func readMigrations(fsys fs.FS, m *project.Module) error {
-	dir := path.Join(m.Dir, MigrationsDir)
+	dir := path.Join(m.Dir, project.MigrationsDir)
 	files, err := readSQLFiles(fsys, dir)
 	if err != nil {
 		return err
@@ -240,7 +231,7 @@ func readMigrations(fsys fs.FS, m *project.Module) error {
 		m.Migrations = append(m.Migrations, mig)
 	}
 
-	m.Repeatables, err = readSQLFiles(fsys, path.Join(dir, RepeatableDir))
+	m.Repeatables, err = readSQLFiles(fsys, path.Join(dir, project.RepeatableDir))
 
 	return err
 }

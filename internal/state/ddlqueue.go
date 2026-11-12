@@ -12,8 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ClickHouse/clickhouse-go/v2"
-
+	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -94,6 +93,8 @@ func (s *Store) readDDLQueue(ctx context.Context) ([]DDLTask, error) {
 	if err != nil || len(entries) == 0 {
 		return nil, err
 	}
+	// system.zookeeper reads only the paths of a condition path = or path IN with
+	// constants, so the paths are written into the query, quoted.
 	paths := make([]string, 0, 2*len(entries))
 	for _, e := range entries {
 		paths = append(paths, sqlfile.QuoteString(queue+"/"+e.name+"/finished"),
@@ -144,7 +145,7 @@ type ddlEntry struct {
 // name.
 func (s *Store) ownEntries(ctx context.Context, queue string) ([]ddlEntry, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT name, value FROM system.zookeeper WHERE path = ? "+
-		"AND position(value, '\"tool\":\"modhouse\"') > 0 ORDER BY name", queue)
+		"AND position(value, ?) > 0 ORDER BY name", queue, markerPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -186,11 +187,8 @@ func parseDDLEntry(text, database string) (ddlEntry, bool) {
 		case "settings":
 			_, comment, ok := strings.Cut(value, CommentSetting+" = ")
 			if lit := quotedRe.FindString(comment); ok && strings.HasPrefix(comment, lit) && lit != "" {
-				var m struct {
-					Tool     string `json:"tool"`
-					Database string `json:"database"`
-				}
-				marked = json.Unmarshal([]byte(sqlfile.Unquote(lit)), &m) == nil && m.Tool == "modhouse" &&
+				var m marker
+				marked = json.Unmarshal([]byte(sqlfile.Unquote(lit)), &m) == nil && m.Tool == markerTool &&
 					m.Database == database
 			}
 		}
@@ -198,9 +196,6 @@ func parseDDLEntry(text, database string) (ddlEntry, bool) {
 
 	return e, marked
 }
-
-// codeKeeperException is ClickHouse's KEEPER_EXCEPTION.
-const codeKeeperException = 999
 
 // keeperBudget bounds the time retryKeeper retries for; keeperBackoff is the pause
 // before the second attempt, growing linearly up to keeperMaxBackoff.
@@ -223,19 +218,23 @@ func retryKeeper(ctx context.Context, fn func() error) error {
 		if time.Since(start)+pause > keeperBudget {
 			return err
 		}
-		select {
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		case <-time.After(pause):
+		if err := sleep(ctx, pause); err != nil {
+			return err
 		}
 	}
 }
 
-func isKeeperError(err error) bool {
-	var ex *clickhouse.Exception
-
-	return errors.As(err, &ex) && ex.Code == codeKeeperException
+// sleep waits for d; it returns the cause of ctx when ctx is done first.
+func sleep(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-time.After(d):
+		return nil
+	}
 }
+
+func isKeeperError(err error) bool { return chsql.Is(err, chsql.KeeperException) }
 
 // AwaitDDL waits up to timeout until UnfinishedDDL is empty (STATE_TABLES.md, "Unknown
 // outcome"); otherwise it returns a *PendingDDLError.
@@ -255,10 +254,8 @@ func (s *Store) AwaitDDL(ctx context.Context, timeout, poll time.Duration, log *
 		if !logged && log != nil {
 			log.InfoContext(ctx, "waiting for unfinished distributed DDL", "tasks", len(tasks), "timeout", timeout)
 		}
-		select {
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		case <-time.After(min(poll, max(time.Until(deadline), 0))):
+		if err := sleep(ctx, min(poll, max(time.Until(deadline), 0))); err != nil {
+			return err
 		}
 	}
 }

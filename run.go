@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 
@@ -121,8 +122,7 @@ func (r *run) prepare(f *File) (string, error) {
 var applySettings = map[string]string{"allow_materialized_view_with_bad_select": "0"}
 
 func (r *run) runner() *goose.Runner {
-	// Validated in New.
-	settings, _ := state.DDLSettings(r.e.opts.topology.IsCluster(), r.e.opts.topology.Settings)
+	settings := maps.Clone(r.e.opts.ddlSettings)
 	for k, v := range applySettings {
 		if _, set := settings[k]; !set && r.srv.HasSetting(k) {
 			settings[k] = v

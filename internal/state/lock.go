@@ -13,6 +13,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -45,9 +46,8 @@ var ErrLockLost = errors.New("lock lost: the lock row was taken over by another 
 
 // EnsureLockTable creates the KeeperMap lock table.
 func (s *Store) EnsureLockTable(ctx context.Context, keeperPathPrefix string) error {
-	var db string
-	if err := s.db.QueryRowContext(ctx, "SELECT currentDatabase()").Scan(&db); err != nil {
-		return fmt.Errorf("current database: %w", err)
+	if s.everywhere(ctx, s.cfg.Tables.Lock) {
+		return nil
 	}
 	q := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s%s
 (
@@ -58,10 +58,7 @@ func (s *Store) EnsureLockTable(ctx context.Context, keeperPathPrefix string) er
 )
 ENGINE = KeeperMap(%s)
 PRIMARY KEY name`, sqlfile.QuoteName(s.cfg.Tables.Lock), s.onCluster(),
-		sqlfile.QuoteString(path.Join(keeperPathPrefix, db)))
-	if s.everywhere(ctx, s.cfg.Tables.Lock) {
-		return nil
-	}
+		sqlfile.QuoteString(path.Join(keeperPathPrefix, s.cfg.Database)))
 	if _, err := s.db.ExecContext(s.ddlContext(ctx), q); err != nil {
 		return fmt.Errorf("create lock table %s (needs ClickHouse Keeper and keeper_map_path_prefix): %w",
 			s.cfg.Tables.Lock, err)
@@ -140,10 +137,8 @@ func (s *Store) AcquireLock(ctx context.Context, owner string, cfg LockConfig) (
 			log.InfoContext(ctx, "waiting for lock", "owner", row.owner, "timeout", cfg.Timeout)
 			lastOwner = row.owner
 		}
-		select {
-		case <-ctx.Done():
-			return nil, nil, context.Cause(ctx)
-		case <-time.After(min(cfg.Poll, max(time.Until(deadline), 0))):
+		if err := sleep(ctx, min(cfg.Poll, max(time.Until(deadline), 0))); err != nil {
+			return nil, nil, err
 		}
 	}
 }
@@ -167,9 +162,9 @@ func (s *Store) insertLock(ctx context.Context, owner string) error {
 // rowExisted reports whether a strict insert into the lock table failed because the row
 // existed (Keeper: "Node exists").
 func rowExisted(err error) bool {
-	var ex *clickhouse.Exception
+	ex, ok := chsql.Exception(err, chsql.KeeperException)
 
-	return errors.As(err, &ex) && ex.Code == codeKeeperException && strings.Contains(ex.Message, "Node exists")
+	return ok && strings.Contains(ex.Message, "Node exists")
 }
 
 type lockRow struct {

@@ -11,6 +11,8 @@ import (
 	"path"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
+
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
@@ -52,8 +54,9 @@ type options struct {
 	allowRollback bool
 	appliedBy     string
 	dump          DumpConfig
-	dumpRules     []ddl.Rule      // compiled dump.Replace, set by New
-	classes       ddl.ClassConfig // of graph, set by New
+	dumpRules     []ddl.Rule          // compiled dump.Replace, set by New
+	classes       ddl.ClassConfig     // of graph, set by New
+	ddlSettings   clickhouse.Settings // state.DDLSettings of the topology, set by New; clone to change
 	graph         GraphConfig
 	scratch       NewDatabase
 }

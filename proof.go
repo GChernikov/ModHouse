@@ -13,9 +13,8 @@ import (
 	"testing/fstest"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
-	"github.com/gchernikov/modhouse/internal/loader"
+	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
-	"github.com/gchernikov/modhouse/internal/state"
 )
 
 // dropRank orders the creation proveOrder reverses: passive objects, triggers, then
@@ -140,7 +139,7 @@ func writtenFS(fsys fs.FS, p *Project, dumps []*Dump) (fstest.MapFS, error) {
 	}
 	for _, d := range dumps {
 		dir := p.Module(d.Module).Dir
-		schema := path.Join(dir, "schema") + "/"
+		schema := path.Join(dir, project.SchemaDir) + "/"
 		for name := range out {
 			if strings.HasPrefix(name, schema) && path.Ext(name) == ".sql" {
 				delete(out, name)
@@ -149,7 +148,7 @@ func writtenFS(fsys fs.FS, p *Project, dumps []*Dump) (fstest.MapFS, error) {
 		for _, f := range d.Files {
 			out[schema+f.Path] = &fstest.MapFile{Data: f.Content}
 		}
-		out[path.Join(dir, loader.LockFile)] = &fstest.MapFile{Data: d.Lock.Marshal()}
+		out[path.Join(dir, project.LockFile)] = &fstest.MapFile{Data: d.Lock.Marshal()}
 	}
 
 	return out, nil
@@ -184,10 +183,5 @@ func (e *Engine) proveOrder(ctx context.Context, dumps []*Dump) error {
 	if e.opts.topology.IsCluster() {
 		on = " ON CLUSTER " + sqlfile.QuoteString(e.opts.topology.Cluster)
 	}
-	settings, err := state.DDLSettings(e.opts.topology.IsCluster(), e.opts.topology.Settings)
-	if err != nil {
-		return err
-	}
-
-	return ddl.DropInOrder(ctx, e.db, drops, on, settings) //nolint:wrapcheck // names the object
+	return ddl.DropInOrder(ctx, e.db, drops, on, e.opts.ddlSettings) //nolint:wrapcheck // names the object
 }

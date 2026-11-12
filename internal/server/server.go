@@ -14,8 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ClickHouse/clickhouse-go/v2"
-
+	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -81,21 +80,12 @@ func Read(ctx context.Context, c Conn, cluster string) (*Info, error) {
 }
 
 func settings(ctx context.Context, c Conn) (map[string]bool, error) {
-	rows, err := c.QueryContext(ctx, "SELECT name FROM system.settings")
+	out, err := chsql.Set(ctx, c, "SELECT name FROM system.settings")
 	if err != nil {
 		return nil, fmt.Errorf("read system.settings: %w", err)
 	}
-	defer rows.Close()
-	out := make(map[string]bool)
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			return nil, fmt.Errorf("read system.settings: %w", err)
-		}
-		out[n] = true
-	}
 
-	return out, rows.Err()
+	return out, nil
 }
 
 // setting returns the value of a session setting ("" when it cannot be read).
@@ -130,8 +120,7 @@ var errAccess = errors.New("in cluster topology modhouse reads system.macros, sy
 
 // accessHint adds errAccess to an ACCESS_DENIED error.
 func accessHint(err error) error {
-	var ex *clickhouse.Exception
-	if errors.As(err, &ex) && ex.Code == codeAccessDenied {
+	if chsql.Is(err, chsql.AccessDenied) {
 		return fmt.Errorf("%w (%w)", err, errAccess)
 	}
 
@@ -256,12 +245,6 @@ WHERE name IN ('default_replica_path', 'default_replica_name')`, args...)
 	return out, rows.Err()
 }
 
-// ClickHouse error codes.
-const (
-	codeSyntaxError  = 62
-	codeAccessDenied = 497
-)
-
 // ErrNoCheckGrant is returned by checkGrant when the server has no CHECK GRANT.
 var ErrNoCheckGrant = errors.New("CHECK GRANT is not supported by the server")
 
@@ -275,8 +258,7 @@ func checkGrant(ctx context.Context, c Conn, privilege, database, table string) 
 	}
 	var ok uint8
 	if err := c.QueryRowContext(ctx, "CHECK GRANT "+privilege+" ON "+target).Scan(&ok); err != nil {
-		var ex *clickhouse.Exception
-		if errors.As(err, &ex) && ex.Code == codeSyntaxError {
+		if chsql.Is(err, chsql.SyntaxError) {
 			return false, ErrNoCheckGrant
 		}
 
@@ -391,21 +373,9 @@ func checkObjects(ctx context.Context, c Conn, objects map[string]string) ([]Pro
 		return nil, nil
 	}
 	names := slices.Sorted(maps.Keys(objects))
-	rows, err := c.QueryContext(ctx, `SELECT concat(database, '.', name) FROM system.tables
+	found, err := chsql.Set(ctx, c, `SELECT concat(database, '.', name) FROM system.tables
 WHERE has(?, concat(database, '.', name))`, names)
 	if err != nil {
-		return nil, fmt.Errorf("check referenced objects: %w", err)
-	}
-	defer rows.Close()
-	found := make(map[string]bool)
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			return nil, fmt.Errorf("check referenced objects: %w", err)
-		}
-		found[n] = true
-	}
-	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("check referenced objects: %w", err)
 	}
 	var out []Problem
@@ -423,11 +393,10 @@ WHERE has(?, concat(database, '.', name))`, names)
 // replicas of one table would not replicate. It returns the macros of the defaults.
 func checkReplicaDefaults(ctx context.Context, c Conn, i *Info) ([]Problem, []string, error) {
 	hosts, err := ReplicaDefaults(ctx, c, i.Cluster)
-	var ex *clickhouse.Exception
-	switch {
-	case errors.As(err, &ex) && ex.Code == codeAccessDenied:
+	if ex, ok := chsql.Exception(err, chsql.AccessDenied); ok {
 		return []Problem{Problem("cannot read default_replica_path and default_replica_name: " + ex.Message)}, nil, nil
-	case err != nil:
+	}
+	if err != nil {
 		return nil, nil, err
 	}
 	var (
@@ -470,7 +439,6 @@ func checkMacros(ctx context.Context, c Conn, i *Info, names []string) ([]Proble
 	var (
 		hosts map[string][]string
 		err   error
-		ex    *clickhouse.Exception
 	)
 	if i.Cluster == "" {
 		var local map[string]string
@@ -479,10 +447,10 @@ func checkMacros(ctx context.Context, c Conn, i *Info, names []string) ([]Proble
 	} else {
 		hosts, err = replicaMacros(ctx, c, i.Cluster)
 	}
-	switch {
-	case errors.As(err, &ex) && ex.Code == codeAccessDenied:
+	if ex, ok := chsql.Exception(err, chsql.AccessDenied); ok {
 		return []Problem{Problem("cannot read the macros the SQL uses: " + ex.Message)}, nil
-	case err != nil:
+	}
+	if err != nil {
 		return nil, err
 	}
 	var out []Problem

@@ -69,7 +69,7 @@ type Policy struct {
 // policies"); the configured ones are added after them.
 func DefaultPolicies() []Policy {
 	return []Policy{
-		{Match: Selector{Kind: []string{KindRMV}}, Replicas: ReplicasOne, Exempt: []string{"on_cluster"}},
+		{Match: Selector{Kind: []string{KindRMV}}, Replicas: ReplicasOne, Exempt: []string{RuleOnCluster}},
 		{
 			Match: Selector{Engine: []string{"Kafka", "RabbitMQ", "NATS", "FileLog", "S3Queue", "AzureQueue"}},
 			Tags:  []string{"external"},
@@ -185,7 +185,7 @@ func (m *Module) SchemaFiles() []*File { return slices.Clone(m.Schema) }
 
 // SchemaPath returns the path of a schema file relative to schema/.
 func (m *Module) SchemaPath(f *File) string {
-	return strings.TrimPrefix(f.Path, path.Join(m.Dir, "schema")+"/")
+	return strings.TrimPrefix(f.Path, path.Join(m.Dir, SchemaDir)+"/")
 }
 
 // SQLFiles returns all SQL files of the module: schema, migrations, repeatables.
@@ -246,3 +246,19 @@ func NotFileName(name string) string {
 }
 
 const maxFileName = 255
+
+// Names of the rules that code outside the rules refers to.
+const (
+	RuleOnCluster         = "on_cluster"
+	RuleSchemaLock        = "schema_lock"
+	RuleLayerDependencies = "layer_dependencies" // a check of modhousetest, not a static rule
+)
+
+// The layout of a module (docs/spec/MODULE_FORMAT.md).
+const (
+	ManifestFile  = "module.yaml"
+	SchemaDir     = "schema"
+	MigrationsDir = "migrations"
+	RepeatableDir = "repeatable"
+	LockFile      = "schema.lock"
+)

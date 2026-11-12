@@ -3,12 +3,12 @@ package ddl
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"maps"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -17,9 +17,6 @@ import (
 type Execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
-
-// codeHaveDependentObjects is ClickHouse's HAVE_DEPENDENT_OBJECTS.
-const codeHaveDependentObjects = 630
 
 // UnprovedOrderError is returned by DropInOrder when the server refuses to drop an
 // object that another one still depends on: the order lacks an edge.
@@ -61,10 +58,9 @@ func DropInOrder(ctx context.Context, c Execer, objects []Dropped, onCluster str
 		}
 		q := "DROP " + what + " IF EXISTS " + sqlfile.QuoteName(o.Name) + onCluster
 		_, err := c.ExecContext(ctx, q)
-		var ex *clickhouse.Exception
 		switch {
 		case err == nil:
-		case errors.As(err, &ex) && ex.Code == codeHaveDependentObjects:
+		case chsql.Is(err, chsql.HaveDependentObjects):
 			return &UnprovedOrderError{Object: o.Name, Err: err}
 		default:
 			return fmt.Errorf("drop %s: %w", o.Name, err)

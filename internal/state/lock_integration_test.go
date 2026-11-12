@@ -24,10 +24,16 @@ func TestStaleLockRace(t *testing.T) {
 	if !env.IsCluster() {
 		t.Skip("the Keeper lock needs cluster topology")
 	}
-	cfg := state.Config{Tables: state.Tables{Versions: "v", Repeatables: "r", Lock: "l"}, Cluster: env.Cluster}
 	db := chtest.Database(t, env)
-	st := state.New(db, cfg)
 	ctx := t.Context()
+	var name string
+	if err := db.QueryRowContext(ctx, "SELECT currentDatabase()").Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	cfg := state.Config{
+		Tables: state.Tables{Versions: "v", Repeatables: "r", Lock: "l"}, Database: name, Cluster: env.Cluster,
+	}
+	st := state.New(db, cfg)
 	if err := st.EnsureLockTable(ctx, "/modhouse"); err != nil {
 		t.Fatal(err)
 	}

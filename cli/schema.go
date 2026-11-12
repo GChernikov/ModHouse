@@ -11,6 +11,7 @@ import (
 
 	"github.com/gchernikov/modhouse"
 	"github.com/gchernikov/modhouse/internal/gitref"
+	"github.com/gchernikov/modhouse/internal/project"
 )
 
 func (a *app) dumpCommand() *cobra.Command {
@@ -68,10 +69,10 @@ func (a *app) saveDump(eng *modhouse.Engine, d *modhouse.Dump, out string) (stri
 		if err != nil {
 			return "", err
 		}
-		out = filepath.Join(a.cfg.ModulesPath(), p.Module(d.Module).Dir, "schema")
+		out = filepath.Join(a.cfg.ModulesPath(), p.Module(d.Module).Dir, project.SchemaDir)
 	}
 
-	return out, d.Write(out, filepath.Join(filepath.Dir(out), "schema.lock"))
+	return out, d.Write(out, filepath.Join(filepath.Dir(out), project.LockFile))
 }
 
 func (a *app) diffCommand() *cobra.Command {

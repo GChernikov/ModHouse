@@ -12,6 +12,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/loader"
+	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/rules"
 	"github.com/gchernikov/modhouse/internal/state"
 )
@@ -33,9 +34,11 @@ func New(db *sql.DB, fsys fs.FS, opts ...Option) (*Engine, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	if _, err := state.DDLSettings(o.topology.IsCluster(), o.topology.Settings); err != nil {
+	settings, err := state.DDLSettings(o.topology.IsCluster(), o.topology.Settings)
+	if err != nil {
 		return nil, err
 	}
+	o.ddlSettings = settings
 	for _, r := range o.dump.Replace {
 		rule, err := ddl.CompileRule(r.Pattern, r.Replacement)
 		if err != nil {
@@ -96,7 +99,7 @@ func (e *Engine) validate(p *Project, ro runOptions) (*ValidationReport, error) 
 
 	rs := e.rules()
 	if ro.sourceOrder {
-		rs = slices.DeleteFunc(rs, func(r Rule) bool { return r.Name() == "schema_lock" })
+		rs = slices.DeleteFunc(rs, func(r Rule) bool { return r.Name() == project.RuleSchemaLock })
 	}
 
 	return &ValidationReport{Modules: order, Violations: rules.Run(c, rs)}, nil

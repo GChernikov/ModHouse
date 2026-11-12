@@ -25,15 +25,11 @@ const (
 	Reapply   Action = "reapply"
 )
 
+// applying are the actions after which a version counts as applied.
+var applying = []Action{Bootstrap, Adopt, Executed, Reapply}
+
 // Applies reports whether a version counts as applied after an event of this kind.
-func (a Action) Applies() bool {
-	switch a {
-	case Bootstrap, Adopt, Executed, Reapply:
-		return true
-	default:
-		return false
-	}
-}
+func (a Action) Applies() bool { return slices.Contains(applying, a) }
 
 // Event is a row of the versions journal. Content is only loaded by Content.
 type Event struct {
@@ -152,14 +148,17 @@ var errNoContent = errors.New("no applying event")
 // it was applied, whose Down section rollback and reapply run.
 func (s *Store) Content(ctx context.Context, module string, version int64) (string, error) {
 	q := "SELECT content FROM " + sqlfile.QuoteName(s.cfg.Tables.Versions) +
-		" WHERE module = ? AND version = ? AND action IN ('bootstrap', 'adopt', 'executed', 'reapply')" +
-		" ORDER BY event_at DESC LIMIT 1"
+		" WHERE module = ? AND version = ? AND has(?, action) ORDER BY event_at DESC LIMIT 1"
 	rctx, err := s.readContext(ctx)
 	if err != nil {
 		return "", err
 	}
 	var content string
-	err = s.db.QueryRowContext(rctx, q, module, version).Scan(&content)
+	actions := make([]string, len(applying))
+	for i, a := range applying {
+		actions[i] = string(a)
+	}
+	err = s.db.QueryRowContext(rctx, q, module, version, actions).Scan(&content)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("%s/%d: %w", module, version, errNoContent)
 	}

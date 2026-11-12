@@ -208,7 +208,7 @@ func (e *Engine) serverReplicaDefaults(ctx context.Context) (server.ReplicaDefau
 // dumpCluster is the cluster a dumped CREATE of the kind and engine gets ON CLUSTER for:
 // "" on a single node and for objects exempt from on_cluster.
 func (e *Engine) dumpCluster(kind, engine string) string {
-	if e.opts.topology.IsCluster() && !project.Apply(e.opts.policies, kind, engine).Exempts("on_cluster") {
+	if e.opts.topology.IsCluster() && !project.Apply(e.opts.policies, kind, engine).Exempts(project.RuleOnCluster) {
 		return e.opts.topology.Cluster
 	}
 

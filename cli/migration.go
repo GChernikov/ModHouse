@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/gchernikov/modhouse"
+	"github.com/gchernikov/modhouse/internal/project"
 )
 
 // versionLayout is the layout of a migration version (UTC timestamp).
@@ -46,7 +47,7 @@ func (a *app) newCommand() *cobra.Command {
 			if owner := versionOwner(p, version); owner != "" {
 				return fmt.Errorf("%w: version %s in module %s; try again in a second", errExists, version, owner)
 			}
-			dir := filepath.Join(a.cfg.ModulesPath(), m.Dir, "migrations")
+			dir := filepath.Join(a.cfg.ModulesPath(), m.Dir, project.MigrationsDir)
 			if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // source directory
 				return err
 			}

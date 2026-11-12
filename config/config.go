@@ -157,13 +157,23 @@ type Lock struct {
 	KeeperPathPrefix string      `yaml:"keeper_path_prefix"`
 }
 
-// LockEnabled is "auto" (default), "true" or "false".
+// LockEnabled is LockAuto (default), "true" or "false".
 type LockEnabled string
+
+// The values of topology.mode and lock.enabled.
+const (
+	ModeSingle  = "single"
+	ModeCluster = "cluster"
+
+	LockAuto  LockEnabled = "auto"
+	LockTrue  LockEnabled = "true"
+	LockFalse LockEnabled = "false"
+)
 
 // UnmarshalYAML accepts auto or a boolean.
 func (l *LockEnabled) UnmarshalYAML(n *yaml.Node) error {
-	if n.Value == "auto" {
-		*l = "auto"
+	if n.Value == string(LockAuto) {
+		*l = LockAuto
 
 		return nil
 	}
@@ -195,7 +205,7 @@ type Lookup func(name string) (string, bool)
 
 // Default returns the configuration used without a file.
 func Default() *Config {
-	return &Config{ModulesDir: "modules", Topology: Topology{Mode: "single"}, Lock: Lock{Enabled: "auto"}}
+	return &Config{ModulesDir: "modules", Topology: Topology{Mode: ModeSingle}, Lock: Lock{Enabled: LockAuto}}
 }
 
 // Load reads the config file at path, expanding ${VAR} from lookup (os.LookupEnv when
@@ -309,8 +319,8 @@ func expand(n *yaml.Node, path string, lookup envsub.Lookup) error {
 func (c *Config) check() error {
 	var errs []error
 	switch c.Topology.Mode {
-	case "single":
-	case "cluster":
+	case ModeSingle:
+	case ModeCluster:
 		if c.Topology.Cluster == "" {
 			errs = append(errs, fmt.Errorf("%w: topology.cluster is required in cluster mode", ErrInvalid))
 		}
@@ -323,9 +333,9 @@ func (c *Config) check() error {
 	}
 	errs = append(errs, c.checkPolicies()...)
 	for _, k := range slices.Sorted(maps.Keys(c.Naming)) {
-		if !slices.Contains(Kinds, k) {
+		if !slices.Contains(project.Kinds, k) {
 			errs = append(errs, fmt.Errorf("%w: naming: unknown kind %q (known: %s)", ErrInvalid, k,
-				strings.Join(Kinds, ", ")))
+				strings.Join(project.Kinds, ", ")))
 		}
 		if _, err := path.Match(c.Naming[k], ""); err != nil {
 			errs = append(errs, fmt.Errorf("%w: naming.%s: pattern %q: %w", ErrInvalid, k, c.Naming[k], err))
@@ -360,14 +370,14 @@ func (c *Config) check() error {
 func (c *Config) checkPolicies() []error {
 	var errs []error
 	for i, p := range c.Policies {
-		if p.Replicas != "" && p.Replicas != "all" && p.Replicas != "one" {
+		if r := project.Replicas(p.Replicas); r != "" && r != project.ReplicasAll && r != project.ReplicasOne {
 			errs = append(errs, fmt.Errorf("%w: policies[%d]: replicas must be all or one, got %q", ErrInvalid, i,
 				p.Replicas))
 		}
 		for _, k := range p.Match.Kind {
-			if !slices.Contains(Kinds, k) {
+			if !slices.Contains(project.Kinds, k) {
 				errs = append(errs, fmt.Errorf("%w: policies[%d]: unknown kind %q (known: %s)", ErrInvalid, i, k,
-					strings.Join(Kinds, ", ")))
+					strings.Join(project.Kinds, ", ")))
 			}
 		}
 		for _, e := range p.Match.Engine {
@@ -380,9 +390,6 @@ func (c *Config) checkPolicies() []error {
 	return errs
 }
 
-// Kinds are the object kinds a policy may match (docs/spec/CONFIG.md, "policies").
-var Kinds = project.Kinds
-
 // BuiltinRules are the names of the built-in rules: the static rules, the database-level
 // layer_dependencies (run by `modhouse test`) and the rules of v0.2.
 var BuiltinRules = builtinRules()
@@ -393,7 +400,7 @@ func builtinRules() []string {
 		out = append(out, r.Name())
 	}
 
-	return append(append(out, "layer_dependencies"), PlannedRules...)
+	return append(append(out, project.RuleLayerDependencies), PlannedRules...)
 }
 
 // PlannedRules are the built-in rules of v0.2: they may be turned off, but turning one

@@ -19,6 +19,7 @@ import (
 
 	"github.com/gchernikov/modhouse"
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/project"
 )
 
 // DefaultTimeout is the default time limit of the tests of one module.
@@ -173,7 +174,7 @@ func (s *Suite) Execute(ctx context.Context) (*Report, error) {
 		existing[t.Name] = true
 	}
 	var deps *ddl.Graph
-	if eng.RuleEnabled("layer_dependencies") {
+	if eng.RuleEnabled(project.RuleLayerDependencies) {
 		if deps, err = ddl.ReadGraph(ctx, s.DB); err != nil {
 			return nil, err
 		}

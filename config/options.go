@@ -78,7 +78,7 @@ func (c *Config) topology() modhouse.Topology {
 	default:
 		t.InsertQuorum = *q
 	}
-	if c.Topology.Mode == "cluster" {
+	if c.Topology.Mode == ModeCluster {
 		t.Cluster = c.Topology.Cluster
 	}
 
@@ -108,9 +108,9 @@ func (c *Config) dump() modhouse.DumpConfig {
 func (c *Config) lock() modhouse.LockConfig {
 	mode := modhouse.LockAuto
 	switch c.Lock.Enabled {
-	case "true":
+	case LockTrue:
 		mode = modhouse.LockOn
-	case "false":
+	case LockFalse:
 		mode = modhouse.LockOff
 	}
 

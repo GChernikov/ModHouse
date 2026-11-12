@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/gchernikov/modhouse/internal/chsql"
 )
 
 func TestModuleState(t *testing.T) {
@@ -72,7 +74,7 @@ func TestPlaceholders(t *testing.T) {
 
 func TestRetryKeeper(t *testing.T) {
 	keeperBackoff, keeperBudget = time.Millisecond, 50*time.Millisecond
-	keeper := &clickhouse.Exception{Code: codeKeeperException, Message: "Transaction failed (No node)"}
+	keeper := &clickhouse.Exception{Code: chsql.KeeperException, Message: "Transaction failed (No node)"}
 	other := &clickhouse.Exception{Code: 60, Message: "Unknown table"}
 	for name, tc := range map[string]struct {
 		errs []error // then Keeper errors
