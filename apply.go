@@ -5,7 +5,7 @@ import (
 	"path"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
-	"github.com/gchernikov/modhouse/internal/goose"
+	"github.com/gchernikov/modhouse/internal/runner"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
@@ -100,7 +100,7 @@ func (r *run) apply(ctx context.Context, p *Plan) error {
 	if err := r.st.Ensure(ctx); err != nil {
 		return err
 	}
-	runner := r.runner()
+	rn := r.runner()
 	log := r.e.opts.logger
 	var seen map[string]bool
 	if r.ro.owners != nil {
@@ -116,16 +116,16 @@ func (r *run) apply(ctx context.Context, p *Plan) error {
 		var err error
 		switch mp.Action {
 		case ActionBootstrap:
-			err = r.bootstrap(ctx, runner, mp)
+			err = r.bootstrap(ctx, rn, mp)
 		case ActionMigrate:
-			err = r.migrate(ctx, runner, mp)
+			err = r.migrate(ctx, rn, mp)
 		case ActionAdopt:
 			err = r.record(ctx, mp, state.Adopt)
 		}
 		if err != nil {
 			return err
 		}
-		if err := r.repeatables(ctx, runner, mp); err != nil {
+		if err := r.repeatables(ctx, rn, mp); err != nil {
 			return err
 		}
 		if r.ro.owners == nil {
@@ -141,23 +141,23 @@ func (r *run) apply(ctx context.Context, p *Plan) error {
 		}
 	}
 
-	return r.tail(ctx, runner, p)
+	return r.tail(ctx, rn, p)
 }
 
 // tail applies the tail of the plan, then records the bootstrapped modules with schema
 // files installed: a run that failed before leaves them not installed, and nothing
 // flowing; a re-run creates what is missing and completes them.
-func (r *run) tail(ctx context.Context, runner *goose.Runner, p *Plan) error {
+func (r *run) tail(ctx context.Context, rn *runner.Runner, p *Plan) error {
 	if p.Tail != nil {
 		if len(p.Tail.Objects) > 0 {
 			r.e.opts.logger.InfoContext(ctx, "tail", "objects", len(p.Tail.Objects),
 				"repeatables", len(p.Tail.Repeatables))
 		}
-		if err := r.applyFiles(ctx, runner, p.Tail.Objects); err != nil {
+		if err := r.applyFiles(ctx, rn, p.Tail.Objects); err != nil {
 			return err
 		}
 		for _, rp := range p.Tail.Repeatables {
-			if err := r.repeatable(ctx, runner, rp.Module, rp); err != nil {
+			if err := r.repeatable(ctx, rn, rp.Module, rp); err != nil {
 				return err
 			}
 		}
@@ -174,7 +174,7 @@ func (r *run) tail(ctx context.Context, runner *goose.Runner, p *Plan) error {
 }
 
 // applyFiles executes the schema files of objects in order, skipped ones left out.
-func (r *run) applyFiles(ctx context.Context, runner *goose.Runner, files []*FilePlan) error {
+func (r *run) applyFiles(ctx context.Context, rn *runner.Runner, files []*FilePlan) error {
 	log := r.e.opts.logger
 	for _, f := range files {
 		if f.Skipped {
@@ -184,7 +184,7 @@ func (r *run) applyFiles(ctx context.Context, runner *goose.Runner, files []*Fil
 		}
 		log.DebugContext(ctx, "schema object", "module", f.Module, "object", f.Object, "class", f.Class,
 			"outcome", "applying")
-		if err := runner.Exec(ctx, goose.Script{Name: f.Path, SQL: f.SQL}); err != nil {
+		if err := rn.Exec(ctx, runner.Script{Name: f.Path, SQL: f.SQL}); err != nil {
 			return err
 		}
 		r.ran(sqlfile.Script{Module: f.Module, Path: f.Path, Raw: f.raw, Schema: true})
@@ -221,9 +221,9 @@ func (r *run) objectsSeen(ctx context.Context, prev map[string]bool) (map[string
 // bootstrap applies the part of a module before the tail: its schema objects and the
 // migrations they reflect, recorded (version 0, installed, after the tail); or for a
 // module without schema files version 0 and its migrations executed.
-func (r *run) bootstrap(ctx context.Context, runner *goose.Runner, mp *ModulePlan) error {
+func (r *run) bootstrap(ctx context.Context, rn *runner.Runner, mp *ModulePlan) error {
 	if mp.hasSchema {
-		if err := r.applyFiles(ctx, runner, mp.Schema); err != nil {
+		if err := r.applyFiles(ctx, rn, mp.Schema); err != nil {
 			return err
 		}
 
@@ -233,12 +233,12 @@ func (r *run) bootstrap(ctx context.Context, runner *goose.Runner, mp *ModulePla
 		return err
 	}
 
-	return r.migrate(ctx, runner, mp)
+	return r.migrate(ctx, rn, mp)
 }
 
-func (r *run) migrate(ctx context.Context, runner *goose.Runner, mp *ModulePlan) error {
+func (r *run) migrate(ctx context.Context, rn *runner.Runner, mp *ModulePlan) error {
 	for _, m := range mp.Migrations {
-		if err := runner.Up(ctx, m.gooseMigration(mp.Name), state.Executed); err != nil {
+		if err := rn.Up(ctx, m.toRun(mp.Name), state.Executed); err != nil {
 			return err
 		}
 		r.ran(sqlfile.Script{Module: mp.Name, Path: m.Path, Raw: m.content})
@@ -248,8 +248,8 @@ func (r *run) migrate(ctx context.Context, runner *goose.Runner, mp *ModulePlan)
 	return nil
 }
 
-func (m *MigrationPlan) gooseMigration(module string) goose.Migration {
-	return goose.Migration{
+func (m *MigrationPlan) toRun(module string) runner.Migration {
+	return runner.Migration{
 		Module: module, Version: m.Version, File: path.Base(m.Path), Path: m.Path,
 		Content: m.content, Checksum: m.checksum, SQL: m.SQL,
 	}
@@ -267,7 +267,7 @@ func (r *run) record(ctx context.Context, mp *ModulePlan, action state.Action) e
 // recordModule writes the event of a module as a whole: version 0
 // (docs/spec/STATE_TABLES.md).
 func (r *run) recordModule(ctx context.Context, module string, action state.Action) error {
-	return r.st.Record(ctx, nil, state.Event{Module: module, Version: 0, Action: action})
+	return r.st.Record(ctx, state.Event{Module: module, Version: 0, Action: action})
 }
 
 // recordMigrations writes events of the given action for the planned migrations.
@@ -279,7 +279,7 @@ func (r *run) recordMigrations(ctx context.Context, mp *ModulePlan, action state
 			Content: m.content,
 		})
 	}
-	if err := r.st.Record(ctx, nil, events...); err != nil {
+	if err := r.st.Record(ctx, events...); err != nil {
 		return err
 	}
 	for _, m := range mp.Migrations {
@@ -289,9 +289,9 @@ func (r *run) recordMigrations(ctx context.Context, mp *ModulePlan, action state
 	return nil
 }
 
-func (r *run) repeatables(ctx context.Context, runner *goose.Runner, mp *ModulePlan) error {
+func (r *run) repeatables(ctx context.Context, rn *runner.Runner, mp *ModulePlan) error {
 	for _, rp := range mp.Repeatables {
-		if err := r.repeatable(ctx, runner, mp.Name, rp); err != nil {
+		if err := r.repeatable(ctx, rn, mp.Name, rp); err != nil {
 			return err
 		}
 	}
@@ -299,10 +299,10 @@ func (r *run) repeatables(ctx context.Context, runner *goose.Runner, mp *ModuleP
 	return nil
 }
 
-func (r *run) repeatable(ctx context.Context, runner *goose.Runner, module string, rp *RepeatablePlan) error {
+func (r *run) repeatable(ctx context.Context, rn *runner.Runner, module string, rp *RepeatablePlan) error {
 	outcome := "recorded"
 	if rp.Step == StepExecute {
-		if err := runner.Exec(ctx, goose.Script{Name: rp.Path, SQL: rp.SQL}); err != nil {
+		if err := rn.Exec(ctx, runner.Script{Name: rp.Path, SQL: rp.SQL}); err != nil {
 			return err
 		}
 		r.ran(sqlfile.Script{Module: module, Path: rp.Path, Raw: rp.raw})

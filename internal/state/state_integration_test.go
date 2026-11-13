@@ -34,7 +34,7 @@ func TestRepeatedEventsAreKept(t *testing.T) {
 		return state.Event{Module: "shop", Version: 1, Action: a, File: "1_a.sql", Checksum: "c"}
 	}
 	for _, a := range []state.Action{state.Executed, state.Rollback, state.Executed} {
-		if err := st.Record(ctx, db, ev(a)); err != nil {
+		if err := st.Record(ctx, ev(a)); err != nil {
 			t.Fatal(err)
 		}
 	}

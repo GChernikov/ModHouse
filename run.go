@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
-	"github.com/gchernikov/modhouse/internal/goose"
+	"github.com/gchernikov/modhouse/internal/runner"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
@@ -106,7 +106,7 @@ func (e *Engine) lookup() envsub.Lookup {
 	return e.opts.vars.LookupVar
 }
 
-// prepare turns a raw file into the SQL given to goose.
+// prepare turns a raw file into the SQL its statements are executed from.
 func (r *run) prepare(f *File) (string, error) {
 	sql, err := sqlfile.Prepare(string(f.Content), r.e.lookup())
 	if err != nil {
@@ -121,7 +121,7 @@ func (r *run) prepare(f *File) (string, error) {
 // created over a missing TO target or with a SELECT that does not match it.
 var applySettings = map[string]string{"allow_materialized_view_with_bad_select": "0"}
 
-func (r *run) runner() *goose.Runner {
+func (r *run) runner() *runner.Runner {
 	settings := maps.Clone(r.e.opts.ddlSettings)
 	for k, v := range applySettings {
 		if _, set := settings[k]; !set && r.srv.HasSetting(k) {
@@ -129,7 +129,7 @@ func (r *run) runner() *goose.Runner {
 		}
 	}
 
-	return &goose.Runner{DB: r.e.db, State: r.st, Settings: settings, Logger: r.e.opts.logger}
+	return &runner.Runner{DB: r.e.db, State: r.st, Settings: settings, Logger: r.e.opts.logger}
 }
 
 // snapshot is the state read from the database.

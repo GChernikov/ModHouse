@@ -76,8 +76,7 @@ type Config struct {
 	ToolVersion string
 }
 
-// Conn is the subset of *sql.DB, *sql.Conn and *sql.Tx used by the store (the same
-// shape as goose's database.DBTxConn).
+// Conn is the subset of *sql.DB, *sql.Conn and *sql.Tx used by the package.
 type Conn interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)

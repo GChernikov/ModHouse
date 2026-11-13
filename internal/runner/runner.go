@@ -1,0 +1,158 @@
+// Package runner executes SQL files statement by statement (docs/DESIGN.md, "Migration
+// engine"): the statements of the lexer (sqlfile.Statements), one ExecContext each.
+// Migrations record their outcome in the event journal (internal/state); schema files
+// and repeatables are only executed.
+//
+// SQL given to this package is already prepared (sqlfile.Prepare): variables
+// substituted, no SET (rule no_set). Every statement gets the settings of the Runner and
+// a log_comment marker with the file (state.Marker).
+package runner
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
+	"github.com/gchernikov/modhouse/internal/state"
+)
+
+// Runner executes SQL files.
+type Runner struct {
+	DB    *sql.DB
+	State *state.Store
+	// Settings are set on every statement of user SQL (state.DDLSettings plus the
+	// apply settings of the run).
+	Settings clickhouse.Settings
+	// Logger receives every executed statement at debug level.
+	Logger *slog.Logger
+}
+
+// Script is a prepared SQL file.
+type Script struct {
+	Name string // for messages, e.g. the file path
+	SQL  string
+}
+
+// Exec runs the Up section of a script without recording it (schema files, repeatables).
+func (r *Runner) Exec(ctx context.Context, s Script) error {
+	if err := r.exec(ctx, s.Name, s.SQL, sqlfile.Up); err != nil {
+		return fmt.Errorf("%s: %w", s.Name, err)
+	}
+
+	return nil
+}
+
+// Migration is a versioned migration of a module.
+type Migration struct {
+	Module   string
+	Version  int64
+	File     string // file name, e.g. 20260309114700_add_col.sql
+	Content  string // raw content, recorded in the journal
+	Checksum string // of Content
+	SQL      string // prepared Content
+	Path     string // for log_comment; File when empty
+}
+
+// Up executes the Up section of m and records an event of the given action (executed or
+// reapply) with the content; on failure a failed event is recorded and the error
+// returned.
+func (r *Runner) Up(ctx context.Context, m Migration, action state.Action) error {
+	return r.run(ctx, m, sqlfile.Up, action)
+}
+
+// Down executes the Down section of m (the content as applied) and records a rollback
+// event. On failure a failed event is recorded.
+func (r *Runner) Down(ctx context.Context, m Migration) error {
+	return r.run(ctx, m, sqlfile.Down, state.Rollback)
+}
+
+func (r *Runner) run(ctx context.Context, m Migration, section sqlfile.Section, action state.Action) error {
+	name := m.Path
+	if name == "" {
+		name = m.File
+	}
+	start := time.Now()
+	ev := state.Event{Module: m.Module, Version: m.Version, Action: action, File: m.File, Checksum: m.Checksum}
+	err := r.exec(ctx, name, m.SQL, section)
+	if err == nil {
+		if action != state.Rollback {
+			ev.Content = m.Content
+		}
+		ev.Duration = time.Since(start)
+		if err := r.State.Record(ctx, ev); err != nil {
+			return fmt.Errorf("%s: %w", m.File, err)
+		}
+
+		return nil
+	}
+	msg := err.Error()
+	if section == sqlfile.Down {
+		msg = "down: " + msg
+	}
+	// Best effort: the connection may be gone (then the outcome is unknown and the
+	// migration stays pending without a failed event).
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	ev.Action, ev.Error, ev.Duration = state.Failed, msg, time.Since(start)
+	if rerr := r.State.Record(rctx, ev); rerr != nil {
+		return errors.Join(fmt.Errorf("%s: %w", m.File, err), rerr)
+	}
+
+	return fmt.Errorf("%s: %w", m.File, err)
+}
+
+// exec runs the statements of a section of prepared SQL in order. The error names the
+// failed statement: its index and line.
+func (r *Runner) exec(ctx context.Context, name, src string, section sqlfile.Section) error {
+	stmts := statements(src, section)
+	ctx = r.context(ctx, name)
+	for i, s := range stmts {
+		if err := ctx.Err(); err != nil {
+			return err //nolint:wrapcheck // the cause of the stop
+		}
+		if r.Logger != nil {
+			r.Logger.DebugContext(ctx, "statement", "file", name, "index", i+1, "line", s.line, "sql", s.text)
+		}
+		if _, err := r.DB.ExecContext(ctx, s.text); err != nil {
+			return fmt.Errorf("statement %d of %d (line %d): %w", i+1, len(stmts), s.line, err)
+		}
+	}
+
+	return nil
+}
+
+type statement struct {
+	text string
+	line int
+}
+
+// statements returns the statements of a section (sqlfile.Statements), each as the
+// source text from its first to its last token: comments inside a statement are kept,
+// those between statements and the ; left out.
+func statements(src string, section sqlfile.Section) []statement {
+	var out []statement
+	for _, s := range sqlfile.Statements(src) {
+		if s.Section == section {
+			first, last := s.Tokens[0], s.Tokens[len(s.Tokens)-1]
+			out = append(out, statement{text: src[first.Off:last.End], line: s.Line})
+		}
+	}
+
+	return out
+}
+
+// context carries the settings of the statements of file name.
+func (r *Runner) context(ctx context.Context, name string) context.Context {
+	settings := make(clickhouse.Settings, len(r.Settings)+1)
+	maps.Copy(settings, r.Settings)
+	settings[state.CommentSetting] = state.Marker(r.State.Database(), name)
+
+	return clickhouse.Context(ctx, clickhouse.WithSettings(settings))
+}

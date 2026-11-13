@@ -151,7 +151,7 @@ type ObjectPlan struct {
 	After    map[string]string `json:"after,omitempty"`
 }
 
-// FilePlan is the schema file of an object. SQL is the text given to goose.
+// FilePlan is the schema file of an object. SQL is the prepared text it is executed from.
 type FilePlan struct {
 	Module string `json:"module"`
 	Object string `json:"object"`

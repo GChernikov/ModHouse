@@ -17,14 +17,10 @@ func Checksum(raw []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Prepare turns a raw SQL file into the text given to goose
-// (docs/spec/MODULE_FORMAT.md, "SQL file processing"):
-//
-//  1. ${NAME} placeholders are substituted via lookup, $${ becomes ${; inside a
-//     string literal the value is escaped (Expand);
-//  2. `-- +goose ENVSUB ON|OFF` lines are blanked;
-//  3. `-- +goose Up` is prepended when the file has none;
-//  4. a `;` is added after the last statement of each section when missing.
+// Prepare turns a raw SQL file into the text the statements are executed from
+// (docs/spec/MODULE_FORMAT.md, "SQL file processing"): ${NAME} placeholders are
+// substituted via lookup, $${ becomes ${; inside a string literal the value is escaped
+// (Expand). Line numbers stay as in the file unless a value has a line break.
 //
 // A SET statement is an error (ErrSet). Errors are reported with line numbers of the
 // raw file.
@@ -39,61 +35,7 @@ func Prepare(raw string, lookup envsub.Lookup) (string, error) {
 		}
 	}
 
-	lines := strings.SplitAfter(src, "\n")
-	hasUp := false
-	for i, line := range lines {
-		switch ParseAnnotation(strings.TrimSpace(line)) {
-		case AnnotationEnvsub:
-			// Keep the line break so that line numbers stay as in the file.
-			lines[i] = line[len(strings.TrimRight(line, "\r\n")):]
-		case AnnotationUp:
-			hasUp = true
-		case AnnotationDown, AnnotationStatementBegin, AnnotationStatementEnd, "":
-		}
-	}
-	src = strings.Join(lines, "")
-	if !hasUp {
-		src = "-- +goose Up\n" + src
-	}
-
-	return terminate(src), nil
-}
-
-// terminate inserts `;` after the last non-comment token before every
-// `-- +goose Down` annotation and at the end of the input, unless it already is `;`.
-func terminate(src string) string {
-	var inserts []int
-	last := -1 // index of the last non-comment token of the current section
-	toks := Lex(src)
-	closeSection := func() {
-		if last >= 0 && !toks[last].Is(";") {
-			inserts = append(inserts, toks[last].End)
-		}
-		last = -1
-	}
-	for i, t := range toks {
-		switch {
-		case t.Kind != Comment:
-			last = i
-		case ParseAnnotation(t.Text) == AnnotationDown:
-			closeSection()
-		case ParseAnnotation(t.Text) == AnnotationStatementEnd:
-			// A block is terminated by its annotation.
-			last = -1
-		}
-	}
-	closeSection()
-
-	var b strings.Builder
-	prev := 0
-	for _, off := range inserts {
-		b.WriteString(src[prev:off])
-		b.WriteByte(';')
-		prev = off
-	}
-	b.WriteString(src[prev:])
-
-	return b.String()
+	return src, nil
 }
 
 // HasDown reports whether the file has a `-- +goose Down` section with at least one

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/gchernikov/modhouse/internal/goose"
+	"github.com/gchernikov/modhouse/internal/runner"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
@@ -40,9 +40,9 @@ func (e *Engine) Rollback(ctx context.Context, version int64, opts ...RunOption)
 	}
 
 	return lockedRun(ctx, r, plan, scripts, func(ctx context.Context, plan *RollbackPlan) error {
-		runner := r.runner()
+		rn := r.runner()
 		for _, s := range plan.Steps {
-			if err := runner.Down(ctx, s.gooseMigration()); err != nil {
+			if err := rn.Down(ctx, s.toRun()); err != nil {
 				return err
 			}
 			r.e.opts.logger.InfoContext(ctx, "migration", "module", s.Module, "file", s.File, "outcome", "rolled back")
@@ -83,8 +83,8 @@ func lockedRun[P any](ctx context.Context, r *run, plan func(context.Context) (P
 	return p, nil
 }
 
-func (s *RollbackStep) gooseMigration() goose.Migration {
-	return goose.Migration{
+func (s *RollbackStep) toRun() runner.Migration {
+	return runner.Migration{
 		Module: s.Module, Version: s.Version, File: s.File, Content: s.content, Checksum: s.checksum, SQL: s.SQL,
 	}
 }
@@ -237,17 +237,17 @@ func (e *Engine) Reapply(ctx context.Context, version int64, opts ...RunOption) 
 	}
 
 	return lockedRun(ctx, r, plan, scripts, func(ctx context.Context, plan *ReapplyPlan) error {
-		runner := r.runner()
-		if err := runner.Down(ctx, plan.Down.gooseMigration()); err != nil {
+		rn := r.runner()
+		if err := rn.Down(ctx, plan.Down.toRun()); err != nil {
 			return err
 		}
-		if err := runner.Up(ctx, plan.Up.gooseMigration(plan.Down.Module), state.Reapply); err != nil {
+		if err := rn.Up(ctx, plan.Up.toRun(plan.Down.Module), state.Reapply); err != nil {
 			return err
 		}
 		r.e.opts.logger.InfoContext(ctx, "migration", "module", plan.Down.Module, "file", plan.Up.Path,
 			"outcome", "reapplied")
 
-		return r.repeatables(ctx, runner, &ModulePlan{Name: plan.Down.Module, Repeatables: plan.Repeatables})
+		return r.repeatables(ctx, rn, &ModulePlan{Name: plan.Down.Module, Repeatables: plan.Repeatables})
 	})
 }
 

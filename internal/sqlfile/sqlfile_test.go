@@ -190,30 +190,14 @@ func TestHasOnCluster(t *testing.T) {
 func TestPrepare(t *testing.T) {
 	vars := envsub.MapLookup(map[string]string{"BROKERS": "k:9092"})
 
-	got, err := Prepare("-- +goose ENVSUB ON\nCREATE TABLE t (x String DEFAULT '${BROKERS}') ENGINE = Memory -- c\n", vars)
+	src := "-- +goose ENVSUB ON\nCREATE TABLE t (x String DEFAULT '${BROKERS}') ENGINE = Memory -- c\n"
+	got, err := Prepare(src, vars)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "-- +goose Up\n\nCREATE TABLE t (x String DEFAULT 'k:9092') ENGINE = Memory; -- c\n"
+	want := "-- +goose ENVSUB ON\nCREATE TABLE t (x String DEFAULT 'k:9092') ENGINE = Memory -- c\n"
 	if got != want {
 		t.Fatalf("got\n%q\nwant\n%q", got, want)
-	}
-
-	got, err = Prepare("-- +goose Up\nSELECT 1;\nSELECT 2\n-- +goose Down\nSELECT 3", vars)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want = "-- +goose Up\nSELECT 1;\nSELECT 2;\n-- +goose Down\nSELECT 3;"
-	if got != want {
-		t.Fatalf("got\n%q\nwant\n%q", got, want)
-	}
-
-	got, err = Prepare("-- +goose StatementBegin\nSELECT 1\n-- +goose StatementEnd\n", vars)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(got, ";") {
-		t.Fatalf("block got a terminator: %q", got)
 	}
 
 	_, err = Prepare("x\n${MISSING}", vars)

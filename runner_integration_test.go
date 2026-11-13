@@ -1,0 +1,157 @@
+//go:build integration
+
+package modhouse_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/gchernikov/modhouse"
+	"github.com/gchernikov/modhouse/internal/state"
+)
+
+// sent returns the statements of file the server received (by the log_comment marker;
+// a trailing ; dropped; reads of the state tables left out), in order, each with its
+// setting
+// database_atomic_wait_for_drop_and_detach_synchronously (one of the run's settings).
+func (f *fixture) sent(t *testing.T, file string) [][2]string {
+	t.Helper()
+	f.exec(t, "SYSTEM FLUSH LOGS")
+	rows, err := f.db.QueryContext(t.Context(), "SELECT query, "+
+		"Settings['database_atomic_wait_for_drop_and_detach_synchronously'] FROM system.query_log "+
+		"WHERE type = 'QueryFinish' AND is_initial_query AND log_comment = ? AND query NOT LIKE '%modhouse\\_%' "+
+		"ORDER BY event_time_microseconds",
+		state.Marker(dbName(t, f.db), file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out [][2]string
+	for rows.Next() {
+		var q, s string
+		if err := rows.Scan(&q, &s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, [2]string{strings.TrimSuffix(q, ";"), s})
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	return out
+}
+
+// latest returns the error and duration of the latest event of an action of a version.
+func (f *fixture) latest(t *testing.T, version int64, action string) (string, uint64) {
+	t.Helper()
+	var msg string
+	var ms uint64
+	if err := f.db.QueryRowContext(t.Context(), "SELECT error, duration_ms FROM modhouse_versions "+
+		"WHERE version = ? AND action = ? ORDER BY event_at DESC LIMIT 1 SETTINGS select_sequential_consistency = 1",
+		version, action).Scan(&msg, &ms); err != nil {
+		t.Fatalf("%d %s: %v", version, action, err)
+	}
+
+	return msg, ms
+}
+
+// TestStatementsSentToTheServer: the server receives the statements of the lexer one by
+// one, comments between them dropped, those inside kept; every statement carries the
+// settings of the run and the marker of its file; goose's NO TRANSACTION and ENVSUB
+// annotations change nothing.
+func TestStatementsSentToTheServer(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	const path = "reports/migrations/20260104000000_split.sql"
+	f.fs[path] = f.sql("-- +goose NO TRANSACTION\n-- +goose ENVSUB ON\n" +
+		"CREATE TABLE IF NOT EXISTS s1%s (a UInt8) // not here;\n" +
+		"ENGINE = MergeTree ORDER BY a; CREATE TABLE IF NOT EXISTS s2%[1]s (a UInt8) ENGINE = Memory COMMENT 'x;\n" +
+		"y'; # two on a line;\n" +
+		"/* a block;\n   comment */ SELECT 1 -- no ;\n" +
+		"-- +goose StatementBegin\nSELECT 'in; a block'\n-- +goose StatementEnd\n")
+	// Logged also where the profile does not (server config odd).
+	topology := modhouse.Topology{Settings: map[string]string{"log_queries": "1"}}
+	if f.env.IsCluster() {
+		topology.Cluster, topology.InsertQuorum = "{cluster}", 2
+	}
+	install(t, f.engine(t, modhouse.WithTopology(topology)))
+
+	on := f.env.OnCluster()
+	want(t, "statements", f.sent(t, path), [][2]string{
+		{"CREATE TABLE IF NOT EXISTS s1" + on + " (a UInt8) // not here;\nENGINE = MergeTree ORDER BY a", "1"},
+		{"CREATE TABLE IF NOT EXISTS s2" + on + " (a UInt8) ENGINE = Memory COMMENT 'x;\ny'", "1"},
+		{"SELECT 1", "1"},
+		{"SELECT 'in; a block'", "1"},
+	})
+	// Schema files and repeatables too.
+	for _, p := range []string{"core/schema/01_table/users.sql", "core/migrations/repeatable/users_v.sql"} {
+		if got := f.sent(t, p); len(got) != 1 || got[0][1] != "1" {
+			t.Errorf("%s: %v", p, got)
+		}
+	}
+}
+
+// TestMigrationEvents: a migration without statements is recorded as executed; the
+// event is written after the last statement; a failing statement leaves the ones
+// before it applied, records a failed event naming the statement (Down: prefixed) and
+// leaves the migration pending.
+func TestMigrationEvents(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	const empty, slow, partial = 20260104000000, 20260104000100, 20260104000200
+	f.fs["reports/migrations/20260104000000_empty.sql"] = file("-- nothing yet\n-- +goose Down\nSELECT 1\n")
+	f.fs["reports/migrations/20260104000100_slow.sql"] = file("SELECT sleep(1);\nSELECT 1\n")
+	install(t, f.engine(t))
+	events := f.events(t)
+	want(t, "events", events[len(events)-3:], []string{
+		"reports/20260104000000 executed", "reports/20260104000100 executed", "core/0 bootstrap",
+	})
+	if _, ms := f.latest(t, slow, "executed"); ms < 1000 {
+		t.Errorf("executed recorded %d ms after the start, before the last statement", ms)
+	}
+
+	const partialPath = "reports/migrations/20260104000200_partial.sql"
+	f.fs[partialPath] = f.sql("CREATE TABLE IF NOT EXISTS p1%s (a UInt8) ENGINE = Memory;\n" +
+		"SELECT throwIf(1, 'up boom');\nCREATE TABLE IF NOT EXISTS p2%[1]s (a UInt8) ENGINE = Memory\n")
+	if _, err := f.engine(t).Install(t.Context()); err == nil || !strings.Contains(err.Error(), "up boom") {
+		t.Fatalf("install: %v", err)
+	}
+	tables := strings.Join(f.tables(t), " ")
+	if !strings.Contains(tables, "p1") || strings.Contains(tables, "p2") {
+		t.Fatalf("tables after the failure: %s", tables)
+	}
+	if msg, _ := f.latest(t, partial, "failed"); !strings.HasPrefix(msg, "statement 2 of 3 (line 2): ") ||
+		!strings.Contains(msg, "up boom") {
+		t.Errorf("failed event: %q", msg)
+	}
+	st, err := f.engine(t).Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := st.Modules[1].Pending; len(p) != 1 || p[0].Version != partial || p[0].Event.Action != "failed" {
+		t.Fatalf("pending: %+v", p)
+	}
+
+	f.fs[partialPath] = f.sql("CREATE TABLE IF NOT EXISTS p1%s (a UInt8) ENGINE = Memory;\n" +
+		"CREATE TABLE IF NOT EXISTS p2%[1]s (a UInt8) ENGINE = Memory\n-- +goose Down\n" +
+		"DROP TABLE IF EXISTS p2%[1]s SYNC;\nSELECT throwIf(1, 'down boom');\nDROP TABLE IF EXISTS p1%[1]s SYNC\n")
+	install(t, f.engine(t))
+	if _, err := f.engine(t).Rollback(t.Context(), 0); err == nil || !strings.Contains(err.Error(), "down boom") {
+		t.Fatalf("rollback: %v", err)
+	}
+	tables = strings.Join(f.tables(t), " ")
+	if !strings.Contains(tables, "p1") || strings.Contains(tables, "p2") {
+		t.Fatalf("tables after the failed rollback: %s", tables)
+	}
+	if msg, _ := f.latest(t, partial, "failed"); !strings.HasPrefix(msg, "down: statement 2 of 3 (line 5): ") ||
+		!strings.Contains(msg, "down boom") {
+		t.Errorf("failed event of Down: %q", msg)
+	}
+	// Pending again: the idempotent Up restores it (docs/spec/STATE_TABLES.md).
+	if st, err = f.engine(t).Status(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if p := st.Modules[1].Pending; len(p) != 1 || p[0].Version != partial || p[0].Event.Action != "failed" {
+		t.Fatalf("pending after the failed rollback: %+v", p)
+	}
+}

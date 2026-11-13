@@ -213,7 +213,7 @@ func TestInstallFreshThenNoop(t *testing.T) {
 	want(t, "events after re-run", len(f.events(t)), 5)
 }
 
-// goose runs the statements validation sees (the lexer): a ; at the end of a line in a
+// The statements run are those validation sees (the lexer): a ; at the end of a line in a
 // // or # comment, a /* */ comment or a multi-line literal does not end the statement,
 // and two statements on a line run as two (docs/research/SOURCE_INSIGHTS.md, A3).
 func TestStatementsAsTheLexerSplitsThem(t *testing.T) {

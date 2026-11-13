@@ -37,7 +37,7 @@ func modulePkgs(names ...string) []string {
 }
 
 func importRules() []importRule {
-	noDB := append(modulePkgs("internal/ddl", "internal/state", "internal/goose", "internal/testenv", "internal/server"),
+	noDB := append(modulePkgs("internal/ddl", "internal/state", "internal/runner", "internal/testenv", "internal/server"),
 		dbDrivers...)
 
 	internal := modulePkgs("internal")
@@ -50,12 +50,12 @@ func importRules() []importRule {
 		{pkg: "internal/envsub", forbid: noDB},
 		{pkg: "internal/sqlfile", forbid: noDB},
 		{pkg: "internal/rules", forbid: append(modulePkgs(".", "internal/loader"), noDB...)},
-		{pkg: "internal/server", forbid: modulePkgs(".", "internal/state", "internal/goose", "internal/ddl", "cli")},
-		{pkg: "internal/ddl", forbid: modulePkgs(".", "internal/state", "internal/goose", "internal/rules", "cli")},
-		{pkg: "internal/testenv", forbid: modulePkgs("internal/state", "internal/goose", "cli")},
+		{pkg: "internal/server", forbid: modulePkgs(".", "internal/state", "internal/runner", "internal/ddl", "cli")},
+		{pkg: "internal/ddl", forbid: modulePkgs(".", "internal/state", "internal/runner", "internal/rules", "cli")},
+		{pkg: "internal/testenv", forbid: modulePkgs("internal/state", "internal/runner", "cli")},
 		{pkg: "internal/state", forbid: modulePkgs("cli", "modhousetest")},
-		{pkg: "internal/goose", forbid: modulePkgs("cli", "modhousetest")},
-		{pkg: "modhousetest", forbid: modulePkgs("internal/state", "internal/goose", "cli")},
+		{pkg: "internal/runner", forbid: modulePkgs("cli", "modhousetest")},
+		{pkg: "modhousetest", forbid: modulePkgs("internal/state", "internal/runner", "cli")},
 		{pkg: ".", forbid: modulePkgs("cli", "config", "modhousetest", "internal/testenv", "internal/gitref")},
 		{pkg: "config", forbid: modulePkgs("cli", "modhousetest")},
 	}

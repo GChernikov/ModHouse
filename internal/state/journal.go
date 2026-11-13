@@ -48,14 +48,11 @@ type Event struct {
 
 const eventColumns = "module, version, action, file, checksum, content, error, duration_ms, applied_by, tool_version"
 
-// Record inserts events in one statement through c (the store's database when nil).
-// AppliedBy and ToolVersion default to the store configuration.
-func (s *Store) Record(ctx context.Context, c Conn, events ...Event) error {
+// Record inserts events in one statement. AppliedBy and ToolVersion default to the
+// store configuration.
+func (s *Store) Record(ctx context.Context, events ...Event) error {
 	if len(events) == 0 {
 		return nil
-	}
-	if c == nil {
-		c = s.db
 	}
 	rows := make([]string, len(events))
 	args := make([]any, 0, len(events)*10)
@@ -71,7 +68,7 @@ func (s *Store) Record(ctx context.Context, c Conn, events ...Event) error {
 	if err != nil {
 		return err
 	}
-	if _, err := c.ExecContext(wctx, q, args...); err != nil {
+	if _, err := s.db.ExecContext(wctx, q, args...); err != nil {
 		return fmt.Errorf("record %s event of %s/%d: %w", events[0].Action, events[0].Module, events[0].Version, err)
 	}
 
@@ -83,33 +80,13 @@ type Journal []Event
 
 // Journal reads the journal of all modules without the content column.
 func (s *Store) Journal(ctx context.Context) (Journal, error) {
-	return s.journal(ctx, s.db, "")
-}
-
-// ModuleJournal reads the journal of one module through c.
-func (s *Store) ModuleJournal(ctx context.Context, c Conn, module string) (*ModuleState, error) {
-	j, err := s.journal(ctx, c, module)
-	if err != nil {
-		return nil, err
-	}
-
-	return j.Module(module), nil
-}
-
-func (s *Store) journal(ctx context.Context, c Conn, module string) (Journal, error) {
 	q := "SELECT module, version, action, file, checksum, error, event_at, duration_ms, applied_by, tool_version" +
-		" FROM " + sqlfile.QuoteName(s.cfg.Tables.Versions)
-	var args []any
-	if module != "" {
-		q += " WHERE module = ?"
-		args = append(args, module)
-	}
-	q += " ORDER BY module, version, event_at"
+		" FROM " + sqlfile.QuoteName(s.cfg.Tables.Versions) + " ORDER BY module, version, event_at"
 	rctx, err := s.readContext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := c.QueryContext(rctx, q, args...)
+	rows, err := s.db.QueryContext(rctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", s.cfg.Tables.Versions, err)
 	}
