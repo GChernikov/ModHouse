@@ -214,6 +214,7 @@ func (r *run) rollbackStep(ctx context.Context, a appliedVersion) (*RollbackStep
 	if step.SQL, err = sqlfile.Prepare(content, r.e.lookup()); err != nil {
 		return nil, false, fmt.Errorf("%s/%s: %w", a.module, a.event.File, err)
 	}
+	r.redactor().Add(content, r.e.lookup())
 
 	return step, true, nil
 }

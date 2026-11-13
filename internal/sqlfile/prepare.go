@@ -1,11 +1,15 @@
 package sqlfile
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
 )
@@ -119,4 +123,66 @@ func literalValue(body string) (string, []int) {
 	}
 
 	return b.String(), at
+}
+
+// Redactor hides the values of variables in text that leaves modhouse: the debug log of
+// statements, the errors of the server, which often repeat the statement, and the
+// failed events of the journal. Every value Prepare substituted in a file the Redactor
+// saw (Add) becomes its placeholder, as is and escaped as in a literal (once and
+// twice). Values shorter than redactMin are left: masking them would garble the text
+// around them more than it would hide. Safe for concurrent use.
+type Redactor struct {
+	mu       sync.Mutex
+	values   map[string]string // value → placeholder
+	replacer *strings.Replacer
+}
+
+// redactMin is the length from which a value is hidden.
+const redactMin = 4
+
+// Add registers the values of the placeholders of a raw file.
+func (r *Redactor) Add(raw string, lookup envsub.Lookup) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, p := range envsub.Scan(raw) {
+		v, ok := lookup(p.Name)
+		if !p.Valid || !ok || len(v) < redactMin {
+			continue
+		}
+		if r.values == nil {
+			r.values = make(map[string]string)
+		}
+		once := literalEscaper.Replace(v)
+		for _, s := range []string{v, once, literalEscaper.Replace(once)} {
+			if _, seen := r.values[s]; !seen {
+				r.values[s] = p.Text()
+				r.replacer = nil
+			}
+		}
+	}
+}
+
+// Redact returns s with the registered values replaced by their placeholders, the
+// longest first.
+func (r *Redactor) Redact(s string) string {
+	if r == nil {
+		return s
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.values) == 0 {
+		return s
+	}
+	if r.replacer == nil {
+		values := slices.SortedFunc(maps.Keys(r.values), func(a, b string) int {
+			return cmp.Or(len(b)-len(a), strings.Compare(a, b))
+		})
+		pairs := make([]string, 0, 2*len(values))
+		for _, v := range values {
+			pairs = append(pairs, v, r.values[v])
+		}
+		r.replacer = strings.NewReplacer(pairs...)
+	}
+
+	return r.replacer.Replace(s)
 }

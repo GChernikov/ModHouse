@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -44,6 +45,11 @@ func (e *LockTimeoutError) Error() string {
 // belongs to the holder (for example after a stale takeover).
 var ErrLockLost = errors.New("lock lost: the lock row was taken over by another run")
 
+// ErrLockExpired is the cancellation cause of a Lock context when no heartbeat of the
+// holder was confirmed for TTL: another run may have taken the lock over, so no further
+// statement is sent (CheckLock).
+var ErrLockExpired = fmt.Errorf("%w: no heartbeat confirmed within the lock TTL", ErrLockLost)
+
 // EnsureLockTable creates the KeeperMap lock table.
 func (s *Store) EnsureLockTable(ctx context.Context, keeperPathPrefix string) error {
 	if s.everywhere(ctx, s.cfg.Tables.Lock) {
@@ -71,10 +77,46 @@ PRIMARY KEY name`, sqlfile.QuoteName(s.cfg.Tables.Lock), s.onCluster(),
 type Lock struct {
 	s      *Store
 	owner  string
+	ttl    time.Duration
 	ctx    context.Context //nolint:containedctx // the heartbeat runs in the operation's context
 	cancel context.CancelCauseFunc
 	stop   chan struct{}
 	done   chan struct{}
+
+	mu sync.Mutex
+	// confirmed is when the last write of the row that was read back as the holder's
+	// was sent: the row cannot be stale (taken over) before confirmed + ttl.
+	confirmed time.Time
+}
+
+type lockKey struct{}
+
+// CheckLock returns an error when ctx is the context of a Lock (AcquireLock) whose
+// heartbeat was not confirmed for its TTL, and cancels the context with
+// ErrLockExpired: the process may have been paused (GC, SIGSTOP, a suspended VM) past
+// the TTL while another run took the lock over, and the heartbeat has not noticed yet.
+// Called before every statement of user SQL; a statement already sent is not fenced.
+func CheckLock(ctx context.Context) error {
+	l, ok := ctx.Value(lockKey{}).(*Lock)
+	if !ok || l.ttl <= 0 {
+		return nil
+	}
+	l.mu.Lock()
+	age := time.Since(l.confirmed)
+	l.mu.Unlock()
+	if age >= l.ttl {
+		l.cancel(ErrLockExpired)
+
+		return ErrLockExpired
+	}
+
+	return nil
+}
+
+func (l *Lock) confirm(at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.confirmed = at
 }
 
 // AcquireLock takes the lock (STATE_TABLES.md, "Protocol"): a strict-mode insert that
@@ -92,9 +134,10 @@ func (s *Store) AcquireLock(ctx context.Context, owner string, cfg LockConfig) (
 	deadline := time.Now().Add(cfg.Timeout)
 	lastOwner := ""
 	for vanished := 0; ; {
+		sent := time.Now()
 		insertErr := s.insertLock(ctx, owner)
 		if insertErr == nil {
-			l := s.startLock(ctx, owner, cfg.TTL, log)
+			l := s.startLock(ctx, owner, cfg.TTL, sent, log)
 
 			return l.ctx, l, nil
 		}
@@ -119,12 +162,13 @@ func (s *Store) AcquireLock(ctx context.Context, owner string, cfg LockConfig) (
 			continue
 		case cfg.TTL > 0 && row.age > cfg.TTL:
 			log.WarnContext(ctx, "taking over stale lock", "owner", row.owner, "heartbeat_age", row.age)
+			sent := time.Now()
 			took, err := s.takeOver(ctx, row, owner)
 			if err != nil {
 				return nil, nil, err
 			}
 			if took {
-				l := s.startLock(ctx, owner, cfg.TTL, log)
+				l := s.startLock(ctx, owner, cfg.TTL, sent, log)
 
 				return l.ctx, l, nil
 			}
@@ -216,10 +260,17 @@ func (s *Store) takeOver(ctx context.Context, r lockRow, owner string) (bool, er
 	}
 }
 
-func (s *Store) startLock(ctx context.Context, owner string, ttl time.Duration, log *slog.Logger) *Lock {
+func (s *Store) startLock(ctx context.Context, owner string, ttl time.Duration, sent time.Time,
+	log *slog.Logger,
+) *Lock {
 	lctx, cancel := context.WithCancelCause(ctx)
-	l := &Lock{s: s, owner: owner, ctx: lctx, cancel: cancel, stop: make(chan struct{}), done: make(chan struct{})}
-	interval := max(ttl/3, time.Second)
+	l := &Lock{
+		s: s, owner: owner, ttl: ttl, cancel: cancel, confirmed: sent,
+		stop: make(chan struct{}), done: make(chan struct{}),
+	}
+	l.ctx = context.WithValue(lctx, lockKey{}, l)
+	// A third of the TTL, so that a heartbeat is confirmed well within it (CheckLock).
+	interval := max(ttl/3, 100*time.Millisecond)
 	go l.heartbeat(interval, log) //nolint:contextcheck // runs in l.ctx, the context of the operation
 
 	return l
@@ -240,6 +291,7 @@ func (l *Lock) heartbeat(interval time.Duration, log *slog.Logger) {
 		}
 		q := "ALTER TABLE " + sqlfile.QuoteName(l.s.cfg.Tables.Lock) +
 			" UPDATE heartbeat_at = now64(3) WHERE name = ? AND owner = ?"
+		sent := time.Now()
 		_, herr := l.s.db.ExecContext(strict(l.ctx), q, lockName, l.owner)
 		row, found, err := l.s.lockRow(l.ctx)
 		switch {
@@ -250,6 +302,8 @@ func (l *Lock) heartbeat(interval time.Duration, log *slog.Logger) {
 			return
 		case herr != nil:
 			log.WarnContext(l.ctx, "lock heartbeat failed", "error", herr)
+		case err == nil:
+			l.confirm(sent)
 		}
 	}
 }

@@ -296,8 +296,10 @@ func TestFailedMigrationIsRetried(t *testing.T) {
 	install(t, f.engine(t))
 
 	f.fs["core/migrations/20260105000000_bad.sql"] = f.sql(
-		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS ok UInt8;\nSELECT no_such_function()")
-	if _, err := f.engine(t).Install(t.Context()); err == nil {
+		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS ok UInt8;\nSELECT no_such_function('${SECRET}')")
+	secret := modhouse.WithVars(modhouse.Vars{"SECRET": "s3cr3t-value"})
+	_, ierr := f.engine(t, secret).Install(t.Context())
+	if ierr == nil {
 		t.Fatal("bad migration applied")
 	}
 	var msg string
@@ -305,12 +307,17 @@ func TestFailedMigrationIsRetried(t *testing.T) {
 		"SETTINGS select_sequential_consistency = 1").Scan(&msg); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(msg, "no_such_function") {
-		t.Fatalf("failed event error %q", msg)
+	// The server repeats the statement; the value of the variable is hidden in the
+	// journal and in the error.
+	for _, m := range []string{msg, ierr.Error()} {
+		if !strings.Contains(m, "no_such_function") || !strings.Contains(m, "${SECRET}") ||
+			strings.Contains(m, "s3cr3t") {
+			t.Fatalf("failed event error %q", m)
+		}
 	}
 
 	f.fs["core/migrations/20260105000000_bad.sql"] = f.sql("ALTER TABLE users%s ADD COLUMN IF NOT EXISTS ok UInt8")
-	install(t, f.engine(t))
+	install(t, f.engine(t, secret))
 	events := f.events(t)
 	want(t, "last events", events[len(events)-2:], []string{
 		"core/20260105000000 failed", "core/20260105000000 executed",
@@ -685,7 +692,7 @@ func TestStaleLockTakeover(t *testing.T) {
 	if !f.env.IsCluster() {
 		t.Skip("the Keeper lock needs cluster topology")
 	}
-	eng := f.engine(t, modhouse.WithLock(modhouse.LockConfig{TTL: time.Second, Timeout: 10 * time.Second}))
+	eng := f.engine(t, modhouse.WithLock(modhouse.LockConfig{TTL: 10 * time.Second, Timeout: 10 * time.Second}))
 	if _, err := eng.Unlock(t.Context()); err != nil { // creates nothing, lock table absent
 		t.Fatal(err)
 	}

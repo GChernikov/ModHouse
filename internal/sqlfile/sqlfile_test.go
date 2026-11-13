@@ -428,3 +428,27 @@ func TestSlashComment(t *testing.T) {
 		t.Fatalf("statements: %+v", st)
 	}
 }
+
+func TestRedactor(t *testing.T) {
+	lookup := envsub.MapLookup(map[string]string{"P": `co'h\use`, "BROKERS": "k:9092", "N": "1", "PP": "co'h"})
+	var r *Redactor
+	if got := r.Redact("x"); got != "x" {
+		t.Fatalf("nil: %s", got)
+	}
+	r = &Redactor{}
+	src := "PASSWORD '${P}' ${BROKERS} ${N} ${PP} QUERY 'p = \\'${P}\\''"
+	r.Add(src, lookup)
+	r.Add("${MISSING} ${", lookup)
+	sql, err := Expand(src, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The longest value first: co'h is a prefix of co'h\use. N is too short to hide.
+	want := "PASSWORD '${P}' ${BROKERS} 1 ${PP} QUERY 'p = \\'${P}\\''"
+	if got := r.Redact(sql); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if got := r.Redact("code: 62, Syntax error: " + `co'h\use`); got != "code: 62, Syntax error: ${P}" {
+		t.Errorf("error: %s", got)
+	}
+}

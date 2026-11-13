@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"slices"
@@ -139,5 +140,22 @@ func TestParseDDLEntry(t *testing.T) {
 	quoted := `log_comment = '{"tool":"modhouse","database":"it\'s"}'`
 	if _, ok := parseDDLEntry(entry(quoted), "it's"); !ok {
 		t.Error("a database with a quote is not recognized")
+	}
+}
+
+func TestCheckLock(t *testing.T) {
+	if err := CheckLock(t.Context()); err != nil {
+		t.Fatalf("no lock: %v", err)
+	}
+	lctx, cancel := context.WithCancelCause(t.Context())
+	l := &Lock{ttl: time.Minute, cancel: cancel, confirmed: time.Now()}
+	ctx := context.WithValue(lctx, lockKey{}, l)
+	if err := CheckLock(ctx); err != nil || ctx.Err() != nil {
+		t.Fatalf("fresh: %v, %v", err, ctx.Err())
+	}
+	// No heartbeat confirmed for the TTL (the process was paused): the run stops.
+	l.confirm(time.Now().Add(-time.Minute))
+	if err := CheckLock(ctx); !errors.Is(err, ErrLockLost) || !errors.Is(context.Cause(ctx), ErrLockExpired) {
+		t.Fatalf("expired: %v, cause %v", err, context.Cause(ctx))
 	}
 }

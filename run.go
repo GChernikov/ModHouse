@@ -27,6 +27,8 @@ type run struct {
 	srv   *server.Info
 	st    *state.Store
 	objs  *objectSet // objects(), computed once
+	// redact hides the values of the variables of the prepared files (redactor()).
+	redact *sqlfile.Redactor
 }
 
 // validation tells begin whether to validate the selection first.
@@ -112,8 +114,18 @@ func (r *run) prepare(f *File) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", f.Path, err)
 	}
+	r.redactor().Add(string(f.Content), r.e.lookup())
 
 	return sql, nil
+}
+
+// redactor returns the Redactor of the values substituted by the run.
+func (r *run) redactor() *sqlfile.Redactor {
+	if r.redact == nil {
+		r.redact = &sqlfile.Redactor{}
+	}
+
+	return r.redact
 }
 
 // applySettings are set on every statement of user SQL where the server knows them,
@@ -129,7 +141,9 @@ func (r *run) runner() *runner.Runner {
 		}
 	}
 
-	return &runner.Runner{DB: r.e.db, State: r.st, Settings: settings, Logger: r.e.opts.logger}
+	return &runner.Runner{
+		DB: r.e.db, State: r.st, Settings: settings, Logger: r.e.opts.logger, Redact: r.redactor(),
+	}
 }
 
 // snapshot is the state read from the database.

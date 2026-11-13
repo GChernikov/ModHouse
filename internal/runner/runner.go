@@ -32,6 +32,9 @@ type Runner struct {
 	Settings clickhouse.Settings
 	// Logger receives every executed statement at debug level.
 	Logger *slog.Logger
+	// Redact hides the values of variables in the logged statements and in errors
+	// (sqlfile.Redactor); nil logs and returns them as they are.
+	Redact *sqlfile.Redactor
 }
 
 // Script is a prepared SQL file.
@@ -117,16 +120,32 @@ func (r *Runner) exec(ctx context.Context, name, src string, section sqlfile.Sec
 		if err := ctx.Err(); err != nil {
 			return err //nolint:wrapcheck // the cause of the stop
 		}
+		if err := state.CheckLock(ctx); err != nil {
+			return err //nolint:wrapcheck // the cause of the stop
+		}
 		if r.Logger != nil {
-			r.Logger.DebugContext(ctx, "statement", "file", name, "index", i+1, "line", s.line, "sql", s.text)
+			r.Logger.DebugContext(ctx, "statement", "file", name, "index", i+1, "line", s.line,
+				"sql", r.Redact.Redact(s.text))
 		}
 		if _, err := r.DB.ExecContext(ctx, s.text); err != nil {
-			return fmt.Errorf("statement %d of %d (line %d): %w", i+1, len(stmts), s.line, err)
+			return fmt.Errorf("statement %d of %d (line %d): %w", i+1, len(stmts), s.line,
+				&redacted{err: err, redact: r.Redact})
 		}
 	}
 
 	return nil
 }
+
+// redacted is an error of the server with the values of variables hidden in its text
+// (the server often repeats the statement); errors.Is and errors.As see the original.
+type redacted struct {
+	err    error
+	redact *sqlfile.Redactor
+}
+
+func (e *redacted) Error() string { return e.redact.Redact(e.err.Error()) }
+
+func (e *redacted) Unwrap() error { return e.err }
 
 type statement struct {
 	text string
