@@ -1,5 +1,7 @@
 // Package cli provides the modhouse command-line interface as a reusable cobra command,
-// so that wrappers can add their own commands, rules and hooks.
+// so that wrappers can add their own rules (WithRules), engine options
+// (WithEngineOptions) and commands; a command of a wrapper gets the config and the Engine
+// of the invocation with Config and Engine.
 package cli
 
 import (
@@ -12,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/gchernikov/modhouse"
+	"github.com/gchernikov/modhouse/config"
 	"github.com/gchernikov/modhouse/internal/server"
 )
 
@@ -86,8 +89,12 @@ func NewRootCommand(opts ...Option) *cobra.Command {
 	pf.StringVar(&a.flags.LogFormat, "log-format", envOr("MODHOUSE_LOG_FORMAT", "text"), "text | json")
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		a.configExplicit = cmd.Flags().Changed("config") || os.Getenv("MODHOUSE_CONFIG") != ""
+		if err := a.initLogger(cmd.ErrOrStderr()); err != nil {
+			return err
+		}
+		cmd.SetContext(context.WithValue(cmd.Context(), appKey{}, a))
 
-		return a.initLogger(cmd.ErrOrStderr())
+		return nil
 	}
 
 	root.AddCommand(
@@ -111,6 +118,48 @@ func NewRootCommand(opts ...Option) *cobra.Command {
 	)
 
 	return root
+}
+
+// appKey is the context key of the app of an invocation.
+type appKey struct{}
+
+var errNoRoot = errors.New("not run by a root command of cli.NewRootCommand")
+
+// fromCommand returns the app of the invocation of cmd.
+func fromCommand(cmd *cobra.Command) (*app, error) {
+	if ctx := cmd.Context(); ctx != nil {
+		if a, ok := ctx.Value(appKey{}).(*app); ok {
+			return a, nil
+		}
+	}
+
+	return nil, errNoRoot
+}
+
+// Config returns the config of the invocation of cmd, a command a wrapper added to the
+// root command of NewRootCommand: modhouse.yaml (--config) with the MODHOUSE_* variables
+// and --dsn applied. It needs the PersistentPreRunE of the root command, so cmd must
+// not define its own.
+func Config(cmd *cobra.Command) (*config.Config, error) {
+	a, err := fromCommand(cmd)
+	if err != nil {
+		return nil, err
+	}
+
+	return a.config()
+}
+
+// Engine returns the Engine of the project of the invocation of cmd (see Config) with
+// the options of the config and of the root command (WithRules, WithEngineOptions) and
+// the logger of --log-level / --log-format; with connect it also opens the database,
+// which close releases.
+func Engine(cmd *cobra.Command, connect bool) (*modhouse.Engine, func(), error) {
+	a, err := fromCommand(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return a.engine(cmd.Context(), connect)
 }
 
 // Execute runs the command and maps the result to an exit code: ExitError carries its

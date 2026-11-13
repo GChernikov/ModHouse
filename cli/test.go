@@ -182,6 +182,7 @@ func (a *app) consistencyCommand() *cobra.Command {
 		sel      selection
 		baseRef  string
 		isolated bool
+		parallel int
 	)
 	cmd := &cobra.Command{
 		Use:   "consistency --base-ref REF",
@@ -198,7 +199,7 @@ func (a *app) consistencyCommand() *cobra.Command {
 			defer func() { err = errors.Join(err, closeAdmin()) }()
 			cons := &modhousetest.Consistency{
 				Base: env.base, Head: env.head, Options: a.engineOptions(env.cfg), Modules: sel.modules,
-				SkipTags: sel.skipTags, Isolated: isolated, NewDatabase: env.newDatabase,
+				SkipTags: sel.skipTags, Isolated: isolated, Parallel: parallel, NewDatabase: env.newDatabase,
 			}
 			rep, err := cons.Check(cmd.Context())
 			if err != nil {
@@ -218,6 +219,8 @@ func (a *app) consistencyCommand() *cobra.Command {
 	cmd.Flags().StringVar(&baseRef, "base-ref", "", "git ref to compare with, e.g. origin/main (required)")
 	cmd.Flags().BoolVar(&isolated, "isolated", false, "check every module in its own scratch databases "+
 		"with only its dependencies (slower; catches a dependency on a module not in depends_on)")
+	cmd.Flags().IntVar(&parallel, "parallel", modhousetest.DefaultParallel,
+		"modules checked at the same time with --isolated")
 	_ = cmd.MarkFlagRequired("base-ref")
 
 	return cmd

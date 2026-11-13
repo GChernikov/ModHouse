@@ -29,8 +29,8 @@ type ModuleStatus struct {
 	Repeatables []*RepeatableStatus `json:"repeatables"`
 }
 
-// Event is the latest journal event of a version.
-type Event struct {
+// JournalEvent is the latest journal event of a version.
+type JournalEvent struct {
 	Action      string    `json:"action"`
 	EventAt     time.Time `json:"event_at"`
 	AppliedBy   string    `json:"applied_by"`
@@ -40,9 +40,9 @@ type Event struct {
 
 // AppliedMigration is an applied version with its latest event.
 type AppliedMigration struct {
-	Version int64  `json:"version"`
-	File    string `json:"file"`
-	Event   Event  `json:"event"`
+	Version int64        `json:"version"`
+	File    string       `json:"file"`
+	Event   JournalEvent `json:"event"`
 	// Edited: the file changed after it was applied.
 	Edited bool `json:"edited,omitempty"`
 	// MissingFile: the version is recorded but the module has no file for it.
@@ -52,9 +52,9 @@ type AppliedMigration struct {
 // PendingMigration is a migration file that is not applied, with the latest failed or
 // rollback event when there is one.
 type PendingMigration struct {
-	Version int64  `json:"version"`
-	Path    string `json:"path"`
-	Event   *Event `json:"event,omitempty"`
+	Version int64         `json:"version"`
+	Path    string        `json:"path"`
+	Event   *JournalEvent `json:"event,omitempty"`
 }
 
 // RepeatableStatus compares the recorded checksum of a repeatable with its file.
@@ -135,8 +135,8 @@ func moduleStatus(m *Module, snap *snapshot) *ModuleStatus {
 	return st
 }
 
-func event(e state.Event) *Event {
-	return &Event{
+func event(e state.Event) *JournalEvent {
+	return &JournalEvent{
 		Action: string(e.Action), EventAt: e.EventAt, AppliedBy: e.AppliedBy, ToolVersion: e.ToolVersion,
 		Error: e.Error,
 	}

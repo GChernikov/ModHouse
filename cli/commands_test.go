@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 
 	"github.com/gchernikov/modhouse"
 	"github.com/gchernikov/modhouse/cli"
@@ -232,5 +235,44 @@ func TestCheckNeedsBaseRefAndTestEnvironment(t *testing.T) {
 	if code, _, errOut := run(t, "--config", cfg, "--dsn", "clickhouse://localhost:1/x", "check", "--base-ref",
 		"HEAD"); code != cli.ExitCodeError || !strings.Contains(errOut, "not a test environment") {
 		t.Errorf("without test_environment: %d %s", code, errOut)
+	}
+}
+
+// TestWrapperCommand: a command added by a wrapper gets the config and the Engine of the
+// invocation; outside a root command it gets an error.
+func TestWrapperCommand(t *testing.T) {
+	cfg := project(t, shop)
+	var stdout, stderr bytes.Buffer
+	root := cli.NewRootCommand(cli.WithRules(customRule{}))
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.AddCommand(&cobra.Command{
+		Use: "modules",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := cli.Config(cmd)
+			if err != nil {
+				return err
+			}
+			eng, done, err := cli.Engine(cmd, false)
+			if err != nil {
+				return err
+			}
+			defer done()
+			p, err := eng.Load()
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), c.ModulesDir, len(p.Modules))
+
+			return err
+		},
+	})
+	root.SetArgs([]string{"--config", cfg, "modules"})
+	if code := cli.Execute(t.Context(), root); code != cli.ExitCodeOK || strings.TrimSpace(stdout.String()) != "modules 2" {
+		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
+	}
+
+	if _, err := cli.Config(&cobra.Command{}); err == nil {
+		t.Fatal("Config outside a root command")
 	}
 }
