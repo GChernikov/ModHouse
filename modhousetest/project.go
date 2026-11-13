@@ -117,37 +117,37 @@ func (p *Project) Check(ctx context.Context) (*ProjectReport, error) {
 	rep := &ProjectReport{Steps: []Step{
 		{Name: StepValidate}, {Name: StepInstall}, {Name: StepTest}, {Name: StepConsistency},
 	}}
-	var dropErr error
-	for i := range rep.Steps {
-		s := &rep.Steps[i]
-		if i > 0 && rep.Steps[i-1].Status != StatusOK {
-			s.Status = StatusNotRun
+	validate, install, test, consistency := &rep.Steps[0], &rep.Steps[1], &rep.Steps[2], &rep.Steps[3]
 
-			continue
-		}
-		switch s.Name {
-		case StepValidate:
-			p.validate(ctx, s)
-		case StepInstall:
-			db, drop, err := p.NewDatabase(ctx)
-			if err != nil {
-				s.fail(err)
+	if p.validate(ctx, validate); validate.Status != StatusOK {
+		return rep.notRun(), nil
+	}
+	db, drop, err := p.NewDatabase(ctx)
+	if err != nil {
+		install.fail(err)
 
-				break
-			}
-			p.install(ctx, s, db)
-			if s.Status == StatusOK {
-				p.test(ctx, &rep.Steps[i+1], db)
-			}
-			dropErr = drop()
-		case StepTest:
-			// run with the install, on its database
-		case StepConsistency:
-			p.consistency(ctx, s)
+		return rep.notRun(), nil
+	}
+	if p.install(ctx, install, db); install.Status == StatusOK {
+		p.test(ctx, test, db)
+	}
+	dropErr := drop()
+	if test.Status == StatusOK {
+		p.consistency(ctx, consistency)
+	}
+
+	return rep.notRun(), dropErr
+}
+
+// notRun marks the steps that did not run (a step before them did not pass).
+func (r *ProjectReport) notRun() *ProjectReport {
+	for i := range r.Steps {
+		if r.Steps[i].Status == "" {
+			r.Steps[i].Status = StatusNotRun
 		}
 	}
 
-	return rep, dropErr
+	return r
 }
 
 // RunProject runs Project inside a Go test: every step is a subtest, with the modules and
