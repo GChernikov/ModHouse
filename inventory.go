@@ -4,8 +4,8 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/gchernikov/modhouse/internal/graph"
 	"github.com/gchernikov/modhouse/internal/project"
-	"github.com/gchernikov/modhouse/internal/rules"
 )
 
 // Inventory is the part of the project model that database-level checks need
@@ -56,7 +56,7 @@ func (e *Engine) Inventory(opts ...RunOption) (*Inventory, error) {
 			}
 		}
 	}
-	g := rules.Graph(p)
+	g := graph.Modules(p)
 	for _, name := range order {
 		m := p.Module(name)
 		inv.Modules = append(inv.Modules, InventoryModule{

@@ -32,8 +32,6 @@ type Runner struct {
 	// Settings are set on every statement of user SQL (state.DDLSettings plus the
 	// apply settings of the run).
 	Settings clickhouse.Settings
-	// Database is recorded with the file in the log_comment of every statement.
-	Database string
 	// Logger receives goose's records, including every executed statement, at debug level.
 	Logger *slog.Logger
 }
@@ -144,7 +142,7 @@ func (r *Runner) provider(fsys fstest.MapFS, store database.Store) (*goose.Provi
 func (r *Runner) context(ctx context.Context, name string) context.Context {
 	settings := make(clickhouse.Settings, len(r.Settings)+1)
 	maps.Copy(settings, r.Settings)
-	settings[state.CommentSetting] = state.Marker(r.Database, name)
+	settings[state.CommentSetting] = state.Marker(r.State.Database(), name)
 
 	return clickhouse.Context(ctx, clickhouse.WithSettings(settings))
 }

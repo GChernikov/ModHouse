@@ -110,6 +110,9 @@ func New(db *sql.DB, cfg Config) *Store {
 // Tables returns the state table names.
 func (s *Store) Tables() Tables { return s.cfg.Tables }
 
+// Database returns the connection database (Config.Database).
+func (s *Store) Database() string { return s.cfg.Database }
+
 // OutputModeSetting is the setting modhouse fixes to 'throw' on a cluster, so that an
 // ON CLUSTER statement is done only when every host has executed it.
 const OutputModeSetting = "distributed_ddl_output_mode"

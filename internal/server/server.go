@@ -245,12 +245,10 @@ WHERE name IN ('default_replica_path', 'default_replica_name')`, args...)
 	return out, rows.Err()
 }
 
-// ErrNoCheckGrant is returned by checkGrant when the server has no CHECK GRANT.
-var ErrNoCheckGrant = errors.New("CHECK GRANT is not supported by the server")
-
 // checkGrant reports whether the current user has the privilege on the target
-// (CHECK GRANT, roles included), e.g. checkGrant(ctx, c, "CREATE TABLE", "db", "t").
-// An empty table means every table of the database.
+// (CHECK GRANT, roles included; every supported version has it), e.g.
+// checkGrant(ctx, c, "CREATE TABLE", "db", "t"). An empty table means every table of
+// the database.
 func checkGrant(ctx context.Context, c Conn, privilege, database, table string) (bool, error) {
 	target := sqlfile.QuoteName(database) + ".*"
 	if table != "" {
@@ -258,10 +256,6 @@ func checkGrant(ctx context.Context, c Conn, privilege, database, table string) 
 	}
 	var ok uint8
 	if err := c.QueryRowContext(ctx, "CHECK GRANT "+privilege+" ON "+target).Scan(&ok); err != nil {
-		if chsql.Is(err, chsql.SyntaxError) {
-			return false, ErrNoCheckGrant
-		}
-
 		return false, fmt.Errorf("check grant %s on %s: %w", privilege, target, err)
 	}
 
@@ -480,8 +474,6 @@ func checkGrants(ctx context.Context, c Conn, grants []Grant) ([]Problem, error)
 		seen[g] = true
 		ok, err := checkGrant(ctx, c, g.Privilege, g.Database, g.Table)
 		switch {
-		case errors.Is(err, ErrNoCheckGrant):
-			return out, nil
 		case err != nil:
 			return nil, err
 		case !ok:

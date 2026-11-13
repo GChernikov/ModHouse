@@ -111,6 +111,16 @@ func TestLineDiff(t *testing.T) {
 	if LineDiff(a, a) != "" {
 		t.Fatal("equal input")
 	}
+	for _, c := range []struct{ a, b, want string }{
+		{"x\ny", "w\nx\ny\nz", "+ w\n  x\n  y\n+ z"},
+		{"w\nx\ny", "x", "- w\n  x\n- y"},
+		{"a\nb", "c\nd", "- a\n- b\n+ c\n+ d"},
+		{"", "a", "- \n+ a"},
+	} {
+		if got := LineDiff(c.a, c.b); got != c.want {
+			t.Errorf("LineDiff(%q, %q)\n got %q\nwant %q", c.a, c.b, got, c.want)
+		}
+	}
 }
 
 func TestKindOf(t *testing.T) {

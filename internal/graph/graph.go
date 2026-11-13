@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/gchernikov/modhouse/internal/project"
 )
 
 // Graph maps a node to the nodes it depends on.
@@ -204,4 +206,17 @@ func (h *nameHeap) Pop() any {
 	*h = old[:len(old)-1]
 
 	return n
+}
+
+// Modules returns the dependency graph of the modules of p; for duplicate names the first
+// module wins.
+func Modules(p *project.Project) Graph {
+	g := make(Graph, len(p.Modules))
+	for _, m := range p.Modules {
+		if _, ok := g[m.Name]; !ok {
+			g[m.Name] = m.DependsOn
+		}
+	}
+
+	return g
 }

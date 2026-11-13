@@ -129,7 +129,7 @@ func (r *run) runner() *goose.Runner {
 		}
 	}
 
-	return &goose.Runner{DB: r.e.db, State: r.st, Settings: settings, Database: r.srv.Database, Logger: r.e.opts.logger}
+	return &goose.Runner{DB: r.e.db, State: r.st, Settings: settings, Logger: r.e.opts.logger}
 }
 
 // snapshot is the state read from the database.

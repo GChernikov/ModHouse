@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/graph"
 	"github.com/gchernikov/modhouse/internal/loader"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/rules"
@@ -125,7 +126,7 @@ func (e *Engine) rules() []Rule {
 // and their install order. On a dependency cycle the order falls back to name order;
 // the cycle itself is reported by rule module_graph.
 func selectModules(p *Project, names []string) (map[string]bool, []string, error) {
-	g := rules.Graph(p)
+	g := graph.Modules(p)
 	var selected map[string]bool
 	if len(names) > 0 {
 		selected = g.Closure(names...)
@@ -147,7 +148,7 @@ func selectModules(p *Project, names []string) (map[string]bool, []string, error
 // InstallOrder returns the modules of the project (or the given ones with their
 // dependencies) in install order: dependencies first, ties broken by name.
 func InstallOrder(p *Project, modules ...string) ([]string, error) {
-	g := rules.Graph(p)
+	g := graph.Modules(p)
 	for _, n := range modules {
 		if _, ok := g[n]; !ok {
 			return nil, &UnknownModuleError{Name: n}
