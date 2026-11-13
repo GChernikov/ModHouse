@@ -76,6 +76,30 @@ test-fault:
 test-corpus:
 	$(V)$(TEST_ENV) go test -tags integration,corpus -count=1 -timeout 45m -v -run '^TestCorpus$$' .
 
+# cover: coverage of unit, integration, fault and e2e tests (the binary built with
+# -cover) of every package, on both topologies of CH_VERSION (own compose projects); the
+# profile is coverage.out, the total on stdout (per function: go tool cover -func
+# coverage.out).
+.PHONY: cover cover-env
+cover:
+	$(V)rm -rf coverage.out .cover; mkdir -p .cover/e2e; status=0; \
+	CGO_ENABLED=0 go build -cover -coverpkg=./... -o .cover/modhouse ./cmd/modhouse; \
+	for t in single cluster; do \
+		$(MAKE) --no-print-directory cover-env TOPOLOGY=$$t PROJECT_SUFFIX=cover PORT_OFFSET=500 || status=$$?; \
+	done; \
+	go tool covdata textfmt -i=.cover/e2e -o .cover/e2e.out; \
+	{ echo "mode: set"; grep -hv '^mode:' .cover/*.out; } > coverage.out; rm -rf .cover; \
+	go tool cover -func coverage.out | tail -1; exit $$status
+cover-env:
+	$(V)$(MAKE) --no-print-directory up; status=0; \
+	$(TEST_ENV) go test -tags integration -count=1 -coverpkg=./... -coverprofile=.cover/$(TOPOLOGY).out ./... \
+		|| status=$$?; \
+	if [ $(TOPOLOGY) = cluster ]; then $(TEST_ENV) go test -tags integration,fault -count=1 -coverpkg=./... \
+		-coverprofile=.cover/fault.out -run '^TestPartialOnCluster$$' . || status=$$?; fi; \
+	$(TEST_ENV) GOCOVERDIR=$(abspath .cover/e2e) MODHOUSE_BIN=$(abspath .cover/modhouse) \
+		go test -tags e2e -count=1 ./e2e/... || status=$$?; \
+	$(MAKE) --no-print-directory down; exit $$status
+
 .PHONY: test-e2e test-e2e-run
 test-e2e: build
 	$(V)$(MAKE) --no-print-directory test-e2e-run

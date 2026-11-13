@@ -473,6 +473,44 @@ func TestRollbackWithoutVars(t *testing.T) {
 	}
 }
 
+// TestRollbackRefusals: rollback and reapply refuse, before anything runs, a database
+// without state, a version that is not applied or applied in a module not selected, a
+// module with nothing applied and a version whose file is gone (reapply).
+func TestRollbackRefusals(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.fs["extra/module.yaml"] = file("depends_on: [core]\n")
+	ctx := t.Context()
+	refused := func(what string, err error, target any, text string) {
+		t.Helper()
+		if !errors.As(err, target) || !strings.Contains(err.Error(), text) {
+			t.Errorf("%s: want %T with %q, got %v", what, target, text, err)
+		}
+	}
+	_, err := f.engine(t).Rollback(ctx, 0)
+	if !errors.Is(err, modhouse.ErrNotManaged) {
+		t.Fatalf("fresh database: want ErrNotManaged, got %v", err)
+	}
+
+	install(t, f.engine(t))
+	events := f.events(t)
+	var notApplied *modhouse.NotAppliedError
+	_, err = f.engine(t).Rollback(ctx, 20990101000000)
+	refused("unknown version", err, &notApplied, "version 20990101000000 is not applied")
+	_, err = f.engine(t).Rollback(ctx, 20260103000000, modhouse.Modules("core"))
+	refused("another module", err, &notApplied, `applied in module "reports"`)
+	_, err = f.engine(t).Reapply(ctx, 0)
+	refused("reapply without a version", err, &notApplied, "version 0 is not applied")
+	if _, err = f.engine(t).Rollback(ctx, 0, modhouse.Modules("extra")); !errors.Is(err, modhouse.ErrNothingToRollBack) {
+		t.Errorf("empty module: want ErrNothingToRollBack, got %v", err)
+	}
+	delete(f.fs, "reports/migrations/20260103000000_daily.sql")
+	var missing *modhouse.MissingFileError
+	_, err = f.engine(t).Reapply(ctx, 20260103000000)
+	refused("reapply of a deleted file", err, &missing, `module "reports" has no migration file of version 20260103000000`)
+	want(t, "events after the refusals", f.events(t), events)
+}
+
 // TestConcurrentInstall: two runs on a fresh and on an adoptable database; exactly one
 // applies, the other waits for the lock, re-plans and finds nothing to do.
 func TestConcurrentInstall(t *testing.T) {

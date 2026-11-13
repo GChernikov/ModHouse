@@ -4,11 +4,26 @@ package state_test
 
 import (
 	"database/sql"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/state"
 )
+
+// config is the state configuration of the topology of env, tables v, r and l.
+func config(env chtest.Env) state.Config {
+	cfg := state.Config{
+		Tables: state.Tables{Versions: "v", Repeatables: "r", Lock: "l"}, Engine: "MergeTree", AppliedBy: "test",
+	}
+	if env.IsCluster() {
+		cfg.Cluster, cfg.InsertQuorum = env.Cluster, 2
+		cfg.Engine = "ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/{table}', '{replica}')"
+	}
+
+	return cfg
+}
 
 // TestRepeatedEventsAreKept: the journal and the repeatables table get identical rows
 // again (executed → rollback → executed with the same duration; checksum A → B → A).
@@ -17,15 +32,8 @@ import (
 func TestRepeatedEventsAreKept(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	cfg := state.Config{
-		Tables: state.Tables{Versions: "v", Repeatables: "r", Lock: "l"}, Engine: "MergeTree", AppliedBy: "test",
-	}
-	if env.IsCluster() {
-		cfg.Cluster, cfg.InsertQuorum = env.Cluster, 2
-		cfg.Engine = "ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/{table}', '{replica}')"
-	}
 	db := chtest.Database(t, env)
-	st := state.New(db, cfg)
+	st := state.New(db, config(env))
 	ctx := t.Context()
 	if err := st.Ensure(ctx); err != nil {
 		t.Fatal(err)
@@ -70,19 +78,51 @@ func TestEnsureUnderNullableProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	cfg := state.Config{
-		Tables: state.Tables{Versions: "v", Repeatables: "r", Lock: "l"}, Engine: "MergeTree", AppliedBy: "test",
-	}
-	if env.IsCluster() {
-		cfg.Cluster = env.Cluster
-		cfg.Engine = "ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/{table}', '{replica}')"
-	}
-	if err := state.New(db, cfg).Ensure(t.Context()); err != nil {
+	if err := state.New(db, config(env)).Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	var nullable uint64
 	if err := db.QueryRowContext(t.Context(), "SELECT count() FROM system.columns WHERE database = currentDatabase() "+
 		"AND type LIKE '%Nullable%'").Scan(&nullable); err != nil || nullable != 0 {
 		t.Fatalf("Nullable columns in the state tables: %d %v", nullable, err)
+	}
+}
+
+// TestEnsureAddsMissingColumns: state tables of an older release (columns missing) get
+// the columns of this one, and events are recorded and read back with them.
+func TestEnsureAddsMissingColumns(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	db := chtest.Database(t, env)
+	st := state.New(db, config(env))
+	ctx := t.Context()
+	if err := st.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"ALTER TABLE v%s DROP COLUMN tool_version, DROP COLUMN duration_ms",
+		"ALTER TABLE r%s DROP COLUMN tool_version",
+	} {
+		if _, err := db.ExecContext(ctx, fmt.Sprintf(q, env.OnCluster())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Record(ctx, state.Event{
+		Module: "shop", Version: 1, Action: state.Executed, File: "1_a.sql", Duration: 1500 * time.Millisecond,
+		ToolVersion: "t1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var ms uint64
+	var tool string
+	if err := db.QueryRowContext(ctx, "SELECT duration_ms, tool_version FROM v").Scan(&ms, &tool); err != nil ||
+		ms != 1500 || tool != "t1" {
+		t.Fatalf("duration_ms %d, tool_version %q: %v", ms, tool, err)
+	}
+	if err := st.RecordRepeatable(ctx, "shop", "v", "c"); err != nil {
+		t.Fatal(err)
 	}
 }
