@@ -37,7 +37,9 @@ func project(t *testing.T, files map[string]string) string {
 func run(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	cmd := cli.NewRootCommand(cli.WithOutput(&stdout, &stderr))
+	cmd := cli.NewRootCommand()
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
 	cmd.SetArgs(args)
 	code := cli.Execute(context.Background(), cmd)
 

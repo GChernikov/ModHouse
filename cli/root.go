@@ -41,7 +41,8 @@ type settings struct {
 	engine []modhouse.Option
 }
 
-// WithOutput sets the writers for regular and error output (defaults: os.Stdout, os.Stderr).
+// WithOutput sets the writers for regular and error output (defaults: os.Stdout,
+// os.Stderr), as SetOut and SetErr of the root command do.
 func WithOutput(stdout, stderr io.Writer) Option {
 	return func(s *settings) {
 		s.stdout = stdout
@@ -62,7 +63,7 @@ func WithEngineOptions(opts ...modhouse.Option) Option {
 
 // NewRootCommand builds the modhouse root command with all built-in subcommands.
 func NewRootCommand(opts ...Option) *cobra.Command {
-	s := &settings{stdout: os.Stdout, stderr: os.Stderr}
+	s := &settings{}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -86,7 +87,7 @@ func NewRootCommand(opts ...Option) *cobra.Command {
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		a.configExplicit = cmd.Flags().Changed("config") || os.Getenv("MODHOUSE_CONFIG") != ""
 
-		return a.initLogger()
+		return a.initLogger(cmd.ErrOrStderr())
 	}
 
 	root.AddCommand(

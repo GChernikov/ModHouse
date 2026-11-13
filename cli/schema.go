@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/gchernikov/modhouse"
+	"github.com/gchernikov/modhouse/config"
 	"github.com/gchernikov/modhouse/internal/gitref"
 	"github.com/gchernikov/modhouse/internal/project"
 )
@@ -24,12 +25,19 @@ func (a *app) dumpCommand() *cobra.Command {
 		Short: "Generate schema/ and schema.lock of a module from the live database",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *modhouse.Engine) error {
+			c, err := a.config()
+			if err != nil {
+				return err
+			}
 			d, err := eng.Dump(cmd.Context(), module, modhouse.Objects(objects...))
 			if err != nil {
 				return err
 			}
+			if out, err = saveDump(c, eng, d, out); err != nil {
+				return err
+			}
 
-			return a.writeDump(eng, d, out)
+			return a.output(cmd, d, func(w io.Writer) { printDump(w, d, out) })
 		}),
 	}
 	f := cmd.Flags()
@@ -43,25 +51,15 @@ func (a *app) dumpCommand() *cobra.Command {
 	return cmd
 }
 
-// writeDump writes the dump into out (default: schema/ of the module) and schema.lock
-// next to it.
-func (a *app) writeDump(eng *modhouse.Engine, d *modhouse.Dump, out string) error {
-	out, err := a.saveDump(eng, d, out)
-	if err != nil {
-		return err
-	}
-
-	return a.output(d, func(w io.Writer) { printDump(w, d, out) }, "json")
-}
-
-// saveDump writes the dump and returns the schema directory written.
-func (a *app) saveDump(eng *modhouse.Engine, d *modhouse.Dump, out string) (string, error) {
+// saveDump writes the dump into out (default: schema/ of the module) and schema.lock
+// next to it; it returns the schema directory written.
+func saveDump(c *config.Config, eng *modhouse.Engine, d *modhouse.Dump, out string) (string, error) {
 	if out == "" {
 		p, err := eng.Load()
 		if err != nil {
 			return "", err
 		}
-		out = filepath.Join(a.cfg.ModulesPath(), p.Module(d.Module).Dir, project.SchemaDir)
+		out = filepath.Join(c.ModulesPath(), p.Module(d.Module).Dir, project.SchemaDir)
 	}
 
 	return out, d.Write(out, filepath.Join(filepath.Dir(out), project.LockFile))
@@ -101,7 +99,7 @@ func (a *app) diffCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.output(rep, func(w io.Writer) { printDiff(w, rep) }, "json"); err != nil {
+			if err := a.output(cmd, rep, func(w io.Writer) { printDiff(w, rep) }); err != nil {
 				return err
 			}
 			if !rep.OK() {
@@ -143,8 +141,8 @@ func (a *app) schemaCommand() *cobra.Command {
 			}
 			var ds []*modhouse.Dump
 			var eng *modhouse.Engine
-			err = a.scratch(cmd.Context(), func(db *sql.DB, more modhouse.NewDatabase) error {
-				if eng, err = a.newEngine(db, modhouse.WithScratch(more)); err != nil {
+			err = a.scratch(cmd.Context(), c, func(db *sql.DB, more modhouse.NewDatabase) error {
+				if eng, err = a.newEngine(c, db, modhouse.WithScratch(more)); err != nil {
 					return err
 				}
 				ds, err = eng.RefreshSchemas(cmd.Context(), modhouse.BaseFS(base), modhouse.Modules(modules...))
@@ -156,16 +154,16 @@ func (a *app) schemaCommand() *cobra.Command {
 			}
 			dirs := make([]string, len(ds))
 			for i, d := range ds {
-				if dirs[i], err = a.saveDump(eng, d, ""); err != nil {
+				if dirs[i], err = saveDump(c, eng, d, ""); err != nil {
 					return err
 				}
 			}
 
-			return a.output(ds, func(w io.Writer) {
+			return a.output(cmd, ds, func(w io.Writer) {
 				for i, d := range ds {
 					printDump(w, d, dirs[i])
 				}
-			}, "json")
+			})
 		},
 	}
 	refresh.Flags().StringSliceVar(&modules, "module", nil,
@@ -179,11 +177,9 @@ func (a *app) schemaCommand() *cobra.Command {
 
 // scratch runs fn on a new scratch database (test_environment only) and drops it; more
 // creates further scratch databases.
-func (a *app) scratch(ctx context.Context, fn func(db *sql.DB, more modhouse.NewDatabase) error) (err error) {
-	c, err := a.config()
-	if err != nil {
-		return err
-	}
+func (a *app) scratch(ctx context.Context, c *config.Config,
+	fn func(db *sql.DB, more modhouse.NewDatabase) error,
+) (err error) {
 	more, closeAdmin, err := c.ScratchDatabases(ctx, a.logger)
 	if err != nil {
 		return err

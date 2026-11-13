@@ -23,7 +23,11 @@ func (a *app) validateCommand() *cobra.Command {
 		RunE: a.engineRun(false, withJSON, func(cmd *cobra.Command, eng *modhouse.Engine) error {
 			opts := sel.options()
 			if baseRef != "" {
-				base, err := gitref.FS(cmd.Context(), a.cfg.ModulesPath(), baseRef)
+				c, err := a.config()
+				if err != nil {
+					return err
+				}
+				base, err := gitref.FS(cmd.Context(), c.ModulesPath(), baseRef)
 				if err != nil {
 					return err
 				}
@@ -33,7 +37,7 @@ func (a *app) validateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.output(rep, func(w io.Writer) { printValidation(w, rep) }, "json"); err != nil {
+			if err := a.output(cmd, rep, func(w io.Writer) { printValidation(w, rep) }); err != nil {
 				return err
 			}
 			if !rep.OK() {
@@ -65,7 +69,7 @@ func (a *app) planCommand() *cobra.Command {
 			}
 			p, err := plan(cmd.Context(), appendIf(sel.options(), explain, modhouse.Explain())...)
 
-			return a.planResult(p, err, false)
+			return a.planResult(cmd, p, err, false)
 		}),
 	}
 	sel.add(cmd, true)
@@ -77,9 +81,9 @@ func (a *app) planCommand() *cobra.Command {
 }
 
 // planResult prints a plan, also when it comes with findings, and returns err.
-func (a *app) planResult(p *modhouse.Plan, err error, sql bool) error {
+func (a *app) planResult(cmd *cobra.Command, p *modhouse.Plan, err error, sql bool) error {
 	if p != nil {
-		if oerr := a.output(p, func(w io.Writer) { printPlan(w, p, sql) }, "json"); oerr != nil {
+		if oerr := a.output(cmd, p, func(w io.Writer) { printPlan(w, p, sql) }); oerr != nil {
 			return oerr
 		}
 	}
@@ -104,7 +108,7 @@ func (a *app) installCommand() *cobra.Command {
 			opts = appendIf(opts, noLock, modhouse.NoLock())
 			p, err := eng.Install(cmd.Context(), opts...)
 
-			return a.planResult(p, err, dryRun)
+			return a.planResult(cmd, p, err, dryRun)
 		}),
 	}
 	sel.add(cmd, true)
@@ -136,7 +140,7 @@ func (a *app) adoptCommand() *cobra.Command {
 			opts = appendIf(opts, noLock, modhouse.NoLock())
 			p, err := eng.Adopt(cmd.Context(), opts...)
 
-			return a.planResult(p, err, false)
+			return a.planResult(cmd, p, err, false)
 		}),
 	}
 	sel.add(cmd, true)
@@ -187,7 +191,7 @@ func (a *app) rollbackCommand() *cobra.Command {
 				return err
 			}
 
-			return a.output(p, func(w io.Writer) { printRollback(w, p.Steps, dryRun) }, "json")
+			return a.output(cmd, p, func(w io.Writer) { printRollback(w, p.Steps, dryRun) })
 		},
 	}
 	f := cmd.Flags()
@@ -229,7 +233,7 @@ func (a *app) reapplyCommand() *cobra.Command {
 				return err
 			}
 
-			return a.output(p, func(w io.Writer) { printReapply(w, p, dryRun) }, "json")
+			return a.output(cmd, p, func(w io.Writer) { printReapply(w, p, dryRun) })
 		},
 	}
 	f := cmd.Flags()
@@ -251,7 +255,7 @@ func (a *app) verifyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.output(rep, func(w io.Writer) { printVerify(w, rep) }, "json"); err != nil {
+			if err := a.output(cmd, rep, func(w io.Writer) { printVerify(w, rep) }); err != nil {
 				return err
 			}
 			if !rep.OK() {
@@ -278,7 +282,7 @@ func (a *app) statusCommand() *cobra.Command {
 				return err
 			}
 
-			return a.output(st, func(w io.Writer) { printStatus(w, st) }, "json")
+			return a.output(cmd, st, func(w io.Writer) { printStatus(w, st) })
 		}),
 	}
 	sel.add(cmd, false)
@@ -297,9 +301,9 @@ func (a *app) unlockCommand() *cobra.Command {
 				return err
 			}
 			if owner == "" {
-				fprintf(a.s.stdout, "the lock was free\n")
+				fprintf(cmd.OutOrStdout(), "the lock was free\n")
 			} else {
-				fprintf(a.s.stdout, "removed the lock of %s\n", owner)
+				fprintf(cmd.OutOrStdout(), "removed the lock of %s\n", owner)
 			}
 
 			return nil

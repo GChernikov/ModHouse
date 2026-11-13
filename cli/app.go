@@ -29,7 +29,7 @@ type app struct {
 	cfg            *config.Config
 }
 
-func (a *app) initLogger() error {
+func (a *app) initLogger(w io.Writer) error {
 	var level slog.Level
 	if err := level.UnmarshalText([]byte(a.flags.LogLevel)); err != nil {
 		return fmt.Errorf("--log-level: %w", err)
@@ -37,9 +37,9 @@ func (a *app) initLogger() error {
 	opts := &slog.HandlerOptions{Level: level}
 	switch a.flags.LogFormat {
 	case formatText:
-		a.logger = slog.New(slog.NewTextHandler(a.s.stderr, opts))
+		a.logger = slog.New(slog.NewTextHandler(w, opts))
 	case "json":
-		a.logger = slog.New(slog.NewJSONHandler(a.s.stderr, opts))
+		a.logger = slog.New(slog.NewJSONHandler(w, opts))
 	default:
 		return fmt.Errorf("%w: --log-format must be text or json, got %q", errUsage, a.flags.LogFormat)
 	}
@@ -87,7 +87,7 @@ func (a *app) engine(ctx context.Context, connect bool) (*modhouse.Engine, func(
 		}
 		closeDB = func() { _ = db.Close() }
 	}
-	eng, err := a.newEngine(db)
+	eng, err := a.newEngine(c, db)
 	if err != nil {
 		closeDB()
 
@@ -122,18 +122,18 @@ func (a *app) engineRun(connect bool, formats []string,
 	}
 }
 
-func (a *app) newEngine(db *sql.DB, extra ...modhouse.Option) (*modhouse.Engine, error) {
-	fsys, err := a.modulesFS()
+func (a *app) newEngine(c *config.Config, db *sql.DB, extra ...modhouse.Option) (*modhouse.Engine, error) {
+	fsys, err := modulesFS(c)
 	if err != nil {
 		return nil, err
 	}
 
-	return modhouse.New(db, fsys, a.engineOptions(extra...)...)
+	return modhouse.New(db, fsys, a.engineOptions(c, extra...)...)
 }
 
-// modulesFS returns modules_dir of the loaded config.
-func (a *app) modulesFS() (fs.FS, error) {
-	dir := a.cfg.ModulesPath()
+// modulesFS returns modules_dir of the config.
+func modulesFS(c *config.Config) (fs.FS, error) {
+	dir := c.ModulesPath()
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return nil, fmt.Errorf("%w: modules_dir %s is not a directory", config.ErrInvalid, dir)
 	}
@@ -141,24 +141,22 @@ func (a *app) modulesFS() (fs.FS, error) {
 	return os.DirFS(dir), nil
 }
 
-// engineOptions are the Engine options of the loaded config and the CLI settings.
-func (a *app) engineOptions(extra ...modhouse.Option) []modhouse.Option {
-	return slices.Concat(a.cfg.Options(),
+// engineOptions are the Engine options of the config and the CLI settings.
+func (a *app) engineOptions(c *config.Config, extra ...modhouse.Option) []modhouse.Option {
+	return slices.Concat(c.Options(),
 		[]modhouse.Option{modhouse.WithLogger(a.logger), modhouse.WithRules(a.s.rules...)}, a.s.engine, extra)
 }
 
-// output prints v as JSON or with text, depending on --format; formats lists the
-// formats of the command besides text.
-func (a *app) output(v any, text func(w io.Writer), formats ...string) error {
-	if err := a.checkFormat(formats...); err != nil {
-		return err
-	}
+// output prints v to the output of cmd as JSON or with text, depending on --format
+// (checked by the command before any work, checkFormat).
+func (a *app) output(cmd *cobra.Command, v any, text func(w io.Writer)) error {
+	w := cmd.OutOrStdout()
 	if a.flags.Format == formatText {
-		text(a.s.stdout)
+		text(w)
 
 		return nil
 	}
-	enc := json.NewEncoder(a.s.stdout)
+	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 
 	return enc.Encode(v)

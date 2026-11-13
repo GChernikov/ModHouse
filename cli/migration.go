@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/gchernikov/modhouse"
+	"github.com/gchernikov/modhouse/config"
 	"github.com/gchernikov/modhouse/internal/project"
 )
 
@@ -35,7 +37,7 @@ func (a *app) newCommand() *cobra.Command {
 			if strings.ContainsAny(desc, `/\`) || strings.ContainsFunc(desc, func(r rune) bool { return r <= ' ' }) {
 				return fmt.Errorf("%w: invalid description %q, no path separators or whitespace", errUsage, desc)
 			}
-			p, err := a.project(cmd)
+			c, p, err := a.project(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -47,7 +49,7 @@ func (a *app) newCommand() *cobra.Command {
 			if owner := versionOwner(p, version); owner != "" {
 				return fmt.Errorf("%w: version %s in module %s; try again in a second", errExists, version, owner)
 			}
-			dir := filepath.Join(a.cfg.ModulesPath(), m.Dir, project.MigrationsDir)
+			dir := filepath.Join(c.ModulesPath(), m.Dir, project.MigrationsDir)
 			if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // source directory
 				return err
 			}
@@ -57,7 +59,7 @@ func (a *app) newCommand() *cobra.Command {
 			if err := os.WriteFile(path, []byte(header), 0o644); err != nil { //nolint:gosec // source file
 				return err
 			}
-			fprintf(a.s.stdout, "%s\n", path)
+			fprintf(cmd.OutOrStdout(), "%s\n", path)
 
 			return nil
 		},
@@ -79,11 +81,11 @@ func (a *app) migrationCommand() *cobra.Command {
 			if err := a.checkFormat(); err != nil {
 				return err
 			}
-			p, err := a.project(cmd)
+			c, p, err := a.project(cmd.Context())
 			if err != nil {
 				return err
 			}
-			renames, err := a.rebase(p, args, time.Now().UTC())
+			renames, err := rebase(c.ModulesPath(), p, args, time.Now().UTC())
 			if err != nil {
 				return err
 			}
@@ -96,7 +98,7 @@ func (a *app) migrationCommand() *cobra.Command {
 				if err := os.Rename(r.from, r.to); err != nil {
 					return err
 				}
-				fprintf(a.s.stdout, "%s -> %s\n", r.from, filepath.Base(r.to))
+				fprintf(cmd.OutOrStdout(), "%s -> %s\n", r.from, filepath.Base(r.to))
 			}
 
 			return nil
@@ -109,11 +111,10 @@ func (a *app) migrationCommand() *cobra.Command {
 type rename struct{ from, to string }
 
 // rebase gives the files consecutive versions from max(now, newest other migration +
-// 1s), in their current order.
-func (a *app) rebase(p *modhouse.Project, files []string, now time.Time) ([]rename, error) {
+// 1s), in their current order; root is modules_dir of the project.
+func rebase(root string, p *modhouse.Project, files []string, now time.Time) ([]rename, error) {
 	byPath := make(map[string]*modhouse.Migration)
 	var others []int64
-	root := a.cfg.ModulesPath()
 	for _, m := range p.Modules {
 		for _, mig := range m.Migrations {
 			abs, err := filepath.Abs(filepath.Join(root, filepath.FromSlash(mig.Path)))
@@ -168,19 +169,23 @@ func (a *app) rebase(p *modhouse.Project, files []string, now time.Time) ([]rena
 	return out, nil
 }
 
-// project loads the project without a database.
-func (a *app) project(cmd *cobra.Command) (*modhouse.Project, error) {
-	eng, done, err := a.engine(cmd.Context(), false)
+// project loads the config and the project without a database.
+func (a *app) project(ctx context.Context) (*config.Config, *modhouse.Project, error) {
+	c, err := a.config()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	eng, done, err := a.engine(ctx, false)
+	if err != nil {
+		return nil, nil, err
 	}
 	defer done()
 	p, err := eng.Load()
 	if errors.Is(err, modhouse.ErrNoModules) {
-		return nil, fmt.Errorf("%s: %w", a.cfg.ModulesPath(), err)
+		return nil, nil, fmt.Errorf("%s: %w", c.ModulesPath(), err)
 	}
 
-	return p, err
+	return c, p, err
 }
 
 func versionOwner(p *modhouse.Project, version string) string {
