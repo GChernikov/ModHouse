@@ -61,10 +61,13 @@ func (e *Engine) proveGraph(ctx context.Context) error {
 		name string
 		run  func(context.Context) ([]ddl.Problem, error)
 	}{
+		// Refreshes and dictionaries before the data flow probe: they see the database as
+		// installed, not the rows of its inserts (a refresh, or its retry, after them may
+		// succeed where the first one fails).
 		{"describe", probes.Reads},
-		{"data flow", probes.Flow},
-		{"dictionaries", func(ctx context.Context) ([]ddl.Problem, error) { return probes.Dictionaries(ctx), nil }},
 		{"refreshes", func(ctx context.Context) ([]ddl.Problem, error) { return probes.Refreshes(ctx), nil }},
+		{"dictionaries", func(ctx context.Context) ([]ddl.Problem, error) { return probes.Dictionaries(ctx), nil }},
+		{"data flow", probes.Flow},
 	} {
 		start := time.Now()
 		ps, err := step.run(ctx)
