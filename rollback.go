@@ -286,7 +286,7 @@ func (r *run) planReapply(ctx context.Context, version int64) (*ReapplyPlan, err
 	if err != nil {
 		return nil, err
 	}
-	rps, err := r.planRepeatables(m, &snapshot{repeatables: reps}, StepExecute)
+	rps, err := r.planRepeatables(m, reps, StepExecute)
 	if err != nil {
 		return nil, err
 	}

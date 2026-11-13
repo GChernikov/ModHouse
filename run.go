@@ -222,7 +222,8 @@ func lockOwner() (string, error) {
 	return fmt.Sprintf("%s:%d:%s", host, os.Getpid(), hex.EncodeToString(b[:])), nil
 }
 
-// existingObjects returns, per selected module, which of its schema objects exist.
+// existingObjects returns, per selected module, its schema objects (not skipped by tag)
+// that exist and those that are missing, in this order.
 func (r *run) existingObjects(ctx context.Context) (map[string][]string, map[string][]string, error) {
 	declared := make(map[string][]string)
 	var all []string

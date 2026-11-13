@@ -54,15 +54,20 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	pv := &provenance{e: head, scripts: scripts, origins: sqlfile.History(scripts)}
+	p, err := head.Load()
+	if err != nil {
+		return nil, err
+	}
+	facts, err := head.dumpFacts(ctx)
+	if err != nil {
+		return nil, err
+	}
 	dumpOpts := runOptions{owners: owners}
-	var (
-		p       *Project
-		out     = make([]*Dump, 0, len(modules))
-		changed bool
-	)
+	out := make([]*Dump, 0, len(modules))
+	changed := false
 	for _, name := range modules {
-		var d *Dump
-		if p, d, err = head.dump(ctx, name, dumpOpts, pv); err != nil {
+		d, err := head.dump(ctx, p, facts, name, dumpOpts, pv)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, d)

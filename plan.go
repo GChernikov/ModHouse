@@ -184,7 +184,7 @@ func (r *run) migrationPlan(mig *Migration, step Step) (*MigrationPlan, error) {
 // splitRepeatables plans the changed repeatables of a module: those that write data go
 // to the tail.
 func (r *run) splitRepeatables(m *Module, snap *snapshot, mp *ModulePlan, tail *TailPlan) error {
-	rps, err := r.planRepeatables(m, snap, StepExecute)
+	rps, err := r.planRepeatables(m, snap.repeatables, StepExecute)
 	if err != nil {
 		return err
 	}
@@ -250,11 +250,12 @@ func (r *run) filePlans(objs []*object) ([]*FilePlan, error) {
 }
 
 // planRepeatables lists the repeatables whose checksum differs from the recorded one.
-func (r *run) planRepeatables(m *Module, snap *snapshot, step Step) ([]*RepeatablePlan, error) {
+func (r *run) planRepeatables(m *Module, recorded map[state.RepeatableKey]string, step Step,
+) ([]*RepeatablePlan, error) {
 	var out []*RepeatablePlan
 	for _, f := range m.Repeatables {
 		sum := sqlfile.Checksum(f.Content)
-		if snap.repeatables[state.RepeatableKey{Module: m.Name, Name: f.Name()}] == sum {
+		if recorded[state.RepeatableKey{Module: m.Name, Name: f.Name()}] == sum {
 			continue
 		}
 		rp := &RepeatablePlan{
@@ -323,7 +324,7 @@ func (r *run) planAdopt(ctx context.Context, snap *snapshot, applyRepeatables bo
 			}
 			mp.Migrations = append(mp.Migrations, mpl)
 		}
-		if mp.Repeatables, err = r.planRepeatables(m, snap, step); err != nil {
+		if mp.Repeatables, err = r.planRepeatables(m, snap.repeatables, step); err != nil {
 			return nil, err
 		}
 		plan.Modules = append(plan.Modules, mp)

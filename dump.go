@@ -53,66 +53,91 @@ type DumpFile struct {
 // files are the server's DDL by the built-in transforms, with no placeholder but the
 // database variable.
 func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*Dump, error) {
-	_, d, err := e.dump(ctx, module, newRunOptions(opts), nil)
-
-	return d, err
-}
-
-// dump is Dump; with the history of schema refresh (pv) the objects come from it.
-func (e *Engine) dump(ctx context.Context, module string, ro runOptions, pv *provenance) (*Project, *Dump, error) {
-	if e.db == nil {
-		return nil, nil, ErrNoDatabase
-	}
 	p, err := e.Load()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
+	f, err := e.dumpFacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return e.dump(ctx, p, f, module, newRunOptions(opts), nil)
+}
+
+// dumpFacts are what a dump reads of the database, once for all the modules of schema
+// refresh.
+type dumpFacts struct {
+	tables []ddl.Table
+	k      *ddl.Canonicalizer // its DB is the current database
+	// version is the version of the server and graph the object graph (schema.lock).
+	version string
+	graph   *ddl.Graph
+	// defaults are default_replica_path and default_replica_name of the server
+	// (serverReplicaDefaults).
+	defaults server.ReplicaDefault
+}
+
+func (e *Engine) dumpFacts(ctx context.Context) (*dumpFacts, error) {
+	if e.db == nil {
+		return nil, ErrNoDatabase
+	}
+	f := &dumpFacts{}
+	var err error
+	if f.tables, err = ddl.Tables(ctx, e.db); err != nil {
+		return nil, err
+	}
+	if f.k, err = ddl.NewCanonicalizer(ctx, e.db, nil); err != nil {
+		return nil, err
+	}
+	if f.version, err = ddl.Version(ctx, e.db); err != nil {
+		return nil, err
+	}
+	if f.graph, err = ddl.ReadGraph(ctx, e.db); err != nil {
+		return nil, err
+	}
+	if f.defaults, err = e.serverReplicaDefaults(ctx); err != nil {
+		return nil, err
+	}
+
+	return f, nil
+}
+
+// dump is Dump of the project p with the facts f; with the history of schema refresh
+// (pv) the objects come from it.
+func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module string, ro runOptions,
+	pv *provenance,
+) (*Dump, error) {
 	m := p.Module(module)
 	if m == nil {
-		return nil, nil, &UnknownModuleError{Name: module}
+		return nil, &UnknownModuleError{Name: module}
 	}
-	tables, err := ddl.Tables(ctx, e.db)
+	keep, err := e.dumpObjects(p, m, f.tables, &ro)
 	if err != nil {
-		return nil, nil, err
-	}
-	keep, err := e.dumpObjects(p, m, tables, &ro)
-	if err != nil {
-		return nil, nil, err
-	}
-	version, g, err := e.lockFacts(ctx)
-	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	d := &Dump{
 		Module: module, Partial: len(ro.objects) > 0,
 		Lock: &SchemaLock{
-			Version: project.LockVersion, ServerVersion: version, Objects: map[string]project.LockObject{},
+			Version: project.LockVersion, ServerVersion: f.version, Objects: map[string]project.LockObject{},
 		},
 		changed: map[string]bool{}, ran: map[string]bool{},
 	}
-	defaults, err := e.serverReplicaDefaults(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	err = e.dumpTables(ctx, m, tables, keep, g, d, pv, defaults)
 
-	return p, d, err
+	return d, e.dumpTables(ctx, m, f, keep, d, pv)
 }
 
 // dumpTables dumps the tables to keep of the current database into d: the files (at the
 // path of the module's file of the object) and the lock entries with their class and
-// references from g. With the history of schema refresh (pv) an unchanged object keeps
-// its file and entry verbatim and a changed one comes from its definition (fromHistory).
-// defaults are the server's default_replica_path and default_replica_name (serverReplicaDefaults).
-func (e *Engine) dumpTables(ctx context.Context, m *Module, tables []ddl.Table, keep map[string]bool,
-	g *ddl.Graph, d *Dump, pv *provenance, defaults server.ReplicaDefault,
+// references from the graph of f. With the history of schema refresh (pv) an unchanged
+// object keeps its file and entry verbatim and a changed one comes from its definition
+// (fromHistory).
+func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep map[string]bool, d *Dump,
+	pv *provenance,
 ) error {
-	db, err := ddl.CurrentDatabase(ctx, e.db)
-	if err != nil {
-		return err
-	}
+	k, g, db, defaults := f.k, f.graph, f.k.DB, f.defaults
 	var collect []string
-	for _, t := range tables {
+	for _, t := range f.tables {
 		if keep[t.Name] || t.Engine == "MaterializedView" {
 			collect = append(collect, t.Name)
 		}
@@ -122,11 +147,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, tables []ddl.Table, 
 	if err != nil {
 		return err
 	}
-	k, err := ddl.NewCanonicalizer(ctx, e.db, nil)
-	if err != nil {
-		return err
-	}
-	for _, t := range tables {
+	for _, t := range f.tables {
 		if !keep[t.Name] {
 			continue
 		}
@@ -254,17 +275,6 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, m *Module,
 	}
 
 	return old, same
-}
-
-// lockFacts are the server version and the object graph of the database.
-func (e *Engine) lockFacts(ctx context.Context) (string, *ddl.Graph, error) {
-	version, err := ddl.Version(ctx, e.db)
-	if err != nil {
-		return "", nil, err
-	}
-	g, err := ddl.ReadGraph(ctx, e.db)
-
-	return version, g, err
 }
 
 // dumpObjects selects the objects of the module.

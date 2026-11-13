@@ -46,12 +46,11 @@ func (e *Engine) Inventory(opts ...RunOption) (*Inventory, error) {
 	}
 	r := &run{e: e, ro: ro, p: p, order: order}
 	inv := &Inventory{Owners: make(map[string]string), Private: make(map[string]bool)}
-	all := &run{e: e, p: p}
 	for _, m := range p.Modules {
 		if m.Visibility == project.Private {
 			inv.Private[m.Name] = true
 		}
-		for _, n := range all.declaredNames(m) {
+		for _, n := range r.declaredNames(m) {
 			if _, ok := inv.Owners[n]; !ok {
 				inv.Owners[n] = m.Name
 			}

@@ -52,7 +52,15 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		pv := &provenance{e: head, scripts: scripts, origins: sqlfile.History(scripts)}
-		p, d, err := head.dump(ctx, "m", runOptions{}, pv)
+		p, err := head.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		facts, err := head.dumpFacts(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := head.dump(ctx, p, facts, "m", runOptions{}, pv)
 		if err != nil || len(pv.problems) > 0 {
 			t.Fatalf("dump: %v %+v", err, pv.problems)
 		}
