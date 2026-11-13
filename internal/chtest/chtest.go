@@ -15,8 +15,11 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"io/fs"
 	"net/url"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -48,16 +51,63 @@ func (e Env) OnCluster() string {
 	return ""
 }
 
+// replicated matches @replicated(NAME) in test SQL.
+var replicated = regexp.MustCompile(`@replicated\((\w+)\)`)
+
 // SQL fills the placeholders of test SQL for the topology under test: @on is
 // OnCluster, @cluster the cluster of a Distributed table ({cluster}, or default on a
-// single server).
+// single server), @replicated(NAME) a ReplicatedMergeTree with a path of NAME in the
+// cluster (MergeTree on a single server).
 func (e Env) SQL(s string) string {
-	cluster := "default"
+	cluster, engine := "default", "MergeTree"
 	if e.IsCluster() {
-		cluster = "{cluster}"
+		cluster, engine = "{cluster}", "ReplicatedMergeTree('/clickhouse/{cluster}/{database}/$1-{uuid}', '{replica}')"
 	}
+	s = replicated.ReplaceAllString(s, engine)
 
 	return strings.NewReplacer("@on", e.OnCluster(), "@cluster", cluster).Replace(s)
+}
+
+// Files reads the files under dir (e.g. a module in testdata) by slash path relative to
+// dir, with the placeholders of SQL filled (SQL).
+func (e Env) Files(tb testing.TB, dir string) map[string]string {
+	tb.Helper()
+	out := make(map[string]string)
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(p) //nolint:gosec // test data
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		out[filepath.ToSlash(rel)] = e.SQL(string(data))
+
+		return nil
+	})
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	return out
+}
+
+// WriteFiles writes files (slash path relative to dir → content) under dir.
+func WriteFiles(tb testing.TB, dir string, files map[string]string) {
+	tb.Helper()
+	for p, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil { //nolint:gosec // test files
+			tb.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			tb.Fatal(err)
+		}
+	}
 }
 
 // LoadEnv reads the environment; the test is skipped when MODHOUSE_TEST_DSN is not set.
@@ -149,15 +199,34 @@ func NamedDatabase(tb testing.TB, env Env, name string) (Env, *sql.DB) {
 		}
 	})
 
-	u, err := url.Parse(env.DSN)
-	if err != nil {
+	dbEnv := env
+	var err error
+	if dbEnv.DSN, err = dsnOf(env.DSN, name); err != nil {
 		tb.Fatalf("parse DSN: %v", err)
 	}
-	u.Path = "/" + name
-	dbEnv := env
-	dbEnv.DSN = u.String()
 
 	return dbEnv, Open(tb, dbEnv)
+}
+
+// dsnOf returns dsn with the database replaced.
+func dsnOf(dsn, database string) (string, error) {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return "", err
+	}
+	u.Path = "/" + database
+
+	return u.String(), nil
+}
+
+// Database returns the database of the DSN.
+func (e Env) Database() string {
+	u, err := url.Parse(e.DSN)
+	if err != nil {
+		return ""
+	}
+
+	return strings.TrimPrefix(u.Path, "/")
 }
 
 // Scratch returns a factory of scratch databases on the server under test
@@ -182,12 +251,11 @@ func Scratch(tb testing.TB, env Env) func(context.Context) (*sql.DB, func() erro
 // Opener returns a function that connects to a database of the server under test.
 func Opener(env Env) func(ctx context.Context, database string) (*sql.DB, error) {
 	return func(ctx context.Context, database string) (*sql.DB, error) {
-		u, err := url.Parse(env.DSN)
+		dsn, err := dsnOf(env.DSN, database)
 		if err != nil {
 			return nil, err
 		}
-		u.Path = "/" + database
-		db, err := sql.Open("clickhouse", u.String())
+		db, err := sql.Open("clickhouse", dsn)
 		if err != nil {
 			return nil, err
 		}
@@ -213,4 +281,38 @@ func EagerDictionaries(tb testing.TB, env Env) bool {
 	}
 
 	return v == "0" || v == "false"
+}
+
+// Scalar returns the value of the single row and column of query q on db.
+func Scalar[T any](tb testing.TB, db *sql.DB, q string, args ...any) T {
+	tb.Helper()
+	var v T
+	if err := db.QueryRowContext(context.Background(), q, args...).Scan(&v); err != nil {
+		tb.Fatalf("%s: %v", q, err)
+	}
+
+	return v
+}
+
+// Strings returns the first column of the rows of query q on db.
+func Strings(tb testing.TB, db *sql.DB, q string, args ...any) []string {
+	tb.Helper()
+	rows, err := db.QueryContext(context.Background(), q, args...)
+	if err != nil {
+		tb.Fatalf("%s: %v", q, err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			tb.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		tb.Fatal(err)
+	}
+
+	return out
 }

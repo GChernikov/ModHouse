@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS orders_queue@on (id UInt64, amount Decimal(18, 2)) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow'

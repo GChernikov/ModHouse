@@ -319,7 +319,7 @@ func TestStreamFacts(t *testing.T) {
 		waitRows(t, db, "t1")
 		execOK(t, db, "CREATE MATERIALIZED VIEW v2 TO t2 AS SELECT id FROM src")
 		time.Sleep(2 * time.Second)
-		if n := count(t, db, "t2"); n != 0 {
+		if n := chtest.Scalar[uint64](t, db, "SELECT count() FROM t2"); n != 0 {
 			t.Errorf("the view created after the stream was read got %d rows", n)
 		}
 	})
@@ -331,7 +331,7 @@ func TestStreamFacts(t *testing.T) {
 		execOK(t, db, "CREATE MATERIALIZED VIEW v1 TO t1 AS SELECT id FROM src")
 		time.Sleep(3 * time.Second)
 		execOK(t, db, "CREATE MATERIALIZED VIEW v2 TO t2 AS SELECT id FROM src")
-		if n := count(t, db, "t1"); n != 0 {
+		if n := chtest.Scalar[uint64](t, db, "SELECT count() FROM t1"); n != 0 {
 			t.Fatalf("the stream was read while a view had no target: %d rows", n)
 		}
 		execOK(t, db, "DROP VIEW gate SYNC")
@@ -378,7 +378,7 @@ func TestStreamFacts(t *testing.T) {
 				"(from the renamed s_old)", got)
 		}
 		t.Logf("ClickHouse %s: after RENAME of its source the view gets %q from a new table of the old name",
-			serverVersion(t, db), strings.TrimSpace(strings.TrimPrefix(got, "(1) (2)")))
+			chtest.Scalar[string](t, db, "SELECT version()"), strings.TrimSpace(strings.TrimPrefix(got, "(1) (2)")))
 	})
 }
 

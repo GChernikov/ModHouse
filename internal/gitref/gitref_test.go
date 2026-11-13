@@ -2,11 +2,11 @@ package gitref_test
 
 import (
 	"io/fs"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 
+	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/gitref"
 )
 
@@ -21,33 +21,23 @@ func run(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func write(t *testing.T, p, content string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestFS(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
 	repo := t.TempDir()
 	run(t, repo, "init", "-q", "-b", "main")
-	write(t, filepath.Join(repo, "README"), "x")
+	chtest.WriteFiles(t, repo, map[string]string{"README": "x"})
 	run(t, repo, "add", ".")
 	run(t, repo, "commit", "-q", "-m", "empty")
 	run(t, repo, "tag", "before")
 
 	modules := filepath.Join(repo, "dwh", "modules")
-	write(t, filepath.Join(modules, "core", "schema", "01_table", "a.sql"), "v1")
+	chtest.WriteFiles(t, modules, map[string]string{"core/schema/01_table/a.sql": "v1"})
 	run(t, repo, "add", ".")
 	run(t, repo, "commit", "-q", "-m", "a")
 	run(t, repo, "tag", "base")
-	write(t, filepath.Join(modules, "core", "schema", "01_table", "a.sql"), "v2 uncommitted")
+	chtest.WriteFiles(t, modules, map[string]string{"core/schema/01_table/a.sql": "v2 uncommitted"})
 
 	fsys, err := gitref.FS(t.Context(), modules, "base")
 	if err != nil {

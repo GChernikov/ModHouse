@@ -19,44 +19,20 @@ import (
 
 	"github.com/gchernikov/modhouse"
 	"github.com/gchernikov/modhouse/internal/chtest"
+	"github.com/gchernikov/modhouse/modhousetest"
 )
 
-// shop is a module with every dump kind except sinks: replicated table (cluster),
-// dictionary with a hidden password, view, MV, RMV, Kafka source and its MV.
-func shopFS(env chtest.Env) fstest.MapFS {
-	engine := func(string) string { return "MergeTree" }
-	if env.IsCluster() {
-		engine = func(name string) string {
-			return "ReplicatedMergeTree('/clickhouse/{cluster}/{database}/" + name + "-{uuid}', '{replica}')"
-		}
+// shopFS is the module testdata/shop (shared with the e2e tests), with every dump kind
+// except sinks: replicated table (cluster), dictionary with a hidden password, view,
+// MV, RMV, Kafka source and its MV.
+func shopFS(t *testing.T, env chtest.Env) fstest.MapFS {
+	t.Helper()
+	out := fstest.MapFS{}
+	for p, content := range env.Files(t, filepath.Join("testdata", "shop")) {
+		out["shop/"+p] = file(content)
 	}
-	f := func(s string) *fstest.MapFile { return file(env.SQL(s)) }
 
-	return fstest.MapFS{
-		"shop/schema/orders.sql": f("CREATE TABLE IF NOT EXISTS orders@on (id UInt64, amount Decimal(18, 2)) " +
-			"ENGINE = " + engine("orders") + " ORDER BY id"),
-		"shop/schema/orders_daily.sql": f("CREATE TABLE IF NOT EXISTS orders_daily@on (n UInt64) " +
-			"ENGINE = MergeTree ORDER BY n"),
-		"shop/schema/orders_total.sql": f("CREATE TABLE IF NOT EXISTS orders_total@on (id UInt64, amount Decimal(18, 2)) " +
-			"ENGINE = SummingMergeTree ORDER BY id"),
-		"shop/schema/orders_dict.sql": f("CREATE DICTIONARY IF NOT EXISTS orders_dict@on (id UInt64, amount Decimal(18, 2)) " +
-			"PRIMARY KEY id SOURCE(CLICKHOUSE(DB '${CH_DB}' USER 'default' PASSWORD '${CH_PASSWORD}' QUERY '\n" +
-			"    SELECT id, amount\n    FROM `${CH_DB}`.orders\n')) " +
-			"LIFETIME(300) LAYOUT(HASHED())"),
-		"shop/schema/orders_v.sql": f("CREATE OR REPLACE VIEW orders_v@on AS SELECT id, amount FROM orders " +
-			"WHERE amount > 0"),
-		"shop/schema/orders_mv.sql": f("CREATE MATERIALIZED VIEW IF NOT EXISTS orders_mv@on TO orders_total " +
-			"AS SELECT id, amount FROM orders"),
-		"shop/schema/orders_rmv.sql": file("CREATE MATERIALIZED VIEW IF NOT EXISTS orders_rmv " +
-			"REFRESH EVERY 1 HOUR APPEND TO orders_daily AS SELECT count() AS n FROM orders"),
-		"shop/schema/kafka/orders_queue.sql": f("CREATE TABLE IF NOT EXISTS orders_queue@on (id UInt64, amount Decimal(18, 2)) " +
-			"ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = 'orders', " +
-			"kafka_group_name = 'shop', kafka_format = 'JSONEachRow'"),
-		"shop/schema/kafka/orders_queue_mv.sql": f("CREATE MATERIALIZED VIEW IF NOT EXISTS orders_queue_mv@on TO orders " +
-			"AS SELECT id, amount FROM orders_queue"),
-		"shop/migrations/20260101000000_orders.sql": f("CREATE TABLE IF NOT EXISTS orders@on (id UInt64) " +
-			"ENGINE = " + engine("orders") + " ORDER BY id"),
-	}
+	return out
 }
 
 // withDump returns fsys with schema/ and schema.lock of module replaced by the dump.
@@ -133,7 +109,7 @@ func TestDumpReproducesSchema(t *testing.T) {
 	env := chtest.LoadEnv(t)
 	ctx := t.Context()
 	a := chtest.Database(t, env)
-	fsys := shopLocks(t, env, shopFS(env))
+	fsys := shopLocks(t, env, shopFS(t, env))
 	if _, err := testEngine(t, env, a, fsys).Install(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +223,7 @@ func TestVerifyMissingAndPlacement(t *testing.T) {
 	env := chtest.LoadEnv(t)
 	ctx := t.Context()
 	db := chtest.Database(t, env)
-	fsys := shopLocks(t, env, shopFS(env))
+	fsys := shopLocks(t, env, shopFS(t, env))
 	eng := testEngine(t, env, db, fsys)
 	if _, err := eng.Install(ctx); err != nil {
 		t.Fatal(err)
@@ -299,7 +275,7 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
 	ctx := t.Context()
-	base := shopLocks(t, env, shopFS(env))
+	base := shopLocks(t, env, shopFS(t, env))
 	on := env.OnCluster()
 	head := maps.Clone(base)
 	head["shop/migrations/20260102000000_status.sql"] = file("ALTER TABLE orders" + on +
@@ -320,39 +296,31 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 		t.Fatalf("want ErrDatabaseNotEmpty, got %v", err)
 	}
 	refreshed := withDump(head, d)
-	// upgraded installs schema(base) + migrations(HEAD as fsys) into a new database.
-	upgraded := func(t *testing.T, fsys fstest.MapFS) *sql.DB {
+	// consistency checks schema(base) + migrations(HEAD) == schema(HEAD) and schema.lock.
+	consistency := func(t *testing.T, head fstest.MapFS) *modhousetest.ModuleConsistency {
 		t.Helper()
-		db := chtest.Database(t, env)
-		for _, step := range []fstest.MapFS{base, fsys} {
-			if _, err := testEngine(t, env, db, step).Install(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+		c := &modhousetest.Consistency{
+			Base: base, Head: head, Options: testOptions(t, env, "unused"), Modules: []string{"shop"},
+			NewDatabase: chtest.Scratch(t, env),
 		}
-
-		return db
-	}
-
-	// schema(base) + migrations(HEAD) == schema(HEAD) after the refresh.
-	t.Run("consistent after refresh", func(t *testing.T) {
-		t.Parallel()
-		fresh := chtest.Database(t, env)
-		if _, err := testEngine(t, env, fresh, refreshed).Install(t.Context()); err != nil {
+		rep, err := c.Check(t.Context())
+		if err != nil {
 			t.Fatal(err)
 		}
-		diffOK(t, upgraded(t, refreshed), fresh)
+
+		return &rep.Modules[0]
+	}
+
+	t.Run("consistent after refresh", func(t *testing.T) {
+		t.Parallel()
+		if m := consistency(t, refreshed); !m.OK() {
+			t.Fatalf("not consistent after refresh: %v", m.Problems())
+		}
 	})
 
 	t.Run("different before refresh", func(t *testing.T) {
 		t.Parallel()
-		stale := chtest.Database(t, env)
-		if _, err := testEngine(t, env, stale, head).Install(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		rep, err := modhouse.Diff(t.Context(), upgraded(t, refreshed), stale, modhouse.StateTables{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		rep := consistency(t, head).Diff
 		if !slices.Equal(rep.OnlySource, []string{"refunds"}) || len(rep.Different) != 1 ||
 			rep.Different[0].Object != "orders" {
 			t.Fatalf("diff before refresh: %+v", rep)

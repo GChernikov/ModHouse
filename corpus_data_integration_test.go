@@ -86,7 +86,7 @@ func sameData(t *testing.T, env chtest.Env, schema string, a, b, control *sql.DB
 	known := corpusDataDiffs[schema]
 	nonEmpty, controlDiffers := 0, false
 	for _, table := range tables {
-		if count(t, a, sqlfile.QuoteName(table)) > 0 {
+		if chtest.Scalar[uint64](t, a, "SELECT count() FROM "+sqlfile.QuoteName(table)) > 0 {
 			nonEmpty++
 		}
 		if len(detached) > 0 && !controlDiffers {
@@ -346,13 +346,8 @@ func (f *fixtures) reach(table string) int {
 // stopped).
 func parts(t *testing.T, db *sql.DB) int {
 	t.Helper()
-	var n uint64
-	if err := db.QueryRowContext(context.Background(),
-		"SELECT count() FROM system.parts WHERE database = currentDatabase()").Scan(&n); err != nil {
-		t.Fatal(err)
-	}
 
-	return int(n)
+	return int(chtest.Scalar[uint64](t, db, "SELECT count() FROM system.parts WHERE database = currentDatabase()"))
 }
 
 // column is a column the fixtures fill.

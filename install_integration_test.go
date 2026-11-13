@@ -140,25 +140,9 @@ func (f *fixture) events(t *testing.T) []string {
 
 func (f *fixture) tables(t *testing.T) []string {
 	t.Helper()
-	rows, err := f.db.QueryContext(t.Context(), "SELECT name FROM system.tables WHERE database = currentDatabase() "+
-		"AND name NOT LIKE 'modhouse_%' ORDER BY name")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, n)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
 
-	return out
+	return chtest.Strings(t, f.db, "SELECT name FROM system.tables WHERE database = currentDatabase() "+
+		"AND name NOT LIKE 'modhouse_%' ORDER BY name")
 }
 
 func (f *fixture) exec(t *testing.T, q string) {
@@ -170,13 +154,9 @@ func (f *fixture) exec(t *testing.T, q string) {
 
 func (f *fixture) usersHas(t *testing.T, column string) bool {
 	t.Helper()
-	var n uint64
-	if err := f.db.QueryRowContext(t.Context(), "SELECT count() FROM system.columns WHERE database = currentDatabase() "+
-		"AND table = 'users' AND name = ?", column).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
 
-	return n > 0
+	return chtest.Scalar[uint64](t, f.db, "SELECT count() FROM system.columns WHERE database = currentDatabase() "+
+		"AND table = 'users' AND name = ?", column) > 0
 }
 
 // lockFromDB writes schema.lock of module, generated from its objects in the database

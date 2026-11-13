@@ -14,6 +14,7 @@ import (
 
 	"github.com/gchernikov/modhouse"
 	"github.com/gchernikov/modhouse/cli"
+	"github.com/gchernikov/modhouse/internal/chtest"
 )
 
 // project writes files (path → content) under a new directory with modhouse.yaml and
@@ -21,15 +22,7 @@ import (
 func project(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
-	for p, content := range files {
-		full := filepath.Join(dir, filepath.FromSlash(p))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	chtest.WriteFiles(t, dir, files)
 
 	return filepath.Join(dir, "modhouse.yaml")
 }

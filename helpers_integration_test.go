@@ -5,12 +5,13 @@
 //
 //   - newFixture (install_integration_test.go): core and reports, migrations,
 //     repeatables, schema.lock; install, adopt, rollback, the lock;
-//   - shopFS (dump_integration_test.go): every dump kind; dump, schema refresh;
+//   - shopFS (testdata/shop, also the e2e tests): every dump kind; dump, schema
+//     refresh;
 //   - graphFS, zooFS, flowFS: the object graph, many engines, a data flow through
 //     MVs and RMVs.
 //
-// Test SQL writes @on where ON CLUSTER goes (chtest.Env.SQL); testEngine connects an
-// Engine for the topology under test.
+// Test SQL writes @on where ON CLUSTER goes and @replicated(NAME) for a replicated
+// engine (chtest.Env.SQL); testEngine connects an Engine for the topology under test.
 package modhouse_test
 
 import (
@@ -36,16 +37,7 @@ func scratchDatabases(t *testing.T, env chtest.Env) modhouse.Option {
 // of the shop and a second scratch database.
 func testEngine(t *testing.T, env chtest.Env, db *sql.DB, fsys fstest.MapFS, opts ...modhouse.Option) *modhouse.Engine {
 	t.Helper()
-	base := []modhouse.Option{
-		modhouse.WithAppliedBy("test"),
-		modhouse.WithVars(modhouse.Vars{"CH_DB": dbName(t, db), "CH_PASSWORD": "modhouse", "KAFKA_BROKERS": "kafka:9092"}),
-		modhouse.WithDump(modhouse.DumpConfig{DatabaseVar: "CH_DB"}),
-		scratchDatabases(t, env),
-	}
-	if env.IsCluster() {
-		base = append(base, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
-	}
-	eng, err := modhouse.New(db, fsys, append(base, opts...)...)
+	eng, err := modhouse.New(db, fsys, append(testOptions(t, env, dbName(t, db)), opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,14 +45,29 @@ func testEngine(t *testing.T, env chtest.Env, db *sql.DB, fsys fstest.MapFS, opt
 	return eng
 }
 
-func dbName(t *testing.T, db *sql.DB) string {
+// testOptions are the options of testEngine with database (CH_DB, the database var of
+// the dumps).
+func testOptions(t *testing.T, env chtest.Env, database string) []modhouse.Option {
 	t.Helper()
-	var name string
-	if err := db.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&name); err != nil {
-		t.Fatal(err)
+	opts := []modhouse.Option{
+		modhouse.WithAppliedBy("test"),
+		modhouse.WithVars(modhouse.Vars{
+			"CH_DB": database, "CH_PASSWORD": "modhouse", "KAFKA_BROKERS": "kafka:9092", "TOPIC_PREFIX": "dev.",
+		}),
+		modhouse.WithDump(modhouse.DumpConfig{DatabaseVar: "CH_DB"}),
+		scratchDatabases(t, env),
+	}
+	if env.IsCluster() {
+		opts = append(opts, modhouse.WithTopology(modhouse.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
 	}
 
-	return name
+	return opts
+}
+
+func dbName(t *testing.T, db *sql.DB) string {
+	t.Helper()
+
+	return chtest.Scalar[string](t, db, "SELECT currentDatabase()")
 }
 
 func execOK(t *testing.T, db *sql.DB, q string) {
@@ -68,26 +75,6 @@ func execOK(t *testing.T, db *sql.DB, q string) {
 	if _, err := db.ExecContext(t.Context(), q); err != nil {
 		t.Fatalf("%s: %v", q, err)
 	}
-}
-
-func count(t *testing.T, db *sql.DB, table string) uint64 {
-	t.Helper()
-	var n uint64
-	if err := db.QueryRowContext(t.Context(), "SELECT count() FROM "+table).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-
-	return n
-}
-
-func serverVersion(t *testing.T, db *sql.DB) string {
-	t.Helper()
-	var v string
-	if err := db.QueryRowContext(t.Context(), "SELECT version()").Scan(&v); err != nil {
-		t.Fatal(err)
-	}
-
-	return v
 }
 
 // seed returns the random seed of a mutation test: MODHOUSE_TEST_SEED, or a new one,

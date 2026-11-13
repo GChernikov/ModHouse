@@ -23,7 +23,6 @@ type project struct {
 	bin string
 	dir string
 	env chtest.Env
-	on  string // " ON CLUSTER '{cluster}'" in cluster topology
 }
 
 // target is a database the binary works on.
@@ -39,11 +38,8 @@ func newProject(t *testing.T) *project {
 	t.Helper()
 	p := &project{t: t, bin: binary(t), dir: t.TempDir(), env: chtest.LoadEnv(t)}
 	topology := "{mode: single}"
-	engine := "MergeTree"
 	if p.env.IsCluster() {
-		p.on = " ON CLUSTER '{cluster}'"
 		topology = "{mode: cluster, cluster: '{cluster}', insert_quorum: 2}"
-		engine = "ReplicatedMergeTree('/clickhouse/{cluster}/{database}/orders-{uuid}', '{replica}')"
 	}
 	p.write("modhouse.yaml", `connection:
   dsn: "${E2E_DSN}"
@@ -60,44 +56,12 @@ vars:
 dump:
   database_var: CH_DB
 `)
-	for path, sql := range map[string]string{
-		"shop/schema/orders.sql": "CREATE TABLE IF NOT EXISTS orders@on (id UInt64, amount Decimal(18, 2)) " +
-			"ENGINE = " + engine + " ORDER BY id",
-		"shop/schema/orders_daily.sql": "CREATE TABLE IF NOT EXISTS orders_daily@on (n UInt64) " +
-			"ENGINE = MergeTree ORDER BY n",
-		"shop/schema/orders_total.sql": "CREATE TABLE IF NOT EXISTS orders_total@on " +
-			"(id UInt64, amount Decimal(18, 2)) ENGINE = SummingMergeTree ORDER BY id",
-		"shop/schema/orders_dict.sql": "CREATE DICTIONARY IF NOT EXISTS orders_dict@on " +
-			"(id UInt64, amount Decimal(18, 2)) PRIMARY KEY id SOURCE(CLICKHOUSE(DB '${CH_DB}' USER 'default' " +
-			"PASSWORD '${CH_PASSWORD}' QUERY 'SELECT id, amount FROM `${CH_DB}`.orders')) " +
-			"LIFETIME(300) LAYOUT(HASHED())",
-		"shop/schema/orders_v.sql": "CREATE OR REPLACE VIEW orders_v@on AS SELECT id, amount FROM orders",
-		"shop/schema/orders_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS orders_mv@on TO orders_total " +
-			"AS SELECT id, amount FROM orders",
-		"shop/schema/orders_rmv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS orders_rmv " +
-			"REFRESH EVERY 1 HOUR APPEND TO orders_daily AS SELECT count() AS n FROM orders",
-		"shop/schema/kafka/orders_queue.sql": "CREATE TABLE IF NOT EXISTS orders_queue@on " +
-			"(id UInt64, amount Decimal(18, 2)) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', " +
-			"kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow'",
-		"shop/schema/kafka/orders_queue_mv.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS orders_queue_mv@on " +
-			"TO orders AS SELECT id, amount FROM orders_queue",
-		"shop/migrations/20260101000000_orders.sql": "CREATE TABLE IF NOT EXISTS orders@on " +
-			"(id UInt64, amount Decimal(18, 2)) ENGINE = " + engine + " ORDER BY id",
-		"shop/tests/contracts/orders_v.yaml": "table: orders_v\nchecks: [compile, columns]\n" +
-			"columns: [{name: amount, type: 'Decimal(18, 2)'}]\n",
-		"shop/tests/scenarios/totals/scenario.yaml": "fixtures: [{table: orders, file: orders.jsonl}]\n" +
-			"checks:\n" +
-			"  - {name: total, query: 'SELECT sum(amount) FROM orders_total', expected: '3.5'}\n" +
-			"  - {name: rows, query: 'SELECT id FROM orders_v ORDER BY id', expected_rows: [['1'], ['2']]}\n" +
-			"  - {name: json, query: 'SELECT id, amount FROM orders_v ORDER BY id', expected_json_file: e.json}\n",
-		"shop/tests/scenarios/totals/orders.jsonl": `{"id":1,"amount":1.5}` + "\n" + `{"id":2,"amount":2}`,
-		"shop/tests/scenarios/totals/e.json":       `[{"id": 1, "amount": 1.5}, {"id": 2, "amount": 2}]`,
-		"reports/module.yaml":                      "depends_on: [shop]\n",
-		"reports/migrations/20260102000000_daily.sql": "CREATE TABLE IF NOT EXISTS daily@on (d Date) " +
-			"ENGINE = MergeTree ORDER BY d\n-- +goose Down\nDROP TABLE IF EXISTS daily@on SYNC",
-	} {
-		p.write("modules/"+path, p.sql(sql))
+	for path, content := range p.env.Files(t, filepath.Join("..", "testdata", "shop")) {
+		p.write("modules/shop/"+path, content)
 	}
+	p.write("modules/reports/module.yaml", "depends_on: [shop]\n")
+	p.write("modules/reports/migrations/20260102000000_daily.sql", p.sql("CREATE TABLE IF NOT EXISTS daily@on "+
+		"(d Date) ENGINE = MergeTree ORDER BY d\n-- +goose Down\nDROP TABLE IF EXISTS daily@on SYNC"))
 	p.git("init", "-q", "-b", "main")
 	p.git("add", ".")
 	p.git("commit", "-q", "-m", "base")
@@ -106,17 +70,20 @@ dump:
 	return p
 }
 
-func (p *project) sql(s string) string { return strings.ReplaceAll(s, "@on", p.on) }
+// bind makes the helpers of p fail t, a phase of TestCLI, until t ends (the phases run
+// one after another and build on each other).
+func (p *project) bind(t *testing.T) {
+	t.Helper()
+	parent := p.t
+	p.t = t
+	t.Cleanup(func() { p.t = parent })
+}
+
+func (p *project) sql(s string) string { return p.env.SQL(s) }
 
 func (p *project) write(path, content string) {
 	p.t.Helper()
-	full := filepath.Join(p.dir, filepath.FromSlash(path))
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		p.t.Fatal(err)
-	}
-	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
-		p.t.Fatal(err)
-	}
+	chtest.WriteFiles(p.t, p.dir, map[string]string{path: content})
 }
 
 func (p *project) read(path string) string {
@@ -149,15 +116,7 @@ func (p *project) database() *target {
 	return &target{p: p, env: env, db: db, topicPrefix: "dev."}
 }
 
-func (d *target) name() string {
-	d.p.t.Helper()
-	var name string
-	if err := d.db.QueryRowContext(context.Background(), "SELECT currentDatabase()").Scan(&name); err != nil {
-		d.p.t.Fatal(err)
-	}
-
-	return name
-}
+func (d *target) name() string { return d.env.Database() }
 
 // run executes the binary in the project directory against the database.
 func (d *target) run(args ...string) (int, string, string) {
@@ -215,12 +174,8 @@ func (d *target) exec(q string) {
 
 func (d *target) count(q string) int {
 	d.p.t.Helper()
-	var n uint64
-	if err := d.db.QueryRowContext(context.Background(), q).Scan(&n); err != nil {
-		d.p.t.Fatalf("%s: %v", q, err)
-	}
 
-	return int(n)
+	return int(chtest.Scalar[uint64](d.p.t, d.db, q))
 }
 
 func (d *target) hasColumn(column string) bool {
@@ -245,184 +200,236 @@ func TestCLI(t *testing.T) {
 	p := newProject(t)
 	a := p.database()
 
-	// The order of an install comes from schema.lock, which schema refresh writes.
-	contains(t, a.expect(2, "validate"), "module has schema files but no schema.lock; run modhouse schema refresh")
-	contains(t, a.ok("schema", "refresh", "--base-ref", "base"), "9 object(s) of shop")
-	a.ok("validate")
-	p.git("add", ".")
-	p.git("commit", "-q", "-m", "locks")
-	p.git("tag", "-f", "base")
-	contains(t, a.ok("plan", "--skip-tag", "external"), "mode: fresh", "shop: bootstrap",
-		"schema: 7 object(s), 1 skipped by tag", "tail: 2 object(s), 1 skipped by tag",
-		"object shop/orders_queue_mv (skipped by tag)")
-	contains(t, a.ok("install", "--dry-run"), "CREATE TABLE IF NOT EXISTS orders")
-	if n := a.count("SELECT count() FROM system.tables WHERE database = currentDatabase()"); n != 0 {
-		t.Fatalf("dry run created %d tables", n)
-	}
-	a.ok("install")
-	contains(t, a.ok("install"), "nothing to do")
-	contains(t, a.ok("verify"), "shop: 9 present", "reports: 0 present")
-	contains(t, a.ok("test"), "shop: 19 passed, 0 failed", "19 case(s), 0 failed")
-	contains(t, a.ok("test", "--no-scenarios", "--skip-tag", "external"), "shop: 14 passed, 0 failed")
-
-	var st struct {
-		Mode    string `json:"mode"`
-		Modules []struct {
-			Name      string `json:"name"`
-			Installed bool   `json:"installed"`
-			Applied   []struct {
-				Version int64 `json:"version"`
-				Event   struct {
-					Action string `json:"action"`
-				} `json:"event"`
-			} `json:"applied"`
-		} `json:"modules"`
-	}
-	if err := json.Unmarshal([]byte(a.ok("status", "--format", "json")), &st); err != nil {
-		t.Fatal(err)
-	}
-	if st.Mode != "managed" || len(st.Modules) != 2 || !st.Modules[1].Installed ||
-		st.Modules[1].Applied[0].Event.Action != "executed" || st.Modules[0].Applied[0].Event.Action != "bootstrap" {
-		t.Fatalf("status %+v", st)
-	}
-
-	// A new migration: plan, install, rollback, edit + reapply.
-	created := strings.TrimSpace(a.ok("new", "migration", "--module", "shop", "add_status"))
-	file := filepath.Base(created)
-	version := file[:14]
-	p.write("modules/shop/migrations/"+file, p.sql("ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS status String "+
-		"DEFAULT 'new'\n-- +goose Down\nALTER TABLE orders@on DROP COLUMN IF EXISTS status"))
-	contains(t, a.ok("plan"), "migration shop/migrations/"+file+" (execute)")
-	a.ok("install")
-	if !a.hasColumn("status") {
-		t.Fatal("migration not applied")
-	}
-	contains(t, a.ok("rollback"), "rollback shop/"+file)
-	if a.hasColumn("status") {
-		t.Fatal("rollback did not run Down")
-	}
-	contains(t, a.ok("status"), "pending shop/migrations/"+file+" (last rollback")
-	a.ok("install")
-	p.write("modules/shop/migrations/"+file, p.sql("ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS status String "+
-		"DEFAULT 'new', ADD COLUMN IF NOT EXISTS note String\n-- +goose Down\n"+
-		"ALTER TABLE orders@on DROP COLUMN IF EXISTS status, DROP COLUMN IF EXISTS note"))
-	contains(t, a.expect(2, "install"), "edited")
-	contains(t, a.ok("reapply", version), "apply shop/migrations/"+file)
-	if !a.hasColumn("note") {
-		t.Fatal("reapply did not apply the new file")
-	}
-	contains(t, a.ok("rollback", "20260102000000", "--across-modules", "--dry-run"),
-		"rollback shop/"+file, "rollback reports/20260102000000_daily.sql")
-
-	// verify finds a view dropped by hand (on one replica in cluster topology).
-	a.exec("DROP VIEW orders_v")
-	contains(t, a.expect(2, "verify"), "orders_v")
-	contains(t, a.expect(2, "install"), "verify failed")
-	a.exec("CREATE VIEW orders_v AS SELECT id, amount FROM orders")
-	a.ok("verify")
-
-	// dump writes the database as its variable; a live database has no history, so the
-	// password is the server's '[HIDDEN]' (rule hidden_password). Without
-	// --objects it would also take daily: reports has no schema/ that declares it.
-	out := filepath.Join(t.TempDir(), "schema")
-	contains(t, a.ok("dump", "--module", "shop", "--objects", "orders*", "--out", out), "9 object(s) of shop")
-	dict, err := os.ReadFile(filepath.Join(out, "orders_dict.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	contains(t, string(dict), "DB '${CH_DB}'", "PASSWORD '[HIDDEN]'", "`${CH_DB}`.orders")
-	if _, err := os.Stat(filepath.Join(filepath.Dir(out), "schema.lock")); err != nil {
-		t.Fatal(err)
-	}
-
-	// schema/ lacks the new migration: a fresh install differs from the upgraded one
-	// until schema refresh.
-	contains(t, a.expect(2, "check", "consistency", "--base-ref", "base"), "object orders: DDL mismatch",
-		"2 module(s), 1 inconsistent")
-	// modhouse check runs every step and names the one that did not pass: the lock and
-	// schema/ not refreshed.
-	contains(t, a.expect(2, "check", "--base-ref", "base"), "== validate: ok", "== install: ok", "== test: ok",
-		"== consistency: failed", "object orders: DDL mismatch", "did not pass: consistency")
-	b := p.database()
-	b.ok("install")
-	contains(t, a.expect(2, "diff", "--source", a.env.DSN, "--target", b.env.DSN), "different: orders")
-	contains(t, a.ok("schema", "refresh", "--module", "shop", "--base-ref", "base"), "9 object(s) of shop")
-	contains(t, p.read("modules/shop/schema/orders.sql"), "`status` String DEFAULT 'new'")
-	contains(t, p.read("modules/shop/schema/orders_dict.sql"), "DB '${CH_DB}'")
-	contains(t, p.read("modules/shop/schema.lock"), "  orders_dict:\n    kind: dict\n    file: orders_dict.sql\n"+
-		"    class: passive\n    after: {orders: source}\n    ddl: |-\n      CREATE DICTIONARY orders_dict")
-	contains(t, p.read("modules/shop/schema/kafka/orders_queue.sql"), "kafka_topic_list = '${TOPIC_PREFIX}orders'")
-	c := p.database()
-	contains(t, c.ok("plan", "--explain", "--module", "shop"),
-		"  object orders_dict: passive, dictionary; 3: passive: before the triggers of the module\n"+
-			"    after orders (source)",
-		"  object orders_queue_mv: initiator, fires on orders_queue (streaming engine Kafka); tail ",
-		"  object orders_rmv: initiator, refreshable materialized view; tail ")
-	c.ok("install")
-	contains(t, a.ok("diff", "--source", a.env.DSN, "--target", c.env.DSN), "0 different")
-	contains(t, a.ok("check", "consistency", "--base-ref", "base"), "shop: consistent", "reports: consistent")
-	contains(t, a.ok("check", "--base-ref", "base"), "== validate: ok", "shop: bootstrap", "== test: ok",
-		"shop: 19 passed, 0 failed", "== consistency: ok", "shop: consistent", "all checks passed")
-	var checked struct {
-		Steps []struct {
-			Name   string `json:"name"`
-			Status string `json:"status"`
-		} `json:"steps"`
-	}
-	code, stdout, _ := a.run("check", "--base-ref", "base", "--module", "reports", "--format", "json")
-	if err := json.Unmarshal([]byte(stdout), &checked); code != 0 || err != nil || len(checked.Steps) != 4 ||
-		checked.Steps[3].Status != "ok" {
-		t.Fatalf("check --format json: exit %d %+v %v", code, checked, err)
-	}
-	// A failing contract: the test step fails, consistency does not run.
-	p.write("modules/shop/tests/contracts/orders.yaml", "table: orders\nchecks: [columns]\n"+
-		"columns: [{name: amount, type: 'Decimal(18, 3)'}]\n")
-	contains(t, a.expect(2, "check", "--base-ref", "base"), "== test: failed", "FAIL shop/contract/orders/columns",
-		"== consistency: not run", "did not pass: test")
-	if err := os.Remove(filepath.Join(p.dir, "modules", "shop", "tests", "contracts", "orders.yaml")); err != nil {
-		t.Fatal(err)
-	}
-	// A broken migration: a fresh install bootstraps from schema/, the upgrade path of
-	// consistency runs the migration and stops (exit 1, not a finding).
-	p.write("modules/shop/migrations/20260301000000_broken.sql",
-		p.sql("ALTER TABLE no_such_table@on ADD COLUMN IF NOT EXISTS x UInt8"))
-	contains(t, a.expect(1, "check", "--base-ref", "base"), "== install: ok", "== consistency: error",
-		"no_such_table", "did not pass: consistency")
-	if err := os.Remove(filepath.Join(p.dir, "modules", "shop", "migrations", "20260301000000_broken.sql")); err != nil {
-		t.Fatal(err)
-	}
-
-	// migration_order against the base ref.
-	p.write("modules/shop/migrations/20251231000000_old.sql", "SELECT 1")
-	contains(t, a.expect(2, "validate", "--base-ref", "base"), "migration_order")
-	if err := os.Remove(filepath.Join(p.dir, "modules", "shop", "migrations", "20251231000000_old.sql")); err != nil {
-		t.Fatal(err)
-	}
-
-	// adopt a database that has the schema but no modhouse state, on an environment
-	// where the topic prefix is empty: the schema.lock of the refresh holds.
-	d := p.database()
-	d.topicPrefix = ""
-	d.ok("install")
-	d.exec("DROP TABLE modhouse_versions" + p.on + " SYNC")
-	d.exec("DROP TABLE modhouse_repeatables" + p.on + " SYNC")
-	contains(t, d.expect(2, "install"), "adopt")
-	contains(t, d.expect(1, "adopt"), "no schema/ to compare with: reports")
-	contains(t, d.ok("plan", "--adopt", "--module", "shop"), "mode: fresh, adopt", "shop: adopt")
-	d.ok("adopt", "--module", "shop")
-	contains(t, d.ok("install"), "reports: bootstrap")
-	contains(t, d.ok("status"), "shop: installed", "reports: installed")
-	// schema refresh with an empty topic prefix keeps every file and the lock as they are.
-	before := map[string]string{}
-	for _, f := range []string{"schema/kafka/orders_queue.sql", "schema/orders.sql", "schema.lock"} {
-		before[f] = p.read("modules/shop/" + f)
-	}
-	contains(t, d.ok("schema", "refresh", "--module", "shop", "--base-ref", "base"), "9 unchanged kept verbatim")
-	for f, content := range before {
-		if got := p.read("modules/shop/" + f); got != content {
-			t.Errorf("%s changed by schema refresh with an empty prefix:\n%s", f, got)
+	var file, version string // the new migration
+	if !t.Run("install", func(t *testing.T) {
+		p.bind(t)
+		// The order of an install comes from schema.lock, which schema refresh writes.
+		contains(t, a.expect(2, "validate"), "module has schema files but no schema.lock; run modhouse schema refresh")
+		contains(t, a.ok("schema", "refresh", "--base-ref", "base"), "9 object(s) of shop")
+		a.ok("validate")
+		p.git("add", ".")
+		p.git("commit", "-q", "-m", "locks")
+		p.git("tag", "-f", "base")
+		contains(t, a.ok("plan", "--skip-tag", "external"), "mode: fresh", "shop: bootstrap",
+			"schema: 7 object(s), 1 skipped by tag", "tail: 2 object(s), 1 skipped by tag",
+			"object shop/orders_queue_mv (skipped by tag)")
+		contains(t, a.ok("install", "--dry-run"), "CREATE TABLE IF NOT EXISTS orders")
+		if n := a.count("SELECT count() FROM system.tables WHERE database = currentDatabase()"); n != 0 {
+			t.Fatalf("dry run created %d tables", n)
 		}
+		a.ok("install")
+		contains(t, a.ok("install"), "nothing to do")
+		contains(t, a.ok("verify"), "shop: 9 present", "reports: 0 present")
+		contains(t, a.ok("test"), "shop: 19 passed, 0 failed", "19 case(s), 0 failed")
+		contains(t, a.ok("test", "--no-scenarios", "--skip-tag", "external"), "shop: 14 passed, 0 failed")
+	}) {
+		return
 	}
 
-	contains(t, a.ok("unlock"), "the lock was free")
+	if !t.Run("status", func(t *testing.T) {
+		p.bind(t)
+		var st struct {
+			Mode    string `json:"mode"`
+			Modules []struct {
+				Name      string `json:"name"`
+				Installed bool   `json:"installed"`
+				Applied   []struct {
+					Version int64 `json:"version"`
+					Event   struct {
+						Action string `json:"action"`
+					} `json:"event"`
+				} `json:"applied"`
+			} `json:"modules"`
+		}
+		if err := json.Unmarshal([]byte(a.ok("status", "--format", "json")), &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode != "managed" || len(st.Modules) != 2 || !st.Modules[1].Installed ||
+			st.Modules[1].Applied[0].Event.Action != "executed" || st.Modules[0].Applied[0].Event.Action != "bootstrap" {
+			t.Fatalf("status %+v", st)
+		}
+	}) {
+		return
+	}
+
+	if !t.Run("new migration", func(t *testing.T) {
+		p.bind(t)
+		// A new migration: plan, install, rollback, edit + reapply.
+		created := strings.TrimSpace(a.ok("new", "migration", "--module", "shop", "add_status"))
+		file = filepath.Base(created)
+		version = file[:14]
+		p.write("modules/shop/migrations/"+file, p.sql("ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS status String "+
+			"DEFAULT 'new'\n-- +goose Down\nALTER TABLE orders@on DROP COLUMN IF EXISTS status"))
+		contains(t, a.ok("plan"), "migration shop/migrations/"+file+" (execute)")
+		a.ok("install")
+		if !a.hasColumn("status") {
+			t.Fatal("migration not applied")
+		}
+		contains(t, a.ok("rollback"), "rollback shop/"+file)
+		if a.hasColumn("status") {
+			t.Fatal("rollback did not run Down")
+		}
+		contains(t, a.ok("status"), "pending shop/migrations/"+file+" (last rollback")
+		a.ok("install")
+		p.write("modules/shop/migrations/"+file, p.sql("ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS status String "+
+			"DEFAULT 'new', ADD COLUMN IF NOT EXISTS note String\n-- +goose Down\n"+
+			"ALTER TABLE orders@on DROP COLUMN IF EXISTS status, DROP COLUMN IF EXISTS note"))
+		contains(t, a.expect(2, "install"), "edited")
+		contains(t, a.ok("reapply", version), "apply shop/migrations/"+file)
+		if !a.hasColumn("note") {
+			t.Fatal("reapply did not apply the new file")
+		}
+		contains(t, a.ok("rollback", "20260102000000", "--across-modules", "--dry-run"),
+			"rollback shop/"+file, "rollback reports/20260102000000_daily.sql")
+	}) {
+		return
+	}
+
+	if !t.Run("verify", func(t *testing.T) {
+		p.bind(t)
+		// verify finds a view dropped by hand (on one replica in cluster topology).
+		a.exec("DROP VIEW orders_v")
+		contains(t, a.expect(2, "verify"), "orders_v")
+		contains(t, a.expect(2, "install"), "verify failed")
+		a.exec("CREATE VIEW orders_v AS SELECT id, amount FROM orders WHERE amount > 0")
+		a.ok("verify")
+	}) {
+		return
+	}
+
+	if !t.Run("dump", func(t *testing.T) {
+		p.bind(t)
+		// dump writes the database as its variable; a live database has no history, so the
+		// password is the server's '[HIDDEN]' (rule hidden_password). Without
+		// --objects it would also take daily: reports has no schema/ that declares it.
+		out := filepath.Join(t.TempDir(), "schema")
+		contains(t, a.ok("dump", "--module", "shop", "--objects", "orders*", "--out", out), "9 object(s) of shop")
+		dict, err := os.ReadFile(filepath.Join(out, "orders_dict.sql"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		contains(t, string(dict), "DB '${CH_DB}'", "PASSWORD '[HIDDEN]'", "`${CH_DB}`.orders")
+		if _, err := os.Stat(filepath.Join(filepath.Dir(out), "schema.lock")); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		return
+	}
+
+	if !t.Run("schema refresh", func(t *testing.T) {
+		p.bind(t)
+		// schema/ lacks the new migration: a fresh install differs from the upgraded one
+		// until schema refresh.
+		contains(t, a.expect(2, "check", "consistency", "--base-ref", "base"), "object orders: DDL mismatch",
+			"2 module(s), 1 inconsistent")
+		// modhouse check runs every step and names the one that did not pass: the lock and
+		// schema/ not refreshed.
+		contains(t, a.expect(2, "check", "--base-ref", "base"), "== validate: ok", "== install: ok", "== test: ok",
+			"== consistency: failed", "object orders: DDL mismatch", "did not pass: consistency")
+		b := p.database()
+		b.ok("install")
+		contains(t, a.expect(2, "diff", "--source", a.env.DSN, "--target", b.env.DSN), "different: orders")
+		contains(t, a.ok("schema", "refresh", "--module", "shop", "--base-ref", "base"), "9 object(s) of shop")
+		contains(t, p.read("modules/shop/schema/orders.sql"), "`status` String DEFAULT 'new'")
+		contains(t, p.read("modules/shop/schema/orders_dict.sql"), "DB '${CH_DB}'")
+		contains(t, p.read("modules/shop/schema.lock"), "  orders_dict:\n    kind: dict\n    file: orders_dict.sql\n"+
+			"    class: passive\n    after: {orders: source}\n    ddl: |-\n      CREATE DICTIONARY orders_dict")
+		contains(t, p.read("modules/shop/schema/kafka/orders_queue.sql"), "kafka_topic_list = '${TOPIC_PREFIX}orders'")
+		c := p.database()
+		contains(t, c.ok("plan", "--explain", "--module", "shop"),
+			"  object orders_dict: passive, dictionary; 3: passive: before the triggers of the module\n"+
+				"    after orders (source)",
+			"  object orders_queue_mv: initiator, fires on orders_queue (streaming engine Kafka); tail ",
+			"  object orders_rmv: initiator, refreshable materialized view; tail ")
+		c.ok("install")
+		contains(t, a.ok("diff", "--source", a.env.DSN, "--target", c.env.DSN), "0 different")
+		contains(t, a.ok("check", "consistency", "--base-ref", "base"), "shop: consistent", "reports: consistent")
+		contains(t, a.ok("check", "--base-ref", "base"), "== validate: ok", "shop: bootstrap", "== test: ok",
+			"shop: 19 passed, 0 failed", "== consistency: ok", "shop: consistent", "all checks passed")
+	}) {
+		return
+	}
+
+	if !t.Run("check", func(t *testing.T) {
+		p.bind(t)
+		var checked struct {
+			Steps []struct {
+				Name   string `json:"name"`
+				Status string `json:"status"`
+			} `json:"steps"`
+		}
+		code, stdout, _ := a.run("check", "--base-ref", "base", "--module", "reports", "--format", "json")
+		if err := json.Unmarshal([]byte(stdout), &checked); code != 0 || err != nil || len(checked.Steps) != 4 ||
+			checked.Steps[3].Status != "ok" {
+			t.Fatalf("check --format json: exit %d %+v %v", code, checked, err)
+		}
+		// A failing contract: the test step fails, consistency does not run.
+		p.write("modules/shop/tests/contracts/orders.yaml", "table: orders\nchecks: [columns]\n"+
+			"columns: [{name: amount, type: 'Decimal(18, 3)'}]\n")
+		contains(t, a.expect(2, "check", "--base-ref", "base"), "== test: failed", "FAIL shop/contract/orders/columns",
+			"== consistency: not run", "did not pass: test")
+		if err := os.Remove(filepath.Join(p.dir, "modules", "shop", "tests", "contracts", "orders.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		// A broken migration: a fresh install bootstraps from schema/, the upgrade path of
+		// consistency runs the migration and stops (exit 1, not a finding).
+		p.write("modules/shop/migrations/20260301000000_broken.sql",
+			p.sql("ALTER TABLE no_such_table@on ADD COLUMN IF NOT EXISTS x UInt8"))
+		contains(t, a.expect(1, "check", "--base-ref", "base"), "== install: ok", "== consistency: error",
+			"no_such_table", "did not pass: consistency")
+		if err := os.Remove(filepath.Join(p.dir, "modules", "shop", "migrations", "20260301000000_broken.sql")); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		return
+	}
+
+	if !t.Run("migration order", func(t *testing.T) {
+		p.bind(t)
+		// migration_order against the base ref.
+		p.write("modules/shop/migrations/20251231000000_old.sql", "SELECT 1")
+		contains(t, a.expect(2, "validate", "--base-ref", "base"), "migration_order")
+		if err := os.Remove(filepath.Join(p.dir, "modules", "shop", "migrations", "20251231000000_old.sql")); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		return
+	}
+
+	if !t.Run("adopt", func(t *testing.T) {
+		p.bind(t)
+		// adopt a database that has the schema but no modhouse state, on an environment
+		// where the topic prefix is empty: the schema.lock of the refresh holds.
+		d := p.database()
+		d.topicPrefix = ""
+		d.ok("install")
+		d.exec(p.sql("DROP TABLE modhouse_versions@on SYNC"))
+		d.exec(p.sql("DROP TABLE modhouse_repeatables@on SYNC"))
+		contains(t, d.expect(2, "install"), "adopt")
+		contains(t, d.expect(1, "adopt"), "no schema/ to compare with: reports")
+		contains(t, d.ok("plan", "--adopt", "--module", "shop"), "mode: fresh, adopt", "shop: adopt")
+		d.ok("adopt", "--module", "shop")
+		contains(t, d.ok("install"), "reports: bootstrap")
+		contains(t, d.ok("status"), "shop: installed", "reports: installed")
+		// schema refresh with an empty topic prefix keeps every file and the lock as they are.
+		before := map[string]string{}
+		for _, f := range []string{"schema/kafka/orders_queue.sql", "schema/orders.sql", "schema.lock"} {
+			before[f] = p.read("modules/shop/" + f)
+		}
+		contains(t, d.ok("schema", "refresh", "--module", "shop", "--base-ref", "base"), "9 unchanged kept verbatim")
+		for f, content := range before {
+			if got := p.read("modules/shop/" + f); got != content {
+				t.Errorf("%s changed by schema refresh with an empty prefix:\n%s", f, got)
+			}
+		}
+	}) {
+		return
+	}
+
+	if !t.Run("unlock", func(t *testing.T) {
+		p.bind(t)
+		contains(t, a.ok("unlock"), "the lock was free")
+	}) {
+		return
+	}
 }
