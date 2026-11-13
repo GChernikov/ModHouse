@@ -91,11 +91,11 @@ func TestNormalise(t *testing.T) {
 		},
 	}
 	for _, c := range cases {
-		got := Normalise(c.in, c.db, objects)
+		got, _ := Normalise(c.in, c.db, objects)
 		if got != c.want {
 			t.Errorf("Normalise(%q)\n got %q\nwant %q", c.in, got, c.want)
 		}
-		if again := Normalise(got, c.db, objects); again != got {
+		if again, _ := Normalise(got, c.db, objects); again != got {
 			t.Errorf("not idempotent:\n%q\n%q", got, again)
 		}
 	}
@@ -310,8 +310,9 @@ func TestTemplate(t *testing.T) {
 		if err != nil {
 			return "", err
 		}
+		n, _ := Normalise(m.SQL, "scratch", objects)
 
-		return m.Place(entry, LockDDL(Normalise(m.SQL, "scratch", objects), nil))
+		return m.Place(entry, LockDDL(n, nil))
 	}
 	def := "CREATE TABLE IF NOT EXISTS ${DB}.k (id UInt64, s String DEFAULT 'kafka') ENGINE = Kafka\n" +
 		"SETTINGS kafka_broker_list = '${B}', kafka_topic_list = '${P}orders', kafka_group_name = '${P}g',\n" +
@@ -683,7 +684,7 @@ func TestDropImplicitIndexes(t *testing.T) {
 	if got := dropImplicitIndexes(show); got != want {
 		t.Errorf("dropImplicitIndexes:\n%s\nwant\n%s", got, want)
 	}
-	if got := Normalise(show, "p", map[string]bool{"t": true}); got != strings.Replace(want, "p.t", "t", 1) {
+	if got, _ := Normalise(show, "p", map[string]bool{"t": true}); got != strings.Replace(want, "p.t", "t", 1) {
 		t.Errorf("Normalise:\n%s", got)
 	}
 }

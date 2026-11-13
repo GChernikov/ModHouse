@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	"github.com/gchernikov/modhouse"
 	"github.com/gchernikov/modhouse/config"
 )
 
@@ -173,5 +175,44 @@ func TestLoadPathsAndEnv(t *testing.T) {
 	}
 	if _, err := d.Connection.ClickHouseOptions(""); !errors.Is(err, config.ErrNoConnection) {
 		t.Fatalf("want ErrNoConnection, got %v", err)
+	}
+}
+
+// TestOptionsCarryPolicies: policies of the config reach the engine; an exempt rule is
+// not applied to the files of the objects the policy matches, and only to them.
+func TestOptionsCarryPolicies(t *testing.T) {
+	fsys := fstest.MapFS{
+		"core/schema/t.sql": &fstest.MapFile{Data: []byte("CREATE TABLE t (a UInt8) ENGINE = Memory")},
+		"core/schema/m.sql": &fstest.MapFile{Data: []byte("CREATE TABLE m (a UInt8) ENGINE = MergeTree ORDER BY a")},
+	}
+	violations := func(yaml string) []string {
+		t.Helper()
+		c, err := config.Parse([]byte(yaml), env(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		eng, err := modhouse.New(nil, fsys, c.Options()...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep, err := eng.Validate(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, v := range rep.Violations {
+			if v.Rule == "idempotent_ddl" {
+				out = append(out, v.Path)
+			}
+		}
+
+		return out
+	}
+	if got := violations("connection: {dsn: x}\n"); strings.Join(got, " ") != "core/schema/m.sql core/schema/t.sql" {
+		t.Fatalf("without the policy: %v", got)
+	}
+	got := violations("connection: {dsn: x}\npolicies:\n  - match: {engine: [Memory]}\n    exempt: [idempotent_ddl]\n")
+	if strings.Join(got, " ") != "core/schema/m.sql" {
+		t.Fatalf("with the policy: %v", got)
 	}
 }

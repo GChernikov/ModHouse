@@ -74,7 +74,7 @@ func (k *Canonicalizer) Canonical(ctx context.Context, ddl string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	n, quoted := normalise(f, k.DB, k.Objects)
+	n, quoted := Normalise(f, k.DB, k.Objects)
 	if !quoted {
 		return n, nil
 	}
@@ -235,15 +235,9 @@ const (
 //  6. DEFINER = <user> SQL SECURITY DEFINER, which the server adds with the creating
 //     user (25.3+, materialized views);
 //  7. the implicit indexes of the server (dropImplicitIndexes).
-func Normalise(ddl, db string, objects map[string]bool) string {
-	n, _ := normalise(ddl, db, objects)
-
-	return n
-}
-
-// normalise is Normalise; quoted reports a name written in backquotes, which formatQuery
-// may print unquoted.
-func normalise(ddl, db string, objects map[string]bool) (string, bool) {
+//
+// The bool reports a name written in backquotes, which formatQuery may print unquoted.
+func Normalise(ddl, db string, objects map[string]bool) (string, bool) {
 	quoted := false
 	toks := sqlfile.LexCode(ddl)
 	edits := implicitIndexes(toks)
