@@ -483,6 +483,9 @@ func TestGraphCheck(t *testing.T) {
 			Create: "CREATE MATERIALIZED VIEW p.far TO p.t AS SELECT a FROM q.src JOIN p.t USING a",
 		},
 		"gen": {Name: "gen", Engine: "MaterializedView", Create: "CREATE MATERIALIZED VIEW p.gen TO p.t AS SELECT 1 AS a"},
+		"twice": {
+			Name: "twice", Create: "CREATE VIEW p.twice AS SELECT dictGet('gone', 'a', 1) AS a, dictGet('gone', 'b', 1) AS b",
+		},
 	}}
 	g.Objects["mv"].FiresOn = []string{"t"}
 	for _, o := range g.Objects {
@@ -496,14 +499,15 @@ func TestGraphCheck(t *testing.T) {
 		"dead: reads t but fires on no table: no table lists it in system.tables.dependencies, so an insert does not fire it",
 		"mv: the server records a dependency on t (system.tables.dependencies) that the scan of its DDL does not find",
 		"mv: the server records a dependency on t2 (system.tables.target_table) that the scan of its DDL does not find",
+		"twice: refers to gone (dict), which does not exist",
 		"v: dictGet() with a computed name",
 		"v: the server records a dependency on d (system.tables.loading_dependencies) that the scan of its DDL does not find",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("problems\n got %q\nwant %q", got, want)
 	}
-	if n := len(g.Check(map[string]bool{"v": true, "dead": true})); n != 2 {
-		t.Errorf("opaque v, dead: %d problems, want 2 (mv)", n)
+	if n := len(g.Check(map[string]bool{"v": true, "dead": true})); n != 3 {
+		t.Errorf("opaque v, dead: %d problems, want 3 (mv, twice)", n)
 	}
 }
 

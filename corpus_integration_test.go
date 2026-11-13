@@ -4,6 +4,7 @@ package modhouse_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -40,6 +42,9 @@ type corpusSchema struct {
 	// selects them from the tree of the commit (sorted by path).
 	files []string
 	match *regexp.Regexp
+	// byNumber orders the matched files by the number their name starts with
+	// (clickhouse-migrations: 1_a.sql, 2_b.sql, …, 10_c.sql), not by path.
+	byNumber bool
 	// skip drops migrations by path: objects outside a database (users, grants), which
 	// modhouse does not manage.
 	skip *regexp.Regexp
@@ -52,6 +57,12 @@ type corpusSchema struct {
 	// cluster: the migrations are written for a cluster (ON CLUSTER), the schema runs on
 	// the cluster topology only; otherwise on the single topology only.
 	cluster bool
+	// options are engine options of the team taking the schema over (e.g. graph.opaque).
+	options []modhouse.Option
+	// after appends statements to a migration, by file name, before prepare: what the
+	// team taking the schema over writes where its application creates objects outside
+	// the migrations, or where the history forgot a drop.
+	after map[string]func(corpusVars) string
 }
 
 // corpusVars are the values a migration of the corpus is prepared with: real ones for
@@ -157,12 +168,24 @@ func (s corpusSchema) paths(t *testing.T) []string {
 		}
 	}
 	slices.Sort(out)
+	if s.byNumber {
+		slices.SortStableFunc(out, func(a, b string) int { return cmp.Compare(leadingNumber(a), leadingNumber(b)) })
+	}
 	if len(out) == 0 {
 		t.Fatalf("no file of %s matches %s", s.repo, s.match)
 	}
 
 	return out
 }
+
+// leadingNumber is the number the file name of path starts with.
+func leadingNumber(path string) int {
+	n, _ := strconv.Atoi(leadingDigitsRe.FindString(filepath.Base(path)))
+
+	return n
+}
+
+var leadingDigitsRe = regexp.MustCompile(`^\d+`)
 
 // migrations returns the migrations of the schema as modhouse migrations of module c,
 // numbered in order, prepared with v.
@@ -171,6 +194,9 @@ func (s corpusSchema) migrations(t *testing.T, v corpusVars) fstest.MapFS {
 	out := fstest.MapFS{}
 	for i, p := range s.paths(t) {
 		sql := s.fetch(t, p)
+		if add := s.after[filepath.Base(p)]; add != nil {
+			sql = strings.TrimRight(sql, "; \n") + ";\n\n" + add(v)
+		}
 		if s.prepare != nil {
 			sql = s.prepare(sql, v)
 		}
@@ -242,14 +268,15 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 		t.Fatal(err)
 	}
 	if (s.since != "" && server.Older(version, s.since)) || (s.refusedFrom != "" && !server.Older(version, s.refusedFrom)) {
-		t.Skipf("the schema runs on ClickHouse %s to %s, not on %s: %s", s.since, s.refusedFrom, version, s.why)
+		t.Skipf("the schema runs on ClickHouse %s to %s, not on %s: %s", cmp.Or(s.since, "any release"),
+			cmp.Or(s.refusedFrom, "the latest"), version, s.why)
 	}
 	execMigrations(t, a, s.migrations(t, corpusVars{db: dbName(t, a), password: "modhouse"}))
 	timed("1 (migrations by the schema's own tool)")
 
 	// The history of the schema was written without the policy of modhouse: its
 	// migrations are not idempotent (a team taking it over keeps them).
-	opts := []modhouse.Option{modhouse.DisableRules("idempotent_ddl")}
+	opts := append([]modhouse.Option{modhouse.DisableRules("idempotent_ddl")}, s.options...)
 	engine := func(t *testing.T, db *sql.DB, fsys fstest.MapFS) *modhouse.Engine {
 		t.Helper()
 
@@ -456,6 +483,28 @@ var corpus = []corpusSchema{
 		},
 	},
 	{
+		name: "laminar", repo: "lmnr-ai/lmnr", commit: "dc5f238c06f9f35caf07a2b4b17d5ce05fdef8bc",
+		match:    regexp.MustCompile(`^frontend/lib/clickhouse/migrations/\d+_[^/]*\.sql$`),
+		byNumber: true, skip: laminarPostgres, after: laminarBoot,
+		since: "26.3", why: "7_versioned_datasets: dateTimeToUUIDv7 (not on 25.5)",
+		prepare: func(sql string, v corpusVars) string {
+			// The migrations name the database default.
+			sql = laminarDefault.ReplaceAllLiteralString(sql, v.db+".")
+
+			return strings.ReplaceAll(sql, "database = 'default'", "database = '"+v.db+"'")
+		},
+	},
+	{
+		name: "uptrace", repo: "uptrace/uptrace", commit: "060d1cf0d50b5e6f98db7b20f75bb88133dc9572",
+		match: uptraceMatch, prepare: uptrace(false), options: []modhouse.Option{uptraceOpaque},
+		refusedFrom: "26.8", why: uptraceRefused, after: uptraceAfter,
+	},
+	{
+		name: "uptrace clustered", repo: "uptrace/uptrace", commit: "060d1cf0d50b5e6f98db7b20f75bb88133dc9572",
+		match: uptraceMatch, prepare: uptrace(true), cluster: true, options: []modhouse.Option{uptraceOpaque},
+		refusedFrom: "26.8", why: uptraceRefused, after: uptraceAfter,
+	},
+	{
 		name: "trench", repo: "FrigadeHQ/trench", commit: "43add903dbb140eb573d47032446828d683a82a9",
 		match: regexp.MustCompile(`^apps/trench/src/resources/migrations/v\d+_[^/]*\.sql$`),
 		prepare: func(sql string, _ corpusVars) string {
@@ -464,6 +513,122 @@ var corpus = []corpusSchema{
 		},
 	},
 }
+
+// laminarPostgres: the migrations of Laminar from 73 on, whose views read the database
+// of the PostgreSQL engine its application creates at boot, directly or through
+// dictionaries over it (another database: not a schema modhouse manages).
+var laminarPostgres = regexp.MustCompile(`/(7[3-9]|[89]\d|\d{3,})_[^/]*\.sql$`)
+
+var laminarDefault = regexp.MustCompile(`\bdefault\.`)
+
+// laminarBoot: the dictionaries the application of Laminar creates at boot over tables
+// of its database (frontend/instrumentation.ts), as migrations where a view first needs
+// them; with credentials, as there. The tables of a QUERY source are qualified: there
+// they resolve in the default database of the source user, the database of Laminar only
+// when it is default (found by schema refresh).
+// Adapted from Laminar's frontend/instrumentation.ts at
+// https://github.com/lmnr-ai/lmnr/blob/dc5f238c06f9f35caf07a2b4b17d5ce05fdef8bc/frontend/instrumentation.ts
+// Copyright 2024 LMNR AI, Inc. Licensed under the Apache License, Version 2.0 (see LICENSE).
+// ModHouse adapts the DDL for test databases, credentials, and migration order.
+var laminarBoot = map[string]func(corpusVars) string{
+	"45_drop_llm_messages_dict.sql": func(v corpusVars) string {
+		return laminarDict(v, "llm_messages_dict (project_id UUID, trace_id UUID, message_hash String, content String)",
+			"project_id, trace_id, message_hash", "TABLE 'llm_messages'",
+			"LAYOUT(COMPLEX_KEY_CACHE(SIZE_IN_CELLS 131072)) LIFETIME(MIN 30 MAX 60)")
+	},
+	"46_deduped_content_project_scope.sql": func(v corpusVars) string {
+		return laminarDict(v, "deduped_content_dict (project_id UUID, content_hash String, content String)",
+			"project_id, content_hash", "TABLE 'deduped_content'", laminarCache)
+	},
+	"66_pii_dual_storage.sql": func(v corpusVars) string {
+		return strings.Join([]string{
+			laminarDict(v, "unique_content_dict (project_id UUID, group_id String, content_hash String, "+
+				"content String, content_masks Array(Tuple(UInt32, UInt32, String)), pii_checked Bool)",
+				"project_id, group_id, content_hash", "TABLE 'unique_content'", laminarCache),
+			laminarDict(v, "trace_access_policy_dict (project_id UUID, trace_id UUID, user_id String, metadata String)",
+				"project_id, trace_id", "QUERY 'SELECT project_id, trace_id, ifNull(user_id, '''') AS user_id, "+
+					"ifNull(metadata, '''') AS metadata FROM "+v.db+".traces_static FINAL'", "LAYOUT(COMPLEX_KEY_DIRECT())"),
+			laminarDict(v, "clusters_dict (project_id UUID, id UUID, signal_id UUID, name String, level UInt8, "+
+				"parent_id UUID, path Array(UUID), num_signal_events UInt32, num_children_clusters UInt16, "+
+				"created_at DateTime64(9, 'UTC'), updated_at DateTime64(9, 'UTC'))", "project_id, id",
+				"QUERY '"+strings.ReplaceAll(laminarClusters, "signal_event_clusters", v.db+".signal_event_clusters")+
+					"' INVALIDATE_QUERY 'SELECT max(updated_at), count() FROM "+v.db+".signal_event_clusters'",
+				"LAYOUT(COMPLEX_KEY_HASHED()) LIFETIME(MIN 30 MAX 60)"),
+		}, ";\n\n")
+	},
+}
+
+// laminarClusters is the source of clusters_dict: the ancestors of every cluster.
+const laminarClusters = `WITH RECURSIVE anc AS (
+    SELECT project_id, signal_id, id AS start_id, parent_id, 1 AS depth
+    FROM signal_event_clusters FINAL WHERE notEmpty(parent_id)
+  UNION ALL
+    SELECT a.project_id, a.signal_id, a.start_id, c.parent_id, a.depth + 1
+    FROM anc AS a INNER JOIN signal_event_clusters AS c FINAL
+      ON c.project_id = a.project_id AND c.signal_id = a.signal_id AND c.id = a.parent_id
+    WHERE a.depth < 8 AND notEmpty(c.parent_id)
+)
+SELECT c.project_id, c.id, c.signal_id, c.name, c.level, c.parent_id, p.path,
+       c.num_signal_events, c.num_children_clusters, c.created_at, c.updated_at
+FROM signal_event_clusters AS c FINAL
+LEFT JOIN (
+    SELECT project_id, signal_id, start_id,
+           arrayMap(x -> x.2, arraySort(x -> x.1, groupArray((depth, parent_id)))) AS path
+    FROM anc GROUP BY project_id, signal_id, start_id
+) AS p ON p.project_id = c.project_id AND p.signal_id = c.signal_id AND p.start_id = c.id`
+
+// laminarCache is the cache layout of the content dictionaries of Laminar.
+const laminarCache = "LAYOUT(COMPLEX_KEY_CACHE(SIZE_IN_CELLS 262144 ALLOW_READ_EXPIRED_KEYS 1 " +
+	"MAX_THREADS_FOR_UPDATES 8 QUERY_WAIT_TIMEOUT_MILLISECONDS 15000)) LIFETIME(MIN 1800 MAX 3600)"
+
+// laminarDict is a dictionary of Laminar over its own database.
+func laminarDict(v corpusVars, columns, key, source, rest string) string {
+	return fmt.Sprintf("CREATE OR REPLACE DICTIONARY %s\nPRIMARY KEY %s\n"+
+		"SOURCE(CLICKHOUSE(USER 'default' PASSWORD '%s' DB '%s' %s))\n%s", columns, key, v.password, v.db, source, rest)
+}
+
+// uptraceAfter: the last migration of Uptrace drops service_graph_edges and leaves the
+// three views that read it, which no fresh install can create (templated by uptrace).
+var uptraceAfter = map[string]func(corpusVars) string{
+	"20241218085425_drop_service_graph_processor.up.sql": func(corpusVars) string {
+		return "DROP VIEW IF EXISTS metrics_uptrace_service_graph_client_duration_mv ?ON_CLUSTER;\n" +
+			"DROP VIEW IF EXISTS metrics_uptrace_service_graph_server_duration_mv ?ON_CLUSTER;\n" +
+			"DROP VIEW IF EXISTS metrics_uptrace_service_graph_failed_requests_mv ?ON_CLUSTER\n"
+	},
+}
+
+// uptrace renders the ClickHouse migrations of Uptrace as its migrator does
+// (cmd/uptrace/command/ch.go, the defaults of config/uptrace.yml), clustered or not:
+// statements are separated by --migration:split.
+func uptrace(cluster bool) func(string, corpusVars) string {
+	return func(sql string, v corpusVars) string {
+		clause, prefix := "", ""
+		if cluster {
+			clause, prefix = "ON CLUSTER '{cluster}'", "Replicated"
+		}
+
+		// The service graph MVs select all_keys, which their target does not have:
+		// ClickHouse refuses it by default (allow_materialized_view_with_bad_select).
+		sql = uptraceAllKeys.ReplaceAllLiteralString(sql, "")
+
+		return strings.NewReplacer("--migration:split", ";", "?ON_CLUSTER", clause, "?(REPLICATED)", prefix,
+			"?DB.", v.db+".", "?CODEC", "ZSTD(1)", "?SPANS_TTL", "7 DAY", "?METRICS_TTL", "30 DAY",
+			"?SPANS_STORAGE", "'default'", "?METRICS_STORAGE", "'default'").Replace(sql)
+	}
+}
+
+var uptraceAllKeys = regexp.MustCompile(`arrayConcat\((?:[^()]|\([^()]*\))*\) AS all_keys,\s*`)
+
+// uptraceMatch: the SQL migrations of Uptrace; its one Go migration drops the span
+// metric views of its config, none by default.
+var uptraceMatch = regexp.MustCompile(`^pkg/bunapp/chmigrations/\d+_[^/]*\.up\.sql$`)
+
+const uptraceRefused = "datapoint_minutes: AggregatingMergeTree with plain columns outside the sorting key " +
+	"needs allow_dimensions_outside_sorting_key"
+
+// uptraceOpaque: tracing_data is a Merge table over a regex of tables, which the graph
+// cannot follow; a team taking Uptrace over declares it opaque.
+var uptraceOpaque = modhouse.WithGraph(modhouse.GraphConfig{Opaque: []string{"tracing_data"}})
 
 const langfuseSince = "0039_create_events_full: a text index with tokenizer arguments (code 80 on 25.5)"
 

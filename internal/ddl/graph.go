@@ -231,7 +231,13 @@ func (g *Graph) Check(opaque map[string]bool) []Problem {
 				out = append(out, Problem{Object: name, Line: r.Line, Text: r.What, Advice: r.Advice})
 			}
 		}
+		missing := make(map[string]bool)
 		for _, e := range o.Missing {
+			// One per missing object: its first reference.
+			if missing[e.To] {
+				continue
+			}
+			missing[e.To] = true
 			out = append(out, Problem{
 				Object: name, Line: e.Line,
 				Text: fmt.Sprintf("refers to %s (%s), which does not exist", e.To, e.Kind),
