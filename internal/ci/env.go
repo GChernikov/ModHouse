@@ -1,0 +1,235 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Env is a ClickHouse of the test bed: a release, a topology (single: one server;
+// cluster: two replicas and Keeper, cluster "modhouse"), optionally a server
+// configuration that differs from the defaults (docker/<config>), and an offset of the
+// host ports, so that several environments run at once.
+type Env struct {
+	Version  string
+	Topology string
+	Config   string // "", odd or eager
+	Offset   int
+	// Suffix names the compose project next to others of the same topology.
+	Suffix string
+	// Codec is the default compression codec of the odd configuration.
+	Codec string
+}
+
+const (
+	password    = "modhouse"
+	clusterName = "modhouse"
+	topoSingle  = "single"
+	topoCluster = "cluster"
+	configOdd   = "odd"
+	configEager = "eager"
+)
+
+// IsCluster reports whether the environment is the cluster of two replicas.
+func (e Env) IsCluster() bool { return e.Topology == topoCluster }
+
+// Name describes the environment for a person, e.g. "ClickHouse 26.8, cluster".
+func (e Env) Name() string {
+	s := "ClickHouse " + e.Version + ", " + e.Topology
+	if e.Config != "" {
+		s += ", server config " + e.Config
+	}
+
+	return s
+}
+
+// Port is the native port of ch1 (or of the single server); HTTPPort its HTTP port.
+func (e Env) Port() int {
+	if e.IsCluster() {
+		return 29000 + e.Offset
+	}
+
+	return 19000 + e.Offset
+}
+
+// HTTPPort is the HTTP port of ch1 (or of the single server).
+func (e Env) HTTPPort() int {
+	if e.IsCluster() {
+		return 28123 + e.Offset
+	}
+
+	return 18123 + e.Offset
+}
+
+// Project is the name of the compose project.
+func (e Env) Project() string {
+	if e.Suffix == "" {
+		return "modhouse-" + e.Topology
+	}
+
+	return "modhouse-" + e.Topology + "-" + e.Suffix
+}
+
+// composeEnv are the variables of the compose files.
+func (e Env) composeEnv() []string {
+	out := []string{
+		"CH_VERSION=" + e.Version,
+		"CH_PORT=" + strconv.Itoa(e.Port()),
+		"CH_HTTP_PORT=" + strconv.Itoa(e.HTTPPort()),
+	}
+	if e.IsCluster() {
+		out = append(out, "CH2_PORT="+strconv.Itoa(e.Port()+1), "CH2_HTTP_PORT="+strconv.Itoa(e.HTTPPort()+1))
+	}
+	if e.Codec != "" {
+		out = append(out, "ODD_CODEC="+e.Codec)
+	}
+
+	return out
+}
+
+// composeArgs are the arguments of docker compose before its subcommand.
+func (e Env) composeArgs(root string) []string {
+	args := []string{"compose", "-f", filepath.Join(root, "docker", e.Topology, "compose.yml")}
+	if e.Config != "" {
+		args = append(args, "-f", filepath.Join(root, "docker", e.Config, "compose."+e.Topology+".yml"))
+	}
+
+	return append(args, "-p", e.Project())
+}
+
+// ComposeCommand is the docker compose command of the environment as one shell line,
+// for the partial ON CLUSTER test (MODHOUSE_TEST_COMPOSE), which stops a replica.
+func (e Env) ComposeCommand(root string) string {
+	parts := make([]string, 0, 8)
+	for _, kv := range e.composeEnv() {
+		k, v, _ := strings.Cut(kv, "=")
+		parts = append(parts, k+"="+shellQuote(v)) // a quoted name would not be an assignment
+	}
+	parts = append(parts, "docker")
+	for _, a := range e.composeArgs(root) {
+		parts = append(parts, shellQuote(a))
+	}
+
+	return strings.Join(parts, " ")
+}
+
+// TestEnv are the variables the integration and e2e tests read (internal/chtest).
+func (e Env) TestEnv(root string) []string {
+	return []string{
+		fmt.Sprintf("MODHOUSE_TEST_DSN=clickhouse://default:%s@localhost:%d/modhouse", password, e.Port()),
+		"MODHOUSE_TEST_TOPOLOGY=" + e.Topology,
+		"MODHOUSE_TEST_CLUSTER=" + clusterName,
+		fmt.Sprintf("MODHOUSE_TEST_HTTP_URL=http://localhost:%d", e.HTTPPort()),
+		"MODHOUSE_TEST_COMPOSE=" + e.ComposeCommand(root),
+	}
+}
+
+// Up starts the environment and waits until every server answers on its published
+// HTTP port: the image's entrypoint answers the healthcheck from a temporary server
+// that listens only inside the container while it creates the database.
+func (e Env) Up(ctx context.Context, r *Runner) error {
+	if e.Config == configOdd {
+		r.Logf("odd: default_compression_codec %s", e.Codec)
+	}
+	if err := r.Compose(ctx, e, "up", "-d", "--wait"); err != nil {
+		return err
+	}
+	ports := []int{e.HTTPPort()}
+	if e.IsCluster() {
+		ports = append(ports, e.HTTPPort()+1)
+	}
+	for _, p := range ports {
+		if err := waitPing(ctx, p); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// Down stops the environment and removes its volumes.
+func (e Env) Down(ctx context.Context, r *Runner) error {
+	return r.Compose(context.WithoutCancel(ctx), e, "down", "-v")
+}
+
+// Logs prints the last lines of the logs of the environment (after a failure).
+func (e Env) Logs(ctx context.Context, r *Runner) {
+	_ = r.Compose(context.WithoutCancel(ctx), e, "logs", "--tail", "200")
+}
+
+// waitPing waits up to a minute until the HTTP interface on port answers /ping.
+func waitPing(ctx context.Context, port int) error {
+	url := fmt.Sprintf("http://localhost:%d/ping", port)
+	deadline := time.Now().Add(time.Minute)
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%w: %s does not answer after a minute", errFailed, url)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// Runner runs the commands of a job with its output in one place (the terminal, or the
+// log of an environment of `local`), from the root of the repository.
+type Runner struct {
+	Root string
+	Out  io.Writer
+}
+
+// Logf prints a line of the runner.
+func (r *Runner) Logf(format string, args ...any) {
+	_, _ = fmt.Fprintf(r.Out, format+"\n", args...)
+}
+
+// Run runs a command with extra environment variables.
+func (r *Runner) Run(ctx context.Context, env []string, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = r.Root
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Stdout, cmd.Stderr = r.Out, r.Out
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+	}
+
+	return nil
+}
+
+// Compose runs a docker compose subcommand of the environment.
+func (r *Runner) Compose(ctx context.Context, e Env, args ...string) error {
+	return r.Run(ctx, e.composeEnv(), "docker", append(e.composeArgs(r.Root), args...)...)
+}
+
+// shellQuote quotes s for sh when it needs it.
+func shellQuote(s string) string {
+	plain := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:", r)
+	}
+	if s != "" && strings.IndexFunc(s, func(r rune) bool { return !plain(r) }) < 0 {
+		return s
+	}
+
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

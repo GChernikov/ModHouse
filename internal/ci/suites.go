@@ -1,0 +1,155 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// The suites of go test against an environment (CONTRIBUTING.md, "CI").
+const (
+	// SuiteIntegration: every package that touches ClickHouse (build tag integration).
+	SuiteIntegration = "integration"
+	// SuiteFault: the partial ON CLUSTER test; it stops a replica, so it runs alone,
+	// after the others (cluster only).
+	SuiteFault = "fault"
+	// SuiteE2E: the modhouse binary (build tag e2e).
+	SuiteE2E = "e2e"
+	// SuiteCorpus: the foreign schemas of the corpus (docs/research/CORPUS.md).
+	SuiteCorpus = "corpus"
+)
+
+// suites are the suites in the order they run.
+var suites = []string{SuiteIntegration, SuiteFault, SuiteE2E, SuiteCorpus}
+
+// defaultSuites are the suites of an environment of the matrix.
+func defaultSuites(e Env) []string {
+	if e.IsCluster() {
+		return []string{SuiteIntegration, SuiteFault, SuiteE2E}
+	}
+
+	return []string{SuiteIntegration, SuiteE2E}
+}
+
+// parseSuites checks a comma-separated list of suites and puts it in running order.
+func parseSuites(s string) ([]string, error) {
+	var out []string
+	for name := range strings.SplitSeq(s, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if !slices.Contains(suites, name) {
+			return nil, fmt.Errorf("%w: unknown suite %q (want %s)", errUsage, name, strings.Join(suites, ", "))
+		}
+		out = append(out, name)
+	}
+	slices.SortStableFunc(out, func(a, b string) int { return slices.Index(suites, a) - slices.Index(suites, b) })
+
+	return slices.Compact(out), nil
+}
+
+// Tests are the options of the go test runs of a suite.
+type Tests struct {
+	// Bin is the modhouse binary of the e2e suite.
+	Bin string
+	// Cover writes coverage: the profile of a go test run into CoverDir/<name>.out, the
+	// e2e binary (built with -cover) into CoverDir/e2e.
+	CoverDir string
+	Race     bool
+}
+
+// RunSuite runs a suite against the environment (already up).
+func (r *Runner) RunSuite(ctx context.Context, e Env, suite string, t Tests) error {
+	env := e.TestEnv(r.Root)
+	cover := func(name string) []string {
+		if t.CoverDir == "" {
+			return nil
+		}
+
+		return []string{"-coverpkg=./...", "-coverprofile=" + filepath.Join(t.CoverDir, name+".out")}
+	}
+	race := func() []string {
+		if t.Race && t.CoverDir == "" {
+			return []string{"-race"}
+		}
+
+		return nil
+	}
+	var args []string
+	switch suite {
+	case SuiteIntegration:
+		args = slices.Concat([]string{"test"}, race(), []string{"-tags", "integration", "-count=1"},
+			cover(e.Topology), []string{"./..."})
+	case SuiteFault:
+		if !e.IsCluster() {
+			r.Logf("suite fault: skipped on a single server")
+
+			return nil
+		}
+		args = slices.Concat([]string{"test", "-tags", "integration,fault", "-count=1"}, cover("fault"),
+			[]string{"-run", "^TestPartialOnCluster$", "./internal/engine"})
+	case SuiteE2E:
+		if t.Bin == "" {
+			return fmt.Errorf("%w: suite e2e: no modhouse binary (Tests.Bin)", errUsage)
+		}
+		env = append(env, "MODHOUSE_BIN="+t.Bin)
+		if t.CoverDir != "" {
+			env = append(env, "GOCOVERDIR="+filepath.Join(t.CoverDir, "e2e"))
+		}
+		args = []string{"test", "-tags", "e2e", "-count=1", "./e2e/..."}
+	case SuiteCorpus:
+		args = slices.Concat([]string{"test", "-tags", "integration,corpus", "-count=1", "-timeout", "45m", "-v"},
+			cover("corpus"), []string{"-run", "^TestCorpus$", "./internal/engine"})
+	default:
+		return fmt.Errorf("%w: unknown suite %q", errUsage, suite)
+	}
+	r.Logf("--- suite %s on %s", suite, e.Name())
+
+	return r.Run(ctx, env, "go", args...)
+}
+
+// Build builds the modhouse binary into out as `make build` does: static, with the
+// version of git describe (cover: instrumented for coverage).
+func (r *Runner) Build(ctx context.Context, out string, cover bool) error {
+	version := "dev"
+	cmd := exec.CommandContext(ctx, "git", "describe", "--tags", "--always", "--dirty")
+	cmd.Dir = r.Root
+	if b, err := cmd.Output(); err == nil {
+		version = strings.TrimSpace(string(b))
+	}
+	args := []string{"build"}
+	if cover {
+		args = append(args, "-cover", "-coverpkg=./...")
+	}
+	args = append(args, "-ldflags", "-s -w -X github.com/gchernikov/modhouse/internal/engine.Version="+version,
+		"-o", out, "./cmd/modhouse")
+
+	return r.Run(ctx, []string{"CGO_ENABLED=0"}, "go", args...)
+}
+
+// RunEnv brings an environment up, runs the suites against it, prints the logs of the
+// servers when one fails and brings it down whatever happens.
+func (r *Runner) RunEnv(ctx context.Context, e Env, run []string, t Tests) (err error) {
+	defer func() {
+		if err != nil {
+			e.Logs(ctx, r)
+		}
+		err = errors.Join(err, e.Down(ctx, r))
+	}()
+	if err := e.Up(ctx, r); err != nil {
+		return err
+	}
+	var errs []error
+	for _, s := range run {
+		if err := r.RunSuite(ctx, e, s, t); err != nil {
+			errs = append(errs, fmt.Errorf("suite %s: %w", s, err))
+		}
+	}
+
+	return errors.Join(errs...)
+}

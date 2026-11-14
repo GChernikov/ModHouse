@@ -3,6 +3,7 @@ name: Nightly
 # The releases of the matrix that pull requests do not run (docs/DESIGN.md, "Support";
 # CONTRIBUTING.md): the other release still supported upstream, the previous LTS still
 # common in production, and head as an early warning (its failures do not fail the run).
+# The releases come from internal/ci (matrix.go, set nightly).
 on:
   schedule:
     - cron: "0 3 * * *"
@@ -20,18 +21,33 @@ env:
   MODHOUSE_CORPUS_RANDOM_DATA: "1"
 
 jobs:
-  integration:
-    name: "library: integration (${{ matrix.clickhouse }}, ${{ matrix.topology }})"
+  matrix:
+    name: "library: matrix"
     runs-on: ubuntu-latest
-    continue-on-error: ${{ matrix.clickhouse == 'head' }}
+    outputs:
+      integration: ${{ steps.matrix.outputs.integration }}
+      corpus: ${{ steps.matrix.outputs.corpus }}
+      cross: ${{ steps.matrix.outputs.cross }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - id: matrix
+        run: |
+          m=$(go run ./internal/ci matrix -set nightly)
+          for k in integration corpus cross; do
+            echo "$k=$(echo "$m" | jq -c ".$k")" >> "$GITHUB_OUTPUT"
+          done
+
+  integration:
+    name: "library: integration (${{ matrix.name }})"
+    needs: matrix
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
-      matrix:
-        clickhouse: ["25.8", "26.9", "head"]
-        topology: [single, cluster]
-    env:
-      CH_VERSION: ${{ matrix.clickhouse }}
-      TOPOLOGY: ${{ matrix.topology }}
+      matrix: ${{ fromJSON(needs.matrix.outputs.integration) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,54 +55,34 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: make up
-      - run: make test-integration
-      - if: matrix.topology == 'cluster'
-        run: make test-fault
-      - run: make test-e2e
-      - if: failure()
-        run: docker compose -f docker/${{ matrix.topology }}/compose.yml -p modhouse-${{ matrix.topology }} logs --tail 200
-      - if: always()
-        run: make down
+      - run: go run ./internal/ci ${{ matrix.args }}
 
   corpus:
-    # The foreign schemas of the corpus (docs/research/CORPUS.md), a job of its own since
-    # H13b: with the data step and consistency from the middle of each history it took
-    # more than the rest of an integration job.
-    name: "library: corpus (${{ matrix.clickhouse }}, ${{ matrix.topology }})"
+    name: "library: corpus (${{ matrix.name }})"
+    needs: matrix
     runs-on: ubuntu-latest
-    continue-on-error: ${{ matrix.clickhouse == 'head' }}
+    continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
-      matrix:
-        clickhouse: ["25.8", "26.9", "head"]
-        topology: [single, cluster]
-    env:
-      CH_VERSION: ${{ matrix.clickhouse }}
-      TOPOLOGY: ${{ matrix.topology }}
+      matrix: ${{ fromJSON(needs.matrix.outputs.corpus) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: make up
-      - run: make test-corpus
-      - if: failure()
-        run: docker compose -f docker/${{ matrix.topology }}/compose.yml -p modhouse-${{ matrix.topology }} logs --tail 200
-      - if: always()
-        run: make down
+      - run: go run ./internal/ci ${{ matrix.args }}
 
   cross:
-    name: "library: cross-version schema.lock (${{ matrix.versions }})"
+    name: "library: cross-version schema.lock (${{ matrix.name }})"
+    needs: matrix
     runs-on: ubuntu-latest
-    continue-on-error: ${{ contains(matrix.versions, 'head') }}
+    continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
-      matrix:
-        versions: ["25.5 25.8 26.9", "25.5 26.10 head"]
+      matrix: ${{ fromJSON(needs.matrix.outputs.cross) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: make test-cross CROSS_VERSIONS="${{ matrix.versions }}"
+      - run: go run ./internal/ci ${{ matrix.args }}

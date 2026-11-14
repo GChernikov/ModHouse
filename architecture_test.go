@@ -41,6 +41,8 @@ func importRules() []importRule {
 
 	return []importRule{
 		{pkg: "internal/chsql", forbid: internal},
+		// The runner of the library CI drives go test and docker; it knows no modhouse code.
+		{pkg: "internal/ci", forbid: append(internal, dbDrivers...)},
 		{pkg: "internal/project", forbid: append(internal, dbDrivers...)},
 		{pkg: "internal/loader", forbid: append(upper, noDB...)},
 		{pkg: "internal/graph", forbid: append(upper, noDB...)},

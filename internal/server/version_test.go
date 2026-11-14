@@ -41,31 +41,26 @@ func TestUnsupported(t *testing.T) {
 }
 
 // TestTestedIsTheMatrix: Tested equals the releases of the CI matrix (pull requests and
-// nightly, except head), and the Makefile runs the pull-request matrix locally.
+// nightly, except head), listed once in internal/ci (matrix.go) for the workflows and
+// for ci-local.
 func TestTestedIsTheMatrix(t *testing.T) {
-	releases := func(path string, re *regexp.Regexp) []string {
+	b, err := os.ReadFile("../ci/matrix.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	releases := func(name string) []string {
 		t.Helper()
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		m := re.FindSubmatch(b)
+		m := regexp.MustCompile(name + `\s*=\s*\[\]string\{([^}]*)\}`).FindSubmatch(b)
 		if m == nil {
-			t.Fatalf("%s: no match for %s", path, re)
+			t.Fatalf("internal/ci/matrix.go: no %s", name)
 		}
 		return regexp.MustCompile(`\d+\.\d+`).FindAllString(string(m[1]), -1)
 	}
-	yaml := regexp.MustCompile(`clickhouse: \[([^\]]*)\]`)
-	pr := releases("../../.github/workflows/ci.yml", yaml)
-	nightly := releases("../../.github/workflows/nightly.yml", yaml)
-	got := slices.Sorted(slices.Values(append(slices.Clone(pr), nightly...)))
+	pr := releases("prVersions")
+	got := slices.Sorted(slices.Values(append(slices.Clone(pr), releases("nightlyVersions")...)))
 	want := slices.Sorted(slices.Values(Tested))
 	if !slices.Equal(got, want) {
 		t.Errorf("CI matrix %v, server.Tested %v", got, want)
-	}
-	local := releases("../../Makefile", regexp.MustCompile(`(?m)^CI_VERSIONS\s*\?=(.*)$`))
-	if !slices.Equal(local, pr) {
-		t.Errorf("Makefile CI_VERSIONS %v, ci.yml %v", local, pr)
 	}
 	if !slices.Contains(pr, MinVersion) {
 		t.Errorf("MinVersion %s is not in the pull-request matrix %s", MinVersion, strings.Join(pr, " "))

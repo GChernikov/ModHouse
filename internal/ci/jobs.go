@@ -1,0 +1,188 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// examplesVersion is the release of examples/shop and the default of `up`: the current
+// LTS (CONTRIBUTING.md, "Releases").
+const examplesVersion = "26.8"
+
+// Examples runs the project zone on examples/shop (docs/DESIGN.md, "Check zones"): the
+// cluster of one of its compose.yml, `modhouse check` exactly as a project's CI runs it
+// (its modhouse.yaml with the ports of this compose project), then the e2e test of the
+// example. baseRef is the base of check consistency (MODHOUSE_EXAMPLES_BASE_REF in CI).
+func (r *Runner) Examples(ctx context.Context, bin, version string, offset int, suffix, base string) (err error) {
+	port, httpPort := 39000+offset, 38123+offset
+	project := "modhouse-shop"
+	if suffix != "" {
+		project += "-" + suffix
+	}
+	composeEnv := []string{
+		"CH_VERSION=" + version, "CH_PORT=" + strconv.Itoa(port), "CH_HTTP_PORT=" + strconv.Itoa(httpPort),
+	}
+	compose := func(ctx context.Context, args ...string) error {
+		return r.Run(ctx, composeEnv, "docker",
+			append([]string{"compose", "-f", "examples/shop/compose.yml", "-p", project}, args...)...)
+	}
+	defer func() {
+		if err != nil {
+			_ = compose(context.WithoutCancel(ctx), "logs", "--tail", "200")
+		}
+		err = errors.Join(err, compose(context.WithoutCancel(ctx), "down", "-v"))
+	}()
+	if err := compose(ctx, "up", "-d", "--wait"); err != nil {
+		return err
+	}
+	if err := waitPing(ctx, httpPort); err != nil {
+		return err
+	}
+	shop := filepath.Join(r.Root, "examples", "shop")
+	cfg, err := os.ReadFile(filepath.Join(shop, "modhouse.yaml"))
+	if err != nil {
+		return err
+	}
+	moved := strings.NewReplacer("localhost:19000", "localhost:"+strconv.Itoa(port),
+		"localhost:18123", "localhost:"+strconv.Itoa(httpPort)).Replace(string(cfg))
+	dir, err := os.MkdirTemp("", project)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+	path := filepath.Join(dir, "modhouse.yaml")
+	if err := os.WriteFile(path, []byte(moved), 0o600); err != nil {
+		return err
+	}
+
+	var errs []error
+	check := &Runner{Root: shop, Out: r.Out}
+	if err := check.Run(ctx, []string{"MODHOUSE_MODULES_DIR=modules"}, bin, "check", "--config", path,
+		"--base-ref", base); err != nil {
+		errs = append(errs, err)
+	}
+	if err := r.Run(ctx, []string{
+		fmt.Sprintf("MODHOUSE_TEST_DSN=clickhouse://default:shop@localhost:%d/shop", port),
+		"MODHOUSE_TEST_TOPOLOGY=cluster", "MODHOUSE_TEST_CLUSTER=shop",
+		fmt.Sprintf("MODHOUSE_TEST_HTTP_URL=http://localhost:%d", httpPort), "MODHOUSE_BIN=" + bin,
+	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleShop", "./e2e/..."); err != nil {
+		errs = append(errs, err)
+	}
+
+	return errors.Join(errs...)
+}
+
+// Cross runs the cross-version test of schema.lock: a single server of each release,
+// the lock written by schema refresh on each adopted on every other one.
+func (r *Runner) Cross(ctx context.Context, versions []string, offset int, suffix string) (err error) {
+	envs := make([]Env, len(versions))
+	for i, v := range versions {
+		envs[i] = Env{
+			Version: v, Topology: topoSingle, Offset: offset + i,
+			Suffix: strings.Trim("cross-"+strings.ReplaceAll(v, ".", "")+"-"+suffix, "-"),
+		}
+	}
+	defer func() {
+		for _, e := range envs {
+			if err != nil {
+				e.Logs(ctx, r)
+			}
+			err = errors.Join(err, e.Down(ctx, r))
+		}
+	}()
+	errs := make(chan error, len(envs))
+	for _, e := range envs {
+		go func() { errs <- e.Up(ctx, r) }()
+	}
+	upErrs := make([]error, 0, len(envs))
+	for range envs {
+		upErrs = append(upErrs, <-errs)
+	}
+	if err := errors.Join(upErrs...); err != nil {
+		return err
+	}
+	dsns := make([]string, len(envs))
+	for i, e := range envs {
+		dsns[i] = fmt.Sprintf("clickhouse://default:%s@localhost:%d/modhouse", password, e.Port())
+	}
+
+	return r.Run(ctx, []string{"MODHOUSE_TEST_CROSS_DSNS=" + strings.Join(dsns, " ")}, "go", "test",
+		"-tags", "integration,cross", "-count=1", "-v", "-run", "TestCrossVersionLock", "./internal/engine")
+}
+
+// Cover measures the coverage of the unit, integration, fault and e2e tests (the
+// binary built with -cover) of every package on both topologies of version, each in a
+// compose project of its own; writes coverage.out and prints the total (per function:
+// go tool cover -func coverage.out).
+func (r *Runner) Cover(ctx context.Context, version string) error {
+	dir := filepath.Join(r.Root, ".cover")
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "e2e"), 0o750); err != nil {
+		return err
+	}
+	bin := filepath.Join(dir, "modhouse")
+	if err := r.Build(ctx, bin, true); err != nil {
+		return err
+	}
+	var errs []error
+	for _, topology := range []string{topoSingle, topoCluster} {
+		e := Env{Version: version, Topology: topology, Offset: 500, Suffix: "cover"}
+		errs = append(errs, r.RunEnv(ctx, e, defaultSuites(e), Tests{Bin: bin, CoverDir: dir}))
+	}
+	e2e := filepath.Join(dir, "e2e.out")
+	err := r.Run(ctx, nil, "go", "tool", "covdata", "textfmt", "-i="+filepath.Join(dir, "e2e"), "-o="+e2e)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	if err := mergeProfiles(filepath.Join(r.Root, "coverage.out"), dir); err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		errs = append(errs, err)
+	}
+	if err := r.Run(ctx, nil, "sh", "-c", "go tool cover -func coverage.out | tail -1"); err != nil {
+		errs = append(errs, err)
+	}
+
+	return errors.Join(errs...)
+}
+
+// mergeProfiles writes the coverage profiles of dir (*.out) as one profile of mode set.
+func mergeProfiles(out, dir string) error {
+	profiles, err := filepath.Glob(filepath.Join(dir, "*.out"))
+	if err != nil {
+		return err
+	}
+	f, err := os.Create(out)
+	if err != nil {
+		return err
+	}
+	w := bufio.NewWriter(f)
+	_, _ = w.WriteString("mode: set\n")
+	for _, p := range profiles {
+		in, err := os.Open(p)
+		if err != nil {
+			return errors.Join(err, f.Close())
+		}
+		s := bufio.NewScanner(in)
+		s.Buffer(make([]byte, 1<<20), 1<<20)
+		for s.Scan() {
+			if !strings.HasPrefix(s.Text(), "mode:") {
+				_, _ = w.WriteString(s.Text() + "\n")
+			}
+		}
+		if err := errors.Join(s.Err(), in.Close()); err != nil {
+			return errors.Join(err, f.Close())
+		}
+	}
+
+	return errors.Join(w.Flush(), f.Close())
+}

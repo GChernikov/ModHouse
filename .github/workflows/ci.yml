@@ -19,6 +19,27 @@ concurrency:
 jobs:
   # Jobs are named by check zone (docs/DESIGN.md, "Check zones"): "library" checks modhouse
   # against ClickHouse across schemas, "project" runs a project's CI on examples/shop.
+  # The releases come from one place, internal/ci (matrix.go): the job matrix prints them.
+  matrix:
+    name: "library: matrix"
+    runs-on: ubuntu-latest
+    outputs:
+      integration: ${{ steps.matrix.outputs.integration }}
+      corpus: ${{ steps.matrix.outputs.corpus }}
+      server_config: ${{ steps.matrix.outputs.server_config }}
+      cross: ${{ steps.matrix.outputs.cross }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - id: matrix
+        run: |
+          m=$(go run ./internal/ci matrix -set pr)
+          for k in integration corpus server_config cross; do
+            echo "$k=$(echo "$m" | jq -c ".$k")" >> "$GITHUB_OUTPUT"
+          done
+
   lint:
     name: "library: lint"
     runs-on: ubuntu-latest
@@ -41,17 +62,16 @@ jobs:
           go-version-file: go.mod
       - run: make test
 
+  # Each job of the matrices: `go run ./internal/ci env` brings ClickHouse up, runs the
+  # suites (integration, fault on a cluster, e2e; or the corpus), prints the logs of the
+  # servers on a failure and brings them down.
   integration:
-    name: "library: integration (${{ matrix.clickhouse }}, ${{ matrix.topology }})"
+    name: "library: integration (${{ matrix.name }})"
+    needs: matrix
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix:
-        clickhouse: ["25.5", "26.3", "26.8", "26.10"]
-        topology: [single, cluster]
-    env:
-      CH_VERSION: ${{ matrix.clickhouse }}
-      TOPOLOGY: ${{ matrix.topology }}
+      matrix: ${{ fromJSON(needs.matrix.outputs.integration) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,58 +79,35 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: make up
-      - run: make test-integration
-      - if: matrix.topology == 'cluster'
-        run: make test-fault
-      - run: make test-e2e
-      - if: failure()
-        run: docker compose -f docker/${{ matrix.topology }}/compose.yml -p modhouse-${{ matrix.topology }} logs --tail 200
-      - if: always()
-        run: make down
+      - run: go run ./internal/ci ${{ matrix.args }}
 
   corpus:
     # The foreign schemas of the corpus (docs/research/CORPUS.md), a job of its own since
     # H13b: with the data step and consistency from the middle of each history it took
     # more than the rest of an integration job.
-    name: "library: corpus (${{ matrix.clickhouse }}, ${{ matrix.topology }})"
+    name: "library: corpus (${{ matrix.name }})"
+    needs: matrix
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix:
-        clickhouse: ["25.5", "26.3", "26.8", "26.10"]
-        topology: [single, cluster]
-    env:
-      CH_VERSION: ${{ matrix.clickhouse }}
-      TOPOLOGY: ${{ matrix.topology }}
+      matrix: ${{ fromJSON(needs.matrix.outputs.corpus) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: make up
-      - run: make test-corpus
-      - if: failure()
-        run: docker compose -f docker/${{ matrix.topology }}/compose.yml -p modhouse-${{ matrix.topology }} logs --tail 200
-      - if: always()
-        run: make down
+      - run: go run ./internal/ci ${{ matrix.args }}
 
   server-config:
     # The server-config matrix (docs/DESIGN.md, "The server is the oracle"): the suite on
     # servers whose settings and default profile differ from the defaults (docker/odd,
     # docker/eager).
-    name: "library: integration (${{ matrix.clickhouse }}, ${{ matrix.topology }}, server config ${{ matrix.config }})"
+    name: "library: integration (${{ matrix.name }})"
+    needs: matrix
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {config: odd, clickhouse: "25.5", topology: cluster}
-          - {config: eager, clickhouse: "26.10", topology: single}
-    env:
-      SERVER_CONFIG: ${{ matrix.config }}
-      CH_VERSION: ${{ matrix.clickhouse }}
-      TOPOLOGY: ${{ matrix.topology }}
+      matrix: ${{ fromJSON(needs.matrix.outputs.server_config) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -118,26 +115,24 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: make up
-      - run: make test-integration
-      - if: matrix.topology == 'cluster'
-        run: make test-fault
-      - run: make test-e2e
-      - if: always()
-        run: make down
+      - run: go run ./internal/ci ${{ matrix.args }}
 
   cross:
-    name: "library: cross-version schema.lock"
+    name: "library: cross-version schema.lock (${{ matrix.name }})"
+    needs: matrix
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.cross) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: make test-cross
+      - run: go run ./internal/ci ${{ matrix.args }}
 
   examples:
-    # modhouse check on examples/shop as a project's CI runs it, then its e2e and Go tests.
+    # modhouse check on examples/shop as a project's CI runs it, then its e2e test.
     name: "project: shop"
     runs-on: ubuntu-latest
     steps:
@@ -147,7 +142,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: make test-examples
+      - run: go run ./internal/ci examples
 
   snapshot:
     name: "library: snapshot"
