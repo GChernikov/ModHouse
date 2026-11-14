@@ -38,6 +38,7 @@ func (c *Config) Options() []engine.Option {
 		engine.WithVars(engine.Vars(c.Vars)),
 		engine.WithAllowRollback(c.AllowRollback),
 		engine.WithAdopt(c.adopt()),
+		engine.WithParallel(c.Install.Parallel),
 		engine.WithDump(c.dump()),
 		engine.WithLock(c.lock()),
 		engine.WithNaming(c.Naming),

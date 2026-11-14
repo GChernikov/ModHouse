@@ -2,7 +2,10 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"path"
+	"slices"
+	"sync"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/runner"
@@ -153,7 +156,8 @@ func (r *run) tail(ctx context.Context, rn *runner.Runner, p *Plan) error {
 			r.e.opts.logger.InfoContext(ctx, "tail", "objects", len(p.Tail.Objects),
 				"repeatables", len(p.Tail.Repeatables))
 		}
-		if err := r.applyFiles(ctx, rn, p.Tail.Objects); err != nil {
+		// One by one: flows start here, and a failure stops the next ones from starting.
+		if err := r.applyFiles(ctx, rn, p.Tail.Objects, 1); err != nil {
 			return err
 		}
 		for _, rp := range p.Tail.Repeatables {
@@ -173,26 +177,102 @@ func (r *run) tail(ctx context.Context, rn *runner.Runner, p *Plan) error {
 	return nil
 }
 
-// applyFiles executes the schema files of objects in order, skipped ones left out.
-func (r *run) applyFiles(ctx context.Context, rn *runner.Runner, files []*FilePlan) error {
-	log := r.e.opts.logger
-	for _, f := range files {
-		if f.Skipped {
-			log.InfoContext(ctx, "schema object", "module", f.Module, "object", f.Object, "outcome", "skipped")
+// parallel is how many schema objects of a level a module's part creates at a time
+// (install.parallel): one by one in the scratch installs of schema refresh, whose
+// references are those refresh is about to check.
+func (r *run) parallel() int {
+	if r.ro.oneByOne {
+		return 1
+	}
 
-			continue
+	return r.e.opts.parallel
+}
+
+// applyFiles executes the schema files of a group of objects, skipped ones left out: in
+// plan order when parallel is 1; otherwise level by level of the group, the files of a
+// level at most parallel at a time (docs/DESIGN.md, "Order"). A level starts when every
+// file of the level before it is done; when files of a level fail, the others of the
+// level are finished and their errors returned in plan order.
+func (r *run) applyFiles(ctx context.Context, rn *runner.Runner, files []*FilePlan, parallel int) error {
+	if parallel <= 1 {
+		for _, f := range files {
+			if err := r.applyFile(ctx, rn, f); err != nil {
+				return err
+			}
+			r.applied(f)
 		}
-		log.DebugContext(ctx, "schema object", "module", f.Module, "object", f.Object, "class", f.Class,
-			"outcome", "applying")
-		if err := rn.Exec(ctx, runner.Script{Name: f.Path, SQL: f.SQL, Source: f.Source}); err != nil {
+
+		return nil
+	}
+	for _, level := range byLevel(files) {
+		if err := r.applyLevel(ctx, rn, level, parallel); err != nil {
 			return err
 		}
-		r.ran(sqlfile.Script{Module: f.Module, Path: f.Path, Raw: f.Source, Schema: true})
-		log.InfoContext(ctx, "schema object", "module", f.Module, "object", f.Object, "class", f.Class,
-			"outcome", "applied")
 	}
 
 	return nil
+}
+
+// applyLevel executes the files of one level, at most parallel at a time.
+func (r *run) applyLevel(ctx context.Context, rn *runner.Runner, files []*FilePlan, parallel int) error {
+	errs := make([]error, len(files))
+	sem := make(chan struct{}, parallel)
+	var wg sync.WaitGroup
+	for i, f := range files {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			errs[i] = r.applyFile(ctx, rn, f)
+		})
+	}
+	wg.Wait()
+	for i, f := range files {
+		if errs[i] == nil {
+			r.applied(f)
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// applyFile executes the schema file of an object unless it is skipped.
+func (r *run) applyFile(ctx context.Context, rn *runner.Runner, f *FilePlan) error {
+	log := r.e.opts.logger
+	if f.Skipped {
+		log.InfoContext(ctx, "schema object", "module", f.Module, "object", f.Object, "outcome", "skipped")
+
+		return nil
+	}
+	log.DebugContext(ctx, "schema object", "module", f.Module, "object", f.Object, "class", f.Class,
+		"outcome", "applying")
+	if err := rn.Exec(ctx, runner.Script{Name: f.Path, SQL: f.SQL, Source: f.Source}); err != nil {
+		return err
+	}
+	log.InfoContext(ctx, "schema object", "module", f.Module, "object", f.Object, "class", f.Class,
+		"outcome", "applied")
+
+	return nil
+}
+
+// applied records an executed schema file in the history of the run, in plan order.
+func (r *run) applied(f *FilePlan) {
+	if !f.Skipped {
+		r.ran(sqlfile.Script{Module: f.Module, Path: f.Path, Raw: f.Source, Schema: true})
+	}
+}
+
+// byLevel splits the files of a group by level, in plan order within a level.
+func byLevel(files []*FilePlan) [][]*FilePlan {
+	var out [][]*FilePlan
+	for _, f := range files {
+		for len(out) < max(f.level, 1) {
+			out = append(out, nil)
+		}
+		i := max(f.level, 1) - 1
+		out[i] = append(out[i], f)
+	}
+
+	return slices.DeleteFunc(out, func(l []*FilePlan) bool { return len(l) == 0 })
 }
 
 // ran records an executed script in the history of the run (History).
@@ -223,7 +303,7 @@ func (r *run) objectsSeen(ctx context.Context, prev map[string]bool) (map[string
 // module without schema files version 0 and its migrations executed.
 func (r *run) bootstrap(ctx context.Context, rn *runner.Runner, mp *ModulePlan) error {
 	if mp.hasSchema {
-		if err := r.applyFiles(ctx, rn, mp.Schema); err != nil {
+		if err := r.applyFiles(ctx, rn, mp.Schema, r.parallel()); err != nil {
 			return err
 		}
 

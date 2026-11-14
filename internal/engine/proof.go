@@ -113,7 +113,7 @@ func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump) 
 		modules[i] = d.Module
 	}
 	proof := &Engine{db: db, fsys: fsys, opts: e.opts}
-	if err := proof.InstallScratch(ctx, Modules(modules...)); err != nil {
+	if err := proof.InstallScratch(ctx, Modules(modules...), oneByOne()); err != nil {
 		return nil, errors.Join(fmt.Errorf("install of the written schema: %w", err), drop())
 	}
 	written, err := canonicalDDL(ctx, db, e.db, e.opts.tables)

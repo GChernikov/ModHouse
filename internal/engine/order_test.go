@@ -187,3 +187,43 @@ func TestReferenceCycle(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// The level of an object in its group (a module's part, the tail) is 1 + the highest
+// level of the objects of the group it references; byLevel splits a group by level.
+func TestLevels(t *testing.T) {
+	r := orderRun(t, orderFS(), nil)
+	body, tail, err := r.bootstrapOrder([]string{"core", "reports"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	levels := func(objs []*object) [][]string {
+		files, err := r.filePlans(objs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		split := byLevel(files)
+		out := make([][]string, 0, len(split))
+		for _, level := range split {
+			var names []string
+			for _, f := range level {
+				names = append(names, f.Object)
+			}
+			out = append(out, names)
+		}
+
+		return out
+	}
+	for name, tc := range map[string]struct {
+		objs []*object
+		want [][]string
+	}{
+		"core":    {body["core"], [][]string{{"proj", "queue", "raw"}, {"z_view"}, {"a_view"}}},
+		"reports": {body["reports"], [][]string{{"agg"}, {"mv_agg"}}},
+		// The tail references objects of the modules' parts, done before it.
+		"tail": {tail, [][]string{{"mv_queue", "rmv", "inner"}, {"b_over_inner"}}},
+	} {
+		if got := levels(tc.objs); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}

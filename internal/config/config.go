@@ -40,6 +40,7 @@ type Config struct {
 	AllowRollback   bool                `yaml:"allow_rollback"`
 	TestEnvironment bool                `yaml:"test_environment"`
 	Vars            map[string]string   `yaml:"vars"`
+	Install         Install             `yaml:"install"`
 	Adopt           Adopt               `yaml:"adopt"`
 	Verify          Verify              `yaml:"verify"`
 	Dump            Dump                `yaml:"dump"`
@@ -104,6 +105,13 @@ type Group struct {
 type Rule struct {
 	Enabled *bool          `yaml:"enabled"`
 	Params  map[string]any `yaml:",inline"`
+}
+
+// Install is the install section.
+type Install struct {
+	// Parallel is how many schema objects of one level a fresh install creates at a
+	// time; 0 keeps the default (engine.DefaultParallel).
+	Parallel int `yaml:"parallel"`
 }
 
 // Adopt is the adopt section.
@@ -340,6 +348,10 @@ func (c *Config) check() error {
 			errs = append(errs, fmt.Errorf("%w: vars: invalid variable name %q (want ^[A-Z][A-Z0-9_]*$)", ErrInvalid,
 				name))
 		}
+	}
+	if c.Install.Parallel < 0 {
+		errs = append(errs, fmt.Errorf("%w: install.parallel: %d, want 1 or more (0: the default)", ErrInvalid,
+			c.Install.Parallel))
 	}
 	if len(c.ModuleSets) > 0 {
 		errs = append(errs, fmt.Errorf("%w: module_sets is not implemented yet (v0.2)", ErrInvalid))

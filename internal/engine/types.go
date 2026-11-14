@@ -159,6 +159,10 @@ type FilePlan struct {
 	Skipped bool   `json:"skipped,omitempty"`
 	SQL     string `json:"-"`
 	Source  string `json:"-"`
+
+	// level is the level of the object in the dependency graph of its group (a module's
+	// part, the tail): 1 + the highest level of the objects of the group it references.
+	level int
 }
 
 // MigrationPlan is a migration executed or recorded. SQL is set for executed ones;

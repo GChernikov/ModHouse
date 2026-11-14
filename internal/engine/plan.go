@@ -230,12 +230,25 @@ func (r *run) planObjects(plan *Plan, modules []string) error {
 	return nil
 }
 
+// filePlans plans the files of a group of objects in order (a module's part, the tail),
+// each with its level in the group.
 func (r *run) filePlans(objs []*object) ([]*FilePlan, error) {
 	out := make([]*FilePlan, 0, len(objs))
+	levels := make(map[string]int, len(objs))
 	for _, o := range objs {
+		levels[o.name] = 0
+	}
+	for _, o := range objs {
+		level := 1
+		for _, to := range o.after {
+			if l, ok := levels[to]; ok {
+				level = max(level, l+1)
+			}
+		}
+		levels[o.name] = level
 		fp := &FilePlan{
 			Module: o.module, Object: o.name, Path: o.file.Path, Class: string(o.class.Class), Skipped: o.skipped != "",
-			Source: string(o.file.Content),
+			Source: string(o.file.Content), level: level,
 		}
 		if !fp.Skipped {
 			var err error

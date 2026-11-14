@@ -36,6 +36,7 @@ vars:
   KAFKA_GROUP_PREFIX: "${EMPTY}"
   PORT: "${PORT}"
 lock: {enabled: "${LOCK}", timeout: 10m}
+install: {parallel: "${PAR}"}
 dump:
   replace:
     - {pattern: "kafka_broker_list = '[^']*'", replacement: "kafka_broker_list = '${KAFKA_BROKERS}'"}
@@ -48,7 +49,7 @@ x-wrapper:
 `
 	c, err := config.Parse([]byte(data), env(map[string]string{
 		"CH_HOST": "ch-1", "CH_USER": "u", "ALLOW": "true", "TEST_ENV": "false", "EMPTY": "", "PORT": "9000",
-		"LOCK": "false", "CH_USER_TRICKY": "a: b #c",
+		"LOCK": "false", "CH_USER_TRICKY": "a: b #c", "PAR": "2",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +65,8 @@ x-wrapper:
 		t.Fatalf("lock %+v", c.Lock)
 	case time.Duration(c.Connection.DialTimeout) != 3*time.Second:
 		t.Fatalf("dial timeout %v", c.Connection.DialTimeout)
+	case c.Install.Parallel != 2:
+		t.Fatalf("install.parallel %d", c.Install.Parallel)
 	case c.ModulesDir != "modules":
 		t.Fatalf("modules_dir default %q", c.ModulesDir)
 	}
@@ -94,6 +97,7 @@ func TestParseErrors(t *testing.T) {
 		"dump vars":    {"dump: {vars: [A]}", "dump.vars is removed"},
 		"module sets":  {"module_sets: {all: [a]}", "module_sets is not implemented"},
 		"verify":       {"verify: {ignore: [tmp_*]}", "verify.ignore is not implemented"},
+		"parallel":     {"install: {parallel: -1}", "install.parallel"},
 		"dsn and hosts": {
 			"connection: {dsn: 'clickhouse://h', hosts: [h]}", "either dsn or hosts",
 		},

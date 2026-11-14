@@ -58,6 +58,7 @@ type options struct {
 	ddlSettings   clickhouse.Settings // state.DDLSettings of the topology, set by New; clone to change
 	graph         GraphConfig
 	scratch       NewDatabase
+	parallel      int
 }
 
 func defaultOptions() options {
@@ -70,6 +71,7 @@ func defaultOptions() options {
 		tables:    DefaultStateTables(),
 		lock:      DefaultLockConfig(),
 		appliedBy: host,
+		parallel:  DefaultParallel,
 	}
 }
 
@@ -211,6 +213,20 @@ func WithLock(c LockConfig) Option {
 // WithAdopt configures adopt and auto-adopt.
 func WithAdopt(c AdoptConfig) Option { return func(o *options) { o.adopt = c } }
 
+// DefaultParallel is the number of schema objects a fresh install creates at a time.
+const DefaultParallel = 4
+
+// WithParallel sets how many schema objects of one level of the dependency graph a
+// fresh install creates at a time, each on its own connection (install.parallel;
+// docs/DESIGN.md, "Order"); 1 creates them one by one, below 1 keeps the default.
+func WithParallel(n int) Option {
+	return func(o *options) {
+		if n >= 1 {
+			o.parallel = n
+		}
+	}
+}
+
 // WithAllowRollback enables Rollback and Reapply (allow_rollback); default false.
 func WithAllowRollback(allow bool) Option { return func(o *options) { o.allowRollback = allow } }
 
@@ -308,6 +324,7 @@ type runOptions struct {
 	owners           map[string]string
 	explain          bool
 	sourceOrder      bool
+	oneByOne         bool
 	history          *[]sqlfile.Script
 }
 
@@ -380,6 +397,11 @@ func Objects(patterns ...string) RunOption {
 // schema.lock (InstallScratch: schema refresh writes the lock, check consistency installs
 // revisions whose lock may be stale); the server proves the graph afterwards.
 func sourceOrder() RunOption { return func(o *runOptions) { o.sourceOrder = true } }
+
+// oneByOne creates the schema objects one by one whatever install.parallel says: the
+// scratch installs of schema refresh, whose references are those refresh is about to
+// check against the server.
+func oneByOne() RunOption { return func(o *runOptions) { o.oneByOne = true } }
 
 // recordHistory records in h every script the run executes, as written, in order: the
 // history schema refresh takes the definitions of objects from (sqlfile.History).
