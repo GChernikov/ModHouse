@@ -2,7 +2,7 @@ V := @
 
 OUT_DIR    := ./bin
 VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LD_FLAGS   := -s -w -X github.com/gchernikov/modhouse.Version=$(VERSION)
+LD_FLAGS   := -s -w -X github.com/gchernikov/modhouse/internal/engine.Version=$(VERSION)
 
 # ClickHouse for integration / e2e tests. PORT_OFFSET shifts the host ports and
 # PROJECT_SUFFIX names the compose project, so that several environments can run at
@@ -28,8 +28,8 @@ ODD_CODECS  := ZSTD(1) LZ4HC(9) ZSTD(3) LZ4
 ODD_SEED   := $(or $(ODD_SEED),$(shell date +%s))
 ODD_CODEC  := $(or $(ODD_CODEC),$(word $(shell expr $(ODD_SEED) % $(words $(ODD_CODECS)) + 1),$(ODD_CODECS)))
 COMPOSE     = ODD_CODEC='$(ODD_CODEC)' CH_VERSION=$(CH_VERSION) CH_PORT=$(CH_PORT) CH_HTTP_PORT=$(CH_HTTP_PORT) CH2_PORT=$(CH2_PORT) \
-	CH2_HTTP_PORT=$(CH2_HTTP_PORT) docker compose -f docker/$(TOPOLOGY)/compose.yml \
-	$(if $(SERVER_CONFIG),-f docker/$(SERVER_CONFIG)/compose.$(TOPOLOGY).yml) -p $(COMPOSE_PROJECT)
+	CH2_HTTP_PORT=$(CH2_HTTP_PORT) docker compose -f $(CURDIR)/docker/$(TOPOLOGY)/compose.yml \
+	$(if $(SERVER_CONFIG),-f $(CURDIR)/docker/$(SERVER_CONFIG)/compose.$(TOPOLOGY).yml) -p $(COMPOSE_PROJECT)
 CH_PASSWORD = modhouse
 MODHOUSE_TEST_DSN      ?= clickhouse://default:$(CH_PASSWORD)@localhost:$(CH_PORT)/modhouse
 MODHOUSE_TEST_HTTP_URL ?= http://localhost:$(CH_HTTP_PORT)
@@ -68,13 +68,13 @@ test-integration:
 # alone, after the other integration tests.
 .PHONY: test-fault
 test-fault:
-	$(V)$(TEST_ENV) go test -tags integration,fault -count=1 -run '^TestPartialOnCluster$$' .
+	$(V)$(TEST_ENV) go test -tags integration,fault -count=1 -run '^TestPartialOnCluster$$' ./internal/engine
 
 # test-corpus: the foreign schemas corpus (docs/research/CORPUS.md), fetched from GitHub at
 # pinned commits into MODHOUSE_CORPUS_CACHE (default: the user cache directory).
 .PHONY: test-corpus
 test-corpus:
-	$(V)$(TEST_ENV) go test -tags integration,corpus -count=1 -timeout 45m -v -run '^TestCorpus$$' .
+	$(V)$(TEST_ENV) go test -tags integration,corpus -count=1 -timeout 45m -v -run '^TestCorpus$$' ./internal/engine
 
 # cover: coverage of unit, integration, fault and e2e tests (the binary built with
 # -cover) of every package, on both topologies of CH_VERSION (own compose projects); the
@@ -95,7 +95,7 @@ cover-env:
 	$(TEST_ENV) go test -tags integration -count=1 -coverpkg=./... -coverprofile=.cover/$(TOPOLOGY).out ./... \
 		|| status=$$?; \
 	if [ $(TOPOLOGY) = cluster ]; then $(TEST_ENV) go test -tags integration,fault -count=1 -coverpkg=./... \
-		-coverprofile=.cover/fault.out -run '^TestPartialOnCluster$$' . || status=$$?; fi; \
+		-coverprofile=.cover/fault.out -run '^TestPartialOnCluster$$' ./internal/engine || status=$$?; fi; \
 	$(TEST_ENV) GOCOVERDIR=$(abspath .cover/e2e) MODHOUSE_BIN=$(abspath .cover/modhouse) \
 		go test -tags e2e -count=1 ./e2e/... || status=$$?; \
 	$(MAKE) --no-print-directory down; exit $$status
@@ -133,7 +133,7 @@ down-cluster:
 	$(V)$(MAKE) down TOPOLOGY=cluster
 
 # test-examples: examples/shop on the ClickHouse of its compose.yml (a cluster of one):
-# the e2e test of the example and the Go tests of examples/gotest.
+# the e2e test of the example.
 EXAMPLE_CH_VERSION ?= 26.8
 EXAMPLE_PORT        = $(shell echo $$((39000 + $(PORT_OFFSET))))
 EXAMPLE_HTTP_PORT   = $(shell echo $$((38123 + $(PORT_OFFSET))))
@@ -144,7 +144,7 @@ EXAMPLE_HTTP_URL    = http://localhost:$(EXAMPLE_HTTP_PORT)
 
 # The project zone (docs/DESIGN.md, "Check zones"): first `modhouse check` on the example
 # exactly as a project's CI runs it (its modhouse.yaml with the ports of this compose
-# project), then the e2e test of the example and the Go tests of examples/gotest.
+# project), then the e2e test of the example.
 .PHONY: test-examples test-examples-run
 test-examples: build
 	$(V)$(MAKE) --no-print-directory test-examples-run
@@ -158,7 +158,6 @@ test-examples-run:
 	MODHOUSE_TEST_DSN=$(EXAMPLE_DSN) MODHOUSE_TEST_TOPOLOGY=cluster MODHOUSE_TEST_CLUSTER=shop \
 		MODHOUSE_TEST_HTTP_URL=$(EXAMPLE_HTTP_URL) MODHOUSE_BIN=$(abspath $(OUT_DIR))/modhouse \
 		go test -tags e2e -count=1 -run TestExampleShop ./e2e/... || status=$$?; \
-	SHOP_TEST_DSN=$(EXAMPLE_DSN) SHOP_TEST_HTTP_URL=$(EXAMPLE_HTTP_URL) go test -count=1 ./examples/... || status=$$?; \
 	$(EXAMPLE_COMPOSE) down -v; exit $$status
 
 # test-cross: schema.lock written by schema refresh on each version of CROSS_VERSIONS is
@@ -175,7 +174,7 @@ test-cross:
 	done; wait; i=0; for v in $(CROSS_VERSIONS); do http=$$((18123 + $(PORT_OFFSET) + i)); i=$$((i + 1)); \
 		for n in $$(seq 60); do curl -sf http://localhost:$$http/ping >/dev/null && break; sleep 1; done; \
 	done; status=0; \
-	MODHOUSE_TEST_CROSS_DSNS="$$dsns" go test -tags integration,cross -count=1 -v -run TestCrossVersionLock . \
+	MODHOUSE_TEST_CROSS_DSNS="$$dsns" go test -tags integration,cross -count=1 -v -run TestCrossVersionLock ./internal/engine \
 		|| status=$$?; \
 	for v in $(CROSS_VERSIONS); do $(CROSS_COMPOSE) down -v & done; wait; exit $$status
 

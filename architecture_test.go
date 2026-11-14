@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,8 +14,8 @@ import (
 const modulePath = "github.com/gchernikov/modhouse"
 
 // importRule lists imports forbidden for the non-test files of a package
-// (docs/DESIGN.md, "Dependency boundaries"). Paths are relative to the module root;
-// "." is the root package.
+// (docs/DESIGN.md, "Dependency boundaries"). Paths are relative to the module root; a
+// forbidden package includes its subpackages.
 type importRule struct {
 	pkg    string
 	forbid []string
@@ -25,11 +26,6 @@ var dbDrivers = []string{"database/sql", "github.com/ClickHouse/clickhouse-go/v2
 func modulePkgs(names ...string) []string {
 	out := make([]string, 0, len(names))
 	for _, n := range names {
-		if n == "." {
-			out = append(out, modulePath)
-
-			continue
-		}
 		out = append(out, modulePath+"/"+n)
 	}
 
@@ -39,25 +35,32 @@ func modulePkgs(names ...string) []string {
 func importRules() []importRule {
 	noDB := append(modulePkgs("internal/ddl", "internal/state", "internal/runner", "internal/testenv", "internal/server"),
 		dbDrivers...)
-
 	internal := modulePkgs("internal")
+	// The packages that compose the others: the engine, the checks, the config and the CLI.
+	upper := modulePkgs("internal/engine", "internal/modtest", "internal/check", "internal/config", "internal/cli")
 
 	return []importRule{
-		{pkg: "internal/chsql", forbid: append(modulePkgs("."), internal...)},
-		{pkg: "internal/project", forbid: append(modulePkgs("."), append(internal, dbDrivers...)...)},
-		{pkg: "internal/loader", forbid: noDB},
-		{pkg: "internal/graph", forbid: noDB},
-		{pkg: "internal/envsub", forbid: noDB},
-		{pkg: "internal/sqlfile", forbid: noDB},
-		{pkg: "internal/rules", forbid: append(modulePkgs(".", "internal/loader"), noDB...)},
-		{pkg: "internal/server", forbid: modulePkgs(".", "internal/state", "internal/runner", "internal/ddl", "cli")},
-		{pkg: "internal/ddl", forbid: modulePkgs(".", "internal/state", "internal/runner", "internal/rules", "cli")},
-		{pkg: "internal/testenv", forbid: modulePkgs("internal/state", "internal/runner", "cli")},
-		{pkg: "internal/state", forbid: modulePkgs("cli", "modhousetest")},
-		{pkg: "internal/runner", forbid: modulePkgs("cli", "modhousetest")},
-		{pkg: "modhousetest", forbid: modulePkgs("internal/state", "internal/runner", "cli")},
-		{pkg: ".", forbid: modulePkgs("cli", "config", "modhousetest", "internal/testenv", "internal/gitref")},
-		{pkg: "config", forbid: modulePkgs("cli", "modhousetest")},
+		{pkg: "internal/chsql", forbid: internal},
+		{pkg: "internal/project", forbid: append(internal, dbDrivers...)},
+		{pkg: "internal/loader", forbid: append(upper, noDB...)},
+		{pkg: "internal/graph", forbid: append(upper, noDB...)},
+		{pkg: "internal/envsub", forbid: append(upper, noDB...)},
+		{pkg: "internal/sqlfile", forbid: append(upper, noDB...)},
+		{pkg: "internal/rules", forbid: append(append(upper, modulePkgs("internal/loader")...), noDB...)},
+		{pkg: "internal/server", forbid: append(upper, modulePkgs("internal/state", "internal/runner", "internal/ddl")...)},
+		{pkg: "internal/ddl", forbid: append(upper, modulePkgs("internal/state", "internal/runner", "internal/rules")...)},
+		{pkg: "internal/testenv", forbid: append(upper, modulePkgs("internal/state", "internal/runner")...)},
+		{pkg: "internal/state", forbid: upper},
+		{pkg: "internal/runner", forbid: upper},
+		{pkg: "internal/engine", forbid: modulePkgs("internal/modtest", "internal/check", "internal/config",
+			"internal/cli", "internal/testenv", "internal/gitref")},
+		{pkg: "internal/modtest", forbid: modulePkgs("internal/state", "internal/runner", "internal/check",
+			"internal/config", "internal/cli")},
+		{pkg: "internal/check", forbid: modulePkgs("internal/state", "internal/runner", "internal/config", "internal/cli")},
+		{pkg: "internal/config", forbid: modulePkgs("internal/modtest", "internal/check", "internal/cli")},
+		{pkg: "cmd/modhouse", forbid: append(slices.DeleteFunc(slices.Clone(upper), func(p string) bool {
+			return p == modulePath+"/internal/cli"
+		}), dbDrivers...)},
 	}
 }
 
@@ -95,8 +98,7 @@ func TestImportRules(t *testing.T) {
 		for _, imp := range f.Imports {
 			p, _ := strconv.Unquote(imp.Path.Value)
 			for _, bad := range forbid {
-				// The root package is matched exactly; others include their subpackages.
-				if p == bad || (bad != modulePath && strings.HasPrefix(p, bad+"/")) {
+				if p == bad || strings.HasPrefix(p, bad+"/") {
 					t.Errorf("%s imports %s, forbidden by the dependency boundaries in docs/DESIGN.md", path, p)
 				}
 			}

@@ -230,7 +230,7 @@ func (e Env) Database() string {
 }
 
 // Scratch returns a factory of scratch databases on the server under test
-// (modhouse.NewDatabase), made as config.ScratchDatabases makes them (testenv).
+// (engine.NewDatabase), made as config.ScratchDatabases makes them (testenv).
 func Scratch(tb testing.TB, env Env) func(context.Context) (*sql.DB, func() error, error) {
 	tb.Helper()
 	e := &testenv.Env{Admin: Open(tb, env), Open: Opener(env)}

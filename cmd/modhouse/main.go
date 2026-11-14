@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/gchernikov/modhouse/cli"
+	"github.com/gchernikov/modhouse/internal/cli"
 )
 
 func main() {

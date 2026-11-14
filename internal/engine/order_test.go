@@ -1,0 +1,189 @@
+package engine
+
+import (
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/gchernikov/modhouse/internal/project"
+)
+
+// orderFS is a project of two modules with schema.lock: core reads a Kafka topic into
+// raw (an initiator MV), refreshes raw into proj (an initiator RMV) and has views named
+// against their order; reports aggregates proj by a trigger and has a view over an RMV
+// without TO.
+func orderFS() fstest.MapFS {
+	table := func(name, engine string) string {
+		return "CREATE TABLE " + name + " (a UInt8) ENGINE = " + engine
+	}
+	type obj struct{ file, kind, ddl, after string }
+	modules := map[string][]obj{
+		"core": {
+			{"tables/raw.sql", "table", table("raw", "MergeTree ORDER BY a"), ""},
+			{"tables/proj.sql", "table", table("proj", "MergeTree ORDER BY a"), ""},
+			{"kafka/queue.sql", "table", table("queue", "Kafka"), ""},
+			{
+				"kafka/mv_queue.sql", "mv", "CREATE MATERIALIZED VIEW mv_queue TO raw AS SELECT a FROM queue",
+				"queue:fires_on raw:to",
+			},
+			{
+				"rmv.sql", "rmv", "CREATE MATERIALIZED VIEW rmv REFRESH EVERY 1 HOUR TO proj AS SELECT a FROM raw",
+				"proj:to raw:ref",
+			},
+			{"a_view.sql", "view", "CREATE VIEW a_view AS SELECT a FROM z_view", "z_view:ref"},
+			{"z_view.sql", "view", "CREATE VIEW z_view AS SELECT a FROM raw", "raw:ref"},
+		},
+		"reports": {
+			{"agg.sql", "table", table("agg", "SummingMergeTree ORDER BY a"), ""},
+			{"mv_agg.sql", "mv", "CREATE MATERIALIZED VIEW mv_agg TO agg AS SELECT a FROM proj", "proj:fires_on agg:to"},
+			{
+				"inner.sql", "rmv", "CREATE MATERIALIZED VIEW inner REFRESH EVERY 1 HOUR ENGINE = Memory AS SELECT a FROM agg",
+				"agg:ref",
+			},
+			{"b_over_inner.sql", "view", "CREATE VIEW b_over_inner AS SELECT a FROM inner", "inner:ref"},
+		},
+	}
+	fsys := fstest.MapFS{"reports/module.yaml": file("depends_on: [core]\n")}
+	for m, objs := range modules {
+		lock := &project.Lock{Version: project.LockVersion, Objects: map[string]project.LockObject{}}
+		for _, o := range objs {
+			fsys[m+"/schema/"+o.file] = file(o.ddl)
+			lo := project.LockObject{Kind: o.kind, File: o.file, DDL: o.ddl}
+			for kv := range strings.FieldsSeq(o.after) {
+				to, kind, _ := strings.Cut(kv, ":")
+				if lo.After == nil {
+					lo.After = map[string]string{}
+				}
+				lo.After[to] = kind
+			}
+			name := strings.TrimSuffix(o.file[strings.LastIndex(o.file, "/")+1:], ".sql")
+			lock.Objects[name] = lo
+		}
+		fsys[m+"/schema.lock"] = &fstest.MapFile{Data: lock.Marshal()}
+	}
+
+	return fsys
+}
+
+func file(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+
+func orderRun(t *testing.T, fsys fstest.MapFS, opts []Option, ro ...RunOption) *run {
+	t.Helper()
+	e, err := New(nil, fsys, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return &run{e: e, p: p, ro: newRunOptions(ro)}
+}
+
+func names(objs []*object) []string {
+	out := make([]string, len(objs))
+	for i, o := range objs {
+		out[i] = o.name
+		if o.skipped != "" {
+			out[i] += " (skipped)"
+		}
+	}
+
+	return out
+}
+
+// Order C: per module passive objects then triggers in reference order, ties by name;
+// one tail of the initiators and of what references them, by module.
+func TestBootstrapOrder(t *testing.T) {
+	r := orderRun(t, orderFS(), nil)
+	body, tail, err := r.bootstrapOrder([]string{"core", "reports"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"core":    {"proj", "queue", "raw", "z_view", "a_view"},
+		"reports": {"agg", "mv_agg"},
+	}
+	for m, w := range want {
+		if got := names(body[m]); !reflect.DeepEqual(got, w) {
+			t.Errorf("%s: %v, want %v", m, got, w)
+		}
+	}
+	if got, w := names(tail), []string{"mv_queue", "rmv", "inner", "b_over_inner"}; !reflect.DeepEqual(got, w) {
+		t.Errorf("tail %v, want %v", got, w)
+	}
+	classes := map[string]string{}
+	for n, o := range r.objects().byName {
+		classes[n] = string(o.class.Class)
+	}
+	for n, c := range map[string]string{
+		"queue": "passive", "mv_queue": "initiator", "rmv": "initiator", "mv_agg": "trigger", "inner": "initiator",
+		"b_over_inner": "passive",
+	} {
+		if classes[n] != c {
+			t.Errorf("%s: class %s, want %s", n, classes[n], c)
+		}
+	}
+}
+
+// Skipping a tag skips its objects and everything that references them; groups tag the
+// objects of a folder.
+func TestSkipTags(t *testing.T) {
+	r := orderRun(t, orderFS(), nil, SkipTags("external"))
+	body, tail, err := r.bootstrapOrder([]string{"core", "reports"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := names(body["core"]); !slices.Contains(got, "queue (skipped)") {
+		t.Errorf("core: %v", got)
+	}
+	if got := names(tail); !slices.Contains(got, "mv_queue (skipped)") || slices.Contains(got, "rmv (skipped)") {
+		t.Errorf("tail: %v", got)
+	}
+
+	r = orderRun(t, orderFS(), []Option{WithGroups(Group{Path: "tables", Tags: []string{"storage"}})}, SkipTags("storage"))
+	var skipped []string
+	for _, o := range r.objects().byName {
+		if o.skipped != "" {
+			skipped = append(skipped, o.name)
+		}
+	}
+	slices.Sort(skipped)
+	want := []string{"a_view", "mv_agg", "mv_queue", "proj", "raw", "rmv", "z_view"}
+	if !reflect.DeepEqual(skipped, want) {
+		t.Errorf("skipped %v, want %v", skipped, want)
+	}
+}
+
+// Without schema.lock (a scratch install) the order comes from the references of the
+// schema files.
+func TestSourceOrder(t *testing.T) {
+	fsys := orderFS()
+	delete(fsys, "core/schema.lock")
+	delete(fsys, "reports/schema.lock")
+	r := orderRun(t, fsys, nil, sourceOrder())
+	body, tail, err := r.bootstrapOrder([]string{"core", "reports"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := names(body["core"]); !reflect.DeepEqual(got, []string{"proj", "queue", "raw", "z_view", "a_view"}) {
+		t.Errorf("core: %v", got)
+	}
+	if got := names(tail); !reflect.DeepEqual(got, []string{"mv_queue", "rmv", "inner", "b_over_inner"}) {
+		t.Errorf("tail: %v", got)
+	}
+}
+
+func TestReferenceCycle(t *testing.T) {
+	fsys := fstest.MapFS{
+		"m/schema/a.sql": file("CREATE VIEW a AS SELECT 1 FROM b"),
+		"m/schema/b.sql": file("CREATE VIEW b AS SELECT 1 FROM a"),
+	}
+	_, _, err := orderRun(t, fsys, nil, sourceOrder()).bootstrapOrder([]string{"m"})
+	if err == nil || !strings.Contains(err.Error(), "m/a, m/b") {
+		t.Fatalf("got %v", err)
+	}
+}

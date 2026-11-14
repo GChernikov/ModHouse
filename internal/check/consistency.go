@@ -1,0 +1,420 @@
+package check
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/engine"
+)
+
+// DefaultParallel is the default number of modules checked at the same time.
+const DefaultParallel = 4
+
+// NewDatabase creates an empty scratch database and returns a connection to it and a
+// function that drops it.
+type NewDatabase = engine.NewDatabase
+
+// Consistency checks schema(base) + migrations(head) == schema(head)
+// (docs/spec/TESTS_FORMAT.md, "check consistency"): database A gets schema/ of base and
+// then the migrations and repeatables of head, database B gets a fresh install of head;
+// their objects are compared as canonical DDL, and the objects of B with schema.lock of
+// their modules. By default one pair of databases holds the selected modules with their
+// dependencies and every difference is reported for the module of the object; Isolated
+// checks each selected module with only its dependencies in a pair of its own. It reads
+// no modhouse state.
+type Consistency struct {
+	// Base and Head hold the modules at the base revision and now.
+	Base, Head fs.FS
+	// Options are the Engine options of the project (topology, vars, policies, dump).
+	Options []engine.Option
+	// Modules selects modules; empty = all modules of Head.
+	Modules []string
+	// SkipTags skips schema objects with these tags and what references them (objects
+	// tagged external are included by default).
+	SkipTags []string
+	// NewDatabase creates the scratch databases (two, or two per module with Isolated).
+	NewDatabase NewDatabase
+	// Isolated checks every selected module in its own pair of databases with only its
+	// dependencies, so that a module relying on objects of a module it does not depend
+	// on fails; a difference in a dependency is reported for each module that installs
+	// it. Slower: the dependencies are installed once per module.
+	Isolated bool
+	// Parallel is the number of modules checked at the same time with Isolated; zero
+	// means DefaultParallel.
+	Parallel int
+}
+
+// ConsistencyReport is the result of Consistency.
+type ConsistencyReport struct {
+	// Unchanged is true when Base and Head hold the same files: nothing was checked.
+	Unchanged bool                `json:"unchanged,omitempty"`
+	Modules   []ModuleConsistency `json:"modules"`
+}
+
+// OK reports whether every module is consistent.
+func (r *ConsistencyReport) OK() bool {
+	for _, m := range r.Modules {
+		if !m.OK() {
+			return false
+		}
+	}
+
+	return true
+}
+
+// ModuleConsistency is the result of one module. Upgrade is database A (base +
+// migrations), Fresh is database B.
+type ModuleConsistency struct {
+	Name string `json:"name"`
+	// Diff compares Upgrade (source) with Fresh (target).
+	Diff *engine.DiffReport `json:"diff"`
+	// SchemaLock lists the problems of schema.lock against Fresh: objects not in
+	// schema.lock or with another DDL hash, or a missing schema.lock.
+	SchemaLock []string `json:"schema_lock,omitempty"`
+}
+
+// OK reports whether the module is consistent.
+func (m *ModuleConsistency) OK() bool { return m.Diff.OK() && len(m.SchemaLock) == 0 }
+
+// Problems describes every difference of the module, one per item.
+func (m *ModuleConsistency) Problems() []string {
+	out := make([]string, 0, len(m.Diff.OnlySource)+len(m.Diff.OnlyTarget)+len(m.Diff.Different)+len(m.Diff.Fires)+
+		len(m.SchemaLock))
+	for _, n := range m.Diff.OnlySource {
+		out = append(out, fmt.Sprintf("object %s: present after upgrade but missing in the fresh schema", n))
+	}
+	for _, n := range m.Diff.OnlyTarget {
+		out = append(out, fmt.Sprintf("object %s: missing after upgrade but present in the fresh schema", n))
+	}
+	for _, d := range m.Diff.Different {
+		p := fmt.Sprintf("object %s: DDL mismatch (- upgrade, + fresh)\n  %s", d.Object,
+			strings.ReplaceAll(d.Diff, "\n", "\n  "))
+		if ddl.NullableOnly(d.Source, d.Target) {
+			p += "\n  " + ddl.NullableFact
+		}
+		out = append(out, p)
+	}
+	for _, f := range m.Diff.Fires {
+		out = append(out, fmt.Sprintf("view %s: fires on %s after upgrade but on %s in the fresh schema (the DDL "+
+			"does not show it: system.tables.dependencies_table)", f.View, tableList(f.Source), tableList(f.Target)))
+	}
+	for _, p := range m.SchemaLock {
+		out = append(out, "schema.lock: "+p)
+	}
+
+	return out
+}
+
+func tableList(tables []string) string {
+	if len(tables) == 0 {
+		return "no table"
+	}
+
+	return strings.Join(tables, ", ")
+}
+
+// ErrNoScratch is returned by Check without NewDatabase.
+var ErrNoScratch = errors.New("consistency needs scratch databases (NewDatabase)")
+
+// Check runs the check. Differences are in the report; an error means a module could
+// not be installed or compared.
+func (c *Consistency) Check(ctx context.Context) (*ConsistencyReport, error) {
+	same, err := sameFiles(c.Base, c.Head)
+	if err != nil {
+		return nil, err
+	}
+	if same {
+		return &ConsistencyReport{Unchanged: true, Modules: []ModuleConsistency{}}, nil
+	}
+	if c.NewDatabase == nil {
+		return nil, ErrNoScratch
+	}
+	eng, err := engine.New(nil, c.Head, c.Options...)
+	if err != nil {
+		return nil, err
+	}
+	modules := c.Modules
+	if len(modules) == 0 {
+		inv, err := eng.Inventory()
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range inv.Modules {
+			modules = append(modules, m.Name)
+		}
+	} else if _, err := eng.Inventory(engine.Modules(modules...)); err != nil {
+		return nil, err
+	}
+
+	if !c.Isolated {
+		var drops []func() error
+		results, err := c.compare(ctx, modules, "", &drops)
+		err = errors.Join(err, dropAll(drops))
+		if err != nil {
+			return nil, err
+		}
+
+		return &ConsistencyReport{Modules: results}, nil
+	}
+	parallel := c.Parallel
+	if parallel <= 0 {
+		parallel = DefaultParallel
+	}
+	results := make([]ModuleConsistency, len(modules))
+	errs := make([]error, len(modules))
+	sem := make(chan struct{}, parallel)
+	var wg sync.WaitGroup
+	for i, m := range modules {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			results[i], errs[i] = c.module(ctx, m)
+			if errs[i] != nil {
+				errs[i] = fmt.Errorf("module %s: %w", m, errs[i])
+			}
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+
+	return &ConsistencyReport{Modules: results}, nil
+}
+
+// module checks one module (Isolated); the scratch databases are dropped also after an
+// error.
+func (c *Consistency) module(ctx context.Context, module string) (ModuleConsistency, error) {
+	var drops []func() error
+	res, err := c.compare(ctx, []string{module}, module, &drops)
+	err = errors.Join(err, dropAll(drops))
+	if err != nil {
+		return ModuleConsistency{}, err
+	}
+
+	return res[0], nil
+}
+
+// compare installs the modules (with their dependencies) into a pair of databases and
+// compares them. Differences go to the module of the object, or all to into when set
+// (Isolated); the result has one entry per installed module, or the one of into.
+func (c *Consistency) compare(ctx context.Context, modules []string, into string,
+	drops *[]func() error,
+) ([]ModuleConsistency, error) {
+	opts := []engine.RunOption{engine.Modules(modules...), engine.SkipTags(c.SkipTags...)}
+	head, err := engine.New(nil, c.Head, c.Options...)
+	if err != nil {
+		return nil, err
+	}
+	inv, err := head.Inventory(opts...)
+	if err != nil {
+		return nil, err
+	}
+	var mu sync.Mutex
+	// install creates a scratch database and installs base (nil: none), then Head,
+	// recording which module created each object.
+	install := func(base fs.FS, owners map[string]string) (*sql.DB, *engine.Engine, error) {
+		db, drop, err := c.NewDatabase(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		mu.Lock()
+		*drops = append(*drops, drop)
+		mu.Unlock()
+		eng, err := engine.New(db, c.Head, c.Options...)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		err = eng.InstallScratch(ctx, append(slices.Clone(opts), engine.BaseFS(base), engine.Owners(owners))...)
+
+		return db, eng, err
+	}
+	upgradeOwners, freshOwners := make(map[string]string), make(map[string]string)
+	var (
+		upgrade, fresh       *sql.DB
+		eng, freshEng        *engine.Engine
+		upgradeErr, freshErr error
+		wg                   sync.WaitGroup
+	)
+	wg.Go(func() { upgrade, eng, upgradeErr = install(c.Base, upgradeOwners) })
+	wg.Go(func() { fresh, freshEng, freshErr = install(nil, freshOwners) })
+	wg.Wait()
+	if upgradeErr != nil {
+		return nil, fmt.Errorf("upgrade path: %w", upgradeErr)
+	}
+	if freshErr != nil {
+		return nil, fmt.Errorf("fresh install: %w", freshErr)
+	}
+	diff, err := engine.Diff(ctx, upgrade, fresh, eng.StateTables())
+	if err != nil {
+		return nil, err
+	}
+
+	rep := newReports(inv, into)
+	owner := func(object string) *ModuleConsistency {
+		return rep.of(cmp.Or(inv.Owners[object], freshOwners[object], upgradeOwners[object]))
+	}
+	rep.addDiff(diff, owner, freshOwners)
+	if err := rep.addLock(freshEng.CheckSchemaLock(ctx, opts...)); err != nil {
+		return nil, err
+	}
+
+	return rep.list, nil
+}
+
+// dropAll drops the scratch databases at the same time.
+func dropAll(drops []func() error) error {
+	errs := make([]error, len(drops))
+	var wg sync.WaitGroup
+	for i, drop := range drops {
+		wg.Go(func() { errs[i] = drop() })
+	}
+	wg.Wait()
+
+	return errors.Join(errs...)
+}
+
+// reports holds the results of compare, one per module.
+type reports struct {
+	list  []ModuleConsistency
+	index map[string]int
+	into  string
+}
+
+func newReports(inv *engine.Inventory, into string) *reports {
+	r := &reports{index: make(map[string]int), into: into}
+	names := []string{into}
+	if into == "" {
+		names = names[:0]
+		for _, m := range inv.Modules {
+			names = append(names, m.Name)
+		}
+	}
+	for i, n := range names {
+		r.index[n] = i
+		r.list = append(r.list, ModuleConsistency{Name: n, Diff: &engine.DiffReport{
+			OnlySource: []string{}, OnlyTarget: []string{}, Different: []engine.DDLDiff{},
+			Fires: []engine.FiresDiff{},
+		}})
+	}
+
+	return r
+}
+
+// of returns the result of a module: into when set; the first module for an object of
+// no installed module (cannot happen: every object is created by one).
+func (r *reports) of(module string) *ModuleConsistency {
+	i, ok := r.index[module]
+	if r.into != "" || !ok {
+		i = 0
+	}
+
+	return &r.list[i]
+}
+
+// addDiff distributes the differences over the modules; every object of the fresh
+// install that does not differ counts as matching.
+func (r *reports) addDiff(diff *engine.DiffReport, owner func(string) *ModuleConsistency,
+	fresh map[string]string,
+) {
+	differs := make(map[string]bool)
+	for _, n := range diff.OnlySource {
+		m := owner(n)
+		m.Diff.OnlySource = append(m.Diff.OnlySource, n)
+	}
+	for _, n := range diff.OnlyTarget {
+		m := owner(n)
+		m.Diff.OnlyTarget = append(m.Diff.OnlyTarget, n)
+		differs[n] = true
+	}
+	for _, d := range diff.Different {
+		m := owner(d.Object)
+		m.Diff.Different = append(m.Diff.Different, d)
+		differs[d.Object] = true
+	}
+	for _, f := range diff.Fires {
+		m := owner(f.View)
+		m.Diff.Fires = append(m.Diff.Fires, f)
+		differs[f.View] = true
+	}
+	for n := range fresh {
+		if !differs[n] {
+			owner(n).Diff.Matching++
+		}
+	}
+}
+
+// addLock adds the result of CheckSchemaLock; other errors are returned.
+func (r *reports) addLock(err error) error {
+	var lockErr *engine.SchemaLockError
+	if !errors.As(err, &lockErr) {
+		return err
+	}
+	for _, m := range lockErr.NoLock {
+		res := r.of(m)
+		res.SchemaLock = append(res.SchemaLock, "module "+m+" has no schema.lock (run modhouse schema refresh)")
+	}
+	diffs := make(map[string]string, len(lockErr.Diffs))
+	for _, d := range lockErr.Diffs {
+		diffs[d.Object] = "\n  (- schema.lock, + fresh)\n  " + strings.ReplaceAll(d.Diff, "\n", "\n  ")
+	}
+	for _, o := range lockErr.Mismatched {
+		module, _, _ := strings.Cut(o, "/")
+		res := r.of(module)
+		res.SchemaLock = append(res.SchemaLock,
+			o+": differs from a fresh install (run modhouse schema refresh)"+diffs[o])
+	}
+
+	return nil
+}
+
+// sameFiles reports whether two file trees hold the same files with the same content.
+func sameFiles(a, b fs.FS) (bool, error) {
+	fa, err := files(a)
+	if err != nil {
+		return false, err
+	}
+	fb, err := files(b)
+	if err != nil {
+		return false, err
+	}
+	if !slices.Equal(slices.Sorted(maps.Keys(fa)), slices.Sorted(maps.Keys(fb))) {
+		return false, nil
+	}
+	for p, data := range fa {
+		if !bytes.Equal(data, fb[p]) {
+			return false, nil
+		}
+	}
+
+	return true, nil
+}
+
+func files(fsys fs.FS) (map[string][]byte, error) {
+	out := make(map[string][]byte)
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(fsys, p)
+		out[p] = data
+
+		return err
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
+
+	return out, err
+}
