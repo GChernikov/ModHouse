@@ -151,7 +151,8 @@ type ObjectPlan struct {
 	After    map[string]string `json:"after,omitempty"`
 }
 
-// FilePlan is the schema file of an object. SQL is the prepared text it is executed from.
+// FilePlan is the schema file of an object. SQL is the prepared text it is executed from;
+// Source the text of the file, placeholders as written (to show without values).
 type FilePlan struct {
 	Module string `json:"module"`
 	Object string `json:"object"`
@@ -161,30 +162,31 @@ type FilePlan struct {
 	// object.
 	Skipped bool   `json:"skipped,omitempty"`
 	SQL     string `json:"-"`
-
-	raw string
+	Source  string `json:"-"`
 }
 
-// MigrationPlan is a migration executed or recorded. SQL is set for executed ones.
+// MigrationPlan is a migration executed or recorded. SQL is set for executed ones;
+// Source is the text of the file, placeholders as written.
 type MigrationPlan struct {
 	Version int64  `json:"version"`
 	Path    string `json:"path"`
 	Step    Step   `json:"step"`
 	SQL     string `json:"-"`
+	Source  string `json:"-"`
 
-	content  string
 	checksum string
 }
 
-// RepeatablePlan is a changed repeatable executed or recorded.
+// RepeatablePlan is a changed repeatable executed or recorded. SQL is set for executed
+// ones; Source is the text of the file, placeholders as written.
 type RepeatablePlan struct {
 	Module string `json:"module,omitempty"` // set in the tail
 	Name   string `json:"name"`
 	Path   string `json:"path"`
 	Step   Step   `json:"step"`
 	SQL    string `json:"-"`
+	Source string `json:"-"`
 
-	raw      string
 	checksum string
 	writes   bool // writes data: runs in the tail
 }
@@ -195,14 +197,14 @@ type RollbackPlan struct {
 }
 
 // RollbackStep is one version to roll back. SQL is the prepared content as applied;
-// its Down section runs.
+// its Down section runs. Source is the content as applied, placeholders as written.
 type RollbackStep struct {
 	Module  string `json:"module"`
 	Version int64  `json:"version"`
 	File    string `json:"file"`
 	SQL     string `json:"-"`
+	Source  string `json:"-"`
 
-	content  string
 	checksum string
 }
 

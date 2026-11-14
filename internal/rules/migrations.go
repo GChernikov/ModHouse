@@ -200,3 +200,85 @@ func baseFile(files []*project.File, name string) *project.File {
 
 	return nil
 }
+
+// materializeAfterAdd: an index or a projection added to a table by the migrations and
+// repeatables added since the base ref is also materialized by them. The server accepts
+// ADD INDEX / ADD PROJECTION alone, but the new item covers only the parts written after
+// it: queries over the existing data do not use it until the parts happen to merge.
+// MATERIALIZE INDEX / PROJECTION is a mutation that rewrites the parts. A table whose
+// schema file is exempt from the rule by a policy is left alone (a deliberate choice).
+type materializeAfterAdd struct{}
+
+func (materializeAfterAdd) Name() string { return "materialize_after_add" }
+
+func (r materializeAfterAdd) Check(c *Context) []Violation {
+	if c.Base == nil {
+		return nil
+	}
+	exempt := make(map[string]bool)
+	for _, sf := range c.SchemaFiles() {
+		if c.Effect(sf).Exempts(r.Name()) {
+			exempt[sf.File.Stem()] = true
+		}
+	}
+	var out []Violation
+	for _, m := range c.Project.Modules {
+		base := c.Base.Module(m.Name)
+		if base == nil {
+			base = &project.Module{Name: m.Name}
+		}
+		scripts, before := refreshScripts(base, m)
+		adds, materialized := addedItems(scripts[before:], exempt)
+		for _, a := range adds {
+			if materialized[a.alterItem] {
+				continue
+			}
+			out = append(out, Violation{
+				Module: m.Name, Path: a.path, Line: a.line,
+				Message: fmt.Sprintf("ADD %s %s on %s without MATERIALIZE %s %s: the %s covers only the parts "+
+					"written after it, and queries over the existing data do not use it until the parts merge; "+
+					"add ALTER TABLE %s MATERIALIZE %s %s (a mutation that rewrites the parts: plan its duration "+
+					"on a large table), or exempt the table from the rule by a policy",
+					a.target, a.name, a.table, a.target, a.name, strings.ToLower(a.target), a.table, a.target, a.name),
+			})
+		}
+	}
+
+	return out
+}
+
+// alterItem is an index or a projection of a table.
+type alterItem struct{ table, target, name string }
+
+type addedItem struct {
+	alterItem
+	path string
+	line int
+}
+
+// addedItems returns the indexes and projections the Up sections of the scripts add, and
+// those they materialize, of tables not in exempt.
+func addedItems(scripts []sqlfile.Script, exempt map[string]bool) ([]addedItem, map[alterItem]bool) {
+	var adds []addedItem
+	materialized := make(map[alterItem]bool)
+	for _, sc := range scripts {
+		for _, st := range sqlfile.Statements(sc.Raw) {
+			a, ok := sqlfile.ParseAlter(st)
+			if !ok || st.Section != sqlfile.Up || exempt[a.Name] {
+				continue
+			}
+			for _, act := range a.Actions {
+				it := alterItem{table: a.Name, target: act.Target, name: act.Name}
+				switch {
+				case act.Target == "COLUMN" || act.Name == "":
+				case act.Verb == "ADD":
+					adds = append(adds, addedItem{alterItem: it, path: sc.Path, line: act.Line})
+				case act.Verb == "MATERIALIZE":
+					materialized[it] = true
+				}
+			}
+		}
+	}
+
+	return adds, materialized
+}

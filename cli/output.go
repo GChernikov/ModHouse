@@ -17,6 +17,10 @@ func fprintf(w io.Writer, format string, args ...any) {
 }
 
 // printSQL prints an SQL text indented under its file line.
+// shownSQL picks the text printed for a file of a plan: its source, placeholders as
+// written, or with --show-values the prepared SQL; nil prints no SQL.
+type shownSQL func(sql, source string) string
+
 func printSQL(w io.Writer, sql string) {
 	for line := range strings.SplitSeq(strings.TrimRight(sql, "\n"), "\n") {
 		fprintf(w, "      %s\n", line)
@@ -45,7 +49,7 @@ func printObjects(w io.Writer, objects []*modhouse.ObjectPlan) {
 	}
 }
 
-func printPlan(w io.Writer, p *modhouse.Plan, sql bool) {
+func printPlan(w io.Writer, p *modhouse.Plan, sql shownSQL) {
 	mode := string(p.Mode)
 	if p.Adopt {
 		mode += ", adopt"
@@ -70,14 +74,14 @@ func printPlan(w io.Writer, p *modhouse.Plan, sql bool) {
 		printObjects(w, m.Objects)
 		for _, mig := range m.Migrations {
 			fprintf(w, "  migration %s (%s)\n", mig.Path, mig.Step)
-			if sql && mig.SQL != "" {
-				printSQL(w, mig.SQL)
+			if sql != nil && mig.SQL != "" {
+				printSQL(w, sql(mig.SQL, mig.Source))
 			}
 		}
 		for _, r := range m.Repeatables {
 			fprintf(w, "  repeatable %s (%s)\n", r.Path, r.Step)
-			if sql && r.SQL != "" {
-				printSQL(w, r.SQL)
+			if sql != nil && r.SQL != "" {
+				printSQL(w, sql(r.SQL, r.Source))
 			}
 		}
 	}
@@ -86,8 +90,8 @@ func printPlan(w io.Writer, p *modhouse.Plan, sql bool) {
 		printFiles(w, t.Objects, sql, true)
 		for _, r := range t.Repeatables {
 			fprintf(w, "  repeatable %s (%s)\n", r.Path, r.Step)
-			if sql && r.SQL != "" {
-				printSQL(w, r.SQL)
+			if sql != nil && r.SQL != "" {
+				printSQL(w, sql(r.SQL, r.Source))
 			}
 		}
 	}
@@ -109,8 +113,8 @@ func countFiles(files []*modhouse.FilePlan) string {
 }
 
 // printFiles lists the objects (always, or with sql) with their SQL (with sql).
-func printFiles(w io.Writer, files []*modhouse.FilePlan, sql, always bool) {
-	if !sql && !always {
+func printFiles(w io.Writer, files []*modhouse.FilePlan, sql shownSQL, always bool) {
+	if sql == nil && !always {
 		return
 	}
 	for _, f := range files {
@@ -119,26 +123,26 @@ func printFiles(w io.Writer, files []*modhouse.FilePlan, sql, always bool) {
 			state = "skipped by tag"
 		}
 		fprintf(w, "  object %s/%s (%s): %s\n", f.Module, f.Object, state, f.Path)
-		if sql && !f.Skipped {
-			printSQL(w, f.SQL)
+		if sql != nil && !f.Skipped {
+			printSQL(w, sql(f.SQL, f.Source))
 		}
 	}
 }
 
-func printRollback(w io.Writer, steps []*modhouse.RollbackStep, sql bool) {
+func printRollback(w io.Writer, steps []*modhouse.RollbackStep, sql shownSQL) {
 	for _, s := range steps {
 		fprintf(w, "rollback %s/%s\n", s.Module, s.File)
-		if sql {
-			printSQL(w, s.SQL)
+		if sql != nil {
+			printSQL(w, sql(s.SQL, s.Source))
 		}
 	}
 }
 
-func printReapply(w io.Writer, p *modhouse.ReapplyPlan, sql bool) {
+func printReapply(w io.Writer, p *modhouse.ReapplyPlan, sql shownSQL) {
 	printRollback(w, []*modhouse.RollbackStep{p.Down}, sql)
 	fprintf(w, "apply %s\n", p.Up.Path)
-	if sql {
-		printSQL(w, p.Up.SQL)
+	if sql != nil {
+		printSQL(w, sql(p.Up.SQL, p.Up.Source))
 	}
 	for _, r := range p.Repeatables {
 		fprintf(w, "repeatable %s\n", r.Path)
@@ -304,7 +308,7 @@ func printProject(w io.Writer, rep *modhousetest.ProjectReport) {
 		case s.Validation != nil:
 			printValidation(w, s.Validation)
 		case s.Install != nil:
-			printPlan(w, s.Install.Plan, false)
+			printPlan(w, s.Install.Plan, nil)
 			for _, setting := range s.Install.Settings {
 				fprintf(w, "setting of the profile, not of tier Production (production needs it too): %s\n", setting)
 			}

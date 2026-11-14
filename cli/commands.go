@@ -69,7 +69,7 @@ func (a *app) planCommand() *cobra.Command {
 			}
 			p, err := plan(cmd.Context(), appendIf(sel.options(), explain, modhouse.Explain())...)
 
-			return a.planResult(cmd, p, err, false)
+			return a.planResult(cmd, p, err, nil)
 		}),
 	}
 	sel.add(cmd, true)
@@ -81,7 +81,7 @@ func (a *app) planCommand() *cobra.Command {
 }
 
 // planResult prints a plan, also when it comes with findings, and returns err.
-func (a *app) planResult(cmd *cobra.Command, p *modhouse.Plan, err error, sql bool) error {
+func (a *app) planResult(cmd *cobra.Command, p *modhouse.Plan, err error, sql shownSQL) error {
 	if p != nil {
 		if oerr := a.output(cmd, p, func(w io.Writer) { printPlan(w, p, sql) }); oerr != nil {
 			return oerr
@@ -95,6 +95,7 @@ func (a *app) installCommand() *cobra.Command {
 	var (
 		sel                                  selection
 		dryRun, noVerify, outOfOrder, noLock bool
+		showValues                           bool
 	)
 	cmd := &cobra.Command{
 		Use:   "install",
@@ -108,7 +109,7 @@ func (a *app) installCommand() *cobra.Command {
 			opts = appendIf(opts, noLock, modhouse.NoLock())
 			p, err := eng.Install(cmd.Context(), opts...)
 
-			return a.planResult(cmd, p, err, dryRun)
+			return a.planResult(cmd, p, err, shown(dryRun, showValues))
 		}),
 	}
 	sel.add(cmd, true)
@@ -118,8 +119,28 @@ func (a *app) installCommand() *cobra.Command {
 	f.BoolVar(&outOfOrder, "allow-out-of-order", false,
 		"apply pending migrations older than the latest applied one (development databases)")
 	f.BoolVar(&noLock, "no-lock", false, "do not take the Keeper lock")
+	addShowValues(cmd, &showValues)
 
 	return cmd
+}
+
+// addShowValues adds --show-values to a command with --dry-run.
+func addShowValues(cmd *cobra.Command, v *bool) {
+	cmd.Flags().BoolVar(v, "show-values", false,
+		"with --dry-run, print the values of variables instead of their placeholders")
+}
+
+// shown is the SQL printed by a dry run: the source, placeholders as written, or the
+// prepared SQL with showValues; nil (no SQL) without dryRun.
+func shown(dryRun, showValues bool) shownSQL {
+	switch {
+	case !dryRun:
+		return nil
+	case showValues:
+		return func(sql, _ string) string { return sql }
+	default:
+		return func(_, source string) string { return source }
+	}
 }
 
 func (a *app) adoptCommand() *cobra.Command {
@@ -140,7 +161,7 @@ func (a *app) adoptCommand() *cobra.Command {
 			opts = appendIf(opts, noLock, modhouse.NoLock())
 			p, err := eng.Adopt(cmd.Context(), opts...)
 
-			return a.planResult(cmd, p, err, false)
+			return a.planResult(cmd, p, err, nil)
 		}),
 	}
 	sel.add(cmd, true)
@@ -155,8 +176,8 @@ func (a *app) adoptCommand() *cobra.Command {
 
 func (a *app) rollbackCommand() *cobra.Command {
 	var (
-		module                 string
-		across, dryRun, noLock bool
+		module                             string
+		across, dryRun, noLock, showValues bool
 	)
 	cmd := &cobra.Command{
 		Use:   "rollback [VERSION]",
@@ -191,7 +212,7 @@ func (a *app) rollbackCommand() *cobra.Command {
 				return err
 			}
 
-			return a.output(cmd, p, func(w io.Writer) { printRollback(w, p.Steps, dryRun) })
+			return a.output(cmd, p, func(w io.Writer) { printRollback(w, p.Steps, shown(dryRun, showValues)) })
 		},
 	}
 	f := cmd.Flags()
@@ -199,14 +220,15 @@ func (a *app) rollbackCommand() *cobra.Command {
 	f.BoolVar(&across, "across-modules", false, "roll back every applied version >= VERSION in all modules")
 	f.BoolVar(&dryRun, "dry-run", false, "print what would be rolled back")
 	f.BoolVar(&noLock, "no-lock", false, "do not take the Keeper lock")
+	addShowValues(cmd, &showValues)
 
 	return cmd
 }
 
 func (a *app) reapplyCommand() *cobra.Command {
 	var (
-		module         string
-		dryRun, noLock bool
+		module                     string
+		dryRun, noLock, showValues bool
 	)
 	cmd := &cobra.Command{
 		Use:   "reapply VERSION",
@@ -233,13 +255,14 @@ func (a *app) reapplyCommand() *cobra.Command {
 				return err
 			}
 
-			return a.output(cmd, p, func(w io.Writer) { printReapply(w, p, dryRun) })
+			return a.output(cmd, p, func(w io.Writer) { printReapply(w, p, shown(dryRun, showValues)) })
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&module, "module", "", "module of VERSION (cross-check)")
 	f.BoolVar(&dryRun, "dry-run", false, "print what would run")
 	f.BoolVar(&noLock, "no-lock", false, "do not take the Keeper lock")
+	addShowValues(cmd, &showValues)
 
 	return cmd
 }

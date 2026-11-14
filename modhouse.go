@@ -15,6 +15,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/loader"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/rules"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
 
@@ -23,6 +24,9 @@ type Engine struct {
 	db   *sql.DB
 	fsys fs.FS
 	opts options
+	// redact holds the values of the variables substituted in the SQL the Engine
+	// prepared, hidden in the errors of the server.
+	redact sqlfile.Redactor
 }
 
 // New creates an Engine for the modules in fsys. db may be nil for operations that

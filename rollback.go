@@ -85,7 +85,7 @@ func lockedRun[P any](ctx context.Context, r *run, plan func(context.Context) (P
 
 func (s *RollbackStep) toRun() runner.Migration {
 	return runner.Migration{
-		Module: s.Module, Version: s.Version, File: s.File, Content: s.content, Checksum: s.checksum, SQL: s.SQL,
+		Module: s.Module, Version: s.Version, File: s.File, Content: s.Source, Checksum: s.checksum, SQL: s.SQL,
 	}
 }
 
@@ -206,7 +206,7 @@ func (r *run) rollbackStep(ctx context.Context, a appliedVersion) (*RollbackStep
 		return nil, false, err
 	}
 	step := &RollbackStep{
-		Module: a.module, Version: a.event.Version, File: a.event.File, content: content, checksum: a.event.Checksum,
+		Module: a.module, Version: a.event.Version, File: a.event.File, Source: content, checksum: a.event.Checksum,
 	}
 	if !sqlfile.HasDown(content) {
 		return step, false, nil

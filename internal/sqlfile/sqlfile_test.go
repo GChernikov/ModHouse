@@ -143,17 +143,20 @@ func TestParseAlter(t *testing.T) {
     DROP COLUMN c,
     ADD INDEX idx (x, y) TYPE minmax,
     DROP PROJECTION IF EXISTS p,
-    MODIFY COLUMN d String
+    MODIFY COLUMN d String,
+    MATERIALIZE INDEX ` + "`idx`" + ` IN PARTITION 1,
+    MATERIALIZE COLUMN d
     SETTINGS mutations_sync = 2`
 	a, ok := ParseAlter(Statements(sql)[0])
 	if !ok || a.Name != "t" {
 		t.Fatalf("got %+v %v", a, ok)
 	}
 	want := []AlterAction{
-		{Verb: "ADD", Target: "COLUMN", Guarded: true, Line: 2},
-		{Verb: "DROP", Target: "COLUMN", Line: 3},
-		{Verb: "ADD", Target: "INDEX", Line: 4},
-		{Verb: "DROP", Target: "PROJECTION", Guarded: true, Line: 5},
+		{Verb: "ADD", Target: "COLUMN", Name: "a", Guarded: true, Line: 2},
+		{Verb: "DROP", Target: "COLUMN", Name: "c", Line: 3},
+		{Verb: "ADD", Target: "INDEX", Name: "idx", Line: 4},
+		{Verb: "DROP", Target: "PROJECTION", Name: "p", Guarded: true, Line: 5},
+		{Verb: "MATERIALIZE", Target: "INDEX", Name: "idx", Line: 7},
 	}
 	if !reflect.DeepEqual(a.Actions, want) {
 		t.Fatalf("actions:\n got %+v\nwant %+v", a.Actions, want)
@@ -450,5 +453,12 @@ func TestRedactor(t *testing.T) {
 	}
 	if got := r.Redact("code: 62, Syntax error: " + `co'h\use`); got != "code: 62, Syntax error: ${P}" {
 		t.Errorf("error: %s", got)
+	}
+	// Every occurrence, also glued to other text: a secret after Bearer is hidden, and
+	// so is a database name inside a longer name (harmless in an error).
+	r.Add("${DB} ${TOKEN}", envsub.MapLookup(map[string]string{"DB": "reports", "TOKEN": "t0ken"}))
+	got := r.Redact("'Bearert0ken' reports.t reports__daily")
+	if want := "'Bearer${TOKEN}' ${DB}.t ${DB}__daily"; got != want {
+		t.Errorf("glued: got %s, want %s", got, want)
 	}
 }

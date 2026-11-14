@@ -54,7 +54,8 @@ type Context struct {
 	// Selected limits reported violations to these modules; nil means all.
 	Selected map[string]bool
 	// Base is the project at the base ref for migration_order,
-	// alter_of_templated_object and rename_of_view_source; nil skips them.
+	// alter_of_templated_object, rename_of_view_source and materialize_after_add; nil
+	// skips them.
 	Base *project.Project
 	// DatabaseVar is the variable of the project's database (dump.database_var): not a
 	// value schema refresh carries (alter_of_templated_object).
@@ -160,6 +161,7 @@ func Builtin() []Rule {
 		alterOfTemplatedObject{},
 		oneViewPerStream{},
 		renameOfViewSource{},
+		materializeAfterAdd{},
 	}
 }
 

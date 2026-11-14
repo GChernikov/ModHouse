@@ -226,7 +226,7 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 17 {
+	if len(seen) != 18 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 }
@@ -269,5 +269,39 @@ func TestRenameOfViewSource(t *testing.T) {
 	}
 	if !strings.Contains(vs[0].Message, "(mv)") || !strings.Contains(vs[0].Message, "EXCHANGE TABLES") {
 		t.Errorf("the message names neither the views nor the advice: %s", vs[0].Message)
+	}
+}
+
+func TestMaterializeAfterAdd(t *testing.T) {
+	base := fstest.MapFS{
+		"a/schema/t.sql":                    file("CREATE TABLE IF NOT EXISTS t (x UInt8) ENGINE = MergeTree ORDER BY x"),
+		"a/schema/m.sql":                    file("CREATE TABLE IF NOT EXISTS m (x UInt8) ENGINE = Memory"),
+		"a/migrations/20260101000000_x.sql": file("ALTER TABLE t ADD INDEX IF NOT EXISTS old x TYPE minmax"),
+	}
+	head := maps.Clone(base)
+	head["a/migrations/20260102000000_y.sql"] = file("ALTER TABLE t ADD INDEX IF NOT EXISTS i x TYPE minmax,\n" +
+		"    ADD PROJECTION IF NOT EXISTS p (SELECT x ORDER BY x);\n" +
+		"ALTER TABLE t ADD INDEX IF NOT EXISTS j x TYPE set(0);\n" +
+		"ALTER TABLE t ADD COLUMN IF NOT EXISTS y UInt8;\n" +
+		"ALTER TABLE m ADD INDEX IF NOT EXISTS k x TYPE minmax;\n" +
+		"-- +goose Down\nALTER TABLE t MATERIALIZE INDEX j")
+	head["a/migrations/20260103000000_z.sql"] = file("ALTER TABLE t MATERIALIZE INDEX i")
+	policies := append(project.DefaultPolicies(), project.Policy{
+		Match: project.Selector{Engine: []string{"Memory"}}, Exempt: []string{"materialize_after_add"},
+	})
+	c := &Context{Project: load(t, head), Base: load(t, base), Policies: policies}
+	vs := Run(c, []Rule{materializeAfterAdd{}})
+	got := make([]string, 0, len(vs))
+	for _, v := range vs {
+		got = append(got, fmt.Sprintf("%s:%d %s", v.Path, v.Line, strings.Join(strings.Fields(v.Message)[:3], " ")))
+	}
+	// i is materialized by a later migration; the old index is in the base; m is exempt;
+	// a MATERIALIZE in Down does not count.
+	want := []string{
+		"a/migrations/20260102000000_y.sql:2 ADD PROJECTION p",
+		"a/migrations/20260102000000_y.sql:3 ADD INDEX j",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
 	}
 }

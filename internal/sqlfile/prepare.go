@@ -125,16 +125,18 @@ func literalValue(body string) (string, []int) {
 	return b.String(), at
 }
 
-// Redactor hides the values of variables in text that leaves modhouse: the debug log of
-// statements, the errors of the server, which often repeat the statement, and the
-// failed events of the journal. Every value Prepare substituted in a file the Redactor
-// saw (Add) becomes its placeholder, as is and escaped as in a literal (once and
-// twice). Values shorter than redactMin are left: masking them would garble the text
-// around them more than it would hide. Safe for concurrent use.
+// Redactor hides the values of variables in text that comes from the server: its errors
+// often repeat the statement, and they reach the log and the failed events of the
+// journal (SQL modhouse shows itself is shown from the source, placeholders as written).
+// Every value Prepare substituted in a file the Redactor saw (Add) becomes its
+// placeholder wherever it occurs, as is and escaped as in a literal (once and twice):
+// hiding a part of a name too is harmless, missing a secret glued to other text is not.
+// Values shorter than redactMin are left: masking them would garble more than it hides.
+// Safe for concurrent use; the zero value is ready.
 type Redactor struct {
 	mu       sync.Mutex
 	values   map[string]string // value → placeholder
-	replacer *strings.Replacer
+	replacer *strings.Replacer // nil after Add
 }
 
 // redactMin is the length from which a value is hidden.

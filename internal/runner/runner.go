@@ -30,22 +30,24 @@ type Runner struct {
 	// Settings are set on every statement of user SQL (state.DDLSettings plus the
 	// apply settings of the run).
 	Settings clickhouse.Settings
-	// Logger receives every executed statement at debug level.
+	// Logger receives every executed statement at debug level, as written in the source
+	// (placeholders, no values).
 	Logger *slog.Logger
-	// Redact hides the values of variables in the logged statements and in errors
-	// (sqlfile.Redactor); nil logs and returns them as they are.
+	// Redact hides the values of variables in the errors of the server
+	// (sqlfile.Redactor); nil returns them as they are.
 	Redact *sqlfile.Redactor
 }
 
 // Script is a prepared SQL file.
 type Script struct {
-	Name string // for messages, e.g. the file path
-	SQL  string
+	Name   string // for messages, e.g. the file path
+	SQL    string
+	Source string // the raw file, for the log
 }
 
 // Exec runs the Up section of a script without recording it (schema files, repeatables).
 func (r *Runner) Exec(ctx context.Context, s Script) error {
-	if err := r.exec(ctx, s.Name, s.SQL, sqlfile.Up); err != nil {
+	if err := r.exec(ctx, s.Name, s.SQL, s.Source, sqlfile.Up); err != nil {
 		return fmt.Errorf("%s: %w", s.Name, err)
 	}
 
@@ -83,7 +85,7 @@ func (r *Runner) run(ctx context.Context, m Migration, section sqlfile.Section, 
 	}
 	start := time.Now()
 	ev := state.Event{Module: m.Module, Version: m.Version, Action: action, File: m.File, Checksum: m.Checksum}
-	err := r.exec(ctx, name, m.SQL, section)
+	err := r.exec(ctx, name, m.SQL, m.Content, section)
 	if err == nil {
 		if action != state.Rollback {
 			ev.Content = m.Content
@@ -112,9 +114,11 @@ func (r *Runner) run(ctx context.Context, m Migration, section sqlfile.Section, 
 }
 
 // exec runs the statements of a section of prepared SQL in order. The error names the
-// failed statement: its index and line.
-func (r *Runner) exec(ctx context.Context, name, src string, section sqlfile.Section) error {
+// failed statement: its index and line. The log shows each statement as written in the
+// source.
+func (r *Runner) exec(ctx context.Context, name, src, source string, section sqlfile.Section) error {
 	stmts := statements(src, section)
+	shown := statements(source, section)
 	ctx = r.context(ctx, name)
 	for i, s := range stmts {
 		if err := ctx.Err(); err != nil {
@@ -125,7 +129,7 @@ func (r *Runner) exec(ctx context.Context, name, src string, section sqlfile.Sec
 		}
 		if r.Logger != nil {
 			r.Logger.DebugContext(ctx, "statement", "file", name, "index", i+1, "line", s.line,
-				"sql", r.Redact.Redact(s.text))
+				"sql", sourceText(shown, len(stmts), i))
 		}
 		if _, err := r.DB.ExecContext(ctx, s.text); err != nil {
 			return fmt.Errorf("statement %d of %d (line %d): %w", i+1, len(stmts), s.line,
@@ -146,6 +150,16 @@ type redacted struct {
 func (e *redacted) Error() string { return e.redact.Redact(e.err.Error()) }
 
 func (e *redacted) Unwrap() error { return e.err }
+
+// sourceText is the text of statement i as written in the source: a value with a ; or
+// a quote can split the substituted SQL differently, and then no statement is shown.
+func sourceText(shown []statement, n, i int) string {
+	if len(shown) != n {
+		return "<not shown: the statements of the source and of the substituted SQL differ>"
+	}
+
+	return shown[i].text
+}
 
 type statement struct {
 	text string

@@ -82,7 +82,7 @@ func idempotencyProblems(s sqlfile.Statement, stem string) []problem {
 	}
 	var out []problem
 	for _, act := range a.Actions {
-		if act.Guarded {
+		if act.Guarded || act.Verb == "MATERIALIZE" {
 			continue
 		}
 		guard := "IF EXISTS"

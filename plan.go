@@ -169,7 +169,7 @@ func (r *run) pending(m *Module, ms *state.ModuleState, mp *ModulePlan) ([]strin
 func (r *run) migrationPlan(mig *Migration, step Step) (*MigrationPlan, error) {
 	mp := &MigrationPlan{
 		Version: mig.Version, Path: mig.Path, Step: step,
-		content: string(mig.Content), checksum: sqlfile.Checksum(mig.Content),
+		Source: string(mig.Content), checksum: sqlfile.Checksum(mig.Content),
 	}
 	if step == StepExecute {
 		var err error
@@ -235,7 +235,7 @@ func (r *run) filePlans(objs []*object) ([]*FilePlan, error) {
 	for _, o := range objs {
 		fp := &FilePlan{
 			Module: o.module, Object: o.name, Path: o.file.Path, Class: string(o.class.Class), Skipped: o.skipped != "",
-			raw: string(o.file.Content),
+			Source: string(o.file.Content),
 		}
 		if !fp.Skipped {
 			var err error
@@ -259,7 +259,7 @@ func (r *run) planRepeatables(m *Module, recorded map[state.RepeatableKey]string
 			continue
 		}
 		rp := &RepeatablePlan{
-			Name: f.Name(), Path: f.Path, Step: step, raw: string(f.Content), checksum: sum, writes: writes(f),
+			Name: f.Name(), Path: f.Path, Step: step, Source: string(f.Content), checksum: sum, writes: writes(f),
 		}
 		if step == StepExecute {
 			var err error

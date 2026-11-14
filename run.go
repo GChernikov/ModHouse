@@ -27,8 +27,6 @@ type run struct {
 	srv   *server.Info
 	st    *state.Store
 	objs  *objectSet // objects(), computed once
-	// redact hides the values of the variables of the prepared files (redactor()).
-	redact *sqlfile.Redactor
 }
 
 // validation tells begin whether to validate the selection first.
@@ -119,14 +117,8 @@ func (r *run) prepare(f *File) (string, error) {
 	return sql, nil
 }
 
-// redactor returns the Redactor of the values substituted by the run.
-func (r *run) redactor() *sqlfile.Redactor {
-	if r.redact == nil {
-		r.redact = &sqlfile.Redactor{}
-	}
-
-	return r.redact
-}
+// redactor returns the Redactor of the values substituted by the runs of the Engine.
+func (r *run) redactor() *sqlfile.Redactor { return &r.e.redact }
 
 // applySettings are set on every statement of user SQL where the server knows them,
 // unless topology settings or a SET of the file say otherwise: an MV must not be

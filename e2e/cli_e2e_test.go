@@ -213,7 +213,13 @@ func TestCLI(t *testing.T) {
 		contains(t, a.ok("plan", "--skip-tag", "external"), "mode: fresh", "shop: bootstrap",
 			"schema: 7 object(s), 1 skipped by tag", "tail: 2 object(s), 1 skipped by tag",
 			"object shop/orders_queue_mv (skipped by tag)")
-		contains(t, a.ok("install", "--dry-run"), "CREATE TABLE IF NOT EXISTS orders")
+		dry := a.ok("install", "--dry-run")
+		// The values of variables are shown as their placeholders, unless --show-values.
+		contains(t, dry, "CREATE TABLE IF NOT EXISTS orders", "PASSWORD '${CH_PASSWORD}'")
+		if strings.Contains(dry, "'modhouse'") {
+			t.Fatalf("dry run shows the password:\n%s", dry)
+		}
+		contains(t, a.ok("install", "--dry-run", "--show-values"), "PASSWORD 'modhouse'")
 		if n := a.count("SELECT count() FROM system.tables WHERE database = currentDatabase()"); n != 0 {
 			t.Fatalf("dry run created %d tables", n)
 		}

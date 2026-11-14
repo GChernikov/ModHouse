@@ -2,6 +2,7 @@ package runner
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -21,5 +22,19 @@ func TestStatements(t *testing.T) {
 	// Down only: Up has no statement.
 	if got := statements("-- +goose Up\n-- nothing\n-- +goose Down\nSELECT 1;\n", sqlfile.Up); got != nil {
 		t.Errorf("empty up: %+v", got)
+	}
+}
+
+func TestSourceText(t *testing.T) {
+	source := "CREATE TABLE t (p String DEFAULT '${P}') ENGINE = Memory;\nSELECT '${Q}'"
+	sql := "CREATE TABLE t (p String DEFAULT 's3cr3t') ENGINE = Memory;\nSELECT 'a'"
+	shown := statements(source, sqlfile.Up)
+	n := len(statements(sql, sqlfile.Up))
+	if got := sourceText(shown, n, 0); got != "CREATE TABLE t (p String DEFAULT '${P}') ENGINE = Memory" {
+		t.Errorf("got %s", got)
+	}
+	// A value with a ; outside a literal splits the substituted SQL differently.
+	if got := sourceText(shown, n+1, 1); !strings.HasPrefix(got, "<not shown") {
+		t.Errorf("split differs: %s", got)
 	}
 }

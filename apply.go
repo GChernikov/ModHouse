@@ -184,10 +184,10 @@ func (r *run) applyFiles(ctx context.Context, rn *runner.Runner, files []*FilePl
 		}
 		log.DebugContext(ctx, "schema object", "module", f.Module, "object", f.Object, "class", f.Class,
 			"outcome", "applying")
-		if err := rn.Exec(ctx, runner.Script{Name: f.Path, SQL: f.SQL}); err != nil {
+		if err := rn.Exec(ctx, runner.Script{Name: f.Path, SQL: f.SQL, Source: f.Source}); err != nil {
 			return err
 		}
-		r.ran(sqlfile.Script{Module: f.Module, Path: f.Path, Raw: f.raw, Schema: true})
+		r.ran(sqlfile.Script{Module: f.Module, Path: f.Path, Raw: f.Source, Schema: true})
 		log.InfoContext(ctx, "schema object", "module", f.Module, "object", f.Object, "class", f.Class,
 			"outcome", "applied")
 	}
@@ -241,7 +241,7 @@ func (r *run) migrate(ctx context.Context, rn *runner.Runner, mp *ModulePlan) er
 		if err := rn.Up(ctx, m.toRun(mp.Name), state.Executed); err != nil {
 			return err
 		}
-		r.ran(sqlfile.Script{Module: mp.Name, Path: m.Path, Raw: m.content})
+		r.ran(sqlfile.Script{Module: mp.Name, Path: m.Path, Raw: m.Source})
 		r.e.opts.logger.InfoContext(ctx, "migration", "module", mp.Name, "file", m.Path, "outcome", "applied")
 	}
 
@@ -251,7 +251,7 @@ func (r *run) migrate(ctx context.Context, rn *runner.Runner, mp *ModulePlan) er
 func (m *MigrationPlan) toRun(module string) runner.Migration {
 	return runner.Migration{
 		Module: module, Version: m.Version, File: path.Base(m.Path), Path: m.Path,
-		Content: m.content, Checksum: m.checksum, SQL: m.SQL,
+		Content: m.Source, Checksum: m.checksum, SQL: m.SQL,
 	}
 }
 
@@ -276,7 +276,7 @@ func (r *run) recordMigrations(ctx context.Context, mp *ModulePlan, action state
 	for _, m := range mp.Migrations {
 		events = append(events, state.Event{
 			Module: mp.Name, Version: m.Version, Action: action, File: path.Base(m.Path), Checksum: m.checksum,
-			Content: m.content,
+			Content: m.Source,
 		})
 	}
 	if err := r.st.Record(ctx, events...); err != nil {
@@ -302,10 +302,10 @@ func (r *run) repeatables(ctx context.Context, rn *runner.Runner, mp *ModulePlan
 func (r *run) repeatable(ctx context.Context, rn *runner.Runner, module string, rp *RepeatablePlan) error {
 	outcome := "recorded"
 	if rp.Step == StepExecute {
-		if err := rn.Exec(ctx, runner.Script{Name: rp.Path, SQL: rp.SQL}); err != nil {
+		if err := rn.Exec(ctx, runner.Script{Name: rp.Path, SQL: rp.SQL, Source: rp.Source}); err != nil {
 			return err
 		}
-		r.ran(sqlfile.Script{Module: module, Path: rp.Path, Raw: rp.raw})
+		r.ran(sqlfile.Script{Module: module, Path: rp.Path, Raw: rp.Source})
 		outcome = "applied"
 	}
 	if err := r.st.RecordRepeatable(ctx, module, rp.Name, rp.checksum); err != nil {

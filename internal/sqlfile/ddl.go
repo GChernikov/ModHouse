@@ -184,8 +184,9 @@ func ParseDrop(s Statement) (Drop, bool) {
 // AlterAction is one comma-separated action of an ALTER TABLE statement that adds or
 // drops a column, index or projection.
 type AlterAction struct {
-	Verb   string // ADD or DROP
+	Verb   string // ADD, DROP, or MATERIALIZE (of an INDEX or a PROJECTION)
 	Target string // COLUMN, INDEX or PROJECTION
+	Name   string // of the column, index or projection
 	// Guarded is true when the action has IF NOT EXISTS (ADD) or IF EXISTS (DROP).
 	Guarded bool
 	Line    int
@@ -194,12 +195,12 @@ type AlterAction struct {
 // Alter describes an `ALTER TABLE [db.]name ...` statement.
 type Alter struct {
 	Name    string
-	Actions []AlterAction // only ADD / DROP of COLUMN, INDEX, PROJECTION
+	Actions []AlterAction // ADD / DROP of COLUMN, INDEX, PROJECTION; MATERIALIZE INDEX, PROJECTION
 	Line    int
 }
 
 // ParseAlter recognizes ALTER TABLE and lists its ADD / DROP COLUMN | INDEX | PROJECTION
-// actions.
+// and MATERIALIZE INDEX | PROJECTION actions.
 func ParseAlter(s Statement) (Alter, bool) {
 	if s.Keyword(0) != "ALTER" {
 		return Alter{}, false
@@ -253,22 +254,29 @@ func alterHeader(s Statement) (string, int, bool) {
 	return name, body, true
 }
 
-// addAction inspects tokens [from, to) for `ADD|DROP COLUMN|INDEX|PROJECTION`.
+// addAction inspects tokens [from, to) for `ADD|DROP COLUMN|INDEX|PROJECTION` and
+// `MATERIALIZE INDEX|PROJECTION`.
 func (a *Alter) addAction(s Statement, from, to int) {
 	for i := from; i < to-1; i++ {
 		verb := s.Keyword(i)
-		if verb != "ADD" && verb != kwDrop {
+		if verb != "ADD" && verb != kwDrop && verb != "MATERIALIZE" {
 			continue
 		}
 		target := s.Keyword(i + 1)
-		if target != "COLUMN" && target != "INDEX" && target != "PROJECTION" {
+		if target != "COLUMN" && target != "INDEX" && target != "PROJECTION" ||
+			verb == "MATERIALIZE" && target == "COLUMN" {
 			continue
 		}
 		act := AlterAction{Verb: verb, Target: target, Line: s.Tokens[i].Line}
-		if verb == "ADD" {
-			act.Guarded = s.Keyword(i+2) == kwIf && s.Keyword(i+3) == kwNot && s.Keyword(i+4) == kwExists
-		} else {
-			act.Guarded = s.Keyword(i+2) == kwIf && s.Keyword(i+3) == kwExists
+		n := i + 2
+		switch {
+		case verb == "ADD" && s.Keyword(n) == kwIf && s.Keyword(n+1) == kwNot && s.Keyword(n+2) == kwExists:
+			act.Guarded, n = true, n+3
+		case verb == kwDrop && s.Keyword(n) == kwIf && s.Keyword(n+1) == kwExists:
+			act.Guarded, n = true, n+2
+		}
+		if n < to && s.Tokens[n].IsName() {
+			act.Name = s.Tokens[n].Value
 		}
 		a.Actions = append(a.Actions, act)
 
