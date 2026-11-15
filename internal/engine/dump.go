@@ -96,6 +96,9 @@ func (e *Engine) dumpFacts(ctx context.Context) (*dumpFacts, error) {
 	if f.graph, err = ddl.ReadGraph(ctx, e.db); err != nil {
 		return nil, err
 	}
+	if err := ddl.MarkAggregates(ctx, e.db, f.graph); err != nil {
+		return nil, err
+	}
 	if f.defaults, err = e.serverReplicaDefaults(ctx); err != nil {
 		return nil, err
 	}
@@ -162,6 +165,9 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		lo := project.LockObject{
 			Kind: f.Kind, Class: string(classes[t.Name].Class), After: lockAfter(g.Objects[t.Name]),
 		}
+		if o := g.Objects[t.Name]; o != nil {
+			lo.Unconfirmed, lo.TableFunctions, lo.Aggregates = o.Unconfirmed(), o.TableFunctions, o.Aggregates
+		}
 		sf := schemaFile(m, t.Name)
 		if sf != nil {
 			f.Path = m.SchemaPath(sf)
@@ -180,6 +186,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		switch {
 		case ok:
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
+			keepConfirmed(&lo, old)
 		case pv != nil:
 			content, entry, ran, err := pv.fromHistory(ctx, k, m.Name, t.Name, ddl.LockDDL(canonical, nil), cluster)
 			if err != nil {
@@ -420,4 +427,23 @@ func mergeLock(lockPath string, l *SchemaLock) (*SchemaLock, error) {
 	old.ServerVersion = l.ServerVersion
 
 	return old, nil
+}
+
+// keepConfirmed keeps in the entry of an unchanged object what the server that wrote its
+// old entry confirmed: the same canonical DDL, told by a server that could tell (the
+// target of a view is in system.tables only from ClickHouse 26.8), so that a refresh on
+// an older server does not lose it. A reference stays unconfirmed only when neither
+// server confirmed it; the table functions are kept when this server logged none.
+func keepConfirmed(lo *project.LockObject, old project.LockObject) {
+	lo.Unconfirmed = slices.DeleteFunc(lo.Unconfirmed, func(to string) bool {
+		_, was := old.After[to]
+
+		return was && old.Confirmed(to)
+	})
+	if len(lo.Unconfirmed) == 0 {
+		lo.Unconfirmed = nil
+	}
+	if len(lo.TableFunctions) == 0 {
+		lo.TableFunctions = old.TableFunctions
+	}
 }

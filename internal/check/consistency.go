@@ -81,10 +81,15 @@ type ModuleConsistency struct {
 	// SchemaLock lists the problems of schema.lock against Fresh: objects not in
 	// schema.lock or with another DDL hash, or a missing schema.lock.
 	SchemaLock []string `json:"schema_lock,omitempty"`
+	// Contract lists the changes of public objects since the base that break their
+	// readers (rule public_contract).
+	Contract []string `json:"contract,omitempty"`
 }
 
 // OK reports whether the module is consistent.
-func (m *ModuleConsistency) OK() bool { return m.Diff.OK() && len(m.SchemaLock) == 0 }
+func (m *ModuleConsistency) OK() bool {
+	return m.Diff.OK() && len(m.SchemaLock) == 0 && len(m.Contract) == 0
+}
 
 // Problems describes every difference of the module, one per item.
 func (m *ModuleConsistency) Problems() []string {
@@ -110,6 +115,9 @@ func (m *ModuleConsistency) Problems() []string {
 	}
 	for _, p := range m.SchemaLock {
 		out = append(out, "schema.lock: "+p)
+	}
+	for _, p := range m.Contract {
+		out = append(out, "public contract: "+p)
 	}
 
 	return out
@@ -220,9 +228,14 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	if err != nil {
 		return nil, err
 	}
+	ct, err := newContract(head, c.Base)
+	if err != nil {
+		return nil, err
+	}
 	var mu sync.Mutex
 	// install creates a scratch database and installs base (nil: none), then Head,
-	// recording which module created each object.
+	// recording which module created each object; with base and public objects, the
+	// columns of the base are read before Head.
 	install := func(base fs.FS, owners map[string]string) (*sql.DB, *engine.Engine, error) {
 		db, drop, err := c.NewDatabase(ctx)
 		if err != nil {
@@ -235,8 +248,16 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 		if err != nil {
 			return nil, nil, err
 		}
+		iopts := append(slices.Clone(opts), engine.BaseFS(base), engine.Owners(owners))
+		if base != nil && ct != nil {
+			iopts = append(iopts, engine.AfterBase(func(ctx context.Context) error {
+				cols, err := columns(ctx, db)
+				ct.base = cols
 
-		err = eng.InstallScratch(ctx, append(slices.Clone(opts), engine.BaseFS(base), engine.Owners(owners))...)
+				return err
+			}))
+		}
+		err = eng.InstallScratch(ctx, iopts...)
 
 		return db, eng, err
 	}
@@ -268,6 +289,16 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	rep.addDiff(diff, owner, freshOwners)
 	if err := rep.addLock(freshEng.CheckSchemaLock(ctx, opts...)); err != nil {
 		return nil, err
+	}
+	if ct != nil {
+		cols, err := columns(ctx, fresh)
+		if err != nil {
+			return nil, err
+		}
+		for module, ps := range ct.problems(cols) {
+			m := rep.of(module)
+			m.Contract = append(m.Contract, ps...)
+		}
 	}
 
 	return rep.list, nil

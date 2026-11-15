@@ -112,6 +112,7 @@ func loadModule(fsys fs.FS, dir, defaultName string) (*project.Module, error) {
 	if err := readMigrations(fsys, m); err != nil {
 		return nil, err
 	}
+	readContracts(fsys, m)
 	lockPath := path.Join(dir, project.LockFile)
 	data, err := fs.ReadFile(fsys, lockPath)
 	switch {
@@ -132,9 +133,10 @@ type manifest struct {
 	DependsOn  []string           `yaml:"depends_on"`
 	Prefix     string             `yaml:"prefix"`
 	Visibility project.Visibility `yaml:"visibility"`
+	Layer      string             `yaml:"layer"`
 }
 
-var manifestKeys = []string{"name", "depends_on", "prefix", "visibility"}
+var manifestKeys = []string{"name", "depends_on", "prefix", "visibility", "layer"}
 
 func readManifest(fsys fs.FS, m *project.Module) error {
 	p := path.Join(m.Dir, project.ManifestFile)
@@ -169,6 +171,7 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 	}
 	m.DependsOn = mf.DependsOn
 	m.Prefix = mf.Prefix
+	m.Layer = mf.Layer
 	switch mf.Visibility {
 	case "":
 	case project.Public, project.Private:
@@ -178,6 +181,31 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 	}
 
 	return nil
+}
+
+// readContracts reads the objects of the contracts of the module (tests/contracts/*.yaml,
+// docs/spec/TESTS_FORMAT.md) for rule public_tested; a contract that cannot be read is
+// left to modhouse test, which reports it.
+func readContracts(fsys fs.FS, m *project.Module) {
+	entries, err := fs.ReadDir(fsys, path.Join(m.Dir, "tests", "contracts"))
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") && !strings.HasSuffix(e.Name(), ".yml") {
+			continue
+		}
+		data, err := fs.ReadFile(fsys, path.Join(m.Dir, "tests", "contracts", e.Name()))
+		if err != nil {
+			continue
+		}
+		var c struct {
+			Table string `yaml:"table"`
+		}
+		if yaml.Unmarshal(data, &c) == nil && c.Table != "" {
+			m.Contracts = append(m.Contracts, c.Table)
+		}
+	}
 }
 
 // readSchema reads the .sql files of schema/ and of its subfolders at any depth

@@ -39,3 +39,22 @@ dump:
 #   engines: {RabbitMQ: "rmq_*", Distributed: "dist_*"}
 naming:
   standard: recommended
+
+# Layers (docs/guides/POLICY.md, "Layers"): the recommended standard orders source, raw,
+# staging, core and mart; a name's layer prefix (raw_, stg_, fct_ / dim_, mart_) after
+# its kind prefix, else the layer of its module (module.yaml layer). Rule layer_order
+# checks that nothing reads a later layer, by the references the server confirmed when
+# schema refresh wrote schema.lock: kafka_orders is a source by its engine,
+# mv_raw_orders writes the raw layer, shop is core and reports a mart.
+layers:
+  standard: recommended
+
+# Model checks, off by default: those this example passes. Others are listed in
+# docs/spec/CONFIG.md (raw_retention, stream_errors, public_documented, …).
+rules:
+  aggregate_target: {enabled: true}
+  stream_consumed: {enabled: true}
+  raw_single_writer: {enabled: true}
+  single_writer: {enabled: true}
+  forbidden_names: {enabled: true}
+  unread_objects: {enabled: true}

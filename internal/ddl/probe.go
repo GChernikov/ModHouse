@@ -117,7 +117,13 @@ func (p *Probes) Reads(ctx context.Context) ([]Problem, error) {
 		default:
 			continue
 		}
-		if err := p.describe(m.settings(ctx, name, nil), q); err != nil {
+		// The analyzer logs the tables of the views a query reads (the old one only the
+		// view): pinned, unless the query fails with it (it runs as the profile has it).
+		err := p.describe(m.settings(ctx, name, clickhouse.Settings{"enable_analyzer": 1}), q)
+		if err != nil {
+			err = p.describe(m.settings(ctx, name, nil), q)
+		}
+		if err != nil {
 			out = append(out, Problem{Object: name, Text: "DESCRIBE of its SELECT fails: " + serverMessage(err)})
 
 			continue
@@ -131,23 +137,43 @@ func (p *Probes) Reads(ctx context.Context) ([]Problem, error) {
 	if err != nil {
 		return nil, err
 	}
+	functions, err := p.logged(ctx, m, "used_table_functions")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, p.confirmReads(logged, functions)...), nil
+}
+
+// confirmReads confirms the references of every described view to the tables the server
+// logged for it and records its table functions; a logged table the scan does not reach
+// is a problem.
+func (p *Probes) confirmReads(logged, functions map[string][]string) []Problem {
+	var out []Problem
 	prefix := p.Graph.Database + "."
 	for _, name := range p.Graph.Names() {
 		tables, ok := logged[name]
 		if !ok {
 			continue
 		}
+		o := p.Graph.Objects[name]
+		o.Described, o.TableFunctions = true, slices.Sorted(slices.Values(functions[name]))
 		reach := p.Graph.Closure(name)
 		for _, t := range tables {
 			local, ok := strings.CutPrefix(t, prefix)
-			if !ok || local == name || reach[local] || p.Graph.Objects[local] == nil {
+			if !ok {
+				o.confirm(t) // a table of another database, as External names it
+			}
+			if !ok || local == name || p.Graph.Objects[local] == nil {
 				continue
 			}
-			out = append(out, unseen(name, local, "system.query_log.tables of DESCRIBE (SELECT …)"))
+			o.confirm(local)
+			if !reach[local] {
+				out = append(out, unseen(name, local, "system.query_log.tables of DESCRIBE (SELECT …)"))
+			}
 		}
 	}
 
-	return out, nil
+	return out
 }
 
 func (p *Probes) describe(ctx context.Context, q string) error {
@@ -320,15 +346,16 @@ ORDER BY default_kind != '', position`, table)
 	return cols, values, nil
 }
 
-// fired returns, per probed table, the materialized views of the database that fired.
+// fired returns, per probed table, the materialized views of the database that fired,
+// and confirms the target each of them wrote into.
 func (p *Probes) fired(ctx context.Context, m marker) (map[string]map[string]bool, error) {
 	if err := p.flushLogs(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := p.DB.QueryContext(ctx, `SELECT DISTINCT substring(q.log_comment, ?), v.view_name
+	rows, err := p.DB.QueryContext(ctx, `SELECT DISTINCT substring(q.log_comment, ?), v.view_name, v.view_target
 FROM (SELECT DISTINCT query_id, log_comment FROM system.query_log
       WHERE event_date >= yesterday() AND startsWith(log_comment, ?) AND is_initial_query) AS q
-INNER JOIN (SELECT initial_query_id, view_name FROM system.query_views_log
+INNER JOIN (SELECT initial_query_id, view_name, view_target FROM system.query_views_log
       WHERE event_date >= yesterday()) AS v ON v.initial_query_id = q.query_id`, len(m)+1, string(m))
 	if err != nil {
 		return nil, fmt.Errorf("read query_views_log: %w", err)
@@ -337,15 +364,21 @@ INNER JOIN (SELECT initial_query_id, view_name FROM system.query_views_log
 	out := make(map[string]map[string]bool)
 	prefix := p.Graph.Database + "."
 	for rows.Next() {
-		var table, view string
-		if err := rows.Scan(&table, &view); err != nil {
+		var table, view, target string
+		if err := rows.Scan(&table, &view, &target); err != nil {
 			return nil, fmt.Errorf("read query_views_log: %w", err)
 		}
-		if local, ok := strings.CutPrefix(view, prefix); ok {
-			if out[table] == nil {
-				out[table] = make(map[string]bool)
-			}
-			out[table][local] = true
+		local, ok := strings.CutPrefix(view, prefix)
+		if !ok {
+			continue
+		}
+		if out[table] == nil {
+			out[table] = make(map[string]bool)
+		}
+		out[table][local] = true
+		// The server names the table the view wrote into: its TO target.
+		if o := p.Graph.Objects[local]; o != nil && target != "" {
+			o.confirm(strings.TrimPrefix(target, prefix))
 		}
 	}
 	if err := rows.Err(); err != nil {

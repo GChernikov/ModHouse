@@ -44,7 +44,10 @@ type options struct {
 	policies      []Policy
 	groups        []Group
 	naming        project.Naming
+	layers        project.Layers
 	disabled      map[string]bool
+	enabled       map[string]bool           // model checks turned on
+	ruleParams    map[string]map[string]any // parameters of rules, by rule
 	vars          VarSource
 	logger        *slog.Logger
 	rootName      string
@@ -68,6 +71,7 @@ func defaultOptions() options {
 	return options{
 		policies:  DefaultPolicies(),
 		disabled:  make(map[string]bool),
+		enabled:   make(map[string]bool),
 		logger:    slog.New(slog.DiscardHandler),
 		tables:    DefaultStateTables(),
 		lock:      DefaultLockConfig(),
@@ -171,6 +175,29 @@ func WithGroups(groups ...Group) Option {
 func WithNaming(n Naming) Option {
 	return func(o *options) {
 		o.naming = Naming{Kinds: maps.Clone(n.Kinds), Roles: maps.Clone(n.Roles), Engines: maps.Clone(n.Engines)}
+	}
+}
+
+// WithLayers sets the layers of rule layer_order and of the model checks; without them
+// those check nothing that needs a layer.
+func WithLayers(l Layers) Option { return func(o *options) { o.layers = l } }
+
+// EnableRules turns on rules that are off by default (the model checks).
+func EnableRules(names ...string) Option {
+	return func(o *options) {
+		for _, n := range names {
+			o.enabled[n] = true
+		}
+	}
+}
+
+// WithRuleParams sets the parameters of a rule (modhouse.yaml rules.<name>).
+func WithRuleParams(rule string, params map[string]any) Option {
+	return func(o *options) {
+		if o.ruleParams == nil {
+			o.ruleParams = make(map[string]map[string]any)
+		}
+		o.ruleParams[rule] = maps.Clone(params)
 	}
 }
 
@@ -316,6 +343,7 @@ type RunOption func(*runOptions)
 type runOptions struct {
 	modules          []string
 	base             fs.FS
+	afterBase        func(context.Context) error
 	skipTags         []string
 	dryRun           bool
 	allowOutOfOrder  bool
@@ -351,6 +379,13 @@ func Modules(names ...string) RunOption {
 // that compare with it (migration_order, alter_of_templated_object); InstallScratch and
 // RefreshSchemas install it before the modules of the Engine. nil is no base.
 func BaseFS(fsys fs.FS) RunOption { return func(o *runOptions) { o.base = fsys } }
+
+// AfterBase runs f when InstallScratch has installed the base (BaseFS), before the head:
+// the database then holds the schema of the base revision (rule public_contract reads
+// its columns).
+func AfterBase(f func(context.Context) error) RunOption {
+	return func(o *runOptions) { o.afterBase = f }
+}
 
 // SkipTags skips the schema objects with any of the tags (from policies and groups) and
 // every object that references a skipped one (bootstrap, verify, adopt checks).

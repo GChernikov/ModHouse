@@ -1,4 +1,4 @@
-version: 4
+version: 5
 server_version: "26.8.36.3"
 objects:
   customers:
@@ -87,6 +87,7 @@ objects:
     file: v_orders_enriched.sql
     class: passive
     after: {dict_customers: dict, raw_orders: ref}
+    unconfirmed: [dict_customers]
     ddl: |-
       CREATE VIEW v_orders_enriched
       (

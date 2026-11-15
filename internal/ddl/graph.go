@@ -44,6 +44,51 @@ type Object struct {
 	Refusals []sqlfile.Refusal
 	// Refresh: a refreshable materialized view; Empty: created with EMPTY.
 	Refresh, Empty bool
+	// Confirmed are the targets of Refs and External the server confirmed: recorded in
+	// its dependency columns (FiresOn, Loading, Target) or logged by a probe (the tables
+	// a DESCRIBE of the view reads, the target a fired view writes into).
+	Confirmed map[string]bool
+	// Described: the server logged a DESCRIBE of the query of the view (Probes.Reads);
+	// TableFunctions are the table functions it logged.
+	Described      bool
+	TableFunctions []string
+	// Aggregates: a materialized view whose outer query aggregates (MarkAggregates).
+	Aggregates bool
+}
+
+// confirm records that the server confirmed the references to names.
+func (o *Object) confirm(names ...string) {
+	if o.Confirmed == nil {
+		o.Confirmed = make(map[string]bool)
+	}
+	for _, n := range names {
+		o.Confirmed[n] = true
+	}
+}
+
+// Unconfirmed returns the targets of Refs and External the server did not confirm,
+// sorted.
+func (o *Object) Unconfirmed() []string {
+	var out []string
+	for _, e := range append(slices.Clone(o.Refs), o.External...) {
+		if !o.Confirmed[e.To] {
+			out = append(out, e.To)
+		}
+	}
+	slices.Sort(out)
+
+	return slices.Compact(out)
+}
+
+// Confirm copies what the server confirmed about the objects of from (a graph of the
+// same database read before, then probed) to the objects of g.
+func (g *Graph) Confirm(from *Graph) {
+	for name, o := range g.Objects {
+		if f := from.Objects[name]; f != nil {
+			o.confirm(slices.Collect(maps.Keys(f.Confirmed))...)
+			o.Described, o.TableFunctions = f.Described, f.TableFunctions
+		}
+	}
 }
 
 // RefFiresOn is the reference of a materialized view to the table it fires on.
@@ -152,9 +197,68 @@ ORDER BY name`)
 	}
 	for _, o := range g.Objects {
 		g.scan(o)
+		// What the server's columns record: the tables an MV fires on are fires_on by
+		// construction, a loading dependency and the target are named by the server.
+		o.confirm(o.FiresOn...)
+		o.confirm(o.Loading...)
+		if o.Target != "" {
+			o.confirm(o.Target)
+		}
 	}
 
 	return g, nil
+}
+
+// MarkAggregates sets Aggregates of every materialized view (not refreshable) whose
+// outer query aggregates, by the aggregate functions and combinators of the server
+// (sqlfile.Aggregates over as_select as the server prints it).
+func MarkAggregates(ctx context.Context, c Conn, g *Graph) error {
+	functions := make(map[string]bool)
+	var combinators []string
+	for q, add := range map[string]func(string, bool){
+		"SELECT name, case_insensitive FROM system.functions WHERE is_aggregate": func(n string, ci bool) {
+			if ci {
+				n = strings.ToLower(n)
+			}
+			functions[n] = true
+		},
+		"SELECT name, false FROM system.aggregate_function_combinators": func(n string, _ bool) {
+			combinators = append(combinators, n)
+		},
+	} {
+		if err := scanNames(ctx, c, q, add); err != nil {
+			return err
+		}
+	}
+	is := sqlfile.AggregateFunctions(functions, combinators)
+	for _, o := range g.Objects {
+		o.Aggregates = o.IsMV() && sqlfile.Aggregates(o.Select, is)
+	}
+
+	return nil
+}
+
+func scanNames(ctx context.Context, c Conn, q string, add func(string, bool)) error {
+	rows, err := c.QueryContext(ctx, q)
+	if err != nil {
+		return fmt.Errorf("aggregate functions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			name string
+			ci   bool
+		)
+		if err := rows.Scan(&name, &ci); err != nil {
+			return fmt.Errorf("aggregate functions: %w", err)
+		}
+		add(name, ci)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("aggregate functions: %w", err)
+	}
+
+	return nil
 }
 
 // scan fills the references of an object from its DDL.

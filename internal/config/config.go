@@ -35,6 +35,7 @@ type Config struct {
 	Policies        []Policy            `yaml:"policies"`
 	Groups          map[string]Group    `yaml:"groups"`
 	Naming          Naming              `yaml:"naming"`
+	Layers          Layers              `yaml:"layers"`
 	Rules           map[string]Rule     `yaml:"rules"`
 	ModuleSets      map[string][]string `yaml:"module_sets"` // v0.2: refused when set
 	AllowRollback   bool                `yaml:"allow_rollback"`
@@ -169,7 +170,102 @@ func (n Naming) check() []error {
 	return errs
 }
 
-// Rule turns a rule on or off; CheckRules refuses any other key (Params).
+// Layers are the layers of rule layer_order (docs/spec/CONFIG.md): a built-in standard,
+// its order, prefixes, reads, public layers and external patterns replaced by the
+// configured ones (prefixes and reads per layer).
+type Layers struct {
+	Standard string              `yaml:"standard"`
+	Order    []string            `yaml:"order"`
+	Prefixes map[string][]string `yaml:"prefixes"`
+	Reads    map[string][]string `yaml:"reads"`
+	Require  *bool               `yaml:"require"`
+	Public   []string            `yaml:"public"`
+	External map[string]string   `yaml:"external"`
+}
+
+// Model returns the layers of the standard with the configured ones over them.
+func (l Layers) Model() project.Layers {
+	std := project.LayerStandards[l.Standard]
+	m := project.Layers{
+		Order: slices.Clone(std.Order), Prefixes: maps.Clone(std.Prefixes), Reads: maps.Clone(std.Reads),
+		Require: std.Require, Public: slices.Clone(std.Public), External: maps.Clone(std.External),
+	}
+	if len(l.Order) > 0 {
+		m.Order = slices.Clone(l.Order)
+	}
+	if l.Public != nil {
+		m.Public = slices.Clone(l.Public)
+	}
+	if l.Require != nil {
+		m.Require = *l.Require
+	}
+	over := func(base, own map[string][]string) map[string][]string {
+		if base == nil && len(own) > 0 {
+			base = map[string][]string{}
+		}
+		for k, v := range own {
+			base[k] = slices.Clone(v)
+		}
+
+		return base
+	}
+	m.Prefixes, m.Reads = over(m.Prefixes, l.Prefixes), over(m.Reads, l.Reads)
+	if len(l.External) > 0 && m.External == nil {
+		m.External = map[string]string{}
+	}
+	maps.Copy(m.External, l.External)
+
+	return m
+}
+
+// check validates the standard and that every layer named is in the order.
+func (l Layers) check() []error {
+	var errs []error
+	if _, ok := project.LayerStandards[l.Standard]; l.Standard != "" && !ok {
+		errs = append(errs, fmt.Errorf("%w: layers.standard: unknown standard %q (known: %s)", ErrInvalid,
+			l.Standard, strings.Join(slices.Sorted(maps.Keys(project.LayerStandards)), ", ")))
+
+		return errs
+	}
+	m := l.Model()
+	if m.Empty() && (len(l.Prefixes)+len(l.Reads)+len(l.Public)+len(l.External) > 0 || l.Require != nil) {
+		errs = append(errs, fmt.Errorf("%w: layers: set order or a standard", ErrInvalid))
+	}
+	for i, ly := range m.Order {
+		if slices.Contains(m.Order[:i], ly) {
+			errs = append(errs, fmt.Errorf("%w: layers.order: %q twice", ErrInvalid, ly))
+		}
+	}
+	unknown := func(where, ly string) {
+		if !m.Empty() && !m.Has(ly) {
+			errs = append(errs, fmt.Errorf("%w: layers.%s: unknown layer %q (layers.order: %s)", ErrInvalid, where, ly,
+				strings.Join(m.Order, ", ")))
+		}
+	}
+	for _, ly := range slices.Sorted(maps.Keys(l.Prefixes)) {
+		unknown("prefixes", ly)
+	}
+	for _, ly := range slices.Sorted(maps.Keys(l.Reads)) {
+		unknown("reads", ly)
+		for _, to := range l.Reads[ly] {
+			unknown("reads."+ly, to)
+		}
+	}
+	for _, ly := range l.Public {
+		unknown("public", ly)
+	}
+	for _, p := range slices.Sorted(maps.Keys(l.External)) {
+		if _, err := path.Match(p, ""); err != nil {
+			errs = append(errs, fmt.Errorf("%w: layers.external: pattern %q: %w", ErrInvalid, p, err))
+		}
+		unknown("external."+p, l.External[p])
+	}
+
+	return errs
+}
+
+// Rule turns a rule on or off and sets its parameters; CheckRules refuses a parameter
+// the rule does not have (Params).
 type Rule struct {
 	Enabled *bool          `yaml:"enabled"`
 	Params  map[string]any `yaml:",inline"`
@@ -403,6 +499,7 @@ func (c *Config) check() error {
 	}
 	errs = append(errs, c.checkPolicies()...)
 	errs = append(errs, c.Naming.check()...)
+	errs = append(errs, c.Layers.check()...)
 	for name := range c.Vars {
 		if !envsub.ValidName(name) {
 			errs = append(errs, fmt.Errorf("%w: vars: invalid variable name %q (want ^[A-Z][A-Z0-9_]*$)", ErrInvalid,
@@ -456,13 +553,14 @@ func (c *Config) checkPolicies() []error {
 	return errs
 }
 
-// BuiltinRules are the names of the built-in rules: the static rules, the database-level
+// BuiltinRules are the names of the built-in rules: the static rules (those on by
+// default and the model checks turned on in rules:), the database-level
 // layer_dependencies (run by `modhouse test`) and the rules of v0.2.
 var BuiltinRules = builtinRules()
 
 func builtinRules() []string {
 	var out []string
-	for _, r := range rules.Builtin() {
+	for _, r := range append(rules.Builtin(), rules.Optional()...) {
 		out = append(out, r.Name())
 	}
 
@@ -473,18 +571,30 @@ func builtinRules() []string {
 // on is an error until it is implemented.
 var PlannedRules = []string{"no_foreign_writes", "module_visibility", "external_engines_tagged", "single_consumer"}
 
-// CheckRules reports rules in the config that are not built in, keys
-// other than enabled under a built-in rule (none has parameters: a typo such as
-// `enable: false` would leave the rule on), and planned rules turned on.
+// CheckRules reports rules in the config that are not built in, parameters a rule does
+// not have or of the wrong type (a typo such as `enable: false` would leave the rule
+// on), and planned rules turned on.
 func (c *Config) CheckRules() error {
-	var unknown, params, planned []string
+	params := make(map[string]map[string]rules.ParamKind)
+	for _, r := range rules.Optional() {
+		if p, ok := r.(rules.Parametrised); ok {
+			params[r.Name()] = p.Params()
+		}
+	}
+	var unknown, bad, planned []string
 	for _, name := range slices.Sorted(maps.Keys(c.Rules)) {
 		switch {
 		case !slices.Contains(BuiltinRules, name):
 			unknown = append(unknown, name)
 		case len(c.Rules[name].Params) > 0:
 			for _, k := range slices.Sorted(maps.Keys(c.Rules[name].Params)) {
-				params = append(params, name+"."+k)
+				kind, ok := params[name][k]
+				switch {
+				case !ok:
+					bad = append(bad, name+"."+k+" (unknown)")
+				case !kind.Accepts(c.Rules[name].Params[k]):
+					bad = append(bad, fmt.Sprintf("%s.%s (want %s)", name, k, kind))
+				}
 			}
 		case slices.Contains(PlannedRules, name) && c.Rules[name].Enabled != nil && *c.Rules[name].Enabled:
 			planned = append(planned, name)
@@ -494,9 +604,8 @@ func (c *Config) CheckRules() error {
 	if len(unknown) > 0 {
 		errs = append(errs, fmt.Errorf("%w: unknown rules: %s", ErrInvalid, strings.Join(unknown, ", ")))
 	}
-	if len(params) > 0 {
-		errs = append(errs, fmt.Errorf("%w: unknown keys under built-in rules (only enabled): %s", ErrInvalid,
-			strings.Join(params, ", ")))
+	if len(bad) > 0 {
+		errs = append(errs, fmt.Errorf("%w: parameters of rules: %s", ErrInvalid, strings.Join(bad, ", ")))
 	}
 	if len(planned) > 0 {
 		errs = append(errs, fmt.Errorf("%w: rules not implemented yet (v0.2): %s", ErrInvalid,

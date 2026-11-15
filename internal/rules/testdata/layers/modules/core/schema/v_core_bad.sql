@@ -1,0 +1,1 @@
+CREATE VIEW IF NOT EXISTS v_core_bad ON CLUSTER c (`id` UInt64) AS SELECT id FROM payments

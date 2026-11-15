@@ -42,15 +42,17 @@ func TestLockRoundTrip(t *testing.T) {
 	l := &Lock{Version: LockVersion, ServerVersion: "25.3.1.1", Objects: map[string]LockObject{
 		"b_table": {
 			Kind: "table", File: "tables/b_table.sql", Class: "passive", After: map[string]string{"x.y": "dict", "a-view.x": "ref", "c": "engine"},
+			Unconfirmed: []string{"x.y"}, TableFunctions: []string{"numbers", "s3"}, Aggregates: true,
 			DDL: "CREATE TABLE b_table\n(\n    `id` UInt64\n)\nENGINE = Log",
 		},
 		"a-view.x": {Kind: "view", File: "a-view.x.sql", DDL: "CREATE VIEW `a-view.x` AS SELECT ' x '"},
 		"odd":      {Kind: "table", DDL: "CREATE TABLE odd (s String DEFAULT 'a\x01') ENGINE = Log "},
 	}}
 	data := l.Marshal()
-	want := "version: 4\nserver_version: \"25.3.1.1\"\nobjects:\n" +
+	want := "version: 5\nserver_version: \"25.3.1.1\"\nobjects:\n" +
 		"  \"a-view.x\":\n    kind: view\n    file: a-view.x.sql\n    ddl: |-\n      CREATE VIEW `a-view.x` AS SELECT ' x '\n" +
-		"  b_table:\n    kind: table\n    file: tables/b_table.sql\n    class: passive\n    after: {\"a-view.x\": ref, c: engine, \"x.y\": dict}\n    ddl: |-\n      CREATE TABLE b_table\n      (\n          `id` UInt64\n      )\n" +
+		"  b_table:\n    kind: table\n    file: tables/b_table.sql\n    class: passive\n    after: {\"a-view.x\": ref, c: engine, \"x.y\": dict}\n" +
+		"    unconfirmed: [\"x.y\"]\n    table_functions: [numbers, s3]\n    aggregates: true\n    ddl: |-\n      CREATE TABLE b_table\n      (\n          `id` UInt64\n      )\n" +
 		"      ENGINE = Log\n" +
 		"  odd:\n    kind: table\n    ddl: \"CREATE TABLE odd (s String DEFAULT 'a\\x01') ENGINE = Log \"\n"
 	if string(data) != want {
@@ -65,15 +67,15 @@ func TestLockRoundTrip(t *testing.T) {
 			t.Errorf("%s: got %q", n, back.Objects[n].DDL)
 		}
 	}
-	if _, err := ParseLock([]byte("version: 5\n")); err == nil {
+	if _, err := ParseLock([]byte("version: 6\n")); err == nil {
 		t.Fatal("unsupported version accepted")
 	}
-	for _, v := range []string{"1", "3"} {
+	for _, v := range []string{"1", "4"} {
 		if _, err := ParseLock([]byte("version: " + v + "\n")); err == nil || !strings.Contains(err.Error(), "schema refresh") {
 			t.Fatalf("version %s: %v", v, err)
 		}
 	}
-	if string((&Lock{}).Marshal()) != "version: 4\nobjects: {}\n" {
+	if string((&Lock{}).Marshal()) != "version: 5\nobjects: {}\n" {
 		t.Fatal("empty lock")
 	}
 }

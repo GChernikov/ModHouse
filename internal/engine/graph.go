@@ -17,15 +17,16 @@ import (
 // server (docs/DESIGN.md, "Order"): the server's own dependency columns, the tables a
 // DESCRIBE of every view logs, the views an insert into every local table fires, the
 // load of every dictionary with a local source, the first refresh of every refreshable
-// view; plus the cycles order cannot fix. Warnings are logged.
-func (e *Engine) proveGraph(ctx context.Context) error {
+// view; plus the cycles order cannot fix. Warnings are logged. The graph is returned
+// with what the server confirmed of its references (schema.lock, "unconfirmed").
+func (e *Engine) proveGraph(ctx context.Context) (*ddl.Graph, error) {
 	g, err := ddl.ReadGraph(ctx, e.db)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	files, err := e.schemaFiles()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// The server does not keep EMPTY in the DDL of a refreshable view: the file tells.
 	for name, f := range files {
@@ -53,7 +54,7 @@ func (e *Engine) proveGraph(ctx context.Context) error {
 
 	conn, err := e.db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("probe connection: %w", err)
+		return nil, fmt.Errorf("probe connection: %w", err)
 	}
 	defer conn.Close()
 	probes := &ddl.Probes{DB: conn, Graph: g, Opaque: cc.Opaque, Insertable: insertable, Logger: e.opts.logger}
@@ -72,14 +73,15 @@ func (e *Engine) proveGraph(ctx context.Context) error {
 		start := time.Now()
 		ps, err := step.run(ctx)
 		if err != nil {
-			return fmt.Errorf("graph probe %s: %w", step.name, err)
+			return nil, fmt.Errorf("graph probe %s: %w", step.name, err)
 		}
 		e.opts.logger.InfoContext(ctx, "graph probe", "probe", step.name, "problems", len(ps),
 			"duration", time.Since(start).Round(time.Millisecond))
 		problems = append(problems, ps...)
 	}
+	e.warnUnconfirmed(ctx, g)
 	if len(problems) == 0 {
-		return nil
+		return g, nil
 	}
 	ge := &GraphError{}
 	for _, p := range problems {
@@ -97,7 +99,26 @@ func (e *Engine) proveGraph(ctx context.Context) error {
 		ge.Problems = append(ge.Problems, gp)
 	}
 
-	return ge
+	return nil, ge
+}
+
+// warnUnconfirmed logs the references the scan finds in the query of a view that the
+// server's DESCRIBE of it does not read (a name the scan takes for a table): they stay
+// in schema.lock, unconfirmed, so the rules that need the server's word skip them.
+func (e *Engine) warnUnconfirmed(ctx context.Context, g *ddl.Graph) {
+	for _, name := range g.Names() {
+		o := g.Objects[name]
+		if !o.Described {
+			continue
+		}
+		for _, r := range o.Refs {
+			if r.Kind == sqlfile.RefSelect && !o.Confirmed[r.To] {
+				e.opts.logger.WarnContext(ctx, "object graph: a reference the server does not confirm",
+					"object", name, "reference", r.To, "line", r.Line,
+					"advice", "the DESCRIBE of its query does not read it; schema.lock marks it unconfirmed")
+			}
+		}
+	}
 }
 
 // schemaFiles returns the schema file of every object created by a schema file.
@@ -142,6 +163,7 @@ var edgePriority = []sqlfile.RefKind{
 
 // lockAfter returns the after map of schema.lock: every referenced object, of the
 // database by name and of another database as db.name, with the kind of reference.
+// What the server did not confirm is listed by o.Unconfirmed.
 func lockAfter(o *ddl.Object) map[string]string {
 	if o == nil || len(o.Refs)+len(o.External) == 0 {
 		return nil

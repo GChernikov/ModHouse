@@ -50,7 +50,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	if err := head.proveGraph(ctx); err != nil {
+	proven, err := head.proveGraph(ctx)
+	if err != nil {
 		return nil, err
 	}
 	pv := &provenance{e: head, scripts: scripts, origins: sqlfile.History(scripts)}
@@ -62,6 +63,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
+	facts.graph.Confirm(proven)
 	dumpOpts := runOptions{owners: owners}
 	out := make([]*Dump, 0, len(modules))
 	changed := false

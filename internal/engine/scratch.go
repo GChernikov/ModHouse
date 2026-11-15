@@ -61,6 +61,11 @@ func (e *Engine) InstallScratch(ctx context.Context, opts ...RunOption) error {
 			}
 		}
 	}
+	if ro.afterBase != nil {
+		if err := ro.afterBase(ctx); err != nil {
+			return err
+		}
+	}
 	if _, err := head.Install(ctx, scratchOpts...); err != nil {
 		return fmt.Errorf("install HEAD: %w", err)
 	}

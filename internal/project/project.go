@@ -214,6 +214,9 @@ type Module struct {
 	DependsOn  []string
 	Prefix     string
 	Visibility Visibility
+	// Layer is the layer of the module's objects whose names have no layer prefix
+	// (modhouse.yaml layers); "" none.
+	Layer string
 
 	HasSchema bool // schema/ exists
 	// Schema are the .sql files of schema/ and its subfolders, by path; folders never
@@ -221,8 +224,10 @@ type Module struct {
 	Schema      []*File
 	Migrations  []*Migration
 	Repeatables []*File
-	HasLock     bool  // schema.lock exists
-	Lock        *Lock // parsed schema.lock, nil when absent or unreadable
+	// Contracts are the objects the contracts of the module name (tests/contracts).
+	Contracts []string
+	HasLock   bool  // schema.lock exists
+	Lock      *Lock // parsed schema.lock, nil when absent or unreadable
 	// LockErr is why schema.lock cannot be read (e.g. an older format); reported where
 	// the lock is compared, so that schema refresh can still regenerate it.
 	LockErr error

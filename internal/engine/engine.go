@@ -84,18 +84,8 @@ func (e *Engine) validate(p *Project, ro runOptions) (*ValidationReport, error) 
 		return nil, err
 	}
 
-	c := &rules.Context{
-		Project:     p,
-		Policies:    e.opts.policies,
-		Cluster:     e.opts.topology.IsCluster(),
-		Selected:    selected,
-		StateTables: e.opts.tables.Names(),
-		Naming:      e.opts.naming,
-		DatabaseVar: e.opts.dump.DatabaseVar,
-		Streaming:   e.opts.classes.Streaming,
-		StreamingEngines: slices.DeleteFunc(append(DefaultStreamingEngines(), e.opts.graph.StreamingEngines...),
-			func(s string) bool { return strings.ContainsAny(s, "*?[") }),
-	}
+	c := e.rulesContext(p)
+	c.Selected = selected
 	if e.opts.vars != nil {
 		c.Vars = e.opts.vars.LookupVar
 	}
@@ -110,18 +100,69 @@ func (e *Engine) validate(p *Project, ro runOptions) (*ValidationReport, error) 
 		rs = slices.DeleteFunc(rs, func(r rules.Rule) bool { return r.Name() == project.RuleSchemaLock })
 	}
 
-	return &ValidationReport{Modules: order, Violations: rules.Run(c, rs)}, nil
+	vs := rules.Run(c, rs)
+
+	return &ValidationReport{Modules: order, Violations: vs, Notes: c.Notes()}, nil
+}
+
+// rulesContext is the input of the rules for the project p.
+func (e *Engine) rulesContext(p *Project) *rules.Context {
+	return &rules.Context{
+		Project:     p,
+		Policies:    e.opts.policies,
+		Cluster:     e.opts.topology.IsCluster(),
+		StateTables: e.opts.tables.Names(),
+		Naming:      e.opts.naming,
+		Layers:      e.opts.layers,
+		Params:      e.opts.ruleParams,
+		DatabaseVar: e.opts.dump.DatabaseVar,
+		Streaming:   e.opts.classes.Streaming,
+		StreamingEngines: slices.DeleteFunc(append(DefaultStreamingEngines(), e.opts.graph.StreamingEngines...),
+			func(s string) bool { return strings.ContainsAny(s, "*?[") }),
+	}
 }
 
 // RuleEnabled reports whether the rule name is not turned off with DisableRules; the
 // database-level rules (layer_dependencies) are run by modtest.
-func (e *Engine) RuleEnabled(name string) bool { return !e.opts.disabled[name] }
+// A model check (rules.Optional) is enabled only when turned on.
+func (e *Engine) RuleEnabled(name string) bool {
+	if e.opts.disabled[name] {
+		return false
+	}
+	for _, r := range rules.Optional() {
+		if r.Name() == name {
+			return e.opts.enabled[name]
+		}
+	}
 
-// rules returns the enabled built-in rules.
+	return true
+}
+
+// RuleParams returns the parameters of a rule (modhouse.yaml rules.<name>).
+func (e *Engine) RuleParams(name string) map[string]any { return maps.Clone(e.opts.ruleParams[name]) }
+
+// PublicObjects returns the objects of the public layers of the project (layers), with
+// their module, by the schema.lock files (rule public_contract).
+func (e *Engine) PublicObjects() (map[string]string, error) {
+	p, err := e.Load()
+	if err != nil {
+		return nil, err
+	}
+
+	return e.rulesContext(p).PublicObjects(), nil
+}
+
+// rules returns the enabled built-in rules: those on by default and not turned off, and
+// the model checks turned on.
 func (e *Engine) rules() []rules.Rule {
 	var out []rules.Rule
 	for _, r := range rules.Builtin() {
 		if !e.opts.disabled[r.Name()] {
+			out = append(out, r)
+		}
+	}
+	for _, r := range rules.Optional() {
+		if e.opts.enabled[r.Name()] && !e.opts.disabled[r.Name()] {
 			out = append(out, r)
 		}
 	}

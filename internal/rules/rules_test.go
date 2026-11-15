@@ -62,7 +62,16 @@ func TestGolden(t *testing.T) {
 			if name != "schema_lock" {
 				rules = withoutLock()
 			}
-			got := format(Run(c, rules))
+			if name == "layers" {
+				// The modular layers, mart refusing raw, the naming standard (the
+				// layer is read after the kind prefix) and every model check.
+				c.Layers = project.LayerStandards["modular"]
+				c.Layers.Reads = map[string][]string{"mart": {"core", "mart"}}
+				c.Naming = project.NamingStandards["recommended"]
+				c.Params = map[string]map[string]any{"raw_retention": {"min": "7 DAY"}}
+				rules = append(rules, Optional()...)
+			}
+			got := format(Run(c, rules)) + formatNotes(c.Notes())
 
 			wantFile := filepath.Join(filepath.Dir(dir), "want.txt")
 			if *update {
@@ -85,6 +94,15 @@ func format(vs []Violation) string {
 	var b strings.Builder
 	for _, v := range vs {
 		fmt.Fprintf(&b, "%s:%d: [%s] %s\n", v.Path, v.Line, v.Rule, v.Message)
+	}
+
+	return b.String()
+}
+
+func formatNotes(notes []string) string {
+	var b strings.Builder
+	for _, n := range notes {
+		b.WriteString("note: " + n + "\n")
 	}
 
 	return b.String()
@@ -230,13 +248,13 @@ func TestAlterOfTemplatedObject(t *testing.T) {
 
 func TestBuiltinNamesUnique(t *testing.T) {
 	seen := make(map[string]bool)
-	for _, r := range Builtin() {
+	for _, r := range append(Builtin(), Optional()...) {
 		if seen[r.Name()] {
 			t.Fatalf("duplicate rule %s", r.Name())
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 18 {
+	if len(seen) != 30 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 }
@@ -245,7 +263,7 @@ func TestBuiltinNamesUnique(t *testing.T) {
 // on (by the lock at the base ref or now) is refused, in a list of pairs too; a rename of
 // another table, an EXCHANGE, a CREATE OR REPLACE and a migration of the base are not.
 func TestRenameOfViewSource(t *testing.T) {
-	lock := "version: 4\nobjects:\n" +
+	lock := "version: 5\nobjects:\n" +
 		"  s: {kind: table, file: s.sql, ddl: x}\n" +
 		"  t: {kind: table, file: t.sql, ddl: x}\n" +
 		"  mv: {kind: mv, file: mv.sql, after: {s: fires_on, t: to}, ddl: x}\n"
@@ -260,7 +278,7 @@ func TestRenameOfViewSource(t *testing.T) {
 		"b/schema/mv_u.sql":                 file("CREATE MATERIALIZED VIEW IF NOT EXISTS mv_u TO t AS SELECT x FROM u"),
 	}
 	head := maps.Clone(base)
-	head["b/schema.lock"] = file("version: 4\nobjects:\n  u: {kind: table, file: u.sql, ddl: x}\n" +
+	head["b/schema.lock"] = file("version: 5\nobjects:\n  u: {kind: table, file: u.sql, ddl: x}\n" +
 		"  mv_u: {kind: mv, file: mv_u.sql, after: {u: fires_on, t: to}, ddl: x}\n")
 	head["a/migrations/20260102000000_y.sql"] = file("RENAME TABLE t TO t_old;\n" +
 		"EXCHANGE TABLES s AND s_new;\n" +

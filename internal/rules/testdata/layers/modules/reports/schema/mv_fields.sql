@@ -1,0 +1,1 @@
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_fields ON CLUSTER c TO fields (`id` UInt64) AS SELECT id FROM raw_orders

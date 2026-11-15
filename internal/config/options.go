@@ -42,6 +42,7 @@ func (c *Config) Options() []engine.Option {
 		engine.WithDump(c.dump()),
 		engine.WithLock(c.lock()),
 		engine.WithNaming(c.Naming.Patterns()),
+		engine.WithLayers(c.Layers.Model()),
 		engine.WithGraph(engine.GraphConfig{
 			PassiveEngines: c.Graph.PassiveEngines, StreamingEngines: c.Graph.StreamingEngines, Opaque: c.Graph.Opaque,
 		}),
@@ -58,14 +59,21 @@ func (c *Config) Options() []engine.Option {
 	for _, dir := range slices.Sorted(maps.Keys(c.Groups)) {
 		opts = append(opts, engine.WithGroups(engine.Group{Path: dir, Tags: c.Groups[dir].Tags}))
 	}
-	var disabled []string
-	for name, r := range c.Rules {
-		if r.Enabled != nil && !*r.Enabled {
+	var disabled, enabled []string
+	for _, name := range slices.Sorted(maps.Keys(c.Rules)) {
+		r := c.Rules[name]
+		switch {
+		case r.Enabled != nil && !*r.Enabled:
 			disabled = append(disabled, name)
+		case r.Enabled != nil:
+			enabled = append(enabled, name)
+		}
+		if len(r.Params) > 0 {
+			opts = append(opts, engine.WithRuleParams(name, r.Params))
 		}
 	}
 
-	return append(opts, engine.DisableRules(disabled...))
+	return append(opts, engine.DisableRules(disabled...), engine.EnableRules(enabled...))
 }
 
 func (c *Config) topology() engine.Topology {

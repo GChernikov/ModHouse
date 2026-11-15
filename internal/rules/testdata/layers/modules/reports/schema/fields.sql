@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS fields ON CLUSTER c (`id` UInt64) ENGINE = MergeTree ORDER BY id

@@ -35,6 +35,9 @@ type (
 // Naming are the name patterns of rule naming by kind, role and engine (WithNaming).
 type Naming = project.Naming
 
+// Layers are the layers of a DWH (project.Layers).
+type Layers = project.Layers
+
 // DefaultPolicies are the policies of every project; WithPolicies adds to them.
 func DefaultPolicies() []Policy { return project.DefaultPolicies() }
 
@@ -46,6 +49,9 @@ type ValidationReport struct {
 	// Modules are the checked modules in install order.
 	Modules    []string    `json:"modules"`
 	Violations []Violation `json:"violations"`
+	// Notes are what the rules could not check and why (e.g. references the server did
+	// not confirm); not violations.
+	Notes []string `json:"notes,omitempty"`
 }
 
 // OK reports whether there are no violations.

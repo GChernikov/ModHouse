@@ -1,0 +1,1 @@
+CREATE MATERIALIZED VIEW IF NOT EXISTS exp__rmv_snap REFRESH EVERY 1 HOUR TO exp__snap (`id` UInt64) AS SELECT id FROM payments

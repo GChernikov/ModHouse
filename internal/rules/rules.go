@@ -73,8 +73,14 @@ type Context struct {
 	// expands the {engine} of the pattern of role stream with each of them to refuse a
 	// name such as kafka_x on a table that is not a stream.
 	StreamingEngines []string
+	// Layers are the layers of rule layer_order and of the model checks.
+	Layers project.Layers
+	// Params are the parameters of the rules, by rule (modhouse.yaml rules.<name>).
+	Params map[string]map[string]any
 
 	stmts map[string][]sqlfile.Statement
+	model *model
+	notes []string
 }
 
 // Statements returns the parsed statements of a file (cached).
@@ -122,8 +128,9 @@ func (c *Context) SchemaFiles() []SchemaFile {
 	return out
 }
 
-// Kind returns the kind and engine of the object of a schema file: the kind from the
-// schema.lock entry, from the source when the lock has none.
+// Kind returns the kind and engine of the object of a schema file: from its schema.lock
+// entry (the engine of the DDL as the server prints it), from the source when the lock
+// has none.
 func (c *Context) Kind(sf SchemaFile) (string, string) {
 	creates := c.Creates(sf.File)
 	if len(creates) == 0 {
@@ -133,6 +140,9 @@ func (c *Context) Kind(sf SchemaFile) (string, string) {
 	if l := sf.Module.Lock; l != nil {
 		if o, ok := l.Objects[creates[0].Name]; ok {
 			kind = o.Kind
+			if e := sqlfile.ScanRefs(o.DDL).Engine; e != "" && kind == project.KindTable {
+				engine = e
+			}
 		}
 	}
 
@@ -167,6 +177,25 @@ func Builtin() []Rule {
 		oneViewPerStream{},
 		renameOfViewSource{},
 		materializeAfterAdd{},
+		layerOrder{},
+	}
+}
+
+// Optional returns the built-in rules that are off by default and turned on in
+// modhouse.yaml (the model checks, docs/research/DWH_LAYERS.md), in a fixed order.
+func Optional() []Rule {
+	return []Rule{
+		aggregateTarget{},
+		streamConsumed{},
+		rawSingleWriter{},
+		singleWriter{},
+		forbiddenNames{},
+		unreadObjects{},
+		rawRetention{},
+		streamErrors{},
+		publicDocumented{},
+		publicTested{},
+		publicContract{},
 	}
 }
 

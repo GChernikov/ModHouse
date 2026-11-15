@@ -1,4 +1,4 @@
-version: 4
+version: 5
 server_version: "26.8.36.3"
 objects:
   reports__customer_snapshots:
@@ -37,6 +37,8 @@ objects:
     file: reports__mv_daily_revenue.sql
     class: trigger
     after: {dict_customers: dict, raw_orders: fires_on, reports__daily_revenue: to}
+    unconfirmed: [dict_customers]
+    aggregates: true
     ddl: |-
       CREATE MATERIALIZED VIEW reports__mv_daily_revenue TO reports__daily_revenue
       (
@@ -59,6 +61,7 @@ objects:
     file: reports__rmv_customer_snapshots.sql
     class: initiator
     after: {dict_customers: dict, raw_orders: ref, reports__customer_snapshots: to}
+    unconfirmed: [dict_customers]
     ddl: |-
       CREATE MATERIALIZED VIEW reports__rmv_customer_snapshots
       REFRESH EVERY 1 DAY APPEND TO reports__customer_snapshots
@@ -82,6 +85,7 @@ objects:
     file: reports__v_revenue_by_period.sql
     class: passive
     after: {reports__daily_revenue: ref}
+    unconfirmed: [reports__daily_revenue]
     ddl: |-
       CREATE VIEW reports__v_revenue_by_period
       AS SELECT

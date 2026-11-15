@@ -158,6 +158,17 @@ func TestLoadPathsAndEnv(t *testing.T) {
 		t.Fatalf("unknown key under a built-in rule accepted: %v", err)
 	}
 	c.Rules["idempotent_ddl"] = config.Rule{}
+	// Parameters of a model check: known and typed.
+	c.Rules["forbidden_names"] = config.Rule{Enabled: &on, Params: map[string]any{"prefixes": []any{"tmp_"}}}
+	if err := c.CheckRules(); err != nil {
+		t.Fatal(err)
+	}
+	c.Rules["forbidden_names"] = config.Rule{Params: map[string]any{"prefixes": "tmp_", "suffix": []any{"_old"}}}
+	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "forbidden_names.prefixes (want a list") ||
+		!strings.Contains(err.Error(), "forbidden_names.suffix (unknown)") {
+		t.Fatalf("bad parameters accepted: %v", err)
+	}
+	delete(c.Rules, "forbidden_names")
 
 	c.ApplyEnv(env(map[string]string{"MODHOUSE_DSN": "clickhouse://x:9000/db", "MODHOUSE_MODULES_DIR": "m"}))
 	cwd, _ := os.Getwd()
@@ -217,6 +228,51 @@ func TestOptionsCarryPolicies(t *testing.T) {
 	got := violations("connection: {dsn: x}\npolicies:\n  - match: {engine: [Memory]}\n    exempt: [idempotent_ddl]\n")
 	if strings.Join(got, " ") != "core/schema/m.sql" {
 		t.Fatalf("with the policy: %v", got)
+	}
+}
+
+// The layers: a standard with its order, prefixes and reads overridden per layer, the
+// layers named checked against the order.
+func TestLayers(t *testing.T) {
+	c, err := config.Parse([]byte(`
+layers:
+  standard: modular
+  prefixes: {core: [fct_, dim_]}
+  reads: {mart: [core, mart]}
+  external: {"shared.*": raw}
+  require: true
+`), env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := c.Layers.Model()
+	want := project.Layers{
+		Order:    []string{"source", "raw", "core", "mart", "export"},
+		Prefixes: map[string][]string{"raw": {"raw_"}, "core": {"fct_", "dim_"}},
+		Reads:    map[string][]string{"mart": {"core", "mart"}},
+		Require:  true,
+		Public:   []string{"mart", "export"},
+		External: map[string]string{"shared.*": "raw"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %+v\nwant %+v", got, want)
+	}
+	if _, ok := project.LayerStandards["modular"].Prefixes["core"]; ok {
+		t.Fatal("the standard was changed by an override")
+	}
+	if !got.MayRead("core", "raw") || got.MayRead("mart", "raw") || got.MayRead("raw", "core") {
+		t.Fatal("reads")
+	}
+	for doc, want := range map[string]string{
+		"layers: {standard: medallion}":                   `unknown standard "medallion"`,
+		"layers: {order: [a, b], reads: {a: [c]}}":        `layers.reads.a: unknown layer "c"`,
+		"layers: {order: [a, a]}":                         `"a" twice`,
+		"layers: {prefixes: {a: [a_]}}":                   "set order or a standard",
+		"layers: {standard: recommended, public: [gold]}": `layers.public: unknown layer "gold"`,
+	} {
+		if _, err := config.Parse([]byte(doc), env(nil)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", doc, err)
+		}
 	}
 }
 

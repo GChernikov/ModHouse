@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS agg_plain ON CLUSTER c (`id` UInt64, `n` UInt64) ENGINE = MergeTree ORDER BY id

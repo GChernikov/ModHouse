@@ -1,0 +1,1 @@
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_lookup ON CLUSTER c TO agg_plain (`id` UInt64, `n` UInt64) AS SELECT w.id, m.n FROM warehouse AS w LEFT JOIN (SELECT id, max(n) AS n FROM agg_plain GROUP BY id) AS m USING (id)
