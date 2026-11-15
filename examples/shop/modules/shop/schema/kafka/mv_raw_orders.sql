@@ -1,4 +1,4 @@
-CREATE MATERIALIZED VIEW IF NOT EXISTS mv_kafka_orders ON CLUSTER '{cluster}' TO orders
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}' TO raw_orders
 (
     `id` UInt64,
     `customer_id` UInt64,

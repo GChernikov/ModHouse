@@ -41,7 +41,7 @@ func (c *Config) Options() []engine.Option {
 		engine.WithParallel(c.Install.Parallel),
 		engine.WithDump(c.dump()),
 		engine.WithLock(c.lock()),
-		engine.WithNaming(c.Naming),
+		engine.WithNaming(c.Naming.Patterns()),
 		engine.WithGraph(engine.GraphConfig{
 			PassiveEngines: c.Graph.PassiveEngines, StreamingEngines: c.Graph.StreamingEngines, Opaque: c.Graph.Opaque,
 		}),

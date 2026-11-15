@@ -62,12 +62,17 @@ type Context struct {
 	DatabaseVar string
 	// StateTables are the names of modhouse's state tables: no schema object may take one.
 	StateTables []string
-	// Naming maps an object kind to the path.Match pattern of its names (after the
-	// module prefix); rule naming checks nothing without it.
-	Naming map[string]string
+	// Naming are the name patterns by kind, role and engine (after the module prefix);
+	// rule naming checks nothing without them.
+	Naming project.Naming
 	// Streaming reports whether a table engine is a lazy streaming engine (graph in
-	// modhouse.yaml); rule one_view_per_stream checks nothing without it.
+	// modhouse.yaml); rule one_view_per_stream, and the role stream of rule naming, see
+	// nothing without it.
 	Streaming func(engine string) bool
+	// StreamingEngines are the names of the streaming engines (no patterns): rule naming
+	// expands the {engine} of the pattern of role stream with each of them to refuse a
+	// name such as kafka_x on a table that is not a stream.
+	StreamingEngines []string
 
 	stmts map[string][]sqlfile.Statement
 }

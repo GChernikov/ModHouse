@@ -16,4 +16,4 @@ AS SELECT
     o.customer_id AS customer_id,
     dictGet('${CH_DB}.dict_customers', 'name', o.customer_id) AS customer_name,
     dictGet('${CH_DB}.dict_customers', 'country', o.customer_id) AS country
-FROM orders AS o;
+FROM raw_orders AS o;

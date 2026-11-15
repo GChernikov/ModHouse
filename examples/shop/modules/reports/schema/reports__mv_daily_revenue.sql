@@ -10,7 +10,7 @@ AS SELECT
     dictGet('${CH_DB}.dict_customers', 'country', customer_id) AS country,
     sum(amount) AS revenue,
     count() AS orders
-FROM orders
+FROM raw_orders
 GROUP BY
     day,
     country;

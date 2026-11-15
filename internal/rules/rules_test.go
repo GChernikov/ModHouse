@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -17,6 +18,9 @@ import (
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/*/want.txt")
+
+// streaming are the streaming engines of the golden projects.
+var streaming = []string{"Kafka", "FileLog", "NATS", "RabbitMQ"}
 
 // TestGolden runs all built-in rules on every project in testdata/<case>/modules
 // (cluster topology, default policies, vars KAFKA_BROKERS) and compares the violations
@@ -38,15 +42,21 @@ func TestGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := &Context{
-				Project:     p,
-				Policies:    project.DefaultPolicies(),
-				Cluster:     true,
-				Vars:        envsub.MapLookup(map[string]string{"KAFKA_BROKERS": "kafka:9092"}),
-				StateTables: []string{"modhouse_versions", "modhouse_repeatables", "modhouse_lock"},
-				Streaming:   func(engine string) bool { return engine == "Kafka" || engine == "FileLog" },
+				Project:          p,
+				Policies:         project.DefaultPolicies(),
+				Cluster:          true,
+				Vars:             envsub.MapLookup(map[string]string{"KAFKA_BROKERS": "kafka:9092"}),
+				StateTables:      []string{"modhouse_versions", "modhouse_repeatables", "modhouse_lock"},
+				Streaming:        func(engine string) bool { return slices.Contains(streaming, engine) },
+				StreamingEngines: streaming,
 			}
 			if name == "naming" {
-				c.Naming = map[string]string{"view": "v_*", "mv": "mv_*", "rmv": "rmv_*"}
+				// The recommended standard ({engine}_* for every stream), a broker with
+				// a prefix of its own and a non-streaming engine.
+				std := project.NamingStandards["recommended"]
+				c.Naming = project.Naming{Kinds: std.Kinds, Roles: std.Roles, Engines: map[string]string{
+					"RabbitMQ": "rmq_*", "Distributed": "dist_*",
+				}}
 			}
 			rules := Builtin()
 			if name != "schema_lock" {

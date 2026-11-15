@@ -36,7 +36,7 @@ objects:
     kind: mv
     file: reports__mv_daily_revenue.sql
     class: trigger
-    after: {dict_customers: dict, orders: fires_on, reports__daily_revenue: to}
+    after: {dict_customers: dict, raw_orders: fires_on, reports__daily_revenue: to}
     ddl: |-
       CREATE MATERIALIZED VIEW reports__mv_daily_revenue TO reports__daily_revenue
       (
@@ -50,7 +50,7 @@ objects:
           dictGet('dict_customers', 'country', customer_id) AS country,
           sum(amount) AS revenue,
           count() AS orders
-      FROM orders
+      FROM raw_orders
       GROUP BY
           day,
           country
@@ -58,7 +58,7 @@ objects:
     kind: rmv
     file: reports__rmv_customer_snapshots.sql
     class: initiator
-    after: {dict_customers: dict, orders: ref, reports__customer_snapshots: to}
+    after: {dict_customers: dict, raw_orders: ref, reports__customer_snapshots: to}
     ddl: |-
       CREATE MATERIALIZED VIEW reports__rmv_customer_snapshots
       REFRESH EVERY 1 DAY APPEND TO reports__customer_snapshots
@@ -75,7 +75,7 @@ objects:
           dictGet('dict_customers', 'name', customer_id) AS name,
           sum(amount) AS revenue,
           now() AS refreshed_at
-      FROM orders
+      FROM raw_orders
       GROUP BY customer_id
   reports__v_revenue_by_period:
     kind: view

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/config"
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/project"
 )
 
 func env(m map[string]string) config.Lookup {
@@ -101,9 +103,17 @@ func TestParseErrors(t *testing.T) {
 		"dsn and hosts": {
 			"connection: {dsn: 'clickhouse://h', hosts: [h]}", "either dsn or hosts",
 		},
-		"bad replicas": {"policies: [{match: {kind: [rmv]}, replicas: two}]", "replicas"},
-		"bad kind":     {"policies: [{match: {kind: [source]}, tags: [x]}]", `unknown kind "source"`},
-		"bad engine":   {"policies: [{match: {engine: ['[']}, tags: [x]}]", "engine pattern"},
+		"bad replicas":    {"policies: [{match: {kind: [rmv]}, replicas: two}]", "replicas"},
+		"bad kind":        {"policies: [{match: {kind: [source]}, tags: [x]}]", `unknown kind "source"`},
+		"bad engine":      {"policies: [{match: {engine: ['[']}, tags: [x]}]", "engine pattern"},
+		"naming standard": {"naming: {standard: acme}", `unknown standard "acme"`},
+		"naming kind":     {"naming: {kinds: {source: 's_*'}}", `naming.kinds: unknown key "source"`},
+		"naming role":     {"naming: {roles: {sink: 's_*'}}", `naming.roles: unknown key "sink"`},
+		"naming pattern":  {"naming: {engines: {Kafka: '['}}", "naming.engines.Kafka"},
+		"naming flat":     {"naming: {view: 'v_*'}", "view"},
+		"naming engine var": {
+			"naming: {kinds: {table: '{engine}_*'}}", "{engine} is allowed in roles.stream only",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := config.Parse([]byte(tc.data), env(nil))
@@ -207,5 +217,38 @@ func TestOptionsCarryPolicies(t *testing.T) {
 	got := violations("connection: {dsn: x}\npolicies:\n  - match: {engine: [Memory]}\n    exempt: [idempotent_ddl]\n")
 	if strings.Join(got, " ") != "core/schema/m.sql" {
 		t.Fatalf("with the policy: %v", got)
+	}
+}
+
+// The patterns of naming: the standard, overridden and dropped per key, extended by
+// engines of other brokers.
+func TestNamingPatterns(t *testing.T) {
+	c, err := config.Parse([]byte(`
+naming:
+  standard: modular
+  kinds: {view: "vw_*", dict: ""}
+  engines: {RabbitMQ: "rmq_*"}
+`), env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := c.Naming.Patterns()
+	want := project.Naming{
+		Kinds:   map[string]string{"view": "vw_*", "mv": "mv_*", "rmv": "rmv_*"},
+		Roles:   map[string]string{"stream": "{engine}_*", "raw": "raw_*"},
+		Engines: map[string]string{"RabbitMQ": "rmq_*"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %+v\nwant %+v", got, want)
+	}
+	if !(config.Naming{}).Patterns().Empty() {
+		t.Fatal("no naming gives patterns")
+	}
+	if project.NamingStandards["modular"].Kinds["dict"] != "dict_*" {
+		t.Fatal("the standard was changed by an override")
+	}
+	if c, err := config.Parse([]byte("naming: {standard: recommended}"), env(nil)); err != nil ||
+		c.Naming.Patterns().Roles["stream"] != "{engine}_*" {
+		t.Fatalf("recommended: %v", err)
 	}
 }

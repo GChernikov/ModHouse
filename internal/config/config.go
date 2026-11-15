@@ -34,7 +34,7 @@ type Config struct {
 	ModulesDir      string              `yaml:"modules_dir"`
 	Policies        []Policy            `yaml:"policies"`
 	Groups          map[string]Group    `yaml:"groups"`
-	Naming          map[string]string   `yaml:"naming"`
+	Naming          Naming              `yaml:"naming"`
 	Rules           map[string]Rule     `yaml:"rules"`
 	ModuleSets      map[string][]string `yaml:"module_sets"` // v0.2: refused when set
 	AllowRollback   bool                `yaml:"allow_rollback"`
@@ -99,6 +99,74 @@ type Match struct {
 // Group tags the objects of a folder of schema/.
 type Group struct {
 	Tags []string `yaml:"tags"`
+}
+
+// Naming are the name patterns of rule naming (docs/spec/CONFIG.md): a built-in
+// standard, overridden per kind, role or engine; an empty pattern drops one of the
+// standard.
+type Naming struct {
+	Standard string            `yaml:"standard"`
+	Kinds    map[string]string `yaml:"kinds"`
+	Roles    map[string]string `yaml:"roles"`
+	Engines  map[string]string `yaml:"engines"`
+}
+
+// Patterns are the patterns of the standard with the configured ones over them.
+func (n Naming) Patterns() project.Naming {
+	std := project.NamingStandards[n.Standard]
+	over := func(base, own map[string]string) map[string]string {
+		out := maps.Clone(base)
+		if out == nil {
+			out = map[string]string{}
+		}
+		for k, v := range own {
+			if v == "" {
+				delete(out, k)
+			} else {
+				out[k] = v
+			}
+		}
+
+		return out
+	}
+
+	return project.Naming{
+		Kinds: over(std.Kinds, n.Kinds), Roles: over(std.Roles, n.Roles), Engines: over(std.Engines, n.Engines),
+	}
+}
+
+// check validates the standard, the keys and the patterns.
+func (n Naming) check() []error {
+	var errs []error
+	if _, ok := project.NamingStandards[n.Standard]; n.Standard != "" && !ok {
+		errs = append(errs, fmt.Errorf("%w: naming.standard: unknown standard %q (known: %s)", ErrInvalid,
+			n.Standard, strings.Join(slices.Sorted(maps.Keys(project.NamingStandards)), ", ")))
+	}
+	for _, sec := range []struct {
+		name  string
+		m     map[string]string
+		known []string
+	}{{"kinds", n.Kinds, project.Kinds}, {"roles", n.Roles, project.Roles}, {"engines", n.Engines, nil}} {
+		for _, k := range slices.Sorted(maps.Keys(sec.m)) {
+			if sec.known != nil && !slices.Contains(sec.known, k) {
+				errs = append(errs, fmt.Errorf("%w: naming.%s: unknown key %q (known: %s)", ErrInvalid, sec.name, k,
+					strings.Join(sec.known, ", ")))
+			}
+			if _, err := path.Match(k, ""); sec.known == nil && err != nil {
+				errs = append(errs, fmt.Errorf("%w: naming.%s: engine pattern %q: %w", ErrInvalid, sec.name, k, err))
+			}
+			if strings.Contains(sec.m[k], project.EngineVar) && (sec.name != "roles" || k != project.RoleStream) {
+				errs = append(errs, fmt.Errorf("%w: naming.%s.%s: %s is allowed in roles.stream only", ErrInvalid,
+					sec.name, k, project.EngineVar))
+			}
+			if _, err := path.Match(sec.m[k], ""); err != nil {
+				errs = append(errs, fmt.Errorf("%w: naming.%s.%s: pattern %q: %w", ErrInvalid, sec.name, k, sec.m[k],
+					err))
+			}
+		}
+	}
+
+	return errs
 }
 
 // Rule turns a rule on or off; CheckRules refuses any other key (Params).
@@ -334,15 +402,7 @@ func (c *Config) check() error {
 		errs = append(errs, fmt.Errorf("%w: connection: use either dsn or hosts", ErrInvalid))
 	}
 	errs = append(errs, c.checkPolicies()...)
-	for _, k := range slices.Sorted(maps.Keys(c.Naming)) {
-		if !slices.Contains(project.Kinds, k) {
-			errs = append(errs, fmt.Errorf("%w: naming: unknown kind %q (known: %s)", ErrInvalid, k,
-				strings.Join(project.Kinds, ", ")))
-		}
-		if _, err := path.Match(c.Naming[k], ""); err != nil {
-			errs = append(errs, fmt.Errorf("%w: naming.%s: pattern %q: %w", ErrInvalid, k, c.Naming[k], err))
-		}
-	}
+	errs = append(errs, c.Naming.check()...)
 	for name := range c.Vars {
 		if !envsub.ValidName(name) {
 			errs = append(errs, fmt.Errorf("%w: vars: invalid variable name %q (want ^[A-Z][A-Z0-9_]*$)", ErrInvalid,

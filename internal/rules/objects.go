@@ -2,7 +2,6 @@ package rules
 
 import (
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 
@@ -165,37 +164,4 @@ func collision(d decl, decls []decl) string {
 	default:
 		return ""
 	}
-}
-
-// naming: object names follow the pattern configured for their kind (naming in
-// modhouse.yaml), after the module prefix. Without configured patterns it checks nothing.
-type naming struct{}
-
-func (naming) Name() string { return "naming" }
-
-func (naming) Check(c *Context) []Violation {
-	if len(c.Naming) == 0 {
-		return nil
-	}
-	var out []Violation
-	for _, sf := range c.SchemaFiles() {
-		kind, _ := c.Kind(sf)
-		pattern, ok := c.Naming[kind]
-		if !ok {
-			continue
-		}
-		for _, obj := range objectNames(c, sf.File) {
-			name := strings.TrimPrefix(obj.name, sf.Module.Prefix)
-			if ok, _ := path.Match(pattern, name); ok {
-				continue
-			}
-			msg := fmt.Sprintf("%s %s does not match the naming pattern %q", kind, obj.name, pattern)
-			if sf.Module.Prefix != "" {
-				msg += fmt.Sprintf(" after the module prefix %q", sf.Module.Prefix)
-			}
-			out = append(out, Violation{Module: sf.Module.Name, Path: sf.File.Path, Line: obj.line, Message: msg})
-		}
-	}
-
-	return out
 }

@@ -1,7 +1,7 @@
 name: enrichment
 fixtures:
   - {name: customers, table: customers, file: fixtures/customers.jsonl}
-  - {name: orders, table: orders, file: fixtures/orders.jsonl}
+  - {name: orders, table: raw_orders, file: fixtures/orders.jsonl}
 # The dictionary reads customers FINAL: the latest version of customer 2 wins.
 after_fixtures:
   - SYSTEM RELOAD DICTIONARY dict_customers

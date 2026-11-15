@@ -32,9 +32,10 @@ dump:
   replicated_args: omit
 
 # Names carry their kind (docs/guides/POLICY.md, "Naming"), after the module prefix:
-# reports__mv_daily_revenue. Optional: without it any name passes.
+# reports__mv_daily_revenue. The recommended standard: v_, mv_,
+# rmv_, dict_, raw_ for the tables a view over a stream writes into, the engine for
+# streams (kafka_orders; nats_, rabbitmq_, … for other brokers). Optional: without naming
+# any name passes; kinds, roles and engines override the standard, e.g.
+#   engines: {RabbitMQ: "rmq_*", Distributed: "dist_*"}
 naming:
-  view: "v_*"
-  mv: "mv_*"
-  rmv: "rmv_*"
-  dict: "dict_*"
+  standard: recommended

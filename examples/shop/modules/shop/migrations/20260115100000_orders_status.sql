@@ -1,5 +1,5 @@
 -- Orders get a status; the enriched view exposes it.
-ALTER TABLE orders ON CLUSTER '{cluster}'
+ALTER TABLE raw_orders ON CLUSTER '{cluster}'
     ADD COLUMN IF NOT EXISTS status LowCardinality(String) DEFAULT 'new' AFTER amount;
 
 CREATE OR REPLACE VIEW v_orders_enriched ON CLUSTER '{cluster}' AS
@@ -11,7 +11,7 @@ SELECT
     o.customer_id AS customer_id,
     dictGet('dict_customers', 'name', o.customer_id) AS customer_name,
     dictGet('dict_customers', 'country', o.customer_id) AS country
-FROM orders AS o;
+FROM raw_orders AS o;
 
 -- +goose Down
 CREATE OR REPLACE VIEW v_orders_enriched ON CLUSTER '{cluster}' AS
@@ -22,6 +22,6 @@ SELECT
     o.customer_id AS customer_id,
     dictGet('dict_customers', 'name', o.customer_id) AS customer_name,
     dictGet('dict_customers', 'country', o.customer_id) AS country
-FROM orders AS o;
+FROM raw_orders AS o;
 
-ALTER TABLE orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS status;
+ALTER TABLE raw_orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS status;

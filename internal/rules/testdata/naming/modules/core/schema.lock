@@ -1,0 +1,19 @@
+version: 4
+objects:
+  orders: {kind: table, file: orders.sql, class: passive, ddl: x}
+  orders_view: {kind: view, file: orders_view.sql, class: passive, ddl: x}
+  v_orders: {kind: view, file: v_orders.sql, class: passive, ddl: x}
+  mv_orders: {kind: mv, file: mv_orders.sql, class: trigger, after: {orders: fires_on}, ddl: x}
+  kafka_orders: {kind: table, file: kafka_orders.sql, class: passive, ddl: x}
+  orders_queue: {kind: table, file: orders_queue.sql, class: passive, ddl: x}
+  filelog_app: {kind: table, file: filelog_app.sql, class: passive, ddl: x}
+  nats_events: {kind: table, file: nats_events.sql, class: passive, ddl: x}
+  events_nats: {kind: table, file: events_nats.sql, class: passive, ddl: x}
+  orders_landing: {kind: table, file: orders_landing.sql, class: passive, ddl: x}
+  mv_raw_orders: {kind: mv, file: mv_raw_orders.sql, class: initiator, after: {kafka_orders: fires_on, orders_landing: to}, ddl: x}
+  raw_app_logs: {kind: table, file: raw_app_logs.sql, class: passive, ddl: x}
+  mv_raw_app_logs: {kind: mv, file: mv_raw_app_logs.sql, class: initiator, after: {filelog_app: fires_on, raw_app_logs: to}, ddl: x}
+  raw_manual: {kind: table, file: raw_manual.sql, class: passive, ddl: x}
+  v_snapshot: {kind: table, file: v_snapshot.sql, class: passive, ddl: x}
+  orders_all: {kind: table, file: orders_all.sql, class: passive, ddl: x}
+  kafka_archive: {kind: table, file: kafka_archive.sql, class: passive, ddl: x}

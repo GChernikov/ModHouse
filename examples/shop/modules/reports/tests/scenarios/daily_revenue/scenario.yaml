@@ -8,7 +8,7 @@ setup:
     (2, 'Grace', 'US', '2026-01-01 00:00:00')
   - SYSTEM RELOAD DICTIONARY dict_customers
 fixtures:
-  - {name: orders, table: orders, file: fixtures/orders.jsonl}
+  - {name: orders, table: raw_orders, file: fixtures/orders.jsonl}
 after_fixtures:
   # The refreshable MV runs on its schedule; a test triggers it and waits.
   - SYSTEM REFRESH VIEW reports__rmv_customer_snapshots

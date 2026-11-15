@@ -14,6 +14,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
@@ -42,7 +43,7 @@ type options struct {
 	topology      Topology
 	policies      []Policy
 	groups        []Group
-	naming        map[string]string
+	naming        project.Naming
 	disabled      map[string]bool
 	vars          VarSource
 	logger        *slog.Logger
@@ -165,10 +166,12 @@ func WithGroups(groups ...Group) Option {
 	return func(o *options) { o.groups = append(o.groups, groups...) }
 }
 
-// WithNaming sets the naming pattern of each object kind (path.Match, checked against
-// the name after the module prefix by rule naming); kinds without a pattern are free.
-func WithNaming(patterns map[string]string) Option {
-	return func(o *options) { o.naming = maps.Clone(patterns) }
+// WithNaming sets the name patterns of rule naming (path.Match, checked against the
+// name after the module prefix) by kind, role and engine; an object without one is free.
+func WithNaming(n Naming) Option {
+	return func(o *options) {
+		o.naming = Naming{Kinds: maps.Clone(n.Kinds), Roles: maps.Clone(n.Roles), Engines: maps.Clone(n.Engines)}
+	}
 }
 
 // DisableRules turns off rules by name.

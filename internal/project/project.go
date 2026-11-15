@@ -32,6 +32,54 @@ const (
 // v0.2 (docs/DESIGN.md, "v0.2"), which no object has yet.
 var Kinds = []string{KindTable, KindView, KindMV, KindRMV, KindDict, "function", KindOther}
 
+// Roles of tables a naming pattern may name besides the kinds (rule naming): a stream
+// is a table of a streaming engine (Kafka, RabbitMQ, NATS, FileLog, S3Queue, … and
+// graph.streaming_engines), a raw table is the target of a materialized view that
+// fires on a stream.
+const (
+	RoleStream = "stream"
+	RoleRaw    = "raw"
+)
+
+// Roles are the roles a naming pattern may name.
+var Roles = []string{RoleStream, RoleRaw}
+
+// Naming are the name patterns of rule naming (path.Match, checked against the name
+// after the module prefix). The most specific one that applies to an object is its
+// pattern: of its engine, else of its role, else of its kind; an object without one is
+// free. A name that matches the pattern of an engine, role or kind the object does not
+// have is refused too (a table named v_x). The pattern of role stream may hold
+// EngineVar, the engine of the table in lower case: "{engine}_*" is kafka_* for Kafka,
+// nats_* for NATS.
+type Naming struct {
+	Kinds map[string]string
+	Roles map[string]string
+	// Engines are keyed by an engine name pattern (path.Match), e.g. Kafka, Distributed;
+	// of several matching an engine the longest applies.
+	Engines map[string]string
+}
+
+// Empty reports whether no pattern is set.
+func (n Naming) Empty() bool { return len(n.Kinds)+len(n.Roles)+len(n.Engines) == 0 }
+
+// EngineVar is the engine of a stream in its pattern (Naming).
+const EngineVar = "{engine}"
+
+// NamingStandards are the built-in sets of patterns (naming.standard in modhouse.yaml):
+// recommended is the convention of docs/guides/POLICY.md, modular that of modular's
+// DWH (its reports service), the same today; each may change on its own.
+var NamingStandards = map[string]Naming{
+	"recommended": recommendedNaming(),
+	"modular":     recommendedNaming(),
+}
+
+func recommendedNaming() Naming {
+	return Naming{
+		Kinds: map[string]string{KindView: "v_*", KindMV: "mv_*", KindRMV: "rmv_*", KindDict: "dict_*"},
+		Roles: map[string]string{RoleStream: EngineVar + "_*", RoleRaw: "raw_*"},
+	}
+}
+
 // Selector matches objects by kind and engine; an empty list matches everything.
 // Engines are path.Match patterns.
 type Selector struct {

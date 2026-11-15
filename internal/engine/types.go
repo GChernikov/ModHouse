@@ -32,6 +32,9 @@ type (
 	Group    = project.Group
 )
 
+// Naming are the name patterns of rule naming by kind, role and engine (WithNaming).
+type Naming = project.Naming
+
 // DefaultPolicies are the policies of every project; WithPolicies adds to them.
 func DefaultPolicies() []Policy { return project.DefaultPolicies() }
 

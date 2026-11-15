@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/project"
 )
 
 // InstallScratch installs the selected modules (with their dependencies) into the
@@ -36,7 +37,11 @@ func (e *Engine) InstallScratch(ctx context.Context, opts ...RunOption) error {
 	scratchOpts := append(slices.Clone(opts), BaseFS(nil), NoVerify(), NoLock(), sourceOrder())
 	ro := newRunOptions(opts)
 	if base := ro.base; base != nil {
-		baseEng := &Engine{db: e.db, fsys: base, opts: head.opts}
+		// The base was named by the conventions of its time: naming, turned on since,
+		// would refuse it (the head is checked by it).
+		baseOpts := head.opts
+		baseOpts.naming = project.Naming{}
+		baseEng := &Engine{db: e.db, fsys: base, opts: baseOpts}
 		bp, err := baseEng.Load()
 		switch {
 		case errors.Is(err, ErrNoModules):

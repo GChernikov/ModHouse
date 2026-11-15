@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS orders ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS raw_orders ON CLUSTER '{cluster}'
 (
     `id` UInt64,
     `customer_id` UInt64,

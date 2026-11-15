@@ -9,6 +9,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/graph"
@@ -92,6 +93,8 @@ func (e *Engine) validate(p *Project, ro runOptions) (*ValidationReport, error) 
 		Naming:      e.opts.naming,
 		DatabaseVar: e.opts.dump.DatabaseVar,
 		Streaming:   e.opts.classes.Streaming,
+		StreamingEngines: slices.DeleteFunc(append(DefaultStreamingEngines(), e.opts.graph.StreamingEngines...),
+			func(s string) bool { return strings.ContainsAny(s, "*?[") }),
 	}
 	if e.opts.vars != nil {
 		c.Vars = e.opts.vars.LookupVar
