@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/kind"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -449,9 +449,9 @@ func GraphOf(db string, objects []Locked) *Graph {
 		o := &Object{Name: l.Name, Create: l.DDL, FiresOn: l.FiresOn, Engine: l.Engine}
 		switch {
 		case o.Engine != "":
-		case l.Kind == project.KindView:
+		case l.Kind == kind.View:
 			o.Engine = engineView
-		case l.Kind == project.KindMV, l.Kind == project.KindRMV:
+		case l.Kind == kind.MV, l.Kind == kind.RMV:
 			o.Engine = engineMV
 		default:
 			o.Engine = sqlfile.ScanRefs(l.DDL).Engine

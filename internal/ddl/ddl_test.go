@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
-	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/kind"
 )
 
 // SHOW CREATE output of ClickHouse 25.3 for database "probe".
@@ -125,14 +125,14 @@ func TestLineDiff(t *testing.T) {
 
 func TestKindOf(t *testing.T) {
 	for _, tc := range []struct{ engine, create, want string }{
-		{"Dictionary", "CREATE DICTIONARY probe.d (`k` UInt64) PRIMARY KEY k SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0)", project.KindDict},
-		{"Dictionary", "CREATE TABLE probe.td (`k` UInt64) ENGINE = Dictionary(probe.d)", project.KindTable},
-		{"Kafka", "CREATE TABLE probe.k (`id` UInt64) ENGINE = Kafka SETTINGS kafka_format = 'JSONEachRow'", project.KindTable},
-		{"MaterializedView", showMV, project.KindMV},
-		{"MaterializedView", showRMV, project.KindRMV},
-		{"View", "CREATE VIEW probe.v (`id` UInt64) AS SELECT id FROM probe.t", project.KindView},
-		{"LiveView", "CREATE LIVE VIEW probe.lv AS SELECT 1", project.KindOther},
-		{"WindowView", "CREATE WINDOW VIEW probe.wv AS SELECT 1", project.KindOther},
+		{"Dictionary", "CREATE DICTIONARY probe.d (`k` UInt64) PRIMARY KEY k SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0)", kind.Dict},
+		{"Dictionary", "CREATE TABLE probe.td (`k` UInt64) ENGINE = Dictionary(probe.d)", kind.Table},
+		{"Kafka", "CREATE TABLE probe.k (`id` UInt64) ENGINE = Kafka SETTINGS kafka_format = 'JSONEachRow'", kind.Table},
+		{"MaterializedView", showMV, kind.MV},
+		{"MaterializedView", showRMV, kind.RMV},
+		{"View", "CREATE VIEW probe.v (`id` UInt64) AS SELECT id FROM probe.t", kind.View},
+		{"LiveView", "CREATE LIVE VIEW probe.lv AS SELECT 1", kind.Other},
+		{"WindowView", "CREATE WINDOW VIEW probe.wv AS SELECT 1", kind.Other},
 	} {
 		if got := KindOf(tc.engine, tc.create); got != tc.want {
 			t.Errorf("%s %q: got %s, want %s", tc.engine, tc.create, got, tc.want)

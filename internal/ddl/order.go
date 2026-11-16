@@ -9,7 +9,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/gchernikov/modhouse/internal/chsql"
-	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/kind"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -53,7 +53,7 @@ func DropInOrder(ctx context.Context, c Execer, objects []Dropped, onCluster str
 	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(s))
 	for _, o := range objects {
 		what := "TABLE"
-		if o.Kind == project.KindDict {
+		if o.Kind == kind.Dict {
 			what = "DICTIONARY"
 		}
 		q := "DROP " + what + " IF EXISTS " + sqlfile.QuoteName(o.Name) + onCluster

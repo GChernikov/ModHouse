@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gchernikov/modhouse/internal/kind"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -83,11 +84,11 @@ func (c *Context) Model() *model {
 			}
 			n := &node{name: obj.name, module: sf.Module, path: sf.File.Path, line: obj.line, kind: lo.Kind, lock: lo}
 			switch lo.Kind {
-			case project.KindTable, project.KindOther:
+			case kind.Table, kind.Other:
 				n.engine = sqlfile.ScanRefs(lo.DDL).Engine
-			case project.KindDict:
+			case kind.Dict:
 				n.engine = "Dictionary"
-			case project.KindView:
+			case kind.View:
 				n.engine = "View"
 			default:
 				n.engine = "MaterializedView"
@@ -123,15 +124,15 @@ func (c *Context) Model() *model {
 // role is the role of an object by its engine and the confirmed writes into it.
 func (c *Context) role(m *model, n *node) string {
 	switch {
-	case n.kind == project.KindTable && (n.engine == "Null" || n.engine == "Buffer"):
+	case n.kind == kind.Table && (n.engine == "Null" || n.engine == "Buffer"):
 		return rolePass
-	case n.kind == project.KindTable && c.external(n.engine) && len(m.writers[n.name]) > 0:
+	case n.kind == kind.Table && c.external(n.engine) && len(m.writers[n.name]) > 0:
 		return roleSink
-	case n.kind == project.KindTable && c.external(n.engine) && len(m.maybe[n.name]) > 0:
+	case n.kind == kind.Table && c.external(n.engine) && len(m.maybe[n.name]) > 0:
 		return roleUnknown
-	case n.kind == project.KindTable && c.external(n.engine):
+	case n.kind == kind.Table && c.external(n.engine):
 		return roleSource
-	case n.kind == project.KindDict && !slices.Contains(slices.Collect(maps.Values(n.lock.After)),
+	case n.kind == kind.Dict && !slices.Contains(slices.Collect(maps.Values(n.lock.After)),
 		string(sqlfile.RefSource)):
 		return roleSource // its source is outside the database
 	default:
@@ -167,7 +168,7 @@ func (c *Context) layerOf(m *model, n *node) string {
 		}
 
 		return n.module.Layer
-	case n.kind == project.KindMV || n.kind == project.KindRMV:
+	case n.kind == kind.MV || n.kind == kind.RMV:
 		if t := m.target(n); t != nil && t.role == "" {
 			if l := c.nameLayer(t); l != "" {
 				return l

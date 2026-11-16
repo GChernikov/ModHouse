@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gchernikov/modhouse/internal/kind"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -41,10 +42,10 @@ func (naming) Check(c *Context) []Violation {
 	var items []item
 	streams := make(map[string]bool)
 	for _, sf := range c.SchemaFiles() {
-		kind, engine := c.Kind(sf)
+		k, engine := c.Kind(sf)
 		for _, obj := range objectNames(c, sf.File) {
-			items = append(items, item{sf, obj, kind, engine})
-			if kind == project.KindTable && c.Streaming != nil && c.Streaming(engine) {
+			items = append(items, item{sf, obj, k, engine})
+			if k == kind.Table && c.Streaming != nil && c.Streaming(engine) {
 				streams[obj.name] = true
 			}
 		}
@@ -53,7 +54,7 @@ func (naming) Check(c *Context) []Violation {
 	var out []Violation
 	for _, it := range items {
 		var roles []string
-		if it.kind == project.KindTable {
+		if it.kind == kind.Table {
 			if streams[it.obj.name] {
 				roles = append(roles, project.RoleStream)
 			}
@@ -75,11 +76,11 @@ func (naming) Check(c *Context) []Violation {
 }
 
 // nameProblem says what is wrong with a name ("": nothing).
-func (c *Context) nameProblem(fullName, prefix, kind, engine string, roles []string) string {
-	own, others := c.namePatterns(kind, engine, roles)
+func (c *Context) nameProblem(fullName, prefix, objKind, engine string, roles []string) string {
+	own, others := c.namePatterns(objKind, engine, roles)
 	name := strings.TrimPrefix(fullName, prefix)
-	what := kind + " " + fullName
-	if engine != "" && kind == project.KindTable {
+	what := objKind + " " + fullName
+	if engine != "" && objKind == kind.Table {
 		what += " (engine " + engine + ")"
 	}
 	if own != nil {
@@ -104,7 +105,7 @@ func (c *Context) nameProblem(fullName, prefix, kind, engine string, roles []str
 
 // namePatterns returns the pattern of an object (nil: free) and the patterns of the
 // engines, roles and kinds it does not have, in a fixed order.
-func (c *Context) namePatterns(kind, engine string, roles []string) (*namePattern, []namePattern) {
+func (c *Context) namePatterns(objKind, engine string, roles []string) (*namePattern, []namePattern) {
 	n := c.Naming
 	var own *namePattern
 	var others []namePattern
@@ -143,7 +144,7 @@ func (c *Context) namePatterns(kind, engine string, roles []string) (*namePatter
 		p, ok := n.Kinds[k]
 		switch {
 		case !ok:
-		case k == kind:
+		case k == objKind:
 			if own == nil {
 				own = &namePattern{"kind " + k, p}
 			}

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/kind"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -33,7 +33,7 @@ func (r aggregateTarget) Check(c *Context) []Violation {
 	var out []Violation
 	var skipped []string
 	for _, n := range m.sorted() {
-		if n.kind != project.KindMV || !n.lock.Aggregates {
+		if n.kind != kind.MV || !n.lock.Aggregates {
 			continue
 		}
 		t := m.target(n)
@@ -94,7 +94,7 @@ func (r streamConsumed) Check(c *Context) []Violation {
 	var out []Violation
 	for _, n := range c.Model().sorted() {
 		noteUnknown(c, r.Name(), n)
-		if n.role != roleSource || n.kind != project.KindTable || !c.Streaming(n.engine) || len(fired[n.name]) > 0 {
+		if n.role != roleSource || n.kind != kind.Table || !c.Streaming(n.engine) || len(fired[n.name]) > 0 {
 			continue
 		}
 		out = append(out, n.violation(fmt.Sprintf("stream %s (engine %s) is read by no materialized view and "+
@@ -122,7 +122,7 @@ func (r rawSingleWriter) Check(c *Context) []Violation {
 			return false
 		}
 		for to, ref := range v.lock.After {
-			if t := m.nodes[to]; ref == refFiresOn && t != nil && t.kind == project.KindTable && c.Streaming(t.engine) {
+			if t := m.nodes[to]; ref == refFiresOn && t != nil && t.kind == kind.Table && c.Streaming(t.engine) {
 				return true
 			}
 		}
@@ -251,7 +251,7 @@ func (r unreadObjects) Check(c *Context) []Violation {
 	var skipped []string
 	for _, n := range mod.sorted() {
 		switch {
-		case n.kind != project.KindTable && n.kind != project.KindDict,
+		case n.kind != kind.Table && n.kind != kind.Dict,
 			n.layer == "" || n.layer == last || ls.IsPublic(n.layer),
 			n.role != "", read[n.name], matchesAny(external, n.name):
 			continue
@@ -288,7 +288,7 @@ func (r rawRetention) Check(c *Context) []Violation {
 	m := c.Model()
 	var out []Violation
 	for _, n := range m.sorted() {
-		if n.kind != project.KindTable || n.role != "" || !slices.Contains(layers, n.layer) && !c.isRaw(m, n) {
+		if n.kind != kind.Table || n.role != "" || !slices.Contains(layers, n.layer) && !c.isRaw(m, n) {
 			continue
 		}
 		has, seconds := ttl(n.lock.DDL)
@@ -368,7 +368,7 @@ func (r publicDocumented) Check(c *Context) []Violation {
 	columns := c.flag(r.Name(), "columns", true)
 	var out []Violation
 	for _, n := range c.Model().sorted() {
-		if n.layer == "" || !c.Layers.IsPublic(n.layer) || n.kind == project.KindMV || n.kind == project.KindRMV {
+		if n.layer == "" || !c.Layers.IsPublic(n.layer) || n.kind == kind.MV || n.kind == kind.RMV {
 			continue
 		}
 		commented, bare := comments(n.lock.DDL)
@@ -394,7 +394,7 @@ func (publicTested) Name() string { return "public_tested" }
 func (r publicTested) Check(c *Context) []Violation {
 	var out []Violation
 	for _, n := range c.Model().sorted() {
-		if n.layer == "" || !c.Layers.IsPublic(n.layer) || n.kind == project.KindMV || n.kind == project.KindRMV ||
+		if n.layer == "" || !c.Layers.IsPublic(n.layer) || n.kind == kind.MV || n.kind == kind.RMV ||
 			slices.Contains(n.module.Contracts, n.name) {
 			continue
 		}
@@ -424,7 +424,7 @@ func (publicContract) Check(*Context) []Violation { return nil }
 func (c *Context) PublicObjects() map[string]string {
 	out := make(map[string]string)
 	for _, n := range c.Model().nodes {
-		if n.layer != "" && c.Layers.IsPublic(n.layer) && n.kind != project.KindMV && n.kind != project.KindRMV {
+		if n.layer != "" && c.Layers.IsPublic(n.layer) && n.kind != kind.MV && n.kind != kind.RMV {
 			out[n.name] = n.module.Name
 		}
 	}

@@ -4,27 +4,29 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/gchernikov/modhouse/internal/kind"
 )
 
 func TestPolicies(t *testing.T) {
 	ps := append(DefaultPolicies(),
 		Policy{Match: Selector{Engine: []string{"*MergeTree"}}, Tags: []string{"storage"}},
-		Policy{Match: Selector{Kind: []string{KindRMV}, Engine: []string{"MaterializedView"}}, Replicas: ReplicasAll})
+		Policy{Match: Selector{Kind: []string{kind.RMV}, Engine: []string{"MaterializedView"}}, Replicas: ReplicasAll})
 	for _, tc := range []struct {
 		kind, engine string
 		want         Effect
 	}{
-		{KindRMV, "MaterializedView", Effect{Replicas: ReplicasAll, Exempt: []string{"on_cluster"}}},
-		{KindMV, "MaterializedView", Effect{Replicas: ReplicasAll}},
-		{KindTable, "Kafka", Effect{Replicas: ReplicasAll, Tags: []string{"external"}}},
-		{KindTable, "ReplicatedMergeTree", Effect{Replicas: ReplicasAll, Tags: []string{"storage"}}},
-		{KindOther, "", Effect{Replicas: ReplicasAll}},
+		{kind.RMV, "MaterializedView", Effect{Replicas: ReplicasAll, Exempt: []string{"on_cluster"}}},
+		{kind.MV, "MaterializedView", Effect{Replicas: ReplicasAll}},
+		{kind.Table, "Kafka", Effect{Replicas: ReplicasAll, Tags: []string{"external"}}},
+		{kind.Table, "ReplicatedMergeTree", Effect{Replicas: ReplicasAll, Tags: []string{"storage"}}},
+		{kind.Other, "", Effect{Replicas: ReplicasAll}},
 	} {
 		if got := Apply(ps, tc.kind, tc.engine); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s %s: %+v, want %+v", tc.kind, tc.engine, got, tc.want)
 		}
 	}
-	if e := Apply(DefaultPolicies(), KindRMV, "MaterializedView"); e.Replicas != ReplicasOne || !e.Exempts("on_cluster") {
+	if e := Apply(DefaultPolicies(), kind.RMV, "MaterializedView"); e.Replicas != ReplicasOne || !e.Exempts("on_cluster") {
 		t.Errorf("default rmv policy: %+v", e)
 	}
 	groups := []Group{{Path: "kafka", Tags: []string{"external"}}, {Path: "/a/b/", Tags: []string{"x"}}}

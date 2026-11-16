@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/kind"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -103,7 +104,7 @@ func (r *run) newObject(m *Module, f *File, db string) (*object, ddl.Locked, boo
 				l.FiresOn = append(l.FiresOn, to)
 			}
 		}
-	} else if o.kind == project.KindMV {
+	} else if o.kind == kind.MV {
 		l.FiresOn = selectRefs(text, db)
 	}
 	o.effect = project.Apply(r.e.opts.policies, o.kind, engine)

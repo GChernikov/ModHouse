@@ -3,7 +3,7 @@ package ddl
 import (
 	"strings"
 
-	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/kind"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -23,16 +23,16 @@ func KindOf(engine, create string) string {
 	words := strings.Fields(create)
 	switch head := strings.ToUpper(strings.Join(words[:min(2, len(words))], " ")); {
 	case strings.HasPrefix(head, "CREATE DICTIONARY"):
-		return project.KindDict
+		return kind.Dict
 	case engine == engineView:
-		return project.KindView
+		return kind.View
 	case engine == engineMV && sqlfile.ScanRefs(create).Refresh:
-		return project.KindRMV
+		return kind.RMV
 	case engine == engineMV:
-		return project.KindMV
+		return kind.MV
 	case strings.HasPrefix(head, "CREATE TABLE"):
-		return project.KindTable
+		return kind.Table
 	default:
-		return project.KindOther
+		return kind.Other
 	}
 }

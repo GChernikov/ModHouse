@@ -1,6 +1,6 @@
 // Package project is the domain model of a modhouse project: modules, schema files,
-// migrations, schema.lock and policies. It has no dependencies on other modhouse packages;
-// internal/loader fills it from an fs.FS.
+// migrations, schema.lock and policies. Of the other modhouse packages it imports only
+// the vocabulary of kinds (internal/kind); internal/loader fills it from an fs.FS.
 package project
 
 import (
@@ -8,6 +8,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/gchernikov/modhouse/internal/kind"
 )
 
 // Replicas tells where an object exists in cluster topology.
@@ -18,19 +20,9 @@ const (
 	ReplicasOne Replicas = "one"
 )
 
-// Object kinds as the server tells them (docs/DESIGN.md, "Kinds and policies").
-const (
-	KindTable = "table"
-	KindView  = "view"
-	KindMV    = "mv"
-	KindRMV   = "rmv"
-	KindDict  = "dict"
-	KindOther = "other"
-)
-
 // Kinds are the kinds a policy or a naming pattern may name; function is a kind of
 // v0.2 (docs/DESIGN.md, "v0.2"), which no object has yet.
-var Kinds = []string{KindTable, KindView, KindMV, KindRMV, KindDict, "function", KindOther}
+var Kinds = []string{kind.Table, kind.View, kind.MV, kind.RMV, kind.Dict, "function", kind.Other}
 
 // Roles of tables a naming pattern may name besides the kinds (rule naming): a stream
 // is a table of a streaming engine (Kafka, RabbitMQ, NATS, FileLog, S3Queue, … and
@@ -75,7 +67,7 @@ var NamingStandards = map[string]Naming{
 
 func recommendedNaming() Naming {
 	return Naming{
-		Kinds: map[string]string{KindView: "v_*", KindMV: "mv_*", KindRMV: "rmv_*", KindDict: "dict_*"},
+		Kinds: map[string]string{kind.View: "v_*", kind.MV: "mv_*", kind.RMV: "rmv_*", kind.Dict: "dict_*"},
 		Roles: map[string]string{RoleStream: EngineVar + "_*", RoleRaw: "raw_*"},
 	}
 }
@@ -117,7 +109,7 @@ type Policy struct {
 // policies"); the configured ones are added after them.
 func DefaultPolicies() []Policy {
 	return []Policy{
-		{Match: Selector{Kind: []string{KindRMV}}, Replicas: ReplicasOne, Exempt: []string{RuleOnCluster}},
+		{Match: Selector{Kind: []string{kind.RMV}}, Replicas: ReplicasOne, Exempt: []string{RuleOnCluster}},
 		{
 			Match: Selector{Engine: []string{"Kafka", "RabbitMQ", "NATS", "FileLog", "S3Queue", "AzureQueue"}},
 			Tags:  []string{"external"},

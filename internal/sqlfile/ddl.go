@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/kind"
 )
 
 const (
@@ -395,19 +395,19 @@ func nameAt(s Statement, i int) (string, bool) {
 func Source(c Create, text string) (string, string) {
 	switch c.Kind {
 	case View:
-		return project.KindView, "View"
+		return kind.View, "View"
 	case Dictionary:
-		return project.KindDict, "Dictionary"
+		return kind.Dict, "Dictionary"
 	case MaterializedView:
 		if ScanRefs(text).Refresh {
-			return project.KindRMV, "MaterializedView"
+			return kind.RMV, "MaterializedView"
 		}
 
-		return project.KindMV, "MaterializedView"
+		return kind.MV, "MaterializedView"
 	case Other:
-		return project.KindOther, ""
+		return kind.Other, ""
 	default:
-		return project.KindTable, ScanRefs(text).Engine
+		return kind.Table, ScanRefs(text).Engine
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gchernikov/modhouse/internal/kind"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -34,8 +35,8 @@ func (oneViewPerStream) Check(c *Context) []Violation {
 	}
 	sources := make(map[string]source)
 	for _, sf := range c.SchemaFiles() {
-		kind, engine := c.Kind(sf)
-		if kind != project.KindTable || !c.Streaming(engine) {
+		k, engine := c.Kind(sf)
+		if k != kind.Table || !c.Streaming(engine) {
 			continue
 		}
 		for _, obj := range objectNames(c, sf.File) {

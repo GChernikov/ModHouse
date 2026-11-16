@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/kind"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -134,26 +135,26 @@ func (c *Context) SchemaFiles() []SchemaFile {
 func (c *Context) Kind(sf SchemaFile) (string, string) {
 	creates := c.Creates(sf.File)
 	if len(creates) == 0 {
-		return project.KindOther, ""
+		return kind.Other, ""
 	}
-	kind, engine := sqlfile.Source(creates[0], string(sf.File.Content))
+	k, engine := sqlfile.Source(creates[0], string(sf.File.Content))
 	if l := sf.Module.Lock; l != nil {
 		if o, ok := l.Objects[creates[0].Name]; ok {
-			kind = o.Kind
-			if e := sqlfile.ScanRefs(o.DDL).Engine; e != "" && kind == project.KindTable {
+			k = o.Kind
+			if e := sqlfile.ScanRefs(o.DDL).Engine; e != "" && k == kind.Table {
 				engine = e
 			}
 		}
 	}
 
-	return kind, engine
+	return k, engine
 }
 
 // Effect returns what the policies say about the object of a schema file.
 func (c *Context) Effect(sf SchemaFile) project.Effect {
-	kind, engine := c.Kind(sf)
+	k, engine := c.Kind(sf)
 
-	return project.Apply(c.Policies, kind, engine)
+	return project.Apply(c.Policies, k, engine)
 }
 
 // Builtin returns the built-in static rules of v0.1 in a fixed order.
