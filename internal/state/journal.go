@@ -44,9 +44,13 @@ type Event struct {
 	Duration    time.Duration
 	AppliedBy   string
 	ToolVersion string
+	// Alias is the name of the migration in the previous migrator, the names separated
+	// by spaces for one that squashes several ("" is NULL).
+	Alias string
 }
 
-const eventColumns = "module, version, action, file, checksum, content, error, duration_ms, applied_by, tool_version"
+const eventColumns = "module, version, action, file, checksum, content, error, duration_ms, applied_by, " +
+	"tool_version, alias"
 
 // Record inserts events in one statement. AppliedBy and ToolVersion default to the
 // store configuration.
@@ -55,12 +59,16 @@ func (s *Store) Record(ctx context.Context, events ...Event) error {
 		return nil
 	}
 	rows := make([]string, len(events))
-	args := make([]any, 0, len(events)*10)
+	args := make([]any, 0, len(events)*11)
 	for i, e := range events {
-		rows[i] = placeholders(10)
+		rows[i] = placeholders(11)
+		var alias *string
+		if e.Alias != "" {
+			alias = &e.Alias
+		}
 		args = append(args, e.Module, e.Version, string(e.Action), e.File, e.Checksum, e.Content, e.Error,
 			uint64(max(e.Duration.Milliseconds(), 0)), cmp.Or(e.AppliedBy, s.cfg.AppliedBy),
-			cmp.Or(e.ToolVersion, s.cfg.ToolVersion))
+			cmp.Or(e.ToolVersion, s.cfg.ToolVersion), alias)
 	}
 	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES %s",
 		sqlfile.QuoteName(s.cfg.Tables.Versions), eventColumns, strings.Join(rows, ", "))

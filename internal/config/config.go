@@ -283,6 +283,9 @@ type Adopt struct {
 	Auto             bool           `yaml:"auto"`
 	ApplyRepeatables bool           `yaml:"apply_repeatables"`
 	Preconditions    []Precondition `yaml:"preconditions"`
+	// Previous is a query returning the names of the migrations a migrator used before
+	// modhouse applied (one column of strings), matched with the aliases of migrations.
+	Previous string `yaml:"previous"`
 }
 
 // Precondition is a query that must return true before adopt.

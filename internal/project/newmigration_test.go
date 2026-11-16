@@ -86,6 +86,13 @@ func TestRebase(t *testing.T) {
 		t.Fatalf("from now: %v %v", got, err)
 	}
 
+	// Ported migrations with short versions (not timestamps) are older than any.
+	ported := migrations(map[string][]int64{"core": {18500}, "reports": {20260101000001}})
+	if got, err := ported.Rebase([]string{"reports/migrations/20260101000001_m0.sql"}, now); err != nil ||
+		got[0].To != "reports/migrations/20260201000000_m0.sql" {
+		t.Fatalf("after ported: %v %v", got, err)
+	}
+
 	for _, f := range []string{"core/migrations/bad.sql", "../modhouse.yaml", "reports/migrations/none.sql"} {
 		if _, err := p.Rebase([]string{f}, now); !errors.Is(err, ErrNotMigration) {
 			t.Errorf("%s: %v", f, err)

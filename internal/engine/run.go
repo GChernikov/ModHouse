@@ -27,6 +27,9 @@ type run struct {
 	srv   *server.Info
 	st    *state.Store
 	objs  *objectSet // objects(), computed once
+
+	prev     map[string]bool // previous(), read once
+	prevRead bool
 }
 
 // validation tells begin whether to validate the selection first.
@@ -228,12 +231,14 @@ func lockOwner() (string, error) {
 	return fmt.Sprintf("%s:%d:%s", host, os.Getpid(), hex.EncodeToString(b[:])), nil
 }
 
-// existingObjects returns, per selected module, its schema objects (not skipped by tag)
-// that exist and those that are missing, in this order.
-func (r *run) existingObjects(ctx context.Context) (map[string][]string, map[string][]string, error) {
+// existingObjects returns, per module of modules, its schema objects (not skipped by
+// tag) that exist and those that are missing, in this order.
+func (r *run) existingObjects(ctx context.Context, modules []string) (map[string][]string, map[string][]string,
+	error,
+) {
 	declared := make(map[string][]string)
 	var all []string
-	for _, name := range r.order {
+	for _, name := range modules {
 		declared[name] = r.objectNames(r.p.Module(name))
 		all = append(all, declared[name]...)
 	}
@@ -243,7 +248,7 @@ func (r *run) existingObjects(ctx context.Context) (map[string][]string, map[str
 	}
 	existing := make(map[string][]string)
 	missing := make(map[string][]string)
-	for _, name := range r.order {
+	for _, name := range modules {
 		for _, obj := range declared[name] {
 			if found[obj] {
 				existing[name] = append(existing[name], obj)

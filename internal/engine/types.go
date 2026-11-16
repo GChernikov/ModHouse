@@ -141,6 +141,9 @@ type ModulePlan struct {
 	Objects []*ObjectPlan `json:"objects,omitempty"`
 
 	hasSchema bool // a bootstrapped module with schema files: recorded after the tail
+	// checkAfter: an adopted module with migrations to execute, compared with
+	// schema.lock after them and recorded installed only then.
+	checkAfter bool
 }
 
 // ObjectPlan explains an object of schema.lock: its order class and why, where it is
@@ -180,8 +183,11 @@ type MigrationPlan struct {
 	Version int64  `json:"version"`
 	Path    string `json:"path"`
 	Step    Step   `json:"step"`
-	SQL     string `json:"-"`
-	Source  string `json:"-"`
+	// Aliases are the names of the migration in the previous migrator
+	// (-- +modhouse alias).
+	Aliases []string `json:"aliases,omitempty"`
+	SQL     string   `json:"-"`
+	Source  string   `json:"-"`
 
 	checksum string
 }

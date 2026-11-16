@@ -84,7 +84,10 @@ func (r *Runner) run(ctx context.Context, m Migration, section sqlfile.Section, 
 		name = m.File
 	}
 	start := time.Now()
-	ev := state.Event{Module: m.Module, Version: m.Version, Action: action, File: m.File, Checksum: m.Checksum}
+	ev := state.Event{
+		Module: m.Module, Version: m.Version, Action: action, File: m.File, Checksum: m.Checksum,
+		Alias: sqlfile.AliasValue(m.Content),
+	}
 	err := r.exec(ctx, name, m.SQL, m.Content, section)
 	if err == nil {
 		if action != state.Rollback {

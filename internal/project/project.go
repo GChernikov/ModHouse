@@ -266,9 +266,15 @@ func (f *File) Stem() string { return strings.TrimSuffix(f.Name(), ".sql") }
 // Migration is a file directly in migrations/.
 type Migration struct {
 	File
-	Version     int64 // 14-digit timestamp
+	// Version is the number the name starts with: a UTC timestamp YYYYMMDDHHMMSS for
+	// the migrations modhouse creates, any number of up to 14 digits for ported ones.
+	Version     int64
 	Description string
-	Valid       bool // name matches YYYYMMDDHHMMSS_<description>.sql
+	Valid       bool // name matches <version>_<description>.sql
+	// Aliases are the names of the migration in a migrator used before modhouse
+	// (-- +modhouse alias <name>): one, or several for a migration that squashes
+	// several of the previous migrator.
+	Aliases []string
 }
 
 // NotFileName says why an object name cannot be the stem of its schema file on every

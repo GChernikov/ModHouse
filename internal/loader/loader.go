@@ -20,9 +20,10 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-var migrationPattern = regexp.MustCompile(`^(\d{14})_(.*)\.sql$`)
+var migrationPattern = regexp.MustCompile(`^(\d{1,14})_(.*)\.sql$`)
 
 var (
 	// ErrNoModules is returned when the project contains no modules.
@@ -249,7 +250,7 @@ func readMigrations(fsys fs.FS, m *project.Module) error {
 		return err
 	}
 	for _, f := range files {
-		mig := &project.Migration{File: *f}
+		mig := &project.Migration{File: *f, Aliases: sqlfile.Aliases(string(f.Content))}
 		if sm := migrationPattern.FindStringSubmatch(f.Name()); sm != nil {
 			v, err := strconv.ParseInt(sm[1], 10, 64)
 			if err == nil {

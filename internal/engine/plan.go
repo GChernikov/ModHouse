@@ -51,7 +51,7 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 		return nil, err
 	}
 	if snap.mode == ModeFresh {
-		existing, _, err := r.existingObjects(ctx)
+		existing, _, err := r.existingObjects(ctx, r.order)
 		if err != nil {
 			return nil, err
 		}
@@ -85,10 +85,13 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 			edited = append(edited, ed...)
 			outOfOrder = append(outOfOrder, ooo...)
 		} else {
-			if err := r.planBootstrap(m, ms, mp); err != nil {
+			var err error
+			if mp, err = r.planNew(ctx, snap, m, ms, mp); err != nil {
 				return nil, err
 			}
-			bootstrapped = append(bootstrapped, name)
+			if mp.Action == ActionBootstrap {
+				bootstrapped = append(bootstrapped, name)
+			}
 		}
 		if err := r.splitRepeatables(m, snap, mp, plan.Tail); err != nil {
 			return nil, err
@@ -111,6 +114,18 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 	}
 
 	return plan, errors.Join(errs...)
+}
+
+// planNew plans a module that is not installed: the rest of an adopt (resumeAdopt) or
+// a bootstrap.
+func (r *run) planNew(ctx context.Context, snap *snapshot, m *Module, ms *state.ModuleState, mp *ModulePlan,
+) (*ModulePlan, error) {
+	adopted, err := r.resumeAdopt(ctx, snap, m, ms)
+	if err != nil || adopted != nil {
+		return adopted, err
+	}
+
+	return mp, r.planBootstrap(m, ms, mp)
 }
 
 // planBootstrap plans a module that is not installed: migrations recorded (module with
@@ -168,7 +183,7 @@ func (r *run) pending(m *Module, ms *state.ModuleState, mp *ModulePlan) ([]strin
 
 func (r *run) migrationPlan(mig *Migration, step Step) (*MigrationPlan, error) {
 	mp := &MigrationPlan{
-		Version: mig.Version, Path: mig.Path, Step: step,
+		Version: mig.Version, Path: mig.Path, Step: step, Aliases: mig.Aliases,
 		Source: string(mig.Content), checksum: sqlfile.Checksum(mig.Content),
 	}
 	if step == StepExecute {
@@ -292,8 +307,11 @@ func writes(f *File) bool {
 }
 
 // planAdopt plans Adopt (CLI.md, "adopt"): selected modules must not be installed and
-// must have schema/ (an empty module is adopted with nothing to compare), preconditions
-// must hold and every schema object must exist.
+// must have schema/ (an empty module is adopted with nothing to compare) and
+// preconditions must hold. A module whose migrations are all done (applied by the
+// previous migrator, adopt.previous, or recorded by an interrupted adopt) has every
+// schema object and matches schema.lock now; one with migrations left to execute is
+// checked after they ran (adoptChecked).
 func (r *run) planAdopt(ctx context.Context, snap *snapshot, applyRepeatables bool) (*Plan, error) {
 	var bad NotAdoptableError
 	for _, name := range r.order {
@@ -311,15 +329,9 @@ func (r *run) planAdopt(ctx context.Context, snap *snapshot, applyRepeatables bo
 	if err := r.checkPreconditions(ctx); err != nil {
 		return nil, err
 	}
-	_, missing, err := r.existingObjects(ctx)
+	prev, err := r.previous(ctx)
 	if err != nil {
 		return nil, err
-	}
-	if len(missing) > 0 {
-		return nil, &MissingObjectsError{Objects: flatten(r.order, missing)}
-	}
-	if err := r.checkLocks(ctx); err != nil {
-		return nil, fmt.Errorf("cannot adopt: %w", err)
 	}
 
 	step := StepRecord
@@ -327,23 +339,43 @@ func (r *run) planAdopt(ctx context.Context, snap *snapshot, applyRepeatables bo
 		step = StepExecute
 	}
 	plan := &Plan{Mode: snap.mode, Adopt: true}
+	var now []string
 	for _, name := range r.order {
 		m := r.p.Module(name)
-		mp := &ModulePlan{Name: name, Action: ActionAdopt}
-		for _, mig := range m.Migrations {
-			mpl, err := r.migrationPlan(mig, StepRecord)
-			if err != nil {
-				return nil, err
-			}
-			mp.Migrations = append(mp.Migrations, mpl)
+		mp, err := r.adoptModule(m, snap.journal.Module(name), prev)
+		if err != nil {
+			return nil, err
+		}
+		if !mp.checkAfter {
+			now = append(now, name)
 		}
 		if mp.Repeatables, err = r.planRepeatables(m, snap.repeatables, step); err != nil {
 			return nil, err
 		}
 		plan.Modules = append(plan.Modules, mp)
 	}
+	if err := r.adoptable(ctx, now); err != nil {
+		return nil, err
+	}
 
 	return plan, nil
+}
+
+// adoptable checks that every schema object of the modules exists and matches
+// schema.lock of its module.
+func (r *run) adoptable(ctx context.Context, modules []string) error {
+	_, missing, err := r.existingObjects(ctx, modules)
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		return &MissingObjectsError{Objects: flatten(modules, missing)}
+	}
+	if err := r.checkLocks(ctx, modules); err != nil {
+		return fmt.Errorf("cannot adopt: %w", err)
+	}
+
+	return nil
 }
 
 // checkPreconditions runs the adopt preconditions; each must return true or 1.

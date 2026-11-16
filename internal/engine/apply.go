@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
@@ -123,7 +124,7 @@ func (r *run) apply(ctx context.Context, p *Plan) error {
 		case ActionMigrate:
 			err = r.migrate(ctx, rn, mp)
 		case ActionAdopt:
-			err = r.record(ctx, mp, state.Adopt)
+			err = r.adopt(ctx, rn, mp)
 		}
 		if err != nil {
 			return err
@@ -335,13 +336,33 @@ func (m *MigrationPlan) toRun(module string) runner.Migration {
 	}
 }
 
-// record writes events of the given action for the planned migrations, then version 0.
-func (r *run) record(ctx context.Context, mp *ModulePlan, action state.Action) error {
-	if err := r.recordMigrations(ctx, mp, action); err != nil {
+// adopt records the migrations of an adopted module that are done, executes the
+// others, then records version 0. A module with executed migrations is first compared
+// with schema.lock (planAdopt): on a difference it stays not installed, and the next
+// run compares it again.
+func (r *run) adopt(ctx context.Context, rn *runner.Runner, mp *ModulePlan) error {
+	done := &ModulePlan{Name: mp.Name}
+	rest := &ModulePlan{Name: mp.Name}
+	for _, m := range mp.Migrations {
+		if m.Step == StepRecord {
+			done.Migrations = append(done.Migrations, m)
+		} else {
+			rest.Migrations = append(rest.Migrations, m)
+		}
+	}
+	if err := r.recordMigrations(ctx, done, state.Adopt); err != nil {
 		return err
 	}
+	if err := r.migrate(ctx, rn, rest); err != nil {
+		return err
+	}
+	if mp.checkAfter {
+		if err := r.adoptable(ctx, []string{mp.Name}); err != nil {
+			return err
+		}
+	}
 
-	return r.recordModule(ctx, mp.Name, action)
+	return r.recordModule(ctx, mp.Name, state.Adopt)
 }
 
 // recordModule writes the event of a module as a whole: version 0
@@ -356,7 +377,7 @@ func (r *run) recordMigrations(ctx context.Context, mp *ModulePlan, action state
 	for _, m := range mp.Migrations {
 		events = append(events, state.Event{
 			Module: mp.Name, Version: m.Version, Action: action, File: path.Base(m.Path), Checksum: m.checksum,
-			Content: m.Source,
+			Content: m.Source, Alias: strings.Join(m.Aliases, " "),
 		})
 	}
 	if err := r.st.Record(ctx, events...); err != nil {

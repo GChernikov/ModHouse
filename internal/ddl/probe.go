@@ -270,6 +270,15 @@ func (p *Probes) Flow(ctx context.Context) ([]Problem, error) {
 		return out, nil
 	}
 	fired, err := p.fired(ctx, m)
+	if errors.Is(err, errNoViewsLog) {
+		// A server without the log (not in its configuration) cannot say which views
+		// fire: the flow is not checked, and the targets stay confirmed by the other
+		// sources only (system.tables.target_table, 26.8+).
+		p.log().WarnContext(ctx, "graph probe: the server keeps no system.query_views_log (query_views_log in "+
+			"its configuration); which materialized views fire is not checked")
+
+		return out, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -346,11 +355,22 @@ ORDER BY default_kind != '', position`, table)
 	return cols, values, nil
 }
 
+// errNoViewsLog is returned by fired when the server has no system.query_views_log.
+var errNoViewsLog = errors.New("no system.query_views_log")
+
 // fired returns, per probed table, the materialized views of the database that fired,
 // and confirms the target each of them wrote into.
 func (p *Probes) fired(ctx context.Context, m marker) (map[string]map[string]bool, error) {
 	if err := p.flushLogs(ctx); err != nil {
 		return nil, err
+	}
+	var logged bool
+	if err := p.DB.QueryRowContext(ctx, "SELECT count() > 0 FROM system.tables "+
+		"WHERE database = 'system' AND name = 'query_views_log'").Scan(&logged); err != nil {
+		return nil, fmt.Errorf("read query_views_log: %w", err)
+	}
+	if !logged {
+		return nil, errNoViewsLog
 	}
 	rows, err := p.DB.QueryContext(ctx, `SELECT DISTINCT substring(q.log_comment, ?), v.view_name, v.view_target
 FROM (SELECT DISTINCT query_id, log_comment FROM system.query_log

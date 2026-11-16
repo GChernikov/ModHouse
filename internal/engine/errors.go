@@ -163,6 +163,41 @@ func (e *MissingObjectsError) Error() string {
 
 func (*MissingObjectsError) finding() {}
 
+// PreviousError is returned by Adopt when the migrations the previous migrator applied
+// (adopt.previous) do not fit the project: names no migration has as its alias, or a
+// migration applied after one that is not.
+type PreviousError struct {
+	Unknown []string
+	Module  string
+	Gap     string // a migration the previous migrator applied
+	Before  string // the earlier migration it did not apply
+	// Partly is a migration with several aliases the previous migrator applied some of.
+	Partly string
+	// Unadopted: Module is not installed, the previous migrator applied migrations of
+	// it, and auto-adopt is off.
+	Unadopted bool
+}
+
+func (e *PreviousError) Error() string {
+	if len(e.Unknown) > 0 {
+		return "cannot adopt: the previous migrator applied migrations no migration of the project has as its " +
+			"alias (-- +modhouse alias <name>): " + list(e.Unknown)
+	}
+	if e.Partly != "" {
+		return fmt.Sprintf("cannot adopt module %s: the previous migrator applied some of the aliases of %s, "+
+			"not all; it squashes them and cannot be executed in part", e.Module, e.Partly)
+	}
+	if e.Unadopted {
+		return fmt.Sprintf("module %s is not installed but the previous migrator applied migrations of it: "+
+			"take it over with adopt --module %s", e.Module, e.Module)
+	}
+
+	return fmt.Sprintf("cannot adopt module %s: the previous migrator applied %s but not the earlier %s; "+
+		"apply it with the previous migrator or reorder the migrations", e.Module, e.Gap, e.Before)
+}
+
+func (*PreviousError) finding() {}
+
 // NotAdoptableError is returned by Adopt for modules that are installed or have no
 // schema/.
 type NotAdoptableError struct {

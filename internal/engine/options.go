@@ -126,6 +126,10 @@ type AdoptConfig struct {
 	// ApplyRepeatables executes repeatables on adopt instead of only recording them.
 	ApplyRepeatables bool
 	Preconditions    []Precondition
+	// Previous is a query returning the names of the migrations a migrator used before
+	// modhouse applied, one column of strings (docs/spec/CLI.md, "adopt"): a migration
+	// whose alias is among them is recorded, the others are executed.
+	Previous string
 }
 
 // DumpConfig configures Dump and the schema.lock hashes (dump in modhouse.yaml).

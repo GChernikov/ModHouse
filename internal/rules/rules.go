@@ -163,6 +163,7 @@ func Builtin() []Rule {
 		schemaLock{},
 		migrationNames{},
 		uniqueVersions{},
+		migrationAliases{},
 		migrationOrder{},
 		fileObjectName{},
 		modulePrefix{},

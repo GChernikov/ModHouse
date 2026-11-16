@@ -1,2 +1,2 @@
-m/migrations/2026010100_short.sql:0: [migration_names] invalid migration name "2026010100_short.sql": expected YYYYMMDDHHMMSS_<description>.sql
-m/migrations/init.sql:0: [migration_names] invalid migration name "init.sql": expected YYYYMMDDHHMMSS_<description>.sql
+m/migrations/202601010000000_too_long.sql:0: [migration_names] invalid migration name "202601010000000_too_long.sql": expected <version>_<description>.sql, the version up to 14 digits (YYYYMMDDHHMMSS)
+m/migrations/init.sql:0: [migration_names] invalid migration name "init.sql": expected <version>_<description>.sql, the version up to 14 digits (YYYYMMDDHHMMSS)

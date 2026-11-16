@@ -77,7 +77,8 @@ func (p *Project) Rebase(paths []string, now time.Time) ([]Rename, error) {
 			newest = max(newest, mig.Version)
 		}
 	}
-	if newest > 0 {
+	// A version shorter than a timestamp (a ported migration) is older than any.
+	if newest >= 1e13 {
 		t, err := time.Parse(VersionLayout, strconv.FormatInt(newest, 10))
 		if err != nil {
 			return nil, err

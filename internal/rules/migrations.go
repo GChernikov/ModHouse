@@ -13,7 +13,8 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// migrationNames: files directly in migrations/ are named YYYYMMDDHHMMSS_<description>.sql.
+// migrationNames: files directly in migrations/ are named <version>_<description>.sql,
+// the version up to 14 digits (YYYYMMDDHHMMSS for the migrations modhouse creates).
 type migrationNames struct{}
 
 func (migrationNames) Name() string { return "migration_names" }
@@ -25,7 +26,8 @@ func (migrationNames) Check(c *Context) []Violation {
 			if !mig.Valid {
 				out = append(out, Violation{
 					Module: m.Name, Path: mig.Path,
-					Message: fmt.Sprintf("invalid migration name %q: expected YYYYMMDDHHMMSS_<description>.sql",
+					Message: fmt.Sprintf("invalid migration name %q: expected <version>_<description>.sql, "+
+						"the version up to 14 digits (YYYYMMDDHHMMSS)",
 						mig.Name()),
 				})
 			}
@@ -68,6 +70,60 @@ func (uniqueVersions) Check(c *Context) []Violation {
 			out = append(out, Violation{
 				Module: o.module, Path: o.mig.Path,
 				Message: fmt.Sprintf("migration version %d is also used by %s", v, strings.Join(others, ", ")),
+			})
+		}
+	}
+
+	return out
+}
+
+// migrationAliases: an alias (-- +modhouse alias <name>) is a single word, and no two
+// migrations of the project share one: adopt matches each name the previous migrator
+// applied with exactly one migration. A migration may have several (it squashes several
+// migrations of the previous migrator).
+type migrationAliases struct{}
+
+func (migrationAliases) Name() string { return "migration_aliases" }
+
+func (migrationAliases) Check(c *Context) []Violation {
+	type owner struct{ module, path string }
+	byAlias := make(map[string][]owner)
+	var out []Violation
+	for _, m := range c.Project.Modules {
+		for _, mig := range m.Migrations {
+			bad := func(msg string) {
+				out = append(out, Violation{Module: m.Name, Path: mig.Path, Message: msg})
+			}
+			seen := make(map[string]bool, len(mig.Aliases))
+			for _, a := range mig.Aliases {
+				switch {
+				case len(strings.Fields(a)) != 1:
+					bad(fmt.Sprintf("alias %q: expected one word, -- +modhouse alias <name>", a))
+				case seen[a]:
+					bad(fmt.Sprintf("alias %s is written twice", a))
+				}
+				seen[a] = true
+			}
+			for _, a := range slices.Compact(slices.Sorted(maps.Keys(seen))) {
+				byAlias[a] = append(byAlias[a], owner{m.Name, mig.Path})
+			}
+		}
+	}
+	for _, a := range slices.Sorted(maps.Keys(byAlias)) {
+		owners := byAlias[a]
+		if a == "" || len(owners) < 2 {
+			continue
+		}
+		for i, o := range owners {
+			var others []string
+			for j, x := range owners {
+				if j != i {
+					others = append(others, x.path)
+				}
+			}
+			out = append(out, Violation{
+				Module: o.module, Path: o.path,
+				Message: fmt.Sprintf("alias %s is also used by %s", a, strings.Join(others, ", ")),
 			})
 		}
 	}

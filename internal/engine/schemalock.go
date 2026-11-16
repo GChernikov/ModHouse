@@ -9,17 +9,17 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// checkLocks compares every schema object of the selected modules (not skipped by
-// tag) with schema.lock of its module (docs/spec/CLI.md, "adopt", step 3): the
-// canonical DDL of the live object with the canonical DDL of the lock entry, its
-// placeholders expanded with the vars of this environment and formatted by this server.
-func (r *run) checkLocks(ctx context.Context) error {
+// checkLocks compares every schema object of modules (not skipped by tag) with
+// schema.lock of its module (docs/spec/CLI.md, "adopt", step 3): the canonical DDL of
+// the live object with the canonical DDL of the lock entry, its placeholders expanded
+// with the vars of this environment and formatted by this server.
+func (r *run) checkLocks(ctx context.Context, modules []string) error {
 	k, err := ddl.NewCanonicalizer(ctx, r.e.db, nil)
 	if err != nil {
 		return err
 	}
 	lockErr := &SchemaLockError{}
-	for _, name := range r.order {
+	for _, name := range modules {
 		m := r.p.Module(name)
 		if len(m.SchemaFiles()) == 0 {
 			continue // an empty module: nothing to compare
@@ -93,5 +93,5 @@ func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
 	}
 	r.order = slices.DeleteFunc(r.order, func(n string) bool { return len(r.moduleObjects(r.p.Module(n))) == 0 })
 
-	return r.checkLocks(ctx)
+	return r.checkLocks(ctx, r.order)
 }
