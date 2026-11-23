@@ -95,8 +95,8 @@ Guards:
 - `cluster`: `ON CLUSTER <name>` for service DDL, replicated engine from a template,
   `insert_quorum`; `verify` checks all replicas via `clusterAllReplicas`, with
   exceptions for single-replica objects by policy (e.g. RMV).
-- The `Replicated` database engine (DDL replicated by ClickHouse, no `ON CLUSTER`) is a
-  later topology mode (ROADMAP, Later); ClickHouse Cloud later.
+- The `Replicated` database engine (DDL replicated by ClickHouse) is a topology mode of
+  stage M7 (ROADMAP); ClickHouse Cloud is in v0.2.
 - User SQL is never rewritten. A project is written for the topology of its production;
   development and CI of a cluster project use a ClickHouse "cluster of one" (one server,
   Keeper in-process, macros), so the same files run everywhere (`examples/shop`).

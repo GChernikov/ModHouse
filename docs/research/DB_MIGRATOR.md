@@ -27,7 +27,7 @@ fixed in the code. A mode for databases with engine `Replicated` (no `ON CLUSTER
 |---|---|---|---|
 | A run rolled back as a unit | `release` writes one `apply_time`, `rollback` reverts the batch with the latest | `run_id` in the journal, `rollback --last-run` across modules | v0.1 (M2) |
 | Install up to a version | `to VERSION`, `up N` | `install --to VERSION` | v0.1 (M3) |
-| Databases with engine `Replicated` | `MIGRATION_REPLICATED` | a topology of its own; refused by preflight today | Later, on demand |
+| Databases with engine `Replicated` | `MIGRATION_REPLICATED` | `topology.mode: replicated`; refused by preflight today | v0.1 (M7) |
 | Distribution | Homebrew cask, nfpms packages, image, Helm chart with a Job as hook | GoReleaser nfpms and image; tap and chart with consent | stage 10 |
 
 ## Not taken
