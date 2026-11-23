@@ -135,28 +135,66 @@ two, a module silently taking the table of another, a cycle of modules installed
 rule of style stopped a deploy (`install` refused a missing `COMMENT`). M0 comes before M1,
 which makes the levels and codes of the rules a public contract.
 
-- **M0. Three classes of rules:**
+- **M0. Project errors and one scheme for all rules** (decided 2026-11-23):
+  - **A project error** is what is certain to fail or to give a wrong result. It has no
+    settings: `lint`, `check`, `install`, `plan`, `adopt` and `reapply` stop before any
+    change. Naming one under `rules:` is a config error that says why. Only the selected
+    modules and their dependencies are checked, so a broken optional module does not
+    stop the deploy of another one. "Certain" is strict: what the server can execute is
+    a rule.
 
-  | Class | Rules | Turned off | Run by `install` |
-  |---|---|---|---|
-  | **Invariants** | `module_graph`, `schema_lock`, `migration_names`, `unique_versions`, `migration_aliases`, `file_object_name`, `unique_object_names`, `module_prefix`, `variables`, `no_set` | never: `enabled: false` is a config error | yes (also `plan`, `adopt`, `reapply`) |
-  | **Safety** | `on_cluster`, `idempotent_ddl`, `migration_order`, `one_view_per_stream`, `rename_of_view_source`, `materialize_after_add`, `alter_of_templated_object`, `hidden_password`, `module_visibility`, `no_foreign_writes`, `destructive_change`, `migration_flow_order` | point by point, with a reason | no: `lint`, `modhouse check` |
-  | **Data model** | `naming`, `layer_order`, the model checks | opt-in | no: `lint`, `modhouse check` |
+    | Project error (today's rule) | Without it |
+    |---|---|
+    | an unclosed quote or comment in a SQL file (new) | fails in the middle of a deploy, code 62 |
+    | a bad migration name (`migration_names`) | the migration is silently never applied |
+    | a version used twice (`unique_versions`) | `rollback` reverts one module of two |
+    | a cycle, an unknown dependency, a module name used twice (`module_graph`) | no valid order of an install |
+    | no `schema.lock`, or one that does not match the files (`schema_lock`) | the order is not proven; the install without a lock goes. A module of migrations only needs none |
+    | a file that creates another object (`file_object_name`) | `schema refresh` loses the link of file and object |
+    | one object declared twice, or named like a state table (`unique_object_names`) | a module silently takes the table of another |
+    | an object without the prefix of its module (`module_prefix`) | `schema refresh` silently deletes its file, exit 0 |
+    | an undefined or malformed `${VAR}` (`variables`) | fails in the middle of a deploy |
+    | `SET` in a SQL file (`no_set`) | the runner refuses it anyway; support is reconsidered in v0.2 |
+    | an alias used twice or not one word (`migration_aliases`) | an ambiguous takeover |
 
-  - `schema_lock` as an invariant: a module with `schema/` is installed only from its
-    lock (the unproven order without one goes). A module of migrations only needs none.
-  - **A point exemption in a migration:** `-- +modhouse allow <rule>: <reason>` on the
-    statement; policies keep exempting objects. A rule name that does not exist is a
-    config or validation error, in `exempt` too (a typo is silently ignored today).
+  - **A rule** is everything else. It has one setting, `level`: `error` fails `lint` and
+    `check`, `warning` is reported and does not fail them, `disabled` turns it off
+    (not `off`: YAML 1.1 tools such as PyYAML read it as `false`). The level is set once
+    per project. Rules never run in `install`, so they never stop a deploy.
+
+    ```yaml
+    rules:
+      layer_order: error              # short form: only the level
+      stream_consumed: disabled
+      raw_retention:                  # full form: the level next to the parameters
+        level: warning
+        min: 7 DAY
+    ```
+
+    `enabled` goes. There is no level per object and no flag that changes what fails.
+  - **An exception** only says "do not check here": `-- +modhouse allow <rule>: <reason>`
+    on a statement of a migration, `exempt` of a policy for a kind of object. A rule name
+    that does not exist is an error, in `exempt` too (a typo is silently ignored today).
+  - **Default levels:**
+
+    | Default | Rules |
+    |---|---|
+    | `error` | `on_cluster`, `idempotent_ddl`, `migration_order`, `destructive_change`, `rename_of_view_source`, `one_view_per_stream`, `alter_of_templated_object`, `hidden_secret`, `schema_lock_current`, `module_dependencies`, `module_visibility`, `no_foreign_writes`; of M0b: `replicated_on_cluster`, `duplicate_stream_group`, `mv_on_replace_rmv`, `name_case_collision`, `migration_rerun` |
+    | `warning` | `non_idempotent_statement`, `materialize_after_add`, `migration_flow_order`; of M0b: `stream_group_per_env`, `dict_query_qualified`, `file_encoding`, `empty_migration`, `down_roundtrip` |
+    | `disabled` | the data model, turned on by a project: `naming`, `layer_order`, `aggregate_target`, `stream_consumed`, `single_writer`, `unread_objects`, `raw_retention`, `stream_errors`, `public_documented`, `public_tested`, `public_contract` |
+
   - **Fixes of existing rules:**
     - `on_cluster` also checks migrations and repeatables (it sees `schema/` only). The
       list of verbs is checked first: `SYSTEM REFRESH VIEW` has no `ON CLUSTER`, and
       statements about an object placed on one replica (RMV) follow its policy;
-    - `idempotent_ddl`: a plain `CREATE VIEW` is an error; `RENAME`, `EXCHANGE` and
-      `INSERT` are warnings (a re-run from the first statement swaps the tables back or
-      duplicates rows, and they have no idempotent form);
-    - `materialize_after_add`: a warning, not raised for a table created by the same
-      new migrations (it has no old parts, and the advice is a heavy mutation);
+    - `idempotent_ddl` also covers a plain `CREATE VIEW`. A new rule
+      `non_idempotent_statement` reports `RENAME`, `EXCHANGE` and `INSERT` (a re-run from
+      the first statement swaps the tables back or duplicates rows, and they have no
+      idempotent form);
+    - `materialize_after_add`: not raised for a table created by the same new migrations
+      (it has no old parts, and the advice is a heavy mutation);
+    - `hidden_password` renamed `hidden_secret` (it is not only about passwords), and it
+      also reads `ALTER`, not only `CREATE`;
     - `rename_of_view_source`: `Up` sections only;
     - `aggregate_target`: the functions of the view against the target: `avg` into
       `SummingMergeTree` passes today. The facts come from the server through the lock;
@@ -165,9 +203,10 @@ which makes the levels and codes of the rules a public contract.
     - `unread_objects`: a reference of an engine counts as a read (a `_local` table
       behind `Distributed` is reported as dead today);
     - `stream_errors`: a set `*_skip_broken_messages` counts as handling bad messages;
-    - `raw_single_writer` merged into `single_writer` (one table was reported twice);
-    - `forbidden_names` moved into `naming`, `test_` out of its defaults (a business
-      table `test_results` is refused today);
+    - `raw_single_writer` merged into `single_writer` with a parameter `scope: raw | all`
+      (one table was reported twice);
+    - `forbidden_names` moved into `naming` as its parameter `forbidden`, `test_` out of
+      its defaults (a business table `test_results` is refused today);
     - `layer_dependencies` renamed `module_dependencies`: it checks the boundaries of
       modules, and `layer_order` checks layers.
   - **Moved from v0.2:**
@@ -186,8 +225,24 @@ which makes the levels and codes of the rules a public contract.
     the tests and the consistency had run too. No alias: there is no release to keep.
   - **Dropped from the plans:** `external_engines_tagged` (the default policy tags the
     streaming engines) and `single_consumer` (`one_view_per_stream`, then own rules).
+    Not taken, after the review of rules of other tools (2026-11-23): `Nullable` in a key
+    (the server refuses it by default), checks of codecs and engine settings (`schema
+    refresh` runs the DDL on a real server), coverage percentages and limits on `JOIN`s
+    (a matter of taste), freshness and quality of production data (monitoring), Kafka
+    consumers against partitions (only the broker knows them).
+  - **Kept despite doubts, each configurable by its level:**
+    - `one_view_per_stream`: an error by default, the loss of data is real, though two
+      views on one stream are common in existing schemas;
+    - `stream_consumed`, `single_writer`: disabled by default, an application may write into a stream
+      directly and several views into one table can be on purpose;
+    - `stream_errors`: besides `*_skip_broken_messages`, check on the matrix what mode
+      `stream` writes for a bad message without a view that reads `_error`. If it writes
+      rows of defaults, the rule also requires that handling;
+    - `public_tested`: counts a contract file of the module; scenarios and contracts of
+      a consuming module are Later.
   - Accepted when each finding of the review is a test that fails without its fix; every
-    rule has a class and a default level; a rule of style never stops `install`;
+    rule has a default level; no rule stops `install`; a project error cannot be
+    configured and stops every command before any change;
     `examples/shop`, the corpus and the adoption rehearsal pass or list each new finding with its
     reason; spec CONFIG, MODULE_FORMAT, TESTS_FORMAT and DESIGN ("Validation rules")
     updated; ci-local green.
@@ -208,9 +263,9 @@ which makes the levels and codes of the rules a public contract.
     object come from the server, never from a stale definition.
   - **`schema.lock` records the last migration it includes**, per module (a new lock
     version):
-    - `lint` and `modhouse check` report a migration the lock does not include, without
-      a database and whatever the `--base-ref` (the forgotten refresh). `install` does
-      not refuse it: a rule of CI;
+    - rule `schema_lock_current`: `lint` and `modhouse check` report a migration the lock
+      does not include, without a database and whatever the `--base-ref` (the forgotten
+      refresh). `install` does not refuse it;
     - refresh refuses a `REF` whose schema does not include its own migrations (pick an
       earlier ref) and a `REF` with migrations HEAD lacks (rebase the branch first).
   - **`DROP` and `RENAME` by a migration:** the file of a dropped object is removed, a
@@ -241,6 +296,34 @@ which makes the levels and codes of the rules a public contract.
     the migrated database; the corpus, `examples/shop` and the adoption rehearsal pass; the time
     of refresh on the rehearsal schema is measured before and after; spec CLI and
     MODULE_FORMAT, DESIGN ("Schema refresh") and the playbook updated; ci-local green.
+- **M0b. New rules and checks** (decided 2026-11-23, after a review of the rules of other
+  ClickHouse tools, dbt and SQLMesh). Each catches a concrete breakage; its fact comes
+  from the server or the lock and is tested on the matrix before the rule is written.
+  Each has a level (M0); the default levels are listed there.
+  - `file_encoding`: a SQL file is valid UTF-8. Not a project error: the server executed
+    a migration with invalid UTF-8 in a literal (26.8).
+  - `empty_migration`: a migration without statements (it is executed and journaled).
+  - `name_case_collision`: names that differ only in case. The server accepts them; their
+    files collide on the case-insensitive file systems of macOS and Windows.
+  - **Public objects of a module:** an optional `public:` list in `module.yaml`, checked by
+    `module_dependencies`. With it, other modules read only the objects listed; without
+    it the module stays open.
+  - `replicated_on_cluster`: a MergeTree-family table on a cluster is `Replicated*`.
+  - `stream_group_per_env`: the consumer group of a stream depends on the environment
+    (only what the DDL shows: a group inside a named collection is not visible).
+  - `duplicate_stream_group`: two stream tables of the project with one topic and group
+    silently share the messages.
+  - `mv_on_replace_rmv`: no materialized view on the target of an RMV without `APPEND`.
+  - `dict_query_qualified`: the tables in the `QUERY` of a dictionary name their
+    database, or it loads only for a user whose default database matches.
+  - `migration_rerun`: `modhouse check` runs each new migration twice, with the same
+    schema after it: tests the model of re-running a failed migration. Its cost in CI is
+    measured.
+  - `down_roundtrip`: `Up → Down → Up` of new migrations that have `Down`: the schema returns to the
+    base, then to HEAD. `rollback --last-run` (M2) relies on `Down`. The schema only.
+  - Accepted when each rule has a violating and a passing golden case and a test of its
+    server fact; examples, corpus and adoption rehearsal pass or list each new finding; spec CONFIG,
+    MODULE_FORMAT, TESTS_FORMAT and DESIGN updated; ci-local green.
 
 ### v0.1 integration — modhouse called by programs (before the v0.1.0 release)
 
@@ -264,8 +347,7 @@ changes before the release, while no released version has to stay compatible.
   - `messages`: every `error` and `warning` of the run and the `info` notes of the checks,
     each with a code and its place. `--log-level` filters stderr only, so the document
     does not depend on it (warnings exist only in the log today).
-  - Every violation has a level. `--fail-on error|warning` (default `error`, so a new
-    warning of an updated modhouse does not break a pipeline) decides what exits 2.
+  - Every violation has the level of its rule (M0): `error` exits 2, `warning` does not.
   - Every command answers in JSON, `version`, `unlock`, `new migration`, `migration
     rebase` and usage errors (a bad flag, before the command runs) included.
   - `MODHOUSE_FORMAT` sets the format once for a pipeline. The behaviour never depends on
@@ -348,7 +430,7 @@ changes before the release, while no released version has to stay compatible.
 
 ### v0.1 final passes — hardening and refactoring (before the v0.1.0 release)
 
-Added 2026-11-23. They run after every functional change of v0.1 (M0, M0a, M1–M6), in this order:
+Added 2026-11-23. They run after every functional change of v0.1 (M0, M0a, M0b, M1–M6), in this order:
 the hardening adds the tests that then guard the refactoring. A new feature found to be
 needed goes before them, or into v0.2.
 
@@ -399,7 +481,7 @@ needed goes before them, or into v0.2.
     engines, columns, references with who confirmed each, comments, aggregates) — the
     public interface for tools in any language, instead of a public Go API;
   - `validate` on a bare folder of SQL without `modhouse.yaml` and modules: the rules
-    that need no layout (`on_cluster`, `idempotent_ddl`, `no_set`, `hidden_password`,
+    that need no layout (`on_cluster`, `idempotent_ddl`, `no_set`, `hidden_secret`,
     `materialize_after_add`, `rename_of_view_source`) for projects migrating with
     another tool;
   - `modhouse docs`: lineage and documentation from `schema.lock` (the graph by layer,
@@ -676,6 +758,14 @@ needed goes before them, or into v0.2.
   without the flag then fails. `install` should create the schema objects it
   no longer skips (idempotent `IF NOT EXISTS`), and `status` should show them as
   pending. Found in stage 7.
+- **Rule set `clickhouse-best-practices`** (decided 2026-11-23): turned on as one set,
+  each rule a warning by default and configurable as in M0: a `JOIN` with a plain table in
+  an MV, a Replacing table read without `FINAL` / `argMax` / `GROUP BY`, partitions too
+  fine for the retention, `ORDER BY tuple()` of a fact table, an `ALTER` that rewrites
+  data against one that changes metadata (also in `plan`), long chains of views, many
+  views on one table, a dictionary without `LIFETIME`, money in `Float`, `DateTime`
+  without a time zone, promises of role prefixes (`dim_`, `fct_`, `agg_`). Separately:
+  the owner of a module, declared consumers, versions of public objects.
 - **Own rules as configuration** (decided 2026-11-14, instead of Go rules): under
   `rules.custom` in `modhouse.yaml`.
   - *A query over the catalog* (the main kind): run by `modhouse check` after the
@@ -848,9 +938,10 @@ Each stage ends with green CI and the listed acceptance criteria.
 | H14 | Corpus depth: shards, every kind (after the release) | the rest of the coverage gaps of H9 ([CORPUS.md](research/CORPUS.md), "Coverage"). **(a) ClickHouse's own tests as a corpus:** `tests/queries/0_stateless/*.sql` of ClickHouse/ClickHouse (Apache-2.0) at a pinned commit, filtered to files that create refreshable views, Distributed / Buffer / Merge tables, parameterised views, dictionaries with several source kinds, S3Queue, and that expect no error; each kept file is one schema of the corpus (the steps of `TestCorpus`), a list of the files kept and the reason for each excluded one. **(b) Schemas generated by their own migrator:** PostHog or Sentry Snuba (Kafka, Distributed over Replicated, many MVs) installed by its own tool in Docker on a cluster of **2 shards × 2 replicas** (the topology of v0.2), then `dump` of the live database instead of SQL files; inserts through Distributed read back on both shards. Also: the corpus across releases (lock written on 26.10, adopt on 25.5). **From the ClickHouse source (SOURCE_INSIGHTS E):** the selection of (a) — about 348 `.sql` files after excluding `.sh`, `.sql.j2` and the tags `zookeeper`, `shard`, `distributed`, `stateful`, `replica`, `no-fasttest`, `use-rocksdb`; trailing `DROP`s cut, `SET` replayed, `-- { serverError }` statements stripped, the test clusters of `tests/config` added; the `CREATE`s newer releases refuse (empty `ORDER BY` of Replacing, `SOURCE(LIBRARY)`, `WINDOW VIEW`, duplicate `CONSTRAINT` names, …) as cases of a lock written on 25.5 and installed on 26.10 | every gap of the coverage table of CORPUS.md is exercised by a corpus schema or listed with its reason; (b) passes on the 2×2 cluster |
 | H15 | DWH layers and model checks (before the release) ✅ | decided 2026-11-15 ([DWH_LAYERS.md](research/DWH_LAYERS.md)): names promise a layer and a shape, CI checks the promise; **the server is the oracle**: every rule reads `schema.lock` and the config, never SQL text; a fact a rule needs is recorded into the lock by refresh from the server. **(0) Edges confirmed by the server:** refresh also checks scan ⊆ server (each scanned edge of a view / MV in its `DESCRIBE` `query_log.tables`, dictionary edges in `loading_dependencies_*`, `fires_on` / `to` in `dependencies_*` / `target_table`), the lock marks confirmed edges, layer rules use only them (unrecorded kinds of edges skipped with a warning, GUESSES). **(1) Layers by prefix:** `layers: {standard, order, prefixes, reads, require, public, external}` in modhouse.yaml, `layer:` in module.yaml; name composition `[module__][kind prefix][layer prefix]entity` (kind first: `v_stg_orders`, `mv_fct_orders`, `dict_dim_customers`); roles from the server: `source` (streaming / integration engines, dictionaries with outside sources, table functions, other databases), `sink` (a `TO` target with such an engine), pass-through (`Null`, `Buffer`); the layer of an object by role, prefix, module; MVs take their target's; rule `layer_order` on confirmed edges (incl. RMV `DEPENDS ON`), allowed reads by `order` or per layer `reads`, own target ignored; standard `recommended`. **(2) Model checks**, built in, off by default, parameters env-expandable: `aggregate_target` (lock fact `aggregates` from `EXPLAIN AST` and `system.functions`), `stream_consumed`, `raw_single_writer`, `single_writer`, `forbidden_names`, `unread_objects`, `public_contract` (`check --base-ref`: columns of public objects from `system.columns` of both scratch installs; a marked migration may break), `raw_retention` (TTL), `stream_errors` (`kafka_handle_error_mode`), `public_documented` (`COMMENT`), `public_tested`. Folders / tags and databases as layers, more standards, shape promises, superseded versions, writes of migrations across layers, actual reads and grants by layer, the `_local` / Distributed pair, lineage: Later | no rule reads SQL text: scan ⊆ server checked by refresh, confirmed edges marked, new lock facts (`aggregates`, comments, dictionary source, table functions) in the lock spec and GUESSES with tests on the matrix; config, roles and rules documented (CONFIG, MODULE_FORMAT, DESIGN, POLICY); golden tests per rule with the pitfalls of a data model (subquery `GROUP BY`, self-reading writers, sinks, `Null` fan-out, CTE names), integration tests for the facts and `public_contract`; examples/shop on `layers`; ci-local green **Outcome** (2026-11-15; the choices of the implementation in [DWH_LAYERS.md](research/DWH_LAYERS.md#decisions-for-v01-h15)): `schema.lock` version 5 lists the references the server did not confirm in `unconfirmed` (refresh confirms them by `DESCRIBE` → `query_log.tables`, `dependencies_*`, `loading_dependencies_*`, `target_table` and the `view_target` of the data-flow probe; a scanned reference the `DESCRIBE` does not read is a warning of refresh), records `table_functions` (`used_table_functions`) and `aggregates` (the server's `as_select`, its aggregate functions and combinators; `EXPLAIN AST` rejected); TTL, engine settings and COMMENT are clauses of the lock DDL; `layers` in `modhouse.yaml` and `layer` in `module.yaml`; roles source / sink / pass-through, and a table whose writer the server did not confirm skipped by the stream checks; `layer_order` on by default (nothing without `layers`); ten static model checks plus `public_contract` in `check consistency` (base columns read between the base and the head of the upgrade install, mark `-- +modhouse breaking <object>: <reason>`); `public_tested` counts contracts (scenarios: Later); notes of `validate` name what was not checked; GUESSES #60–#62; golden case `layers`, `TestRefreshConfirmsEdges`, `TestPublicContract`; examples/shop on `standard: recommended` with six checks |
 | P2 | Publication cleanup (before the release) ✅ | prepare the source tree for public sharing | initial source-tree check done 2026-11-17 |
-| M0 | Rules review (before the release) | three classes (invariants, safety, data model), point exemptions, fixes of the rules, `module_visibility`, `no_foreign_writes`, `destructive_change`, narrow `migration_flow_order`, `validate` renamed `lint` ([v0.1 rules](#v01-rules--what-a-rule-is-before-the-v010-release)) | each finding of the review is a test; a rule of style never stops `install`; invariants cannot be turned off; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
+| M0 | Rules review (before the release) | project errors, one `level` for every rule (`error`, `warning`, `disabled`), exceptions, fixes of the rules, `module_visibility`, `no_foreign_writes`, `destructive_change`, narrow `migration_flow_order`, `validate` renamed `lint` ([v0.1 rules](#v01-rules--what-a-rule-is-before-the-v010-release)) | each finding of the review is a test; no rule stops `install`; a project error cannot be configured; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
 | M0a | `schema refresh` hardening (before the release) | written files always proven, the last migration in `schema.lock`, `DROP` / `RENAME`, `EMPTY` and query settings kept, refusals of what it cannot model, bounded waits and cleanup, `ALTER` of objects with placeholders ([M0a](#v01-rules--what-a-rule-is-before-the-v010-release)) | each case of the review is a test; after a successful refresh a fresh install equals the migrated database; corpus, examples and adoption rehearsal pass; specs updated; ci-local green |
-| M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `--fail-on`, `MODHOUSE_FORMAT`, `check --only` / `--skip`, `--report json`, steps with an unknown outcome ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
+| M0b | New rules and checks (before the release) | `file_encoding`, `empty_migration`, `name_case_collision`, public objects of a module, `replicated_on_cluster`, `stream_group_per_env`, `duplicate_stream_group`, `mv_on_replace_rmv`, `dict_query_qualified`, `migration_rerun`, `down_roundtrip` ([M0b](#v01-rules--what-a-rule-is-before-the-v010-release)) | golden cases and a test of the server fact per rule; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
+| M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `check --only` / `--skip`, `--report json`, steps with an unknown outcome ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
 | M2 | Runs as units (before the release) | `run_id`, `rollback --last-run` / `--run` | a repeated rollback continues a partial one and never reverts an earlier deploy; ci-local green |
 | M3 | `install --to` (before the release) | an installed module up to a version | `plan` and the run agree; later migrations and repeatables do not run; bad states refused before any change; ci-local green |
 | M4 | Guide from db-migrator.go (before the release) | conversion, aliases, `adopt.previous`, rehearsal | the procedure run on a copy with a partly applied history |
@@ -870,7 +961,7 @@ refresh; done) and H12
 (added 2026-11-08: the behaviour of `schema refresh` and `modhouse check` are part of the
 public interface of `v0.1.0`; the corpus and the data checks of H13 run on the new
 refresh), H13a / H13b (data safety; before the release since the review of 2026-11-08), H15
-(DWH layers and model checks, added 2026-11-15), P2 (the cleanup for publication, added 2026-11-17), M0 (the review of the rules, added 2026-11-23), M0a (`schema refresh`, added 2026-11-23), M1–M6 (integration with programs and CI, added 2026-11-23), H16 and RF (the final hardening and refactoring, added 2026-11-23), then stage 10. H14 (corpus depth: shards, ClickHouse's own tests, PostHog / Snuba) after the release.
+(DWH layers and model checks, added 2026-11-15), P2 (the cleanup for publication, added 2026-11-17), M0 (the review of the rules, added 2026-11-23), M0a (`schema refresh`, added 2026-11-23), M0b (new rules and checks, added 2026-11-23), M1–M6 (integration with programs and CI, added 2026-11-23), H16 and RF (the final hardening and refactoring, added 2026-11-23), then stage 10. H14 (corpus depth: shards, ClickHouse's own tests, PostHog / Snuba) after the release.
 Functions / named collections (former H7) and the 2×2 topology (former H8) moved to v0.2:
 SQL functions and the full sharded matrix are outside the initial release scope.
 
