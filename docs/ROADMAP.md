@@ -390,7 +390,25 @@ which makes the levels and codes of the rules a public contract.
   passes while the function stays on the test server. An ordinary `DROP TABLE` or `RENAME
   TABLE` in a migration fails it with a misleading error, although the playbook says it
   removes the file.
-  - **The written files are always proven.** When anything changed, the written `schema/`
+  - **One proof, called from two places** (decided 2026-11-23, no new command). On 26.8 a
+    column added by hand to a schema file, with no migration: `schema refresh` exited 0
+    and left the file, `check consistency` exited 2, and `modhouse check` failed in `test`
+    and never ran `consistency`, so it named the wrong cause.
+    - `schema refresh` always ends with `schema(REF) + migrations == a fresh install of
+      the written schema`, over every object, also when no file changed. It is the
+      comparison of `check consistency`, moved to one place and called by both.
+    - **A hand edit is not overwritten:** a file that differs from what the migrations
+      give fails refresh (exit 2) with the diff and the advice to write a migration or
+      revert the edit, because rewriting it would silently lose the author's work.
+    - `modhouse check` runs the proof on its own, since CI cannot rely on the author having
+      run refresh, and **before the tests**: `lint`, `consistency`, `install`, `test`. Tests
+      do not run on a schema that is not proven, and a failure names the real cause.
+    - **Not taken:** a separate step or command that regenerates the schema in `check`
+      (`schema_lock_current` already finds a forgotten refresh in `lint`, without a
+      database), `check --fix` (it is `schema refresh && check`), a commit by a CI bot (a
+      write token next to the SQL of a pull request). A job that publishes the output of
+      refresh as a patch is a recipe of the example M6, not a feature.
+  - **The written files are always proven.** The written `schema/`
     is installed into a second scratch database and every object compared. The shortcut
     for a file "the install ran" goes: after `REPLACE TABLE`, which the history does not
     know, it kept the old file next to a new lock entry. `sqlfile.History` also learns
@@ -428,8 +446,8 @@ which makes the levels and codes of the rules a public contract.
     file and compares it with the migrated object.
   - Accepted when every case of the review is a test that fails without its fix, on both
     topologies; after any successful refresh a fresh install of the written schema equals
-    the migrated database; the corpus, `examples/shop` and the adoption rehearsal pass; the time
-    of refresh on the rehearsal schema is measured before and after; spec CLI and
+    the migrated database; a hand edit of a schema file fails refresh and fails `check`
+    in `consistency`, before `test`. The corpus and `examples/shop` pass; spec CLI and
     MODULE_FORMAT, DESIGN ("Schema refresh") and the playbook updated; ci-local green.
 - **M0b. New rules and checks** (decided 2026-11-23, after a review of the rules of other
   ClickHouse tools, dbt and SQLMesh). Each catches a concrete breakage; its fact comes
@@ -482,8 +500,8 @@ changes before the release, while no released version has to stay compatible.
     rebase` and usage errors (a bad flag, before the command runs) included.
   - `MODHOUSE_FORMAT` sets the format once for a pipeline. The behaviour never depends on
     detecting a CI from the environment.
-  - **Steps of `modhouse check`:** `--only` / `--skip` with `lint`, `install`, `test`,
-    `consistency`; without them every step, in order, as today. A pipeline runs them as
+  - **Steps of `modhouse check`:** `--only` / `--skip` with `lint`, `consistency`,
+    `install`, `test`; without them every step, in this order (M0a). A pipeline runs them as
     parallel jobs, each with its own ClickHouse; one process stays sequential.
     - `test` installs into its own scratch database, so `--only test` needs no separate
       `install`; skipping `install` while `test` is selected is a usage error;
@@ -1231,7 +1249,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | P2 | Publication cleanup (before the release) ✅ | prepare the source tree for public sharing | initial source-tree check done 2026-11-17 |
 | C0 | Groups of the CI (before the release) | `quick`, `commit`, `full`; `-race` in one environment; the commit rule changed ([C0](#v01-ci-groups-first-of-the-remaining-stages)) | each group runs by name, the workflows read the same groups, the times measured, a full run green |
 | M0 | Rules review (before the release) | a malformed section marker is a project error, `-- +modhouse up` / `down` the format (`+goose` still read); repeatable migrations removed from the code, a leftover directory is a project error; a DSN over HTTP refused; `Distributed` not hindered (probes stay in the scratch database, sharding does not fail a valid schema), a compose of 2 × 2 for 26.10 cluster, RMV placement (`one`, `one_per_shard`), synchronous state writes, project errors, one `level` for every rule (`error`, `warning`, `disabled`), exceptions, fixes of the rules, `module_visibility`, `no_foreign_writes`, `destructive_change`, `validate` renamed `lint` ([v0.1 rules](#v01-rules--what-a-rule-is-before-the-v010-release)) | each finding of the review is a test; no rule stops `install`; a project error cannot be configured; examples, corpus and adoption rehearsal pass or list new findings; specs updated; no spelling of a marker runs Down in `install`; no code path, flag, setting or state table of repeatables remains; an HTTP DSN stops every command before any statement; ci-local green |
-| M0a | `schema refresh` hardening (before the release) | written files always proven, the last migration in `schema.lock`, `DROP` / `RENAME`, `EMPTY` and query settings kept, refusals of what it cannot model, bounded waits and cleanup, `ALTER` of objects with placeholders ([M0a](#v01-rules--what-a-rule-is-before-the-v010-release)) | each case of the review is a test; after a successful refresh a fresh install equals the migrated database; corpus, examples and adoption rehearsal pass; specs updated; ci-local green |
+| M0a | `schema refresh` hardening (before the release) | written files always proven, the last migration in `schema.lock`, `DROP` / `RENAME`, `EMPTY` and query settings kept, refusals of what it cannot model, bounded waits and cleanup, `ALTER` of objects with placeholders ([M0a](#v01-rules--what-a-rule-is-before-the-v010-release)) | each case of the review is a test; after a successful refresh a fresh install equals the migrated database; corpus, examples and adoption rehearsal pass; specs updated; refresh always ends with the proof of `check consistency`, a hand edit fails it, `check` runs that proof before the tests; ci-local green |
 | M0b | New rules and checks (before the release) | `file_encoding`, `empty_migration`, `name_case_collision`, public objects of a module, `duplicate_stream_group`, `mv_on_replace_rmv`, `dict_query_qualified`, `down_roundtrip` ([M0b](#v01-rules--what-a-rule-is-before-the-v010-release)) | golden cases and a test of the server fact per rule; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
 | M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `check --only` / `--skip`, `--report json`, steps with an unknown outcome ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
 | T | Tests as files (before the release) | contracts, scenarios and tests of a migration as folders of SQL, CSV and JSONL compared as the server's text (over `http_url` with `wait_end_of_query`), `test --update`, e2e of the binary on `testscript` ([T](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | `examples/shop` in the new format, with a tested backfill; a typo in a fixture, a wrong row, an unstable query and a wrong backfill fail clearly; the same results on every release of the matrix; specs updated; ci-local green |
