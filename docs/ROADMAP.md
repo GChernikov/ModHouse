@@ -182,7 +182,7 @@ which makes the levels and codes of the rules a public contract.
       rare inline data with an unquoted `;` (not `begin`: ClickHouse has no transactions).
     - **`+goose` is still read**, with no change of files: rewriting a header changes the
       checksum, and an applied migration would count as edited. The two families are not
-      mixed in one file. `new migration`, the examples and the docs use `+modhouse`;
+      mixed in one file. The examples and the docs use `+modhouse`;
       `+goose` stays in the guide FROM_GOOSE.
     - Docs: MODULE_FORMAT, DESIGN, FROM_GOOSE, the playbook. Accepted when every spelling
       above stops `lint`, `plan` and `install` before any statement, and goose files
@@ -352,6 +352,25 @@ which makes the levels and codes of the rules a public contract.
     `check` is the whole CI of a project, `verify` compares a live database. `validate`
     read like a synonym of `verify` and of `check`, and a reader who ran it believed
     the tests and the consistency had run too. No alias: there is no release to keep.
+  - **The other names of commands, settled before M1 fixes them** (decided 2026-11-23, no
+    aliases):
+    - **`new migration` and `migration rebase` are removed**, with the groups `new` and
+      `migration` and `internal/project/newmigration.go`. Their names suggested that
+      modhouse generates the code of a migration, which it does not, and fewer commands are
+      better. A migration is a file its author creates
+      (`$(date -u +%Y%m%d%H%M%S)_add_discount.sql`); the docs give the name and the
+      markers. The errors of `migration_order` and of an out-of-order `install` name the
+      version to exceed and say to rename the file, with its `tests/migrations/<version>/`
+      after stage T.
+    - **`dump` becomes `schema dump`**, next to `schema refresh`.
+    - **`rollback VERSION` becomes `rollback --from VERSION`** (that version and newer, as
+      today). `install --to V` keeps V applied, and the bare `rollback V` read as "back to
+      V" while it reverts V too. The guide FROM_GOOSE maps `goose down-to V` to it by
+      mistake: goose keeps V, so the equivalent is `--from` with the version after V.
+    - **Not taken:** `adopt --dry-run` (`plan --adopt` already shows it, and a plain adopt
+      runs no SQL); `unlock` refusing a live lock (with `lock.ttl` of 1 h it is needed
+      right after a crash, while the lock still looks alive); `MODHOUSE_BASE_REF` (the ref
+      differs by situation: `HEAD`, `main`, the SHA of a pull request).
   - **Dropped from the plans:** `external_engines_tagged` (the default policy tags the
     streaming engines) and `single_consumer` (`one_view_per_stream`, then own rules).
     Not taken, after the review of rules of other tools (2026-11-23): `Nullable` in a key
@@ -507,20 +526,15 @@ changes before the release, while no released version has to stay compatible.
     each with a code and its place. `--log-level` filters stderr only, so the document
     does not depend on it (warnings exist only in the log today).
   - Every violation has the level of its rule (M0): `error` exits 2, `warning` does not.
-  - Every command answers in JSON, `version`, `unlock`, `new migration`, `migration
-    rebase` and usage errors (a bad flag, before the command runs) included.
+  - Every command answers in JSON, `version`, `unlock` and usage errors (a bad flag,
+    before the command runs) included.
   - `MODHOUSE_FORMAT` sets the format once for a pipeline. The behaviour never depends on
     detecting a CI from the environment.
-  - **Steps of `modhouse check`:** `--only` / `--skip` with `lint`, `consistency`,
-    `install`, `test`; without them every step, in this order (M0a). A pipeline runs them as
-    parallel jobs, each with its own ClickHouse; one process stays sequential.
-    - `test` installs into its own scratch database, so `--only test` needs no separate
-      `install`; skipping `install` while `test` is selected is a usage error;
-    - `--base-ref` is required only by the steps that compare history (`consistency`,
-      and the rules of `lint` that need it are skipped with a note without it), so
-      `--only test` runs on a shallow clone;
-    - a step not selected has the status `skipped` in the document (`not_run` stays for
-      a step after one that did not pass).
+  - **`modhouse check` always runs every step**, in the order of M0a. `--only` and `--skip`
+    (planned earlier) are dropped on 2026-11-23: a pipeline with parallel jobs, each with
+    its own ClickHouse, runs the commands themselves: `lint --base-ref`, `check consistency
+    --base-ref`, `install && test`. The last job needs no `--base-ref` and works on a
+    shallow clone (checked on 26.8). The cost is two JSON documents in that job.
   - `--report json=PATH` also writes the document to a file: a readable log and a
     machine artifact from one run.
   - `result` is the report of the command as today.
@@ -610,8 +624,10 @@ changes before the release, while no released version has to stay compatible.
     - **Not taken:** `SELECT formatRow('CSV', *) FROM (<query>)` over the native protocol.
       It rewrites the author's SQL, silently loses the row of `WITH TOTALS`, and cannot
       wrap `SHOW`, `DESCRIBE` or `EXISTS`.
-  - **`modhouse test --update`** writes the actual results, running each query twice and
-    refusing a result that differs.
+  - **`modhouse test --update`** writes the actual results of scenarios, running each
+    query twice and refusing a result that differs. **`check consistency --update`** does
+    the same for the tests of a migration, which only it runs. The full `check` has no
+    such flag: it is what CI runs, and CI writes no files.
   - **Contracts** run `DESCRIBE` of the object, or of the query in `.sql` for a
     parameterised view: it proves that the object compiles and gives the types in one
     step. Declared columns must exist with exactly that type; others are allowed. A
@@ -626,6 +642,8 @@ changes before the release, while no released version has to stay compatible.
       the folder stays as documentation, because `given/` fits the schema of its time.
     - It catches only what the author put into `given/`. Without `--base-ref` these tests
       are skipped with a note.
+    - A folder whose version has no migration in the module is a project error: a
+      migration renamed by hand must not silently lose its test.
     - In v0.2: `--all-migration-tests`, checks after `Down`, rule `data_migration_test`.
   - **e2e of modhouse itself:** `testscript` (`.txtar`: the commands, the project files
     and the expected output in one file) under `go test`, on the real binary against a
@@ -713,7 +731,7 @@ changes before the release, while no released version has to stay compatible.
     (`docker compose up --wait`), `modhouse install` (`--skip-tag external` without a
     broker), then the tests of the application (e.g. Behat) against that database. The
     application loads and cleans its own data.
-  - `modhouse check` with `--only` as parallel jobs next to them.
+  - `lint`, `check consistency` and `install && test` as parallel jobs next to them.
   - Modules in the repository of the application, or in another one: an image `FROM`
     the modhouse image with the modules copied in, run as an init container.
   - Accepted when the example is walked through by hand on the release candidate: a
@@ -800,7 +818,7 @@ needed goes before them, or into v0.2.
     lock format; pinned by `architecture_test.go` (done 2026-11-16: `ddl` and `sqlfile` no
     longer import `project`, the kinds of objects are `internal/kind`, and the test is a
     list of layers in which the server's stack knows no project);
-  - `modhouse catalog --json`: the snapshot as a documented JSON format (objects, kinds,
+  - `modhouse catalog --format json`: the snapshot as a documented JSON format (objects, kinds,
     engines, columns, references with who confirmed each, comments, aggregates) — the
     public interface for tools in any language, instead of a public Go API;
   - `validate` on a bare folder of SQL without `modhouse.yaml` and modules: the rules
@@ -846,7 +864,7 @@ needed goes before them, or into v0.2.
     the module recorded after the tail). A missing edge of the graph becomes a flaky
     failure instead of a hidden one: the proof of order of `schema refresh` guards it.
     The connection pool holds at least N connections; the lock and its heartbeat are
-    unchanged. `install.parallel: 1` (and `--parallel 1`) keeps the sequential install.
+    unchanged. `install.parallel: 1` keeps the sequential install.
   - **Tests:** the order of every level (a statement of level k+1 starts after every
     statement of level k ended, from `system.query_log`); a failure in the middle of a
     level (the others of the level finish, nothing of the next starts, a re-run
@@ -1296,16 +1314,16 @@ Each stage ends with green CI and the listed acceptance criteria.
 | H15 | DWH layers and model checks (before the release) ✅ | decided 2026-11-15 ([DWH_LAYERS.md](research/DWH_LAYERS.md)): names promise a layer and a shape, CI checks the promise; **the server is the oracle**: every rule reads `schema.lock` and the config, never SQL text; a fact a rule needs is recorded into the lock by refresh from the server. **(0) Edges confirmed by the server:** refresh also checks scan ⊆ server (each scanned edge of a view / MV in its `DESCRIBE` `query_log.tables`, dictionary edges in `loading_dependencies_*`, `fires_on` / `to` in `dependencies_*` / `target_table`), the lock marks confirmed edges, layer rules use only them (unrecorded kinds of edges skipped with a warning, GUESSES). **(1) Layers by prefix:** `layers: {standard, order, prefixes, reads, require, public, external}` in modhouse.yaml, `layer:` in module.yaml; name composition `[module__][kind prefix][layer prefix]entity` (kind first: `v_stg_orders`, `mv_fct_orders`, `dict_dim_customers`); roles from the server: `source` (streaming / integration engines, dictionaries with outside sources, table functions, other databases), `sink` (a `TO` target with such an engine), pass-through (`Null`, `Buffer`); the layer of an object by role, prefix, module; MVs take their target's; rule `layer_order` on confirmed edges (incl. RMV `DEPENDS ON`), allowed reads by `order` or per layer `reads`, own target ignored; standard `recommended`. **(2) Model checks**, built in, off by default, parameters env-expandable: `aggregate_target` (lock fact `aggregates` from `EXPLAIN AST` and `system.functions`), `stream_consumed`, `raw_single_writer`, `single_writer`, `forbidden_names`, `unread_objects`, `public_contract` (`check --base-ref`: columns of public objects from `system.columns` of both scratch installs; a marked migration may break), `raw_retention` (TTL), `stream_errors` (`kafka_handle_error_mode`), `public_documented` (`COMMENT`), `public_tested`. Folders / tags and databases as layers, more standards, shape promises, superseded versions, writes of migrations across layers, actual reads and grants by layer, the `_local` / Distributed pair, lineage: Later | no rule reads SQL text: scan ⊆ server checked by refresh, confirmed edges marked, new lock facts (`aggregates`, comments, dictionary source, table functions) in the lock spec and GUESSES with tests on the matrix; config, roles and rules documented (CONFIG, MODULE_FORMAT, DESIGN, POLICY); golden tests per rule with the pitfalls of a data model (subquery `GROUP BY`, self-reading writers, sinks, `Null` fan-out, CTE names), integration tests for the facts and `public_contract`; examples/shop on `layers`; ci-local green **Outcome** (2026-11-15; the choices of the implementation in [DWH_LAYERS.md](research/DWH_LAYERS.md#decisions-for-v01-h15)): `schema.lock` version 5 lists the references the server did not confirm in `unconfirmed` (refresh confirms them by `DESCRIBE` → `query_log.tables`, `dependencies_*`, `loading_dependencies_*`, `target_table` and the `view_target` of the data-flow probe; a scanned reference the `DESCRIBE` does not read is a warning of refresh), records `table_functions` (`used_table_functions`) and `aggregates` (the server's `as_select`, its aggregate functions and combinators; `EXPLAIN AST` rejected); TTL, engine settings and COMMENT are clauses of the lock DDL; `layers` in `modhouse.yaml` and `layer` in `module.yaml`; roles source / sink / pass-through, and a table whose writer the server did not confirm skipped by the stream checks; `layer_order` on by default (nothing without `layers`); ten static model checks plus `public_contract` in `check consistency` (base columns read between the base and the head of the upgrade install, mark `-- +modhouse breaking <object>: <reason>`); `public_tested` counts contracts (scenarios: Later); notes of `validate` name what was not checked; GUESSES #60–#62; golden case `layers`, `TestRefreshConfirmsEdges`, `TestPublicContract`; examples/shop on `standard: recommended` with six checks |
 | P2 | Publication cleanup (before the release) ✅ | prepare the source tree for public sharing | initial source-tree check done 2026-11-17 |
 | C0 | Groups of the CI (before the release) | `quick`, `commit`, `full`; `-race` in one environment; the commit rule changed ([C0](#v01-ci-groups-first-of-the-remaining-stages)) | each group runs by name, the workflows read the same groups, the times measured, a full run green |
-| M0 | Rules review (before the release) | a malformed section marker is a project error, `-- +modhouse up` / `down` the format (`+goose` still read); repeatable migrations removed from the code, a leftover directory is a project error; a DSN over HTTP refused; a cosmetic edit of an applied migration passes and `reapply` refuses it; `Distributed` not hindered (probes stay in the scratch database, sharding does not fail a valid schema), a compose of 2 × 2 for 26.10 cluster, RMV placement (`one`, `one_per_shard`), synchronous state writes, project errors, one `level` for every rule (`error`, `warning`, `disabled`), exceptions, fixes of the rules, `module_visibility`, `no_foreign_writes`, `destructive_change`, `validate` renamed `lint` ([v0.1 rules](#v01-rules--what-a-rule-is-before-the-v010-release)) | each finding of the review is a test; no rule stops `install`; a project error cannot be configured; examples, corpus and adoption rehearsal pass or list new findings; specs updated; no spelling of a marker runs Down in `install`; no code path, flag, setting or state table of repeatables remains; an HTTP DSN stops every command before any statement; a comment added to an applied migration loses no data; ci-local green |
+| M0 | Rules review (before the release) | a malformed section marker is a project error, `-- +modhouse up` / `down` the format (`+goose` still read); repeatable migrations removed from the code, a leftover directory is a project error; a DSN over HTTP refused; a cosmetic edit of an applied migration passes and `reapply` refuses it; `Distributed` not hindered (probes stay in the scratch database, sharding does not fail a valid schema), a compose of 2 × 2 for 26.10 cluster, RMV placement (`one`, `one_per_shard`), synchronous state writes, project errors, one `level` for every rule (`error`, `warning`, `disabled`), exceptions, fixes of the rules, `module_visibility`, `no_foreign_writes`, `destructive_change`, `validate` renamed `lint`, `dump` renamed `schema dump`, `rollback --from`, `new migration` and `migration rebase` removed ([v0.1 rules](#v01-rules--what-a-rule-is-before-the-v010-release)) | each finding of the review is a test; no rule stops `install`; a project error cannot be configured; examples, corpus and adoption rehearsal pass or list new findings; specs updated; no spelling of a marker runs Down in `install`; no code path, flag, setting or state table of repeatables remains; an HTTP DSN stops every command before any statement; a comment added to an applied migration loses no data; ci-local green |
 | M0a | `schema refresh` hardening (before the release) | written files always proven, the last migration in `schema.lock`, `DROP` / `RENAME`, `EMPTY` and query settings kept, refusals of what it cannot model, bounded waits and cleanup, `ALTER` of objects with placeholders ([M0a](#v01-rules--what-a-rule-is-before-the-v010-release)) | each case of the review is a test; after a successful refresh a fresh install equals the migrated database; corpus, examples and adoption rehearsal pass; specs updated; refresh always ends with the proof of `check consistency`, a hand edit fails it, `check` runs that proof before the tests; ci-local green |
 | M0b | New rules and checks (before the release) | `file_encoding`, `empty_migration`, `name_case_collision`, public objects of a module, `duplicate_stream_group`, `mv_on_replace_rmv`, `dict_query_qualified`, `down_roundtrip` ([M0b](#v01-rules--what-a-rule-is-before-the-v010-release)) | golden cases and a test of the server fact per rule; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
-| M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `check --only` / `--skip`, `--report json`, steps with an unknown outcome ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
-| T | Tests as files (before the release) | contracts, scenarios and tests of a migration as folders of SQL, CSV and JSONL compared as the server's text (over `http_url` with `wait_end_of_query`), `test --update`, e2e of the binary on `testscript` ([T](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | `examples/shop` in the new format, with a tested backfill; a typo in a fixture, a wrong row, an unstable query and a wrong backfill fail clearly; the same results on every release of the matrix; specs updated; ci-local green |
+| M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `--report json`, steps with an unknown outcome ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
+| T | Tests as files (before the release) | contracts, scenarios and tests of a migration as folders of SQL, CSV and JSONL compared as the server's text (over `http_url` with `wait_end_of_query`), `test --update`, `check consistency --update`, e2e of the binary on `testscript` ([T](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | `examples/shop` in the new format, with a tested backfill; a typo in a fixture, a wrong row, an unstable query and a wrong backfill fail clearly; the same results on every release of the matrix; specs updated; ci-local green |
 | M2 | Runs as units (before the release) | `run_id`, `rollback --last-run` / `--run`, a trace of the statements of a migration read from the server | a repeated rollback continues a partial one and never reverts an earlier deploy; the trace is right with a host down, a killed client and `log_queries = 0`, and never changes the outcome; ci-local green |
 | M3 | `install --to` (before the release) | an installed module up to a version | `plan` and the run agree; later migrations do not run; bad states refused before any change; ci-local green |
 | M4 | Guide from db-migrator.go (before the release) | conversion, aliases, `adopt.previous`, rehearsal | the procedure run on a copy with a partly applied history |
 | M5 | CI reports (before the release) | `--report junit` / `gitlab-codequality`, `--format github` over the messages of M1 | the reports of a failing `modhouse check` pass their schemas and name the same findings as the JSON document; spec CLI updated; ci-local green |
-| M6 | Example for another project (before the release) | ClickHouse in compose, own config, `install` and the tests of an application, `check --only` as parallel jobs, an init container; not in the CI of modhouse | walked through by hand on the release candidate: an application container reads the database after `install` |
+| M6 | Example for another project (before the release) | ClickHouse in compose, own config, `install` and the tests of an application, `lint`, `check consistency` and `install && test` as parallel jobs, an init container; not in the CI of modhouse | walked through by hand on the release candidate: an application container reads the database after `install` |
 | M7 | Databases with engine `Replicated` (before the release) | `topology.mode: replicated` from 26.3, files with `ON CLUSTER` unchanged, one journal for all shards, a scratch database of the same engine, unfinished DDL from the log of the database, RMV placement ([M7](#v01-replicated-databases-before-the-v010-release)) | the whole cycle on 2 × 2 from different shards, a replica down, concurrent runs; two new environments; specs updated; ci-local green |
 | H16 | Final hardening (before the release) | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M7 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
 | RF | Refactoring (before the release) | review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; adoption rehearsal and ci-local green |
