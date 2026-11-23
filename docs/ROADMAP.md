@@ -290,9 +290,9 @@ which makes the levels and codes of the rules a public contract.
     rules:
       layer_order: error              # short form: only the level
       stream_consumed: disabled
-      raw_retention:                  # full form: the level next to the parameters
+      single_writer:                  # full form: the level next to the parameters
         level: warning
-        min: 7 DAY
+        scope: raw
     ```
 
     `enabled` goes. There is no level per object and no flag that changes what fails.
@@ -305,7 +305,7 @@ which makes the levels and codes of the rules a public contract.
     |---|---|
     | `error` | `on_cluster`, `idempotent_ddl`, `migration_order`, `destructive_change`, `rename_of_view_source`, `alter_of_templated_object`, `hidden_secret`, `schema_lock_current`, `module_dependencies`, `module_visibility`, `no_foreign_writes`; of M0b: `mv_on_replace_rmv` |
     | `warning` | `non_idempotent_statement`, `materialize_after_add`, `one_view_per_stream`; of M0b: `duplicate_stream_group`, `name_case_collision`, `dict_query_qualified`, `file_encoding`, `empty_migration`, `down_roundtrip` |
-    | `disabled` | the data model, turned on by a project: `naming`, `layer_order`, `aggregate_target`, `stream_consumed`, `single_writer`, `unread_objects`, `raw_retention`, `stream_errors`, `public_documented`, `public_tested`, `public_contract` |
+    | `disabled` | the data model, turned on by a project: `naming`, `layer_order`, `aggregate_target`, `stream_consumed`, `single_writer`, `unread_objects`, `stream_errors`, `public_documented`, `public_tested`, `public_contract` |
 
   - **Fixes of existing rules:**
     - `on_cluster` also checks migrations (it sees `schema/` only). The
@@ -320,8 +320,6 @@ which makes the levels and codes of the rules a public contract.
     - `hidden_password` renamed `hidden_secret` (it is not only about passwords), and it
       also reads `ALTER`, not only `CREATE`;
     - `rename_of_view_source`: `Up` sections only;
-    - `raw_retention`: a `min` that does not parse is a config error; only a TTL that
-      deletes rows counts (not `TO VOLUME` / `TO DISK`);
     - `unread_objects`: a reference of an engine counts as a read (a `_local` table
       behind `Distributed` is reported as dead today);
     - `stream_errors`: a set `*_skip_broken_messages` counts as handling bad messages;
@@ -358,7 +356,15 @@ which makes the levels and codes of the rules a public contract.
     - `migration_flow_order`: the order of statements in a migration can be on purpose,
       and the text does not tell it from a mistake; order C covers an install;
     - functions of a view against the engine of its target in `aggregate_target`: a table
-      of guesses about compatibility. The rule stays as it is.
+      of guesses about compatibility. The rule stays as it is;
+    - `raw_retention`, **removed from the code** with its parsing of `TTL` and intervals
+      (`ttl`, `parseInterval`, `unitSeconds`, `isRaw`, about 100 lines), its parameters,
+      test data and docs (CONFIG, DESIGN, POLICY, DWH_LAYERS, GUESSES). A raw layer without
+      `TTL` is often right (replay, audit), retention is a decision of the business, and
+      it can be done without `TTL` (`DROP PARTITION` on a schedule). On the DDL of 26.10
+      the rule passed a `TTL` that only moves or recompresses rows or deletes some of them,
+      and failed a valid `TO VOLUME` after 1 day with `DELETE` after 365 under `min: 7 DAY`.
+      A project that requires a `TTL` writes it as an own rule (v0.2, "Own rules").
   - **Kept despite doubts, each configurable by its level:**
     - `one_view_per_stream`: a warning by default: a later view can miss the backlog, but
       two views on one stream are common in working schemas;
