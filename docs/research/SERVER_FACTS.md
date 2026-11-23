@@ -1,0 +1,787 @@
+# What ClickHouse itself exposes: dependency, validation and DDL facts
+
+Status: experimental research, 2026-11-04/05. No modhouse code was changed. What the
+ClickHouse source says beyond these probes: [SOURCE_INSIGHTS.md](SOURCE_INSIGHTS.md).
+
+The question: can the server be the oracle for modhouse in place of its own guesses? Today modhouse
+guesses in three places:
+
+- it orders objects alphabetically within a phase;
+- it regex-parses `EXPLAIN QUERY TREE` text to find view/MV dependencies (`internal/ddl/deps.go`);
+- it hashes normalised `SHOW CREATE` output (`internal/ddl/normalise.go`).
+
+## Setup
+
+Four single-node containers ran from `clickhouse/clickhouse-server:<tag>`:
+
+| tag    | `version()`  |
+|--------|--------------|
+| 24.8   | 24.8.14.39   |
+| 25.3   | 25.3.14.14   |
+| 25.8   | 25.8.33.6    |
+| latest | 26.10.3.7    |
+
+Each container ran like this:
+
+```
+docker run -d --name chprobe-<v> -p 491xx:9000 -p 492xx:8123 -e CLICKHOUSE_SKIP_USER_SETUP=1 \
+  -v .../config.d/probe.xml:/etc/clickhouse-server/config.d/probe.xml \
+  -v .../users.d/probe.xml:/etc/clickhouse-server/users.d/probe.xml clickhouse/clickhouse-server:<v>
+```
+
+`config.d/probe.xml` holds three things:
+
+- macros `cluster=probe_cluster`, `shard=01`, `replica=r1`;
+- a one-shard `remote_servers.probe_cluster` pointing at localhost;
+- an embedded keeper on 9181, used as `zookeeper`.
+
+Later it also got `<display_secrets_in_show_and_select>1</display_secrets_in_show_and_select>`, which needs a restart. `users.d/probe.xml` gives `default` the `access_management`, `named_collection_control`, `show_named_collections` and `show_named_collections_secrets` permissions.
+
+Statements ran one at a time with `docker exec chprobe-<v> clickhouse-client [--setting=..] -q "<stmt>"`. Probes were tagged with `--log_comment probe:<tag>` and found again in `system.query_log` after `SYSTEM FLUSH LOGS`. Every container has been removed since.
+
+### Model (database `m`), created in this order on every version
+
+The client ran with `--allow_experimental_refreshable_materialized_view=1`, which 24.8 needs.
+
+```sql
+CREATE DATABASE IF NOT EXISTS m;
+CREATE TABLE m.t_src (id UInt64, k String, v Float64) ENGINE = MergeTree ORDER BY id;
+CREATE TABLE m.t_dict_src (id UInt64, name String) ENGINE = MergeTree ORDER BY id;
+CREATE DICTIONARY m.dict_t (id UInt64, name String) PRIMARY KEY id SOURCE(CLICKHOUSE(DB 'm' TABLE 't_dict_src')) LIFETIME(0) LAYOUT(HASHED());
+CREATE VIEW m.v_dict_src AS SELECT id, upper(name) AS name FROM m.t_dict_src;
+CREATE DICTIONARY m.dict_v (id UInt64, name String) PRIMARY KEY id SOURCE(CLICKHOUSE(DB 'm' TABLE 'v_dict_src')) LIFETIME(0) LAYOUT(FLAT());
+CREATE DICTIONARY m.dict_secret (id UInt64, name String) PRIMARY KEY id SOURCE(CLICKHOUSE(DB 'm' TABLE 't_dict_src' USER 'default' PASSWORD 'secretpw')) LIFETIME(0) LAYOUT(HASHED());
+CREATE DICTIONARY m.dict_q (id UInt64, name String) PRIMARY KEY id SOURCE(CLICKHOUSE(QUERY 'SELECT id, name FROM m.t_dict_src')) LIFETIME(0) LAYOUT(HASHED());
+CREATE TABLE m.t_default (id UInt64, name String DEFAULT dictGet('m.dict_t', 'name', id)) ENGINE = MergeTree ORDER BY id;
+CREATE VIEW m.v1 AS SELECT id, k FROM m.t_src;
+CREATE VIEW m.v2 AS SELECT id FROM m.v1 WHERE id > 0;
+CREATE VIEW m.v_dictget AS SELECT id, dictGet('m.dict_v', 'name', id) AS n FROM m.t_src;
+CREATE VIEW m.v_dictfn AS SELECT * FROM dictionary('m.dict_t');
+CREATE VIEW m.pv AS SELECT id, k FROM m.t_src WHERE id = {p:UInt64};
+CREATE TABLE m.t_mv_target (id UInt64, k String) ENGINE = MergeTree ORDER BY id;
+CREATE MATERIALIZED VIEW m.mv_to TO m.t_mv_target AS SELECT id, k FROM m.t_src;
+CREATE MATERIALIZED VIEW m.mv_inner ENGINE = MergeTree ORDER BY id AS SELECT id, v FROM m.t_src;
+CREATE TABLE m.t_mv_chain_target (id UInt64) ENGINE = MergeTree ORDER BY id;
+CREATE MATERIALIZED VIEW m.mv_chain TO m.t_mv_chain_target AS SELECT id FROM m.t_mv_target;
+CREATE MATERIALIZED VIEW m.mv_join TO m.t_mv_target AS SELECT s.id AS id, d.name AS k FROM m.t_src AS s INNER JOIN m.t_dict_src AS d ON s.id = d.id;
+CREATE TABLE m.t_rmv_a (id UInt64) ENGINE = MergeTree ORDER BY id;
+CREATE TABLE m.t_rmv_b (id UInt64) ENGINE = MergeTree ORDER BY id;
+CREATE MATERIALIZED VIEW m.rmv_a REFRESH EVERY 1 HOUR TO m.t_rmv_a AS SELECT id FROM m.t_src;
+CREATE MATERIALIZED VIEW m.rmv_b REFRESH EVERY 1 HOUR DEPENDS ON m.rmv_a TO m.t_rmv_b AS SELECT id FROM m.t_rmv_a;
+CREATE VIEW m.v_noanalyzer AS SELECT id FROM m.v1 SETTINGS allow_experimental_analyzer = 0;
+CREATE TABLE m.k_kafka (id UInt64, k String) ENGINE = Kafka SETTINGS kafka_broker_list = 'localhost:9092', kafka_topic_list = 'probe', kafka_group_name = 'probe', kafka_format = 'JSONEachRow';
+CREATE TABLE m.t_dist AS m.t_src ENGINE = Distributed('{cluster}', 'm', 't_src', rand());
+CREATE TABLE m.t_repl (id UInt64, n Nested(a UInt8, b String), lc LowCardinality(String), t DateTime64(3, 'UTC')) ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/m/t_repl', '{replica}') ORDER BY id;
+CREATE FUNCTION m_udf_double AS (x) -> x * 2;
+CREATE VIEW m.v_udf AS SELECT m_udf_double(id) AS d FROM m.t_src;
+CREATE NAMED COLLECTION nc_probe AS url = 'http://localhost:1/x.csv', format = 'CSV';
+CREATE NAMED COLLECTION nc_secret AS host = 'h', password = 'ncsecret';
+CREATE TABLE m.t_url_nc (id UInt64) ENGINE = URL(nc_probe);
+CREATE TABLE m.t_mysql (id UInt64) ENGINE = MySQL('localhost:3306', 'db', 'tbl', 'user', 'mysqlsecret');
+CREATE VIEW m.v_tf AS SELECT number FROM numbers(10);
+-- added later for type-printing tests:
+CREATE TABLE m.t_types (id UInt64, tp Tuple(a UInt8, b Array(Tuple(c String, d Nullable(Int32)))), mp Map(String, Tuple(x UInt8, y String)), j Nested(p UInt8, q String)) ENGINE = MergeTree ORDER BY id;
+CREATE TABLE m.t_nested0 (id UInt64, j Nested(p UInt8, q String)) ENGINE = MergeTree ORDER BY id;  -- with --flatten_nested=0
+```
+
+Every statement succeeded on all four versions. Two side findings came out of the first attempt:
+
+- **The Kafka engine table creates without a broker** on every version.
+- **`CREATE VIEW ... AS SELECT * FROM dictionary('m.dict_t')` loads the dictionary during CREATE.** In the first attempt `dict_t` had a wrong `PASSWORD`, and the CREATE VIEW failed with `Code: 516 Authentication failed` from the dictionary source on every version. So creating a view can depend on a dictionary source actually working.
+- A named collection holding a key that the consumer does not know (`password` on `URL(nc)`) fails at CREATE TABLE with code 36. That is not a dependency fact.
+
+---
+
+## Q1. Structured dependency columns in `system.tables`
+
+Columns whose names match `%depend%` or `%refer%` are the same on all four versions:
+`dependencies_database`, `dependencies_table`, `loading_dependencies_database`,
+`loading_dependencies_table`, `loading_dependent_database`, `loading_dependent_table`
+(all `Array(String)`). No version has a referential-dependency column.
+
+Other relevant columns, by version:
+
+| column | 24.8 | 25.3 | 25.8 | 26.10 |
+|---|---|---|---|---|
+| `as_select`, `create_table_query`, `engine_full` | yes | yes | yes | yes |
+| `parameterized_view_parameters` (e.g. `[('p','UInt64')]` for `pv`) | - | - | yes | yes |
+| `definer` | - | - | yes | yes |
+| `target_database`, `target_table` (MV/RMV target, incl. `.inner_id.<uuid>`) | - | - | - | yes |
+
+```sql
+SELECT name, engine,
+  arrayZip(dependencies_database, dependencies_table) AS deps,
+  arrayZip(loading_dependencies_database, loading_dependencies_table) AS load_deps,
+  arrayZip(loading_dependent_database, loading_dependent_table) AS load_dependents
+FROM system.tables WHERE database = 'm' ORDER BY name FORMAT TSV
+```
+
+Output on 24.8, with rows that are empty everywhere left out:
+
+```
+dict_q      Dictionary  []  [('m','t_dict_src')]  []
+dict_secret Dictionary  []  [('m','t_dict_src')]  []
+dict_t      Dictionary  []  [('m','t_dict_src')]  [('m','t_default')]
+dict_v      Dictionary  []  [('m','v_dict_src')]  []
+t_default   MergeTree   []  [('m','dict_t')]      []
+t_dict_src  MergeTree   []  []                    [('m','dict_q'),('m','dict_secret'),('m','dict_t')]
+t_mv_target MergeTree   [('m','mv_chain')]        []  []
+t_src       MergeTree   [('m','mv_inner'),('m','mv_join'),('m','mv_to')]  []  []
+v_dict_src  View        []  []                    [('m','dict_v')]
+```
+
+These rows are all empty: every MV/RMV, `pv`, `v1`, `v2`, `v_dictget`, `v_dictfn`, `v_udf`, `v_noanalyzer`, `v_tf`, `k_kafka`, `t_dist`, `t_repl`, `t_url_nc`, `t_mysql`, `t_rmv_*`, `t_mv_chain_target` and the inner table.
+
+The 25.3, 25.8 and 26.10 outputs have the same content. Only the order of array elements differs, and it also changes after a restart (25.8 was restarted and compared). **The array order is not stable, so sort it.**
+
+Coverage:
+
+| relationship | exposed? | where |
+|---|---|---|
+| MV source table → MV | yes | `dependencies_*` on the **source** table lists the MVs (reverse direction) |
+| MV JOIN right-hand table → MV | **no** | `mv_join` appears only under `t_src`, not `t_dict_src` |
+| MV → TO target | no on 24.8–25.8; yes on 26.10 through `target_table` | |
+| MV chain (MV reading another MV's target) | yes, as source table → MV (`t_mv_target → mv_chain`) | |
+| Dictionary → its source (TABLE source, view source, **QUERY source**) | yes | `loading_dependencies_*` on the dictionary, and the reverse on the source |
+| Table `DEFAULT dictGet(...)` → dictionary | yes | `loading_dependencies_*` |
+| View → view, view → table | **no** | |
+| View with `dictGet` / `dictionary()` | **no** | |
+| SQL UDF use | **no** (the UDF is also inlined into stored DDL, see Q5) | |
+| RMV `DEPENDS ON` | **no** in `system.tables`. On 24.8 only, `system.view_refreshes.remaining_dependencies` showed `['m.rmv_a']` for `rmv_b` at that moment; the column is gone from 25.3 on | |
+| Distributed → local table, URL → named collection | **no** | |
+
+The server also enforces the dependencies it tracks on DROP, with `check_table_dependencies=1` as the default on every version:
+
+```
+DROP TABLE x.b2          -- b2 is a dictionary source  -> Code 630 HAVE_DEPENDENT_OBJECTS (all versions)
+DROP DICTIONARY x.db4    -- used by a DEFAULT dictGet  -> Code 630 (all versions)
+DROP TABLE x.b1          -- has a view on top          -> OK (not tracked)
+DROP TABLE x.b3          -- is an MV source            -> OK
+DROP TABLE x.tgt         -- is an MV TO target         -> OK
+```
+
+## Q2. `system.query_log` structured columns
+
+The available columns:
+
+- All versions: `databases`, `tables`, `columns`, `partitions`, `projections`, `views`, `used_aggregate_functions`, `used_aggregate_function_combinators`, `used_database_engines`, `used_data_type_families`, `used_dictionaries`, `used_formats`, `used_functions`, `used_storages`, `used_table_functions`, `used_row_policies`, `used_privileges`.
+- From 25.8: also `used_executable_user_defined_functions` and `used_sql_user_defined_functions`.
+- 26.10: also `used_number_of_joins`, `used_join_algorithms`, `used_join_kinds` and `used_join_strictness`.
+
+### (a) CREATE statements themselves
+
+```sql
+SYSTEM FLUSH LOGS;
+SELECT <object>, tables, views, used_dictionaries, used_functions, used_table_functions
+FROM system.query_log WHERE type='QueryFinish' AND query_kind='Create' AND ...
+```
+
+On all versions, `tables` holds **only the created object**. One exception is `CREATE TABLE m.t_dist AS m.t_src` → `['m.t_dist','m.t_src']`.
+
+- `views` and `used_dictionaries` are always empty.
+- `used_functions` lists function names, for example `v_dictget` → `['dictGet']` and `t_default` → `['_CAST','dictGet']`.
+- `v_udf` logs `['multiply']`: the UDF is already expanded.
+- `used_table_functions` works, for example `['dictionary']` and `['numbers']`.
+- On 25.8 and 26.10, `used_sql_user_defined_functions` = `['m_udf_double']` for `CREATE VIEW m.v_udf`. **This is the only place the server records that a view uses a UDF.**
+
+**CREATE logging does not give a view's or MV's sources.**
+
+### (b) Probes
+
+Each probe ran once per version. Results are identical on all four versions unless noted.
+
+| tag | query | `tables` | `used_dictionaries` | notes |
+|---|---|---|---|---|
+| sel_v2 | `SELECT * FROM m.v2 LIMIT 0` | `['m.t_src','m.v1','m.v2']` | [] | transitive closure, flat; direct and indirect not separated |
+| sel_v_noanalyzer | `SELECT * FROM m.v_noanalyzer LIMIT 0` | `['m.t_src','m.v1','m.v_noanalyzer']` | [] | **works on all versions incl. 25.x** |
+| sel_pv | `SELECT * FROM m.pv(p = 1) LIMIT 0` | `['m.pv','m.t_src']` | [] | parameter value needed |
+| sel_v_dictget | `SELECT * FROM m.v_dictget LIMIT 0` | `['m.t_src','m.v_dictget']` | **[]** | `used_functions=['dictGet']`; no dictionary name |
+| sel1_v_dictget | same, `LIMIT 1` with 1 row in `t_src` | same | `['m.dict_v']` | dictionary names appear only when it is actually called on rows |
+| sel_v_dictfn | `SELECT * FROM m.v_dictfn LIMIT 0` | `['_table_function.dictionary','m.v_dictfn']` | `['m.dict_t']` | |
+| sel_v_tf | `SELECT * FROM m.v_tf LIMIT 0` | `['_table_function.numbers','m.v_tf']` | | `used_table_functions=['numbers']` |
+| sel_v_udf | `SELECT * FROM m.v_udf LIMIT 0` | `['m.t_src','m.v_udf']` | | `used_functions=['multiply']`, `used_sql_user_defined_functions=[]` (25.8+) |
+| sel_mvjoin_q | the MV's SELECT run with `LIMIT 0` | `['m.t_dict_src','m.t_src']` | | both join sides |
+| sel_mv_chain / sel_mv_inner | `SELECT * FROM m.mv_chain LIMIT 0` | `['m.mv_chain']` | | the MV's own select or target is not listed |
+| sel_dist | `SELECT * FROM m.t_dist LIMIT 0` | `['m.t_dist','m.t_src']` | | the local table is listed |
+| desc_v2 | `DESCRIBE TABLE m.v2` | [] | | |
+| desc_sub_v2 | `DESCRIBE (SELECT * FROM m.v2)` | `['m.t_src','m.v1','m.v2']` | | no execution |
+| exp_v2 / exp_plan_json_v2 / exp_estimate_v2 | `EXPLAIN [PLAN json=1 / ESTIMATE] SELECT * FROM m.v2` | `['m.t_src','m.v1','m.v2']` | | |
+| exp_plan_v_noanalyzer | `EXPLAIN PLAN json = 1 SELECT * FROM m.v_noanalyzer` | `['m.t_src','m.v1','m.v_noanalyzer']` | | works on all versions |
+| exp_qt / exp_syntax / exp_ast | `EXPLAIN QUERY TREE / SYNTAX / AST SELECT * FROM m.v2` | **[]** | | these do not log tables |
+| INSERT INTO m.t_src | | `[inner, t_dict_src, t_mv_chain_target, t_mv_target, t_src]` | | `views=['m.mv_chain','m.mv_inner','m.mv_join','m.mv_to']` |
+
+`async_insert` defaults to 1 on 26.10. There, the `Insert` row has `tables=['m.t_src']` and `views=[]`, and the pushed-to views are logged on a separate `query_kind='AsyncInsertFlush'` row.
+
+Conclusion for Q2: `DESCRIBE (SELECT ...)`, `EXPLAIN PLAN` and `SELECT ... LIMIT 0` log a reliable **transitive table set**, including through analyzer-off views, on all versions. They do not log dictionaries used only through `dictGet` (that needs real rows), UDFs used from views, or the MV/RMV target.
+
+## Q3. EXPLAIN variants as a source of referenced objects
+
+These ran on the raw view text, the way modhouse would pass it:
+
+| query | 24.8 | 25.3 | 25.8 | 26.10 |
+|---|---|---|---|---|
+| `EXPLAIN QUERY TREE SELECT id FROM m.v1 SETTINGS allow_experimental_analyzer = 0` | **Code 48** | **Code 48** | **Code 48** | OK |
+| same with `enable_analyzer = 0` | 48 | 48 | 48 | OK |
+| `EXPLAIN PLAN json = 1 <same>` | OK | OK | OK | OK |
+| `EXPLAIN SYNTAX <same>` / `EXPLAIN AST <same>` | OK | OK | OK | OK |
+| `EXPLAIN QUERY TREE` / `EXPLAIN AST` of `... WHERE id = {p:UInt64}` | Code 456 | 456 | 456 | 456 |
+| `EXPLAIN QUERY TREE SELECT * FROM m.nope` | 60 | 60 | 60 | 60 |
+| `EXPLAIN SYNTAX SELECT * FROM m.nope` | 60 | 60 | OK | OK |
+| `EXPLAIN AST SELECT * FROM m.nope` | OK | OK | OK | OK |
+
+The 24.8–25.8 error for Code 48 is: `EXPLAIN QUERY TREE is only supported with a new analyzer. Set allow_experimental_analyzer = 1` (25.8: `SET enable_analyzer = 1`). **The failure affects 24.8 as well, not only 25.x.**
+
+On 26.10, `system.settings` reports `enable_analyzer` and `allow_experimental_analyzer` with `is_obsolete=1`. The old analyzer is gone there, and the setting is silently ignored and rewritten to `true` (see Q5).
+
+What each variant contains:
+
+- **QUERY TREE** (analyzer): it lists the **direct** references, resolved and qualified, as `TABLE id: N, alias: __table1, table_name: m.v1` and `TABLE_FUNCTION ...`. `dictGet` appears as `FUNCTION ... function_name: dictGet` with a `CONSTANT` argument `'m.dict_v'`. **A SQL UDF is already expanded** (`function_name: multiply`), so the UDF name is lost. It fails on analyzer-off SELECTs on 24.8–25.8 and on parameterized SELECTs unless parameters are supplied.
+- **PLAN json=1**: only the leaf storages show (`"Node Type": "ReadFromMergeTree", "Description": "m.t_src"`). Intermediate views are flattened away and dictionaries are not shown. Not useful for direct dependencies, but it is logged to `query_log.tables` (Q2).
+- **SYNTAX**: on 24.8 and 25.3 it inlines both views and UDFs (`SELECT id * 2 AS d FROM (SELECT id FROM m.v1 WHERE id > 0) AS v2`). On 25.8 and 26.10 it only reformats (`SELECT m_udf_double(id) AS d FROM m.v2`); `run_query_tree_passes = 1` (25.8) gives `FROM m.v2 AS __table1` with the UDF inlined. The behaviour depends on the version, so it is not a dependency source.
+- **AST**: parse only, identical on 24.8 and 26.10, and it works for missing objects and for analyzer-off SELECTs. It shows `TableIdentifier v1` unresolved (no default database, and CTE names such as `c` look the same as tables), `Function m_udf_double` (**the UDF name kept**) and `Function dictGet` with `Literal 'm.dict_v'`. There is no `json` option (`Code 115: Supported settings: optimize, graph`). Parameterized queries still fail with 456.
+
+## Q4. CREATE-time validation (scratch database `x` with only `x.src` and `x.tgt`)
+
+The coordinator ran a separate check in a database `ord` with matching results: view on missing table → 60, dictGet on missing dict → 36 (view and DEFAULT), MV FROM missing → 60, MV TO missing target → OK on 24.8/25.3 and 60 on latest, dictionary on missing CH source table → OK, Distributed on missing local table → OK. My full matrix:
+
+| object referencing a missing thing | 24.8 | 25.3 | 25.8 | 26.10 |
+|---|---|---|---|---|
+| VIEW `FROM x.missing` | 60 | 60 | 60 | 60 |
+| VIEW `FROM x.missing SETTINGS allow_experimental_analyzer=0` | 60 | 60 | 60 | 60 |
+| parameterized VIEW `FROM x.missing WHERE id={p:UInt64}` | **OK** | OK | OK | OK |
+| VIEW selecting a missing column | 47 | 47 | 47 | 47 |
+| VIEW `dictGet('x.nodict',..)` in SELECT list | 36 | 36 | 36 | 36 |
+| VIEW `dictHas('x.nodict',..)` only in WHERE | **OK** | OK | OK | OK |
+| VIEW `FROM dictionary('x.nodict')` | 36 | 36 | 36 | 36 |
+| VIEW using a missing SQL UDF | 46 | 46 | 46 | 46 |
+| MV `TO x.missing_tgt` | **OK** | **OK** | 60 | 60 |
+| MV `FROM x.missing` (TO / inner engine) | 60 | 60 | 60 | 60 |
+| MV `JOIN x.missing` | 60 | 60 | 60 | 60 |
+| MV `dictHas('x.nodict')` only in WHERE | OK | OK | OK | OK |
+| MV `dictGet('x.nodict')` in SELECT list | 36 | 36 | 36 | 36 |
+| MV whose SELECT has a column not in the TO target | OK | OK | 8 | 8 |
+| DICTIONARY `SOURCE(CLICKHOUSE(TABLE 'missing'))` | OK | OK | OK | OK |
+| DICTIONARY `SOURCE(CLICKHOUSE(QUERY '... FROM x.missing'))` | OK | OK | OK | OK |
+| TABLE `DEFAULT dictGet('x.nodict',..)` | 36 | 36 | 36 | 36 |
+| TABLE `DEFAULT missing_udf(id)` | 46 | 46 | 46 | 46 |
+| RMV `DEPENDS ON x.missing_rmv` | **OK** | OK | OK | OK |
+| RMV `FROM x.missing` | 60 | 60 | 60 | 60 |
+| RMV `TO x.missing_tgt` | OK | OK | 60 | 60 |
+| Distributed over missing local table | OK | OK | OK | OK |
+| Distributed on unknown cluster | 701 | 701 | 701 | 701 |
+| `CREATE TABLE x.a AS x.missing` | 390 | 390 | 390 | 390 |
+| `URL(nc_missing)` | 669 | 669 | 669 | 669 |
+| `Merge('x','^missing')` | OK | OK | OK | OK |
+| `CREATE FUNCTION f AS (a) -> missing_udf(a)` | OK | OK | OK | OK |
+| `CREATE FUNCTION f AS (a) -> (SELECT count() FROM x.missing)` | OK | OK | OK | OK |
+
+The MV/RMV TO-target and column-mismatch checks are controlled by `allow_materialized_view_with_bad_select`:
+
+- 24.8: the setting does not exist (code 115).
+- 25.3: defaults to 1.
+- 25.8 and 26.10: default to 0.
+
+With the setting at 1 (as a client setting, or even inside the MV's own `SELECT ... SETTINGS allow_materialized_view_with_bad_select = 1`), MV `TO missing` succeeds on 25.8 and 26.10. MV `FROM missing` still fails with 60.
+
+Implication: retrying on unknown objects in a scratch database finds the order for view/MV sources, dictGet/dictionary() in SELECT lists and DEFAULTs, UDFs, named collections and `CREATE ... AS`. It cannot find these:
+
+- dictionary sources;
+- RMV DEPENDS ON;
+- MV TO targets on 24.8/25.3 (or with the bad-select setting on);
+- Distributed and Merge underlying tables;
+- parameterized views;
+- dictGet/dictHas used only outside the SELECT list;
+- UDF bodies.
+
+Error codes to treat as "missing object": 60, 36 (BAD_ARGUMENTS, so check the message: `Dictionary (...) not found`), 46, 390, 669. Code 47 also fires for a missing column of an existing object.
+
+## Q5. SHOW CREATE across versions and settings
+
+`SHOW CREATE TABLE|DICTIONARY m.<obj> FORMAT TSVRaw` for every object, diffed against 24.8.
+
+**Version differences (default settings)**:
+
+1. RMVs (`rmv_a`, `rmv_b`) on 25.3, 25.8 and 26.10 gain a line `DEFINER = default SQL SECURITY DEFINER` that 24.8 does not print. Plain views and MVs show no DEFINER on any version.
+2. On 26.10, `v_noanalyzer` (created there with `= 0`) is shown as `SETTINGS allow_experimental_analyzer = true`. **26.10 rewrites the setting to true.** It also echoes the rewritten text in error messages.
+3. On 25.x and 26.10 (`print_pretty_type_names=1` by default on all versions), named Tuple/Map types print across several lines:
+   ```
+       `tp` Tuple(
+           a UInt8,
+           b Array(Tuple(
+               c String,
+               d Nullable(Int32)))),
+   ```
+   24.8 prints `Tuple(a UInt8, b Array(Tuple(c String, d Nullable(Int32))))` on one line even though the setting is 1.
+4. Everything else was byte-identical across all four versions.
+
+Points that hold on every version:
+
+- `LIFETIME(0)` becomes `LIFETIME(MIN 0 MAX 0)`.
+- Explicit columns are added to views and MVs.
+- `SETTINGS index_granularity = 8192` is added.
+- Columns are backquoted.
+- `CREATE TABLE AS` is expanded.
+- `Nested` is flattened to `n.a Array(..)` unless the table was created with `flatten_nested=0`, which stores and shows `` `j` Nested(p UInt8, q String) ``.
+- Secrets show as `'[HIDDEN]'` (MySQL password, dictionary `PASSWORD`).
+- **SQL UDFs are inlined into the stored view definition**: `CREATE VIEW m.v_udf ... AS SELECT id * 2 AS d FROM m.t_src`. The UDF name is gone from SHOW CREATE and `as_select`.
+
+**Settings** (diff against the default output of the same version):
+
+| setting | effect |
+|---|---|
+| `show_table_uuid_in_table_create_query_if_not_nil=1` | every object (33/33) gets `UUID '...'`; inner-engine MVs also get `TO INNER UUID '...'` (all versions) |
+| `format_display_secrets_in_show_and_select=1` | no effect while the server setting `display_secrets_in_show_and_select=0` (the default). With the server setting at 1 (restart), the real `'mysqlsecret'` and `PASSWORD 'secretpw'` show on all versions; without the query setting they stay `[HIDDEN]` |
+| `print_pretty_type_names=0` | 25.x and 26.10: back to single-line types; 24.8: no change |
+| `compatibility='23.8'` | same as `print_pretty_type_names=0` (on 25.x and 26.10 it changes only `t_types`); 24.8: no change |
+| `flatten_nested` | affects CREATE (storage), not SHOW |
+
+`system.named_collections.collection`: 24.8 to 25.8 show values (the user has `show_named_collections_secrets`). 26.10 shows `[HIDDEN]` for every value unless `format_display_secrets_in_show_and_select=1` and the server setting are both on.
+
+**formatQuery()**. Every SHOW CREATE output from every version was fed through `SELECT formatQuery('<ddl>')` on every version (16 combinations × 33 objects):
+
+- No errors. 24.8 parses the 25.x/26.x `DEFINER` lines and multi-line types, and the reverse also works.
+- **Idempotent everywhere**: `formatQuery(formatQuery(x)) = formatQuery(x)`.
+- On the same server, `formatQuery(SHOW CREATE x) = SHOW CREATE x` (a fixed point). The only exception is pretty types: the 24.8 formatter turns 25.x+ multi-line types into one line, and 25.x+ formatters do the reverse.
+- With the same input, all four servers produce identical output except for named Tuple/Map types (24.8 vs others). With `print_pretty_type_names=0`, 26.10 formatQuery also prints them on one line, so pinning that setting makes the formatter agree across versions.
+- The remaining cross-version differences are real content: the RMV `DEFINER` line, and the analyzer setting rewritten to `true`.
+- `formatQuery` does **not** hide secrets (the MySQL password stays as given) and keeps the `'[HIDDEN]'` literal when that is the input.
+
+## Q6. Macros
+
+- `SELECT * FROM system.macros` → `cluster probe_cluster`, `replica r1`, `shard 01` on all versions. `getMacro('cluster')` → `probe_cluster`.
+- SHOW CREATE, `create_table_query` and `engine_full` show macros **unexpanded** on all versions: `Distributed('{cluster}', 'm', 't_src', rand())` and `ReplicatedMergeTree('/clickhouse/tables/{shard}/m/t_repl', '{replica}')`.
+- Expanded values appear in `system.replicas.zookeeper_path` (`/clickhouse/tables/01/m/t_repl`) and `replica_name` (`r1`).
+- `ENGINE = ReplicatedMergeTree` with no arguments:
+  - Without `ON CLUSTER` it fails with code 36 on all versions ("Macro 'uuid' ... only for ON CLUSTER ... / when the UUID is explicitly specified").
+  - With `ON CLUSTER '{cluster}'` it succeeds. SHOW CREATE then prints the filled-in default `ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')`, still with macros unexpanded, and `zookeeper_path` = `/clickhouse/tables/<uuid>/01`.
+  - SHOW CREATE does not keep `ON CLUSTER`.
+
+---
+
+## Not verified / hypotheses
+
+- Behaviour on a real multi-node cluster or in a `Replicated` database engine (only Atomic and a single node were tested). Whether `system.tables` dependencies are populated on a replica that loaded metadata from Keeper was not checked.
+- Kafka: only CREATE was tested; no reads or consumers, since there was no broker.
+- Whether `used_sql_user_defined_functions` is filled for SELECTs that call a UDF directly (not through a view) was not tested. Through a view it is empty.
+- `query_views_log` and `system.dependencies`-like tables were not explored beyond the columns listed. No other dependency system table was found by name (`%depend%` was searched only within `system.tables` columns).
+- Whether the `system.tables` dependency order is deterministic within a single server process (it changed across restarts and versions).
+- The 26.10 behaviour comes from the locally cached `latest` image (26.10.3.7). Other 26.x patch releases may differ.
+- `compatibility` was tested only with `'23.8'`.
+
+---
+
+## Addendum (2026-11-05): streaming queues and window / live views
+
+Verified on 25.8.33 and 26.10.3.7 (single node with embedded Keeper; public bucket
+`datasets-documentation`, `NOSIGN`).
+
+**S3Queue waits for a materialized view.** `CREATE TABLE q (...) ENGINE = S3Queue('…/aapl_stock.cs*', NOSIGN, 'CSVWithNames') SETTINGS mode = 'unordered', keeper_path = …`, then 15 s
+without an MV: `<keeper_path>/processed` is empty and `system.s3queue_log` has no rows for
+`q`. After `CREATE MATERIALIZED VIEW mv TO dst AS SELECT * FROM q`, `dst` has all 8364
+rows within 20 s and the file appears under `processed`. Same on both versions. So
+S3Queue (and, by the shared `ObjectStorageQueue` code, AzureQueue — not tested) is
+*lazy* like Kafka: the MV attached to it starts the flow. The URL must end with `/` or
+contain a glob (code 457). On 26.10 the `s3()` table function refuses the server's own
+credentials for public buckets unless `NOSIGN` is given (code 497).
+
+**WINDOW VIEW and LIVE VIEW are gone in 26.10.** `CREATE WINDOW VIEW` and
+`CREATE LIVE VIEW` are syntax errors (code 62); the parser's list of what may follow
+`CREATE` on 26.10: `TOKEN, OR REPLACE, TEMPORARY, TABLE, DATABASE, SQL SECURITY,
+DEFINER, MATERIALIZED, VIEW, DICTIONARY, USER, ROLE, QUOTA, ROW POLICY, MASKING POLICY,
+SETTINGS PROFILE, FUNCTION, WORKLOAD, RESOURCE, NAMED COLLECTION, HANDLER, UNIQUE,
+INDEX, HYPOTHETICAL` — object kinds keep appearing and disappearing between versions.
+On 25.8 `CREATE WINDOW VIEW` needs `allow_experimental_window_view = 1` **and**
+`allow_experimental_analyzer = 0` (code 1 otherwise); it creates an object with engine
+`WindowView` that is not listed in the source table's `dependencies_table`; with a
+processing-time `tumble(now(), INTERVAL 1 SECOND)` window into a `TO` table nothing was
+emitted within 12 s, neither for rows inserted before creation nor for 7 rows inserted
+after (behaviour not established further — the feature is removed).
+
+---
+
+## Addendum (2026-11-06): references the server does not see, replicas
+
+Verified on 24.8.14, 25.3.14, 25.8.33, 26.10.3.7 (single node) and on the cluster of two
+(`docker/cluster`, 25.3). Prompted by an external review of H3–H4.
+
+**Dictionary names.** `dictGet(concat('p.d_', k), …)` with a column is refused (code 43,
+"expected a const string"), `dictHas` likewise (code 44) — on every version. A
+*constant expression* is accepted: `CREATE VIEW … dictGet(concat('p.d_', 'a'), …)` and
+`dictGet(currentDatabase() || '.d_a', …)` (inside the database) succeed and are stored
+as written. For a view the edge is in neither `system.tables` nor a probe. For a column
+`DEFAULT dictGet(concat('p.d_', 'a'), …)` the server does record
+`loading_dependencies = [('p','d_a')]`.
+
+**Probe `DESCRIBE (SELECT * FROM x)` → `query_log`** (identical on all four versions):
+
+| x | `tables` | `used_table_functions` |
+|---|---|---|
+| table `Merge('p', '^t_ev_')` | `['p.t_merge']` — underlying tables **not** listed | |
+| view over `merge('p', '^t_ev_')` | `['_table_function.merge', 'p.v_merge_fn']` | `['merge']` |
+| view over the `Merge` table | `['p.t_merge', 'p.v_merge_tbl']` | |
+| view with `joinGet('p.t_j', …)` | `['p.t_a', 'p.v_joinget']` — the Join table **not** listed | |
+| view over `remote('localhost', 'p', 't_a')` | `['_table_function.remote', 'p.t_a', 'p.v_remote']` | `['remote']` |
+| view with `if(…, dictGet('p.d_a', …), dictGet('p.d_b', …))` | `['p.t_a', 'p.v_dict_if']` — no dictionaries | |
+| table `Buffer('p', 't_a', …)` | `['p.t_buf']` — destination **not** listed | |
+
+`system.tables` dependency columns are empty for all of these; only the dictionaries'
+own sources show. A `merge()` regex built from a constant expression
+(`concat('^t_', 'ev_')`) is accepted.
+
+**Replicas.** After `ON CLUSTER` DDL (ReplicatedMergeTree tables, a dictionary, a
+`DEFAULT dictGet`, an MV), `dependencies_*` and `loading_dependencies_*` are identical on
+ch1 and ch2, and on ch2 after its restart (metadata reloaded from disk). This closes the
+corresponding item of "Not verified" for an `Atomic` database; the `Replicated` database
+engine stays unverified (refused by preflight anyway).
+
+## Addendum (2026-11-06): other server sources
+
+Same versions, single node (`log_query_views` and `query_views_log` on by default).
+
+**`system.query_views_log` after an `INSERT` probe** gives the real trigger edges with
+the target of each MV, on every version (`target_table` of `system.tables` exists only
+on 26.10). Insert into `t_src` with `mv1 TO t_mid` (JOIN `t_j`) and `mv2 TO t_end` over
+`t_mid`:
+
+```
+p.mv1  Materialized  p.t_mid  ins:src
+p.mv2  Materialized  p.t_end  ins:src
+```
+
+The `Insert` row of `query_log` has `views = ['p.mv1','p.mv2']` and
+`tables = [t_end, t_j, t_mid, t_src]`. An insert into `Buffer('p', 't_src', …)` logs only
+`tables = ['p.t_buf']`, but the flush to `t_src` fires `mv1` / `mv2` and their
+`query_views_log` rows carry the `initial_query_id` of the insert into the buffer: the
+forwarding is visible through the views it fires.
+
+**`system.view_refreshes`** lists RMVs on every version (status `Scheduled` right after
+creation). A non-`EMPTY` RMV refreshes at creation on every version (`EVERY` and
+`AFTER`: 3 of 3 rows in the target after 3 s; `EMPTY`: 0, `last_success_time` NULL).
+Columns differ: 24.8 has `remaining_dependencies`, `last_refresh_result`,
+`refresh_count`; 25.3+ has `uuid`, `last_refresh_replica`, `retry`. `SYSTEM WAIT VIEW`
+exists from 25.x (syntax error on 24.8). On 24.8 `EVERY 1 DAY` created at 20:31 has
+`next_refresh_time` two midnights ahead, 25.8+ the next midnight.
+
+**Two RMVs into one `TO` table** are refused on 25.3+ (code 36, "already a target of
+another refreshable materialized view"), accepted on 24.8.
+
+**`system.dictionaries`** of an unloaded dictionary: `status = NOT_LOADED`, `origin` =
+its UUID, `source` and `type` empty — they are filled on load. A dictionary is not
+loaded at `CREATE` (its source is not validated then, Q4); `status` / `last_exception`
+after a forced load are where a broken source shows.
+
+**`system.functions`**: SQL UDFs with `origin = 'SQLUserDefined'` and their
+`create_query`, on every version. UDFs are server-wide, not per database.
+
+**`system.table_engines`**: capability flags only (`supports_ttl`, `supports_replication`,
+…; 26.10 adds `description`, `syntax`, …). Nothing tells whether an engine writes by
+itself: the passive list stays a config default.
+
+Present on every version: `named_collections`, `kafka_consumers`, `mutations`,
+`server_settings`, `query_views_log`.
+
+## Addendum (2026-11-06): the releases of the new matrix
+
+Versions: 25.5.11.15, 26.3.62.3, 26.8.36.3, 26.9.27.3, head 26.11.1.1449 (the matrix of
+DESIGN.md, "Support").
+
+- **The probes of the two addenda above give the same results on all of them** as on
+  26.10: dictionary-name rules (codes 43 / 44; on head the code-44 message reads
+  "Arguments of function dictHas do not match its signature"), the `DESCRIBE` probe of
+  `Merge` / `joinGet` / `Buffer` / `remote()`, `query_views_log`, `system.dictionaries`,
+  `system.functions`, RMV refresh at creation; `SYSTEM WAIT VIEW` works on 25.5. Error
+  codes are stable, messages are not: match codes, never text.
+- **`target_table` / `target_database`** in `system.tables`: from 26.8 (absent on 26.3).
+- **Analyzer:** `enable_analyzer` / `allow_experimental_analyzer` become obsolete on
+  26.9. Turning the analyzer off (`SETTINGS allow_experimental_analyzer = 0` in a query
+  or a view, or `enable_analyzer = 0`):
+
+  | ≤ 26.8 | 26.9 | 26.10 | head (26.11) |
+  |---|---|---|---|
+  | works | **refused**, code 452 "the analyzer is mandatory since v26.9" | accepted, stored as `= true` | accepted |
+
+  `EXPLAIN QUERY TREE` of a query with the analyzer off still fails with code 48 on
+  26.3 / 26.8.
+- **WINDOW VIEW:** code 344 (experimental, disabled) on 26.3 / 26.8; gone from 26.9 (code 62).
+- **RMV `DEFINER … SQL SECURITY DEFINER`** in `SHOW CREATE` on every 26.x.
+- **head:** a query parameter guessed with a `now()` cast for a `UInt32` argument
+  (`users_p32(from = {from:UInt64} - 100)`) fails with code 457 in `EXPLAIN QUERY TREE`
+  (guess 22 of GUESSES.md; the code goes away in H3).
+
+## Addendum (2026-11-06): facts behind the H3 graph
+
+Verified on 25.5.11.15 (single node and the cluster of two) while building the object
+graph of `schema refresh`; the integration tests of H3 run them on the whole matrix.
+
+- **`EMPTY` is not stored.** `CREATE MATERIALIZED VIEW … REFRESH … EMPTY AS …` prints
+  without `EMPTY` in `create_table_query` / `SHOW CREATE`; `system.view_refreshes` shows
+  `last_refresh_time` NULL until the first refresh. Only the source file tells.
+- **`IN` with a table is printed in parentheses:** `x IN t`, `x GLOBAL IN t`,
+  `x NOT IN t` are stored as `(x IN (t))` etc.
+- **An MV fires also when it writes nothing:** with `WHERE s = 'never'` it is in
+  `query_views_log` (`written_rows = 0`), and so is the MV downstream of its target.
+- **A probe row needs one column:** `INSERT INTO t (c) SELECT defaultValueOfTypeName('T')`
+  fills the other columns with their defaults.
+- **`OPTIMIZE TABLE <buffer>` flushes a `Buffer`**; the MVs that fire carry the
+  `initial_query_id` of the `OPTIMIZE`, not of the insert into the buffer.
+- **`SYSTEM WAIT VIEW`** of an RMV whose refresh failed fails with code 730
+  (`REFRESH_FAILED`) and the cause in the message; `view_refreshes.exception` keeps the
+  cause with a stack trace. `SYSTEM REFRESH VIEW` + `WAIT VIEW` runs the first refresh of
+  an `EMPTY` view.
+- **`last_refresh_time` is the start of a running attempt** (column comment: "finished
+  (if known) or started (if unknown or still running)"); on 25.5 right after `CREATE`
+  the view is `Running` with `last_refresh_time` set and `exception` empty, and
+  `SYSTEM WAIT VIEW` called just before the attempt starts returns at once. A failed
+  attempt is retried (`retry` 1, 2, then `Scheduled` with the `exception`): a retry
+  after rows arrive succeeds and clears `exception`. Checked 2026-11-13 on 25.5.11.15
+  (the flaky `TestGraphProbesFailures`: the data-flow probe's row made the retry pass).
+- **`MaterializedPostgreSQL`** connects at `CREATE` (code 1001 without a reachable
+  server; `allow_experimental_materialized_postgresql_table = 1` needed): an MV over it
+  can be tested only with a PostgreSQL server.
+- **The password of `remote()` is hidden** in `SHOW CREATE` (`'[HIDDEN]'`), so a view
+  over `remote()` with a password cannot be dumped without a `dump.replace` rule.
+- **An RMV calling a parameterised view by its bare name fails every refresh on 25.5**
+  (`Unknown table function pv`, code 46): at `CREATE` the server qualifies table names
+  with the session database but leaves the table-function call unqualified, and the
+  refresh resolves it against `default`. On 26.8 the same RMV refreshes.
+  Pinned by `TestGraphBareParameterisedViewInRMV`: fails on 25.5 and 25.8, refreshes on
+  26.3 and later.
+- **25.8 prints a qualified parameterised-view call as one quoted name:**
+  `FROM p.pv(n = 10)` is stored as ``FROM `p.pv`(n = 10)`` (25.5 and 26.x print
+  `p.pv(n = 10)`).
+- **The `QUERY` of a `CLICKHOUSE` dictionary source runs in the default database of
+  the source user**, not in its `DB`: `FROM customers` loads only where that default is
+  the database of the dictionary.
+
+## Addendum (2026-11-07): an MV that loses its source edge on an upgrade path
+
+On 25.5 (cluster of two), an existing schema installed, then two of its migrations: the
+first (`DROP TABLE IF EXISTS mv_orders_history ON CLUSTER` — without `SYNC` —, an
+`ALTER` of its target, `CREATE MATERIALIZED VIEW IF NOT EXISTS` of the same MV), the
+second (`DROP DICTIONARY` × 2, `DROP TABLE` of another MV without `SYNC`, `DROP TABLE
+orders_with_customers … SYNC` — that MV's target): after the last statement
+`raw_orders.dependencies_table` is empty on both replicas
+and an insert into it fires nothing (`query_views_log`); before it, and on a fresh
+install, the edge is there. Reproduced every time with these two migrations; not
+reproduced with a minimal schema (plain / CTE / subquery-on-target MVs, an `ALTER` of
+the target between, a second MV dropped without `SYNC` and its target dropped with
+`SYNC`). `ALTER TABLE … MODIFY QUERY` with the same query does not restore the edge;
+`DROP TABLE … SYNC` + `CREATE` does, and the edge survives a later `DROP … SYNC`.
+Consequences: the refresh check "an MV that fires on no table" (CLI.md); the playbook
+drops an MV with `SYNC` before re-creating it.
+
+## Addendum (2026-11-07): a replica down during ON CLUSTER DDL, a Kafka backlog
+
+On 25.5 (cluster of two; modhouse `TestPartialOnCluster`):
+
+- With one replica stopped, an `ON CLUSTER` statement runs on the other one and the
+  initiator fails after `distributed_ddl_task_timeout` with code 159 ("is not finished
+  on 1 of 2 hosts … They are going to execute the query in background"); the task
+  stays in the queue and the stopped replica executes it when it comes back, before it
+  answers the next task. A re-run of the same idempotent statements then succeeds (in a
+  loop: the replica answers queries before it has caught up with the queue).
+- A Kafka MV over a topic with a backlog writes its first block after
+  `stream_flush_interval_ms` (7.5 s by default), not when it is created: an object
+  created a few seconds after the MV still sees the whole backlog. A data test of the
+  install order must wait for consumption to see a loss.
+- A refreshable view that calls a parameterised view as `db.pv(…)` is printed with the
+  database (`db`.pv( on 25.5, `db.pv`( from 25.8); a dump that strips it as an own-
+  database qualifier writes back the bare call that never refreshes on 25.5 (fixed: the
+  dump keeps it as `${database_var}.pv(`).
+
+
+## Addendum (2026-11-07): one object printed by two releases (H6)
+
+25.5.11 and 26.10.3, single servers; `formatQuery` and `SHOW CREATE` / `engine_full`:
+
+- A parameterised-view call `x.pv(p = 1)` is printed by 25.5 as `x.pv(p = 1)`, by 26.10
+  as one quoted name `` `x.pv`(p = 1) ``; both releases accept both spellings and mean
+  the same call (`` `x.t` `` without a call is one name on both: unknown table).
+- 26.x keeps the parentheses a statement was written with (several levels collapsed to
+  one): `if(a, 1, (if(b, 2, 3)))`, `f((a))`, `arrayMap((x -> x), arr)`, `-(a)`, `NOT
+  (a)`, `[(a)]`, `((a, b))`, `PARTITION BY (a)`; 25.5 drops every redundant one. On one
+  server `EXPLAIN AST` of both spellings is equal (and differs for `(a + 1) * 2` vs
+  `a + 1 * 2`); `EXPLAIN AST` shows `SETTINGS` as `Set`, without values.
+- `a IN ((1, 2))` is printed `a IN tuple((1, 2))` by 25.5 and `a IN (1, 2)` by 26.10.
+- `Distributed`, `Buffer` and `Merge` store their database argument as a string literal
+  (`Distributed(default, x, t)` → `Distributed('default', 'x', 't')`, both releases).
+- 26.10 stores `SETTINGS allow_experimental_analyzer = 0` of a view as `= true` (formatQuery
+  keeps 0; the CREATE changes it): the object differs from the same statement on 25.5,
+  and a lock written on 26.10 does not adopt a database of 25.5 (a real difference by the
+  user's decision).
+
+
+## Addendum (2026-11-09): the probes of H10
+
+The defects of [SOURCE_INSIGHTS.md](SOURCE_INSIGHTS.md), section A, probed on the releases
+of the matrix (`clickhouse local` of each image, the single and cluster environments of
+`make up`, `make test-cross` 25.5 ↔ 26.10):
+
+- **`//` comments** (A3): `SELECT 1 // don't; ok` and `formatQuery` read `//` as a
+  comment to the end of the line on 25.3, 25.5, 25.8, 26.3, 26.8, 26.10. goose ends a
+  statement at a line whose last word (before a word starting with `--`) ends with `;`:
+  a `;` at the end of a line inside a `//`, `#` or `/* */` comment or a multi-line
+  literal cuts the statement, and two statements on a line go as one.
+- **Quoting**: `formatQuery` prints an identifier with a backquote and a backslash as
+  `` `a\`b\\c` `` and a literal as `'a\nb\''` (25.5, 26.10): backslash escapes, not
+  doubled quotes.
+- **The lock** (A1): eight contenders for a stale KeeperMap row (26.8, cluster), the
+  stale-row delete without `keeper_map_strict_mode`: two runs held the lock at once in
+  two of five runs of three rounds; with strict mode on the delete, the heartbeat and the
+  release, never on 26.8 — but once on 25.5 (server config `odd`): the stale row deleted
+  and created again starts at the same Keeper version, so a contender's strict delete of
+  the stale row removed the new one. Taking the stale row over with a strict `UPDATE`
+  (the version only grows) gave no double holder in ten runs on 25.5. Under contention a
+  strict insert fails with code 999 "Transaction failed (Node exists)" while the read
+  that follows may find no row (released between).
+- **Replicas** (A2): with `alter_sync = 2` a column added `ON CLUSTER` to a
+  `ReplicatedMergeTree` is on both replicas when the statement returns (26.8); the
+  secondary queries carry the settings of the initial one. `mutations_sync = 2` as a
+  default was tried and dropped: under the load of ci-local the distributed DDL queues of
+  every cluster stalled for minutes (the DDL worker of a host runs one task at a time,
+  and a synchronous mutation holds it until every replica has finished).
+- **Hidden secrets** (A4): 26.10 prints the password of a URL engine as
+  `'https://user:[HIDDEN]@example.com/x.csv'`, 25.5 prints it; a Kafka SASL password
+  and the keys of `S3(…)` are hidden by both.
+- **Nullable** (A5): on 26.8 with `data_type_default_nullable = 1` on the connection,
+  `CREATE TABLE t (id UInt64, v UInt8)` gives `Nullable` columns and `ALTER ADD COLUMN
+  v UInt8` a plain `UInt8` (the changelog: fixed in 26.10).
+- **An MV created again** (A6): create, `DROP TABLE mv` without `SYNC`, create again,
+  insert, wait past `database_atomic_delay_before_drop_table_sec = 2`, insert again: the
+  edge `src → mv` stays and both rows arrive on 25.5.11, 25.8.33 and 26.8.36 — on an
+  idle server. Under the load of ci-local the corpus reproduced it on 25.5.11: Highlight
+  drops `trace_span_name_mv` and `phonehome_mv` without `SYNC` and creates them again
+  (migrations 000086, 000143), and both fired on no table after the replay. With
+  `database_atomic_wait_for_drop_and_detach_synchronously = 1` on every statement (each
+  `DROP` synchronous) the corpus passes.
+- **Implicit indexes** (found by the `odd` config): with `add_minmax_index_for_numeric_columns
+  = 1`, 25.5 and 25.8 print `INDEX auto_minmax_index_<column> <column> TYPE minmax()
+  GRANULARITY 1` for every numeric column after any `ALTER` of the table (not before it;
+  never on 26.3, 26.8, 26.10), and a `CREATE` with such an index fails with code 36
+  "uses a reserved index name". On 25.5 the implicit indexes also fail mutations of
+  ordinary migrations (code 47 "Cannot apply mutation because it breaks skip index
+  auto_minmax_index_orders" for examples/shop), so the setting is tested per table, not
+  in the server config. `default_compression_codec` of the MergeTree settings of the
+  server does not reach `SHOW CREATE`.
+- **Proof of order**: with `check_referential_table_dependencies = 1` a `DROP` of a
+  table read by a view, of the target of an MV and of the source table of a dictionary
+  fails with code 630 (HAVE_DEPENDENT_OBJECTS) (26.8); dropped in the reverse order of
+  creation, they go.
+
+
+## Addendum (2026-11-10): streams and their views (H13a)
+
+Probed by hand on 25.5, 26.3 and 26.10 and kept by `TestStreamFacts`
+(`flow_integration_test.go`, the PR matrix). The stream is FileLog over JSONEachRow
+files in `user_files`; Kafka checks its views by the same rule (`StorageKafkaUtils.cpp`
+`checkDependencies` on 25.5, `DatabaseCatalog::getReadyDependentViews` on master, used
+by both engines).
+
+- **A stream reads as soon as every view it has is ready, so it starts with the first
+  one.** Two views created one after the other: with no pause both got all 100 000 rows
+  (a race won), with 0.5 s or 3 s between them the second got nothing (25.5). A view
+  cannot be created before its source. Rule `one_view_per_stream`.
+- **A view whose target is gone holds the stream**: nothing is read while it exists,
+  every view gets every row once it is dropped (25.5, 26.10). The server checks only
+  that the target exists, so a view `TO` a dropped table is a gate (DESIGN, "Order",
+  considered for v0.2).
+- **A view whose target is gone fails every insert into its source** with code 60
+  (`ignore_materialized_views_with_dropped_target_table` off, the default).
+- **`EXCHANGE TABLES` and `CREATE OR REPLACE TABLE` keep the views at the name** (25.5,
+  26.3, 26.10). **`RENAME` of a source differs**: up to 26.3 (26.4 per ClickHouse
+  #124177) the view stays with the name and fires on a new table of that name; from 26.5
+  (#98779; probed on 26.10) `system.tables.dependencies_table`
+  of the renamed table lists the view while `SHOW CREATE` of the view still reads the
+  old name, and inserts into either table never reach it, with no error. SOURCE_INSIGHTS D
+  ("RENAME moves them with the table") holds for the edge only. Rule
+  `rename_of_view_source`.
+- **FileLog** needs an absolute path inside `user_files_path` (code 36 otherwise) that
+  exists when the table is created ("neither a regular file, nor a directory"); it
+  picks up files written after it is created; a FileLog table of another database reads
+  the same files from the start (its offsets are its own).
+
+## Addendum (2026-11-11): reading the distributed DDL queue (H13b)
+
+Probed on a 25.5 cluster of two (`docker/cluster`): six sessions sent 3 000 `ON CLUSTER`
+statements while another read the queue in a loop.
+
+- **`system.distributed_ddl_queue` fails while old tasks are removed.** Once the queue
+  passed `distributed_ddl.max_tasks_in_queue` (1 000), 45 of 97 reads failed with
+  `KEEPER_EXCEPTION` (999) "Transaction failed (No node)" for 16 s — each time on another
+  node (`…/query-N`, `…/query-N/active`, `…/query-N/finished/ch1:9000`), each really
+  gone (`system.zookeeper` no longer listed it). Before the queue was full and after the
+  cleanup every read passed, the statements running all the time: the removal, not the
+  execution, fails the read. On a loaded machine the cleanup lasts minutes, so retries
+  do not help (ci-local: the same tests failed on the same node for minutes).
+- **`system.zookeeper` reads past it**: in the same runs no read of the entries
+  (`path = '/clickhouse/task_queue/ddl'`, with values) or of their `finished` children
+  failed while `system.distributed_ddl_queue` failed 20 times. modhouse reads the queue
+  there (STATE_TABLES.md, "Unknown outcome"); with the queue failing in 8 of 14 reads,
+  the tests that had failed passed eight times in a row.
+- **An entry** (format version 5): `query:` (escaped), `hosts: ['ch1:9000','ch2:9000']`,
+  `initiator:`, `settings:` with the `log_comment` modhouse sends, `initial_query_id:`;
+  under it `active/<host>` while a host runs it and `finished/<host>` once done.
+  `distributed_ddl_output_mode = 'none'` still waits for the hosts;
+  `distributed_ddl_task_timeout = 0` returns at once.
+- The path of the queue (`distributed_ddl.path`) is not readable through SQL
+  (`system.server_settings` has no such row): `topology.ddl_queue_path`.
+
+## Addendum (2026-11-11): RMVs in a separate `Replicated` database
+
+The question: a user restored a cluster from a schema dump taken on one replica and lost
+the APPEND RMVs that lived on the other one (created without `ON CLUSTER`, policy
+`replicas: one`). Can the RMVs move into a small `Replicated` database of their own,
+writing `TO` tables of the existing Atomic database, without changing that database?
+
+Probed on 26.3.62 and 25.5.11, `docker/cluster` (one shard, two replicas, ClickHouse
+Keeper of the same release). Model: Atomic database `r` with `ReplicatedMergeTree`
+tables `src` and `dst` (explicit Keeper path `/clickhouse/tables/{shard}/r/<name>`);
+`CREATE DATABASE rmv ENGINE = Replicated('/clickhouse/databases/rmv', '{shard}',
+'{replica}')`; `CREATE MATERIALIZED VIEW rmv.m REFRESH EVERY 5 SECOND APPEND TO r.dst AS
+SELECT now64(3) AS ts, hostName() AS h, count() AS c FROM r.src` — one row per refresh
+with the replica that ran it.
+
+- **Refreshes are coordinated with the target in another database.** 10 refreshes gave
+  10 rows in 10 five-second slots, run by ch1 and ch2 in turn; `system.view_refreshes`
+  on both replicas shows the same `last_refresh_replica`. The control, the same RMV in
+  `r` created `ON CLUSTER`, wrote 20 rows in the same 10 slots (each replica its own).
+  This matches the docs of `CREATE VIEW`: coordination through Keeper in a `Replicated`
+  database; `SETTINGS all_replicas = 1` (APPEND only, fixed at creation) turns it off.
+- **A replica down**: the other one refreshes from the next slot, no gap.
+- **A replica reinstalled, Keeper kept**: on the empty replica `CREATE DATABASE rmv`
+  fails with `REPLICA_ALREADY_EXISTS` (253, "Replica ch2 of shard 01 of replicated
+  database … already exists", host ID differs), as `CREATE TABLE` of each
+  `ReplicatedMergeTree` does. After `SYSTEM DROP DATABASE REPLICA 'ch2' FROM SHARD '01'
+  FROM DATABASE rmv` (and `SYSTEM DROP REPLICA 'ch2' FROM TABLE …` for the tables) run on
+  the live replica, `CREATE DATABASE rmv` on the new one pulls `rmv.m` from Keeper at
+  once — before `r.dst` exists on it (a dump creates databases first). The dump's own
+  `CREATE MATERIALIZED VIEW rmv.m` then fails with 57 `TABLE_ALREADY_EXISTS`, harmless.
+  With the other replica stopped, the restored one refreshes alone.
+- **The whole cluster reinstalled with Keeper**: the dump (`SHOW CREATE DATABASE` +
+  `create_table_query` of one replica) applied on each replica in turn works; on the
+  second the RMV's `CREATE` fails with 57 (it came through the database). Result: the
+  RMV on both replicas, one row per slot. A dump of any replica contains the RMV, and
+  applying it to every replica does not duplicate it (unlike an RMV created on one replica
+  of an Atomic database: applied to every replica, it would refresh on each).
+- **DDL**: `ALTER TABLE rmv.m MODIFY QUERY …` and `DROP VIEW` from either replica reach
+  both. `ON CLUSTER` inside the database is refused (code 80, "It's not initial query").
+- **Non-APPEND RMV** (`REFRESH … TO r.snap`, replace mode) with a target that has an
+  explicit Keeper path: every refresh fails with 253 `REPLICA_ALREADY_EXISTS` for
+  `/clickhouse/tables/01/r/snap/replicas/ch1` — the temporary table of the refresh copies
+  the target's path. Not tried with `{uuid}` in the path.
+- **25.5 with ClickHouse Keeper 25.5 defaults**: `CREATE MATERIALIZED VIEW` in the
+  `Replicated` database fails with `KEEPER_EXCEPTION` (999) "Connection loss" from a
+  Keeper multi-request in `RefreshTask::create`; the Keeper log has no error at
+  `warning`. `ReplicatedMergeTree` tables and the database itself are created fine.
+  With `<feature_flags>` `check_not_exists`, `create_if_not_exists`, `multi_read`,
+  `filtered_list` set to 1 in `keeper_server`, the RMV is created and coordination and a
+  replica down behave as on 26.3. Which flag is needed was not narrowed down; with
+  Apache ZooKeeper the operations may not exist at all (not tried).
+
+What follows for a project: APPEND RMVs need no single-replica placement if they live in
+a `Replicated` database of their own; the main database stays Atomic. The restore
+runbook needs `SYSTEM DROP DATABASE REPLICA` next to `SYSTEM DROP REPLICA` when a replica
+is reinstalled with Keeper kept, and the post-restore check becomes "the RMV on every
+replica, `exception` empty in `system.view_refreshes`". modhouse does not support it yet:
+one database per project, and a `Replicated` database is refused by preflight (ROADMAP,
+Later).

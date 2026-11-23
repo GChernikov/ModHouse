@@ -1,0 +1,419 @@
+# Configuration (`modhouse.yaml`)
+
+Status: specification for v0.1, unless marked v0.2.
+
+The CLI reads this file (`--config`, default `modhouse.yaml`); the engine itself reads no
+files and no environment.
+
+---
+
+## Location and precedence
+
+- File: `--config PATH`, else `MODHOUSE_CONFIG`, else `./modhouse.yaml`. A missing
+  `./modhouse.yaml` is not an error when everything required is given by flags/env (e.g.
+  `--dsn`); a file named by `--config` or `MODHOUSE_CONFIG` must exist.
+- A relative `modules_dir` in the file is relative to the directory of the file;
+  `MODHOUSE_MODULES_DIR` is relative to the working directory.
+- Precedence per setting: **flags > `MODHOUSE_*` env > file > defaults.**
+- Environment overrides supported by the CLI:
+
+| Env | Setting |
+|---|---|
+| `MODHOUSE_CONFIG` | config file path |
+| `MODHOUSE_DSN` | `connection.dsn` |
+| `MODHOUSE_MODULES_DIR` | `modules_dir` |
+
+Plus `MODHOUSE_LOG_LEVEL` / `MODHOUSE_LOG_FORMAT` for the global flags (CLI.md).
+
+## Variable expansion
+
+Every **string value** in the file supports `${VAR}` expanded from the process
+environment when the file is loaded. Users choose their own env names.
+
+- Syntax and escaping as in SQL files: `${NAME}`, `NAME` = `^[A-Z][A-Z0-9_]*$`,
+  `$${` → literal `${`.
+- Undefined env variable → error at load time.
+- Expansion happens once, on load; it is separate from SQL variable substitution
+  (`vars`, below).
+- Exception: `dump.replace[].replacement` is not expanded; its `${VAR}` are the SQL
+  placeholders that `dump` writes.
+- A value that becomes `true` / `false` or a number after expansion fills boolean and
+  numeric settings, e.g. `allow_rollback: "${MODHOUSE_ALLOW_ROLLBACK}"`.
+
+## Schema
+
+```yaml
+connection:              # required (or --dsn / MODHOUSE_DSN)
+  dsn: string            # clickhouse-go DSN, may list several hosts; TLS etc. as DSN
+                         # parameters (e.g. ?secure=true)
+  # or, instead of dsn (the keys below apply only with hosts):
+  hosts: [string]        # host:port
+  database: string
+  user: string
+  password: string
+  secure: bool           # TLS, default false
+  tls_skip_verify: bool  # default false
+  settings: {string: string}   # ClickHouse settings for the session
+  dial_timeout: duration # default 5s; connect + ping
+  http_url: string       # optional; HTTP endpoint for JSON checks in tests (TESTS_FORMAT.md);
+                         # uses the same user / password (basic auth) and database as above
+
+topology:
+  mode: single | cluster # default: single
+  cluster: string        # required for cluster; usually "{cluster}"
+  state_engine: string   # engine for state tables; defaults below
+  insert_quorum: int     # for state writes (cluster); default: the replicas of the
+                         # versions table (system.replicas); 0 turns it off
+  ddl_queue_path: string # Keeper path of the distributed DDL queue (distributed_ddl.path
+                         # of the server), read for unfinished DDL of the database
+                         # (STATE_TABLES.md); default /clickhouse/task_queue/ddl
+  settings: {string: string}   # per-query settings for state writes, state DDL and every
+                               # statement of user SQL (e.g. distributed_ddl_task_timeout);
+                               # the output mode is fixed to 'throw' on a cluster
+                               # (STATE_TABLES.md, partial failure); alter_sync
+                               # defaults to 2 on a cluster (every replica) and
+                               # database_atomic_wait_for_drop_and_detach_synchronously
+                               # to 1 (MODULE_FORMAT.md); log_comment
+                               # is reserved (it marks modhouse's statements)
+
+state:
+  versions_table: string     # default modhouse_versions
+  repeatable_table: string   # default modhouse_repeatables
+  lock_table: string         # default modhouse_lock
+
+modules_dir: string      # default "modules"
+
+policies:                # optional; added after the defaults of MODULE_FORMAT.md
+  - match:               # an empty list matches everything
+      kind: [string]     # table, view, mv, rmv, dict, function, other
+      engine: [string]   # engine name patterns (path.Match), e.g. "*MergeTree"
+    tags: [string]       # for --skip-tag; propagate to what references the object
+    exempt: [string]     # rule names not applied to the object's file
+    replicas: all | one  # where the object exists in cluster topology; last match wins
+
+groups:                  # optional; tags of the objects of a folder of schema/
+  <path>:                # relative to schema/ of every module, subfolders included
+    tags: [string]
+
+naming:                  # optional; rule naming: patterns (path.Match) of the names, checked
+                         # after the module prefix; an empty pattern drops one of the standard
+  standard: string       # built-in set: recommended (view v_*,
+                         # mv mv_*, rmv rmv_*, dict dict_*, raw raw_*, stream {engine}_*);
+                         # default: none
+  kinds:                 # table, view, mv, rmv, dict, function, other
+    <kind>: string
+  roles:                 # stream: a table of a streaming engine (graph.streaming_engines and
+    <role>: string       # the defaults), {engine} in its pattern is the engine in lower case
+                         # (allowed there only); raw: the TO target of an MV that fires on a stream
+  engines:               # engine name pattern (path.Match), e.g. Kafka, RabbitMQ, Distributed;
+    <engine>: string     # of several matching an engine the longest applies
+
+layers:                  # optional; rule layer_order and the model checks (nothing without it)
+  standard: string       # built-in set: recommended (source, raw, staging, core, mart; prefixes
+                         # raw_, stg_, fct_ / dim_, mart_; public mart)
+  order: [string]        # the layers, data flowing from the first to the last; replaces the
+                         # standard's
+  prefixes:              # per layer: name prefixes, read after the module prefix and the
+    <layer>: [string]    # literal prefix of the kind's naming pattern (v_stg_orders: stg_)
+  reads:                 # per layer: the layers its objects may read; default: its own and
+    <layer>: [string]    # every earlier one
+  require: bool          # default false; true: an object without a layer is a violation
+  public: [string]       # layers read from outside (public_contract, public_documented,
+                         # public_tested; unread_objects skips them)
+  external:              # objects of other databases (path.Match on db.name) → layer;
+    <pattern>: string    # default: the first layer
+
+rules:                   # optional; per rule: enabled + params
+  <rule_name>:
+    enabled: bool
+    # rule-specific params: only the model checks have some (below); any other key is an
+    # error; e.g.:
+  raw_retention:
+    enabled: true
+    min: "7 DAY"
+  single_consumer:       # v0.2
+    enabled: true
+    sources:             # name patterns (glob) and/or tags
+      names: ["raw_*"]
+      tags: []
+
+module_sets:             # v0.2; an error when set in v0.1 (--module list, may be built from env)
+  <set_name>: [module]
+
+allow_rollback: bool     # default false; enables `rollback` / `reapply` (v0.1).
+                         # Typically from env per environment, e.g. "${MODHOUSE_ALLOW_ROLLBACK}";
+                         # the consuming project decides per environment.
+
+test_environment: bool   # default false; marks a disposable environment where modhouse may
+                         # truncate module tables, load fixtures (`test` scenarios) and
+                         # create scratch databases (`check consistency`,
+                         # `schema refresh`, `verify --ddl` in v0.2).
+                         # Typically "${MODHOUSE_TEST_ENVIRONMENT}": true in CI / local only.
+                         # Read-only checks (`test --no-scenarios`, `verify`) need no flag.
+
+vars:                    # values for ${NAME} in SQL files
+  NAME: string
+
+install:
+  parallel: int          # default 4; how many schema objects of one level of the
+                         # dependency graph a fresh or scratch install creates at a time,
+                         # each on its own connection (DESIGN.md, "Order"); 1 creates them
+                         # one by one. Migrations always run one by one.
+
+adopt:
+  auto: bool             # default false; `install` adopts automatically when state tables
+                         # are missing but the schema exists (v0.1)
+  apply_repeatables: bool  # default false; execute repeatables on adopt (CLI flag overrides)
+  preconditions:
+    - name: string
+      query: string      # must return a single true/1 value, otherwise adopt fails
+  previous: string       # query returning one column of strings: the names of the
+                         # migrations a migrator used before modhouse applied, matched with
+                         # the aliases of the migrations (MODULE_FORMAT.md, "Aliases";
+                         # CLI.md, "adopt")
+
+verify:
+  ignore: [string]       # glob patterns of objects never reported as extra (v0.2; an
+                         # error when set in v0.1)
+
+dump:
+  replace:               # deprecated; project-specific rewrites of `dump` of a live
+                         # database, applied in order after built-ins and to the DDL of
+                         # schema.lock (MODULE_FORMAT.md); schema refresh ignores them:
+                         # placeholders come from the statements that defined the objects
+                         # (CLI.md, "schema refresh")
+    - pattern: string    # Go regular expression
+      replacement: string  # may contain ${VAR} and $1-style groups
+  database_var: string   # optional, e.g. CLICKHOUSE_DB; replaces the database name inside
+                         # string literals (dictionary DB '...', qualified names in queries)
+  # vars: removed (an error): schema refresh keeps unchanged files verbatim and takes
+  # changed objects from the statements that defined them, whatever the values are
+  replicated_args: string  # optional; path and replica arguments of replicated engines
+                           # in dump (schema refresh: as the defining statement wrote them):
+                           # "omit" leaves out those equal to default_replica_path /
+                           # default_replica_name; a template replaces them, e.g.
+                           # "'/clickhouse/tables/{uuid}/{shard}', '{replica}'";
+                           # default: as reported, database name in the path → {database}
+
+graph:                   # the object graph of schema refresh (DESIGN.md, "Order")
+  passive_engines: [string]    # added to the default list: engines (path.Match patterns)
+                               # that receive data only through INSERT; any other engine
+                               # is an initiator. Default: *MergeTree, Log, TinyLog,
+                               # StripeLog, Memory, Null, Set, Join, Buffer, Distributed,
+                               # KeeperMap, EmbeddedRocksDB, Merge, Dictionary,
+                               # GenerateRandom, URL, S3, File, MySQL, PostgreSQL, MongoDB,
+                               # Redis, SQLite, AzureBlobStorage, HDFS, JDBC, ODBC, Hive,
+                               # Iceberg*, DeltaLake*, Hudi and the streaming engines
+  streaming_engines: [string]  # added to the default list: lazy streaming engines (read
+                               # only once an MV is attached; the MV is an initiator).
+                               # Default: Kafka, RabbitMQ, NATS, FileLog, S3Queue, AzureQueue
+  opaque: [string]       # objects whose references schema refresh cannot see (computed
+                         # dictionary name, Merge, remote()): not refused, initiators
+
+lock:                    # v0.1
+  enabled: auto|bool     # default auto: on for cluster topology, off for single
+  ttl: duration          # default 1h; stale lock may be taken over after ttl
+  timeout: duration      # default 5m; how long to wait for a held lock
+  keeper_path_prefix: string   # KeeperMap root; default "/modhouse"
+
+x-<anything>: any        # ignored by modhouse
+```
+
+Unknown top-level keys that do not start with `x-` → error.
+
+`connection.http_url`: `expected_json_file` checks query ClickHouse over HTTP (JSON output
+keeps ClickHouse's own typing); it is required only when such checks exist. It
+authenticates with the user and password of the connection (basic auth) and queries the
+database the tests run in; the tool sets `output_format_json_quote_64bit_integers=0` on
+these queries.
+
+### Defaults for `topology.state_engine`
+
+| Mode | Default |
+|---|---|
+| single | `MergeTree` |
+| cluster | `ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/{table}', '{replica}')` |
+
+`{table}` is substituted by the tool with the state table name; other macros are left to
+ClickHouse. State tables are never recreated, so a path by name is safe for them; for
+project tables that a migration may recreate, `{uuid}` is the safer path
+([migration playbook](../guides/MIGRATION_PLAYBOOK.md#recreate-a-table)).
+
+### Rules
+
+Built-in rule names (see MODULE_FORMAT.md and TESTS_FORMAT.md): `module_graph`,
+`schema_lock`, `migration_names`, `unique_versions`, `migration_aliases`, `migration_order`, `file_object_name`,
+`module_prefix`, `on_cluster`, `idempotent_ddl`, `variables`, `unique_object_names`, `no_set`, `naming`, `hidden_password`,
+`alter_of_templated_object`, `one_view_per_stream`, `rename_of_view_source`, `materialize_after_add`,
+`layer_order`, the model checks (below), `no_foreign_writes`,
+`module_visibility`, `external_engines_tagged`, `layer_dependencies`, `single_consumer`.
+
+All are enabled by default except `single_consumer` (needs parameters). `on_cluster` is
+active only in cluster topology. `migration_order`, `alter_of_templated_object`,
+`rename_of_view_source` and `materialize_after_add` run only with `validate --base-ref` (and `modhouse check`).
+`naming` checks nothing without `naming` patterns, and not the base revision of a scratch
+install (`check consistency`, `schema refresh`). `one_view_per_stream` reads the
+`fires_on` edges of `schema.lock` (nothing for a module without one).
+`layer_dependencies` is run by `modhouse test`; `enabled: false` drops its cases. A rule
+name that is not built in is a config error, and so is `enabled: true` for a v0.2 rule (they may be turned off already) and a
+key other than `enabled` under a built-in rule.
+`schema_lock` off lets `install` order a module without `schema.lock` by the references
+of its schema files (as the scratch install of `schema refresh` does), unproven.
+
+**Layers** (`layers`, docs/research/DWH_LAYERS.md). The layer of an object comes from
+what the server told `schema refresh` (`schema.lock`) and from its name:
+
+1. its **role**: a **source** — a table of a streaming engine (the defaults and
+   `graph.streaming_engines`) or of an integration engine (MySQL, PostgreSQL, MongoDB,
+   Redis, SQLite, JDBC, ODBC, S3, URL, File, HDFS, AzureBlobStorage, GCS, Hive, Hudi,
+   Iceberg*, DeltaLake*, …) that no view writes into, or a dictionary without a `source`
+   reference into the database — takes the layer of its layer prefix, else the first
+   layer; a **sink** (such a table a view writes into: a Kafka producer, an export to S3)
+   and a **pass-through** (`Null`, `Buffer`) take the layer of their prefix, else of their
+   writer's name, else of their module; such a table written by a view whose target the
+   server did not confirm (before ClickHouse 26.8, a source the probe cannot insert into)
+   is laid out the same way, and the checks of streams skip it with a note;
+2. a materialized view or RMV: the layer of its confirmed `TO` target (the view is the
+   arrow into it), its own when the target is a sink or a pass-through or not confirmed;
+3. otherwise: the layer of its layer prefix, read after the module prefix and the
+   literal prefix of its kind's naming pattern (`v_stg_orders` → `stg_`, `mv_raw_orders`
+   → `raw_`), else the layer of its module (`module.yaml` `layer`), else none.
+
+`layer_order` (on by default, nothing without `layers`): an object reads only the layers
+`reads` allows its own — by default its own and every earlier one in `order`. Its reads
+are the references of `schema.lock` the server confirmed of kind `ref`, `fires_on`,
+`dict`, `join_get`, `source`, `depends_on`, a table function (`table_functions`; the
+first layer) and an object of another database (`external`); a reference to its own `TO`
+target is not a read (an incremental view reads what it wrote). References the server
+did not confirm are skipped and named in a note of `validate`. An object without a layer
+is not checked, or a violation with `require: true`.
+
+**Model checks** — built in, off by default, each turned on with `enabled: true` (a
+value may come from env: `enabled: "${MODHOUSE_MODEL_CHECKS}"`). They read `schema.lock`
+(modules without one are not checked) and the configuration:
+
+| Rule | Checks | Parameters (default) |
+|---|---|---|
+| `aggregate_target` | an MV whose outer query aggregates (`aggregates` of the lock) writes into an aggregating engine; RMVs, sinks, pass-throughs and Distributed targets are not checked | `engines`: added to `*AggregatingMergeTree`, `*SummingMergeTree` |
+| `stream_consumed` | a stream that is a source is read by a materialized view | — |
+| `raw_single_writer` | a table written by a view over a stream is written by no other view | — |
+| `single_writer` | a table (not a sink or pass-through) is the target of at most one view; a deliberate union is exempted by a policy | — |
+| `forbidden_names` | no name (after the module prefix) starts or ends with a mark of a leftover; schema files only | `prefixes` (`tmp_`, `bak_`, `test_`), `suffixes` (`_old`, `_copy`, `_bak`, `_tmp`) |
+| `unread_objects` | a table or dictionary of a layer before the last and not public, not a source, sink or pass-through, is read by something of the project (a confirmed reference); needs a lock in every module | `external`: name patterns read from outside (the application) |
+| `raw_retention` | a raw table — of the layers in `layers`, or written by a view over a stream — has a `TTL` (of the lock DDL) | `min` (e.g. `7 DAY`: the first `toInterval…` of the TTL), `layers` (`raw`) |
+| `stream_errors` | a stream that is a source sets its error mode (`kafka_handle_error_mode`, `rabbitmq_handle_error_mode`, `nats_handle_error_mode`, `handle_error_mode` of FileLog) to anything but `default` | `engines` (`Kafka`, `RabbitMQ`, `NATS`, `FileLog`) |
+| `public_documented` | a table, view or dictionary of a public layer has a `COMMENT`, and each of its columns too | `columns` (`true`) |
+| `public_tested` | a table, view or dictionary of a public layer has a contract (`tests/contracts/*.yaml`, `table:`) | — |
+| `public_contract` | `modhouse check` (`check consistency`): a public object keeps its columns — none dropped or renamed, no type changed except to `Nullable(T)`, to or from `LowCardinality(T)` or a change in `allow` — and is not dropped, unless a migration added since the base marks it: `-- +modhouse breaking <object>[, <object>…]: <reason>`; read from `system.columns` of the base, installed before the migrations, and of the fresh install | `allow`: `"<from> -> <to>"` type patterns (path.Match), e.g. `"UInt32 -> UInt64"` |
+
+Release: v0.1 — `module_graph`, `schema_lock`, `migration_names`, `unique_versions`,
+`migration_aliases`, `migration_order`, `file_object_name`, `module_prefix`, `on_cluster`, `idempotent_ddl`,
+`variables`, `unique_object_names`, `no_set`, `naming`, `hidden_password`, `alter_of_templated_object`,
+`one_view_per_stream`, `rename_of_view_source`, `materialize_after_add`, `layer_order`, the model checks
+(`aggregate_target`, `stream_consumed`, `raw_single_writer`, `single_writer`, `forbidden_names`,
+`unread_objects`, `raw_retention`, `stream_errors`, `public_documented`, `public_tested`,
+`public_contract`), `layer_dependencies` (database-level, run by `test`).
+v0.2 — `no_foreign_writes`, `module_visibility`, `external_engines_tagged`,
+`single_consumer`.
+
+### Module selection
+
+Commands taking modules accept `--module a,b` or (v0.2) `--module-set NAME`. Without either,
+`install`/`plan`/`verify`/`test` use all modules. Dependencies of selected modules are
+always included.
+
+---
+
+## Example: single node
+
+```yaml
+connection:
+  dsn: "clickhouse://${CH_USER}:${CH_PASSWORD}@localhost:9000/analytics"
+
+topology:
+  mode: single
+
+modules_dir: modules
+
+vars:
+  RABBIT_HOST: "${RABBIT_HOST}"
+```
+
+## Example: cluster
+
+```yaml
+connection:
+  hosts: ["ch-1:9000", "ch-2:9000"]
+  database: dwh
+  user: "${CH_USER}"
+  password: "${CH_PASSWORD}"
+  secure: true
+  http_url: "https://ch-1:8443"
+
+topology:
+  mode: cluster
+  cluster: "{cluster}"
+  insert_quorum: 2
+
+vars:
+  KAFKA_BROKER_LIST: "${KAFKA_BROKER_LIST}"
+
+lock:
+  enabled: auto
+  ttl: 1h
+```
+
+## Example: Kafka ingestion on a cluster
+
+A folder tag, environment-specific values as variables, and dump rules that keep
+`schema/` and `schema.lock` independent of the environment.
+
+```yaml
+connection:
+  hosts: ["${CLICKHOUSE_HOST}:${CLICKHOUSE_PORT}"]
+  database: "${CLICKHOUSE_DB}"
+  user: "${CLICKHOUSE_USER}"
+  password: "${CLICKHOUSE_PASSWORD}"
+
+topology:
+  mode: cluster
+  cluster: "{cluster}"
+  insert_quorum: 2
+
+# Kafka tables are tagged external by the default policy, the MVs over and into them
+# through their references; the URL tables of partners/ are tagged too.
+groups:
+  partners: {tags: [external]}
+
+vars:
+  KAFKA_BROKER_LIST: "${KAFKA_BROKER_LIST}"
+  KAFKA_TOPIC_PREFIX: "${KAFKA_TOPIC_PREFIX}"
+  KAFKA_GROUP_PREFIX: "${KAFKA_GROUP_PREFIX}"
+  KAFKA_NUM_CONSUMERS: "${KAFKA_NUM_CONSUMERS}"
+  CLICKHOUSE_DB: "${CLICKHOUSE_DB}"             # dictionary sources, qualified names
+  CLICKHOUSE_USER: "${CLICKHOUSE_USER}"
+  CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD}"
+
+dump:
+  database_var: CLICKHOUSE_DB
+  replicated_args: omit
+
+adopt:
+  auto: true
+  preconditions:
+    - name: previous migrator reached the freeze version
+      query: "SELECT max(version) >= '20260301000000' FROM schema_migrations"
+```
+
+Without a freeze, when the previous migrator keeps getting migrations until each
+environment switches: every one of its migrations is a migration of modhouse with its
+name as alias, and `previous` lists what it applied:
+
+```yaml
+adopt:
+  auto: true
+  previous: "SELECT version FROM schema_migrations"
+```
+
+Note: an env variable that is legitimately empty (e.g. `KAFKA_GROUP_PREFIX=`) is
+defined and expands to an empty string; only unset variables are errors.

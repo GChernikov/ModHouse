@@ -58,11 +58,9 @@ func (n Naming) Empty() bool { return len(n.Kinds)+len(n.Roles)+len(n.Engines) =
 const EngineVar = "{engine}"
 
 // NamingStandards are the built-in sets of patterns (naming.standard in modhouse.yaml):
-// recommended is the convention of docs/guides/POLICY.md, modular that of modular's
-// DWH (its reports service), the same today; each may change on its own.
+// recommended is the convention of docs/guides/POLICY.md.
 var NamingStandards = map[string]Naming{
 	"recommended": recommendedNaming(),
-	"modular":     recommendedNaming(),
 }
 
 func recommendedNaming() Naming {

@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS balances ON CLUSTER c (`id` UInt64) ENGINE = MergeTree ORDER BY id

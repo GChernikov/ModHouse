@@ -8,17 +8,17 @@ import (
 
 func TestSort(t *testing.T) {
 	g := Graph{
-		"reports":     {"core"},
-		"invoices":    {"reports", "core"},
-		"crm_exports": {"reports"},
-		"core":        nil,
-		"alpha":       nil,
+		"reports":  {"core"},
+		"billing":  {"reports", "core"},
+		"crm_sync": {"reports"},
+		"core":     nil,
+		"alpha":    nil,
 	}
 	got, err := g.Sort()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"alpha", "core", "reports", "crm_exports", "invoices"}
+	want := []string{"alpha", "core", "reports", "billing", "crm_sync"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

@@ -1,0 +1,50 @@
+# db-migrator.go
+
+Research of 2026-11-16: what modhouse can take from
+[raoptimus/db-migrator.go](https://github.com/raoptimus/db-migrator.go) (v1.9, about
+10 000 lines of Go) and its article ("How I wrote my migrator for ClickHouse", Habr,
+article 1075014). Decisions are in the [roadmap](../ROADMAP.md).
+
+## What it is
+
+A migrator for ClickHouse, PostgreSQL, MySQL, Tarantool and Iceberg in the style of Yii
+migrations: pairs `YYMMDD_HHMMSS_name[.safe].up.sql` / `.down.sql`; the history in a
+table `migration` (on ClickHouse `ReplicatedReplacingMergeTree(apply_time)` with
+`is_deleted`, read through a `Distributed` table on a cluster); placeholders `{cluster}`,
+`{username}` / `{password}` from the DSN, one `{placeholder_custom}`; commands `up [N]`,
+`down [N]`, `redo [N]`, `to VERSION`, `release` / `rollback` (a batch with one
+`apply_time`), `history`, `new`, `create`; dry run; an interactive confirmation; a CLI
+and a Go library; Homebrew, deb / rpm / apk, a Docker image, a Helm chart.
+
+For ClickHouse it is simpler than modhouse: statements split at `;` without regard to
+string literals; no checksums, no lock, no wait for `ON CLUSTER` on every host, no
+journal of events, no modules, checks or tests; a Keeper path of the history table
+fixed in the code. A mode for databases with engine `Replicated` (no `ON CLUSTER`).
+
+## Taken
+
+| Idea | There | In modhouse | When |
+|---|---|---|---|
+| Waiting for the server at start | `MAX_CONN_ATTEMPTS` (1–100, 1 s apart) | `connection.attempts` / `--wait`: a deploy through a container entrypoint survives a restarting ClickHouse | v0.1 |
+| A run rolled back as a unit | `release` writes one `apply_time`, `rollback` reverts the batch with the latest | `run_id` in the journal, `rollback --last-run` across modules | v0.2 |
+| Install up to a version | `to VERSION`, `up N` | `install --to VERSION` | v0.2 |
+| Databases with engine `Replicated` | `MIGRATION_REPLICATED` | a topology of its own; refused by preflight today | Later, on demand |
+| Distribution | Homebrew cask, nfpms packages, image, Helm chart with a Job as hook | GoReleaser nfpms and image; tap and chart with consent | stage 10 |
+
+## Not taken
+
+- `.safe` (a migration in one transaction): ClickHouse has none; modhouse's model is
+  idempotent statements and a failed event.
+- `{username}` / `{password}` from the DSN: `vars`, values hidden in errors.
+- The interactive `[y/n]`: `plan` and `--dry-run`; a prompt gets in the way of CI and
+  entrypoints.
+- A public Go library and several databases: modhouse is a binary for ClickHouse
+  (DESIGN.md, "Public API").
+
+## For the README
+
+The article says that no tool makes ClickHouse migrations atomic. Next to that, what
+modhouse does should be plain in the README: waiting for `ON CLUSTER` on every host, the
+journal of events with checksums, the Keeper lock, the server as the oracle of
+references, taking over from another migrator without a freeze. Its "awesome-go
+readiness" (badges, coverage) is a checklist for stage 10.

@@ -63,10 +63,15 @@ func TestGolden(t *testing.T) {
 				rules = withoutLock()
 			}
 			if name == "layers" {
-				// The modular layers, mart refusing raw, the naming standard (the
-				// layer is read after the kind prefix) and every model check.
-				c.Layers = project.LayerStandards["modular"]
-				c.Layers.Reads = map[string][]string{"mart": {"core", "mart"}}
+				// Layers with raw by prefix and the others by the layer of the module,
+				// mart refusing raw, the naming standard (the layer is read after the
+				// kind prefix) and every model check.
+				c.Layers = project.Layers{
+					Order:    []string{project.LayerSource, "raw", "core", "mart", "export"},
+					Prefixes: map[string][]string{"raw": {"raw_"}},
+					Reads:    map[string][]string{"mart": {"core", "mart"}},
+					Public:   []string{"mart", "export"},
+				}
 				c.Naming = project.NamingStandards["recommended"]
 				c.Params = map[string]map[string]any{"raw_retention": {"min": "7 DAY"}}
 				rules = append(rules, Optional()...)

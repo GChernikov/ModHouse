@@ -1,0 +1,347 @@
+# Configuring a project
+
+How to set up `modhouse.yaml` for a single node, for a cluster and for the environments of a
+project. Every key is listed in the reference, [spec/CONFIG.md](../spec/CONFIG.md).
+
+---
+
+## A minimal project
+
+```text
+modhouse.yaml
+modules/
+  core/
+    schema/events.sql
+    schema.lock          # written by `modhouse schema refresh`
+```
+
+```yaml
+# modhouse.yaml
+connection:
+  dsn: "clickhouse://default:@localhost:9000/default"   # user:password@host:port/database
+```
+
+That is enough for a single node: topology `single`, modules in `modules/`, default
+policies and rules. `modhouse validate` does not connect to ClickHouse.
+
+modhouse looks for the file in `--config`, then `MODHOUSE_CONFIG`, then
+`./modhouse.yaml`. `modules_dir` is relative to the file. The environment variables
+`MODHOUSE_DSN`, `MODHOUSE_MODULES_DIR` (relative to the working directory),
+`MODHOUSE_LOG_LEVEL` and `MODHOUSE_LOG_FORMAT` override the file; the flags `--dsn`,
+`--log-level` and `--log-format` override both.
+
+## Values from the environment
+
+There are two kinds of placeholders, and they are resolved at different times:
+
+| Where | Syntax | Resolved |
+|---|---|---|
+| any string in `modhouse.yaml` | `${ENV_NAME}` | from the process environment when the file is loaded (by every command, also `validate`); an unset variable is an error, an empty one is fine for strings but not for booleans and numbers |
+| SQL files | `${NAME}` | from `vars` in `modhouse.yaml` when a statement is executed; `validate` reports names missing from `vars` |
+
+The usual pattern is to keep one file for all environments and pass the
+differences through env variables:
+
+```yaml
+connection:
+  dsn: "${CLICKHOUSE_DSN}"
+vars:
+  CH_DB: "${CLICKHOUSE_DB}"
+  KAFKA_BROKERS: "${KAFKA_BROKERS}"
+allow_rollback: "${MODHOUSE_ALLOW_ROLLBACK}"       # "true" on stands, "false" on production
+test_environment: "${MODHOUSE_TEST_ENVIRONMENT}"   # "true" only in CI and locally
+```
+
+Write `$${` for a literal `${`. Secrets belong in the environment, not in the file.
+
+## Connection
+
+Give either a DSN or the parts of one:
+
+```yaml
+connection:
+  dsn: "clickhouse://user:password@ch-1:9000,ch-2:9000/dwh?secure=true"
+```
+
+```yaml
+connection:
+  hosts: ["ch-1:9440", "ch-2:9440"]
+  database: dwh
+  user: "${CH_USER}"
+  password: "${CH_PASSWORD}"
+  secure: true                  # TLS; tls_skip_verify for self-signed certificates
+```
+
+`secure`, `tls_skip_verify`, `database`, `user` and `password` apply only together with
+`hosts`. With a `dsn` (also from `--dsn` or `MODHOUSE_DSN`), put them into the DSN.
+`settings` adds ClickHouse settings to the session, e.g.
+`max_execution_time`. `dial_timeout` (default 5s) bounds connecting.
+
+`http_url` is the HTTP endpoint used by scenario checks with `expected_json_file`. It
+logs in with the same user and password. It is needed only when such checks exist
+([TESTING.md](TESTING.md)).
+
+## Topology
+
+### Single node
+
+The default. State tables use `MergeTree`; SQL has no `ON CLUSTER`.
+
+### Cluster
+
+```yaml
+topology:
+  mode: cluster
+  cluster: "{cluster}"          # a macro, or the cluster name from remote_servers
+  insert_quorum: 2              # replicas that confirm every state write
+  settings:
+    distributed_ddl_task_timeout: "600"
+```
+
+What modhouse expects from the cluster:
+
+- `ON CLUSTER` DDL works: ClickHouse Keeper (or ZooKeeper) and the cluster in
+  `remote_servers`. modhouse waits until every host has executed a statement
+  before it starts the next one. A host that fails, or misses
+  `distributed_ddl_task_timeout`, fails the migration.
+- The macros your SQL uses (`{cluster}`, `{shard}`, `{replica}`, …) are defined on
+  every server.
+- With `Replicated*` engines written without arguments, `default_replica_path` and
+  `default_replica_name` are equal on every server, and their macros defined; preflight
+  reads them with `clusterAllReplicas(<cluster>, system.server_settings)`.
+- `keeper_map_path_prefix` is set in the server config. The lock table uses
+  `KeeperMap`, and the lock is on by default in cluster topology.
+- The user may read `clusterAllReplicas(<cluster>, system.tables)` and
+  `clusterAllReplicas(<cluster>, system.clusters)`. `verify` (also after `install`)
+  checks every replica with them; an object with `replicas: one` (an RMV) must exist on
+  one replica of every shard, the shard of a replica being the row of `system.clusters`
+  the replica marks `is_local`.
+
+The project's SQL carries the topology. Schema files and migrations contain
+`ON CLUSTER '{cluster}'` and `Replicated*` engines. Rule `on_cluster` checks the schema
+files; in migrations it is up to the author and review. The state
+tables follow `topology`: `ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/{table}', '{replica}')`
+unless `state_engine` says otherwise.
+
+### Cluster of one
+
+A cluster project needs a cluster wherever it runs, including laptops and CI, because
+modhouse does not rewrite SQL per environment. One ClickHouse server can be that cluster:
+it runs Keeper in-process and lists itself as the only replica.
+
+```xml
+<!-- config.d/cluster-of-one.xml -->
+<clickhouse>
+    <keeper_server>
+        <tcp_port>9181</tcp_port>
+        <server_id>1</server_id>
+        <log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>
+        <snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>
+        <raft_configuration>
+            <server><id>1</id><hostname>localhost</hostname><port>9234</port></server>
+        </raft_configuration>
+    </keeper_server>
+    <zookeeper>
+        <node><host>localhost</host><port>9181</port></node>
+    </zookeeper>
+    <remote_servers>
+        <dev>
+            <shard>
+                <internal_replication>true</internal_replication>
+                <replica><host>localhost</host><port>9000</port><user>default</user><password>dev</password></replica>
+            </shard>
+        </dev>
+    </remote_servers>
+    <macros>
+        <cluster>dev</cluster>
+        <shard>01</shard>
+        <replica>replica1</replica>
+    </macros>
+    <keeper_map_path_prefix>/keeper_map_tables</keeper_map_path_prefix>
+</clickhouse>
+```
+
+The `user` / `password` of the replica are what the server uses to connect to itself
+for `ON CLUSTER` DDL; they must match a real user (here `default` with the password
+`dev`).
+
+[`examples/shop`](../../examples/shop) runs this way: see its `compose.yml` and
+`clickhouse/cluster-of-one.xml`. Production uses the same modules with
+`topology.cluster: "{cluster}"`. The macro resolves to the real cluster name there.
+
+`insert_quorum` must not exceed the number of replicas, so leave it at 0 for a cluster
+of one.
+
+## Folders, policies and tags
+
+`schema/` has no phases: keep it flat or use any folders that help people find things
+(`kafka/`, `billing/`). Folders never change the order — `schema refresh` derives it from
+the references of the objects and records it in `schema.lock` (one per module, commit
+it). After adding or changing a schema file by hand, run `modhouse schema refresh`;
+`validate` refuses a file that the lock does not list.
+
+Behaviour attaches by kind and engine through policies. Two are built in: RMVs live on
+one replica and are created without `ON CLUSTER`, and tables of streaming engines
+(`Kafka`, `RabbitMQ`, `NATS`, `FileLog`, `S3Queue`, `AzureQueue`) get the tag `external`.
+Your own policies are added after them:
+
+```yaml
+policies:
+  - {match: {engine: [URL, S3]}, tags: [external]}             # proxies to other systems
+  - {match: {kind: [view], engine: ["*"]}, exempt: [idempotent_ddl]}
+```
+
+A folder can tag its objects too, when the tag follows ownership rather than engine:
+
+```yaml
+groups:
+  partners: {tags: [external]}     # schema/partners/** of every module
+```
+
+`--skip-tag external` leaves out the tagged objects **and everything that references
+them** — the MV over a Kafka table, the MV writing into a Kafka table — e.g. in a CI job
+without Kafka. The flag applies to one run only. Pass it to every command of that
+environment (`install`, `verify`, `test`). A module installed with `--skip-tag` does not
+get the skipped objects from a later `install` without the flag.
+
+## Rules
+
+Static rules are on by default. Turn one off for the whole project:
+
+```yaml
+rules:
+  idempotent_ddl: {enabled: false}
+  layer_dependencies: {enabled: false}   # the database-level check of `modhouse test`
+```
+
+Exempt objects from a rule with `exempt` on a policy (as RMVs from `on_cluster`).
+
+Rule `naming` is on but checks nothing until the config gives patterns, matched
+against the name after the module prefix (POLICY.md, "Naming"): a built-in standard,
+patterns by kind, role (`stream`, `raw`) and engine, or both:
+
+```yaml
+naming:
+  standard: recommended
+  engines: {RabbitMQ: "rmq_*", Distributed: "dist_*"}
+```
+The rules `no_foreign_writes`, `module_visibility`, `external_engines_tagged` and
+`single_consumer` arrive in v0.2. They may be turned off already; turning them on is an
+error. A project's own rules come in v0.2 as configuration: a query over the catalog of
+the scratch install, or a forbidden pattern of the SQL (ROADMAP, "Own rules").
+
+## Settings per environment
+
+| Setting | Local | CI | Shared stand | Production |
+|---|---|---|---|---|
+| `test_environment` | true | true | false | false |
+| `allow_rollback` | true | true | true (if the team wants it) | false |
+| `adopt.auto` | — | — | when taking over (see [MIGRATING.md](MIGRATING.md)) | when taking over |
+| `lock.enabled` | auto | auto | auto | auto |
+
+- `test_environment: true` allows the destructive operations: scenario fixtures
+  (truncate + insert), and scratch databases for `check consistency` and
+  `schema refresh`. Without it, `test` refuses when a module has scenarios, and
+  `test --no-scenarios` runs only the read-only checks.
+- `allow_rollback: true` allows `rollback` and `reapply`.
+
+## Lock
+
+In cluster topology `install`, `adopt`, `rollback` and `reapply` take a lock in
+`KeeperMap` when they have something to do. Containers that run `install` on start can
+then share a database: one applies the migrations, the others wait, plan again and
+exit 0.
+
+```yaml
+lock:
+  timeout: 30m       # how long a run waits; above your longest migration
+  ttl: 1h            # a lock without heartbeat for this long may be taken over
+```
+
+`--no-lock` skips it for one run. `modhouse unlock` removes a lock left by a crashed
+run. A single node has no lock by default (`lock.enabled: true` turns it on; it needs
+Keeper).
+
+## Parallel install
+
+A fresh install (and the scratch databases of `modhouse check`) creates the schema
+objects that do not depend on each other at the same time, four at a time by default.
+On a cluster each `ON CLUSTER` statement mostly waits for every host to confirm, so
+this makes the install two to three times faster. Migrations always run one by one.
+
+```yaml
+install:
+  parallel: 4        # 1 creates the objects one by one
+```
+
+The server runs the distributed DDL of one host with `distributed_ddl.pool_size`
+threads (default 1); a larger pool helps parallel installs further.
+
+## dump
+
+`dump` and `schema refresh` turn objects back into files. `schema/` and `schema.lock`
+look the same whatever the values of the variables where they were generated:
+`schema refresh` keeps the files of unchanged objects verbatim and writes a changed one
+from the statement that defined it, with its placeholders
+([CLI.md](../spec/CLI.md#schema-refresh--v01)). The `dump` section covers what is not a
+variable:
+
+```yaml
+dump:
+  database_var: CH_DB            # database name inside string literals → ${CH_DB}
+  replicated_args: omit           # leave out Keeper arguments equal to the server's defaults
+```
+
+- Change an object with placeholders (a Kafka table, a dictionary with credentials) by
+  defining it again with a full `CREATE` in a migration (after `DROP`, or under another
+  name and `RENAME`): refresh writes that statement as its file. An `ALTER` of such an
+  object is refused (`validate --base-ref` reports it, rule
+  `alter_of_templated_object`). Values that differ between environments are best kept
+  in named collections, which the schema only names.
+- The variables of the test server may have any values, empty or equal to each other:
+  refresh finds where a placeholder goes in `schema.lock` by its position in the
+  statement, not by its value.
+- `dump` of a live database has no history: it writes the values and
+  `PASSWORD '[HIDDEN]'`, which `validate` refuses until you write the placeholder.
+  `dump.replace` (regular expressions over that dump) is deprecated.
+- Keeper arguments of replicated engines. `schema refresh` writes them as the
+  statement that defined the object wrote them, also for an object changed by `ALTER`
+  (whose file comes from the server): left out stays left out, an explicit path stays
+  as written. `dump.replicated_args` applies to `dump` of a live database and to
+  objects without such a statement:
+  - `omit` leaves out the arguments equal to the server's `default_replica_path` and
+    `default_replica_name` (`ENGINE = ReplicatedMergeTree`, `…(updated_at)`) and keeps
+    the others as reported; the recommended form
+    ([MIGRATION_PLAYBOOK.md](MIGRATION_PLAYBOOK.md#replicated-tables));
+  - a template such as `"'/clickhouse/tables/{uuid}/{shard}', '{replica}'"` replaces
+    them: use `{uuid}` (tables recreated with `EXCHANGE TABLES` keep their own Keeper
+    paths) and `{shard}` (each shard its own path);
+  - unset keeps them as ClickHouse reports them, with the database name in the path
+    turned back into `{database}`.
+
+## graph
+
+`schema refresh` builds the graph of your objects (what references what) from a scan
+of the DDL, checks it against the server and records it in `schema.lock`, with the
+order class of every object: *passive* (receives data only through `INSERT`),
+*trigger* (an MV on a passive table) or *initiator* (anything that can write data by
+itself: refreshable views, MVs on Kafka and other streaming engines, tables of an
+engine modhouse does not know). `modhouse plan --explain` shows it. The defaults cover
+the engines of ClickHouse; the `graph` section extends them:
+
+```yaml
+graph:
+  passive_engines: [MyProxyEngine]   # receives data only through INSERT
+  streaming_engines: [MyQueue]       # lazy streaming: an MV on it starts a flow
+  opaque: [v_report_by_name]         # references refresh cannot see; an initiator
+```
+
+`schema refresh` refuses a reference it cannot follow — a dictionary name built by an
+expression (`dictGet(concat('d_', x), …)`), a `Merge` table or `merge()`, `remote()` /
+`cluster()` — and points at the line. Write the name literally, or list the object in
+`opaque`: it is then an initiator.
+
+## Keys for your own use
+
+Keys starting with `x-` are ignored by modhouse: notes or settings of your own tooling
+may live in the same file.

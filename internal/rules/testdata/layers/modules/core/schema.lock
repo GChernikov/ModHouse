@@ -10,14 +10,14 @@ objects:
   orders_history: {kind: table, file: orders_history.sql, ddl: "CREATE TABLE orders_history (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
   mv_orders_history: {kind: mv, file: mv_orders_history.sql, after: {raw_orders: fires_on, orders_history: to}, ddl: "CREATE MATERIALIZED VIEW mv_orders_history TO orders_history (`id` UInt64) AS SELECT id FROM raw_orders WHERE id NOT IN (SELECT id FROM orders_history)"}
   mv_backfill: {kind: mv, file: mv_backfill.sql, after: {orders_history: fires_on, raw_orders: to}, ddl: "CREATE MATERIALIZED VIEW mv_backfill TO raw_orders (`id` UInt64) AS SELECT id FROM orders_history"}
-  warehouse: {kind: table, file: warehouse.sql, ddl: "CREATE TABLE warehouse (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
-  mv_warehouse_a: {kind: mv, file: mv_warehouse_a.sql, after: {orders_history: fires_on, warehouse: to}, ddl: "CREATE MATERIALIZED VIEW mv_warehouse_a TO warehouse (`id` UInt64) AS SELECT id FROM orders_history"}
-  mv_warehouse_b: {kind: mv, file: mv_warehouse_b.sql, after: {raw_orders: fires_on, warehouse: to}, ddl: "CREATE MATERIALIZED VIEW mv_warehouse_b TO warehouse (`id` UInt64) AS SELECT id FROM raw_orders"}
+  balances: {kind: table, file: balances.sql, ddl: "CREATE TABLE balances (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
+  mv_balances_a: {kind: mv, file: mv_balances_a.sql, after: {orders_history: fires_on, balances: to}, ddl: "CREATE MATERIALIZED VIEW mv_balances_a TO balances (`id` UInt64) AS SELECT id FROM orders_history"}
+  mv_balances_b: {kind: mv, file: mv_balances_b.sql, after: {raw_orders: fires_on, balances: to}, ddl: "CREATE MATERIALIZED VIEW mv_balances_b TO balances (`id` UInt64) AS SELECT id FROM raw_orders"}
   agg_plain: {kind: table, file: agg_plain.sql, ddl: "CREATE TABLE agg_plain (`id` UInt64, `n` UInt64) ENGINE = MergeTree ORDER BY id"}
   agg_sum: {kind: table, file: agg_sum.sql, ddl: "CREATE TABLE agg_sum (`id` UInt64, `n` UInt64) ENGINE = SummingMergeTree ORDER BY id"}
-  mv_agg_plain: {kind: mv, file: mv_agg_plain.sql, after: {warehouse: fires_on, agg_plain: to}, aggregates: true, ddl: "CREATE MATERIALIZED VIEW mv_agg_plain TO agg_plain (`id` UInt64, `n` UInt64) AS SELECT id, count() AS n FROM warehouse GROUP BY id"}
-  mv_agg_sum: {kind: mv, file: mv_agg_sum.sql, after: {warehouse: fires_on, agg_sum: to}, aggregates: true, ddl: "CREATE MATERIALIZED VIEW mv_agg_sum TO agg_sum (`id` UInt64, `n` UInt64) AS SELECT id, count() AS n FROM warehouse GROUP BY id"}
-  mv_lookup: {kind: mv, file: mv_lookup.sql, after: {warehouse: fires_on, agg_plain: to}, ddl: "CREATE MATERIALIZED VIEW mv_lookup TO agg_plain (`id` UInt64, `n` UInt64) AS SELECT w.id, m.n FROM warehouse AS w LEFT JOIN (SELECT id, max(n) AS n FROM agg_plain GROUP BY id) AS m USING (id)"}
+  mv_agg_plain: {kind: mv, file: mv_agg_plain.sql, after: {balances: fires_on, agg_plain: to}, aggregates: true, ddl: "CREATE MATERIALIZED VIEW mv_agg_plain TO agg_plain (`id` UInt64, `n` UInt64) AS SELECT id, count() AS n FROM balances GROUP BY id"}
+  mv_agg_sum: {kind: mv, file: mv_agg_sum.sql, after: {balances: fires_on, agg_sum: to}, aggregates: true, ddl: "CREATE MATERIALIZED VIEW mv_agg_sum TO agg_sum (`id` UInt64, `n` UInt64) AS SELECT id, count() AS n FROM balances GROUP BY id"}
+  mv_lookup: {kind: mv, file: mv_lookup.sql, after: {balances: fires_on, agg_plain: to}, ddl: "CREATE MATERIALIZED VIEW mv_lookup TO agg_plain (`id` UInt64, `n` UInt64) AS SELECT w.id, m.n FROM balances AS w LEFT JOIN (SELECT id, max(n) AS n FROM agg_plain GROUP BY id) AS m USING (id)"}
   dict_currency: {kind: dict, file: dict_currency.sql, ddl: "CREATE DICTIONARY dict_currency (`id` UInt64) PRIMARY KEY id SOURCE(HTTP(URL 'http://rates' FORMAT 'TSV')) LIFETIME(0) LAYOUT(FLAT())"}
   dict_orders: {kind: dict, file: dict_orders.sql, after: {orders_history: source}, ddl: "CREATE DICTIONARY dict_orders (`id` UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'orders_history')) LIFETIME(0) LAYOUT(FLAT())"}
   tmp_scratch: {kind: table, file: tmp_scratch.sql, ddl: "CREATE TABLE tmp_scratch (`id` UInt64) ENGINE = MergeTree ORDER BY id"}

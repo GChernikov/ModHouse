@@ -1,0 +1,651 @@
+# CLI (`modhouse`)
+
+Status: specification. Each command is marked with the release that introduces it.
+
+| Release | Commands / features |
+|---|---|
+| v0.1 | `validate` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default in cluster topology, `--no-lock`) + `unlock`, `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, layer dependencies), `check consistency`, `dump`, `diff`, `schema refresh`, `new migration`, `migration rebase`, `version`; formats `text`, `json` |
+| v0.2 | drift gate (`--allow-drift`), `verify` extra objects and `--ddl`, `test` `single_consumer` / `--junit` / `--affected`, `affected`, `--module-set`, `init`, `doctor`, formats `markdown` (plan), `gitlab-codequality`, `github` (validate); library hooks and executor middleware |
+
+---
+
+## Global flags
+
+| Flag | Env | Meaning |
+|---|---|---|
+| `--config PATH` | `MODHOUSE_CONFIG` | config file (default `./modhouse.yaml`) |
+| `--dsn DSN` | `MODHOUSE_DSN` | overrides `connection` |
+| `--format F` | | output format; allowed values per command below; default `text`. A value the command does not support is a usage error (exit 1); `unlock`, `new migration` and `migration rebase` print text only |
+| `--log-level L` | `MODHOUSE_LOG_LEVEL` | `debug` \| `info` \| `warn` \| `error`; default `info` |
+| `--log-format F` | `MODHOUSE_LOG_FORMAT` | `text` \| `json`; default `text` |
+
+Precedence: flags > `MODHOUSE_*` env > file > defaults (CONFIG.md).
+
+Logs go to stderr; command results to stdout. At `info` level the tool prints progress
+lines per module, schema object, migration, repeatable and the tail with the outcome
+(`applied`, `skipped`, `recorded`). `debug` adds every executed statement.
+
+Connection: `connection.dial_timeout` (CONFIG.md, default 5s) bounds connect + ping;
+failure → exit 1. There is no statement timeout by default; ClickHouse settings such as
+`max_execution_time` can be set in `connection.settings`.
+
+## Module selection flags
+
+Used by `plan`, `install`, `adopt`, `verify`, `status`, `test`, `check consistency`, `validate`:
+
+| Flag | Meaning |
+|---|---|
+| `--module a,b` | these modules; empty items are ignored, so a list can be built from env, e.g. `--module core,reports,$EXTRA_MODULES` |
+| `--module-set NAME` | modules of `module_sets.NAME` (v0.2) |
+| (none) | all modules |
+
+Dependencies of the selected modules are always included. `--module` and `--module-set`
+are mutually exclusive.
+
+`--skip-tag T` (repeatable): skip the schema objects tagged `T` (e.g. `external`; tags
+come from policies by kind / engine and from folder groups, CONFIG.md) and every object
+that references a skipped one, in `plan`, `install`, `adopt`, `verify`, `test`, `check
+consistency`. It affects **schema objects only** (bootstrap, verify, smoke); migrations
+and repeatables always run.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 1 | error: bad config, connection failure, SQL execution failure, internal error |
+| 2 | findings: validation violations, test failures, `verify` differences, consistency differences, drift-gate refusal (v0.2), destructive-change refusal (v0.2), failed adopt precondition |
+
+---
+
+## validate — v0.1
+
+Static checks without a database.
+
+```
+modhouse validate [--module ...] [--base-ref REF] [--format text|json]
+```
+
+- `--base-ref REF`: also runs rule `migration_order` against REF (migrations added since
+  REF must be newer than every migration of the same module at REF).
+
+- Runs all enabled static rules (MODULE_FORMAT.md, CONFIG.md `rules`).
+- With `--module`, checks the selected modules and their dependencies only.
+- Deterministic: modules in install order (name as tie-breaker), all violations
+  collected, output sorted by file and line.
+- Formats `gitlab-codequality` and `github` are v0.2:
+- `gitlab-codequality`: JSON array for `artifacts:reports:codequality`
+  (`description`, `check_name` = rule, `fingerprint`, `severity`, `location.path`,
+  `location.lines.begin`).
+- `github`: workflow commands `::error file=<path>,line=<n>,title=<rule>::<message>`.
+
+## plan — v0.1
+
+What `install` (or `adopt`) would do. Read-only; never locks.
+
+```
+modhouse plan [selection] [--skip-tag T] [--adopt] [--explain] [--format text|json]
+```
+
+Output: cluster mode (fresh / managed), module order, per module: install state, the
+number of schema objects before the tail (bootstrap; skipped ones counted), pending
+migrations, changed repeatables; then the tail: its objects and the repeatables that
+write data (MODULE_FORMAT.md, "Order of a fresh install"); with
+`--adopt`: the rows that would be recorded. Adopt preconditions are evaluated: a failed
+one is an error (exit 2), passed ones are logged. `--explain`: for every module the plan
+bootstraps, every object of its `schema.lock` with its order class and why (e.g.
+`initiator, fires on kafka_orders (streaming engine Kafka)`, `passive, engine
+ReplicatedMergeTree is passive`) and its references (`after`); the class is computed
+from the locks of the project with the `graph` config (CONFIG.md), and a class that
+differs from the lock says so (run `schema refresh`); and its position — `<n>` in its
+module, `tail <n>` or `skipped` — with the reason (`passive: before the triggers of the
+module`, `trigger: …`, `initiator: flows start after every module is built`,
+`references <objects> of the tail`, `tag external`, `references skipped <object>`). v0.2:
+the drift-gate result and format `markdown`.
+
+`markdown` (v0.2) is meant for an MR/PR comment; posting it is done by the pipeline.
+Risk annotations per statement are v0.2+ (future ideas).
+
+## install — v0.1
+
+```
+modhouse install [selection] [--skip-tag T] [--dry-run [--show-values]] [--no-verify] [--allow-out-of-order] [--no-lock] [--format text|json]
+```
+
+1. Static validation (as `validate`); violations → exit 2.
+2. Variables of the selected modules are checked against `vars`.
+3. Mode detection. No state tables but `schema/` objects exist:
+   - with `adopt.auto: true` (CONFIG.md) → **auto-adopt**: preconditions, then as
+     `adopt`, then continue with step 6 (v0.1; lets a deploy via container entrypoint
+     take over a database without a manual step);
+   - otherwise unmanaged-schema guard → exit 2, suggests `adopt`.
+4. **Drift gate** (v0.2, managed mode): compare the database with the schema fingerprint
+   recorded after the last successful modhouse operation (STATE_TABLES.md); differences →
+   refuse with exit 2, unless `--allow-drift`.
+5. **Preflight** (v0.1), when the plan is not empty and not `--dry-run`, before the
+   lock and anything else is applied; every problem is listed, exit 1:
+   - ClickHouse Cloud (`cloud_mode = 1`) and a database with engine `Replicated` are
+     refused;
+   - every macro the run needs exists on every replica (`clusterAllReplicas(<cluster>,
+     system.macros)`; on the server in single topology): macros in string arguments of
+     `ENGINE = …(…)` and in `ON CLUSTER` of the statements to run, and in the state
+     engine; `{database}`, `{table}`, `{uuid}` are filled in by the server;
+   - when a `CREATE` to run has a `Replicated*MergeTree` without its Keeper path and
+     replica name, `default_replica_path` and `default_replica_name` are equal on every
+     replica (`clusterAllReplicas(<cluster>, system.server_settings)`), and their macros
+     are checked as above;
+   - grants, with `CHECK GRANT` (skipped on a server without it): `CREATE TABLE`,
+     `SELECT`, `INSERT` on the state tables, `CREATE TABLE`, `SELECT`, `INSERT`,
+     `ALTER UPDATE`, `ALTER DELETE` on the lock table (when locking), and per statement
+     to run `CREATE TABLE | VIEW | DICTIONARY`, `DROP …` and `INSERT` on its object.
+     `ALTER` is not checked (its privileges are per action);
+   - objects of other databases referenced by the modules to bootstrap
+     (`schema.lock`, `after: {db.name: …}`) exist.
+
+   Before that, every operation with a database reads the facts of the server once:
+   version (a server older than the oldest supported release, 25.5, is refused with
+   exit 1; a release outside the tested matrix is logged as a warning), database engine, the settings it knows, `cloud_mode`; in cluster topology
+   also `system.macros` (to expand macros in `topology.cluster`, anywhere in the name)
+   and `system.clusters`: a cluster that does not exist fails with exit 1. A module
+   whose `schema.lock` was written by another major version of ClickHouse is logged as
+   a warning. A user
+   without access to those tables gets the error with the grants to add. `rollback`
+   and `reapply` run the same preflight on the statements they execute.
+6. Per module in order: bootstrap (not installed): its passive objects and triggers in
+   the order of `schema.lock` (by levels of the graph, `install.parallel` at a time:
+   DESIGN.md, "Order"), its migrations recorded; or apply pending migrations
+   (installed); then its changed repeatables that do not write data. Then **the tail**
+   of the run: the initiators of the bootstrapped modules and what references them,
+   then the changed repeatables that write data; then the bootstrapped modules are
+   recorded installed (MODULE_FORMAT.md, "Order of a fresh install"). A run that fails
+   before leaves them not installed, and a re-run completes them. A pending migration older than the
+   latest applied one of the same module → exit 2, unless `--allow-out-of-order`
+   (dev databases only). An applied migration whose file changed → exit 2 (fix with
+   `reapply` where rollback is allowed, otherwise with a new migration).
+7. **Auto-verify** after applying, unless `--no-verify`: also after a run that had
+   nothing to apply (it is one catalog query and catches objects dropped by hand);
+   a failure is exit 2 after the plan was applied. In cluster topology it reads
+   `clusterAllReplicas(<cluster>, system.tables)`, so the user needs the privileges for
+   that table function and every replica must be reachable.
+
+- `--dry-run`: print the statements that would be executed; nothing is executed or
+  recorded. The values of variables are printed as their placeholders
+  (MODULE_FORMAT.md, "SQL file processing"); `--show-values` prints the values. The same
+  holds for `rollback` and `reapply`.
+- Lock (v0.1; `lock.enabled`, default `auto` = on for cluster topology; `--no-lock`
+  skips it for one run): protocol in STATE_TABLES.md. A run that waited for the lock
+  re-plans and exits 0 when nothing is left.
+
+The drift gate (v0.2) refuses by default; `--allow-drift` (v0.2) overrides it.
+
+## adopt — v0.1
+
+Take over a database whose schema matches `schema/`.
+
+```
+modhouse adopt [selection] [--skip-tag T] [--apply-repeatables] [--no-verify] [--no-lock] [--format text|json]
+```
+
+`--apply-repeatables` overrides `adopt.apply_repeatables` (CONFIG.md, default false);
+auto-adopt uses the config value.
+
+1. Refuse if a selected module is already installed (exit 1).
+2. Preconditions: each `adopt.preconditions[].query` must return true; failure → exit 2
+   with the precondition name. Then `BeforeAdopt` hooks (library, v0.2).
+3. Every object from `schema/` of the selected modules must exist (missing → exit 2 with
+   the list) **and match `schema.lock`** of its module (canonical DDL, MODULE_FORMAT.md;
+   mismatch → exit 2 with a diff per object). Modules without `schema/` cannot be adopted (nothing to compare
+   with) → exit 1. An empty module (no schema, migrations or repeatables) is adopted
+   along: it has nothing to compare and needs no `schema.lock`.
+4. Create state tables; write `adopt` events for all migration versions, then version 0
+   last; record repeatable checksums without execution (execute them with
+   `--apply-repeatables`).
+5. Schema objects are not touched. Auto-verify unless `--no-verify`.
+
+`modhouse plan --adopt` shows the same without changes. `install` performs the same steps
+automatically when `adopt.auto: true`.
+
+**From a previous migrator** (`adopt.previous`, CONFIG.md): the database may be at any
+migration of that migrator, not only at the head of `schema/`. The query returns the
+names it applied; a migration whose aliases (MODULE_FORMAT.md, "Aliases") are all among
+them is *done* (some of the aliases of a squash but not all: exit 2 before any change).
+
+- Before any change (exit 2, nothing created): every name the query returns is the alias
+  of a migration of the project (of any module, selected or not), otherwise a migration
+  of the previous migrator would be lost; and in each module the done migrations come
+  first in version order (a done one after one that is not is a gap the previous
+  migrator left).
+- A module whose migrations are all done is checked as in step 3 before any change.
+- In a module with migrations left, step 3 is skipped; the done ones are recorded
+  (`adopt` with `alias`), the others executed (`executed`) in order, then every object
+  of the module must exist and match `schema.lock`; version 0 is recorded only then. On
+  a difference (exit 2 with the diff) the module stays not installed and its events stay
+  recorded: the next run executes nothing again and compares again.
+- An adopt that stopped half-way is completed by the next `install` (the module has
+  `adopt` events but no version 0): the migrations recorded are kept, the rest as above.
+  In a managed database that was adopted, a module not installed whose migrations the
+  previous migrator applied (one not selected at the time) is adopted the same way
+  (with `adopt.auto`; otherwise exit 2, suggests `adopt --module`), never bootstrapped.
+- After that the previous migrator must not run on the database again: what modhouse
+  executes it does not see.
+
+## rollback — v0.1
+
+```
+modhouse rollback [VERSION] [--module M] [--across-modules] [--dry-run [--show-values]] [--no-lock] [--format text|json]
+```
+
+- With `VERSION`: rolls back VERSION **and every newer applied version of the same
+  module**, newest first. The module is inferred from VERSION (versions are globally
+  unique); `--module` is only a cross-check.
+- With `VERSION --across-modules`: rolls back every applied version ≥ VERSION in **all**
+  modules, newest first. VERSION itself must be applied (exit 1 otherwise).
+- Without `VERSION`: rolls back the most recently applied migration (latest applying
+  event), across all modules or within `--module`.
+- Runs the `Down` section of each migration **as applied** (`content` in
+  `modhouse_versions`), writes a `rollback` event per version (STATE_TABLES.md). Rows are
+  never deleted.
+- A migration without a `Down` section (or a version recorded by `bootstrap` / `adopt`,
+  whose content has no Down) stops the rollback before anything is executed: exit 2,
+  lists the versions.
+- After a rollback the versions are pending again; `install` re-applies them.
+- Allowed only when `allow_rollback: true` (CONFIG.md), otherwise exit 1.
+- The semantics (that version and newer; without a version, the last one) match the
+  "down" endpoints of common migration tools, so an admin API can call modhouse
+  ([MIGRATING.md](../guides/MIGRATING.md#from-another-migration-tool)).
+
+## reapply — v0.1
+
+```
+modhouse reapply VERSION [--module M] [--dry-run [--show-values]] [--no-lock] [--format text|json]
+```
+
+`Down` of VERSION as applied (`content`), then `Up` of the current file; writes a
+`reapply` event with the new checksum and content. Only VERSION is affected (newer
+versions stay applied — the author is responsible for compatibility). For fixing a
+migration on a stand after merge. Allowed only when `allow_rollback: true`.
+Repeatables are re-applied if changed.
+
+## verify — v0.1
+
+```
+modhouse verify [selection] [--skip-tag T] [--format text|json]
+```
+
+v0.1: missing objects and replica placement (all replicas; exactly one replica of every
+shard for objects with `replicas: one` by a policy, by default RMVs). v0.2: extra objects and `--ddl` comparison (TESTS_FORMAT.md); `--ddl`
+needs permission to create a scratch database; outside `test_environment: true` (e.g. on
+production) the scratch install skips objects tagged `external` so that no consumer connects to
+brokers, and their objects are compared by existence only. Differences → exit 2.
+
+## status — v0.1
+
+```
+modhouse status [selection] [--format text|json]
+```
+
+Per module: installed or not, applied versions with their latest event (`action`,
+`event_at`, `applied_by`, `tool_version`), pending migrations with the last `failed` /
+`rollback` event, repeatables with current vs file checksum, applied migrations whose
+file checksum changed, migrations recorded in the database but missing in files.
+`--format json` is meant for tools, e.g. an admin API listing migrations. Read-only; works on a database without state tables (`mode: fresh`).
+
+JSON: `{mode, modules: [{name, installed, applied: [{version, file, event: {action,
+event_at, applied_by, tool_version, error}, edited, missing_file}], pending: [{version,
+path, event}], repeatables: [{name, recorded_checksum, file_checksum}]}]}`. Version 0
+(the bootstrap marker) is not listed in `applied`; `installed` reflects it.
+
+## test — v0.1
+
+```
+modhouse test [selection] [--skip-tag T] [--no-scenarios] [--timeout D] [--format text|json]
+modhouse test --affected --base-ref REF [...]          # v0.2, as --junit FILE
+```
+
+v0.1: smoke, contracts, scenarios, layer dependencies. v0.2: `single_consumer`, `--junit`,
+`--affected`. Runs against the connected database (modules must be installed).
+`--timeout`: per module, default 10m. Smoke and contracts run for every selected module,
+with or without scenarios. `test` reads no modhouse state: the schema may have been
+installed by `modhouse install` or by any other means.
+
+**Safety:** scenarios truncate module tables and load fixtures. Unless
+`test_environment: true` (CONFIG.md), `test` refuses before touching anything (exit 1)
+when a selected module has scenarios; `--no-scenarios` runs only the read-only checks
+(smoke, contracts, layer dependencies) and is safe on any database, e.g. after a
+production deploy.
+Failures → exit 2. `--affected`: only
+modules changed since `REF` plus their transitive dependants.
+
+Output: text prints every failed case (`FAIL <module>/<case>` and the failure) and
+every skipped case (`SKIP <module>/<case>` and the reason),
+`<module>: N passed, M failed[, K skipped]` per module and a total; json is the report
+`{"modules": [{"name", "cases": [{"name", "failure", "skipped"}]}]}` (`failure` and
+`skipped` omitted when empty). Skipped cases do not fail the run. Bad test files, no connection and the scenario guard are errors
+(exit 1); the report printed up to that point is kept.
+
+## check — v0.1
+
+```
+modhouse check --base-ref REF [selection] [--skip-tag T] [--timeout D] [--format text|json]
+```
+
+The checks of a project's CI in one run (DESIGN.md, "Check zones", zone 2), in order:
+
+1. `validate --base-ref REF`;
+2. `install`: a fresh install of HEAD into a new scratch database, as `install` does on
+   production (plan, state tables, lock, verify), with `dump.database_var` set to the
+   scratch database;
+3. `test` on that database, scenarios included (`--timeout` per module, default
+   10m);
+4. `check consistency --base-ref REF`.
+
+A step runs only when the steps before it passed; the later ones are reported as not
+run. Needs what the steps need: `test_environment: true` (checked before anything
+else), permission to create scratch databases, the git history of `REF`; every scratch
+database is dropped afterwards. Exit code: the worst step — 1 when a step could not run
+to its end (an error: e.g. a migration the server refuses in the upgrade path, no
+connection), 2 when a step found problems (violations, failed cases, inconsistencies),
+0 when all passed. An error of the server with a known code gets a `hint:` line
+(DESIGN.md, "Check zones"; every command prints it). Text output: `== <step>: ok |
+failed | error | not run` and the output of the step's command, the settings of the
+session not of tier Production after the install, then `all checks passed` or `did not
+pass: <steps>`; json: `{"steps": [{"name", "status", "error", "hint", "validation",
+"install": {"plan", "settings"}, "tests", "consistency"}]}` (the report of each step as
+its command prints it in json; empty fields omitted).
+
+## check consistency — v0.1
+
+```
+modhouse check consistency --base-ref REF [selection] [--skip-tag T] [--isolated [--parallel N]] [--format text|json]
+```
+
+`schema(REF) + migrations(HEAD) == schema(HEAD)`, reported per module (TESTS_FORMAT.md):
+by default one pair of scratch databases holds the selected modules with their
+dependencies; `--isolated` checks every selected module in a pair of its own with only
+its dependencies (slower), `--parallel` modules at the same time (default 4). Needs
+the git history of `REF` (CI: full clone), permission to create scratch databases and
+`test_environment: true`; scratch databases are dropped afterwards; no modhouse state of
+the connected database is read or required. Also fails when `schema.lock` of a module does
+not match a fresh install of its `schema/`, or is missing for a module with `schema/`.
+Differences → exit 2. Text output: `<module>: consistent (N object(s))` or the list of
+problems per module; json: `{"unchanged", "modules": [{"name", "diff", "schema_lock"}]}`
+(`diff` as in `diff --format json`, upgrade path = source, fresh install = target).
+
+## dump — v0.1
+
+Generate `schema/` files from a live database.
+
+```
+modhouse dump --module M [--objects PATTERN] [--out DIR] [--format text|json]
+```
+
+- One file per object (`<name>.sql`); an object keeps the file it has in the module (in
+  whatever folder), a new one goes to the root of the output directory; default output
+  `modules_dir/M/schema`; `schema.lock` is written next to the output
+  directory (`--out DIR` → `DIR/../schema.lock`).
+- Objects of other modules (inventory), state tables and `.inner*` tables are skipped,
+  and so are objects without the module's `prefix` when it has one. The inventory is
+  `schema/` of the other modules, so tables created by the migrations of a
+  migration-only module (or by another tool) are taken as well; use a prefix or
+  `--objects` (comma-separated glob patterns) to exclude them.
+
+Object kind (`schema.lock`, MODULE_FORMAT.md): what the server says — `dict` (created
+by `CREATE DICTIONARY`), `view`, `rmv` (materialized view with `REFRESH`), `mv`,
+`table` (also a table with the `Dictionary` engine), `other` (any other kind).
+
+Built-in transforms, in order:
+
+1. A literal `${` in the DDL is escaped as `$${`, so that it survives variable
+   substitution.
+2. Inside string literals: unescape `\n` (ClickHouse prints multi-line dictionary
+   queries with `\n` escapes; the value is the same, an escaped backslash `\\n` is
+   kept).
+3. Strip the dumped database outside string literals where it qualifies an object of
+   that database, on the tokens as canonical DDL does (TESTS_FORMAT.md): `db.x` of a
+   column `x` of a Nested `db`, or of a table alias named like the database, stays;
+   other databases may be referenced on purpose. Before a call (a parameterised view) it
+   becomes `${<dump.database_var>}` (kept without it). Inside literals (dictionary `DB '...'`, qualified names in
+   dictionary queries, a literal equal to the database name inside a dictionary query,
+   e.g. `WHERE database = ''db''`) the database name is replaced by `${<dump.database_var>}` when
+   configured and kept otherwise: it must not be stripped there, because a dictionary
+   query does not resolve unqualified names in its `DB`.
+4. `CREATE TABLE | DICTIONARY | MATERIALIZED VIEW` → add `IF NOT EXISTS`;
+   `CREATE VIEW` → `CREATE OR REPLACE VIEW`.
+5. Add `ON CLUSTER '<cluster>'` in cluster topology, except objects exempt from
+   `on_cluster` by a policy (by default RMVs).
+6. Remove `DEFINER = ... SQL SECURITY DEFINER`.
+7. Replicated engines: the path / replica arguments as the statement that defined the
+   object wrote them, when there is one (schema refresh): left out when it left them
+   out (`Engine('p', 'r')` → `Engine`, `Engine('p', 'r', v)` → `Engine(v)`). Otherwise
+   by `dump.replicated_args`: `omit` leaves out the arguments equal to the server's
+   `default_replica_path` / `default_replica_name` (`{database}` and `{table}` in them
+   expanded), a template replaces them; when unset or not equal, keep them as reported
+   (ClickHouse keeps macros such as `{uuid}`, `{shard}`, `{replica}` but expands
+   `{database}`), with the database name in the path turned back into `{database}`.
+   Other engine arguments are kept.
+8. Project rules `dump.replace` (CONFIG.md), applied in order — `dump` of a live
+   database only, deprecated (a regular expression guesses which value is a variable).
+
+A live database has no history: a password is written as the server shows it,
+`PASSWORD '[HIDDEN]'`, which rule `hidden_password` refuses until the author writes the
+placeholder. `schema refresh` writes files from the history of each object instead
+(below); it uses these transforms only for an object whose definition is not one
+statement.
+
+Writing a full dump removes the `.sql` files under the output directory and its
+subfolders first (folders left empty are removed), so dropped objects disappear; with
+`--objects` other files are kept and the objects are merged into the existing
+`schema.lock`. `dump` also writes `schema.lock` of the module (with each object's
+`file`).
+
+## new migration — v0.1
+
+```
+modhouse new migration --module M <description>
+```
+
+Creates `modules_dir/M/migrations/<YYYYMMDDHHMMSS>_<description>.sql` (UTC timestamp)
+with a header comment and prints its path. Several description words are joined with
+`_`; path separators and whitespace are refused. Fails if the version already exists in
+any module.
+
+## migration rebase — v0.1
+
+```
+modhouse migration rebase <file>...
+```
+
+Renames the given migration files to fresh timestamps (keeping descriptions and order),
+for migrations that became out of order after the target branch moved on.
+Cf. `atlas migrate rebase`. The first new version is `max(now, newest other migration of
+the project + 1s)` (UTC), the next ones follow second by second in the current order of
+the files. Files are renamed on disk (not `git mv`); arguments that are not migrations of
+the project are refused before anything is renamed.
+
+## init — v0.2
+
+```
+modhouse init [--ci gitlab|github] [--topology single|cluster] [--dir DIR]
+```
+
+Scaffolds a project from the templates of `examples/standalone`: `modhouse.yaml`, a sample
+module with schema, migration, contract and scenario, CI pipeline, docker-compose with
+ClickHouse (cluster: "cluster of one" with macros and embedded Keeper). Refuses to
+overwrite existing files.
+
+---
+
+## schema refresh — v0.1
+
+```
+modhouse schema refresh [--module M]... --base-ref REF [--format text|json]
+```
+
+`--module` is repeatable (or comma-separated); without it every module with `schema/` is
+refreshed. One scratch install serves all of them: install `schema/` of `REF` into a scratch database (requires `test_environment: true`;
+usually a local ClickHouse), apply HEAD migrations and repeatables, `dump` the result into `schema/` of HEAD and regenerate `schema.lock`.
+The engineer writes only the migration and commits the refreshed `schema/` +
+`schema.lock`. Every object is installed (including `external` ones) so that the dump is
+complete, in order C by the references of the schema files (the locks of `REF` and HEAD
+may be missing or stale; the proof below checks the result); the scratch database must
+be empty. Each module gets the objects of its
+`schema/`, and an object that no `schema/` declares yet (a new migration) goes to the
+module whose migrations created it, also when another module has no prefix. Text output
+lists the files per module; json is the list of dumps. Library:
+`Engine.RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules(modules...))` on a scratch
+database created by the caller. The CLI creates
+`modhouse_scratch_<random>` (`ON CLUSTER` in cluster topology) on the configured server,
+drops it afterwards (bounded by 2 minutes, also after a failure) and reads `REF` from
+git (`git archive` of `modules_dir`; a `modules_dir` absent at `REF` is empty). With
+`dump.database_var`, that variable is set to the scratch database during the installs,
+so that dictionaries resolve their tables and the dump turns the name back into the
+variable.
+
+**No reverse substitution** (DESIGN.md, "Schema refresh"). The installs run with the
+real values of the variables (dictionaries load with their credentials, refreshable
+views refresh), and the install records every script it runs. For every object the
+canonical DDL of the scratch install is compared with its `schema.lock` entry, the
+placeholders of the entry expanded with the values of the refresh and formatted by this
+server: equal → the object did not change, **its file (placeholders, comments,
+formatting) and its lock entry are kept verbatim** (text output: "N unchanged kept
+verbatim"; json `verbatim`). Any other object (new, changed by a migration, edited by
+hand, no lock yet) is written from **the statement that defined it last** in the
+scripts the install ran (a lexical pass: `CREATE`, `DROP`, `RENAME`, `EXCHANGE`,
+`ALTER`; a `CREATE … IF NOT EXISTS` of an existing object and an `ALTER` that is a
+mutation or a partition operation change nothing):
+
+- **a full `CREATE` changed by nothing but its name**: the file is that statement — a
+  schema file of the base byte for byte, a migration statement with the final name
+  (unqualified), `IF NOT EXISTS` where rule `idempotent_ddl` needs it and `ON CLUSTER`
+  where the topology and policies want it; its placeholders, comments and
+  statement-level `SETTINGS` stay. The lock entry is the canonical DDL of the server
+  with the placeholders of the statement, by position: the server formats the
+  statement with a marker in place of each string literal with a placeholder and each
+  setting `name = ${VAR}` (only formatted, nothing installed), and that text is aligned
+  with its canonical DDL token by token; every marker gives its place. Values may be
+  empty or equal to each other or to another literal. Only a value the server shows
+  where the statement does not write it fails the refresh (exit 2, `ProvenanceError`):
+  the placeholder could be in either place. A password stays `'[HIDDEN]'` in the lock;
+- **`ALTER`ed after its definition, `CREATE … AS other`, `CREATE TABLE … AS SELECT`, or
+  without a definition in the history**: dumped (built-in transforms above, without
+  `dump.replace`; the Keeper arguments of a replicated engine as the definition wrote
+  them, transform 7) when no statement of its history has a placeholder other than
+  `database_var`; with one, refresh fails (exit 2, `ProvenanceError` with the object,
+  the file and line of the statement with the placeholder): "redefine the object with a
+  full CREATE in a migration". Rule `alter_of_templated_object` of `validate --base-ref`
+  finds it before.
+
+**The proof:** the lock entry of every object not kept verbatim, its placeholders
+expanded, is compared with the object of the install (canonical DDL); when a file is
+not the schema file the install ran byte for byte (a migration statement, a dump), the
+written `schema/` and `schema.lock` of the modules are also installed into a second
+scratch database with the same values (fresh, in order C by the references of the
+files) and every such object there is compared too; a difference fails the refresh (exit 2,
+`ProofError` with the diff, "- history, + written") and nothing is written. The proof
+finds what the lexical pass cannot know, e.g. a column added by `ALTER` under
+`data_type_default_nullable` (not Nullable before 26.10) that the `CREATE` of the file
+makes Nullable. Library: `WithScratch` gives the Engine the second database (the CLI
+creates it like the first); without it refresh fails with `ErrNoScratch` when it needs
+one.
+
+**The object graph is proven before the dump** (DESIGN.md, "Order"); every problem is
+listed and refresh fails (exit 2) before writing anything:
+
+- **an object the database does not list:** a schema file whose `CREATE` leaves nothing
+  in `system.tables` (a function, a global object) — modhouse manages the objects of the
+  database;
+- **references the graph cannot see** are refused at their line of the schema file: a
+  dictionary or Join table named by an expression (`dictGet(concat('d_', 'a'), …)`,
+  `currentDatabase() || '.d'`), a `Merge` engine or `merge()`, `remote()`,
+  `remoteSecure()`, `cluster()`, `clusterAllReplicas()`; the fix is a literal name, or
+  the object declared opaque (`graph.opaque`, CONFIG.md), which makes it an initiator;
+- **the server's own records** must be found by the scan: `loading_dependencies_*`, the
+  tables an MV fires on (`dependencies_*`), `target_table` (26.8+), and the tables a
+  `DESCRIBE (SELECT …)` of every view and MV logs in `system.query_log` (transitive;
+  parameterised views are not probed); a name the scan finds that does not exist (a
+  dictionary, a `TO` target) is a problem too;
+- **an MV that fires on no table**: it reads objects of the database (not of another
+  database or a table function), but no table lists it in `dependencies_*`, so no
+  insert fires it — seen on an upgrade path where an MV was dropped without `SYNC` and
+  created again (MIGRATION_PLAYBOOK.md); the scratch install of refresh is that upgrade
+  path (base, then the new migrations);
+- **data-flow probe**: one row of defaults is inserted into every table of a local
+  storage engine (MergeTree family, Log family, Memory, Null, Set, Join, Distributed,
+  KeeperMap, EmbeddedRocksDB; not into a Buffer, whose flush runs in the server's
+  context, nor into streaming or external engines); the materialized views that fired
+  (`system.query_views_log`, attributed through `initial_query_id`) must equal those
+  the graph expects, transitively through MV targets and `Distributed` destinations
+  (the views behind a `Buffer` fire at its flush and are not expected); every probe runs on one server, whose logs are flushed with a local
+  `SYSTEM FLUSH LOGS query_log, query_views_log` (only the logs it reads; `ON CLUSTER` would be a distributed DDL task queued with all
+  others); on one shard `Distributed` writes to the local replica;
+- **dictionaries** with a `CLICKHOUSE` source of this server (no `HOST`) are loaded
+  (`SYSTEM RELOAD DICTIONARY`): one that does not load fails with the server's error;
+- **refreshable views**: the first refresh must succeed (`SYSTEM WAIT VIEW`; one created
+  with `EMPTY`, as its schema file says, is refreshed first with `SYSTEM REFRESH VIEW`);
+  a failed attempt fails refresh even when a retry of the server would succeed;
+- refreshes and dictionaries are probed before the data-flow probe: they see the
+  database as installed, not the probe's rows;
+- **cycles order cannot fix** (R2): an MV firing on an RMV without `TO` that is not
+  created `EMPTY`, an MV firing on a self-filling engine (`MaterializedPostgreSQL`) fail
+  with advice; an MV firing on an engine not known to be passive or on an MV without
+  `TO` is a warning.
+
+The probes need `SYSTEM FLUSH LOGS` and the system logs `query_log` and
+`query_views_log` (on by default). The class and references of every object are written
+to `schema.lock` (MODULE_FORMAT.md).
+
+**The order of the lock is proven after the dump**: the objects of the refreshed modules
+are dropped from the scratch database in the reverse of the order of their new
+`schema.lock` (`after`) with `check_referential_table_dependencies = 1`. The server
+refuses (code 630) to drop an object a view, an MV or a dictionary still depends on: such
+a refusal is an edge the lock lacks, which `install` could break, and refresh fails with
+`*ddl.UnprovedOrderError` naming the object (exit 1; a defect of modhouse's graph, to be
+reported). The scratch database is empty afterwards.
+
+## diff — v0.1
+
+```
+modhouse diff --source DSN --target DSN [--format text|json]
+```
+
+Canonical DDL diff of two databases (TESTS_FORMAT.md; both formatted by the source
+server; state tables and `.inner*` tables excluded), a line diff per different object,
+and the tables each materialized view of both databases fires on
+(`system.tables.dependencies_table`: an edge the DDL does not show; a view dropped
+without `SYNC` and re-created has been seen without it), `fires differently: …` per
+view. Differences → exit 2. `check consistency` and `modhouse check` compare the same.
+
+## doctor — v0.2
+
+```
+modhouse doctor [--format text|json]
+```
+
+Cluster readiness: cluster present in `system.clusters`, all replicas reachable, macros
+`{cluster}`, `{shard}`, `{replica}` on every host, Keeper available (and
+`keeper_map_path_prefix` when lock is enabled), `distributed_ddl_queue` not stuck, no
+read-only replicas, replication queue lag, minimal ClickHouse version. Problems → exit 2.
+
+## affected — v0.2
+
+```
+modhouse affected --base-ref REF [--format text|json]
+```
+
+Modules with changed files since `REF` plus their transitive dependants, in install order.
+
+## version — v0.1
+
+```
+modhouse version
+```
+
+Prints the version of the binary (`dev` for a build without release metadata).
+
+## unlock — v0.1
+
+```
+modhouse unlock
+```
+
+Deletes the lock row unconditionally (after a crashed run). Prints the removed owner.

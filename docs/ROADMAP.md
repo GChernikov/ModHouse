@@ -1,0 +1,934 @@
+# modhouse — Roadmap
+
+What is built when. Why: [VISION.md](VISION.md). How: [DESIGN.md](DESIGN.md), [spec/](spec/).
+
+---
+
+## Releases
+
+### v0.1 — adopting an existing ClickHouse project
+
+Goal: replace an existing ClickHouse migrator while keeping the project's modules,
+deployment entry point, environment-specific options and application tests usable.
+
+- Project model: modules, `depends_on`, prefixes, `schema/` without phases, policies and
+  folder groups (tags, rule exemptions, `replicas`),
+  implicit single module; `visibility` parsed (rule in v0.2).
+- Topology `single` and `cluster`; state tables (additive evolution); `${VAR}`
+  substitution with values from env via `modhouse.yaml`.
+- `install`: fresh / managed, repeatables, `--dry-run`, `--skip-tag`, module list
+  (may be built from env: `--module core,reports,$OPTIONAL_MODULES`), linear order
+  per module (`--allow-out-of-order` for dev), edited applied migration → error,
+  **auto-adopt** (`adopt.auto` + preconditions) for deploys via entrypoint, auto-verify.
+- `adopt` with SQL preconditions and comparison with the committed `schema.lock`;
+  unmanaged-schema guard.
+- **Takeover without a freeze** (added 2026-11-16 for a project whose previous migrator
+  keeps getting migrations until every environment has switched): a migration names
+  itself in the previous migrator (`-- +modhouse alias <name>`, several for a squash),
+  `adopt.previous` lists what that migrator applied; adopt records those, executes the
+  rest and compares with `schema.lock` after them; names without a twin or a gap refuse
+  before any change; `alias` in `modhouse_versions`; rule `migration_aliases`. Versions
+  of up to 14 digits, so ported migrations keep short numbers.
+- State: append-only event journal (`modhouse_versions` with `action`), partial-failure
+  model (`failed` event, idempotent re-run), migration-only modules execute their
+  migrations on fresh install; on a cluster each `ON CLUSTER` statement must finish on
+  all hosts before the next one starts (`distributed_ddl_output_mode = 'throw'`, timeout
+  = failure; cf. chkit); unknown outcome handled (unfinished `distributed_ddl_queue`
+  entries are awaited before applying).
+- **Keeper lock** (moved from v0.2): on by default in cluster topology, taken by
+  `install` / auto-adopt / `adopt` / `rollback` / `reapply`, `--no-lock`, `unlock` —
+  to serialize deployments when multiple application instances run `install` together.
+- **Down migrations on allowed environments:** optional `Down` sections, `rollback`,
+  `reapply`, gated by `allow_rollback` (the consuming project sets it per environment) —
+  for emergency rollbacks.
+- `verify`: missing objects, replica placement (all replicas / exactly one for RMV).
+- `validate`: rules `module_graph`, `schema_lock`, `migration_names`, `unique_versions`,
+  `migration_aliases`,
+  `migration_order` (`--base-ref`), `file_object_name`, `module_prefix`, `on_cluster`,
+  `idempotent_ddl`, `variables`, `unique_object_names`; deterministic, all violations.
+- `test`: smoke, contracts, scenarios, layer dependencies; works on a schema created by
+  any migrator (no modhouse state read); scenarios and scratch databases only where
+  `test_environment: true`, `--no-scenarios` for read-only checks anywhere.
+- `check consistency --base-ref`; **`schema refresh`** (engineer writes only the
+  migration, one command regenerates `schema/` and `schema.lock`; consistency in CI catches a forgotten
+  refresh).
+- `dump`, `diff` (used to align `modules/` with production), `status`, `plan`,
+  `new migration`, `migration rebase`.
+- **Migration parity:** preserve the deployment, rollback and schema checks covered by
+  the existing workflow being migrated.
+- Output formats: text, json.
+- Static binary (no CGO) to put into an application image.
+- **Waiting for the server at start** (from db-migrator.go, 2026-11-16,
+  [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)): connection attempts with a pause
+  (`connection.attempts`, `--wait`), so that `install` from a container entrypoint
+  survives a ClickHouse that is restarting instead of failing the deploy at once.
+- No public Go API: every package is under `internal/` (decided 2026-11-14, DESIGN.md
+  "Public API"); a project extends modhouse by configuration (policies, groups, naming,
+  `x-*` keys ignored).
+- Examples: `shop`.
+- Docs: README quick start, spec/, guides CONFIGURATION, MIGRATING (generic + from
+  another migrator), FROM_GOOSE, POLICY, MIGRATION_PLAYBOOK, TESTING.
+
+### v0.1 hardening — the server is the oracle (before the v0.1.0 release)
+
+Why: adoption rehearsal (stage 9) and the review that followed showed that modhouse's main
+fragility is knowledge about the server and the data model hard-coded in the code:
+alphabetical order inside a phase, a hash of `SHOW CREATE` text (its format depends on
+the version and on server settings), regexes over `EXPLAIN QUERY TREE` text, closed
+lists of object kinds and "external" engines, regex stripping of database prefixes,
+reverse substitution of env values in `schema refresh`. Research:
+[TOOLS_SURVEY.md](research/TOOLS_SURVEY.md) (how other tools solve it),
+[SERVER_FACTS.md](research/SERVER_FACTS.md) (what ClickHouse 24.8–26.10 exposes; 26.3 / 26.8 / 26.9 added 2026-11-06),
+[SOURCE_INSIGHTS.md](research/SOURCE_INSIGHTS.md) (what the ClickHouse source says, 2026-11-09).
+
+**Principle** ([DESIGN.md](DESIGN.md#principle)): every fact about the server or the data
+model is asked from the server; if it cannot tell, a default in config; if even that is
+impossible, a guess covered by a test in the version matrix. An unsupported environment
+fails before anything is applied. The guesses of today's code, each with its target class
+and stage: [GUESSES.md](research/GUESSES.md).
+
+**Decisions** (2026-11-04/05, with the user; details in [DESIGN.md](DESIGN.md#the-server-is-the-oracle)):
+
+- **Support:** self-hosted first, Cloud fails fast; current and previous LTS + latest
+  stable + the compatibility baseline on every PR, the other supported
+  stable, the previous LTS and `head` nightly; older servers refused, untested releases
+  warned ([Support](DESIGN.md#support); matrix of 2026-11-06: 25.5, 26.3, 26.8, 26.10 /
+  nightly 25.8, 26.9, head).
+- **No phases:** flat or freely nested `schema/`, folders never define order; tags on
+  folders through `groups` ([Layout](DESIGN.md#layout-without-phases)).
+- **One classification:** kind from the server (`table`, `view`, `mv`, `rmv`, `dict`,
+  `function`, `other`) + engine; policies are selectors; tags propagate along references
+  ([Kinds and policies](DESIGN.md#kinds-and-policies)).
+- **Order fixed once in `schema.lock`**, derived by `schema refresh`; no manual
+  `depends_on` between objects ([Order](DESIGN.md#order)).
+- **Order protects data:** passive is known, everything else is an initiator; order C —
+  modules one by one (passive, then triggers), then one tail of initiators and writing
+  repeatables for the whole run; R2 checks cycles only; `plan --explain`
+  ([Order](DESIGN.md#order)).
+- **Canonical DDL** (`formatQuerySingleLine`, pinned settings) stored in the lock and
+  shown as a diff; no scratch databases on production ([Comparison](DESIGN.md#comparison)).
+- **Refresh without reverse substitution:** unchanged files verbatim, a changed object
+  is the statement that defined it, proven by an install of the written files
+  ([Schema refresh](DESIGN.md#schema-refresh)).
+- **Unknown `CREATE` kinds** are opaque initiators, not rejections
+  ([Unknown object kinds](DESIGN.md#unknown-object-kinds)).
+- **One database per project** in v0.1 ([DESIGN.md](DESIGN.md#one-database-per-project)).
+- **Replicated engines without Keeper arguments** (2026-11-11) are the recommended form,
+  the server fills in `default_replica_path` / `default_replica_name`: refresh keeps the
+  form of the defining statement after an `ALTER`, `dump.replicated_args: omit` leaves
+  out the defaults in a dump of a live database, preflight checks that the settings are
+  equal on every replica ([MIGRATION_PLAYBOOK.md](guides/MIGRATION_PLAYBOOK.md#replicated-tables)).
+- **Naming and files:** one object per file, identity = namespace + name, lock with kind /
+  file / `after` / DDL, collisions and non-portable names refused, naming rules in config
+  ([Naming and files](DESIGN.md#naming-and-files)).
+
+The server facts these decisions rest on are summarised in
+[DESIGN.md](DESIGN.md#facts-the-design-rests-on) and detailed in
+[SERVER_FACTS.md](research/SERVER_FACTS.md).
+
+### v0.2 — after the switch
+
+- **Runs as units** (from db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)):
+  - `run_id` in `modhouse_versions` (additive), one per `install` / `adopt`;
+    `rollback --last-run` rolls back every migration the latest run executed, across
+    modules, newest first (the emergency "revert what this deploy applied";
+    `--across-modules` cuts by version number, not by run);
+  - `install --to VERSION`: pending migrations up to VERSION only (staged rollouts,
+    bisecting a failure, rehearsals of a takeover at a given version).
+- **Entry points and the `catalog` boundary** (decided 2026-11-15,
+  [SPLITTING.md](research/SPLITTING.md)): no split into libraries; new entry points into
+  the one binary, on one internal boundary.
+  - `internal/catalog` first: the model of a database from the server (`ReadGraph`, the
+    probes, confirmations, `MarkAggregates`, columns) apart from `engine` and from the
+    lock format; pinned by `architecture_test.go` (done 2026-11-16: `ddl` and `sqlfile` no
+    longer import `project`, the kinds of objects are `internal/kind`, and the test is a
+    list of layers in which the server's stack knows no project);
+  - `modhouse catalog --json`: the snapshot as a documented JSON format (objects, kinds,
+    engines, columns, references with who confirmed each, comments, aggregates) — the
+    public interface for tools in any language, instead of a public Go API;
+  - `validate` on a bare folder of SQL without `modhouse.yaml` and modules: the rules
+    that need no layout (`on_cluster`, `idempotent_ddl`, `no_set`, `hidden_password`,
+    `materialize_after_add`, `rename_of_view_source`) for projects migrating with
+    another tool;
+  - `modhouse docs`: lineage and documentation from `schema.lock` (the graph by layer,
+    public objects with COMMENT and columns, the impact of a change); no server.
+- **Naming standards** ✅ (decided and done 2026-11-15): rule `naming` with patterns by
+  kind, role and engine instead of kind only — `naming: {standard, kinds, roles,
+  engines}`; built-in standard `recommended` (POLICY.md:
+  `v_`, `mv_`, `rmv_`, `dict_`, `raw_`, `{engine}_` for streams: `kafka_`, `nats_`,
+  `rabbitmq_`, …), overridden or dropped per key; roles from the graph (`stream`: a
+  table of any streaming engine — Kafka, RabbitMQ, NATS, FileLog, S3Queue, … —, its
+  pattern may name the engine as `{engine}`; `raw`: the `TO` target of an MV that fires
+  on a stream), engines by pattern (any engine: `Distributed`,
+  `Buffer`, `*Log`, …); the most specific pattern applies, a name with the pattern of
+  something the object is not is refused (a table `v_x`, `raw_x` that nothing streams
+  into); the base revision of a scratch install is not checked by it (found on
+  examples/shop: turning the rule on refused the base of `check consistency`).
+  examples/shop on `standard: recommended`: `orders` → `raw_orders`, `mv_kafka_orders` →
+  `mv_raw_orders`.
+- **The library CI in Go** ✅ (decided and done 2026-11-15): the environments of the
+  CI (ClickHouse in Docker per release, topology and server config, ports and compose
+  projects, waiting for the servers, the suites of go test, logs and cleanup), ci-local,
+  test-examples, test-cross and cover moved from shell in the Makefile into
+  `internal/ci` (`go run ./internal/ci`, stdlib only, not in the binary); the releases
+  are listed once (`internal/ci/matrix.go`) and the workflows read them as JSON (`matrix`
+  job, `fromJSON`) instead of four copies in YAML and the Makefile; the Makefile keeps
+  one-line shortcuts. A project's CI needs none of it (`modhouse check`). Still Later:
+  integration tests that start their environment themselves.
+- **Next fix: parallel fresh install by graph levels** ✅ (decided and done 2026-11-14,
+  first in v0.2). A fresh or scratch install creates the objects of one level of the dependency
+  graph (`after` of the lock) at the same time over N connections (default 4), each
+  statement waited for as today; a barrier between levels and between the groups of
+  order C (per module passive and triggers, then the tail, initiators by level too).
+  Migrations stay linear.
+  - **Expected:** on a cluster, waiting for distributed DDL can dominate setup time.
+    Parallel statements within a level reduce that wait. A single server can gain less.
+  - **Correctness:** a barrier waits for every statement of its level; errors of a level
+    are collected and reported in a deterministic order (by lock order), the next level
+    does not start. A re-run after a partial failure works as today (`IF NOT EXISTS`,
+    the module recorded after the tail). A missing edge of the graph becomes a flaky
+    failure instead of a hidden one: the proof of order of `schema refresh` guards it.
+    The connection pool holds at least N connections; the lock and its heartbeat are
+    unchanged. `install.parallel: 1` (and `--parallel 1`) keeps the sequential install.
+  - **Tests:** the order of every level (a statement of level k+1 starts after every
+    statement of level k ended, from `system.query_log`); a failure in the middle of a
+    level (the others of the level finish, nothing of the next starts, a re-run
+    completes); the adoption rehearsal, the corpus and examples/shop pass.
+  - **Outcome** (2026-11-14): `install.parallel` (default 4; `engine.WithParallel`), levels
+    per part of a module; **the tail stays one by one** (flows start there, and a failure
+    stops the next ones from starting: `TestPartialOnCluster` caught a parallel tail
+    starting an RMV next to a failed initiator); the scratch installs of `check
+    consistency` are parallel, those of `schema refresh` and its proof one by one (their
+    references are what refresh checks). Tests: `TestLevels`, `TestParallelInstallByLevels`
+    (query_log: a level starts after the previous one ended; fails with the barriers
+    removed), `TestParallelInstallFailureInLevel`. With `CI_JOBS=4`, the sum of the 16 CI environments
+    went from 2043 to 1902 s, the clusters 1163 → 1024 s (−12%), single servers unchanged; wall
+    547 s.
+  - **Later, if CI is still slow:** asynchronous submission within a level
+    (`distributed_ddl_task_timeout = 0`, the barrier reads the tasks of the queue as
+    `state.UnfinishedDDL` does), at the cost of matching statements to queued tasks and collecting
+    errors at the barrier. Not taken: submitting everything asynchronously without barriers (order
+    on a host holds only with `pool_size = 1`, and statements after a failed one still
+    run). Upstream candidate: a shorter confirmation delay of `ON CLUSTER`
+    (research/SERVER_AND_RULES_IDEAS.md), once its cause is verified.
+- **Hardening follow-ups** (deferred from v0.1 hardening to keep it to what makes a
+  fresh install and adopt correct):
+  - **Slots of a templated definition** (after H11, if asked for): an object with
+    placeholders changed by `ALTER` (`MODIFY SETTING`, `MODIFY QUERY`, `ADD` /
+    `MODIFY COLUMN`, `MODIFY TTL`, `MODIFY COMMENT`) refreshed from the dump with each
+    templated slot taken from the statement that wrote it last, instead of the refusal.
+  - **More of the corpus**: *Laminar and Uptrace done 2026-11-13* (docs/research/CORPUS.md:
+    parameterised views, CoalescingMergeTree, vector indexes, five dictionaries, a
+    `Merge` table; found an unqualified dictionary `QUERY` and views over a dropped
+    table; a missing object is reported once per object). Left: a schema with
+    refreshable views and Distributed tables in plain SQL when one is found.
+  - **Committed cross-version lock fixtures** (considered in H6, not taken): the lock of
+    the cross-version project written on every release and committed, each matrix
+    environment adopting against all of them — every pair including nightly releases
+    as checkers without a job of several servers, and a git history of how each release
+    prints DDL; not taken because the generated locks must be regenerated with every
+    change of the fixture or the matrix. `make test-cross` builds the same locks at
+    test time.
+  - **SQL functions and named collections** (former H7). Several environments on one
+    cluster (databases `stage1`, `stage2`) are a target scenario, and these objects are
+    server-global, so they must not collide:
+    - **functions are immutable and versioned by name** (`sales_norm_phone_v2`): a body
+      is never replaced in place, new behaviour = new name, the old name is dropped by a
+      migration once no environment uses it; `install` that finds an existing function
+      with another body fails instead of replacing it (a neighbouring environment may
+      depend on it); a function name carries the module prefix; lock key
+      `function:<name>` (own namespace);
+    - **named collections are referenced, not created:** their contents (brokers,
+      passwords) differ per environment, so the infrastructure creates them (config.d
+      or its own process); modhouse checks before applying that every referenced
+      collection exists.
+    - **DDL without environment values** (decided 2026-11-08 after H9): the values that
+      differ between environments — hosts, brokers, credentials, buckets, prefixed
+      topics and groups — belong in named collections (one per external system,
+      table-specific keys overridden in the DDL) and the topology in macros, so that
+      the DDL is the same everywhere and `schema refresh` is a plain dump (verbatim when
+      unchanged, the server's text when changed); what defines the data (format,
+      columns, TTL) stays in the DDL. A recommendation, not a requirement: `${VAR}` in
+      SQL stays supported (refresh by provenance of H11 — the fallback path). Deliverables: a guide (`docs/guides/`), `examples/shop` with a Kafka table
+      and a dictionary on collections, an optional rule `env_values_in_ddl` (off by
+      default: string placeholders in DDL as debt), and server facts before the guide
+      recommends anything — a changed collection does not change the DDL (drift
+      invisible to `verify`: does a Kafka table read it at CREATE / ATTACH only?),
+      storage of SQL-defined collections on a cluster (Keeper or `ON CLUSTER`), the
+      grants a migration user needs (use without `show_named_collections_secrets`), on
+      25.5 and the matrix.
+    - server facts for both (SERVER_FACTS.md, 2026-11-06): the body of a SQL UDF from
+      `system.functions.create_query` (`origin = 'SQLUserDefined'`), the edge view → UDF
+      from `query_log.used_sql_user_defined_functions` of the scratch `CREATE` (25.8+;
+      the stored view has the UDF inlined); collections from `system.named_collections`.
+
+    Done when: a UDF used by a view and a Kafka table using a pre-created named
+    collection install, verify, refresh; two databases on one cluster share the
+    function; a changed function body without a new name fails; a missing collection
+    fails before the first statement.
+  - **Topology 2 shards × 2 replicas in the matrix** (former H8): `replicas: one` per
+    shard, quorum per shard, state tables; Replicated database / Cloud refusal covered
+    by tests.
+  - **`SET` in SQL files** (from H1, decided 2026-11-05: refused for now, rule
+    `no_set`). goose sends statements one by one through the `*sql.DB` pool, so a `SET`
+    reaches the next statement only while the pool hands out the same connection, and it
+    stays on that connection for later files, state writes and checks (both verified on
+    25.3). Options when a project needs `SET`: (B) collect the assignments of a file
+    section, drop them from the SQL and pass them as query settings of the whole file
+    (VVVi clickhouse-migrations; also applies to statements before the `SET`); (D) keep
+    goose for versioning and the journal only (a Go migration per file) and send the
+    statements from modhouse, each with its own settings, so a `SET` applies to the
+    following statements as in `clickhouse-client` — a change of the migration engine to
+    record in DESIGN. Related: the static rules split statements with `sqlfile` while
+    goose executes with its own parser; the two may disagree on a file (D would remove
+    that).
+  - **Keeper errors reading the queue of distributed DDL** (K2 of GUESSES.md). On a
+    cluster whose queue is past `distributed_ddl.max_tasks_in_queue` (default 1000)
+    ClickHouse deletes tasks while the queue is read; under parallel DDL (the
+    integration tests on a long-lived local cluster, on master too) five retries are not
+    enough and `install` fails with code 999. Options: more retries with backoff,
+    reading only the entries of the last runs (the queue is ordered by `entry`), or
+    treating a vanished entry as finished.
+  - **R2 for migrations and live flows:** rule `migration_flow_order` (R1 / R2 between
+    the statements of a hand-written migration), warning when a trigger is created on a
+    table a running initiator already writes into ("data before now is not in `<mv>`,
+    backfill"), together with **backfill on attach** below.
+  - **More facts from the server** (decided 2026-11-06, SERVER_FACTS.md):
+    - migrations: an `ALTER UPDATE / DELETE / MODIFY` is done when its mutation is
+      (`system.mutations.is_done` on every replica), a failed mutation
+      (`latest_fail_reason`) fails the migration instead of being accepted silently;
+    - preflight: a warning when `distributed_ddl.pool_size` is 1 (parallel scratch drops
+      and parallel install serialise, `system.server_settings`); optionally a Keeper
+      path of a `Replicated*` table already used by another table (`system.zookeeper`),
+      e.g. two environments with one path;
+    - verify: Kafka initiators actually consume (`system.kafka_consumers`: assignments,
+      `exceptions`), no consumers left after a scratch database is dropped.
+  - **Parallel install by graph levels:** the next fix, at the top of v0.2.
+  - `graph --format mermaid|dot`; percent-encoded file stems for names that cannot be
+    file names; typed vars if non-string placeholders in changed objects turn out
+    common; more schemas in the foreign corpus.
+- **Several databases in one project:** both models allowed — a module is a database
+  (`module.yaml: database:`) and modules spanning or sharing databases (objects
+  qualified per module or per folder); to decide: where the state tables live (one
+  service database), how references across databases resolve in the graph and the
+  dump, `${VAR}` for database names per environment, layer rules across databases,
+  adopt and verify per database. Found in the hardening review (v0.1 has one database).
+- **Deploy and layout:** guide for deploying DWH from a dedicated CI job instead of the
+  container entrypoint; moving modules to a separate repository; `module_sets` and
+  `--module-set`.
+- **Safety:** drift gate with schema fingerprints (`modhouse_fingerprints`); `verify`
+  extra objects and `--ddl`; **destructive-change
+  guard**: `plan` / `install` detect `DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, table
+  recreation and `DROP` of external-engine tables in pending migrations and refuse
+  (exit 2, like the drift gate) unless `--allow-destructive` (or a per-migration annotation) is given; text and
+  json output show what is destructive (cf. chkit).
+- **Data checks of the upgrade path** (decided 2026-11-14). Today `check consistency`
+  compares DDL and the tables each view fires on, the migrations of the upgrade path
+  run on empty tables, and scenarios run on a fresh install of HEAD only. A migration
+  that loses rows (a table re-created without copying them), breaks a flow after the
+  upgrade, fails on real values (a `MODIFY COLUMN` cast, a failing mutation) or
+  computes a wrong backfill passes CI. Four parts; the first three share one pair of
+  scratch databases (A: `schema(REF)` + migrations, B: fresh `schema(HEAD)`):
+  1. **Rows only migrations insert** (automatic), checked first: an object of A
+     (empty `schema(REF)` + migrations) holding rows that the same object of B does
+     not is reported, with the advice to keep reference data in a repeatable (DESIGN,
+     Limits; Plausible's journal in the corpus).
+  2. **Migrations on data keep the existing rows** (automatic). A is filled before the
+     migrations: every root (a table no object writes into) gets generated rows, the
+     views carry them on, RMVs are refreshed and dictionaries reloaded. Every object
+     holding data is snapshotted, the migrations run, and every object a migration does
+     not declare as changed (below) must hold the same rows in the columns it had,
+     under its new name after a `RENAME` / `EXCHANGE`. A column whose type changed is
+     compared after a cast to the new type; a dropped column is not compared (the
+     destructive-change guard covers it). A migration the server refuses on these rows,
+     or whose mutation fails (`latest_fail_reason`, the item "More facts from the
+     server"), fails the check.
+  3. **Flows after the upgrade equal a fresh install** (automatic). Every table of A
+     and B is then truncated, the same generated rows go into the roots of both, RMVs
+     are refreshed, dictionaries reloaded, and every object holding data is compared:
+     a view that stopped firing, a lost link of a chain, an aggregate whose meaning
+     changed (the class of an MV that stopped firing on the upgrade path, which the
+     fires-on comparison catches only partly).
+  4. **Tests of a migration** (written by the user): `tests/migrations/<version>/` of
+     a module, in the format of a scenario (TESTS_FORMAT.md). The fixtures are loaded
+     into the database as it is just before that migration, the migration runs, then
+     `after_fixtures` and the checks; optional checks after its `Down`. Run by `check
+     consistency` for the migrations new since `REF` in one pass over the pending
+     migrations in order: before a migration with a test its module's tables are
+     truncated and its fixtures loaded. Older tests stay in the repository; the
+     fixtures fit the schema of their time, so `--all-migration-tests` runs each from
+     the ref that added it. Rule `data_migration_test` (off by default) warns about a
+     migration that changes rows without a test.
+
+  Common to the four parts:
+  - **Declared changes.** A migration lists the objects whose rows it changes on
+    purpose: `-- +modhouse changes: <object>[, …]` (one annotation family with the
+    `--allow-destructive` annotation of the destructive-change guard). The lexer finds
+    the statements that obviously change rows (`ALTER … UPDATE / DELETE`, `DELETE
+    FROM`, `TRUNCATE`, `INSERT` into an existing table, a re-created table); one of
+    them on an object not listed is a warning of `validate`, so the list stays honest.
+  - **Postconditions** (Sqitch verify, Liquibase `sqlCheck`, chkit `assert_backfill`;
+    moved here from the tools survey and Later): `-- +modhouse assert` queries after
+    the statements of a migration, each must return true (e.g. row counts after a
+    backfill); false or an error is a `failed` event. They run on production and in
+    parts 2 and 4, so CI exercises them on data.
+  - **Generated data.** The generator of the corpus (H13b,
+    `internal/engine/corpus_data_integration_test.go`) moves into a package of its own
+    (fill, snapshot, comparison: rows as text, aggregate states finalized, merging
+    engines `FINAL`, order-sensitive functions excluded, floats rounded; dates in a few
+    partitions, `is_deleted` 0/1, one thread per insert, merges and TTL merges
+    stopped). The seed comes from `consistency.data.seed` or is random and printed on a
+    failure (`MODHOUSE_TEST_SEED` reproduces it). Random strings fail every cast to a
+    number, so the rows of a root may come from fixtures instead
+    (`consistency.data.fixtures`: JSONL per table, or the fixtures of the scenarios of
+    `REF`); generated rows fill the other roots.
+  - **What cannot be filled or compared** is reported as such, never as equal: roots of
+    streaming engines (`external`; the views over them fed through their targets where
+    possible), dictionaries over sources outside ClickHouse, columns of
+    non-deterministic values (`now()`, `rand()`, `generateUUIDv4()` in a `DEFAULT`, a
+    view or an RMV: found where the expression is visible, otherwise listed in
+    `consistency.data.ignore: {object: [columns]}` with a reason), roots beyond the row
+    budget (`consistency.data.rows`).
+  - **Cluster topology:** `SYSTEM SYNC REPLICA` before every snapshot, `Distributed`
+    written synchronously, an RMV of one replica refreshed on its replica. Taken from
+    Later for this: statements about a single-replica object (`ALTER` / `SYSTEM
+    REFRESH VIEW` of an RMV, in a migration or a check) are sent to the replica that
+    has it; today they reach only the server modhouse is connected to
+    (MIGRATION_PLAYBOOK, refreshable MVs; found in stage 8).
+  - **Cost and switches:** on in `modhouse check` and `check consistency` by default;
+    `--no-data` / `consistency.data.enabled: false` turn parts 1–3 off; `--isolated`
+    and `--parallel` apply. Measure the cost on `examples/shop`.
+  - **Output:** per module and object `kept`, `changed (declared)`, `lost rows`,
+    `differs from a fresh install`, `inserted by migrations`, `not compared (reason)`,
+    with a few differing rows; json `consistency.data`; exit 2; JUnit cases for the
+    tests of migrations.
+  - **Not covered:** rows arriving while a migration runs on production (items "R2 for
+    migrations and live flows", "Backfill on attach"); volume and duration (item "Size
+    in `plan`").
+  - **Docs:** spec CLI and CONFIG, TESTS_FORMAT (tests of migrations), MODULE_FORMAT
+    (`changes`, `assert`), TESTING guide, DESIGN (Check zones, Limits),
+    MIGRATION_PLAYBOOK (testing a backfill, reference data in a repeatable).
+  - **Accepted when** each injected defect is caught by its part on both topologies: a
+    reference row inserted by a migration (1), a table re-created without its rows and
+    `MODIFY COLUMN String → UInt64` over non-numeric rows (2), an MV dropped without
+    `SYNC` and created again (3), a backfill with a wrong expression (4 and an assert).
+    examples/shop gets a backfill with a test and an assert; the corpus upgrade paths
+    (Langfuse, Highlight, Trench) pass parts 1–3 or list each difference with its
+    reason; the adoption rehearsal passes; ci-local green.
+- **To discuss** (recorded 2026-11-14, not decided): server-side fixes in ClickHouse
+  instead of compensations in modhouse, and more CI checks and DWH rules —
+  [research/SERVER_AND_RULES_IDEAS.md](research/SERVER_AND_RULES_IDEAS.md).
+- **Ownership rules:** `no_foreign_writes`, `module_visibility`,
+  `external_engines_tagged`, `single_consumer`.
+- **CI:** `affected`, `test --affected`; JUnit, `gitlab-codequality`, `github`,
+  markdown plan; `init` and example `standalone` (GitLab CI + GitHub Actions).
+  **CI templates** (decided 2026-11-08, after H12 and the published binaries): a
+  composite GitHub Action (`action.yml` in this repository: installs a released
+  `modhouse`, runs `modhouse check` with the base ref of the pull request) and a GitLab CI
+  template (`include:`, `BASE=$CI_MERGE_REQUEST_DIFF_BASE_SHA`), both exercised on
+  `examples/shop` by the library CI.
+- `doctor`.
+- **Objects skipped by tag:** a module bootstrapped with `--skip-tag` (e.g. `external`)
+  never gets those objects from a later `install` without the flag, and `verify`
+  without the flag then fails. `install` should create the schema objects it
+  no longer skips (idempotent `IF NOT EXISTS`), and `status` should show them as
+  pending. Found in stage 7.
+- **Own rules as configuration** (decided 2026-11-14, instead of Go rules): under
+  `rules.custom` in `modhouse.yaml`.
+  - *A query over the catalog* (the main kind): run by `modhouse check` after the
+    scratch install; every row is a violation, its `name` column the object (policies
+    exempt it, the output points at its schema file), `message` a template of the
+    columns. E.g. a MergeTree table without TTL, a `Nullable` column in the sorting
+    key. The contract is SQL and `system.*`, kept stable by ClickHouse, not by modhouse.
+  - *A forbidden pattern of the SQL* (run by `validate`, no database): a regular
+    expression with a filter by kind and section, e.g. `FINAL` in a view.
+- **Public API, opened by need** (DESIGN.md, "Public API"): a thin public package in
+  front of `internal/engine`; first embedding (`New`, `Plan`, `Install`, `Status`;
+  example `embedded`), then the Go types of the JSON reports, rules last and only if
+  the rules of configuration do not cover a need.
+- Recipes: RabbitMQ ingest, batch-insert service with contracts, S3Queue.
+- **Backfill on attach:** a migration kind executed once when a module is installed on an
+  environment where its upstream flows already run (the hardening stages only warn).
+- Public announcement of the open-source project.
+- **From the tools survey of 2026-11-13** (docs/research/TOOLS_SURVEY.md, section 14).
+  Taken at once: the values of variables are hidden in logs, errors and `failed` events
+  (zifter), and the lock is checked before every statement (chkit). Decided with the
+  user 2026-11-14 and done: rule `materialize_after_add` (new migrations only, exempt
+  by policy); the SQL of a dry run and the statement log are printed from the source
+  (placeholders), `--show-values` prints the values; secrets in named collections
+  (playbook).
+  Not taken: rules for MergeTree settings fixed at creation and for illegal
+  `MODIFY ORDER BY` (the server refuses both, and `check consistency` catches them in
+  CI). Proposed for v0.2:
+  - `install --expect-plan <hash>`: the plan is recomputed under the lock, and the run
+    refuses when it differs from the one approved in CI (Ptah `--expect-sequence`).
+  - **Resume of a killed long statement.** Every statement of a migration gets a
+    deterministic `query_id`, recorded before it is sent. A re-run looks it up in
+    `system.processes` / `system.query_log` of every replica: it waits for a running one
+    and does not repeat a finished backfill (chkit `mode=async`).
+  - **Fingerprints of the statements** for a resume: a completed statement that changed
+    is refused (chkit).
+  - **Postconditions of a migration** (Sqitch verify, Liquibase `sqlCheck`): moved to
+    "Data checks of the upgrade path".
+  - **Size in `plan`:** the rows and bytes of the objects a statement changes
+    (`MODIFY COLUMN` on 1.8 TB), from `system.tables` / `system.parts` (Bytebase).
+  - **Undecided** as a third outcome of `verify` / `adopt` / consistency. Something that
+    could not be read (a missing grant on `system.view_refreshes`) fails instead of
+    comparing equal (Ptah).
+  - **An edited applied migration:** a way out without `reapply` for a comment or
+    whitespace change (zifter / Flyway `repair`). First, what `install` does today.
+  - **Server facts and playbook:**
+    - the cutover rebuild without pausing writers (mirror MV → barrier →
+      `ATTACH PARTITION ALL FROM` → verify → `EXCHANGE` → reconcile, chkit);
+    - async inserts with `wait_for_async_insert = 0` lost on `EXCHANGE`, and 741
+      `TABLE_UUID_MISMATCH` at the swap;
+    - a replace-mode RMV into a `Replicated*` target in an Atomic database (refused by
+      the server per chkit #665; an exact rule here, as modhouse knows the database
+      engine);
+    - how `system.tables` names the `ObjectStorageQueue` family against
+      `graph.streaming_engines`;
+    - changing the target of an MV by DETACH → ALTER → ATTACH (Alembic).
+  - **Not taken:**
+    - rename guessing (housekeeper): it produces the `RENAME` of a view source that rule
+      `rename_of_view_source` refuses;
+    - locks on mutations (Liquibase);
+    - history in `ReplacingMergeTree` with asynchronous mutations (Alembic);
+    - one history per shard (Flyway / Liquibase `{shard}` paths).
+
+### Later
+
+- **Databases with engine `Replicated`** (ClickHouse Cloud's default; db-migrator.go has
+  a mode for it): no `ON CLUSTER`, the database replicates the DDL; today preflight
+  refuses them. Needs a topology of its own, rules (`on_cluster` inverted), state tables
+  and the lock in it, the RMV policy reviewed. On demand.
+- `portable`, on demand ([SPLITTING.md](research/SPLITTING.md#portable-a-schema-moved-between-clusters)):
+  `modhouse schema export` / `import` of a live schema between clusters without a project
+  — placeholders by rule, streams created last or skipped, secrets by rule or refused, a
+  change of topology as an explicit transformation checked by the server, the proof by
+  `diff`; built on `catalog`. The server's `--dump-schema` (ClickHouse#117784, 26.6+,
+  once merged) as an oracle of order and a backend of the dump; placeholders and refresh
+  from history stay modhouse's.
+- Not taken (SPLITTING.md): the test framework, an executor of install plans and the
+  corpus as separate parts; public Go packages until an outside user asks.
+- Impact analysis and lineage export from the object graph of `schema.lock` (the
+  ordering itself came with H3 / H4).
+- DWH layers and model checks beyond H15 ([DWH_LAYERS.md](research/DWH_LAYERS.md#later)):
+  layers by folder and tag (`groups:` with a `layer:`); more standards (dbt `stg_` /
+  `int_` / `fct_` / `dim_` / `mart_`, Kimball, Data Vault `hub_` / `lnk_` / `sat_`,
+  medallion `bronze_` / `silver_` / `gold_`); shape promises of role prefixes (`dim_` →
+  ReplacingMergeTree or a dictionary, `fct_` → partitioned by a date, `agg_` →
+  `AggregateFunction` columns, `_history` → validity columns); layers as databases
+  (needs more than one database per project); superseded versions (`X_vN` unread
+  while `X_vN+1` exists); writes across layers by migrations and writing repeatables
+  (the server's `query_log` of the scratch run); actual reads per layer and dead objects
+  from `system.query_log` of a live server (zone 3); grants by layer; lineage drawn by
+  layer.
+- The `_local` / Distributed pair (sharded clusters): every `X_local` has a Distributed
+  `X` / `X_all` over it with the same columns in the same order, both changed by the same
+  migration (a column added to the local table and forgotten in the Distributed one is a
+  common breakage), the cluster named by macro; off on a cluster without shards.
+- Risk analysis of migrations: change categories (cf. Atlas CH301–CH303) weighted by
+  table sizes from `system.parts`.
+- ClickHouse Cloud topology.
+- Topology mode for the `Replicated` database engine: ClickHouse replicates DDL itself,
+  so schema files have no `ON CLUSTER` (the `on_cluster` rule inverted), state tables and
+  the lock adapt; SQL is still never rewritten by modhouse. Decided in stage 7: a project
+  is written for the topology of its production, and development / CI of a cluster
+  project use a "cluster of one" (`examples/shop`); rewriting SQL per topology was
+  rejected.
+- Reusable GitHub Action / GitLab CI component; template repository.
+- Shared config across repositories (`extends:`).
+- `protected` visibility level; versions of public objects with deprecation dates.
+- Go migrations; pruning migrations older than all environments.
+- Resume a failed migration from the failed statement (`install --retry-failed` /
+  `--abandon-failed`, cf. chkit) as an alternative to the v0.1 model "re-run from the
+  first statement, statements idempotent"; needs care for statements that failed
+  half-way on a cluster.
+- RMVs in a `Replicated` database of their own next to an Atomic main database: refreshes
+  coordinated through Keeper, the RMV on every replica (a dump of any replica restores
+  it), no single-replica placement. Probed 2026-11-11 (SERVER_FACTS, "RMVs in a separate
+  `Replicated` database"); needs more than one database per project and the `Replicated`
+  database accepted by preflight for this case (25.5 needs Keeper feature flags).
+- (Optional, developer experience; not speed) Integration tests without `make up`: when
+  `MODHOUSE_TEST_DSN` is unset, `chtest` starts the environment itself — the same
+  `docker/<topology>/compose.yml` through the `docker compose` CLI (`os/exec`, no Docker
+  SDK in `go.mod`), ports read with `docker compose port`, one environment for all the
+  packages of a `go test` run (a marker file with a lock and a reference count in the
+  temporary directory; the last user stops it, a compose project label and a cleanup
+  target remove what a crash leaves). With the variable set (CI, ci-local) nothing
+  changes. Preferred over testcontainers (decided 2026-11-12): no Docker SDK and its
+  dependencies in the module, one description of the cluster, and testcontainers would
+  start an environment per package (`go test` runs packages as separate processes)
+  unless its experimental reuse is used; startup is not where the time goes (21 s of an
+  environment of ~4.5 min).
+
+---
+
+## Stages to v0.1
+
+Each stage ends with green CI and the listed acceptance criteria.
+
+| # | Stage | Contents | Done when |
+|---|---|---|---|
+| 0 | Atlas study ✅ | capabilities from documentation → Atlas section of `docs/research/ALTERNATIVES.md` | done 2026-11-02 |
+| 1 | Skeleton ✅ | `go.mod`, LICENSE, README (v0.x note), CONTRIBUTING, golangci, import-rules test (`architecture_test.go`, rules of DESIGN.md), Makefile, docker-compose (single; cluster 2 replicas + Keeper), GitHub Actions (lint, unit, integration, e2e matrix: ClickHouse 25.3 LTS / 25.8 LTS / latest × single / cluster), GoReleaser snapshot | CI green on an empty build; `docker compose` brings up both topologies |
+| 1a | Behaviour inventory ✅ | every behaviour of the tools modhouse replaces in the migration workflow mapped to the spec; MISSING items resolved | no MISSING items left — done: all 16 MISSING items of the first pass decided; two decisions left to the consuming project (`adopt.apply_repeatables` of the auto-adopt, per-module or `--across-modules` emergency down) |
+| 2 | Core without DB ✅ | `loader`, `graph`, `rules`, `envsub`, `sqlfile` (clean implementation); public types; `Validate` | all static rules with unit tests and `testdata/` negative cases; cases from the inventory covered |
+| 3 | State and execution ✅ | `state` (new schema, additive evolution), `goose` adapter, `Topology`, `Engine`: fresh / managed / adopt + preconditions + auto-adopt, repeatables, rollback / reapply (Down, `allow_rollback`), linear order, edited-migration check, dry-run, guards, Keeper lock, `distributed_ddl_queue` check | integration tests on single and cluster: fresh, managed upgrade, adopt, auto-adopt, rollback + reapply, re-run is a no-op; **two concurrent `install` runs on a fresh / adoptable database: exactly one applies, the other waits and exits 0, journal has no duplicate events** done 2026-11-03; the concurrency tests run in cluster topology (the lock needs Keeper). Moved to stage 4 with `internal/ddl`: comparison with `schema.lock` on adopt, auto-verify after install / adopt. `status` with stage 5 |
+| 4 | Verify and dump ✅ | `verify` (missing, replicas), `internal/ddl`, `dump`, `diff`, `schema refresh`; from stage 3: `schema.lock` check on adopt, auto-verify | `dump` of an installed example reproduces its `schema/` (modulo formatting); verify detects missing objects and wrong replica placement; `schema refresh` after a new migration makes consistency pass — done 2026-11-03 as library API (`Verify`, `Dump` + `Write`, `Diff`, `RefreshSchema`); the CLI commands, the scratch database and the git ref for `schema refresh` come with stage 5 |
+| 5 | Config and CLI ✅ | `config`, `cli`, commands of v0.1 (text / json), exit codes, `new migration`, `migration rebase` | e2e: every v0.1 command on examples, both topologies — done 2026-11-03: `config` (env expansion, precedence, x-*), `cli` with `validate` (`--base-ref`), `plan`, `install`, `adopt`, `rollback`, `reapply`, `verify`, `status` (new `Engine.Status`), `unlock`, `dump`, `diff`, `schema refresh` (`internal/testenv` scratch database, `internal/gitref`), `new migration`, `migration rebase`; e2e on a generated shop project (two modules, every phase kind) in both topologies. `test` and `check consistency` come with the test framework in stage 6; the e2e project becomes `examples/shop` in stage 7 |
+| 6 | Test framework ✅ | `modhousetest` (smoke, contracts, scenarios, layer dependencies; formats as in TESTS_FORMAT.md); `internal/testenv`; consistency via `gitref` | example tests pass; a broken migration fails consistency; a layer violation in `testdata/` fails; `test` passes on a schema created by plain SQL without modhouse state; scenarios refuse without `test_environment` — done 2026-11-04: `modhousetest.Suite` / `Run`, `Consistency` / `RunConsistency`, `ScratchDatabases`; root `Engine.Inventory`, `InstallScratch` (shared with `schema refresh`), `CheckSchemaLock`; CLI `test`, `check consistency`; integration tests on a schema created by plain SQL (layer violations incl. dictGet, parameterised views, MV targets and a private module; the forgotten migration / refresh / stale `schema.lock` cases), e2e in both topologies. Layer dependencies are resolved by ClickHouse (`EXPLAIN QUERY TREE` of `as_select`, `create_table_query`, `loading_dependencies_table`): the `dependencies_table` query of the tool it replaces is reversed (TESTS_FORMAT.md). |
+| 7 | Examples ✅ | `shop`, `gotest` | examples pass in this repo's CI — done 2026-11-04: `examples/shop` (modules shop and reports: ReplacingMergeTree, dictionary, view, Kafka source + MV, MV into SummingMergeTree, parameterised view, APPEND RMV on one replica; migrations with Down; contracts and scenarios) written for a cluster and run locally on a **cluster of one** (one container, Keeper in-process; `compose.yml`) — topology stays a property of production, SQL is never rewritten (DESIGN.md, Topology); `schema/` and `schema.lock` generated by `schema refresh`. `examples/gotest`: `config.Load`, scratch database, `InstallScratch`, `CheckSchemaLock`, `modhousetest.Run`, a Go assertion. e2e `TestExampleShop` runs the example unchanged on the two-replica cluster of the matrix and on its own compose (`make test-examples`, CI job `examples`): install, verify, test twice, rollback + install, `check consistency` against the base ref, and the committed `schema.lock` equals a dump on 25.3, 25.8 and latest. Found on the way: inside `ON CLUSTER` DDL (`MODIFY QUERY`) a `dictGet` dictionary name must be qualified (`${CH_DB}.dict`) — for MIGRATION_PLAYBOOK; a non-APPEND RMV into a replicated table is refused by ClickHouse in a non-replicated database; `modhousetest.HTTP.Database` now defaults to the database of `Suite.DB` |
+| 8 | Documentation ✅ | README, spec/, CONFIGURATION, MIGRATING, POLICY, MIGRATION_PLAYBOOK | docs reviewed — done 2026-11-04: guides in `docs/guides/` (CONFIGURATION, POLICY, MIGRATION_PLAYBOOK, TESTING, MIGRATING); README quick start, run end to end on a single node; spec/ checked against the code and cleaned of development history (a config example replaced by a neutral Kafka one, checked with `validate`). Every playbook template was run on two replicas of 25.3 and 26.10. Found: `new migration` wrote a header comment containing `+goose`, which goose parses as an annotation, so `install` failed on every new migration (fixed, tested); with `{table}` in the Keeper path, a table recreated with `EXCHANGE TABLES` keeps the path of its old name, and the next table created under that name collides with the live table (`METADATA_MISMATCH`), so the playbook and `examples/shop` use `{uuid}`; `SYSTEM REFRESH VIEW` has no `ON CLUSTER` and works only on the replica of the RMV; `MODIFY REFRESH` must repeat `APPEND`; the Kafka engine does not support `MODIFY SETTING`. Code aligned with the spec: `--format json` on text-only commands is a usage error, `rules.layer_dependencies.enabled: false` drops the layer cases, turning on a v0.2 rule is a config error |
+| 9 | Adoption rehearsal ✅ | rehearse validation, fresh install, upgrade, tests, schema refresh, consistency and adoption | rehearsal passed 2026-11-04. Found and fixed: on 25.x `EXPLAIN QUERY TREE` refuses a query that turns the analyzer off itself (the same query is explained by 26.x) — such a layer case is now **skipped** with the reason, the MV target and dictionary dependencies still checked, the query never rewritten (`Case.Skipped`, `SKIP` lines, `N skipped`); adopt refused the whole selection because of an empty module (one with only module.yaml), which could block auto-adopt — an empty module is now adopted along; reading `system.distributed_ddl_queue` failed with Keeper `No node` when old tasks were removed concurrently, because ClickHouse removes old tasks during the read — normal on any long-lived cluster — now retried |
+| H0 | Inventory of guesses ✅ | `docs/research/GUESSES.md`: every hard-coded assumption (27 regexes over server output in `internal/ddl`, closed lists in `sqlfile/ddl.go` and `ddl/kind.go`, error codes 48 / 999, alphabetical order, reverse substitution, `insert_quorum` = host count, …) classified as *ask the server* / *config default* / *tested guess*, with the stage that removes it; principle added to DESIGN.md; the details decided for hardening (order rules R1 / R2, naming and files, lock format, global objects) moved from this roadmap into DESIGN.md and spec/, the roadmap keeps one or two lines per decision with links; `TOOLS_SURVEY.md` extended with zifter's and VVVi's clickhouse-migrations (feature comparison) | every guess listed with a target class and stage (starting list of 2026-11-05: 19 problems — SHOW CREATE text hash, regex database prefix, reverse substitution, `[HIDDEN]`, alphabetical / module-by-module order, replicated engine arguments, DDL queue text filter, EXPLAIN text, guessed parameter values, REFRESH / TO regexes, source / sink heuristic, dump header regexes, closed CREATE kinds, closed external engines, closed `ON CLUSTER` verbs, `insert_quorum` = host count, unchecked macros, `replicas: one` per cluster, undetected Replicated database / Cloud — plus kept tested guesses: `.inner` prefix, Keeper code 999); the table is the progress measure of H1–H9 — done 2026-11-05: [GUESSES.md](research/GUESSES.md) lists 32 problems (the starting 19, some split, plus read settings, `dump.replace`, phase directories, unknown engine → table, code 48 skip, other databases dropped, partial cluster macro, apply settings / `SET`, grants) and 6 kept guesses with tests (`.inner`, Keeper 999, deduplication token, KeeperMap strict mode, replica count by hostname, "only MVs fire"); the hardening decisions live in [DESIGN.md](DESIGN.md#the-server-is-the-oracle), spec/ is updated by each stage with what it ships; TOOLS_SURVEY gained the VVVi section and the feature comparison |
+| H1 | Server facts on connect ✅ | one `ServerInfo` read per run: version, `system.macros` and `system.clusters` on every replica, `system.settings` (which settings exist), grants; **preflight before anything is applied**: macros used in SQL (`{name}` in engine arguments) exist on every replica, the cluster exists, required grants are present, the database engine is not `Replicated` (refused with a message until that topology exists), Cloud detected → clear refusal of unsupported parts; **pinned session settings** for every catalog read (`print_pretty_type_names = 0`, `show_table_uuid_in_table_create_query_if_not_nil = 0`, `format_display_secrets_in_show_and_select = 0`) and for applies where the setting exists (`allow_materialized_view_with_bad_select = 0`); `insert_quorum` default = replicas of the shard from `system.clusters`; `SET` in a file applies to its following statements (check, fix; cf. VVVi clickhouse-migrations: the last assignment applies to every query of the file); **unfinished DDL found without parsing query text**: today `UnfinishedDDL` filters `system.distributed_ddl_queue` by the substring `" <db>."` in the query (`ddlqueue.go`), so a change of the initiator's formatting hides unfinished tasks and `install` runs over them — identify the tasks by structured columns (`initiator_host`, query id of modhouse's own runs, or other columns the queue has per version), researched in this stage | a missing macro / grant / cluster fails before the first statement in an integration test; a server profile with the three display settings changed gives the same dump and lock as the default profile — done 2026-11-05: `internal/server` reads the facts once per operation (in cluster topology also `system.macros` / `system.clusters`; the cluster name expanded anywhere, an unknown cluster fails); preflight before the lock (Cloud, Replicated database, macros of engine arguments / `ON CLUSTER` / state engine on every replica, grants via `CHECK GRANT` for the state tables and the CREATE / DROP / INSERT of the run); read settings pinned on `SHOW CREATE` and `create_table_query` (not on every read: a readonly user may only set a value equal to the current one); `allow_materialized_view_with_bad_select = 0` on user SQL where the setting exists; `insert_quorum` default = `system.replicas.total_replicas` of the versions table (the state table replicates over the whole cluster, not per shard); unfinished DDL found by a `log_comment` marker every statement of modhouse carries (the queue has no database column; its `settings` keep the marker); `SET` in files refused (rule `no_set`) instead of carried — options in "Hardening follow-ups" |
+| H2 | Canonical DDL ✅ | the lock stores canonical DDL: `formatQuery` (server-side, pinned settings) + **token-based** normalisation (database prefix removed only from identifiers that resolve to objects of the database, replicated engine arguments, `DEFINER`) instead of the regexes of `normalise.go`; the lock records the server version; a mismatch is reported as a canonical diff, not just "differs" | `normalise.go` regexes gone; a database named like a column (`events`, Nested `events.name`) gives equal canonical DDL in two databases; the committed lock of `examples/shop` matches on every matrix version — done 2026-11-05: `internal/ddl` canonical DDL = server `formatQuery` (read settings pinned) + normalisation on lexer tokens keeping the layout (own-database qualifier removed only before names of objects of the database, also in `'db.name'` literals; dictionary `QUERY` SQL collapsed on tokens; `DB '<db>'`; Keeper path / replica → `'<path>'`, `'<replica>'` while other engine arguments such as the `ReplacingMergeTree` version are compared; `PASSWORD '[HIDDEN]'`; `DEFINER` removed; `default.` no longer stripped); `normalise.go` and `LockHash` removed; `schema.lock` version 2 holds `server_version` and per object `kind` + `ddl` (literal block) with `dump.replace` / `dump.vars` values as `${NAME}`; comparison expands the placeholders with the vars of the environment checked and formats both sides with the live server (an empty prefix compares exactly, a lock of another version is re-formatted — part of H6); adopt, `check consistency` and `diff` report a line diff per object; a version-1 lock no longer stops loading (kept as the module's error, reported where the lock is compared), so `schema refresh` regenerates it; the lock of `examples/shop` written on 25.8 equals a dump on 25.3 and latest |
+| H3 | Object graph ✅ | static scanner on the existing lexer (strings / comments skipped, CTE names tracked) over the edges ClickHouse itself collects: MV `TO`, `FROM` / `JOIN` of views and MVs, `dictGet` / `dictHas` / `joinGet` names, `dictionary()`, `Dictionary` / `Buffer` / `Distributed` / `Merge` / `Join` engine arguments, dictionary `CLICKHOUSE(TABLE / QUERY)` source, RMV `DEPENDS ON`, calls of project UDFs; **references the graph cannot see are refused, not skipped**: a non-literal first argument of `dictGet*` / `dictHas` / `joinGet*` / `dictionary()` (the server accepts constant expressions such as `concat('d_', 'a')` or `currentDatabase() || '.d'`, and neither the scanner nor the server records the edge), a regex of `Merge` / `merge()` (the set of tables changes with the schema; neither `system.tables` nor the probe lists the underlying tables), `remote()` / `cluster()` / `remoteSecure()` — `schema refresh` fails at the line with advice (a literal name; or the object declared opaque, then it is an initiator and goes to the tail); the lock records the server version of refresh and `install` warns when the server's major version differs (the graph was proven on another version); **server cross-check** in the scratch database of `schema refresh`: `loading_dependencies_*`, `dependencies_*`, `target_table` where present, and the transitive table set of a `DESCRIBE (SELECT …)` probe from `query_log` — an edge the server sees and the scanner misses fails refresh; **data-flow probe**: one row inserted into every passive table of the scratch database (not into streaming engines), `system.query_views_log` gives each MV that fired with its target and, through `initial_query_id`, the forwarding of `Buffer` / `Distributed` — on every version, where `target_table` exists only from 26.8; an MV the probe shows firing on a table the graph does not have fails refresh; **dictionaries loaded in the scratch database** (`SYSTEM RELOAD DICTIONARY`; `CREATE` does not check the source): a dictionary not `LOADED` fails refresh with its `last_exception`; **RMVs**: listed from `system.view_refreshes`, their first refresh in the scratch database must succeed (`exception` empty; `SYSTEM WAIT VIEW`, available on every supported release); facts per object: what it writes into, which table it fires on (`Distributed` / `Buffer` forward to their destination; self-references ignored); **class** passive / trigger / initiator (`passive_engines` config default, unknown = initiator, RMVs from `system.view_refreshes`, repeatables with `INSERT`); **R2 check of cycles** (error with advice, warning for an unknown engine or between triggers); every edge with its reason; `plan --explain`; layer tests use the same graph (`EXPLAIN QUERY TREE` and the code-48 skip removed) | graph of `examples/shop` equals the server's on every matrix version; a fixture with an analyzer-off view is checked, not skipped; a view over a view, a dictionary over a view and a JOIN in an MV are ordered correctly; in the streaming tests RMVs and Kafka MVs are classified initiators, every other MV a trigger; an MV over a `MaterializedPostgreSQL` table and an MV over an RMV without `TO` fail refresh with advice; a test pins "only MVs fire on insert, only Distributed / Buffer forward" on every matrix version; `dictGet(concat('d_', 'a'), …)`, a `Merge` regex and `remote()` fail refresh at their line, on every matrix version; the data-flow probe reproduces every trigger edge of the graph on every matrix version; a dictionary with a broken `QUERY` source and an RMV whose query fails make refresh fail with the server's error — done 2026-11-06: `sqlfile.ScanRefs` (lexer scan of the DDL the server prints; `IN (t)` as printed; QUERY of a dictionary source scanned as SQL) → `ddl.Graph` (references per object with kind, `fires_on` from `dependencies_*`, external `db.name`, missing names); `schema refresh` proves it before the dump (`GraphError`, problems at the line of the schema file): refusals, `Check` against `loading_dependencies_*` / `dependencies_*` / `target_table`, a `DESCRIBE` probe through `query_log`, a data-flow probe through `query_views_log` (never into a table whose flow writes into or reads from an external engine or another database: a producer MV into Kafka would send the row), `SYSTEM RELOAD DICTIONARY` of local sources, `SYSTEM WAIT VIEW` (REFRESH first for `EMPTY`, read from the file: the server does not store it); classes and R2 cycles (`ddl.Classes`, `Cycles`; `graph.passive_engines` / `streaming_engines` / `opaque`); `schema.lock` version 3 with `class` and `after`; `plan --explain`; preflight checks referenced objects of other databases; `install` warns on a lock of another major version; layer tests on the graph (`EXPLAIN QUERY TREE`, guessed parameters and the code-48 skip removed). The MV over `MaterializedPostgreSQL` is a unit test (an integration test needs a PostgreSQL server). Tests cover refresh failures of bare parameterised-view calls and dictionary queries that need qualified table names. Also: Keeper retries of the DDL-queue read raised to 10 (failed under the churn of scratch installs) |
+| H4 | Layout without phases ✅ | `schema/` flat or with free subfolders; object kind (table, view, mv, rmv, dict, function, other), engine and class determined by the server during `schema refresh` and recorded in the lock; policies by selectors on kind / engine (defaults as decided above; policies never define order), tags propagating along references, tags per folder (`groups:`, folders without an entry are navigation only); naming and files as decided above (identity = namespace + name, lock with `kind` / `file` / `after` / `ddl`, non-portable names, case-only and state-table collisions refused, optional `naming:` rule); **unknown `CREATE` kinds** (incl. `WINDOW VIEW` / `LIVE VIEW` where they still exist) as opaque objects, initiators unless declared passive; **`on_cluster` rule without closed guesses**: the verbs that accept `ON CLUSTER` (today `IsDDL`: CREATE, ALTER, DROP, RENAME, TRUNCATE, EXCHANGE, ATTACH, DETACH — missing `OPTIMIZE`, `DELETE`, `UNDROP`, …) pinned by a test against every matrix version, `ON CLUSTER` found by the lexer instead of the "before the first `AS` or `(`" heuristic; bootstrap order "C": modules in `depends_on` order, inside a module passive objects then triggers in R1 order, then one tail of the initiators of every module (and what references them) and the writing repeatables; ties by name; a module counts as installed once its tail part is done, a failure before the tail leaves nothing flowing and a re-run completes it; `validate` refuses a schema file missing from the lock ("run schema refresh") and a lock entry without a file; `phases`, `phase_dirs`, `dump.phase_map` removed; `replicas: one` means one replica **per shard**; `--skip-tag` on kind and folder tags | `examples/shop` and the e2e projects migrated (flat); a new file without refresh fails `validate` with the hint; skipping `external` drops the Kafka tables and the MVs over them without tagging the MVs; an unknown `CREATE` kind is ordered and installed, not rejected; fresh install in lock order passes on every matrix version with `allow_materialized_view_with_bad_select = 0`; **backlog data test**: backlog in the raw tables and Kafka topics before a fresh install, after it the aggregates and the produced topics are complete; `plan --explain` names the reason of every position; **partial `ON CLUSTER` test** on the cluster of two: ch2 stopped (a) during the triggers, (b) during the tail — the run fails, nothing in the tail starts on any replica before every trigger exists on every replica, a re-run after ch2 is back completes the install, and the data test passes — **H4a done 2026-11-06**: `schema/` recursive without phases (loader, `phase_dirs` / `phases` / `dump.phase_map` removed); kinds `table` / `view` / `mv` / `rmv` / `dict` / `other` from the server (`ddl.KindOf`), from the source before a refresh (`sqlfile.Source`); policies by kind / engine added to the defaults (`rmv`: one replica, no `on_cluster`; streaming engines: `external`), folder `groups`, tags propagating along `after`; `schema.lock` version 4 with `file`, rule `schema_lock` (every schema file in the lock, every entry with a file; "run modhouse schema refresh"); order C (`bootstrapOrder`: per module passive then triggers by R1, one tail of initiators and what references them, then writing repeatables; version 0 after the tail, migrations recorded with the module); the scratch install of refresh orders by the references of the files (`sourceOrder`), the proof checks it; dump keeps files where they are, new objects at the root; `plan --explain` gives each object's position and reason, `plan` shows the tail; examples/shop (`kafka/` folder) and the e2e projects flat, locks regenerated; Left: naming and files rules, unknown `CREATE` kinds as opaque objects, `on_cluster` without closed guesses, `replicas: one` per shard (H4b); the backlog data test and the partial `ON CLUSTER` test (H4c). Follow-up 2026-11-07: `schema refresh` fails on an MV that reads objects of the database but fires on none; examples/shop names carry their kind (`v_`, `mv_`, `rmv_`, `dict_`, `kafka_`), recommended in POLICY.md, not required; a literal equal to the database name inside a dictionary query (`WHERE database = ''db''` of an `INVALIDATE_QUERY`) is written as `${database_var}` by dump and as `'<db>'` in canonical DDL. **H4b done 2026-11-07**: naming and files — `unique_object_names` refuses a name declared by two files of a module, names differing only in case and the name of a state table; `file_object_name` and `dump` refuse names that cannot be file names (`/`, `\`, `:`, `*`, `?`, `"`, `<`, `>`, `|`, control characters, spaces, a leading dot, longer than 255 bytes with `.sql`); optional rule `naming` (`naming: {kind: pattern}` in modhouse.yaml, after the module prefix; on in examples/shop); unknown `CREATE` kinds — `ParseCreateOf` recognises `CREATE <kind words> [IF NOT EXISTS] <name>` by the name of the file, kind `other`, an initiator in the tail (`LIVE VIEW` installed where the server has it), a `CREATE` that leaves nothing in `system.tables` (function, global object) fails refresh; the dump header (`OR REPLACE` / `IF NOT EXISTS` / `ON CLUSTER`) found by the lexer instead of three regexes over kinds; `on_cluster` — `OnClusterVerbs` (adds `OPTIMIZE`, `DELETE`, `UPDATE`, `UNDROP`, `SYSTEM`, `GRANT`, `REVOKE`, `KILL`, `BACKUP`, `RESTORE`) pinned by `formatQuery` on every matrix version, `ON CLUSTER <name>` found on tokens before the query of the statement; `replicas: one` is one replica of every shard (shard of a replica: its `is_local` row of `system.clusters`; docker/cluster has the same two servers also as two shards, `modhouse_shards`). **H4c done 2026-11-07**: **backlog data test**: the messages of the scenario fixtures produced before a fresh install (run A) and after it (run B), then every raw table complete and every RMV refreshed twice — each table (distinct rows without `DateTime` columns) and each produced topic (distinct keys) equal in A and B; a control step (the module of the streams installed alone and its backlog consumed before the others) must and does differ, so the test sees a loss; **partial `ON CLUSTER`** — `TestPartialOnCluster` in modhouse (`make test-fault`, after the other integration tests of the cluster environments: it stops ch2). The data test found a dump defect: the own-database qualifier of a parameterised-view call (`${CH_DB}.pv(` in an RMV) was stripped, so the refreshed file never refreshes on 25.5 (the graph proof had refreshed the source file) — the dump keeps it as `${database_var}.pv(`; verbatim files of unchanged objects (H5) remove the class of such defects |
+| H5 | `schema refresh` without guesses ✅ | for each object: if the canonical DDL of the file expanded with the refresh values equals the dumped one, the file is kept verbatim (placeholders, comments, formatting); otherwise it is rewritten from a dump of a scratch install that used **sentinel values** (`__modhouse_<NAME>__`) for string vars, mapped back unambiguously; a non-string var in a changed object written as its value with an error pointing at the line; `[HIDDEN]` secrets compared as equal and never written; `dump.vars` and most `dump.replace` rules removed (guide: secrets in named collections) | refresh of the same schema with empty / equal prefix values produces the same files; an unchanged module gives an empty git diff — **H5 done 2026-11-07** (decisions of the user): "unchanged" = the canonical DDL after the scratch install equals the lock entry expanded with the refresh values (comparing the file with the dump would mark nearly every table changed: `SHOW CREATE` adds `index_granularity`, view columns); file and entry kept verbatim; changed objects from a second scratch install (`WithScratch`, the CLI creates it) with sentinels `__modhouse_<NAME>_end__` in string literals, only when something changed and the sources have variables (one install with sentinels would break the H3 probes: a sentinel dictionary user fails authentication); a variable outside literals and `PASSWORD` bound to the sources of the object (its file, the statements creating it by name or altering it; verified by value), `EMPTY` of an RMV likewise; without a source of its own the line is listed to restore (exit 2 after writing), rule `hidden_password` refuses `'[HIDDEN]'`; `dump.vars`, `ReverseVars`, `ErrHiddenPassword` removed, `dump.replace` kept for rare cases; examples/shop e2e: refresh keeps every file and the lock byte for byte on every matrix version (a refresh that keeps every entry keeps `server_version`) |
+| H6 | Comparison without scratch databases on production ✅ | `adopt` (production: no `CREATE DATABASE`) compares the canonical DDL (H2) of the live objects with the lock, reports per-object diffs; a lock written on another server version is re-canonicalised with the live server's `formatQuery` first; `check consistency` (CI) keeps comparing two scratch databases rendered by the same server | adopt of a database created on 25.5 against a lock written on 26.10 passes without creating anything; a real difference (column type) is still reported — **H6 done 2026-11-07**: adopt never created a scratch database (since H2); the gap was in canonical DDL. The fixture of the new cross-version test found three defects — a parameterised-view call `` `db.pv`( `` (25.8+) kept the scratch database in the lock, the database argument of `Distributed` / `Buffer` / `Merge` likewise, and 26.x keeps parentheses 25.x drops — fixed in `Normalise` and by `Canonicalizer.Same` (texts equal except parentheses + equal `EXPLAIN AST` of the live server), used by adopt, refresh (unchanged objects) and `diff` / consistency. User's decisions: an object the server changes at `CREATE` per release (26.10: `allow_experimental_analyzer = 0` → `true`) is a real difference; the test is `make test-cross` (CI job `cross`: single servers of 25.5, 26.3, 26.8, 26.10, the lock written on each adopted on each, plus a changed column type reported; nightly 25.5 25.8 26.9 and 25.5 26.10 head); committed per-release lock fixtures were considered and not taken (v0.2 follow-ups) |
+| H9 | Antifragility test bed ✅ | version matrix per the policy above + nightly `head`; server-config matrix (display settings, `compatibility`, `flatten_nested`, `dictionaries_lazy_load = 0`); mutation tests on the source (random keyword case, database names equal to words of the schema, empty / equal / quote-containing var values); **foreign schemas corpus**: open-source ClickHouse schemas searched in public repositories and picked to cover different data models and flows (candidates: product analytics — PostHog, Plausible; observability — SigNoz, Uptrace; LLM tracing — Langfuse; event pipelines — Sentry Snuba; the example datasets of the ClickHouse docs), so that between them they have Kafka → MV pipelines, refreshable views, dictionaries, Replacing / Collapsing / Aggregating engines, Distributed tables, TTL and projections; each licence checked, fetched at a pinned commit by a script, not vendored; a coverage table in `docs/research/` (schema → kinds of objects and flows); each converted to modhouse modules by `dump` and put through install / refresh / consistency / adopt, so that modhouse is shown not to break on schemas it was not written for; README names the safe fresh install of streaming pipelines (flows start only when everything is built; no surveyed tool does it — they order objects only for `CREATE` to succeed) as a differentiator, with the scenario "an environment connected to live flows" | every corpus schema installs, refreshes to an empty diff, passes consistency and adopt on every matrix version (a failure is fixed in modhouse or recorded as a limitation with its reason); the coverage table has no kind of object or flow of DESIGN.md that no corpus schema exercises without a reason; GUESSES.md has no unclassified entry — **done 2026-11-08**: version matrix and nightly `head` (since 2026-11-06); **server-config matrix** `docker/odd` (25.5 cluster) and `docker/eager` (26.10 single), jobs `server-config` of CI, `CI_CONFIGS` of ci-local — found the quoting of identifiers of the profile (database name left in the dump), `data_type_default_nullable` breaking the state tables, the flush of a `Buffer` logged only by the server's default profile, `dictionaries_lazy_load = 0` breaking the sentinel install (user's decision: refuse, `ErrEagerDictionaries`); **mutation tests** (keywords in random case decided by `formatQuery`, databases named like words of the schema, variable values with quotes) — found the dump turning any literal equal to the database name into `${CH_DB}` and values not escaped in literals (user's decision: escape, once per level of literals); **foreign schemas corpus** of five schemas ([CORPUS.md](research/CORPUS.md): Langfuse single and clustered, Highlight, Plausible, Umami, Trench; candidates by an agent's research of 13 projects; `make test-corpus` in every environment) — found `${CH_DB}.name` not recognised as a name; refreshable views, Distributed and parameterised views have no plain-SQL schema among the candidates and stay covered by the zoo of the cross-version test; probes flush only `query_log` / `query_views_log` (a busy server stalls on `trace_log`); CI ran no `test-fault` before, now on every cluster job; GUESSES 42–49 and K10 added, K1–K9 closed, no `open` row; README section "A fresh install that loses no data"; ci-local port offsets start at 10 (a `make up` beside it no longer collides) |
+| H10 | Fixes from the ClickHouse source ✅ | from the research of 2026-11-08/09 ([SOURCE_INSIGHTS.md](research/SOURCE_INSIGHTS.md), section A; each fix with a probe on the matrix first): **(A1) lock:** the stale-row delete, the heartbeat and the release of the KeeperMap lock (`internal/state/lock.go`) run with `keeper_map_strict_mode = 1`, a version conflict is "lock lost"; below 26.8 (a strict `DELETE` not fully atomic) a protection decided after the probe; **(A2) replicas:** statements `ON CLUSTER` on `Replicated*` tables run with `alter_sync = 2` and `mutations_sync = 2` ("finished on all hosts" means every replica has the change); **(A3) lexer:** `//` is a comment to the end of the line (`sqlfile`), with the release that first accepts it checked; **(A4) hidden secrets:** a string literal with `[HIDDEN]` in the canonical comparison matches a literal equal to it with each `[HIDDEN]` as a wildcard (Kafka SASL, URL credentials, s3, JDBC / NATS, HTTP dictionary headers, setting values), not only `PASSWORD '…'`; **(A5) nullable:** `check consistency` and DESIGN "Facts the design rests on" know that before 26.10 `ALTER ADD / MODIFY COLUMN` ignores `data_type_default_nullable` (and before 26.6 `NOT NULL` under `ON CLUSTER`): the difference named as a server fact, not a broken migration; **(A6) MV re-created under its name:** a repro of bug #86413 on 25.5 vs 25.8.2+; if it reproduces, a rule against `DROP` + `CREATE` of an MV with the same name in one run below the fixed releases (or `SYNC` required), the check "MV that fires on no table" kept there; **proof of order:** the scratch database of `schema refresh` dropped in reverse lock order with `check_referential_table_dependencies = 1` — a code 630 is an edge the lock lacks; **the `odd` profile** gains `add_minmax_index_for_numeric_columns = 1`, `data_type_default_nullable = 1` (a separate configuration if the test schemas need it) and a `<merge_tree>` section with a seeded random `default_compression_codec`; **cleanup:** the items of H10 in "Cleanup in the remaining steps" below the table. Docs: SERVER_FACTS (addendum with the probes), DESIGN "Facts the design rests on", GUESSES | a test per fix (two contenders racing for a stale lock; a column added on the cluster read on replica 2 right after the migration; `// don't; ok` in a migration; a Kafka table with SASL and an s3 / url object adopted across 25.5 → 26.10; consistency on the nullable profile; the MV repro and its rule); the proof of order passes on the zoo, the corpus and examples/shop; the cleanup items of H10 done, `rules: {hidden_password: {enabled: false}}` and an unknown key under a rule tested; ci-local green |
+| H11 | Refresh by provenance, no sentinels ✅ | (decided 2026-11-08) the placeholders of a refreshed file come from the text that defined the object, never from the values found in the server's output. A static pass of the lexer over `schema/` of the base and the migrations in order finds, per object, its **last definition**: **(a)** untouched since the base — the base file verbatim (as today); **(b)** the last definition is a full `CREATE` / `CREATE OR REPLACE` (after a `DROP`), followed only by `RENAME` (and `EXCHANGE`) — the file is **that statement of the migration**: placeholders, comments, statement-level `SETTINGS` kept, the object name changed to the final one, `IF NOT EXISTS` added where the rule `idempotent_ddl` needs it; **(c)** `ALTER`s after the last definition, `CREATE … AS other`, `CREATE … AS SELECT` — dumped as today when no statement of its history has a placeholder; **refused with a placeholder** (exit 2: "redefine the object with a full CREATE in a migration"), and a static rule in `validate` (`alter_of_templated_object`) finds it before refresh. The head file is kept when its canonical DDL equals the result (as today). The replay runs with the **real test values** (no sentinels); the **proof**: the written `schema/` is installed into a second scratch database with the same values and compared with the replay (`diff`), a difference fails naming the object. Removed: the sentinel install and format, bindings and the restore list of refresh, `ErrEagerDictionaries` (dictionaries load with their real credentials), the limits of `[HIDDEN]`, empty or equal values, non-string variables (`${KAFKA_NUM_CONSUMERS}`) and `'${VAR}'` the server parses. `dump` uses the same provenance when the migrations are given; `dump` of a live database without them keeps the database-name literals only. Composing `ALTER`s into the slots of a definition (setting, query, column, TTL, comment taken from their last writer) is v0.2 if asked for. **From the review of 2026-11-08:** the transform of a dumped file (case (c), `dump` of a live database) strips the database by the token rules of `Normalise` (an identifier resolving to an object of the database), no more regexes over the text (`stripDB`, `rewriteLiteral` qualifiers, `replicatedRe` in `internal/ddl/dump.go`; GUESSES #3 was done for the comparison only); project regexes `dump.replace` (config `Replace`, `ddl.Replace`) removed from refresh and kept for `dump` without history only, deprecated (GUESSES #10). **From the ClickHouse source (2026-11-09, SOURCE_INSIGHTS B):** the canonical DDL of the lock from `formatQuerySingleLine` (the only form whose format → parse → format the server asserts); names written backquoted after token edits and quoted again by `formatQuery` (the `bareName` regex of `canonical.go` would unquote `values`, `from`); the split of the static pass checked by `formatQueryOrNull` per statement in tests; `RESTORE DATABASE a AS b` as an oracle of the token rules of the dump transform on the corpus (where it covers the case). Docs: DESIGN "Schema refresh", spec CLI `schema refresh` / `dump`, MODULE_FORMAT, GUESSES (reverse substitution closed) | adoption rehearsal green with no restore and no sentinel (every templated object there is redefined by a full `CREATE` or `RENAME`); refresh passes on the eager configuration; tests: `RENAME` after `CREATE`, a numeric variable, values equal to identifiers or empty, the refusal of (c) and its rule, the proof failing on a wrong file, a database named like a table alias of a JOIN (`alias.col` kept by dump); no regex over server output left in `internal/ddl/dump.go`; the cleanup items of H11 done (no sentinel, binding or restore code left); corpus green; ci-local green |
+| H11a | Placeholders of the lock by position, not by value ✅ | (decided 2026-11-09 after H11) H11 finds the place of a placeholder in the lock entry by the value of the variable, so two literals of one object with the same value are refused: `kafka_topic_list = '${TOPIC_PREFIX}orders'` and `kafka_group_name = '${GROUP_PREFIX}orders'` with both prefixes empty in CI give `'orders'` twice — an ordinary schema refused for the values of an environment, a limit the user cannot be told without explaining modhouse. Instead, by position: the server formats the defining statement (`formatQuery`, nothing installed) twice — with the real values and with a distinct marker for each placeholder (only formatted, never installed: no dictionary load, no parsing of the value, none of the problems of the sentinels of H5); the two texts have the same tokens, so every literal of the first has its placeholder. That text is aligned with the canonical DDL of the object (the same formatter prints `SHOW CREATE`: same order of clauses and literals) by the longest common subsequence of tokens, which skips what `SHOW CREATE` adds (defaults, the columns of a view); equal values are told apart by their position. Refused only when the server shows a literal with the value of a placeholder where the statement writes none (`TemplateError`, rare). The guess left — the server prints a stored definition in the order of its formatter — is a test on the matrix (GUESSES). `ddl.Template` replaced (~100–150 lines); `TestTemplate`, `TestVarValues` (a value equal to another variable accepted, the lock the same as with distinct values), `TestRefreshFromHistory` (empty prefixes with equal suffixes) | equal and empty values of variables in one object refresh to the same files and lock as distinct ones; the refusal of equal values removed from docs (CLI `schema refresh`, guide CONFIGURATION, DESIGN, GUESSES #58); adoption rehearsal green; ci-local green. **Outcome:** `internal/ddl/template.go` — `Mark` replaces each string literal with a placeholder and each setting `name = ${VAR}` by a marker (`'modhouse_placeholder_N'`, a number for a setting), the rest expanded; the server canonicalises it once (the text with the real values is not needed: a marker matches a token of the entry that shows its value); `Marked.Place` aligns it with the entry (Myers, `align`), a literal with the value of a placeholder left unmatched is the only refusal; adoption rehearsal all 14 steps green; ci-local green (run with `CI_JOBS=4`: the first run timed out on the clusters under a load of the machine, the same environment alone passed in 375 s) |
+| H12 | Three check zones, `modhouse check` ✅ | the checks split by who runs them and why (decided 2026-11-08). **(1) Library CI** (this repository): modhouse against ClickHouse on many schemas — unit, integration, fault, cross-version, server-config matrix, mutation tests, corpus; nothing in it depends on a user's schema. **(2) Project CI** (every pull request of a project): its migrations and data model — new command **`modhouse check [selection] --base-ref REF [--skip-tag T] [--format text|json]`**: `validate --base-ref` → install into a scratch database → `test` → `check consistency`, in that order, one exit code (the worst step), one report with a section per step, the steps after a failed one reported as not run; the subcommands stay; `modhousetest.RunProject` is the same from `go test`. **(3) Before a deploy and on production**, read-only: `plan` / `plan --adopt`, `test --no-scenarios`, `verify`. **Bridge:** the library CI runs zone 2 exactly as a user does — `modhouse check` on `examples/shop` (the job no longer goes through a Go test only); every check of zones 2 and 3 is exercised there. **Library CI split:** jobs named by zone (`library: …`, `project: shop`), Makefile targets `ci-library` and `ci-project` (`ci-local` = both). **Docs:** DESIGN section "Check zones" (the rule of the boundary: depends on the user's schema → zone 2 or 3; checks modhouse against the server across schemas → zone 1; the invariant of the bridge); spec CLI `check`; TESTING.md split into project CI and before-deploy checks, with the recommendation to run zone 2 on the production version and on the target version of an upgrade (the corpus found schemas a newer release refuses: umami on 26.8); CONTRIBUTING: every job of zone 1, what it guards, PR or nightly. **From the ClickHouse source (SOURCE_INSIGHTS E):** the errors of a step explained by code — 344 (a feature gate, the setting named), 115 (a setting of a newer release), 452 / 472 (constraints, `allow_feature_tier`), 225, 489, 717, 56 / 336; the settings a scratch install needed (`changed` with `tier` other than Production) listed in the report; `clickhouse-local` as an optional pre-step without a server considered (Replicated engines and `ON CLUSTER` stay with the server) | `modhouse check` passes on `examples/shop` (both topologies) and fails, with the failed step named, on a broken migration, an unrefreshed lock and a failing contract; the CI pipeline of TESTING.md is `modhouse check`; the jobs and Makefile targets are split by zone; the cleanup items of H12 done; ci-local green. **Outcome:** `modhousetest.Project` (validate with `BaseFS` → real `Install` via `Engine.ForScratch` into one scratch database → the tests there → Consistency; statuses ok / not_run / failed / error, exit 1 for error, 2 for failed) behind `modhouse check` and `RunProject`; `server.Explain` hints by code (56, 115, 225, 336, 344, 452, 472, 489, 717) printed by every command; the install step lists the changed settings not of tier Production; e2e: check fails at consistency before the refresh, at test on a failing contract, with error at consistency on a broken migration, and passes after the refresh; `make test-examples-run` runs `modhouse check` on examples/shop; cleanup: one scratch factory `config.Config.ScratchDatabases` (`modhousetest.ScratchDatabases` and `testenv.Env.Allowed` removed), the base revision only through `BaseFS` (`RefreshSchemas` / `InstallScratch` take run options; `BaseFS` does not reach the rules of the inner installs), `Report.subtests` / `ConsistencyReport.subtests` shared by `Run`, `RunConsistency` and `RunProject`; ci-local green (`CI_JOBS=4`; odd 25.5 cluster needed a rerun after Keeper's "No node" on reading `system.distributed_ddl_queue` outlasted the 10 retries under a load of 15) |
+| H13a | Data safety: a backlog in a stream (before the release) ✅ | decided 2026-11-10 (H13 split in two): a check of modhouse (zone 1), not of a user's model — order C is proven once here, a project gets the guarantee and the static rule. **(1) The backlog test without a broker:** the source is FileLog over JSONEachRow files the test writes into `user_files` (a lazy streaming engine with the readiness rule of Kafka; the replicas of the cluster topology share `user_files`); a Kafka broker is not added to the test bed (one more container in every environment for facts of Kafka order C does not use); a pipeline in two modules (stream → raw → MV into an aggregate, an RMV over raw), the backlog written before a fresh install (B) and after it (A), every table compared (rows as text, aggregate states finalized, merging engines `FINAL`, sorted; readiness by the rows of raw, the RMV by `SYSTEM REFRESH VIEW` + `SYSTEM WAIT VIEW`); a control installs the module of the stream first and must differ. **(2) Several views of one stream** (found by reasoning on the tail, reproduced on 25.5): the stream reads as soon as its first view is ready, the later ones miss the backlog, and a view dropped and re-created by a migration misses what its siblings consume — rule **`one_view_per_stream`** (validate; on by default, turned off in `rules:`) refuses it with the reason and the advice (one view into a table, the others attached to that table; a *gate* view that holds the stream considered, v0.2). **(3) Facts of the server** (`TestStreamFacts`): a later view misses what the stream read; a view without its target holds the stream; it fails every insert into its source (code 60); `EXCHANGE` / `CREATE OR REPLACE TABLE` keep the views at the name, `RENAME` does not — up to 26.3 the views stay with the name, on 26.10 neither table fires them (silent loss): rule **`rename_of_view_source`** (added on the user's request, 2026-11-10; `validate --base-ref`) refuses a `RENAME TABLE` of a table views fire on in a new migration, with the reason and the advice (`EXCHANGE TABLES`, `CREATE OR REPLACE TABLE`). Out of H13: `SYSTEM PAUSE` (Kafka, 26.7+) and `system.kafka_consumers` | the backlog test and its control pass on both topologies of the PR matrix; the rules refuse a stream with several views and a `RENAME` of a view source with their reason; the facts hold on every release of the matrix; playbook (one view per stream, order of drops, no `RENAME` of a source), DESIGN (Order), SERVER_FACTS updated; ci-local green. **Outcome:** `flow_integration_test.go` — `TestBacklog` (A: data after the install, B: the backlog before it, equal on both topologies of every release; the control differs in the aggregate: 7 rows against 0) and `TestStreamFacts` (four facts, RENAME logged per release); rules `one_view_per_stream` (schema.lock `fires_on` edges, `Context.Streaming` from `graph.streaming_engines`) and `rename_of_view_source` (`sqlfile.RenamedTables`, new scripts since the base ref); `docker/cluster` shares a `user_files` volume between the replicas; no schema of the adoption rehearsal, the corpus or the examples is refused; ci-local green on the first run (`CI_JOBS=4`, 24 min) |
+| H13b | Data safety: equivalence of installs (before the release) ✅ | from the review of 2026-11-08: the same fixtures inserted into A (the schema's own tool) and B (modhouse's fresh install) of every corpus schema, every table compared with the comparison of H13a (order-sensitive functions — `any`, `groupArray`, ties of `argMax` — excluded, floats rounded); `POPULATE` of an MV without `TO` (Highlight) reported as a known difference of a fresh install. Also: consistency from the middle of a history (base = migration N/2) | (2) finds no difference except those listed; the corpus job stays a separate CI job if it doubles the time of an environment; ci-local green. **Outcome** (decided 2026-11-11: option C, a fixed and a random cut, known differences with their reason): `modhouse.Diff` also compares the tables each view fires on (`system.tables.dependencies_table`, `FiresDiff`; `diff`, `check consistency` and `modhouse check` report it); the corpus (steps 7 and 8, `corpus_data_integration_test.go`) fills every root of A and B with `generateRandom` rows (seed of the table name; `is_deleted` of a ReplacingMergeTree 0/1; merges and TTL merges stopped; both take the rows or both refuse them), refreshes RMVs and dictionaries and compares every object holding data; a control with the views on the roots detached must differ; the only difference is Plausible's `schema_migrations` (rows a migration inserts are not in a fresh install: DESIGN, Limits); consistency from migration N/2 passes on Langfuse (both), Highlight and Trench, the nightly run takes a random cut (`MODHOUSE_CORPUS_RANDOM_CUT=1`). The corpus became more than the rest of an environment (single 53 → ~190 s alone, ~16 min under ci-local): its own job `library: corpus (version, topology)`, ci-local `CI_CORPUS` (26.3, 26.10 × both), `-timeout 45m`. Found on the way: on 25.5 `system.distributed_ddl_queue` fails with Keeper `No node` while old tasks are removed (minutes under load) — `state.UnfinishedDDL` reads the queue in Keeper through `system.zookeeper` (entries marked for the database, `hosts` minus `finished/`), `topology.ddl_queue_path` (default `/clickhouse/task_queue/ddl`, a missing path an error), Keeper retries by time (a minute); SERVER_FACTS addendum 2026-11-11. ci-local green (`CI_JOBS=4`, 16 environments) |
+| H14 | Corpus depth: shards, every kind (after the release) | the rest of the coverage gaps of H9 ([CORPUS.md](research/CORPUS.md), "Coverage"). **(a) ClickHouse's own tests as a corpus:** `tests/queries/0_stateless/*.sql` of ClickHouse/ClickHouse (Apache-2.0) at a pinned commit, filtered to files that create refreshable views, Distributed / Buffer / Merge tables, parameterised views, dictionaries with several source kinds, S3Queue, and that expect no error; each kept file is one schema of the corpus (the steps of `TestCorpus`), a list of the files kept and the reason for each excluded one. **(b) Schemas generated by their own migrator:** PostHog or Sentry Snuba (Kafka, Distributed over Replicated, many MVs) installed by its own tool in Docker on a cluster of **2 shards × 2 replicas** (the topology of v0.2), then `dump` of the live database instead of SQL files; inserts through Distributed read back on both shards. Also: the corpus across releases (lock written on 26.10, adopt on 25.5). **From the ClickHouse source (SOURCE_INSIGHTS E):** the selection of (a) — about 348 `.sql` files after excluding `.sh`, `.sql.j2` and the tags `zookeeper`, `shard`, `distributed`, `stateful`, `replica`, `no-fasttest`, `use-rocksdb`; trailing `DROP`s cut, `SET` replayed, `-- { serverError }` statements stripped, the test clusters of `tests/config` added; the `CREATE`s newer releases refuse (empty `ORDER BY` of Replacing, `SOURCE(LIBRARY)`, `WINDOW VIEW`, duplicate `CONSTRAINT` names, …) as cases of a lock written on 25.5 and installed on 26.10 | every gap of the coverage table of CORPUS.md is exercised by a corpus schema or listed with its reason; (b) passes on the 2×2 cluster |
+| H15 | DWH layers and model checks (before the release) ✅ | decided 2026-11-15 ([DWH_LAYERS.md](research/DWH_LAYERS.md)): names promise a layer and a shape, CI checks the promise; **the server is the oracle**: every rule reads `schema.lock` and the config, never SQL text; a fact a rule needs is recorded into the lock by refresh from the server. **(0) Edges confirmed by the server:** refresh also checks scan ⊆ server (each scanned edge of a view / MV in its `DESCRIBE` `query_log.tables`, dictionary edges in `loading_dependencies_*`, `fires_on` / `to` in `dependencies_*` / `target_table`), the lock marks confirmed edges, layer rules use only them (unrecorded kinds of edges skipped with a warning, GUESSES). **(1) Layers by prefix:** `layers: {standard, order, prefixes, reads, require, public, external}` in modhouse.yaml, `layer:` in module.yaml; name composition `[module__][kind prefix][layer prefix]entity` (kind first: `v_stg_orders`, `mv_fct_orders`, `dict_dim_customers`); roles from the server: `source` (streaming / integration engines, dictionaries with outside sources, table functions, other databases), `sink` (a `TO` target with such an engine), pass-through (`Null`, `Buffer`); the layer of an object by role, prefix, module; MVs take their target's; rule `layer_order` on confirmed edges (incl. RMV `DEPENDS ON`), allowed reads by `order` or per layer `reads`, own target ignored; standard `recommended`. **(2) Model checks**, built in, off by default, parameters env-expandable: `aggregate_target` (lock fact `aggregates` from `EXPLAIN AST` and `system.functions`), `stream_consumed`, `raw_single_writer`, `single_writer`, `forbidden_names`, `unread_objects`, `public_contract` (`check --base-ref`: columns of public objects from `system.columns` of both scratch installs; a marked migration may break), `raw_retention` (TTL), `stream_errors` (`kafka_handle_error_mode`), `public_documented` (`COMMENT`), `public_tested`. Folders / tags and databases as layers, more standards, shape promises, superseded versions, writes of migrations across layers, actual reads and grants by layer, the `_local` / Distributed pair, lineage: Later | no rule reads SQL text: scan ⊆ server checked by refresh, confirmed edges marked, new lock facts (`aggregates`, comments, dictionary source, table functions) in the lock spec and GUESSES with tests on the matrix; config, roles and rules documented (CONFIG, MODULE_FORMAT, DESIGN, POLICY); golden tests per rule with the pitfalls of a data model (subquery `GROUP BY`, self-reading writers, sinks, `Null` fan-out, CTE names), integration tests for the facts and `public_contract`; examples/shop on `layers`; ci-local green **Outcome** (2026-11-15; the choices of the implementation in [DWH_LAYERS.md](research/DWH_LAYERS.md#decisions-for-v01-h15)): `schema.lock` version 5 lists the references the server did not confirm in `unconfirmed` (refresh confirms them by `DESCRIBE` → `query_log.tables`, `dependencies_*`, `loading_dependencies_*`, `target_table` and the `view_target` of the data-flow probe; a scanned reference the `DESCRIBE` does not read is a warning of refresh), records `table_functions` (`used_table_functions`) and `aggregates` (the server's `as_select`, its aggregate functions and combinators; `EXPLAIN AST` rejected); TTL, engine settings and COMMENT are clauses of the lock DDL; `layers` in `modhouse.yaml` and `layer` in `module.yaml`; roles source / sink / pass-through, and a table whose writer the server did not confirm skipped by the stream checks; `layer_order` on by default (nothing without `layers`); ten static model checks plus `public_contract` in `check consistency` (base columns read between the base and the head of the upgrade install, mark `-- +modhouse breaking <object>: <reason>`); `public_tested` counts contracts (scenarios: Later); notes of `validate` name what was not checked; GUESSES #60–#62; golden case `layers`, `TestRefreshConfirmsEdges`, `TestPublicContract`; examples/shop on `standard: recommended` with six checks |
+| P2 | Publication cleanup (before the release) ✅ | prepare the source tree for public sharing | initial source-tree check done 2026-11-17 |
+| 10 | Release | `v0.1.0` tag, binaries, image; packages by GoReleaser (deb / rpm / apk by nfpms, a Docker image to build `FROM` with the modules copied in); a Homebrew tap and a Helm chart (a Job as a `pre-upgrade` hook, the DSN from a Secret) only with the user's consent: they are repositories of their own (db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)); **Reproducible adoption rehearsal:** keep the test script with its schema or implement the scenario in `examples/` using synthetic data; the step `CROSS_VERSION=26.10` green or listed with its reason | release published; the adoption rehearsal that the criteria of H5 / H11 name runs from a commit |
+
+Stages 2–4 can run partly in parallel after stage 1. Hardening: H0 → H1 → H2 → H3 → H4; H5
+and H6 after H4; H9 last (its matrix grows with each stage). The remaining steps are
+numbered in the order they run (renamed 2026-11-09; commits before it name them by the old
+numbers: H12 → H11, H11 → H12, H10a → H13, H10b → H14): H10 (fixes from the ClickHouse
+source, added 2026-11-09: defects of what exists come before new behaviour), H11, H11a
+(added after H11: the refusal of equal values it left is part of the interface of
+refresh; done) and H12
+(added 2026-11-08: the behaviour of `schema refresh` and `modhouse check` are part of the
+public interface of `v0.1.0`; the corpus and the data checks of H13 run on the new
+refresh), H13a / H13b (data safety; before the release since the review of 2026-11-08), H15
+(DWH layers and model checks, added 2026-11-15), P2 (the cleanup for publication, added 2026-11-17), then stage 10. H14 (corpus depth: shards, ClickHouse's own tests, PostHog / Snuba) after the release.
+Functions / named collections (former H7) and the 2×2 topology (former H8) moved to v0.2:
+SQL functions and the full sharded matrix are outside the initial release scope.
+
+**Cleanup in the remaining steps** (audit of 2026-11-09: `deadcode` with the integration
+and corpus tags, a count of uses per declaration, reading). The hardening changed much of
+the code, and little of it is dead today: leftovers of removed features (phases, hashes
+of `SHOW CREATE`, regexes over `EXPLAIN`, `normalise.go`, `deps.go`) are gone; the
+redundancy is duplicated helpers and the mechanisms H11 replaces. Each item goes to the
+step that touches the code anyway; an item of a later step is not cleaned earlier (it
+would be done twice).
+
+- **H10 (independent of the later steps, ~190 lines) ✅ (2026-11-09):** done as listed
+  except two items the code disproved — `script.section` is not constant (rollback runs
+  `Down`), and the two topological sorts keep apart (other comparators and errors); the
+  quoting helper follows the server (backslash escapes, `formatQuery` of 25.5 / 26.10).
+  Outcome of the fixes: A1–A4 fixed with a probe that fails without the fix (A2, A3 by
+  construction); A5 reproduced and named a server fact, tested with the profile on the
+  connection (no separate server config); A6 reproduced under load by the corpus on 25.5.11 (Highlight) and fixed by making every
+  `DROP` synchronous (no rule); `mutations_sync = 2` as a default was dropped (it stalled
+  the distributed DDL queues); the stale
+  lock is taken over by a strict `UPDATE`, not delete + insert (25.5 showed two holders
+  with a strict delete: a row created again repeats its Keeper version); the
+  `odd` config found the implicit `auto_minmax_index_*` indexes of 25.5–25.8 (GUESSES
+  #56, dropped from what modhouse reads; tested per table, since on 25.5 the setting on
+  the server fails ordinary mutations); the two splitters of statements became one
+  (goose gets the statements of the lexer). Items:
+  - **bug:** the rule names live in two lists that drifted — `config.BuiltinRules` lacks
+    `hidden_password` (documented in spec CONFIG), so turning it off fails with
+    "unknown rules"; the list built from `rules.Builtin()` plus the planned rules;
+  - `config.Rule.Params` (`yaml:",inline"`) accepts any key under a rule and nothing
+    reads it: a typo (`enable: false`) leaves the rule on silently — unknown keys
+    refused;
+  - the v0.2 keys `module_sets` and `verify.ignore` are parsed and ignored — refused when
+    set, like a planned rule turned on;
+  - dead: `sqlfile.RefNames`, `ddl.Table.Dependents` (selected, never read), `mvTarget`
+    (tests only), `engineDictionary`, `project.Kind*` (`function` is never produced);
+  - one set of object kinds instead of four (`ddl.Kind*`, `project.Kind*`, literals of
+    `sqlfile.Source`, `config.Kinds`), one identifier / string quoting helper instead of
+    six (two escape styles: `` ` `` doubled and backslashed), one decoder of string
+    literals instead of three (`settings.go` loses `\n`, `\t`, `\0`), one "lock entry
+    unchanged" check (`dump.go` `unchanged` and `schemalock.go` `lockDDL`), the constant
+    field `script.section`; two topological sorts (`objects.go` `topo`, `graph.Sort`)
+    merged only if a comparator keeps it simple;
+  - `PASSWORD '[HIDDEN]'` is found in four places (rule `hidden_password`,
+    `ddl.hiddenPasswords`, `SourceBindings`, `Normalise`): A4 generalises the two that
+    stay after H11; A3 checks that goose splits a `;` inside a `//` comment as the lexer
+    does;
+  - tests for `cli.WithRules` / `cli.WithEngineOptions` (the embedding API, untested):
+    the API was removed 2026-11-14;
+    DESIGN "Facts the design rests on" no longer names `EXPLAIN QUERY TREE`.
+- **H11 ✅ (2026-11-09):** done as listed. The history is the scripts the scratch install
+  ran, recorded as written (not a second static model of which migrations run: the
+  install knows), followed by `sqlfile.History`; `validate --base-ref` makes the same
+  pass statically (base schema, new migrations and changed repeatables) for rule
+  `alter_of_templated_object`. A file from a migration names its object unqualified
+  (rule `file_object_name`, found by the corpus refreshed from its migrations alone, a
+  new step of `TestCorpus`). The lock entry gets the placeholders of the definition by
+  their values in the server's text (`ddl.Template`, literals normalised as the
+  canonical DDL normalises them, a setting `name = ${VAR}`); a value that does not tell
+  one place is refused — two variables with one value were no longer supported (they
+  were with sentinels; H11a supports them again, by position). The second
+  install of the proof runs only when a file is not the schema file the install ran
+  (ci-local timed out on the clusters when every refresh installed twice). The proof found
+  two server facts the old refresh wrote silently: a column added by `ALTER` under
+  `data_type_default_nullable` (the file makes it Nullable; `check consistency` used to
+  find it later) and the name of the scratch database stored by `cluster(…,
+  currentDatabase(), …)` (now normalised, GUESSES #59). `Engine.RefreshSchema` removed
+  (`RefreshSchemas` only); `chtest.EagerDictionaries` stays (a broken dictionary fails
+  its `CREATE` on that config), `SkipEagerDictionaries` removed; the `RESTORE DATABASE`
+  oracle not taken (needs a backup disk, H14); the `formatQueryOrNull` check of the
+  split is what the corpus already does by running each statement alone. `dump` of a
+  live database keeps no placeholder but the database variable (the roadmap's
+  "provenance when the migrations are given" is `schema refresh`: a live database has
+  no history of what ran).
+- **H11 (~750 lines of code, ~400 of tests):** the sentinels and bindings of `diff.go`
+  (`redumpWithSentinels`, `sentinelDump`, `sourceVars`, `quotedDictionaryVar`,
+  `ErrNoScratch`), `internal/ddl/vars.go` whole, the regex transform of `dump.go`
+  (`rewriteDB`, `stripDB`, `rewriteLiteral`, `replicatedArgs`, `splitArgs`;
+  `DatabaseLiterals` loses its only caller) replaced by the token rules of `Normalise`,
+  `bind` / `objectSources` / `Restore` and the CLI's restore findings, the `sentinels`
+  option, `ErrEagerDictionaries`, `server.LazyDictionaries`, `PrepareQuoted` /
+  `InString`, `chtest.EagerDictionaries` / `SkipEagerDictionaries`; the API of refresh
+  decided (`Engine.RefreshSchema` has test callers only); tests merged where they
+  converge (`TestRefreshVerbatimAndSentinels` / `TestVarValues`,
+  `TestDatabaseNamedLikeSchemaWords` / `TestCanonicalDatabaseNamedLikeColumn`), the
+  sentinel tests removed.
+- **H12 (~50 lines):** one scratch factory for `schema refresh`, `check consistency` and
+  `modhouse check` (the test-environment gate, the admin connection, the cluster from
+  `Topology.Mode` — three copies — and `modhousetest.ScratchDatabases`);
+  `testenv.Env.Allowed` (every caller checks the gate itself); the base revision passed
+  one way (`BaseFS` and a `base fs.FS` parameter); `modhousetest.Run` /
+  `RunConsistency` next to `RunProject` without overlap.
+- **Kept:** the `finding()` markers (matched through an interface), the public options and
+  aliases (`SingleNode`, `Cluster`, `WithAppliedBy`, `cli.WithOutput`,
+  `config.Extension`), `chtest` (shared by the integration tests), the goose-shaped
+  `state.Conn`.
+
+**Code review of 2026-11-12** (duplication, Go idioms, SOLID, dead code, readability;
+four reviewers by area, every finding checked in the code). Done in six commits
+(9da4eb7 … f79870e): six bugs fixed (a nil lookup panic in `Rollback`, `ALTER TABLE IF
+EXISTS`, expression arguments of Replicated engines, the lock timeout after the
+deadline, the message of an unterminated placeholder, `MacroStrings` on a join),
+dead code removed, shared token helpers and `constructAt`, `internal/chsql`,
+`lockedRun`, `compareDDL`, `refresh.go` split, CLI `engineRun`, `chtest.Env.SQL`,
+shared test helpers. Left, in this order (each a commit after a green ci-local):
+
+1. *Done.* **CLI output through cobra:** commands write to `cmd.OutOrStdout()` /
+   `ErrOrStderr()` instead of `a.s.stdout`, so `WithOutput` becomes `SetOut` / `SetErr`
+   and a wrapper that calls `root.SetOut` captures everything; `output` gets the writer.
+   The helpers that read `a.cfg` directly (`modulesFS`, `engineOptions`, `http`,
+   `rebase`, `saveDump`, `project`) take the config from `engineRun` / `a.config()`
+   instead of relying on an earlier call. Split `checkCommand` like the others
+   (`consistencyCommand`), close the admin connection with `errors.Join` in
+   `consistency` and `check` as `scratch()` does. ~S–M.
+2. *Done* (in `internal/project`, not public: `Project.NewMigration`, `Project.Rebase`).
+   **Domain logic out of the CLI:** `new migration` and `migration rebase` (version
+   allocation and collision, the timestamp layout, the rebase arithmetic, the header
+   template) move to the root package (`NewMigrationFile`, `RebasePlan`); the CLI keeps
+   file I/O and printing; unit tests without the binary. ~M; public API, discuss the
+   names first.
+3. *Done* (`ProjectReport.notRun` marks the steps left). **`modhousetest.Project.Check` straight-line:** validate → database → install → test
+   → drop → consistency with a `skipRest(from)` helper instead of the loop over step
+   names that writes `rep.Steps[i+1]`. ~S–M.
+4. *Done* (`chtest.Env.Files`, `WriteFiles`, `Scalar`, `Strings`, `Env.Database`; `@replicated(NAME)` in test SQL). **Tests:**
+   - the shop module once, in `testdata/shop/` with `@on`, for the integration tests and
+     e2e (now `shopFS` and the e2e copy), and one `chtest.WriteFiles` instead of three
+     file writers;
+   - `TestRefreshSchemaMakesConsistencyPass` uses `modhousetest.Consistency` instead of
+     its own upgrade-vs-fresh comparison;
+   - `TestCLI` phases named: the e2e helpers take the `*testing.T` of the phase (then
+     `t.Run` per phase, `if !t.Run(...) { return }`);
+   - generic `scalar[T]` / `strings` row helpers instead of `count`, `serverVersion`,
+     `parts`, `usersHas`, `fixture.tables` / `objects`; `chtest.NewDatabase` returns
+     the database name; one DSN helper for `chtest.Opener` and `NamedDatabase`;
+   - drop `cli/root_test.go` `TestExitErrorCode`, reuse the `run` helper. ~M.
+5. *Done:* `Inventory` without the `all` run (`declaredNames` includes skipped objects
+   anyway), `planRepeatables` takes the recorded checksums, `RefreshSchemas` and `Dump`
+   read the facts once (`dumpFacts`). *Dropped:* `ddl.Collect` is a loop over `SHOW
+   CREATE`, not a batch, so nothing to gain; one topological sort is not simple (the
+   module graph sorts names with a heap and reports a cycle path, `topo` takes a
+   comparator and lists what is left); `selectedObjects` would save two loops.
+   **Root package, larger:**
+   - `Inventory` / `Dump` build the object set without partial `run{e, p}` values
+     (`newObjectSet(opts, p, ro, db)`, `planRepeatables` takes the map, not a
+     `*snapshot`); the redundant `all` run of `Inventory` goes; check that `db=""` does
+     not change `selectRefs` for them;
+   - `canonicalDDL` (diff, proof) and `checkLocks` read DDL with the batched
+     `ddl.Collect` instead of `ShowCreate` per object;
+   - `RefreshSchemas` reads the facts of the database once for all modules (tables,
+     current database, graph, version, replica defaults), not per module;
+   - `existingObjects` named results and one `selectedObjects` for `run.go` and
+     `verify.go`;
+   - one topological sort only if `graph.Sort` takes a comparator simply (H10 kept two).
+   ~M.
+6. *Done* (decided with the user 2026-11-13): `JournalEvent`, `check consistency --parallel`, `cli.Config` / `cli.Engine`. **API names (break, before v0.1.0 only):** `modhouse.Event` → `JournalEvent`;
+   `modhousetest.Consistency.Parallel` exposed as `check consistency --parallel` or
+   dropped; `cli` gets an accessor for wrapper commands (`cli.Context(cmd)` → config,
+   Engine) or the package doc stops promising them. Discuss with the user first.
+7. *Done:* `goose.Runner` takes the database from its `State`; `ErrNoCheckGrant` dropped
+   (25.5, the oldest supported release, has CHECK GRANT; checked on 25.5.11);
+   `rules/builtin.go` split into `modules.go`, `migrations.go`, `objects.go`,
+   `statements.go`, `views.go`; `rules.Graph` is `graph.Modules`; `LineDiff` on `align`.
+   *Dropped:* `internal/session` (goose depends on `state` for the records anyway); one
+   way to count replicas (placement counts the hosts of the cluster, the insert quorum
+   the replicas of one table: different questions) and `replicaMacros("")`
+   (`clusterAllReplicas` needs a cluster); `sqlfile.CallArgs` (the three splitters
+   return different things: token lists, the index of a one-token argument, every
+   string at any depth); the `Context` iterators (the split by family was the gain).
+   **Small, any time:** `state.DDLSettings` and the session settings (`Marker`,
+   `OutputModeSetting`, `CommentSetting`) to `internal/session` so goose depends on it,
+   not on `state`; `goose.Runner.Database` from its `State`; one way to count replicas
+   (`system.clusters` vs `uniqExact(hostName())`) and `server.replicaMacros("")` instead
+   of the `"the server"` branch of `checkMacros`; `rules/builtin.go` (846 lines) split by
+   rule family with `statements()` / `objects()` iterators on `Context`; `rules.Graph`
+   to `graph`; `checkGrants` logs when CHECK GRANT is unsupported (or drop
+   `ErrNoCheckGrant` if 25.5 always has it); `call`-argument splitting (`scanner.args`,
+   `engineArg`, `MacroStrings`) as one `sqlfile.CallArgs`; `LineDiff` on the Myers
+   `align` of `template.go`.
+
+**Removing goose (decided 2026-11-13, before v0.1.0).** *Done 2026-11-13*:
+`internal/runner` replaced `internal/goose`; `sqlfile.Prepare` no longer adds the goose
+header and `;`, so the line of a failed statement is the line in the file;
+`state.Store.Record` lost its connection argument and `ModuleJournal` (goose's store
+used them); the pinning tests (`runner_integration_test.go`) found that a migration
+with an empty Up and a Down section failed under goose ("must start with '-- +goose
+Up'"), now recorded as executed. modhouse keeps goose's file
+format and runs the statements of its lexer itself; `pressly/goose` leaves `go.mod`.
+Why, what is lost and the alternatives: [research/GOOSE_REMOVAL.md](research/GOOSE_REMOVAL.md);
+for users: [guides/FROM_GOOSE.md](guides/FROM_GOOSE.md). No public API, state table or
+file format changes. One commit after a green ci-local; ~S–M. Steps:
+
+1. **Pin the behaviour first** (tests green on goose, before any change), in
+   `internal/goose` integration tests or the root ones where they fit:
+   - a migration whose Up section is empty (only comments) is recorded as executed;
+   - the `executed` event is written after the last statement, not before;
+   - a failing second statement: the first stays applied, a `failed` event with the
+     error, the migration pending; the same for Down (`down: ` prefix);
+   - `;` inside a literal, a `/* */`, `//` and `#` comment, two statements on a line,
+     a `StatementBegin/End` block: what the server receives (`system.query_log` by the
+     `log_comment` marker);
+   - every statement carries the settings of the run and the `log_comment` marker;
+   - `NO TRANSACTION` and `ENVSUB` annotations are ignored.
+2. **`internal/runner`** replaces `internal/goose` with the same API (`Runner`, `Script`,
+   `Migration`; `Exec`, `Up`, `Down`):
+   - statements: `sqlfile.Statements(prepared)` of the section (Up for `Exec` and `Up`,
+     Down for `Down`); the text from the first to the last token (as `blocks.go` cuts it
+     now);
+   - each statement: `ExecContext` with the context of `Runner.context` (settings,
+     marker); a debug log line per statement (file, index, line, text) in place of
+     goose's;
+   - success of `Up` / `Down`: `State.Record` of the event `journalStore.Insert` /
+     `Delete` writes now (executed or reapply; rollback), with the duration;
+   - failure: the `failed` event as now, its error prefixed with the statement:
+     `statement 2 of 3 (line 14): <error>` (Down: `down: statement …`);
+   - context cancellation between statements stops before the next one.
+3. **Remove** `internal/goose` (`blocks.go`, `journalStore`, `cause`, `debugHandler`),
+   `go mod tidy` (goose, `mfridman/interpolate`, `sethvargo/go-retry`,
+   `go.uber.org/multierr` and what else only goose needed); `architecture_test.go` and
+   the DESIGN "Import rules" table: `internal/runner` in place of `internal/goose`.
+4. **Tests of the new runner**: the cases of step 1 green without goose, plus the
+   statement index in the `failed` event (unit test with a fake connection where
+   possible, the rest integration).
+5. **Docs**: DESIGN rows "Migration engine" (the loop, the journal, no goose),
+   "Variables" (no "before goose"), the package tree and import table, the H10 note
+   (no "goose alone cuts"), "Statement interception"; MODULE_FORMAT "SQL file
+   processing" (no goose header needed for execution; the header is still accepted;
+   the split paragraph); STATE_TABLES `failed` (the statement index and line, "Partial
+   failure"); CLI.md where it says goose; README if it does. Keep goose's name where the
+   file format is meant.
+6. **Full `CI_JOBS=4 make ci-local`**, both topologies, the fault test
+   (`TestPartialOnCluster`) and e2e; then commit.
+
+**Maintainability pass (decided 2026-11-13, before v0.1.0).** Assessment of 2026-11-13:
+~17.6k lines of Go outside tests, ~10.3k of tests, ~23k of docs; 4 direct dependencies;
+unit coverage high where the logic is pure (rules 97%, envsub 98%, graph 93%, sqlfile
+92%) and low where the server is needed (root 18%, state 15%, runner 13%, server 12%;
+covered by the integration matrix, not measured). Risks, most expensive first:
+`internal/ddl` follows the server's output across releases; the public API of the root
+package (136 exported identifiers) becomes a promise at v0.1.0; docs larger than the
+code drift; two flaky tests make a red ci-local untrustworthy; the review of 2026-11-12
+grew the code (+225 lines) with abstractions that did not pay off. Steps, each a
+commit after a green ci-local:
+
+1. *Done:* `make cover` (unit, integration, the fault test and e2e through a binary
+   built with `-cover`, both topologies of 26.8): 87.5% of statements (unit alone: root
+   18%, state 15%, runner 13%, server 12%; with the rest 86%, 84%, 94%, 85%). Tests
+   added for the branches that guard behaviour: `TestRollbackRefusals` (no state, a
+   version not applied or applied in a module not selected, nothing to roll back, a
+   deleted file on reapply; no event written), `TestStatus` (fresh, edited and deleted
+   migration, changed and new repeatable, one state table missing),
+   `TestEnsureAddsMissingColumns` (state tables of an older release). Left uncovered:
+   `Error()` texts, server failures of reads, the lock's contention races,
+   `ApplyRepeatables` (no caller in tests or CLI: step 5). Later: `policies` of the
+   config reaching the engine (`TestOptionsCarryPolicies`); `ddl.Normalise` and its
+   wrapper `normalise` merged (one function with the `quoted` result).
+   **Coverage with the integration tests**, measured once (`-coverpkg=./...` over unit
+   and integration of one ClickHouse version, both topologies): the untested branches
+   of `state`, `runner`, `server` and the root package listed here; tests added where a
+   branch matters (error paths of the journal, the lock, preflight), dead code removed.
+   The command goes into the Makefile (`make cover`).
+2. *Done (the first):* `TestGraphProbesFailures` failed 2 of 15 runs on 25.5: the
+   data-flow probe inserted a row into the table an RMV reads, and a refresh of the RMV
+   (or the server's retry of a failed one) after it succeeded. A defect of `schema
+   refresh`, not of the test: whether a failing first refresh was reported depended on
+   timing. The refreshes and dictionaries probes now run before the data-flow probe; a
+   running attempt is waited for (`last_refresh_time` is its start), a failed attempt is
+   reported even while the server retries; 60 of 60 runs green. *The second* (Keeper
+   "Session expired" on an `ON CLUSTER` statement of a corpus migration under four
+   parallel environments): the migration is recorded failed and stays pending, as
+   designed; kept so (decided with the user 2026-11-13): a statement may have run on
+   some hosts, so modhouse does not repeat it silently.
+   **Flaky tests:** `TestGraphProbesFailures` (25.5 single, passed alone) and Keeper
+   "Session expired" in the corpus job on a cluster: find the cause; fix the test or
+   retry the Keeper session error where the tool should (not in the test only).
+3. *Checked, no change:* `checkEnv` has two callers (`check`, `check consistency`) and
+   removes their duplicated set-up; `fsPaths` is one 20-line helper of the move of
+   `new migration` / `migration rebase` into `internal/project`, which added 43 lines
+   and unit tests without the binary. The +225 lines of the review per commit: +102
+   test helpers of `chtest` (a non-test package), +52 new API (`--parallel`,
+   `cli.Config`), the rest file splits with their comments; no helper with nothing to
+   share was found.
+   **Abstractions of the review that did not pay off:** `checkEnv` in `cli/test.go`, the
+   `fsPaths` layer of review step 2; inline where one caller is left. Measure: fewer
+   lines, no new helpers.
+4. *Done, nothing to fix:* every command and flag of the binary is in CLI.md (the six
+   flags only in CLI.md are marked v0.2); every config key is in CONFIG.md (`sources`
+   / `names` are the v0.2 example); the 17 static rules (18 since `materialize_after_add`, 2026-11-14), `layer_dependencies` and the
+   four planned rules match CONFIG.md; the state columns match STATE_TABLES.md; every
+   Go identifier named in spec/, guides/, DESIGN and README exists; no sentence of 90+
+   characters repeats across them; no reference to the removed goose adapter. Volume:
+   spec 1.9k lines, guides 1.3k, ROADMAP 0.8k, research 3.1k, upstream 0.9k,
+   **history 14.2k** (15 copies of earlier ROADMAPs, kept before the docs were in git):
+   "docs larger than the code" was the history. Removed 2026-11-13 (decided with the
+   user): earlier revisions of this roadmap are in `git log -p docs/ROADMAP.md`.
+   **Docs against the code:** one pass for drift (every command, option, config key,
+   rule and state column in spec/ and guides/ exists in the code and the other way
+   round); repetition between spec/, guides/ and DESIGN replaced by links; research/
+   kept as the record of decisions (not rewritten), each file starting with its
+   decision and date.
+5. *Done 2026-11-14, otherwise than planned:* no public API at all. Every package moved
+   under `internal/` (`engine`, `cli`, `config`; `modhousetest` split into `modtest`,
+   the tests of the modules, and `check`, the steps of `modhouse check` with
+   consistency); the go-test wrappers (`Run`, `RunConsistency`, `RunProject`),
+   `examples/gotest`, `cli.WithRules` / `WithEngineOptions` / `Config` / `Engine` and
+   `config.Extension` removed; own rules become configuration (v0.2, "Own rules").
+   The plan was: **Public API before v0.1.0** (with stage 10): list every exported identifier of the
+   root package, `config`, `cli` and `modhousetest` with its users (CLI, examples,
+   `modhousetest`, the adoption workflow); move what no user needs to `internal/`.
+   **Discuss the list with the user before changing it.** Decided 2026-11-13: done
+   together with stage 10; the table identifier → user → keep / hide is prepared
+   then. From main only the library entry points are unreachable (`WithAppliedBy`,
+   `SingleNode` / `Cluster`, `cli.WithRules` / `WithEngineOptions` / `WithOutput` /
+   `Config` / `Engine`, `modhousetest.Run` / `RunConsistency` / `RunProject`); about 60
+   of the 136 root identifiers are result and error types.
+
+**Before switching a project from its previous migrator**: every environment is checked read-only with `modhouse plan
+--adopt` (runs `adopt.previous` and checks its names, gaps and squashes; compares an
+environment at the head with `schema.lock`); an environment behind the head is compared
+only after its missing migrations ran, by its first `install`, which fails before the
+modules are recorded installed. Findings from a takeover go into `v0.1.x` patch
+releases.

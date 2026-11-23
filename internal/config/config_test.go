@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -236,8 +237,8 @@ func TestOptionsCarryPolicies(t *testing.T) {
 func TestLayers(t *testing.T) {
 	c, err := config.Parse([]byte(`
 layers:
-  standard: modular
-  prefixes: {core: [fct_, dim_]}
+  standard: recommended
+  prefixes: {core: [fact_]}
   reads: {mart: [core, mart]}
   external: {"shared.*": raw}
   require: true
@@ -247,17 +248,19 @@ layers:
 	}
 	got := c.Layers.Model()
 	want := project.Layers{
-		Order:    []string{"source", "raw", "core", "mart", "export"},
-		Prefixes: map[string][]string{"raw": {"raw_"}, "core": {"fct_", "dim_"}},
+		Order: []string{"source", "raw", "staging", "core", "mart"},
+		Prefixes: map[string][]string{
+			"raw": {"raw_"}, "staging": {"stg_"}, "core": {"fact_"}, "mart": {"mart_"},
+		},
 		Reads:    map[string][]string{"mart": {"core", "mart"}},
 		Require:  true,
-		Public:   []string{"mart", "export"},
+		Public:   []string{"mart"},
 		External: map[string]string{"shared.*": "raw"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got  %+v\nwant %+v", got, want)
 	}
-	if _, ok := project.LayerStandards["modular"].Prefixes["core"]; ok {
+	if !slices.Equal(project.LayerStandards["recommended"].Prefixes["core"], []string{"fct_", "dim_"}) {
 		t.Fatal("the standard was changed by an override")
 	}
 	if !got.MayRead("core", "raw") || got.MayRead("mart", "raw") || got.MayRead("raw", "core") {
@@ -281,7 +284,7 @@ layers:
 func TestNamingPatterns(t *testing.T) {
 	c, err := config.Parse([]byte(`
 naming:
-  standard: modular
+  standard: recommended
   kinds: {view: "vw_*", dict: ""}
   engines: {RabbitMQ: "rmq_*"}
 `), env(nil))
@@ -300,7 +303,7 @@ naming:
 	if !(config.Naming{}).Patterns().Empty() {
 		t.Fatal("no naming gives patterns")
 	}
-	if project.NamingStandards["modular"].Kinds["dict"] != "dict_*" {
+	if project.NamingStandards["recommended"].Kinds["dict"] != "dict_*" {
 		t.Fatal("the standard was changed by an override")
 	}
 	if c, err := config.Parse([]byte("naming: {standard: recommended}"), env(nil)); err != nil ||

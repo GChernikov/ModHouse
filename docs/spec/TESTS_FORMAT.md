@@ -1,0 +1,291 @@
+# Tests format and database checks
+
+Status: specification for v0.1.
+
+---
+
+Release: v0.1 — smoke, contracts, scenarios, layer dependencies, `verify` (missing,
+replicas), consistency, `diff`. v0.2 — `single_consumer`, `verify` extra / `--ddl`, JUnit.
+
+## What `modhouse test` runs
+
+For the selected modules, in install order, against a database where they are installed
+(`modhouse install` runs first in CI, but any other way of creating the schema works:
+`test` reads no modhouse state tables). Scenarios are destructive and require
+`test_environment: true` (CONFIG.md); `--no-scenarios` runs checks 1, 2, 4, 5 only:
+
+| # | Check | Source |
+|---|---|---|
+| 1 | smoke | `schema/` of the module |
+| 2 | contracts | `tests/contracts/*.yaml` |
+| 3 | scenarios | other `*.yaml` / `*.yml` under `tests/` |
+| 4 | layer dependencies | module graph + `system.tables` |
+| 5 | single_consumer (if enabled) | config + `system.tables` |
+
+Objects skipped by `--skip-tag` (and what references them) are skipped consistently
+(smoke does not expect them).
+
+## Smoke
+
+Every object declared in `schema/` of the module (not skipped by tag) exists in
+`system.tables` of the current database. Object names are extracted with the same
+`CREATE ...` recognition as in MODULE_FORMAT.md. Missing object → failure per object.
+
+(`verify` performs the same check plus replica placement; see below.)
+
+## Contracts
+
+Location: `tests/contracts/*.yaml` and `*.yml` (non-recursive). A missing directory means
+no contracts.
+
+```yaml
+table: customers                # required: object name (table, view, MV, dictionary)
+compile_query: "SELECT * FROM v_report(from = 0, to = 1) LIMIT 0"   # optional
+checks:                         # list; allowed values: compile, columns
+  - compile
+  - columns
+columns:                        # used by the columns check
+  - name: customer_id
+    type: UUID
+  - name: email
+    type: Nullable(String)
+```
+
+| Check | Semantics |
+|---|---|
+| `compile` | executes `compile_query` if set, otherwise ``SELECT 1 FROM `<table>` LIMIT 0``; failure on error. `compile_query` is needed for parameterised views |
+| `columns` | reads `SELECT name, type FROM system.columns WHERE database = currentDatabase() AND table = <table>`; every declared column must exist with **exactly** the declared type string. Columns present in the database but not declared are **not** reported (contract = required subset) |
+
+- `table` empty → load error.
+- Unknown check name → failure.
+- Each contract is one test case per check: `contract/<table>/<check>`.
+
+## Scenarios
+
+Location: every `*.yaml` / `*.yml` file under `tests/` (recursive), except the
+`tests/contracts/` directory. Files are processed in sorted path order. Conventional
+layout: `tests/scenarios/<name>/scenario.yaml` with `fixtures/`, `assertions/`,
+`expected/` next to it. Paths in a scenario are relative to the scenario file's
+directory (the modules are an `fs.FS`; absolute paths are not supported).
+
+Load errors (exit 1 before anything runs): invalid YAML, a check without `name` or
+query, `expected_json_file` together with `expected_rows*`, a fixture without `table`
+or `file`, a contract without `table`.
+
+```yaml
+name: customer signup flow        # optional; default: file name
+setup:                            # optional; SQL statements
+  - "TRUNCATE TABLE raw_customers"
+fixtures:                         # optional
+  - name: customers               # used in error messages
+    table: raw_customers          # required
+    file: fixtures/customers.jsonl # required; .jsonl only
+after_fixtures:                   # optional; SQL statements, e.g. refresh RMVs / reload dictionaries
+  - "SYSTEM REFRESH VIEW rmv_customer_snapshots"
+  - "SYSTEM WAIT VIEW rmv_customer_snapshots"
+checks:
+  - name: customer count          # required
+    query: "SELECT count() FROM customers"
+    expected: "1"
+  - name: customer fields
+    query_file: assertions/customer_fields.sql
+    expected_rows_file: expected/customer_fields.json
+  - name: payments
+    query_file: assertions/payments.sql
+    expected_json_file: expected/payments.json
+teardown:                         # optional; SQL statements
+  - "TRUNCATE TABLE raw_customers"
+```
+
+### Lifecycle (per scenario)
+
+1. Pre-clean: `TRUNCATE TABLE IF EXISTS` every table **declared in `schema/` of a module
+   of the project** with `total_rows > 0` and an engine matching `%MergeTree%`. Other
+   tables (state tables, the table of a previous migration tool, anything undeclared)
+   are never touched.
+2. Run `setup` statements.
+3. Register cleanup: run `teardown`, then truncate again (step 1) — always executed,
+   also when the scenario fails.
+4. Load `fixtures` in order.
+5. Run `after_fixtures` statements.
+6. Run `checks` in order; each check is one test case: `scenario/<name>/<check>`.
+
+A failure outside the checks (pre-clean, setup, fixtures, `after_fixtures`, teardown,
+post-clean) is reported as the case `scenario/<name>`; a failure before the checks skips
+them.
+
+Statements: empty items are skipped; each item is executed as one statement; an error
+fails the step (error message shows the first 80 characters of the statement).
+
+### Fixtures
+
+- Only `.jsonl` files (one JSON object per line). Other extensions → error.
+- An empty (whitespace-only) file is skipped.
+- Loaded with `INSERT INTO <table> FORMAT JSONEachRow` followed by the file content.
+
+### Checks
+
+Validation at load time:
+
+- `name` required.
+- `query` or `query_file` required. If `query_file` is set, its content replaces `query`.
+- `expected_json_file` is mutually exclusive with `expected_rows` / `expected_rows_file`.
+
+Comparison mode is chosen by the first populated field:
+
+| Priority | Field(s) | Query path | Comparison |
+|---|---|---|---|
+| 1 | `expected_json_file` | HTTP interface (`connection.http_url`, basic auth with the connection user / password; the database the tests run in), `FORMAT JSONEachRow`, with `output_format_json_quote_64bit_integers = 0`; numbers decoded as JSON numbers (exact textual value) | see JSON rules |
+| 2 | `expected_rows` (inline) or `expected_rows_file` | native driver; every value converted to string with Go `fmt.Sprint` | see string-rows rules |
+| 3 | `expected` | native driver; first column of the first row, `fmt.Sprint` | exact string equality |
+
+- If both `expected_rows` and `expected_rows_file` are set, inline `expected_rows` wins.
+- In mode 3, a check without `expected` compares with the empty string; a query returning
+  no rows is a failure.
+
+JSON rules (`expected_json_file`: a JSON array of objects):
+
+- Row count must be equal; rows are compared **by position** (order matters — use
+  `ORDER BY`).
+- Only fields present in the expected object are compared; extra fields in the result
+  are ignored.
+- A field missing in the result → failure.
+- Values must be deeply equal including JSON type: number vs string differ, and numbers
+  compare by their textual form (`1` ≠ `1.0`).
+
+String-rows rules (`expected_rows` / `expected_rows_file`: a JSON array of arrays of
+strings):
+
+- Row count and row width must be equal; comparison by position, exact string match.
+- Values are rendered by the Go driver (`fmt.Sprint`), so the textual form of dates,
+  decimals and `Nullable` values follows the driver, not ClickHouse text output.
+
+File references (`expected_rows_file`, `expected_json_file`) must have the `.json`
+extension.
+
+## Layer dependencies
+
+Inventory: object name → owning module, from `schema/` of all modules.
+
+Real dependencies ("X reads or writes Y") are the references of the **object graph**
+(DESIGN.md, "Order"), read from the installed database, not from the SQL files of the
+project: a lexical scan of the DDL the server prints for every object
+(`system.tables.create_table_query`) — `FROM`, `JOIN`, `IN` (also of subqueries and
+CTEs; CTE names are not references), calls of parameterised views, the `TO` target and
+`DEPENDS ON` of (refreshable) materialized views, the first argument of `dictGet*`,
+`dictHas`, `dictIsIn`, `joinGet*` and `dictionary()`, the destination of `Buffer` /
+`Distributed`, the `Dictionary` engine, the `TABLE` / `QUERY` of a `CLICKHOUSE`
+dictionary source. The scan needs neither `EXPLAIN` nor parameter values, so it
+works the same for parameterised views and for queries that turn the analyzer off, on
+every version. `schema refresh` proves the same graph against the server
+(`loading_dependencies_*`, `dependencies_*`, `target_table`, `query_log` of a
+`DESCRIBE` probe, a data-flow probe; CLI.md); the test reads it without probes.
+
+- Dependencies in other databases and objects not in the inventory are ignored. Objects
+  that refer to their own database through a variable (`${CH_DB}`) are resolved to the
+  current database and checked.
+- A table name computed at query time (`merge()`, `remote()`, `cluster()`, a
+  dictionary name built by an expression) is refused by `schema refresh` unless the
+  object is declared opaque (`graph.opaque`); the layer case of such an object is
+  **skipped** with the reason, its other references still checked.
+- Allowed modules for module M = M + transitive `depends_on`.
+- A dependency on an object of a non-allowed module → failure:
+  `layer violation: object X (module A) depends on Y owned by B — not declared in depends_on`.
+- A dependency on an object of another module with `visibility: private` → failure
+  `layer violation: object X (module A) depends on Y owned by private module B` (in
+  addition to the static `module_visibility` rule, v0.2).
+- One test case per object of the module that has dependencies: `layer/<object>`.
+
+## single_consumer (opt-in, v0.2)
+
+For every source table matching `rules.single_consumer.sources` (name globs and/or tags): the number of MVs and RMVs reading from it must be ≤ 1.
+
+- MV consumers: `MaterializedView` entries in the source table's `dependencies_table`.
+- RMV consumers: refreshable MVs do not appear in `dependencies_table`; they are found
+  by the references of the object graph, as in "Layer dependencies".
+
+## verify
+
+Runs on demand (`modhouse verify`) and automatically after `install` / `adopt`.
+
+| Part | Semantics |
+|---|---|
+| missing | every object from `schema/` of the selected modules (not skipped by tags) exists on at least one replica |
+| misplaced | in cluster topology (`clusterAllReplicas(<cluster>, system.tables)`) an object exists on every replica, except objects with `replicas: one` (a policy; by default RMVs), where it must exist on **exactly one** replica of every shard (the shard of a replica: the row of `system.clusters` it marks `is_local`) |
+| extra (v0.2) | objects in the database declared by no module. Scope: for a prefixed module — objects starting with its prefix; when all modules are verified — the whole database. Always excluded: state tables, `.inner*` tables (UUID-dependent names), `verify.ignore` patterns. Extras of unprefixed modules are only detectable when verifying all modules |
+| ddl (`--ddl`, v0.2) | install `schema/` of the selected modules into a scratch database, compare canonical DDL (see below) object by object |
+
+Result (v0.1): lists of present, missing and misplaced objects; exit code 2 if anything
+is missing or misplaced. v0.2 adds extra and DDL-different objects.
+
+## Canonical DDL (consistency, verify --ddl, diff, schema.lock)
+
+DDL is compared as **canonical DDL**: `SHOW CREATE TABLE` output formatted by the server
+on one line (`formatQuerySingleLine`, the only form whose format → parse → format the
+server asserts; with `print_pretty_type_names = 0`; the formatter of one server gives
+the same text whatever version printed the input), then normalised on its tokens:
+
+1. `db.name` → `name`, only where `name` is an object of the database: a column
+   `db.name` of a Nested `db` stays. Also inside string literals (`dictGet('db.dict',
+   …)`) and in a parameterised-view call printed as one quoted name (`` `db.pv`(…) ``,
+   25.8+), written in backquotes and formatted again (which names the server quotes is a
+   keyword list of each release). Other databases, `default` included, stay.
+2. The SQL of a dictionary `QUERY '…'` / `INVALIDATE_QUERY '…'`: qualifications as in 1,
+   comments dropped, whitespace between tokens collapsed to one space.
+3. Dictionary `DB 'db'` → `DB '<db>'`; the database argument `'db'` of the
+   `Distributed`, `Buffer` and `Merge` engines and of the table functions `merge`,
+   `remote`, `remoteSecure`, `cluster`, `clusterAllReplicas` (the server stores
+   `currentDatabase()` there as the name) → `'<db>'`.
+4. Replicated engines: the Keeper path and replica name (the two leading string
+   arguments) → `'<path>', '<replica>'`; other arguments (the version column of
+   `ReplicatedReplacingMergeTree`, …) are compared.
+5. `PASSWORD '…'` → `PASSWORD '[HIDDEN]'`, as the server shows it.
+6. `DEFINER = <user> SQL SECURITY DEFINER` removed: ClickHouse adds it (to materialized
+   views, 25.3+) with the creating user, which differs between environments.
+
+The result is valid SQL and the normalisation is idempotent, also after another
+`formatQuery`. `diff` formats both databases with the source server. Two canonical
+texts are equal when they are equal, or when they differ only in parentheses and
+`EXPLAIN AST` of both on the comparing server is equal. A difference is shown as a line
+diff of the two canonical texts formatted for a person (`formatQuery`, multi-line).
+`schema.lock` entries written before 0.1 are multi-line; comparing formats them again.
+
+## check consistency
+
+For the selected modules (and their dependencies): database A gets `schema/` from the base ref, then
+migrations and repeatables from HEAD; database B gets a fresh install from HEAD. All
+objects except state tables and `.inner*` tables (UUID-dependent names; the MV DDL itself
+is compared) are compared as canonical DDL; an object present on only
+one side, or with different DDL, is a failure. objects tagged `external` are included by default;
+`--skip-tag` can exclude them. No data is inserted, but external-engine tables with their
+MVs **do connect to brokers** when those are reachable (Kafka consumers start on
+creation), so scratch databases are allowed only with `test_environment: true`. Scratch
+databases are named `modhouse_scratch_<random>`; a run drops only the databases it
+created. `check consistency` reads no modhouse state of the connected database. Skipped (success) when the files under `modules_dir` at the base ref
+and in the working tree are identical.
+
+Details:
+
+- By default database A and database B each hold all selected modules with their
+  dependencies (one install per path, the two paths at the same time); every
+  difference is reported for the module of the object: the module whose `schema/`
+  declares it, otherwise the module whose part of the install created it.
+- `--isolated` (library: `Consistency.Isolated`): every selected module is checked in a
+  pair of its own with only its dependencies, so a module that relies on objects of a
+  module outside its `depends_on` fails; a difference in a dependency is reported for
+  each module that installs it. Up to 4 modules run at the same time.
+- Both databases are installed as by `schema refresh`: `dump.database_var` is set to the
+  scratch database.
+- `schema.lock`: every object of `schema/` of the module (not skipped by tag) in
+  database B is compared with `schema.lock` exactly as `adopt` does; a module with
+  `schema/` but without `schema.lock` is a failure ("run `modhouse schema refresh`").
+  Migration-only modules need no `schema.lock`.
+
+## JUnit mapping (`--junit FILE`)
+
+| JUnit | modhouse |
+|---|---|
+| `testsuite` | module |
+| `testcase` | `smoke/<object>`, `contract/<table>/<check>`, `scenario/<scenario>/<check>`, `layer/<object>`, `single_consumer/<table>` |
+| `failure` | failure message (diff for row comparisons) |
+| `skipped` | checks skipped by `--skip-tag` or missing prerequisites |

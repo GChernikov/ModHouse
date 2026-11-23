@@ -89,9 +89,7 @@ func (l Layers) IsPublic(layer string) bool { return slices.Contains(l.Public, l
 const LayerSource = "source"
 
 // LayerStandards are the built-in sets of layers (layers.standard in modhouse.yaml):
-// recommended follows the practice of staging, core and marts (dbt, Kimball);
-// modular is the model of a DWH with layers by module:
-// raw by prefix, core, mart and export by the layer of the module.
+// recommended follows the practice of staging, core and marts (dbt, Kimball).
 var LayerStandards = map[string]Layers{
 	"recommended": {
 		Order: []string{LayerSource, "raw", "staging", "core", "mart"},
@@ -99,10 +97,5 @@ var LayerStandards = map[string]Layers{
 			"raw": {"raw_"}, "staging": {"stg_"}, "core": {"fct_", "dim_"}, "mart": {"mart_"},
 		},
 		Public: []string{"mart"},
-	},
-	"modular": {
-		Order:    []string{LayerSource, "raw", "core", "mart", "export"},
-		Prefixes: map[string][]string{"raw": {"raw_"}},
-		Public:   []string{"mart", "export"},
 	},
 }

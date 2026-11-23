@@ -1,0 +1,245 @@
+# Schema policy
+
+Rules for changing a ClickHouse schema managed by modhouse. They are what the checks of
+modhouse assume; a project may add its own (naming, review) on top.
+
+Reference: [module format](../spec/MODULE_FORMAT.md), [CLI](../spec/CLI.md).
+Templates for hard changes: [MIGRATION_PLAYBOOK.md](MIGRATION_PLAYBOOK.md).
+
+---
+
+## Principles
+
+1. **The repository is the source of truth.** Every environment can be rebuilt from
+   `schema/` and reaches the same state by applying the migrations. Nobody changes a
+   managed database by hand.
+2. **People write migrations.** modhouse never generates them; it checks that they lead
+   to `schema/` (`check consistency`).
+3. **Applied migrations do not change.** A fix is a new migration.
+4. **A module owns its objects.** It changes only its own objects and reads only from
+   itself and its declared dependencies.
+5. **The SQL is written for production's topology.** On a cluster, every
+   environment, including a laptop, runs a cluster (a "cluster of one",
+   [CONFIGURATION.md](CONFIGURATION.md#cluster-of-one)). modhouse never rewrites SQL.
+
+## What goes where
+
+| Place | Contains | Changed by |
+|---|---|---|
+| `schema/**/<object>.sql`, `schema.lock` | the desired state, one object per file (any folders); the lock with the order | `modhouse schema refresh` once the module is installed somewhere; written by hand only for a module that is not installed anywhere yet |
+| `schema.lock` | canonical DDL of the objects of `schema/` | `schema refresh` / `dump`, never by hand |
+| `migrations/<version>_<name>.sql` | a change of an installed module, executed once | a new file per change (`modhouse new migration`) |
+| `migrations/repeatable/<name>.sql` | an object that is safe to recreate (view, dictionary), executed again when the file changes | editing the file |
+| `tests/` | contracts and scenarios ([TESTING.md](TESTING.md)) | by hand |
+
+A fresh database gets `schema/` and records the migrations as applied without running
+them. A database where the module is already installed gets only the migrations it has
+not applied yet. Both paths must end in the same state. `check consistency` proves
+that in CI, and the [workflow below](#changing-an-installed-module) keeps it true.
+
+## Versioned migrations
+
+- Name: `YYYYMMDDHHMMSS_<description>.sql` (`modhouse new migration`; ported migrations
+  may keep a shorter number). Versions are unique in the whole project.
+  Create the file with `modhouse new migration --module M <description>`.
+- **Immutable once applied.** `install` refuses to run when the file of an applied
+  migration changed. On an environment with `allow_rollback: true`, `reapply VERSION`
+  runs the Down of the applied version and then the edited file. Everywhere else, write
+  a new migration.
+- **Linear per module.** A migration must be newer than every migration of its module
+  on the target branch. `validate --base-ref` enforces this in CI. When the target
+  branch has moved on, rename your files with `modhouse migration rebase`.
+- **Every statement can run twice.** ClickHouse DDL is not transactional. After a
+  failure, `install` runs the migration again from its first statement. Rule
+  `idempotent_ddl` requires `IF [NOT] EXISTS` (or `CREATE OR REPLACE`) for `CREATE` /
+  `DROP` of tables, materialized views and dictionaries, and for
+  `ALTER … ADD / DROP COLUMN | INDEX | PROJECTION`; write views as
+  `CREATE OR REPLACE VIEW`. Backfills and other statements
+  must be written to be repeatable ([playbook](MIGRATION_PLAYBOOK.md#backfills)).
+- **One concern per migration.** Smaller migrations fail and recover more clearly.
+  Put a non-repeatable step, such as `EXCHANGE TABLES`, in a migration of its own.
+- **Down is optional.** A `-- +goose Down` section lets environments with
+  `allow_rollback: true` run `rollback` / `reapply`. Without it the migration cannot
+  be rolled back. Write a Down when the change is reversible without data loss.
+- **Cluster:** write `ON CLUSTER '{cluster}'` in every DDL statement, except for objects
+  that live on one replica (refreshable MVs, by the default policy). Rule `on_cluster` checks
+  schema files only; in migrations, review catches a missing clause.
+
+## Repeatable migrations
+
+- For objects that can be dropped and created again without losing data: views,
+  parameterised views, dictionaries. Use `CREATE OR REPLACE`.
+- They run after the versioned migrations of the module, in name order, whenever the
+  file changes. The checksum covers the raw file, so a new value of a `${VAR}` does not
+  re-run a repeatable.
+- They must not change data in tables.
+
+## Changes by risk
+
+| Change | How |
+|---|---|
+| New table, view, dictionary, MV | a migration with `CREATE … IF NOT EXISTS` (or `CREATE OR REPLACE` for views) |
+| Add a column | `ADD COLUMN IF NOT EXISTS`; safe |
+| Change a view or dictionary | a repeatable, or a migration with `CREATE OR REPLACE` |
+| Change the query of an MV | `ALTER TABLE … MODIFY QUERY` ([playbook](MIGRATION_PLAYBOOK.md#change-the-query-of-a-materialized-view)) |
+| Drop or rename a column | a migration of its own, after every reader has been changed; dependants are not updated by ClickHouse |
+| Change `ORDER BY`, `PARTITION BY`, the engine | recreate the table ([playbook](MIGRATION_PLAYBOOK.md#recreate-a-table)) |
+| Change a Kafka (or another external-engine) table | drop and recreate the table and its MV ([playbook](MIGRATION_PLAYBOOK.md#change-a-kafka-table)) |
+| Drop an object | `DROP … IF EXISTS` after its readers are gone; `schema refresh` removes the file |
+
+## Backfills
+
+- Done by migrations, so that every environment gets them and they are reviewed.
+- Repeatable: a re-run after a failure must not duplicate rows.
+- Prefer `INSERT … SELECT` and mutations that converge (`MATERIALIZE COLUMN`,
+  `UPDATE … WHERE` the value is still wrong) to rewriting large tables.
+- Stop the stream that writes into the table when the backfill and the stream could
+  overlap ([playbook](MIGRATION_PLAYBOOK.md#pause-a-stream)).
+
+## Naming
+
+Without phase folders the path no longer shows what an object is, so let the name
+show it. Recommended (modhouse works without it):
+
+| Kind | Name | Example |
+|---|---|---|
+| table | the entity | `customers`, `reports__daily_revenue` |
+| streaming table | the engine in lower case + `_` + topic or entity | `kafka_orders`, `nats_events`, `rabbitmq_payments` |
+| raw table: what a view over a stream writes into | `raw_` | `raw_orders` |
+| view, parameterised view | `v_` | `v_orders_enriched` |
+| materialized view | `mv_` | `mv_raw_orders` |
+| refreshable materialized view | `rmv_` | `reports__rmv_customer_snapshots` |
+| dictionary | `dict_` | `dict_customers` |
+
+The module prefix comes first and ends with two underscores, so that it never reads
+as part of the name: `reports__` + `mv_daily_revenue`; set it as `prefix: reports__` in
+`module.yaml` and the rule `module_prefix` keeps every object of the module in line. Folders (`kafka/`,
+`billing/`) are free and change nothing; the file name is the object name.
+
+To enforce it, name the standard in `modhouse.yaml` (the shop example does); rule
+`naming` checks each object, after the module prefix:
+
+```yaml
+naming:
+  standard: recommended  # v_, mv_, rmv_, dict_; raw_ for raw tables; {engine}_ for streams
+```
+
+Built-in standard: `recommended` (this table). Write your own, or change
+the standard, by three keys (an empty pattern drops one of the standard):
+
+```yaml
+naming:
+  standard: recommended
+  kinds:   {view: "vw_*", dict: ""}     # table, view, mv, rmv, dict, other
+  roles:                                # stream: a table of any streaming engine; raw: its target
+    stream: "{engine}_*"                # {engine}: the engine in lower case (roles.stream only)
+  engines:                              # engine name patterns, any engine of ClickHouse
+    RabbitMQ: "rmq_*"                   # a prefix of its own instead of rabbitmq_
+    Distributed: "dist_*"
+    "*Log": "log_*"
+```
+
+The pattern of an object is the most specific that applies: of its engine, else of its
+role, else of its kind; without one the name is free. Roles come from the graph, not
+the name: a **stream** is a table of a streaming engine (Kafka, RabbitMQ, NATS, FileLog,
+S3Queue, AzureQueue and `graph.streaming_engines`), so `{engine}_*` covers every broker,
+also one added to the graph; a **raw** table is the target (`TO`) of a materialized view
+that fires on a stream (`schema.lock`). A name with the pattern of something the object
+is not is refused as well: a table `v_snapshot`, a MergeTree table `kafka_archive`, a
+`raw_manual` that no view over a stream writes into. The rule
+is not applied to the base revision of `check consistency`: a project turns it on
+without renaming its history.
+
+Whatever the convention, `validate` refuses names that would break on some machine or
+collide: two objects whose names differ only in case (`Orders`, `orders`: one file on a
+case-insensitive file system), a name a file cannot have (a space, `/`, `:`, a leading
+dot, …), the same name in two folders, and the name of a modhouse state table.
+
+## Layers and model checks
+
+A DWH stays readable when data flows one way: sources, raw landing tables, cleaned
+core entities, marts that others read. Name the layer and let CI check that nothing
+reads a later one:
+
+```yaml
+layers:
+  standard: recommended   # source → raw → staging → core → mart; raw_, stg_, fct_ / dim_, mart_
+```
+
+The layer prefix follows the kind prefix: `v_stg_orders` (a staging view),
+`fct_orders` (tables have no kind prefix), `mv_fct_orders` (the view into it),
+`dict_dim_customers`, `raw_orders` and `mv_raw_orders`. A name without a layer prefix
+takes the layer of its module (`layer: core` in `module.yaml`): a project whose modules
+are its layers (core, reports, exports) needs no prefixes at all. Sources
+need neither: a Kafka table, a MySQL table or a dictionary over HTTP is a source by its
+engine, and a Kafka table a view writes into is a sink of the layer of its writer.
+
+Rule `layer_order` compares the layer a name declares with what the object does by the
+**references the server confirmed** when `schema refresh` wrote `schema.lock` — never by
+reading SQL (a CTE named like a table, a `GROUP BY` in a subquery are why). A reference
+the server records nowhere (`dictGet` in a view, `DEPENDS ON`, the destination of a
+Buffer) is skipped and named in a note: an unchecked edge, never a false violation.
+Restrict a layer further with `reads` (`mart: [core, mart]`: marts do not read raw).
+
+The **model checks** are off until turned on (CONFIG.md, "Rules"). Choose by what hurts:
+
+| If you have | Turn on |
+|---|---|
+| streams (Kafka, NATS, …) | `stream_consumed`, `stream_errors`, `raw_single_writer`, `raw_retention` |
+| aggregating MVs | `aggregate_target` |
+| tables several views write into | `single_writer` (exempt deliberate unions by policy) |
+| hand-made leftovers | `forbidden_names`, `unread_objects` (list what the application reads in `external`) |
+| objects other teams read (`public` layers) | `public_contract` (in `modhouse check`), `public_documented`, `public_tested` |
+
+`public_contract` refuses a change that breaks readers of a public object — a column
+dropped or renamed, a type narrowed — unless the migration says so on purpose:
+
+```sql
+-- +modhouse breaking v_orders: the status moves to v_order_statuses (agreed with BI, 2026-11)
+ALTER TABLE …
+```
+
+## Module boundaries
+
+- A module declares what it reads: `depends_on` in `module.yaml`. `modhouse test`
+  checks every view, MV, refreshable MV and dictionary of a module against it, using
+  the dependencies ClickHouse reports (check `layer_dependencies`).
+- An object name belongs to exactly one module and one file (`unique_object_names`). A module with a
+  `prefix` names all its objects with it (`module_prefix`).
+- A module does not alter, drop, truncate or insert into the objects of another module.
+  Ask the owner for a change, or move the object. (The static rule
+  `no_foreign_writes` is planned for v0.2; until then this is up to review.)
+- A `private` module may use others; nobody may depend on it (rule
+  `module_visibility`, v0.2).
+
+## Operations
+
+- No manual DDL on managed databases. If an emergency needed one, write the matching
+  migration right away. `verify` reports objects that are missing or misplaced.
+- `rollback` / `reapply` only where `allow_rollback: true`. A project usually turns
+  this on per environment, through an env variable.
+- Scenarios truncate tables and load fixtures. `test_environment: true` belongs only to
+  disposable databases (CI, local). Use `modhouse test --no-scenarios` on shared
+  environments.
+- `install` verifies the result. On a cluster, keep the lock on (the default) when
+  several processes may run `install` at once, e.g. one per starting container.
+
+## Changing an installed module
+
+1. `modhouse new migration --module M <description>` and write the SQL (idempotent,
+   `ON CLUSTER` on a cluster, Down where it makes sense).
+2. `modhouse install` on your local database; `modhouse test`.
+3. `modhouse schema refresh --module M --base-ref <target branch>` rewrites `schema/` and
+   `schema.lock`. Commit them with the migration.
+4. Open the pull request. CI runs the [pipeline](TESTING.md#ci-pipeline).
+
+## Review checklist
+
+- [ ] The migration is idempotent and has `ON CLUSTER` where needed.
+- [ ] `schema/` and `schema.lock` were regenerated by `schema refresh`, not edited.
+- [ ] Readers of a changed or dropped object were changed in the same pull request.
+- [ ] Large backfills and table recreations have a plan: duration, stream pause,
+      disk space.
+- [ ] New views / MVs read only from their module and its dependencies.
+- [ ] Contracts or scenarios cover new public objects.
+- [ ] CI passed: `validate --base-ref`, `install`, `test`, `check consistency`.

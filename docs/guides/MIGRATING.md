@@ -1,0 +1,183 @@
+# Moving an existing database to modhouse
+
+How to put a running ClickHouse schema under modhouse, whether nobody manages it today or
+another migration tool does. The idea: describe the schema as modules, prove that a
+fresh install reproduces it, then let modhouse **adopt** each environment. Adopting
+records the state without changing a single object.
+
+---
+
+## 1. Lay out the modules
+
+Decide which objects belong together and who owns them. A module per team or
+domain is a good start: `core` for ingested data, `reports` on top of it, one per
+integration. Create the directories:
+
+```text
+modhouse.yaml
+modules/
+  core/
+  reports/
+    module.yaml        # depends_on: [core]
+```
+
+A `prefix` (e.g. `reports__`) is worth having where names already share one. `dump`
+takes only objects with the module's prefix, and the rule `module_prefix` keeps new
+objects in line. A one-module project needs no `module.yaml`.
+
+Set up `modhouse.yaml` for the real topology ([CONFIGURATION.md](CONFIGURATION.md)):
+the connection, `topology`, policies or folder groups if the defaults do not fit, and `vars` for every value
+that differs between environments (database name, broker lists, topic prefixes,
+credentials).
+
+## 2. Dump the schema
+
+`dump` writes `schema/` and `schema.lock` of a module from a live database. Before the
+first run, configure the `dump` section. It turns environment-specific values back into
+`${VAR}` placeholders ([CONFIGURATION.md](CONFIGURATION.md#dump)):
+
+```bash
+modhouse dump --module core --objects 'events*,users*'   # no prefix: select by pattern
+modhouse dump --module reports                            # prefix reports__
+```
+
+- Run it against production, or a fresh copy of it, with the same ClickHouse version.
+  `dump` only reads. The `schema.lock` it writes is what `adopt` later compares
+  with production, and `SHOW CREATE` output can differ between ClickHouse versions.
+- ClickHouse hides passwords: `dump` writes `PASSWORD '[HIDDEN]'` and lists the line;
+  write the placeholder there (`validate` refuses `'[HIDDEN]'`). Values of variables
+  (broker lists, topic prefixes) are written as they are on the server: put the
+  placeholders into the files once, then `schema refresh` keeps them.
+- Objects of other modules (their `schema/`), modhouse's state tables and `.inner*`
+  tables are skipped. Tables of the old migrator are not: exclude them with `--objects`.
+- Files land in `schema/<object>.sql`; move them into folders as you like (folders do
+  not change the order). `schema.lock` records what each object references, and an
+  install creates every object after what it references, flows (Kafka MVs, refreshable
+  views) last. Once the module has migrations, `schema refresh` proves that order on a
+  scratch install and keeps the lock current.
+
+## 3. Prove that a fresh install reproduces production
+
+```bash
+# a disposable ClickHouse with the production topology (a cluster of one for a cluster)
+MODHOUSE_DSN=clickhouse://…@localhost:9000/dwh modhouse install
+modhouse diff --source "$PROD_DSN" --target clickhouse://…@localhost:9000/dwh
+```
+
+`diff` compares the canonical DDL of both databases and shows a line diff per object. Fix `schema/` (or the dump rules)
+until the only differences are the ones you accept: typically the old migrator's own
+table, which exists only on production. Then run `modhouse test` and write the first
+contracts for the objects others rely on ([TESTING.md](TESTING.md)).
+
+Commit `modhouse.yaml`, `modules/` and the CI pipeline. From now on CI proves every change
+([TESTING.md](TESTING.md#ci-pipeline)).
+
+## 4. Adopt every environment
+
+```bash
+modhouse plan --adopt        # what would be recorded; read-only
+modhouse adopt
+```
+
+`adopt` refuses unless every object of `schema/` exists and matches `schema.lock`. It
+creates the state tables, records all migration versions as applied, records the
+repeatables (`--apply-repeatables` executes them) and runs `verify`. The schema itself is
+not touched. A module without `schema/` but with migrations cannot be adopted: there
+is nothing to compare with. An empty module (e.g. an integration without objects yet)
+is adopted along.
+
+Preconditions guard the takeover. They are queries that must return true, e.g. "the old
+tool has applied everything":
+
+```yaml
+adopt:
+  preconditions:
+    - name: old migrator reached the freeze version
+      query: "SELECT max(version) >= '20260301000000' FROM schema_migrations"
+```
+
+If deployments run `modhouse install` from the application's container entrypoint,
+set `adopt.auto: true`. The first `install` on each environment then adopts
+(preconditions, lock comparison, verify) and continues with any new migrations; later
+runs are ordinary installs. On a cluster the lock makes sure that only one starting
+container does it.
+
+Adopt a staging copy first: adopt, `verify`, deploy again (nothing to do), apply one
+new migration. Then go through the environments.
+
+## From another migration tool
+
+The steps above hold. In addition:
+
+1. **Freeze the old tool.** Agree on the last version X of its migrations and stop
+   adding new ones; a CI check in its migration directory helps. Changes that slip
+   in between the dump and the last adoption are lost or fail the lock comparison.
+2. **Align `schema/` with production at X** (steps 2–3).
+3. **Guard with a precondition** on the old tool's version table (above). An
+   environment that is behind X refuses adoption instead of being recorded wrongly.
+4. **Keep the old table** as history. modhouse never changes, truncates or drops tables
+   that no module declares (`dump` and `diff` do read them; exclude it there).
+5. **Port, don't replay.** The old migrations are not copied: `schema/` already
+   contains their result. New changes are modhouse migrations. Logic that the old tool
+   computed at run time becomes `vars`, e.g. a `CLUSTER_HOST_COUNT` variable for an
+   `insert_quorum` that was computed from the host list.
+6. **Admin endpoints.** Tools that apply or roll back migrations through an HTTP API
+   or console can call modhouse instead:
+   - list → `modhouse status --format json`
+   - up → `modhouse install`
+   - down → `modhouse rollback [VERSION]` (`--across-modules` for tools that roll back
+     every newer version of the project, not just of one module)
+
+   Rollback needs `allow_rollback: true` and migrations with a Down section. The old
+   tool's migrations are not in modhouse, so they cannot be rolled back through it.
+7. Remove the old tool after every environment has been adopted.
+
+### Without a freeze: a migration for each of the old tool's
+
+When the old tool keeps getting migrations while the environments switch one by one, or
+the environments are at different versions of it, mirror it instead of freezing it:
+
+1. The old tool's history before some base (a squashed dump, an archive) is one modhouse
+   migration, the first of its module, with every name of that history as an alias:
+   it is done only where the old tool applied all of them.
+2. Every migration of the old tool after the base is one modhouse migration, in the same
+   order within a module, its name in the old tool as alias:
+   `-- +modhouse alias <name>` (MODULE_FORMAT.md, "Aliases"); a new migration of the old
+   tool gets its modhouse twin in the same change. A check in the repository that every
+   migration of the old tool has exactly one alias keeps them paired: modhouse does not
+   read the old tool's files.
+3. `adopt.previous` lists what the old tool applied:
+
+   ```yaml
+   adopt:
+     auto: true
+     previous: "SELECT version FROM schema_migrations"
+   ```
+
+   On the first `install` of an environment modhouse records the migrations the old tool
+   applied, executes the others and compares the result with `schema.lock` (CLI.md,
+   "adopt"). It refuses before any change when the old tool applied a migration that has
+   no twin or left a gap.
+4. Ship the switch in a release without new migrations: the environments it reaches are
+   at the head, and the comparison runs before anything is changed.
+5. Once modhouse ran on an environment, the old tool must not: it does not see what
+   modhouse executed. The migrations ported with their Down sections roll back through
+   modhouse, the old tool's included.
+
+### From goose or a goose-based layout
+
+modhouse reads goose's file format (`-- +goose Up`, `-- +goose Down`,
+`StatementBegin/End`); state, order, variables and commands differ.
+[FROM_GOOSE.md](FROM_GOOSE.md) maps them. In short:
+
+- Variables come from `vars` in `modhouse.yaml`, not from the process environment;
+  `-- +goose ENVSUB ON` is ignored; only `${UPPER_CASE}` is substituted.
+- Versions are numbers of up to 14 digits, unique across the project; new ones are
+  timestamps.
+- modhouse does not read `goose_db_version`. Adopt as above.
+- Migrations run in modhouse's plan order: modules by dependency, linear history per
+  module (`--allow-out-of-order` for development databases only).
+
+If the project already has `schema/` next to its migrations, check it against
+production with step 3. Running `modhouse schema refresh` once rewrites it in the
+`SHOW CREATE` format that later refreshes keep.
