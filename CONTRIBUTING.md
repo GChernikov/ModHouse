@@ -40,11 +40,11 @@ shortcuts to it. A project never needs any of it: its CI is `modhouse check`.
 | Job | Guards | When |
 |---|---|---|
 | `library: lint`, `library: unit` | style, the unit tests (no ClickHouse) | every pull request |
-| `library: integration (version, topology)` | everything that touches ClickHouse (`make test-integration`; with it the flow tests of H13a: a backlog in a FileLog stream before a fresh install, its control and the facts of streams and their views, `flow_integration_test.go`), the partial `ON CLUSTER` test on the cluster (`make test-fault`), the CLI (`make test-e2e`, also `examples/shop` on the two-replica cluster: its committed `schema.lock` must match every release); mutation tests take a random seed, logged as `MODHOUSE_TEST_SEED=…` (set it to repeat a run) | every pull request on the releases below, single node and cluster; nightly on the nightly releases |
-| `library: corpus (version, topology)` | the foreign schemas of the corpus (`make test-corpus`, docs/research/CORPUS.md): dump, refresh and consistency of each history, its fresh install against the database of its own tool — DDL and the tables each view fires on, then the same generated rows in both (H13b), and consistency from the middle of the history (a random cut in the nightly run, `MODHOUSE_CORPUS_RANDOM_CUT=1`); its own job since H13b, ci-local runs it on `CI_CORPUS` | every pull request on the releases below, single node and cluster; nightly on the nightly releases |
-| `library: integration (…, server config …)` | the suite on servers configured unlike the defaults (`SERVER_CONFIG=odd` on 25.5 cluster, `SERVER_CONFIG=eager` on 26.10 single: `docker/odd`, `docker/eager`, DESIGN.md "Support") | every pull request |
+| `library: integration (version, topology)` | everything that touches ClickHouse (`make test-integration`; with it the flow tests of H13a: a backlog in a FileLog stream before a fresh install, its control and the facts of streams and their views, `flow_integration_test.go`), the partial `ON CLUSTER` test on the cluster (`make test-fault`), the CLI (`make test-e2e`, also `examples/shop` on the two-replica cluster: its committed `schema.lock` must match every release); mutation tests take a random seed, logged as `MODHOUSE_TEST_SEED=…` (set it to repeat a run) | a pull request: 25.5 single, 26.10 cluster; nightly: every release, single node and cluster |
+| `library: corpus (version, topology)` | the foreign schemas of the corpus (`make test-corpus`, docs/research/CORPUS.md): dump, refresh and consistency of each history, its fresh install against the database of its own tool — DDL and the tables each view fires on, then the same generated rows in both (H13b), and consistency from the middle of the history (a random cut in the nightly run, `MODHOUSE_CORPUS_RANDOM_CUT=1`); its own job since H13b | a pull request: 26.10, single node and cluster; nightly: every release, single node and cluster |
+| `library: integration (…, server config …)` | the suite on servers configured unlike the defaults (`SERVER_CONFIG=odd` on 25.5 cluster, `SERVER_CONFIG=eager` on 26.10 single: `docker/odd`, `docker/eager`, DESIGN.md "Support") | every pull request; nightly |
 | `library: cross-version schema.lock` | `schema.lock` written on every release of `CROSS_VERSIONS` and adopted on every other one (`make test-cross`, build tags `integration,cross`) | every pull request; nightly with the nightly releases |
-| `project: shop` | `modhouse check` on `examples/shop` exactly as a project's CI runs it (the cluster of one of its `compose.yml`), then the e2e test of the example (`make ci-project`, `make test-examples`) | every pull request |
+| `project: shop` | `modhouse check` on `examples/shop` exactly as a project's CI runs it (the cluster of one of its `compose.yml`), then the e2e test of the example (`make ci-project`, `make test-examples`) | every pull request; nightly |
 | `library: snapshot` | the release build (GoReleaser) | every pull request |
 
 After changing the example, regenerate `schema/` with `modhouse schema refresh` in
@@ -55,41 +55,50 @@ After changing the example, regenerate `schema/` with `modhouse schema refresh` 
 
 | release | why | where |
 |---|---|---|
-| 26.3 | previous LTS | every pull request |
-| 26.8 | current LTS; default of `make up` and of the example | every pull request |
-| 26.10 | latest stable (an exact tag, never `latest`) | every pull request |
-| 25.5 | oldest supported release, still run in production (unsupported upstream) | every pull request |
+| 26.3 | previous LTS | group `full` |
+| 26.8 | current LTS; default of `make up` and of the example | group `full`; the example and cross-version on every pull request |
+| 26.10 | latest stable (an exact tag, never `latest`) | every group |
+| 25.5 | oldest supported release, still run in production (unsupported upstream) | groups `commit` and `full` |
 | 26.9 | stable, still supported upstream | nightly (`.github/workflows/nightly.yml`) |
 | 25.8 | previous LTS, out of upstream support, still common in production | nightly |
 | `head` | early warning | nightly, failures do not fail the run |
 
 The rule: the matrix follows ClickHouse's support table
-([SECURITY.md](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md)) — on
-pull requests the two supported LTS releases, the latest stable and the oldest
-supported release; nightly the other supported stable releases, the LTS before them
-and `head`. When a stable release comes out it replaces the latest one on pull requests
+([SECURITY.md](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md)) — the
+main releases (group `full`) are the two supported LTS releases, the latest stable and
+the oldest supported release; nightly adds the other supported stable releases, the LTS
+before them and `head`. When a stable release comes out it replaces the latest main one
 (the previous one moves to nightly while supported); when an LTS leaves upstream
 support it moves to nightly for one more LTS cycle, then out. The list lives in one
 place, `internal/ci/matrix.go` (the workflows read it through `go run ./internal/ci
-matrix`, ci-local runs it); a change updates `server.Tested` / `server.MinVersion`
+matrix`, `local` runs it); a change updates `server.Tested` / `server.MinVersion`
 (`internal/server/version.go`) with it — `TestTestedIsTheMatrix` fails otherwise — and adds the probes of the new release to
 `docs/research/SERVER_FACTS.md`. modhouse refuses a server older than `MinVersion` and
 warns on a release not in `Tested`.
 
-`make ci-local` runs the same pipeline locally (Docker required): lint, the unit tests,
-then `go run ./internal/ci local`; `make ci-library` and `make ci-project` run one zone
-each. The environments of the matrix run in parallel, `CI_JOBS` (default 8; lower it on
-a small machine) at a time, each with its own compose project and ports, plus the
-server-config environments (`CI_CONFIGS`, default `odd:25.5:cluster
-eager:26.10:single`; empty skips them), the corpus (`CI_CORPUS`, default 26.3 and 26.10
-on both topologies; empty skips it), the examples (`CI_EXAMPLES=0` skips them) and
-test-cross (`CI_CROSS=0`); every variable is also a flag of `local`. Their logs are in
-`.ci-local/`. The longest environments start
-first (the corpus, then the clusters), so that none is left running alone at the end, and
-clusters alternate with single servers: four clusters at once overload a laptop. The ports
-of ci-local start at offset 10, so `make up` can run beside it. Narrow the matrix while debugging with
-`CI_VERSIONS` and `CI_TOPOLOGIES` (the nightly matrix: `CI_VERSIONS="25.8 26.9 head"`; e.g. `make ci-local CI_VERSIONS=26.10
-CI_TOPOLOGIES=single`) and run the full matrix before committing. Integration tests run
+### Groups of the CI
+
+| Group | When | What |
+|---|---|---|
+| `make ci-quick` | while developing | lint, unit, 26.10 single and cluster |
+| `make ci-commit` | before a commit; the workflow of a pull request | lint, unit, 25.5 single, 26.10 cluster, the server configs (`odd` on 25.5 cluster, `eager` on 26.10 single), the corpus on 26.10 on both topologies, the example, cross-version |
+| `make ci-full` | at the end of a stage, before a release | every main release on both topologies, the server configs, the corpus on 26.3 and 26.10 on both topologies, the example, cross-version |
+
+The nightly workflow runs `full` with the nightly releases and the corpus on every
+release. A change of documentation only needs `go test .`. The groups live in
+`internal/ci/matrix.go`; `go run ./internal/ci local -group NAME` runs one, and the
+workflows read theirs through `go run ./internal/ci matrix -group NAME`. The integration
+suite takes `-race` in one environment of a group (26.10 cluster, or the first
+environment of a narrowed run): races are in the Go code, not in the release.
+
+Environments run in parallel, `CI_JOBS` (default 8; lower it on a small machine) at a
+time, each with its own compose project and ports, logs in `.ci-local/`. The longest
+start first, and clusters alternate with single servers: four clusters at once overload a
+laptop. The ports start at offset 10, so `make up` can run beside a group. Narrow a group
+while debugging: `CI_VERSIONS` and `CI_TOPOLOGIES` (e.g. `make ci-commit CI_VERSIONS=26.10
+CI_TOPOLOGIES=single`; the nightly releases: `CI_VERSIONS="25.8 26.9 head"`), `CI_CONFIGS`
+and `CI_CORPUS` (an empty value skips them), `CI_EXAMPLES=0`, `CI_CROSS=0`; every variable
+is also a flag of `local`. Integration tests run
 with `t.Parallel()`: each test uses its own database; the test cluster allows 8
 concurrent `ON CLUSTER` queries per host (`distributed_ddl.pool_size`).
 

@@ -19,7 +19,7 @@ concurrency:
 jobs:
   # Jobs are named by check zone (docs/DESIGN.md, "Check zones"): "library" checks modhouse
   # against ClickHouse across schemas, "project" runs a project's CI on examples/shop.
-  # The releases come from one place, internal/ci (matrix.go): the job matrix prints them.
+  # A pull request runs the group commit of internal/ci (matrix.go): the job matrix prints it.
   matrix:
     name: "library: matrix"
     runs-on: ubuntu-latest
@@ -35,7 +35,7 @@ jobs:
           go-version-file: go.mod
       - id: matrix
         run: |
-          m=$(go run ./internal/ci matrix -set pr)
+          m=$(go run ./internal/ci matrix -group commit)
           for k in integration corpus server_config cross; do
             echo "$k=$(echo "$m" | jq -c ".$k")" >> "$GITHUB_OUTPUT"
           done

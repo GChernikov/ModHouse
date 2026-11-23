@@ -141,9 +141,9 @@ make test-examples         # examples/shop on the example's ClickHouse
 make test-cross            # schema.lock written on each release, adopted on every other
 make up SERVER_CONFIG=odd  # a server configured unlike the defaults (docker/odd, docker/eager)
 
-make ci-local              # the whole CI pipeline locally: lint, unit, integration + e2e on
-                           # the release matrix × both topologies, the server configs,
-                           # the examples and test-cross (in parallel)
+make ci-quick              # while developing: lint, unit, 26.10 on both topologies
+make ci-commit             # before a commit: the CI of a pull request
+make ci-full               # every environment: end of a stage, before a release
 make snapshot              # GoReleaser snapshot build
 ```
 

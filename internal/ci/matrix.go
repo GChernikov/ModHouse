@@ -6,20 +6,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
 // The matrix of the library CI (CONTRIBUTING.md, "Releases"; docs/DESIGN.md, "Support"):
-// the one place that lists the releases, read by the workflows (`matrix`) and by
-// `local`.
+// the one place that lists the releases and the groups, read by the workflows (`matrix`)
+// and by `local`.
 var (
-	// prVersions run on every pull request: production of the first user (25.5), the
-	// LTS releases and the latest stable.
+	// prVersions are the main releases, every one in the group full: production of the
+	// first user (25.5), the LTS releases and the latest stable.
 	prVersions = []string{"25.5", "26.3", "26.8", "26.10"}
-	// nightlyVersions run every night: the other releases still supported, and head as
-	// an early warning (its failures do not fail the run).
+	// nightlyVersions are added to the group full every night: the other releases still
+	// supported, and head as an early warning (its failures do not fail the run).
 	nightlyVersions = []string{"25.8", "26.9", "head"}
 	topologies      = []string{topoCluster, topoSingle}
 	// serverConfigs: the suite on servers whose settings and default profile differ from
@@ -28,8 +29,8 @@ var (
 		{Config: configOdd, Version: "25.5", Topology: topoCluster},
 		{Config: configEager, Version: "26.10", Topology: topoSingle},
 	}
-	// localCorpus is the corpus of `local`: two releases, both topologies (pull
-	// requests run it on every release).
+	// localCorpus is the corpus of the group full on this machine: two releases, both
+	// topologies (the nightly workflow runs it on every release).
 	localCorpus = []Env{
 		{Version: "26.3", Topology: topoCluster},
 		{Version: "26.3", Topology: topoSingle},
@@ -39,6 +40,59 @@ var (
 	// nightlyCross are the sets of releases of the nightly cross-version test.
 	nightlyCross = [][]string{{"25.5", "25.8", "26.9"}, {"25.5", "26.10", "head"}}
 )
+
+// raceEnv is the environment whose integration suite runs with -race: races are in the
+// Go code and do not depend on the release, and a cluster takes the most concurrent paths.
+var raceEnv = Env{Version: "26.10", Topology: topoCluster}
+
+// The groups of the CI (docs/ROADMAP.md, C0).
+const (
+	groupQuick  = "quick"  // while developing
+	groupCommit = "commit" // before a commit, on a pull request
+	groupFull   = "full"   // at the end of a stage, before a release, nightly
+)
+
+// Group is a named set of environments.
+type Group struct {
+	Matrix, Configs, Corpus []Env
+	Examples, Cross         bool
+}
+
+// GroupByName returns a group of the CI.
+func GroupByName(name string) (Group, error) {
+	switch name {
+	case groupQuick:
+		return Group{Matrix: []Env{raceEnv, {Version: "26.10", Topology: topoSingle}}}, nil
+	case groupCommit:
+		return Group{
+			Matrix:  []Env{{Version: "25.5", Topology: topoSingle}, raceEnv},
+			Configs: serverConfigs, Examples: true, Cross: true,
+			// Both topologies: most schemas of the corpus are written for a single server
+			// and are skipped on a cluster.
+			Corpus: []Env{raceEnv, {Version: "26.10", Topology: topoSingle}},
+		}, nil
+	case groupFull:
+		return Group{
+			Matrix: crossEnvs(prVersions, topologies), Configs: serverConfigs, Corpus: localCorpus,
+			Examples: true, Cross: true,
+		}, nil
+	}
+
+	return Group{}, fmt.Errorf("%w: unknown group %q (want %s, %s or %s)",
+		errUsage, name, groupQuick, groupCommit, groupFull)
+}
+
+// crossEnvs is every release on every topology.
+func crossEnvs(versions, topos []string) []Env {
+	out := make([]Env, 0, len(versions)*len(topos))
+	for _, v := range versions {
+		for _, t := range topos {
+			out = append(out, Env{Version: v, Topology: t})
+		}
+	}
+
+	return out
+}
 
 // optional reports whether a failure on the release does not fail the run (head).
 func optional(version string) bool { return version == "head" }
@@ -56,6 +110,7 @@ type Job struct {
 	Kind     string
 	Env      Env
 	Versions []string // cross
+	Race     bool     // the integration suite runs with -race
 }
 
 // Name describes the job for a person.
@@ -93,9 +148,8 @@ func (j Job) log() string {
 
 // LocalPlan is what `local` runs.
 type LocalPlan struct {
-	Versions, Topologies []string
-	Configs, Corpus      []Env
-	Examples, Cross      bool
+	Matrix, Configs, Corpus []Env
+	Examples, Cross         bool
 }
 
 // Jobs lists the environments: the longest first, so that none is left running alone at
@@ -111,10 +165,8 @@ func (p LocalPlan) Jobs() []Job {
 	for _, e := range p.Configs {
 		jobs = append(jobs, Job{Kind: kindMatrix, Env: e})
 	}
-	for _, v := range p.Versions {
-		for _, t := range p.Topologies {
-			jobs = append(jobs, Job{Kind: kindMatrix, Env: Env{Version: v, Topology: t}})
-		}
+	for _, e := range p.Matrix {
+		jobs = append(jobs, Job{Kind: kindMatrix, Env: e})
 	}
 	if p.Examples {
 		jobs = append(jobs, Job{Kind: kindExamples})
@@ -127,8 +179,30 @@ func (p LocalPlan) Jobs() []Job {
 		e.Offset = (i + 1) * 10
 		e.Suffix = strings.NewReplacer(".", "", "-", "").Replace(jobs[i].Kind + e.Config + e.Version)
 	}
+	if i := raceJob(jobs); i >= 0 {
+		jobs[i].Race = true
+	}
 
 	return jobs
+}
+
+// raceJob is the index of the job that runs with -race: raceEnv, or the first job of the
+// matrix when a narrowed run lacks it; -1 without a job of the matrix.
+func raceJob(jobs []Job) int {
+	first := -1
+	for i, j := range jobs {
+		if j.Kind != kindMatrix {
+			continue
+		}
+		if j.Env.Config == "" && j.Env.Version == raceEnv.Version && j.Env.Topology == raceEnv.Topology {
+			return i
+		}
+		if first < 0 {
+			first = i
+		}
+	}
+
+	return first
 }
 
 // Local runs the jobs, at most jobs at a time, each with its log in .ci-local/; prints a
@@ -187,13 +261,13 @@ func (r *Runner) localJob(ctx context.Context, j Job, path, bin, codec string) e
 	case kindCross:
 		runErr = jr.Cross(ctx, j.Versions, j.Env.Offset, j.Env.Suffix)
 	case kindCorpus:
-		runErr = jr.RunEnv(ctx, j.Env, []string{SuiteCorpus}, Tests{Bin: bin, Race: true})
+		runErr = jr.RunEnv(ctx, j.Env, []string{SuiteCorpus}, Tests{Bin: bin})
 	default:
 		e := j.Env
 		if e.Config == configOdd {
 			e.Codec = codec
 		}
-		runErr = jr.RunEnv(ctx, e, defaultSuites(e), Tests{Bin: bin, Race: true})
+		runErr = jr.RunEnv(ctx, e, defaultSuites(e), Tests{Bin: bin, Race: j.Race})
 	}
 	if runErr != nil {
 		jr.Logf("FAILED: %v", runErr)
@@ -222,8 +296,8 @@ func tail(path string, n int) string {
 	return string(bytes.Join(lines[max(len(lines)-n, 0):], []byte("\n")))
 }
 
-// Matrix are the environments of the workflows of a set (pr, nightly), as the JSON the
-// strategy.matrix of a GitHub job takes (fromJSON).
+// Matrix are the environments of a workflow, as the JSON the strategy.matrix of a GitHub
+// job takes (fromJSON).
 type Matrix struct {
 	Integration  MatrixList `json:"integration"`
 	Corpus       MatrixList `json:"corpus"`
@@ -243,45 +317,51 @@ type MatrixEntry struct {
 	Optional bool   `json:"optional"`
 }
 
-// WorkflowMatrix returns the matrix of a set: pr or nightly.
-func WorkflowMatrix(set string) (Matrix, error) {
-	var versions []string
-	var cross [][]string
-	var configs []Env
-	switch set {
-	case "pr":
-		versions, cross, configs = prVersions, [][]string{prVersions}, serverConfigs
-	case "nightly":
-		versions, cross = nightlyVersions, nightlyCross
-	default:
-		return Matrix{}, fmt.Errorf("%w: unknown set %q (want pr or nightly)", errUsage, set)
+// WorkflowMatrix returns the matrix of a group: commit for a pull request, full for the
+// nightly run, which adds the nightly releases and takes the corpus on every release.
+func WorkflowMatrix(name string) (Matrix, error) {
+	if name != groupCommit && name != groupFull {
+		return Matrix{}, fmt.Errorf("%w: group %q has no workflow (want %s or %s)",
+			errUsage, name, groupCommit, groupFull)
+	}
+	g, err := GroupByName(name)
+	if err != nil {
+		return Matrix{}, err
+	}
+	cross := [][]string{prVersions}
+	if name == groupFull {
+		all := slices.Concat(prVersions, nightlyVersions)
+		g.Matrix, g.Corpus = crossEnvs(all, topologies), crossEnvs(all, topologies)
+		cross = slices.Concat(cross, nightlyCross)
 	}
 	var m Matrix
-	for _, v := range versions {
-		for _, t := range topologies {
-			e := Env{Version: v, Topology: t}
-			args := fmt.Sprintf("--version %s --topology %s", v, t)
-			m.Integration.Include = append(m.Integration.Include, MatrixEntry{
-				Name: e.Version + ", " + e.Topology, Args: "env " + args, Optional: optional(v),
-			})
-			m.Corpus.Include = append(m.Corpus.Include, MatrixEntry{
-				Name: e.Version + ", " + e.Topology, Args: "env --suites corpus " + args, Optional: optional(v),
-			})
+	for _, e := range g.Matrix {
+		args := fmt.Sprintf("env --version %s --topology %s", e.Version, e.Topology)
+		if e != raceEnv {
+			args += " --race=false"
 		}
+		m.Integration.Include = append(m.Integration.Include, MatrixEntry{
+			Name: e.Version + ", " + e.Topology, Args: args, Optional: optional(e.Version),
+		})
 	}
-	for _, e := range configs {
+	for _, e := range g.Corpus {
+		m.Corpus.Include = append(m.Corpus.Include, MatrixEntry{
+			Name:     e.Version + ", " + e.Topology,
+			Args:     fmt.Sprintf("env --suites corpus --version %s --topology %s", e.Version, e.Topology),
+			Optional: optional(e.Version),
+		})
+	}
+	for _, e := range g.Configs {
 		m.ServerConfig.Include = append(m.ServerConfig.Include, MatrixEntry{
 			Name: e.Version + ", " + e.Topology + ", server config " + e.Config,
-			Args: fmt.Sprintf("env --version %s --topology %s --config %s", e.Version, e.Topology, e.Config),
+			Args: fmt.Sprintf("env --version %s --topology %s --config %s --race=false",
+				e.Version, e.Topology, e.Config),
 		})
 	}
 	for _, vs := range cross {
-		opt := false
-		for _, v := range vs {
-			opt = opt || optional(v)
-		}
 		m.Cross.Include = append(m.Cross.Include, MatrixEntry{
-			Name: strings.Join(vs, " "), Args: "cross --versions '" + strings.Join(vs, " ") + "'", Optional: opt,
+			Name: strings.Join(vs, " "), Args: "cross --versions '" + strings.Join(vs, " ") + "'",
+			Optional: slices.ContainsFunc(vs, optional),
 		})
 	}
 

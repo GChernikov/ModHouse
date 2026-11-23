@@ -1,9 +1,9 @@
 name: Nightly
 
-# The releases of the matrix that pull requests do not run (docs/DESIGN.md, "Support";
-# CONTRIBUTING.md): the other release still supported upstream, the previous LTS still
-# common in production, and head as an early warning (its failures do not fail the run).
-# The releases come from internal/ci (matrix.go, set nightly).
+# The group full of internal/ci (matrix.go; CONTRIBUTING.md, "CI"): every environment,
+# with the releases that only the night runs (docs/DESIGN.md, "Support"): the other
+# release still supported upstream, the previous LTS still common in production, and
+# head as an early warning (its failures do not fail the run).
 on:
   schedule:
     - cron: "0 3 * * *"
@@ -27,6 +27,7 @@ jobs:
     outputs:
       integration: ${{ steps.matrix.outputs.integration }}
       corpus: ${{ steps.matrix.outputs.corpus }}
+      server_config: ${{ steps.matrix.outputs.server_config }}
       cross: ${{ steps.matrix.outputs.cross }}
     steps:
       - uses: actions/checkout@v4
@@ -35,8 +36,8 @@ jobs:
           go-version-file: go.mod
       - id: matrix
         run: |
-          m=$(go run ./internal/ci matrix -set nightly)
-          for k in integration corpus cross; do
+          m=$(go run ./internal/ci matrix -group full)
+          for k in integration corpus server_config cross; do
             echo "$k=$(echo "$m" | jq -c ".$k")" >> "$GITHUB_OUTPUT"
           done
 
@@ -72,6 +73,22 @@ jobs:
           go-version-file: go.mod
       - run: go run ./internal/ci ${{ matrix.args }}
 
+  server-config:
+    name: "library: integration (${{ matrix.name }})"
+    needs: matrix
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.server_config) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # consistency tests resolve git refs
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go run ./internal/ci ${{ matrix.args }}
+
   cross:
     name: "library: cross-version schema.lock (${{ matrix.name }})"
     needs: matrix
@@ -86,3 +103,15 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go run ./internal/ci ${{ matrix.args }}
+
+  examples:
+    name: "project: shop"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go run ./internal/ci examples

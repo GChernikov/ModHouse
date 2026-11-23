@@ -42,7 +42,7 @@ func TestUnsupported(t *testing.T) {
 
 // TestTestedIsTheMatrix: Tested equals the releases of the CI matrix (pull requests and
 // nightly, except head), listed once in internal/ci (matrix.go) for the workflows and
-// for ci-local.
+// for `local`.
 func TestTestedIsTheMatrix(t *testing.T) {
 	b, err := os.ReadFile("../ci/matrix.go")
 	if err != nil {

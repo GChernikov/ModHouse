@@ -59,7 +59,7 @@ func TestSuites(t *testing.T) {
 // cross; offsets from 10 in steps of 10, every compose project distinct.
 func TestLocalJobs(t *testing.T) {
 	jobs := LocalPlan{
-		Versions: []string{"25.5", "26.10"}, Topologies: topologies, Configs: serverConfigs,
+		Matrix: crossEnvs([]string{"25.5", "26.10"}, topologies), Configs: serverConfigs,
 		Corpus: localCorpus[:1], Examples: true, Cross: true,
 	}.Jobs()
 	names := make([]string, len(jobs))
@@ -101,36 +101,116 @@ func TestParseEnvs(t *testing.T) {
 	}
 }
 
-// The workflows take the releases from here: every release of the set on both
-// topologies, head optional.
+// Every environment of a smaller group is in the next one, so full finds what commit
+// finds; each group runs -race in exactly one environment.
+func TestGroups(t *testing.T) {
+	quick, _ := GroupByName(groupQuick)
+	commit, _ := GroupByName(groupCommit)
+	full, err := GroupByName(groupFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range quick.Matrix {
+		if !slices.Contains(full.Matrix, e) {
+			t.Errorf("quick %s is not in full", e.Name())
+		}
+	}
+	for _, e := range commit.Matrix {
+		if !slices.Contains(full.Matrix, e) {
+			t.Errorf("commit %s is not in full", e.Name())
+		}
+	}
+	for _, e := range commit.Corpus {
+		if !slices.Contains(full.Corpus, e) {
+			t.Errorf("commit corpus %s is not in full", e.Name())
+		}
+	}
+	for name, g := range map[string]Group{groupQuick: quick, groupCommit: commit, groupFull: full} {
+		jobs := LocalPlan(g).Jobs()
+		race := 0
+		for _, j := range jobs {
+			if j.Race {
+				race++
+				if j.Env.Version != raceEnv.Version || j.Env.Topology != raceEnv.Topology || j.Env.Config != "" {
+					t.Errorf("%s: -race on %s", name, j.Name())
+				}
+			}
+		}
+		if race != 1 {
+			t.Errorf("%s: -race in %d environments", name, race)
+		}
+	}
+	if n := len(LocalPlan(full).Jobs()); n != 16 {
+		t.Errorf("full: %d environments", n)
+	}
+	if _, err := GroupByName("weekly"); err == nil {
+		t.Fatal("unknown group accepted")
+	}
+}
+
+// A narrowed run without raceEnv still runs -race once.
+func TestRaceFallback(t *testing.T) {
+	jobs := LocalPlan{Matrix: []Env{{Version: "25.5", Topology: topoSingle}, {Version: "26.3", Topology: topoSingle}}}.Jobs()
+	if !jobs[0].Race || jobs[1].Race {
+		t.Fatalf("race: %v %v", jobs[0].Race, jobs[1].Race)
+	}
+}
+
+func TestNarrowMatrix(t *testing.T) {
+	commit, _ := GroupByName(groupCommit)
+	if got := narrowMatrix(commit.Matrix, nil, nil); !reflect.DeepEqual(got, commit.Matrix) {
+		t.Fatalf("unchanged: %v", got)
+	}
+	single := topoSingle
+	if got := narrowMatrix(commit.Matrix, nil, &single); len(got) != 2 || got[1].Version != "26.10" ||
+		got[1].Topology != topoSingle {
+		t.Fatalf("topology: %v", got)
+	}
+	empty := ""
+	if got := narrowMatrix(commit.Matrix, &empty, nil); len(got) != 0 {
+		t.Fatalf("empty list: %v", got)
+	}
+}
+
+// The workflows read the groups: a pull request runs commit, the night runs full with
+// the nightly releases; head is optional, -race is in one job.
 func TestWorkflowMatrix(t *testing.T) {
-	pr, err := WorkflowMatrix("pr")
+	pr, err := WorkflowMatrix(groupCommit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(pr.Integration.Include); n != len(prVersions)*len(topologies) {
-		t.Fatalf("pr integration: %d jobs", n)
+	commit, _ := GroupByName(groupCommit)
+	if len(pr.Integration.Include) != len(commit.Matrix) || len(pr.Corpus.Include) != len(commit.Corpus) ||
+		len(pr.ServerConfig.Include) != len(serverConfigs) || len(pr.Cross.Include) != 1 {
+		t.Fatalf("commit: %+v", pr)
 	}
-	if pr.Corpus.Include[0].Args != "env --suites corpus --version 25.5 --topology cluster" {
-		t.Fatalf("pr corpus: %+v", pr.Corpus.Include[0])
+	if pr.Corpus.Include[0].Args != "env --suites corpus --version 26.10 --topology cluster" {
+		t.Fatalf("commit corpus: %+v", pr.Corpus.Include[0])
 	}
-	if len(pr.ServerConfig.Include) != len(serverConfigs) || len(pr.Cross.Include) != 1 {
-		t.Fatalf("pr: %+v", pr)
-	}
-	nightly, err := WorkflowMatrix("nightly")
+	nightly, err := WorkflowMatrix(groupFull)
 	if err != nil {
 		t.Fatal(err)
 	}
+	all := (len(prVersions) + len(nightlyVersions)) * len(topologies)
+	if len(nightly.Integration.Include) != all || len(nightly.Corpus.Include) != all ||
+		len(nightly.ServerConfig.Include) != len(serverConfigs) || len(nightly.Cross.Include) != 1+len(nightlyCross) {
+		t.Fatalf("full: %+v", nightly)
+	}
+	race := 0
 	for _, e := range nightly.Integration.Include {
 		if e.Optional != strings.HasPrefix(e.Name, "head") {
 			t.Errorf("nightly %s: optional %v", e.Name, e.Optional)
 		}
+		if !strings.Contains(e.Args, "--race=false") {
+			race++
+		}
 	}
-	if len(nightly.ServerConfig.Include) != 0 || len(nightly.Cross.Include) != len(nightlyCross) ||
-		!nightly.Cross.Include[1].Optional {
-		t.Fatalf("nightly: %+v", nightly)
+	if race != 1 || !nightly.Cross.Include[2].Optional {
+		t.Fatalf("full: %d jobs with -race, cross %+v", race, nightly.Cross.Include)
 	}
-	if _, err := WorkflowMatrix("weekly"); err == nil {
-		t.Fatal("unknown set accepted")
+	for _, g := range []string{groupQuick, "weekly"} {
+		if _, err := WorkflowMatrix(g); err == nil {
+			t.Fatalf("group %s has a workflow", g)
+		}
 	}
 }

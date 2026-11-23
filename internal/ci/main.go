@@ -9,8 +9,8 @@
 //	env           [env flags] [-suites S,...]    up, the suites, down (a job of the matrix)
 //	examples      [-version V] [-base-ref REF]   modhouse check and the e2e test of examples/shop
 //	cross         [-versions 'V ...']            schema.lock across releases
-//	local         [-jobs N] [matrix flags]       the matrix of a pull request, in parallel
-//	matrix        -set pr|nightly                the matrix of a workflow, as JSON
+//	local         [-group G] [-jobs N] [flags]   a group: quick, commit (default) or full
+//	matrix        -group commit|full             the matrix of a workflow, as JSON
 //	cover         [-version V]                   coverage of every test into coverage.out
 //
 // Env flags: -version (default 26.8), -topology single|cluster (default single),
@@ -66,6 +66,7 @@ func run(ctx context.Context, args []string) error {
 		e := envFlags(fs)
 		suite := fs.String("suite", "", "test: the suite ("+strings.Join(suites, ", ")+")")
 		list := fs.String("suites", "", "env: the suites (default: integration, fault on a cluster, e2e)")
+		race := fs.Bool("race", true, "run the integration suite with -race")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
@@ -76,7 +77,7 @@ func run(ctx context.Context, args []string) error {
 			e.Codec = oddCodec()
 		}
 
-		return envCommand(ctx, r, cmd, *e, *suite, *list)
+		return envCommand(ctx, r, cmd, *e, *suite, *list, *race)
 	case "examples":
 		version := fs.String("version", examplesVersion, "the release of ClickHouse")
 		base := fs.String("base-ref", baseRef(), "the base of check consistency")
@@ -100,11 +101,11 @@ func run(ctx context.Context, args []string) error {
 	case "local":
 		return localCommand(ctx, r, fs, args)
 	case "matrix":
-		set := fs.String("set", "pr", "pr or nightly")
+		group := fs.String("group", groupCommit, "commit or full")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
-		m, err := WorkflowMatrix(*set)
+		m, err := WorkflowMatrix(*group)
 		if err != nil {
 			return err
 		}
@@ -144,7 +145,7 @@ func (e Env) check() error {
 	return nil
 }
 
-func envCommand(ctx context.Context, r *Runner, cmd string, e Env, suite, list string) error {
+func envCommand(ctx context.Context, r *Runner, cmd string, e Env, suite, list string, race bool) error {
 	switch cmd {
 	case "up":
 		return e.Up(ctx, r)
@@ -164,7 +165,7 @@ func envCommand(ctx context.Context, r *Runner, cmd string, e Env, suite, list s
 			return err
 		}
 	}
-	t := Tests{Race: true}
+	t := Tests{Race: race}
 	if slices.Contains(run, SuiteE2E) {
 		var err error
 		if t.Bin, err = r.binary(ctx); err != nil {
@@ -182,32 +183,40 @@ func envCommand(ctx context.Context, r *Runner, cmd string, e Env, suite, list s
 	return errors.Join(errs...)
 }
 
-// localCommand runs the matrix of a pull request on this machine. Every flag also has
-// a variable of the environment (as `make ci-local` passes them): CI_JOBS, CI_VERSIONS,
-// CI_TOPOLOGIES, CI_CONFIGS (config:version:topology), CI_CORPUS (version:topology),
-// CI_EXAMPLES, CI_CROSS (0 skips).
+// localCommand runs a group on this machine. Every flag also has a variable of the
+// environment (as the Makefile passes them): CI_GROUP, CI_JOBS, CI_VERSIONS, CI_TOPOLOGIES,
+// CI_CONFIGS (config:version:topology), CI_CORPUS (version:topology), CI_EXAMPLES,
+// CI_CROSS (0 skips). A variable or flag narrows the group; an empty list skips that part.
 func localCommand(ctx context.Context, r *Runner, fs *flag.FlagSet, args []string) error {
+	name := fs.String("group", envOr("CI_GROUP", groupCommit), "quick, commit or full")
 	jobs := fs.Int("jobs", envInt("CI_JOBS", 8), "environments at a time")
-	versions := fs.String("versions", envOr("CI_VERSIONS", strings.Join(prVersions, " ")), "releases of the matrix")
-	topos := fs.String("topologies", envOr("CI_TOPOLOGIES", strings.Join(topologies, " ")), "topologies of the matrix")
-	configs := fs.String("configs", envOr("CI_CONFIGS", envList(serverConfigs, true)),
-		"server configs as config:version:topology; empty skips them")
-	corpus := fs.String("corpus", envOr("CI_CORPUS", envList(localCorpus, false)),
-		"corpus environments as version:topology; empty skips them")
-	examples := fs.Bool("examples", os.Getenv("CI_EXAMPLES") != "0", "run examples/shop")
-	cross := fs.Bool("cross", os.Getenv("CI_CROSS") != "0", "run the cross-version test")
+	fs.String("versions", "", "releases of the matrix (default: of the group)")
+	fs.String("topologies", "", "topologies of the matrix (default: of the group)")
+	fs.String("configs", "", "server configs as config:version:topology; empty skips them")
+	fs.String("corpus", "", "corpus environments as version:topology; empty skips them")
+	examples := fs.Bool("examples", os.Getenv("CI_EXAMPLES") != "0", "run examples/shop, if in the group")
+	cross := fs.Bool("cross", os.Getenv("CI_CROSS") != "0", "run the cross-version test, if in the group")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	g, err := GroupByName(*name)
+	if err != nil {
+		return err
+	}
 	p := LocalPlan{
-		Versions: strings.Fields(*versions), Topologies: strings.Fields(*topos), Examples: *examples, Cross: *cross,
+		Matrix: narrowMatrix(g.Matrix,
+			setting(fs, "versions", "CI_VERSIONS"), setting(fs, "topologies", "CI_TOPOLOGIES")),
+		Configs: g.Configs, Corpus: g.Corpus, Examples: g.Examples && *examples, Cross: g.Cross && *cross,
 	}
-	var err error
-	if p.Configs, err = parseEnvs(*configs, true); err != nil {
-		return err
+	if s := setting(fs, "configs", "CI_CONFIGS"); s != nil {
+		if p.Configs, err = parseEnvs(*s, true); err != nil {
+			return err
+		}
 	}
-	if p.Corpus, err = parseEnvs(*corpus, false); err != nil {
-		return err
+	if s := setting(fs, "corpus", "CI_CORPUS"); s != nil {
+		if p.Corpus, err = parseEnvs(*s, false); err != nil {
+			return err
+		}
 	}
 	bin, err := r.binary(ctx)
 	if err != nil {
@@ -215,6 +224,50 @@ func localCommand(ctx context.Context, r *Runner, fs *flag.FlagSet, args []strin
 	}
 
 	return r.Local(ctx, p, *jobs, bin, oddCodec())
+}
+
+// setting is the value of a flag given on the command line, else of the variable of the
+// environment; nil when neither is set.
+func setting(fs *flag.FlagSet, name, env string) *string {
+	var out *string
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			v := f.Value.String()
+			out = &v
+		}
+	})
+	if out == nil {
+		if v, ok := os.LookupEnv(env); ok {
+			out = &v
+		}
+	}
+
+	return out
+}
+
+// narrowMatrix replaces the matrix of a group by releases × topologies when either is
+// given; the one not given comes from the group.
+func narrowMatrix(matrix []Env, versions, topos *string) []Env {
+	if versions == nil && topos == nil {
+		return matrix
+	}
+	var vs, ts []string
+	for _, e := range matrix {
+		if !slices.Contains(vs, e.Version) {
+			vs = append(vs, e.Version)
+		}
+		if !slices.Contains(ts, e.Topology) {
+			ts = append(ts, e.Topology)
+		}
+	}
+	if versions != nil {
+		vs = strings.Fields(*versions)
+	}
+	if topos != nil {
+		ts = strings.Fields(*topos)
+	}
+
+	return crossEnvs(vs, ts)
 }
 
 // envList writes environments as config:version:topology or version:topology.
