@@ -445,6 +445,91 @@ changes before the release, while no released version has to stay compatible.
     gives the code and nothing else.
   - Accepted when a wrapper tells the main causes apart by `code` alone, on a real cluster
     with the connection cut in the middle of a migration.
+- **T. Tests as files** (decided 2026-11-23, right after M1: the fixtures of the e2e pin
+  its output, and M2 onwards get them). The primary users work in SQL and CSV, so a test
+  is a folder of ordinary files, with no format to learn. No format is copied one to one
+  and none is compatible: the CSV named after its table is from dbt seeds, a query with
+  its expected result from ClickHouse's `.sql` / `.reference`, one case per folder from
+  the fixtures of git-cliff, `--update` from snapshot tests.
+
+  ```
+  modules/<module>/tests/
+    contracts/
+      v_orders.csv                 # name,type: the columns required
+      v_revenue.csv
+      v_revenue.sql                # a query, only for a parameterised view
+    scenarios/
+      <any_name>/
+        given/                     # run in the order of the numbers
+          01_customers.csv         # the file name after the number is the table
+          02_reload_dictionary.sql
+          03_raw_orders.jsonl
+        expect/
+          enriched_rows.sql        # a query
+          enriched_rows.csv        # its expected result
+          no_negative.sql
+          no_negative.csv          # only a header: no rows expected
+          missing.sql
+          missing.error            # the name of the error: UNKNOWN_TABLE
+        teardown.sql               # optional
+    migrations/
+      <version>/                   # a migration of the module
+        given/01_orders.csv        # data in the schema before the migration
+        expect/backfilled.sql
+        expect/backfilled.csv
+  ```
+
+  - **Types of tests:** smoke, contracts, scenarios, layer dependencies, and tests of a
+    migration (a scenario around one migration). The YAML of contracts and scenarios is
+    replaced; no compatibility is kept before the release. Unchanged: the place of
+    scenarios, the cleaning of tables, `test_environment: true`.
+  - **`given/`** is one ordered list: `.csv` (`CSVWithNames`) and `.jsonl` are loaded into
+    real tables, so views fire and nothing is mocked; `.sql` is executed. It replaces
+    `setup`, `fixtures` and `after_fixtures`. Loading sets
+    `input_format_skip_unknown_fields = 0`: by default the server silently drops a column
+    with a typo, and the test checks other data than its author wrote (a defect of today).
+  - **`expect/`:** the server prints the result as `CSVWithNames` and it is compared **as
+    text**, in one mode, with no conversion of values in modhouse. Row count and order
+    count, so a query needs `ORDER BY`.
+  - **Output settings are fixed by modhouse**, because a profile or a release changes the
+    text: delimiter, `NULL`, trailing zeros of decimals, date format, booleans, line end,
+    tuples in one column, `output_format_json_quote_64bit_integers = 0`,
+    `print_pretty_type_names = 0`, `session_timezone = 'UTC'`. With them all types probed
+    print the same on 25.5 and 26.10 (integers to 256 bits, `Decimal`, strings with line
+    breaks, dates, IP, `Array`, `Map`, `Tuple`, `Nullable`, `JSON`, `Variant`, `Dynamic`,
+    geo types).
+  - **What the author settles in the query** (TESTING guide): aggregate states through
+    `-Merge` or `finalizeAggregation` (the bytes of `uniqState` differ between releases),
+    `round` for floats, `hex` for binary strings, no raw `now()` / `rand()`, `arraySort`
+    for `groupArray`.
+  - **One session per scenario** (`SET` is lost over HTTP without `session_id`).
+  - **`modhouse test --update`** writes the actual results, running each query twice and
+    refusing a result that differs.
+  - **Contracts** run `DESCRIBE` of the object, or of the query in `.sql` for a
+    parameterised view: it proves that the object compiles and gives the types in one
+    step. Declared columns must exist with exactly that type; others are allowed. A
+    parameterised view without a query is an error (25.5 describes it as no columns).
+  - **Tests of a migration** (moved from v0.2, decided 2026-11-23): a wrong backfill, lost
+    rows, a cast that fails on real values. Run by `check consistency` on its upgrade path
+    (`schema/` of the base ref, then the new migrations; `install --to` is not needed): in
+    one pass over the new migrations in order, before a migration with a test the tables
+    of its module are truncated and `given/` runs, then the migration, then `expect/`. On
+    a cluster the replicas are synchronised before `expect/`.
+    - A test runs while its migration is new relative to the base ref; after the merge
+      the folder stays as documentation, because `given/` fits the schema of its time.
+    - It catches only what the author put into `given/`. Without `--base-ref` these tests
+      are skipped with a note.
+    - In v0.2: `--all-migration-tests`, checks after `Down`, rule `data_migration_test`.
+  - **e2e of modhouse itself:** `testscript` (`.txtar`: the commands, the project files
+    and the expected output in one file) under `go test`, on the real binary against a
+    real ClickHouse; output and exit code are compared, changing values (`run_id`, time)
+    replaced by placeholders. Faults that need control of a cluster stay Go tests.
+  - Docs: TESTS_FORMAT, TESTING guide, CLI; `examples/` and `testdata/` rewritten. The
+    comparison and the output settings are prototyped first, across the whole matrix.
+  - Accepted when `examples/shop` passes in the new format, with a backfill and its test;
+    a typo in a fixture column, a wrong expected row, an unstable query under `--update`
+    and a backfill with a wrong expression each fail with a clear message, on both
+    topologies; results are identical on every release of the matrix; ci-local green.
 - **M2. Runs as units** (from db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)):
   - `run_id` in `modhouse_versions` (additive), one per run, in the journal before the
     a project switches migrators so that its whole history has runs;
@@ -562,7 +647,7 @@ changes before the release, while no released version has to stay compatible.
 
 ### v0.1 final passes — hardening and refactoring (before the v0.1.0 release)
 
-Added 2026-11-23. They run after every functional change of v0.1 (M0, M0a, M0b, M1–M7), in this order:
+Added 2026-11-23. They run after every functional change of v0.1 (M0, M0a, M0b, M1, T, M2–M7), in this order:
 the hardening adds the tests that then guard the refactoring. A new feature found to be
 needed goes before them, or into v0.2.
 
@@ -784,8 +869,10 @@ needed goes before them, or into v0.2.
   run on empty tables, and scenarios run on a fresh install of HEAD only. A migration
   that loses rows (a table re-created without copying them), breaks a flow after the
   upgrade, fails on real values (a `MODIFY COLUMN` cast, a failing mutation) or
-  computes a wrong backfill passes CI. Four parts; the first three share one pair of
-  scratch databases (A: `schema(REF)` + migrations, B: fresh `schema(HEAD)`):
+  computes a wrong backfill passes CI. Tests of a migration written by the author moved
+  to stage T (2026-11-23). The automatic parts stay here until they are proven not to
+  hinder valid schemas; they share one pair of scratch databases (A: `schema(REF)` +
+  migrations, B: fresh `schema(HEAD)`):
   1. **Rows only migrations insert** (automatic), checked first: an object of A
      (empty `schema(REF)` + migrations) holding rows that the same object of B does
      not is reported, with the advice to keep reference data in a repeatable (DESIGN,
@@ -806,18 +893,13 @@ needed goes before them, or into v0.2.
      a view that stopped firing, a lost link of a chain, an aggregate whose meaning
      changed (the class of an MV that stopped firing on the upgrade path, which the
      fires-on comparison catches only partly).
-  4. **Tests of a migration** (written by the user): `tests/migrations/<version>/` of
-     a module, in the format of a scenario (TESTS_FORMAT.md). The fixtures are loaded
-     into the database as it is just before that migration, the migration runs, then
-     `after_fixtures` and the checks; optional checks after its `Down`. Run by `check
-     consistency` for the migrations new since `REF` in one pass over the pending
-     migrations in order: before a migration with a test its module's tables are
-     truncated and its fixtures loaded. Older tests stay in the repository; the
-     fixtures fit the schema of their time, so `--all-migration-tests` runs each from
-     the ref that added it. Rule `data_migration_test` (off by default) warns about a
-     migration that changes rows without a test.
 
-  Common to the four parts:
+  What follows the tests of a migration of stage T: optional checks after its `Down`;
+  `--all-migration-tests` runs each older test from the ref that added it; rule
+  `data_migration_test` (off by default) warns about a migration that changes rows
+  without a test.
+
+  Common to the three parts:
   - **Declared changes.** A migration lists the objects whose rows it changes on
     purpose: `-- +modhouse changes: <object>[, …]` (one annotation family with
     `-- +modhouse allow` of M0). The lexer finds
@@ -827,8 +909,8 @@ needed goes before them, or into v0.2.
   - **Postconditions** (Sqitch verify, Liquibase `sqlCheck`, chkit `assert_backfill`;
     moved here from the tools survey and Later): `-- +modhouse assert` queries after
     the statements of a migration, each must return true (e.g. row counts after a
-    backfill); false or an error is a `failed` event. They run on production and in
-    parts 2 and 4, so CI exercises them on data.
+    backfill); false or an error is a `failed` event. They run on production, in
+    part 2 and in the tests of a migration, so CI exercises them on data.
   - **Generated data.** The generator of the corpus (H13b,
     `internal/engine/corpus_data_integration_test.go`) moves into a package of its own
     (fill, snapshot, comparison: rows as text, aggregate states finalized, merging
@@ -837,7 +919,7 @@ needed goes before them, or into v0.2.
     stopped). The seed comes from `consistency.data.seed` or is random and printed on a
     failure (`MODHOUSE_TEST_SEED` reproduces it). Random strings fail every cast to a
     number, so the rows of a root may come from fixtures instead
-    (`consistency.data.fixtures`: JSONL per table, or the fixtures of the scenarios of
+    (`consistency.data.fixtures`: CSV or JSONL per table, or the `given/` of the scenarios of
     `REF`); generated rows fill the other roots.
   - **What cannot be filled or compared** is reported as such, never as equal: roots of
     streaming engines (`external`; the views over them fed through their targets where
@@ -857,19 +939,18 @@ needed goes before them, or into v0.2.
     and `--parallel` apply. Measure the cost on `examples/shop`.
   - **Output:** per module and object `kept`, `changed (declared)`, `lost rows`,
     `differs from a fresh install`, `inserted by migrations`, `not compared (reason)`,
-    with a few differing rows; json `consistency.data`; exit 2; JUnit cases for the
-    tests of migrations.
+    with a few differing rows; json `consistency.data`; exit 2.
   - **Not covered:** rows arriving while a migration runs on production (items "R2 for
     migrations and live flows", "Backfill on attach"); volume and duration (item "Size
     in `plan`").
-  - **Docs:** spec CLI and CONFIG, TESTS_FORMAT (tests of migrations), MODULE_FORMAT
+  - **Docs:** spec CLI and CONFIG, TESTS_FORMAT, MODULE_FORMAT
     (`changes`, `assert`), TESTING guide, DESIGN (Check zones, Limits),
     MIGRATION_PLAYBOOK (testing a backfill, reference data in a repeatable).
   - **Accepted when** each injected defect is caught by its part on both topologies: a
     reference row inserted by a migration (1), a table re-created without its rows and
     `MODIFY COLUMN String → UInt64` over non-numeric rows (2), an MV dropped without
-    `SYNC` and created again (3), a backfill with a wrong expression (4 and an assert).
-    examples/shop gets a backfill with a test and an assert; the corpus upgrade paths
+    `SYNC` and created again (3), a backfill with a wrong expression (an assert).
+    examples/shop gets an assert on its backfill; the corpus upgrade paths
     (Langfuse, Highlight, Trench) pass parts 1–3 or list each difference with its
     reason; the adoption rehearsal passes; ci-local green.
 - **To discuss** (recorded 2026-11-14, not decided): server-side fixes in ClickHouse
@@ -1067,6 +1148,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M0a | `schema refresh` hardening (before the release) | written files always proven, the last migration in `schema.lock`, `DROP` / `RENAME`, `EMPTY` and query settings kept, refusals of what it cannot model, bounded waits and cleanup, `ALTER` of objects with placeholders ([M0a](#v01-rules--what-a-rule-is-before-the-v010-release)) | each case of the review is a test; after a successful refresh a fresh install equals the migrated database; corpus, examples and adoption rehearsal pass; specs updated; ci-local green |
 | M0b | New rules and checks (before the release) | `file_encoding`, `empty_migration`, `name_case_collision`, public objects of a module, `duplicate_stream_group`, `mv_on_replace_rmv`, `dict_query_qualified`, `down_roundtrip` ([M0b](#v01-rules--what-a-rule-is-before-the-v010-release)) | golden cases and a test of the server fact per rule; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
 | M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `check --only` / `--skip`, `--report json`, steps with an unknown outcome ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
+| T | Tests as files (before the release) | contracts, scenarios and tests of a migration as folders of SQL, CSV and JSONL compared as the server's text, `test --update`, e2e of the binary on `testscript` ([T](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | `examples/shop` in the new format, with a tested backfill; a typo in a fixture, a wrong row, an unstable query and a wrong backfill fail clearly; the same results on every release of the matrix; specs updated; ci-local green |
 | M2 | Runs as units (before the release) | `run_id`, `rollback --last-run` / `--run`, a trace of the statements of a migration read from the server | a repeated rollback continues a partial one and never reverts an earlier deploy; the trace is right with a host down, a killed client and `log_queries = 0`, and never changes the outcome; ci-local green |
 | M3 | `install --to` (before the release) | an installed module up to a version | `plan` and the run agree; later migrations and repeatables do not run; bad states refused before any change; ci-local green |
 | M4 | Guide from db-migrator.go (before the release) | conversion, aliases, `adopt.previous`, rehearsal | the procedure run on a copy with a partly applied history |
@@ -1087,7 +1169,7 @@ refresh; done) and H12
 (added 2026-11-08: the behaviour of `schema refresh` and `modhouse check` are part of the
 public interface of `v0.1.0`; the corpus and the data checks of H13 run on the new
 refresh), H13a / H13b (data safety; before the release since the review of 2026-11-08), H15
-(DWH layers and model checks, added 2026-11-15), P2 (the cleanup for publication, added 2026-11-17), C0 (groups of the CI, added 2026-11-23), M0 (the review of the rules, added 2026-11-23), M0a (`schema refresh`, added 2026-11-23), M0b (new rules and checks, added 2026-11-23), M1–M6 (integration with programs and CI, added 2026-11-23), M7 (`Replicated` databases, added 2026-11-23), H16 and RF (the final hardening and refactoring, added 2026-11-23), then stage 10. H14 (corpus depth: shards, ClickHouse's own tests, PostHog / Snuba) after the release.
+(DWH layers and model checks, added 2026-11-15), P2 (the cleanup for publication, added 2026-11-17), C0 (groups of the CI, added 2026-11-23), M0 (the review of the rules, added 2026-11-23), M0a (`schema refresh`, added 2026-11-23), M0b (new rules and checks, added 2026-11-23), M1–M6 (integration with programs and CI, added 2026-11-23, with T, tests as files, right after M1), M7 (`Replicated` databases, added 2026-11-23), H16 and RF (the final hardening and refactoring, added 2026-11-23), then stage 10. H14 (corpus depth: shards, ClickHouse's own tests, PostHog / Snuba) after the release.
 Functions / named collections (former H7) and 2×2 on every release of the `cluster` mode
 (former H8) moved to v0.2: the initial release tests sharded topologies separately. Before the release,
 2×2 runs on 26.10 (M0) and for `replicated` (M7), because the defects of shards found
