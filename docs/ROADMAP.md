@@ -828,6 +828,47 @@ needed goes before them, or into v0.2.
     of releases current; the public-repository deny-list check run again.
   - Each step is a commit after a green ci-local; the adoption rehearsal green at the end.
 
+### v0.1 documentation site (before the v0.1.0 release)
+
+- **S. A page about modhouse** (added 2026-11-24): documentation in HTML, with its sources
+  in the repository of modhouse. It runs after RF, because it describes the final
+  commands, formats and rules, and before stage 10.
+  - **Decided 2026-11-24:**
+    - **English only:** a second language would have to be kept in step.
+    - **A landing page and several pages of documentation.** Modules and layers get a page
+      of their own, with the example database explained on it.
+    - **No second copy:** the HTML is built from the Markdown of `docs/spec/` and
+      `docs/guides/`. Only the landing page, the FAQ and the comparison are written by hand.
+    - **Sources in the repository, HTML built in CI** by a ready-made static site generator,
+      with no generator of our own and no generated files in pull requests. Which one is
+      chosen at the start of the stage.
+    - **Published on GitHub Pages with the v0.1.0 release,** on the owner's go at that
+      moment.
+    - **Generated from the code:** commands (cobra), tested versions (the matrix of the
+      CI), rules. Each rule gains a description, a default level and an example in the
+      code, because today it has only a name.
+    - **The example database is `examples/shop`,** extended where needed, so CI keeps the
+      example on the page working.
+  - **Basic usage flow:** a diagram of four steps (define changes, build the schema, check,
+    deploy), from the horizontal workflow diagram of 2026-11-23. Its block `Check` follows
+    the order of M0a: rules, `Upgrade = fresh install`, fresh install, tests.
+  - **Extended usage.**
+  - **Where modhouse fits into CI,** with examples (M6).
+  - **Key features** and the problem each one solves.
+  - **Who modhouse is for** (VISION).
+  - **Modules and layers,** a page of their own.
+  - **An example database** with modules, layers, naming, streaming and tests, with these
+    concepts explained on it.
+  - **The full reference of commands** and **the full set of rules**, generated.
+  - **FAQ.**
+  - **Getting started:** a database from scratch; adopting a current database without the
+    history of its migrations; moving from another migrator.
+  - **modhouse among the other migrators for ClickHouse** (from
+    [research/ALTERNATIVES.md](research/ALTERNATIVES.md)).
+  - **Tested on ClickHouse versions:** from the matrix of the CI (`internal/ci/matrix.go`),
+    so the page cannot disagree with what actually runs.
+  - **Cluster and non-cluster mode:** what differs in each.
+
 ### v0.2 — after the switch
 
 - **Entry points and the `catalog` boundary** (decided 2026-11-15,
@@ -1352,6 +1393,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M7 | Databases with engine `Replicated` (before the release) | `topology.mode: replicated` from 26.3, files with `ON CLUSTER` unchanged, one journal for all shards, a scratch database of the same engine, unfinished DDL from the log of the database, RMV placement ([M7](#v01-replicated-databases-before-the-v010-release)) | the whole cycle on 2 × 2 from different shards, a replica down, concurrent runs; two new environments; specs updated; ci-local green |
 | H16 | Final hardening (before the release) | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M7 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
 | RF | Refactoring (before the release) | review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; adoption rehearsal and ci-local green |
+| S | Documentation site (before the release) | a landing page and pages of documentation, in English, built in CI from the Markdown of the repository: the flow, CI, features, audience, modules and layers, an example database, commands, rules, FAQ, the three ways to start, comparison, tested versions, cluster and non-cluster mode ([S](#v01-documentation-site-before-the-v010-release)) | every section present and matching the code of the release candidate; commands, rules and versions are generated from the code; no text kept in two places; deny-list check passes |
 | 10 | Release | `v0.1.0` tag, binaries, image; packages by GoReleaser (deb / rpm / apk by nfpms, a Docker image to build `FROM` with the modules copied in); a Homebrew tap and a Helm chart (a Job as a `pre-upgrade` hook, the DSN from a Secret) only with the user's consent: they are repositories of their own (db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)); **Reproducible adoption rehearsal:** keep the test script with its schema or implement the scenario in `examples/` using synthetic data; the step `CROSS_VERSION=26.10` green or listed with its reason | release published; the adoption rehearsal that the criteria of H5 / H11 name runs from a commit |
 
 Stages 2–4 can run partly in parallel after stage 1. Hardening: H0 → H1 → H2 → H3 → H4; H5
@@ -1364,7 +1406,7 @@ refresh; done) and H12
 (added 2026-11-08: the behaviour of `schema refresh` and `modhouse check` are part of the
 public interface of `v0.1.0`; the corpus and the data checks of H13 run on the new
 refresh), H13a / H13b (data safety; before the release since the review of 2026-11-08), H15
-(DWH layers and model checks, added 2026-11-15), P2 (the cleanup for publication, added 2026-11-17), C0 (groups of the CI, added 2026-11-23), M0 (the review of the rules, added 2026-11-23), M0a (`schema refresh`, added 2026-11-23), M0b (new rules and checks, added 2026-11-23), M1–M6 (integration with programs and CI, added 2026-11-23, with T, tests as files, right after M1), M7 (`Replicated` databases, added 2026-11-23), H16 and RF (the final hardening and refactoring, added 2026-11-23), then stage 10. H14 (corpus depth: shards, ClickHouse's own tests, PostHog / Snuba) after the release.
+(DWH layers and model checks, added 2026-11-15), P2 (the cleanup for publication, added 2026-11-17), C0 (groups of the CI, added 2026-11-23), M0 (the review of the rules, added 2026-11-23), M0a (`schema refresh`, added 2026-11-23), M0b (new rules and checks, added 2026-11-23), M1–M6 (integration with programs and CI, added 2026-11-23, with T, tests as files, right after M1), M7 (`Replicated` databases, added 2026-11-23), H16 and RF (the final hardening and refactoring, added 2026-11-23), S (the documentation site, added 2026-11-24), then stage 10. H14 (corpus depth: shards, ClickHouse's own tests, PostHog / Snuba) after the release.
 Functions / named collections (former H7) and 2×2 on every release of the `cluster` mode
 (former H8) moved to v0.2: the initial release tests sharded topologies separately. Before the release,
 2×2 runs on 26.10 (M0) and for `replicated` (M7), because the defects of shards found
