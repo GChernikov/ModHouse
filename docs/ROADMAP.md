@@ -126,6 +126,35 @@ The server facts these decisions rest on are summarised in
 [DESIGN.md](DESIGN.md#facts-the-design-rests-on) and detailed in
 [SERVER_FACTS.md](research/SERVER_FACTS.md).
 
+### v0.1 CI groups (first of the remaining stages)
+
+- **C0. Groups of the CI** (decided 2026-11-23). One run of the whole matrix is 16
+  environments, 74 minutes of work and 19 of real time (one measured run, under parallel
+  load). Every version crossed with every topology is not needed on every commit: a
+  defect usually shows on the oldest or the newest release.
+
+  | Group | When | What |
+  |---|---|---|
+  | `quick` | while developing | lint, unit, 26.10 single and cluster (about 4 min) |
+  | `commit` | before a commit, on a pull request | lint, unit, 25.5 `odd` cluster, 25.5 single, 26.10 cluster, 26.10 `eager` single, the corpus on 26.10 cluster, examples, cross-version (about 13 min) |
+  | `full` | at the end of a stage, before a release, nightly | every environment |
+
+  - **The price:** a defect only on 26.3 or 26.8 is found at the end of the stage, not at
+    the commit. The boundary releases, unusual server settings and shards are checked
+    every time.
+  - **`-race` in one environment of a group,** not in all: races are in the Go code and do
+    not depend on the release of ClickHouse. The gain is measured in this stage.
+  - **A change of documentation only** needs `go test .` (the diagram of the layers).
+  - **Not taken:** choosing tests by changed files (nearly everything depends on `engine`:
+    little gain, and a defect can be missed); merging `odd` with plain 25.5 in `full`
+    (unusual settings can hide a failure under the defaults); dropping a supported
+    release (a decision about the product, not the CI).
+  - The commit rule of CLAUDE.md and CONTRIBUTING changes with this stage: `commit` before
+    a commit, `full` at the end of a stage and before a release.
+  - Accepted when `go run ./internal/ci` runs each group by name, the workflows read the
+    same groups, the times of the three groups are measured and written here, and a full
+    run is green.
+
 ### v0.1 rules — what a rule is (before the v0.1.0 release)
 
 Why (review of 2026-11-23, every finding reproduced on a throw-away project): "rule" covered
@@ -149,8 +178,11 @@ which makes the levels and codes of the rules a public contract.
       another shard: with the key `rand()` `schema refresh` failed 8 runs of 12, with
       `id + 1` always. On several shards no firing is expected behind a `Distributed`:
       the view is proven by the probe's own insert into the local table.
-    - **A regression test on two shards**, on the existing cluster `modhouse_shards` with
-      plain `MergeTree`: no new environment of CI.
+    - **A regression test on two shards**, on a compose of 2 shards × 2 replicas added in
+      this stage, with replicated tables (the two "shards" of `modhouse_shards` share one
+      `{shard}` macro, so they cannot hold them). The environment `cluster` of 26.10
+      moves onto it, replacing the one of 1 × 2: no new environment. The other releases
+      stay on 1 × 2.
     - **The playbook** says what to look after by hand: columns of the two tables, and
       `SYSTEM FLUSH DISTRIBUTED` before a migration drops or changes a column (pending
       inserts stay in the queue with `No such column`; they are not lost).
@@ -492,8 +524,8 @@ changes before the release, while no released version has to stay compatible.
     `Replicated` database.
   - Accepted when the whole cycle passes on 2 shards × 2 replicas: the commands from
     different shards, a replica down during a migration, concurrent runs; a refusal
-    below 26.3; two new environments of the matrix, on a 2 × 2 compose added here; spec CLI and CONFIG, DESIGN
-    ("Topology") and CONFIGURATION updated; ci-local green.
+    below 26.3; two new environments of the matrix, on the 2 × 2 compose of M0 (26.10 in `commit`, 26.3
+    in `full`); spec CLI and CONFIG, DESIGN ("Topology") and CONFIGURATION updated; ci-local green.
 
 ### v0.1 final passes — hardening and refactoring (before the v0.1.0 release)
 
@@ -663,9 +695,8 @@ needed goes before them, or into v0.2.
     collection install, verify, refresh; two databases on one cluster share the
     function; a changed function body without a new name fails; a missing collection
     fails before the first statement.
-  - **Topology 2 shards × 2 replicas for the `cluster` mode** (former H8; the compose
-    comes with M7): `replicas: one` per
-    shard, quorum per shard, state tables; the refusal of Cloud covered by tests.
+  - **Topology 2 shards × 2 replicas on every release of the `cluster` mode** (former H8;
+    M0 adds the compose and runs 26.10 on it): `replicas: one` per shard, quorum per shard, state tables; the refusal of Cloud covered by tests.
   - **`SET` in SQL files** (from H1, decided 2026-11-05: refused for now, rule
     `no_set`). goose sends statements one by one through the `*sql.DB` pool, so a `SET`
     reaches the next statement only while the pool hands out the same connection, and it
@@ -998,7 +1029,8 @@ Each stage ends with green CI and the listed acceptance criteria.
 | H14 | Corpus depth: shards, every kind (after the release) | the rest of the coverage gaps of H9 ([CORPUS.md](research/CORPUS.md), "Coverage"). **(a) ClickHouse's own tests as a corpus:** `tests/queries/0_stateless/*.sql` of ClickHouse/ClickHouse (Apache-2.0) at a pinned commit, filtered to files that create refreshable views, Distributed / Buffer / Merge tables, parameterised views, dictionaries with several source kinds, S3Queue, and that expect no error; each kept file is one schema of the corpus (the steps of `TestCorpus`), a list of the files kept and the reason for each excluded one. **(b) Schemas generated by their own migrator:** PostHog or Sentry Snuba (Kafka, Distributed over Replicated, many MVs) installed by its own tool in Docker on a cluster of **2 shards × 2 replicas** (the topology of v0.2), then `dump` of the live database instead of SQL files; inserts through Distributed read back on both shards. Also: the corpus across releases (lock written on 26.10, adopt on 25.5). **From the ClickHouse source (SOURCE_INSIGHTS E):** the selection of (a) — about 348 `.sql` files after excluding `.sh`, `.sql.j2` and the tags `zookeeper`, `shard`, `distributed`, `stateful`, `replica`, `no-fasttest`, `use-rocksdb`; trailing `DROP`s cut, `SET` replayed, `-- { serverError }` statements stripped, the test clusters of `tests/config` added; the `CREATE`s newer releases refuse (empty `ORDER BY` of Replacing, `SOURCE(LIBRARY)`, `WINDOW VIEW`, duplicate `CONSTRAINT` names, …) as cases of a lock written on 25.5 and installed on 26.10 | every gap of the coverage table of CORPUS.md is exercised by a corpus schema or listed with its reason; (b) passes on the 2×2 cluster |
 | H15 | DWH layers and model checks (before the release) ✅ | decided 2026-11-15 ([DWH_LAYERS.md](research/DWH_LAYERS.md)): names promise a layer and a shape, CI checks the promise; **the server is the oracle**: every rule reads `schema.lock` and the config, never SQL text; a fact a rule needs is recorded into the lock by refresh from the server. **(0) Edges confirmed by the server:** refresh also checks scan ⊆ server (each scanned edge of a view / MV in its `DESCRIBE` `query_log.tables`, dictionary edges in `loading_dependencies_*`, `fires_on` / `to` in `dependencies_*` / `target_table`), the lock marks confirmed edges, layer rules use only them (unrecorded kinds of edges skipped with a warning, GUESSES). **(1) Layers by prefix:** `layers: {standard, order, prefixes, reads, require, public, external}` in modhouse.yaml, `layer:` in module.yaml; name composition `[module__][kind prefix][layer prefix]entity` (kind first: `v_stg_orders`, `mv_fct_orders`, `dict_dim_customers`); roles from the server: `source` (streaming / integration engines, dictionaries with outside sources, table functions, other databases), `sink` (a `TO` target with such an engine), pass-through (`Null`, `Buffer`); the layer of an object by role, prefix, module; MVs take their target's; rule `layer_order` on confirmed edges (incl. RMV `DEPENDS ON`), allowed reads by `order` or per layer `reads`, own target ignored; standard `recommended`. **(2) Model checks**, built in, off by default, parameters env-expandable: `aggregate_target` (lock fact `aggregates` from `EXPLAIN AST` and `system.functions`), `stream_consumed`, `raw_single_writer`, `single_writer`, `forbidden_names`, `unread_objects`, `public_contract` (`check --base-ref`: columns of public objects from `system.columns` of both scratch installs; a marked migration may break), `raw_retention` (TTL), `stream_errors` (`kafka_handle_error_mode`), `public_documented` (`COMMENT`), `public_tested`. Folders / tags and databases as layers, more standards, shape promises, superseded versions, writes of migrations across layers, actual reads and grants by layer, the `_local` / Distributed pair, lineage: Later | no rule reads SQL text: scan ⊆ server checked by refresh, confirmed edges marked, new lock facts (`aggregates`, comments, dictionary source, table functions) in the lock spec and GUESSES with tests on the matrix; config, roles and rules documented (CONFIG, MODULE_FORMAT, DESIGN, POLICY); golden tests per rule with the pitfalls of a data model (subquery `GROUP BY`, self-reading writers, sinks, `Null` fan-out, CTE names), integration tests for the facts and `public_contract`; examples/shop on `layers`; ci-local green **Outcome** (2026-11-15; the choices of the implementation in [DWH_LAYERS.md](research/DWH_LAYERS.md#decisions-for-v01-h15)): `schema.lock` version 5 lists the references the server did not confirm in `unconfirmed` (refresh confirms them by `DESCRIBE` → `query_log.tables`, `dependencies_*`, `loading_dependencies_*`, `target_table` and the `view_target` of the data-flow probe; a scanned reference the `DESCRIBE` does not read is a warning of refresh), records `table_functions` (`used_table_functions`) and `aggregates` (the server's `as_select`, its aggregate functions and combinators; `EXPLAIN AST` rejected); TTL, engine settings and COMMENT are clauses of the lock DDL; `layers` in `modhouse.yaml` and `layer` in `module.yaml`; roles source / sink / pass-through, and a table whose writer the server did not confirm skipped by the stream checks; `layer_order` on by default (nothing without `layers`); ten static model checks plus `public_contract` in `check consistency` (base columns read between the base and the head of the upgrade install, mark `-- +modhouse breaking <object>: <reason>`); `public_tested` counts contracts (scenarios: Later); notes of `validate` name what was not checked; GUESSES #60–#62; golden case `layers`, `TestRefreshConfirmsEdges`, `TestPublicContract`; examples/shop on `standard: recommended` with six checks |
 | P2 | Publication cleanup (before the release) ✅ | prepare the source tree for public sharing | initial source-tree check done 2026-11-17 |
-| M0 | Rules review (before the release) | `Distributed` not hindered (probes stay in the scratch database, sharding does not fail a valid schema), RMV placement (`one`, `one_per_shard`), synchronous state writes, project errors, one `level` for every rule (`error`, `warning`, `disabled`), exceptions, fixes of the rules, `module_visibility`, `no_foreign_writes`, `destructive_change`, `validate` renamed `lint` ([v0.1 rules](#v01-rules--what-a-rule-is-before-the-v010-release)) | each finding of the review is a test; no rule stops `install`; a project error cannot be configured; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
+| C0 | Groups of the CI (before the release) | `quick`, `commit`, `full`; `-race` in one environment; the commit rule changed ([C0](#v01-ci-groups-first-of-the-remaining-stages)) | each group runs by name, the workflows read the same groups, the times measured, a full run green |
+| M0 | Rules review (before the release) | `Distributed` not hindered (probes stay in the scratch database, sharding does not fail a valid schema), a compose of 2 × 2 for 26.10 cluster, RMV placement (`one`, `one_per_shard`), synchronous state writes, project errors, one `level` for every rule (`error`, `warning`, `disabled`), exceptions, fixes of the rules, `module_visibility`, `no_foreign_writes`, `destructive_change`, `validate` renamed `lint` ([v0.1 rules](#v01-rules--what-a-rule-is-before-the-v010-release)) | each finding of the review is a test; no rule stops `install`; a project error cannot be configured; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
 | M0a | `schema refresh` hardening (before the release) | written files always proven, the last migration in `schema.lock`, `DROP` / `RENAME`, `EMPTY` and query settings kept, refusals of what it cannot model, bounded waits and cleanup, `ALTER` of objects with placeholders ([M0a](#v01-rules--what-a-rule-is-before-the-v010-release)) | each case of the review is a test; after a successful refresh a fresh install equals the migrated database; corpus, examples and adoption rehearsal pass; specs updated; ci-local green |
 | M0b | New rules and checks (before the release) | `file_encoding`, `empty_migration`, `name_case_collision`, public objects of a module, `duplicate_stream_group`, `mv_on_replace_rmv`, `dict_query_qualified`, `down_roundtrip` ([M0b](#v01-rules--what-a-rule-is-before-the-v010-release)) | golden cases and a test of the server fact per rule; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
 | M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `check --only` / `--skip`, `--report json`, steps with an unknown outcome ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
@@ -1022,10 +1054,11 @@ refresh; done) and H12
 (added 2026-11-08: the behaviour of `schema refresh` and `modhouse check` are part of the
 public interface of `v0.1.0`; the corpus and the data checks of H13 run on the new
 refresh), H13a / H13b (data safety; before the release since the review of 2026-11-08), H15
-(DWH layers and model checks, added 2026-11-15), P2 (the cleanup for publication, added 2026-11-17), M0 (the review of the rules, added 2026-11-23), M0a (`schema refresh`, added 2026-11-23), M0b (new rules and checks, added 2026-11-23), M1–M6 (integration with programs and CI, added 2026-11-23), M7 (`Replicated` databases, added 2026-11-23), H16 and RF (the final hardening and refactoring, added 2026-11-23), then stage 10. H14 (corpus depth: shards, ClickHouse's own tests, PostHog / Snuba) after the release.
-Functions / named collections (former H7) and the 2×2 topology of the `cluster` mode (former
-H8) moved to v0.2: the initial release tests the relevant topologies separately. M7 runs its own
-mode on 2×2.
+(DWH layers and model checks, added 2026-11-15), P2 (the cleanup for publication, added 2026-11-17), C0 (groups of the CI, added 2026-11-23), M0 (the review of the rules, added 2026-11-23), M0a (`schema refresh`, added 2026-11-23), M0b (new rules and checks, added 2026-11-23), M1–M6 (integration with programs and CI, added 2026-11-23), M7 (`Replicated` databases, added 2026-11-23), H16 and RF (the final hardening and refactoring, added 2026-11-23), then stage 10. H14 (corpus depth: shards, ClickHouse's own tests, PostHog / Snuba) after the release.
+Functions / named collections (former H7) and 2×2 on every release of the `cluster` mode
+(former H8) moved to v0.2: the initial release tests sharded topologies separately. Before the release,
+2×2 runs on 26.10 (M0) and for `replicated` (M7), because the defects of shards found
+on 2026-11-23 are in the `cluster` mode.
 
 **Cleanup in the remaining steps** (audit of 2026-11-09: `deadcode` with the integration
 and corpus tags, a count of uses per declaration, reading). The hardening changed much of
