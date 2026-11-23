@@ -456,6 +456,39 @@ changes before the release, while no released version has to stay compatible.
   - refused before any change: a migration of the run without `Down`, a newer applied
     migration outside the run, a run recorded before `run_id`. `bootstrap`, `adopt` and
     repeatables are not reverted (they have no `Down`).
+  - **Trace of the statements of a migration, from the server** (decided 2026-11-23): what
+    was applied, what was not, where it stopped. No table of statements and no write per
+    statement: the journal keeps its `failed` event with the statement index.
+    - The `log_comment` marker of user SQL gains `run`, `section` and `statement`, per
+      statement. `tool` stays first (the queue is searched by that prefix). `log_queries`
+      is not forced: a profile may turn it off on purpose.
+    - **When it is read:** never on a successful run. After a failure `install` writes the
+      `failed` event first, then builds the report (stderr, `steps` of M1) in its own
+      context, bounded at about 10 s for the flush of `query_log`, without requiring
+      `SYSTEM FLUSH LOGS`, and skipped on SIGTERM. After a killed run the next `install`
+      reports it when it takes over the stale lock (the owner names the run). `status`
+      shows the same for every pending migration; in single topology, with the lock off
+      by default, it is the only place for a killed run. No separate command.
+    - **Sources:** per host from the distributed DDL queue (read in Keeper as today);
+      `query_log` of all hosts for the rest. `ALTER` of a replicated table is logged on one
+      replica of a shard, a different one from run to run, so a missing row proves nothing.
+      The client's error does not give the outcome either: after a timeout (159) or a
+      killed client (210 on 25.5 / 25.8, 236 on 26.3 / 26.10) the statement still ran on
+      every host.
+    - **Outcomes:** `applied` only when the server confirms it, `failed`, `unknown`,
+      `not run` only for a statement modhouse never sent. Missing data is reported as
+      "no data" with the reason (no grant, log off, host unavailable).
+    - **Never in the way:** an error of the trace changes neither the outcome nor the exit
+      code. Statement text is shown from the file by index, because `query_log` holds it
+      with the values of variables.
+    - Checked on 2x2 clusters of 25.5, 25.8, 26.3, 26.8 and 26.10: the marker reaches the
+      queue and the logs of the hosts. A prototype of the marker alone passes the full
+      CI; the report is not prototyped. Accepted on a real cluster with a host down, a
+      client killed mid-migration and `log_queries = 0`.
+    - Not taken: a table `modhouse_statements`. It knows only what the client knew, so a
+      timeout still needs the queue; it adds a write per statement and a state format. It
+      can be added later without breaking anything if an audit is required or "no data"
+      proves frequent.
 - **M3. `install --to VERSION`:** pending migrations of an installed module up to and
   including VERSION (staged rollouts, bisecting a failure, rehearsals of a takeover).
   - Refused before any change: a fresh database (it installs the schema of HEAD), an
@@ -1034,7 +1067,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M0a | `schema refresh` hardening (before the release) | written files always proven, the last migration in `schema.lock`, `DROP` / `RENAME`, `EMPTY` and query settings kept, refusals of what it cannot model, bounded waits and cleanup, `ALTER` of objects with placeholders ([M0a](#v01-rules--what-a-rule-is-before-the-v010-release)) | each case of the review is a test; after a successful refresh a fresh install equals the migrated database; corpus, examples and adoption rehearsal pass; specs updated; ci-local green |
 | M0b | New rules and checks (before the release) | `file_encoding`, `empty_migration`, `name_case_collision`, public objects of a module, `duplicate_stream_group`, `mv_on_replace_rmv`, `dict_query_qualified`, `down_roundtrip` ([M0b](#v01-rules--what-a-rule-is-before-the-v010-release)) | golden cases and a test of the server fact per rule; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
 | M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `check --only` / `--skip`, `--report json`, steps with an unknown outcome ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
-| M2 | Runs as units (before the release) | `run_id`, `rollback --last-run` / `--run` | a repeated rollback continues a partial one and never reverts an earlier deploy; ci-local green |
+| M2 | Runs as units (before the release) | `run_id`, `rollback --last-run` / `--run`, a trace of the statements of a migration read from the server | a repeated rollback continues a partial one and never reverts an earlier deploy; the trace is right with a host down, a killed client and `log_queries = 0`, and never changes the outcome; ci-local green |
 | M3 | `install --to` (before the release) | an installed module up to a version | `plan` and the run agree; later migrations and repeatables do not run; bad states refused before any change; ci-local green |
 | M4 | Guide from db-migrator.go (before the release) | conversion, aliases, `adopt.previous`, rehearsal | the procedure run on a copy with a partly applied history |
 | M5 | CI reports (before the release) | `--report junit` / `gitlab-codequality`, `--format github` over the messages of M1 | the reports of a failing `modhouse check` pass their schemas and name the same findings as the JSON document; spec CLI updated; ci-local green |

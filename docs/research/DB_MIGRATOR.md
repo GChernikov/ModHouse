@@ -40,6 +40,8 @@ fixed in the code. A mode for databases with engine `Replicated` (no `ON CLUSTER
 - `{username}` / `{password}` from the DSN: `vars`, values hidden in errors.
 - The interactive `[y/n]`: `plan` and `--dry-run`; a prompt gets in the way of CI and
   entrypoints.
+- Tracking of statements: it has none (the history holds applied versions, a failure is
+  only in its log). modhouse's trace reads the server (roadmap, M2).
 - A public Go library and several databases: modhouse is a binary for ClickHouse
   (DESIGN.md, "Public API").
 
