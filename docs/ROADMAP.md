@@ -58,10 +58,10 @@ deployment entry point, environment-specific options and application tests usabl
   the existing workflow being migrated.
 - Output formats: text, json.
 - Static binary (no CGO) to put into an application image.
-- **Waiting for the server at start** (from db-migrator.go, 2026-11-16,
-  [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)): connection attempts with a pause
-  (`connection.attempts`, `--wait`), so that `install` from a container entrypoint
-  survives a ClickHouse that is restarting instead of failing the deploy at once.
+- **No waiting for the server inside `install`** (decided 2026-11-23; `connection.attempts`
+  and `--wait`, planned on 2026-11-16, were never built and are dropped): an unavailable
+  server is an error at once. Waiting is a step of the pipeline, which decides how long
+  and what to do then (a healthcheck, `docker compose up --wait`, a restart policy).
 - No public Go API: every package is under `internal/` (decided 2026-11-14, DESIGN.md
   "Public API"); a project extends modhouse by configuration (policies, groups, naming,
   `x-*` keys ignored).
@@ -270,6 +270,16 @@ changes before the release, while no released version has to stay compatible.
     rebase` and usage errors (a bad flag, before the command runs) included.
   - `MODHOUSE_FORMAT` sets the format once for a pipeline. The behaviour never depends on
     detecting a CI from the environment.
+  - **Steps of `modhouse check`:** `--only` / `--skip` with `lint`, `install`, `test`,
+    `consistency`; without them every step, in order, as today. A pipeline runs them as
+    parallel jobs, each with its own ClickHouse; one process stays sequential.
+    - `test` installs into its own scratch database, so `--only test` needs no separate
+      `install`; skipping `install` while `test` is selected is a usage error;
+    - `--base-ref` is required only by the steps that compare history (`consistency`,
+      and the rules of `lint` that need it are skipped with a note without it), so
+      `--only test` runs on a shallow clone;
+    - a step not selected has the status `skipped` in the document (`not_run` stays for
+      a step after one that did not pass).
   - `--report json=PATH` also writes the document to a file: a readable log and a
     machine artifact from one run.
   - `result` is the report of the command as today.
@@ -321,14 +331,28 @@ changes before the release, while no released version has to stay compatible.
     cannot be written is an error of the run.
   - Accepted when the reports of a failing `modhouse check` on `examples/shop` pass the
     schemas of JUnit and Code Quality and name the same findings as the JSON document.
+- **M6. Example: modhouse in the CI of another project** (decided 2026-11-23). What a
+  consuming repository copies; **not a job of the CI of modhouse** and no change to it.
+  - A small application project: a compose file with ClickHouse (single, and a cluster of
+    one with macros and Keeper), its own config file (`--config`), jobs for GitHub and
+    GitLab.
+  - **Its own tests on the installed database:** ClickHouse is healthy
+    (`docker compose up --wait`), `modhouse install` (`--skip-tag external` without a
+    broker), then the tests of the application (e.g. Behat) against that database. The
+    application loads and cleans its own data.
+  - `modhouse check` with `--only` as parallel jobs next to them.
+  - Modules in the repository of the application, or in another one: an image `FROM`
+    the modhouse image with the modules copied in, run as an init container.
+  - Accepted when the example is walked through by hand on the release candidate: a
+    separate application container reads the database after `install`.
 
 ### v0.1 final passes — hardening and refactoring (before the v0.1.0 release)
 
-Added 2026-11-23. They run after every functional change of v0.1 (M0, M0a, M1–M5), in this order:
+Added 2026-11-23. They run after every functional change of v0.1 (M0, M0a, M1–M6), in this order:
 the hardening adds the tests that then guard the refactoring. A new feature found to be
 needed goes before them, or into v0.2.
 
-- **H16. Hardening of what M0–M5 added.** Defects are fixed here; nothing new is added.
+- **H16. Hardening of what M0–M6 added.** Defects are fixed here; nothing new is added.
   - **Faults:** the connection cut, the server restarted, `SIGTERM` and the lock lost at
     each step of `install`, `install --to`, `adopt`, `rollback --last-run` and `reapply`,
     on a cluster. After each: one valid JSON document, the requested reports, the right
@@ -345,7 +369,7 @@ needed goes before them, or into v0.2.
   - **The matrix:** versions, topologies and the server configs `odd` and `eager`;
     repeated runs of the new fault tests to find flaky ones; a rehearsal of a takeover
     with a partly applied history on the release candidate.
-  - Accepted when no known defect of M0–M5 is left open or unlisted; ci-local green.
+  - Accepted when no known defect of M0–M6 is left open or unlisted; ci-local green.
 - **RF. Refactoring and maintainability** (as the code review of 2026-11-12 and the
   maintainability pass of 2026-11-13). No change of behaviour: the tests, golden files
   and JSON contract stay as they are.
@@ -826,12 +850,13 @@ Each stage ends with green CI and the listed acceptance criteria.
 | P2 | Publication cleanup (before the release) ✅ | prepare the source tree for public sharing | initial source-tree check done 2026-11-17 |
 | M0 | Rules review (before the release) | three classes (invariants, safety, data model), point exemptions, fixes of the rules, `module_visibility`, `no_foreign_writes`, `destructive_change`, narrow `migration_flow_order`, `validate` renamed `lint` ([v0.1 rules](#v01-rules--what-a-rule-is-before-the-v010-release)) | each finding of the review is a test; a rule of style never stops `install`; invariants cannot be turned off; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
 | M0a | `schema refresh` hardening (before the release) | written files always proven, the last migration in `schema.lock`, `DROP` / `RENAME`, `EMPTY` and query settings kept, refusals of what it cannot model, bounded waits and cleanup, `ALTER` of objects with placeholders ([M0a](#v01-rules--what-a-rule-is-before-the-v010-release)) | each case of the review is a test; after a successful refresh a fresh install equals the migrated database; corpus, examples and adoption rehearsal pass; specs updated; ci-local green |
-| M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `--fail-on`, `MODHOUSE_FORMAT`, `--report json`, steps with an unknown outcome ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
+| M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `--fail-on`, `MODHOUSE_FORMAT`, `check --only` / `--skip`, `--report json`, steps with an unknown outcome ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
 | M2 | Runs as units (before the release) | `run_id`, `rollback --last-run` / `--run` | a repeated rollback continues a partial one and never reverts an earlier deploy; ci-local green |
 | M3 | `install --to` (before the release) | an installed module up to a version | `plan` and the run agree; later migrations and repeatables do not run; bad states refused before any change; ci-local green |
 | M4 | Guide from db-migrator.go (before the release) | conversion, aliases, `adopt.previous`, rehearsal | the procedure run on a copy with a partly applied history |
 | M5 | CI reports (before the release) | `--report junit` / `gitlab-codequality`, `--format github` over the messages of M1 | the reports of a failing `modhouse check` pass their schemas and name the same findings as the JSON document; spec CLI updated; ci-local green |
-| H16 | Final hardening (before the release) | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M5 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
+| M6 | Example for another project (before the release) | ClickHouse in compose, own config, `install` and the tests of an application, `check --only` as parallel jobs, an init container; not in the CI of modhouse | walked through by hand on the release candidate: an application container reads the database after `install` |
+| H16 | Final hardening (before the release) | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M6 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
 | RF | Refactoring (before the release) | review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; adoption rehearsal and ci-local green |
 | 10 | Release | `v0.1.0` tag, binaries, image; packages by GoReleaser (deb / rpm / apk by nfpms, a Docker image to build `FROM` with the modules copied in); a Homebrew tap and a Helm chart (a Job as a `pre-upgrade` hook, the DSN from a Secret) only with the user's consent: they are repositories of their own (db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)); **Reproducible adoption rehearsal:** keep the test script with its schema or implement the scenario in `examples/` using synthetic data; the step `CROSS_VERSION=26.10` green or listed with its reason | release published; the adoption rehearsal that the criteria of H5 / H11 name runs from a commit |
 
@@ -845,7 +870,7 @@ refresh; done) and H12
 (added 2026-11-08: the behaviour of `schema refresh` and `modhouse check` are part of the
 public interface of `v0.1.0`; the corpus and the data checks of H13 run on the new
 refresh), H13a / H13b (data safety; before the release since the review of 2026-11-08), H15
-(DWH layers and model checks, added 2026-11-15), P2 (the cleanup for publication, added 2026-11-17), M0 (the review of the rules, added 2026-11-23), M0a (`schema refresh`, added 2026-11-23), M1–M5 (integration with programs and CI, added 2026-11-23), H16 and RF (the final hardening and refactoring, added 2026-11-23), then stage 10. H14 (corpus depth: shards, ClickHouse's own tests, PostHog / Snuba) after the release.
+(DWH layers and model checks, added 2026-11-15), P2 (the cleanup for publication, added 2026-11-17), M0 (the review of the rules, added 2026-11-23), M0a (`schema refresh`, added 2026-11-23), M1–M6 (integration with programs and CI, added 2026-11-23), H16 and RF (the final hardening and refactoring, added 2026-11-23), then stage 10. H14 (corpus depth: shards, ClickHouse's own tests, PostHog / Snuba) after the release.
 Functions / named collections (former H7) and the 2×2 topology (former H8) moved to v0.2:
 SQL functions and the full sharded matrix are outside the initial release scope.
 

@@ -25,7 +25,6 @@ fixed in the code. A mode for databases with engine `Replicated` (no `ON CLUSTER
 
 | Idea | There | In modhouse | When |
 |---|---|---|---|
-| Waiting for the server at start | `MAX_CONN_ATTEMPTS` (1–100, 1 s apart) | `connection.attempts` / `--wait`: a deploy through a container entrypoint survives a restarting ClickHouse | v0.1 |
 | A run rolled back as a unit | `release` writes one `apply_time`, `rollback` reverts the batch with the latest | `run_id` in the journal, `rollback --last-run` across modules | v0.1 (M2) |
 | Install up to a version | `to VERSION`, `up N` | `install --to VERSION` | v0.1 (M3) |
 | Databases with engine `Replicated` | `MIGRATION_REPLICATED` | a topology of its own; refused by preflight today | Later, on demand |
@@ -33,6 +32,9 @@ fixed in the code. A mode for databases with engine `Replicated` (no `ON CLUSTER
 
 ## Not taken
 
+- Waiting for the server at start (`MAX_CONN_ATTEMPTS`, 1–100, 1 s apart): planned on
+  2026-11-16, dropped on 2026-11-23. Waiting is a step of the pipeline (a healthcheck,
+  `docker compose up --wait`, a restart policy), and `install` fails at once.
 - `.safe` (a migration in one transaction): ClickHouse has none; modhouse's model is
   idempotent statements and a failed event.
 - `{username}` / `{password}` from the DSN: `vars`, values hidden in errors.
