@@ -136,6 +136,29 @@ rule of style stopped a deploy (`install` refused a missing `COMMENT`). M0 comes
 which makes the levels and codes of the rules a public contract.
 
 - **M0. Project errors and one scheme for all rules** (decided 2026-11-23):
+  - **First: modhouse does not get in the way of `Distributed`** (decided 2026-11-23, 18
+    valid schemas run through the whole cycle on 26.8, 2 shards × 2 replicas). A
+    `Distributed` table is the user's design: modhouse fixes its own two defects and adds
+    no rule about it.
+    - **The probes never write outside the scratch database.** Today the data-flow probe
+      of `schema refresh` inserts a row through `Distributed(c, 'other_db', t, id)` into
+      the real `other_db.t` (`test_environment: true` is the only barrier). Such a table
+      is not probed, and that is no error.
+    - **Sharding does not fail a valid schema.** The probe reads the log of the server it
+      is connected to, so a view on the local table "did not fire" when the row went to
+      another shard: with the key `rand()` `schema refresh` failed 8 runs of 12, with
+      `id + 1` always. On several shards no firing is expected behind a `Distributed`:
+      the view is proven by the probe's own insert into the local table.
+    - **A regression test on two shards**, on the existing cluster `modhouse_shards` with
+      plain `MergeTree`: no new environment of CI.
+    - **The playbook** says what to look after by hand: columns of the two tables, and
+      `SYSTEM FLUSH DISTRIBUTED` before a migration drops or changes a column (pending
+      inserts stay in the queue with `No such column`; they are not lost).
+    - **Not taken:** a rule comparing the columns (`ALIAS` only on the `Distributed`, a
+      subset of columns, `String` over `LowCardinality(String)`, a wider type are all
+      valid and cannot be told from a mistake), a rule against a view on a `Distributed`
+      (collecting rows on the initiator can be on purpose), `install` stopped by a
+      non-empty queue (normal under live traffic), required names such as `_local`.
   - **A project error** is what is certain to fail or to give a wrong result. It has no
     settings: `lint`, `check`, `install`, `plan`, `adopt` and `reapply` stop before any
     change. Naming one under `rules:` is a config error that says why. Only the selected
@@ -179,8 +202,8 @@ which makes the levels and codes of the rules a public contract.
 
     | Default | Rules |
     |---|---|
-    | `error` | `on_cluster`, `idempotent_ddl`, `migration_order`, `destructive_change`, `rename_of_view_source`, `one_view_per_stream`, `alter_of_templated_object`, `hidden_secret`, `schema_lock_current`, `module_dependencies`, `module_visibility`, `no_foreign_writes`; of M0b: `replicated_on_cluster`, `duplicate_stream_group`, `mv_on_replace_rmv`, `name_case_collision`, `migration_rerun` |
-    | `warning` | `non_idempotent_statement`, `materialize_after_add`, `migration_flow_order`; of M0b: `stream_group_per_env`, `dict_query_qualified`, `file_encoding`, `empty_migration`, `down_roundtrip` |
+    | `error` | `on_cluster`, `idempotent_ddl`, `migration_order`, `destructive_change`, `rename_of_view_source`, `alter_of_templated_object`, `hidden_secret`, `schema_lock_current`, `module_dependencies`, `module_visibility`, `no_foreign_writes`; of M0b: `mv_on_replace_rmv` |
+    | `warning` | `non_idempotent_statement`, `materialize_after_add`, `one_view_per_stream`; of M0b: `duplicate_stream_group`, `name_case_collision`, `dict_query_qualified`, `file_encoding`, `empty_migration`, `down_roundtrip` |
     | `disabled` | the data model, turned on by a project: `naming`, `layer_order`, `aggregate_target`, `stream_consumed`, `single_writer`, `unread_objects`, `raw_retention`, `stream_errors`, `public_documented`, `public_tested`, `public_contract` |
 
   - **Fixes of existing rules:**
@@ -196,8 +219,6 @@ which makes the levels and codes of the rules a public contract.
     - `hidden_password` renamed `hidden_secret` (it is not only about passwords), and it
       also reads `ALTER`, not only `CREATE`;
     - `rename_of_view_source`: `Up` sections only;
-    - `aggregate_target`: the functions of the view against the target: `avg` into
-      `SummingMergeTree` passes today. The facts come from the server through the lock;
     - `raw_retention`: a `min` that does not parse is a config error; only a TTL that
       deletes rows counts (not `TO VOLUME` / `TO DISK`);
     - `unread_objects`: a reference of an engine counts as a read (a `_local` table
@@ -215,9 +236,7 @@ which makes the levels and codes of the rules a public contract.
     - `destructive_change`: new migrations with `DROP TABLE`, `DROP COLUMN`, `TRUNCATE`,
       a re-created table or a `DROP` of an external-engine table need
       `-- +modhouse allow destructive_change: <reason>`. A check of CI, with `--base-ref`;
-      `plan` and its JSON show what is destructive. `install` does not refuse;
-    - `migration_flow_order`, narrow: a warning when a statement of a migration starts a
-      flow before the trigger that should see its data, within that migration.
+      `plan` and its JSON show what is destructive. `install` does not refuse.
   - **`validate` renamed `lint`** (decided 2026-11-23), before M1 fixes the names of the
     commands in the contract: `lint` reads files, `test` runs the tests of the modules,
     `check` is the whole CI of a project, `verify` compares a live database. `validate`
@@ -230,9 +249,18 @@ which makes the levels and codes of the rules a public contract.
     refresh` runs the DDL on a real server), coverage percentages and limits on `JOIN`s
     (a matter of taste), freshness and quality of production data (monitoring), Kafka
     consumers against partitions (only the broker knows them).
+    Dropped after a second review (2026-11-23), because each can fail a valid project:
+    - `migration_rerun`: the playbook's own `EXCHANGE TABLES` is swapped back by a second
+      run and a second `RENAME` fails (code 57); `non_idempotent_statement` warns of both;
+    - `stream_group_per_env`: one group in several environments is normal when their
+      brokers differ, and modhouse does not see the brokers;
+    - `migration_flow_order`: the order of statements in a migration can be on purpose,
+      and the text does not tell it from a mistake; order C covers an install;
+    - functions of a view against the engine of its target in `aggregate_target`: a table
+      of guesses about compatibility. The rule stays as it is.
   - **Kept despite doubts, each configurable by its level:**
-    - `one_view_per_stream`: an error by default, the loss of data is real, though two
-      views on one stream are common in existing schemas;
+    - `one_view_per_stream`: a warning by default: a later view can miss the backlog, but
+      two views on one stream are common in working schemas;
     - `stream_consumed`, `single_writer`: disabled by default, an application may write into a stream
       directly and several views into one table can be on purpose;
     - `stream_errors`: besides `*_skip_broken_messages`, check on the matrix what mode
@@ -303,22 +331,17 @@ which makes the levels and codes of the rules a public contract.
   - `file_encoding`: a SQL file is valid UTF-8. Not a project error: the server executed
     a migration with invalid UTF-8 in a literal (26.8).
   - `empty_migration`: a migration without statements (it is executed and journaled).
-  - `name_case_collision`: names that differ only in case. The server accepts them; their
+  - `name_case_collision` (a warning): names that differ only in case. The server accepts them; their
     files collide on the case-insensitive file systems of macOS and Windows.
   - **Public objects of a module:** an optional `public:` list in `module.yaml`, checked by
     `module_dependencies`. With it, other modules read only the objects listed; without
     it the module stays open.
-  - `replicated_on_cluster`: a MergeTree-family table on a cluster is `Replicated*`.
-  - `stream_group_per_env`: the consumer group of a stream depends on the environment
-    (only what the DDL shows: a group inside a named collection is not visible).
-  - `duplicate_stream_group`: two stream tables of the project with one topic and group
-    silently share the messages.
+  - `duplicate_stream_group` (a warning): two stream tables of the project with one topic
+    and group silently share the messages; during a move to a new table it can be on
+    purpose.
   - `mv_on_replace_rmv`: no materialized view on the target of an RMV without `APPEND`.
   - `dict_query_qualified`: the tables in the `QUERY` of a dictionary name their
     database, or it loads only for a user whose default database matches.
-  - `migration_rerun`: `modhouse check` runs each new migration twice, with the same
-    schema after it: tests the model of re-running a failed migration. Its cost in CI is
-    measured.
   - `down_roundtrip`: `Up → Down → Up` of new migrations that have `Down`: the schema returns to the
     base, then to HEAD. `rollback --last-run` (M2) relies on `Down`. The schema only.
   - Accepted when each rule has a violating and a passing golden case and a test of its
@@ -619,8 +642,7 @@ needed goes before them, or into v0.2.
     enough and `install` fails with code 999. Options: more retries with backoff,
     reading only the entries of the last runs (the queue is ordered by `entry`), or
     treating a vanished entry as finished.
-  - **R2 for live flows** (R1 / R2 within one migration: `migration_flow_order` of M0):
-    across migrations, a warning when a trigger is created on a
+  - **R2 for live flows:** across migrations, a warning when a trigger is created on a
     table a running initiator already writes into ("data before now is not in `<mv>`,
     backfill"), together with **backfill on attach** below.
   - **More facts from the server** (decided 2026-11-06, SERVER_FACTS.md):
@@ -863,10 +885,6 @@ needed goes before them, or into v0.2.
   (the server's `query_log` of the scratch run); actual reads per layer and dead objects
   from `system.query_log` of a live server (zone 3); grants by layer; lineage drawn by
   layer.
-- The `_local` / Distributed pair (sharded clusters): every `X_local` has a Distributed
-  `X` / `X_all` over it with the same columns in the same order, both changed by the same
-  migration (a column added to the local table and forgotten in the Distributed one is a
-  common breakage), the cluster named by macro; off on a cluster without shards.
 - Risk analysis of migrations: change categories (cf. Atlas CH301–CH303) weighted by
   table sizes from `system.parts`.
 - ClickHouse Cloud topology.
@@ -938,9 +956,9 @@ Each stage ends with green CI and the listed acceptance criteria.
 | H14 | Corpus depth: shards, every kind (after the release) | the rest of the coverage gaps of H9 ([CORPUS.md](research/CORPUS.md), "Coverage"). **(a) ClickHouse's own tests as a corpus:** `tests/queries/0_stateless/*.sql` of ClickHouse/ClickHouse (Apache-2.0) at a pinned commit, filtered to files that create refreshable views, Distributed / Buffer / Merge tables, parameterised views, dictionaries with several source kinds, S3Queue, and that expect no error; each kept file is one schema of the corpus (the steps of `TestCorpus`), a list of the files kept and the reason for each excluded one. **(b) Schemas generated by their own migrator:** PostHog or Sentry Snuba (Kafka, Distributed over Replicated, many MVs) installed by its own tool in Docker on a cluster of **2 shards × 2 replicas** (the topology of v0.2), then `dump` of the live database instead of SQL files; inserts through Distributed read back on both shards. Also: the corpus across releases (lock written on 26.10, adopt on 25.5). **From the ClickHouse source (SOURCE_INSIGHTS E):** the selection of (a) — about 348 `.sql` files after excluding `.sh`, `.sql.j2` and the tags `zookeeper`, `shard`, `distributed`, `stateful`, `replica`, `no-fasttest`, `use-rocksdb`; trailing `DROP`s cut, `SET` replayed, `-- { serverError }` statements stripped, the test clusters of `tests/config` added; the `CREATE`s newer releases refuse (empty `ORDER BY` of Replacing, `SOURCE(LIBRARY)`, `WINDOW VIEW`, duplicate `CONSTRAINT` names, …) as cases of a lock written on 25.5 and installed on 26.10 | every gap of the coverage table of CORPUS.md is exercised by a corpus schema or listed with its reason; (b) passes on the 2×2 cluster |
 | H15 | DWH layers and model checks (before the release) ✅ | decided 2026-11-15 ([DWH_LAYERS.md](research/DWH_LAYERS.md)): names promise a layer and a shape, CI checks the promise; **the server is the oracle**: every rule reads `schema.lock` and the config, never SQL text; a fact a rule needs is recorded into the lock by refresh from the server. **(0) Edges confirmed by the server:** refresh also checks scan ⊆ server (each scanned edge of a view / MV in its `DESCRIBE` `query_log.tables`, dictionary edges in `loading_dependencies_*`, `fires_on` / `to` in `dependencies_*` / `target_table`), the lock marks confirmed edges, layer rules use only them (unrecorded kinds of edges skipped with a warning, GUESSES). **(1) Layers by prefix:** `layers: {standard, order, prefixes, reads, require, public, external}` in modhouse.yaml, `layer:` in module.yaml; name composition `[module__][kind prefix][layer prefix]entity` (kind first: `v_stg_orders`, `mv_fct_orders`, `dict_dim_customers`); roles from the server: `source` (streaming / integration engines, dictionaries with outside sources, table functions, other databases), `sink` (a `TO` target with such an engine), pass-through (`Null`, `Buffer`); the layer of an object by role, prefix, module; MVs take their target's; rule `layer_order` on confirmed edges (incl. RMV `DEPENDS ON`), allowed reads by `order` or per layer `reads`, own target ignored; standard `recommended`. **(2) Model checks**, built in, off by default, parameters env-expandable: `aggregate_target` (lock fact `aggregates` from `EXPLAIN AST` and `system.functions`), `stream_consumed`, `raw_single_writer`, `single_writer`, `forbidden_names`, `unread_objects`, `public_contract` (`check --base-ref`: columns of public objects from `system.columns` of both scratch installs; a marked migration may break), `raw_retention` (TTL), `stream_errors` (`kafka_handle_error_mode`), `public_documented` (`COMMENT`), `public_tested`. Folders / tags and databases as layers, more standards, shape promises, superseded versions, writes of migrations across layers, actual reads and grants by layer, the `_local` / Distributed pair, lineage: Later | no rule reads SQL text: scan ⊆ server checked by refresh, confirmed edges marked, new lock facts (`aggregates`, comments, dictionary source, table functions) in the lock spec and GUESSES with tests on the matrix; config, roles and rules documented (CONFIG, MODULE_FORMAT, DESIGN, POLICY); golden tests per rule with the pitfalls of a data model (subquery `GROUP BY`, self-reading writers, sinks, `Null` fan-out, CTE names), integration tests for the facts and `public_contract`; examples/shop on `layers`; ci-local green **Outcome** (2026-11-15; the choices of the implementation in [DWH_LAYERS.md](research/DWH_LAYERS.md#decisions-for-v01-h15)): `schema.lock` version 5 lists the references the server did not confirm in `unconfirmed` (refresh confirms them by `DESCRIBE` → `query_log.tables`, `dependencies_*`, `loading_dependencies_*`, `target_table` and the `view_target` of the data-flow probe; a scanned reference the `DESCRIBE` does not read is a warning of refresh), records `table_functions` (`used_table_functions`) and `aggregates` (the server's `as_select`, its aggregate functions and combinators; `EXPLAIN AST` rejected); TTL, engine settings and COMMENT are clauses of the lock DDL; `layers` in `modhouse.yaml` and `layer` in `module.yaml`; roles source / sink / pass-through, and a table whose writer the server did not confirm skipped by the stream checks; `layer_order` on by default (nothing without `layers`); ten static model checks plus `public_contract` in `check consistency` (base columns read between the base and the head of the upgrade install, mark `-- +modhouse breaking <object>: <reason>`); `public_tested` counts contracts (scenarios: Later); notes of `validate` name what was not checked; GUESSES #60–#62; golden case `layers`, `TestRefreshConfirmsEdges`, `TestPublicContract`; examples/shop on `standard: recommended` with six checks |
 | P2 | Publication cleanup (before the release) ✅ | prepare the source tree for public sharing | initial source-tree check done 2026-11-17 |
-| M0 | Rules review (before the release) | project errors, one `level` for every rule (`error`, `warning`, `disabled`), exceptions, fixes of the rules, `module_visibility`, `no_foreign_writes`, `destructive_change`, narrow `migration_flow_order`, `validate` renamed `lint` ([v0.1 rules](#v01-rules--what-a-rule-is-before-the-v010-release)) | each finding of the review is a test; no rule stops `install`; a project error cannot be configured; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
+| M0 | Rules review (before the release) | `Distributed` not hindered (probes stay in the scratch database, sharding does not fail a valid schema), project errors, one `level` for every rule (`error`, `warning`, `disabled`), exceptions, fixes of the rules, `module_visibility`, `no_foreign_writes`, `destructive_change`, `validate` renamed `lint` ([v0.1 rules](#v01-rules--what-a-rule-is-before-the-v010-release)) | each finding of the review is a test; no rule stops `install`; a project error cannot be configured; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
 | M0a | `schema refresh` hardening (before the release) | written files always proven, the last migration in `schema.lock`, `DROP` / `RENAME`, `EMPTY` and query settings kept, refusals of what it cannot model, bounded waits and cleanup, `ALTER` of objects with placeholders ([M0a](#v01-rules--what-a-rule-is-before-the-v010-release)) | each case of the review is a test; after a successful refresh a fresh install equals the migrated database; corpus, examples and adoption rehearsal pass; specs updated; ci-local green |
-| M0b | New rules and checks (before the release) | `file_encoding`, `empty_migration`, `name_case_collision`, public objects of a module, `replicated_on_cluster`, `stream_group_per_env`, `duplicate_stream_group`, `mv_on_replace_rmv`, `dict_query_qualified`, `migration_rerun`, `down_roundtrip` ([M0b](#v01-rules--what-a-rule-is-before-the-v010-release)) | golden cases and a test of the server fact per rule; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
+| M0b | New rules and checks (before the release) | `file_encoding`, `empty_migration`, `name_case_collision`, public objects of a module, `duplicate_stream_group`, `mv_on_replace_rmv`, `dict_query_qualified`, `down_roundtrip` ([M0b](#v01-rules--what-a-rule-is-before-the-v010-release)) | golden cases and a test of the server fact per rule; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
 | M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `check --only` / `--skip`, `--report json`, steps with an unknown outcome ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
 | M2 | Runs as units (before the release) | `run_id`, `rollback --last-run` / `--run` | a repeated rollback continues a partial one and never reverts an earlier deploy; ci-local green |
 | M3 | `install --to` (before the release) | an installed module up to a version | `plan` and the run agree; later migrations and repeatables do not run; bad states refused before any change; ci-local green |

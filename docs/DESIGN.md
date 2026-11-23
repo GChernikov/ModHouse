@@ -346,9 +346,9 @@ first — an MV over a self-filling engine (it misses the initial snapshot), an 
 reading from an RMV without `TO` (the first refresh bypasses it): `schema refresh`
 fails with advice (`TO <table>`, `EMPTY`); for an engine merely unknown it is a
 warning, silenced by declaring the engine passive; between two triggers (an MV over
-an MV without `TO`) R1 wins with a warning, nothing flows during the install. The
-same check for hand-written migrations comes in M0 (ROADMAP), the warning on attaching
-to a live flow in v0.2.
+an MV without `TO`) R1 wins with a warning, nothing flows during the install. Hand-written
+migrations are not checked for this (ROADMAP, M0); the warning on attaching to a live
+flow is in v0.2.
 
 **Why per module and not one order over everything:** both start flows only at the
 end, so they are equally safe. Per module keeps a module the unit of ownership — its
@@ -389,8 +389,8 @@ corpus, H13b: Plausible's journal of its own migrator); databases
 with a replicating engine (`MaterializedPostgreSQL`, `MaterializedMySQL`) — modhouse
 does not create the database; **upgrades**: order C holds for a fresh install (and for
 the objects a run creates); a hand-written migration that creates an initiator before
-the trigger that should see its data is the author's responsibility until the rule
-`migration_flow_order` (ROADMAP, M0).
+the trigger that should see its data is the author's responsibility: the order of
+statements in a migration can be on purpose (ROADMAP, M0).
 
 **A stream with several views** is what order cannot fix (H13a, SERVER_FACTS addendum
 2026-11-10): a lazy streaming source reads as soon as every view it has is ready, so

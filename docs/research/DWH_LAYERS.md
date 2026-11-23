@@ -286,11 +286,9 @@ need the role prefixes of a standard first (see Later).
   fill `external` of `unread_objects` with facts instead of a hand-written list.
 - **Access by layer:** check or generate grants (a BI user reads only public layers) from
   `system.grants`.
-- **The `_local` / Distributed pair** (sharded clusters): every `X_local` has a
-  Distributed `X` (or `X_all`) over it with the same columns in the same order, both
-  changed by the same migration (a column added to the local table and forgotten in the
-  Distributed one is a common breakage); the Distributed table names its cluster by
-  macro; on a cluster without shards the rule is off.
+- **The `_local` / Distributed pair** (sharded clusters): dropped on 2026-11-23. Different
+  columns of the two tables can be valid (`ALIAS`, a subset, `LowCardinality`), so a rule
+  cannot tell them from a mistake ([roadmap](../ROADMAP.md), M0).
 - **Own model checks** as configuration (v0.2 "Own rules"): a query over the catalog of
   the scratch install or a pattern of the SQL, for the checks a project wants and
   modhouse does not ship.
