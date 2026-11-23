@@ -347,8 +347,8 @@ reading from an RMV without `TO` (the first refresh bypasses it): `schema refres
 fails with advice (`TO <table>`, `EMPTY`); for an engine merely unknown it is a
 warning, silenced by declaring the engine passive; between two triggers (an MV over
 an MV without `TO`) R1 wins with a warning, nothing flows during the install. The
-same check for hand-written migrations and the warning on attaching to a live flow
-come in v0.2.
+same check for hand-written migrations comes in M0 (ROADMAP), the warning on attaching
+to a live flow in v0.2.
 
 **Why per module and not one order over everything:** both start flows only at the
 end, so they are equally safe. Per module keeps a module the unit of ownership — its
@@ -390,7 +390,7 @@ with a replicating engine (`MaterializedPostgreSQL`, `MaterializedMySQL`) — mo
 does not create the database; **upgrades**: order C holds for a fresh install (and for
 the objects a run creates); a hand-written migration that creates an initiator before
 the trigger that should see its data is the author's responsibility until the rule
-`migration_flow_order` (v0.2).
+`migration_flow_order` (ROADMAP, M0).
 
 **A stream with several views** is what order cannot fix (H13a, SERVER_FACTS addendum
 2026-11-10): a lazy streaming source reads as soon as every view it has is ready, so
@@ -473,7 +473,8 @@ placeholder):
     placeholder; with one, **refused** ("redefine the object with a full `CREATE` in a
     migration"; rule `alter_of_templated_object` finds it in `validate --base-ref`).
     Composing the `ALTER`s into the slots of the definition would rewrite the semantics
-    of `ALTER` outside the server (ROADMAP, v0.2 if asked for).
+    of `ALTER` outside the server; the placeholders of such an object are put back into the
+    server's DDL by position instead (ROADMAP, M0a).
 
   Rejected: the second install with sentinel values of H5 (`__modhouse_<NAME>_end__`):
   a dictionary could not load at `CREATE` with a sentinel password, a sentinel outside a
@@ -839,8 +840,8 @@ zones 2 and 3 is exercised there. Run zone 2 on the ClickHouse release of produc
 and on the target release before an upgrade: newer releases refuse some `CREATE`s older
 ones accepted (SOURCE_INSIGHTS E; the corpus met it: umami on 26.8).
 
-Results in the consuming repository (v0.2): JUnit (`--junit`), GitLab Code Quality
-(`--format gitlab-codequality`), GitHub annotations (`--format github`), markdown plan
-posted by the pipeline. modhouse needs no CI tokens. Cluster-topology projects use a
+Results in the consuming repository (ROADMAP, M5): JUnit (`--report junit=PATH`), GitLab
+Code Quality (`--report gitlab-codequality=PATH`), GitHub annotations (`--format github`);
+a markdown plan posted by the pipeline (v0.2). modhouse needs no CI tokens. Cluster-topology projects use a
 "cluster of one" ClickHouse with macros and embedded Keeper in CI; `modhouse init` and
 the examples ship this config.
