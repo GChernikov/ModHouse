@@ -1081,6 +1081,34 @@ needed goes before them, or into v0.2.
     key. The contract is SQL and `system.*`, kept stable by ClickHouse, not by modhouse.
   - *A forbidden pattern of the SQL* (run by `validate`, no database): a regular
     expression with a filter by kind and section, e.g. `FINAL` in a view.
+  - **Direction, not a decided design (2026-11-23): the implementation is to be discussed
+    before it is planned.**
+    - **A rule as a SQL file** (`rules/<name>.sql`, every row a violation, the level in
+      `rules:` as for a built-in rule) rather than a query in YAML. SQL is the language of
+      the users and adds no dependency. Embedded engines were measured on a minimal
+      program: Starlark, Lua and wazero about +1.5 MB, CEL and goja about +9 MB, OPA +20 MB
+      with 182 dependencies. A rule as an external program needs a runtime in CI and runs
+      code from a pull request; after M1 a project can process `--format json` itself.
+    - **Facts of modhouse next to `system.*`:** objects, layers, references, statements of
+      migrations, passed as external tables with the query, so nothing is created in the
+      database. Probed on 25.5 and 26.10, with `readonly = 2` refusing `INSERT` and `DROP`.
+      `readonly` does not bound a heavy query, so a rule needs a time limit.
+    - **Built-in rules that could follow.** The 11 checks of the model (`layer_order`,
+      `single_writer`, `raw_single_writer`, `stream_consumed`, `stream_errors`,
+      `unread_objects`, `aggregate_target`, `forbidden_names`, `public_documented`,
+      `public_tested`, `one_view_per_stream`) were rewritten in SQL over facts exported
+      from the model: on the test project `layers` 36 of 36 violations matched by rule
+      and file on both releases (`one_view_per_stream` has no case there, so it is
+      unproven). If they match on the corpus too, they could become embedded SQL files of
+      this mechanism and leave the Go code.
+    - **Stay in Go:** project errors (they stop before any connection) and the rules of
+      the text and history of migrations (lexer, positions, git).
+    - **Open:** the set and the stability of the fact tables (a public contract); where the
+      layers and roles are computed; messages and notes of a SQL rule; that these rules run
+      only in `check`, while the Go rules also run in `lint` without a database; whether
+      the kind of a regular expression above is still needed; `naming` and
+      `public_contract` (not probed); whether moving the built-in rules saves code at all,
+      since the prototype returned no messages and took its facts from the Go model.
 - **Public API, opened by need** (DESIGN.md, "Public API"): a thin public package in
   front of `internal/engine`; first embedding (`New`, `Plan`, `Install`, `Status`;
   example `embedded`), then the Go types of the JSON reports, rules last and only if
