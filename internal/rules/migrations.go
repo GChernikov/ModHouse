@@ -244,7 +244,8 @@ func refreshScripts(base, m *project.Module) ([]sqlfile.Script, int) {
 // ADD INDEX / ADD PROJECTION alone, but the new item covers only the parts written after
 // it: queries over the existing data do not use it until the parts happen to merge.
 // MATERIALIZE INDEX / PROJECTION is a mutation that rewrites the parts. A table whose
-// schema file is exempt from the rule by a policy is left alone (a deliberate choice).
+// schema file is exempt from the rule by a policy is left alone (a deliberate choice),
+// and so is a table the same new migrations create: it has no parts from before.
 type materializeAfterAdd struct{}
 
 func (materializeAfterAdd) Name() string { return "materialize_after_add" }
@@ -295,14 +296,22 @@ type addedItem struct {
 }
 
 // addedItems returns the indexes and projections the Up sections of the scripts add, and
-// those they materialize, of tables not in exempt.
+// those they materialize, of tables not in exempt and not created by the scripts.
 func addedItems(scripts []sqlfile.Script, exempt map[string]bool) ([]addedItem, map[alterItem]bool) {
 	var adds []addedItem
 	materialized := make(map[alterItem]bool)
+	created := make(map[string]bool)
+	for _, sc := range scripts {
+		for _, st := range sqlfile.Statements(sc.Raw) {
+			if cr, ok := sqlfile.ParseCreate(st); ok && st.Section == sqlfile.Up && cr.Kind == sqlfile.Table {
+				created[cr.Name] = true
+			}
+		}
+	}
 	for _, sc := range scripts {
 		for _, st := range sqlfile.Statements(sc.Raw) {
 			a, ok := sqlfile.ParseAlter(st)
-			if !ok || st.Section != sqlfile.Up || exempt[a.Name] {
+			if !ok || st.Section != sqlfile.Up || exempt[a.Name] || created[a.Name] {
 				continue
 			}
 			for _, act := range a.Actions {

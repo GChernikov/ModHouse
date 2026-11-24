@@ -1,8 +1,12 @@
 m/migrations/20260101000000_x.sql:1: [idempotent_ddl] CREATE MATERIALIZED VIEW mv without IF NOT EXISTS
+m/migrations/20260101000000_x.sql:1: [on_cluster] CREATE statement without ON CLUSTER
 m/migrations/20260101000000_x.sql:3: [idempotent_ddl] DROP TABLE t without IF EXISTS
+m/migrations/20260101000000_x.sql:3: [on_cluster] DROP statement without ON CLUSTER
 m/migrations/20260101000000_x.sql:4: [idempotent_ddl] DROP VIEW mv without IF EXISTS
 m/migrations/20260101000000_x.sql:6: [idempotent_ddl] ALTER TABLE t ADD COLUMN without IF NOT EXISTS
 m/migrations/20260101000000_x.sql:7: [idempotent_ddl] ALTER TABLE t DROP INDEX without IF EXISTS
 m/migrations/20260101000000_x.sql:8: [idempotent_ddl] ALTER TABLE t ADD PROJECTION without IF NOT EXISTS
 m/migrations/20260101000000_x.sql:11: [idempotent_ddl] DROP DICTIONARY d without IF EXISTS
+m/migrations/20260101000000_x.sql:11: [on_cluster] DROP statement without ON CLUSTER
 m/schema/01_table/t.sql:1: [idempotent_ddl] CREATE TABLE t without IF NOT EXISTS
+m/schema/02_view/v.sql:1: [idempotent_ddl] CREATE VIEW v without IF NOT EXISTS

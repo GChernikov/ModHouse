@@ -292,8 +292,16 @@ var OnClusterVerbs = []string{
 	"UNDROP", "SYSTEM", "GRANT", "REVOKE", "KILL", "BACKUP", "RESTORE",
 }
 
-// AcceptsOnCluster reports whether the statement starts with a verb of OnClusterVerbs.
-func AcceptsOnCluster(s Statement) bool { return slices.Contains(OnClusterVerbs, s.Keyword(0)) }
+// AcceptsOnCluster reports whether the statement starts with a verb of OnClusterVerbs
+// and is not a command of a refreshable view (SYSTEM REFRESH | WAIT | STOP | START |
+// CANCEL VIEW[S]), which the server parses without ON CLUSTER only.
+func AcceptsOnCluster(s Statement) bool {
+	if s.Keyword(0) == "SYSTEM" && (s.Keyword(2) == "VIEW" || s.Keyword(2) == "VIEWS") {
+		return false
+	}
+
+	return slices.Contains(OnClusterVerbs, s.Keyword(0))
+}
 
 // HasOnCluster reports whether the statement has an `ON CLUSTER <name>` clause: the
 // words ON CLUSTER at parenthesis depth 0, followed by a name (word, quoted identifier

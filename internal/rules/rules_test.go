@@ -287,7 +287,7 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 30 {
+	if len(seen) != 31 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 	for name := range defaultLevels {
@@ -371,6 +371,8 @@ func TestRenameOfViewSource(t *testing.T) {
 		"CREATE OR REPLACE TABLE s (x UInt8) ENGINE = Memory;\n" +
 		"RENAME TABLE ${DB}.s TO s_old, t_old TO t")
 	head["b/migrations/20260102000001_z.sql"] = file("RENAME TABLE u TO u_old")
+	// A Down that renames a table back undoes its Up.
+	head["a/migrations/20260102000002_w.sql"] = file("SELECT 1;\n-- +modhouse down\nRENAME TABLE s TO s_x")
 	c := &Context{Project: load(t, head), Base: load(t, base), Policies: project.DefaultPolicies()}
 	vs := Run(c, []Rule{renameOfViewSource{}})
 	got := make([]string, 0, len(vs))
@@ -400,6 +402,8 @@ func TestMaterializeAfterAdd(t *testing.T) {
 		"ALTER TABLE m ADD INDEX IF NOT EXISTS k x TYPE minmax;\n" +
 		"-- +goose Down\nALTER TABLE t MATERIALIZE INDEX j")
 	head["a/migrations/20260103000000_z.sql"] = file("ALTER TABLE t MATERIALIZE INDEX i")
+	head["a/migrations/20260104000000_n.sql"] = file("CREATE TABLE IF NOT EXISTS n (x UInt8) ENGINE = MergeTree ORDER BY x;\n" +
+		"ALTER TABLE n ADD INDEX IF NOT EXISTS ni x TYPE minmax")
 	policies := append(project.DefaultPolicies(), project.Policy{
 		Match: project.Selector{Engine: []string{"Memory"}}, Exempt: []string{"materialize_after_add"},
 	})
@@ -410,7 +414,8 @@ func TestMaterializeAfterAdd(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s:%d %s", v.Path, v.Line, strings.Join(strings.Fields(v.Message)[:3], " ")))
 	}
 	// i is materialized by a later migration; the old index is in the base; m is exempt;
-	// a MATERIALIZE in Down does not count.
+	// n is created by the new migrations (no old parts); a MATERIALIZE in Down does not
+	// count.
 	want := []string{
 		"a/migrations/20260102000000_y.sql:2 ADD PROJECTION p",
 		"a/migrations/20260102000000_y.sql:3 ADD INDEX j",
@@ -474,5 +479,38 @@ func TestNamingForbidden(t *testing.T) {
 	c := &Context{Project: p, Params: map[string]map[string]any{"naming": {"forbidden": []any{"test_*"}}}}
 	if got := names(c); !reflect.DeepEqual(got, []string{"test_results.sql"}) {
 		t.Errorf("forbidden: %v", got)
+	}
+}
+
+// TestStreamErrors: a stream handles bad messages by its error mode or by a number of
+// broken messages to skip (not 0).
+func TestStreamErrors(t *testing.T) {
+	kafka := func(settings string) string {
+		return `"CREATE TABLE %s (` + "`id`" + ` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'k:9092'` +
+			settings + `"`
+	}
+	lock := "version: 5\nobjects:\n" +
+		"  k_none: {kind: table, file: k_none.sql, ddl: " + fmt.Sprintf(kafka(""), "k_none") + "}\n" +
+		"  k_zero: {kind: table, file: k_zero.sql, ddl: " +
+		fmt.Sprintf(kafka(", kafka_skip_broken_messages = 0"), "k_zero") + "}\n" +
+		"  k_skip: {kind: table, file: k_skip.sql, ddl: " +
+		fmt.Sprintf(kafka(", kafka_skip_broken_messages = 10"), "k_skip") + "}\n" +
+		"  k_mode: {kind: table, file: k_mode.sql, ddl: " +
+		fmt.Sprintf(kafka(", kafka_handle_error_mode = 'stream'"), "k_mode") + "}\n"
+	fsys := fstest.MapFS{"m/schema.lock": file(lock)}
+	for _, n := range []string{"k_none", "k_zero", "k_skip", "k_mode"} {
+		fsys["m/schema/"+n+".sql"] = file("CREATE TABLE " + n + " (id UInt64) ENGINE = Kafka")
+	}
+	c := &Context{
+		Project: load(t, fsys), StreamingEngines: streaming,
+		Streaming: func(engine string) bool { return slices.Contains(streaming, engine) },
+	}
+	vs := Run(c, []Rule{streamErrors{}})
+	got := make([]string, 0, len(vs))
+	for _, v := range vs {
+		got = append(got, path.Base(v.Path))
+	}
+	if want := []string{"k_none.sql", "k_zero.sql"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }

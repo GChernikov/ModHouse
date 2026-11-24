@@ -149,9 +149,10 @@ ALTER TABLE orders ON CLUSTER '{cluster}'
 
 `MATERIALIZE PROJECTION` works the same way. Both are mutations: they rewrite the parts,
 so plan for the time on a large table, and a re-run materializes again. Rule
-`materialize_after_add` (`lint --base-ref`, `modhouse check`) refuses an `ADD`
-without its `MATERIALIZE` in the new migrations. Exempt the table by a policy when
-leaving the old data unindexed is deliberate.
+`materialize_after_add` (`lint --base-ref`, `modhouse check`; a warning by default)
+names an `ADD` without its `MATERIALIZE` in the new migrations, unless they create the
+table too. Exempt the table by a policy when leaving the old data unindexed is
+deliberate.
 
 ## Change the query of a materialized view
 

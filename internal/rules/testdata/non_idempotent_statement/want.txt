@@ -1,0 +1,3 @@
+m/migrations/20260101000000_x.sql:1: [non_idempotent_statement] RENAME has no idempotent form: if the file runs again after a failure, it fails (the old name is gone) or renames back
+m/migrations/20260101000000_x.sql:2: [non_idempotent_statement] EXCHANGE has no idempotent form: if the file runs again after a failure, it swaps the tables back
+m/migrations/20260101000000_x.sql:3: [non_idempotent_statement] INSERT has no idempotent form: if the file runs again after a failure, it inserts its rows twice

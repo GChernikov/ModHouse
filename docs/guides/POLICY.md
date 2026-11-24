@@ -51,9 +51,10 @@ that in CI, and the [workflow below](#changing-an-installed-module) keeps it tru
 - **Every statement can run twice.** ClickHouse DDL is not transactional. After a
   failure, `install` runs the migration again from its first statement. Rule
   `idempotent_ddl` requires `IF [NOT] EXISTS` (or `CREATE OR REPLACE`) for `CREATE` /
-  `DROP` of tables, materialized views and dictionaries, and for
+  `DROP` of tables, views, materialized views and dictionaries, and for
   `ALTER … ADD / DROP COLUMN | INDEX | PROJECTION`; write views as
-  `CREATE OR REPLACE VIEW`. Backfills and other statements
+  `CREATE OR REPLACE VIEW`. `RENAME`, `EXCHANGE` and `INSERT` have no idempotent form:
+  rule `non_idempotent_statement` warns of them, and backfills and other statements
   must be written to be repeatable ([playbook](MIGRATION_PLAYBOOK.md#backfills)).
 - **One concern per migration.** Smaller migrations fail and recover more clearly.
   Put a non-repeatable step, such as `EXCHANGE TABLES`, in a migration of its own.
@@ -62,7 +63,8 @@ that in CI, and the [workflow below](#changing-an-installed-module) keeps it tru
   be rolled back. Write a Down when the change is reversible without data loss.
 - **Cluster:** write `ON CLUSTER '{cluster}'` in every DDL statement, except for objects
   that live on one replica (refreshable MVs, by the default policy). Rule `on_cluster` checks
-  schema files only; in migrations, review catches a missing clause.
+  schema files and migrations. `SYSTEM REFRESH | WAIT | STOP | START | CANCEL VIEW` has
+  no `ON CLUSTER`: the server refuses it.
 
 ## Views, dictionaries and reference data
 

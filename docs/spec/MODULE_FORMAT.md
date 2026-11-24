@@ -147,11 +147,14 @@ define order.
   `UPDATE`, `UNDROP`, `SYSTEM`, `GRANT`, `REVOKE`, `KILL`, `BACKUP`, `RESTORE` — the list
   is pinned by a test against the server on every supported version) has an `ON CLUSTER
   <name>` clause unless the object is exempt from `on_cluster` by a policy (rule
-  `on_cluster`). The clause is found by the lexer at parenthesis depth 0 before the query
+  `on_cluster`, in schema files and migrations; a statement of a migration about an
+  exempt object — of a schema file, or created by a migration — is exempt too). The
+  commands of a refreshable view, `SYSTEM REFRESH | WAIT | STOP | START | CANCEL
+  VIEW[S]`, take no `ON CLUSTER` (the server refuses it in either place). The clause is found by the lexer at parenthesis depth 0 before the query
   of the statement; keywords in comments and string literals and `ON cluster = …` of a
   join do not count.
-- `CREATE` / `DROP` of `TABLE`, `MATERIALIZED VIEW`, `DICTIONARY` use `IF [NOT] EXISTS`
-  or `CREATE OR REPLACE` (rule `idempotent_ddl`; it checks migrations
+- `CREATE` / `DROP` of `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `DICTIONARY` use
+  `IF [NOT] EXISTS` or `CREATE OR REPLACE` (rule `idempotent_ddl`; it checks migrations
   too).
 
 ### schema.lock
@@ -304,10 +307,11 @@ diff of the two canonical texts (`-` schema.lock, `+` live).
   statement: its Down would run for nothing and could drop data.
 - Every statement must be safe to re-run: after a partial failure the migration is
   executed again from its first statement (STATE_TABLES.md). Rule `idempotent_ddl`
-  requires `IF [NOT] EXISTS` (or `OR REPLACE`) for `CREATE` / `DROP` of tables,
+  requires `IF [NOT] EXISTS` (or `OR REPLACE`) for `CREATE` / `DROP` of tables, views,
   materialized views and dictionaries and for `ALTER TABLE ... ADD / DROP
-  COLUMN | INDEX | PROJECTION`; other statements (backfills, `MODIFY`, `RENAME`) must be
-  written to be repeatable by the author ([migration playbook](../guides/MIGRATION_PLAYBOOK.md#backfills)).
+  COLUMN | INDEX | PROJECTION`; rule `non_idempotent_statement` (a warning) names a
+  `RENAME`, an `EXCHANGE` and an `INSERT`, which have no idempotent form; other
+  statements (backfills, `MODIFY`) must be written to be repeatable by the author ([migration playbook](../guides/MIGRATION_PLAYBOOK.md#backfills)).
 - A module **without** `schema/` executes all its migrations on a fresh install
   (migration-only project, level 0).
 - Rule `no_foreign_writes` (v0.2): statements must not `ALTER`, `DROP`, `TRUNCATE`, `RENAME`,

@@ -139,7 +139,8 @@ Derived state (what all commands use):
 - Recovery = run `install` again: the migration is still pending and is executed **from
   its first statement**. Therefore every statement must be safe to repeat; rule
   `idempotent_ddl` enforces `IF [NOT] EXISTS` for `CREATE` / `DROP` and
-  `ADD / DROP COLUMN`, `ADD / DROP INDEX`, `ADD / DROP PROJECTION`; other statements
+  `ADD / DROP COLUMN`, `ADD / DROP INDEX`, `ADD / DROP PROJECTION`;
+  `non_idempotent_statement` warns of `RENAME`, `EXCHANGE` and `INSERT`; other statements
   (e.g. `INSERT ... SELECT` backfills) must be written idempotently by the author
   ([migration playbook](../guides/MIGRATION_PLAYBOOK.md#backfills)).
 - **Cluster: a statement is done only when every host has executed it.** `ON CLUSTER`

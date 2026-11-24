@@ -188,7 +188,11 @@ func TestRefreshFromHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Violations) != 1 || rep.Violations[0].Rule != "alter_of_templated_object" {
+	// The one error; the RENAMEs of the history are warnings (non_idempotent_statement).
+	errs := slices.DeleteFunc(slices.Clone(rep.Violations), func(v engine.Violation) bool {
+		return v.Level == engine.LevelWarning
+	})
+	if len(errs) != 1 || errs[0].Rule != "alter_of_templated_object" {
 		t.Errorf("lint: %+v", rep.Violations)
 	}
 }

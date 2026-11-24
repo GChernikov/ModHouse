@@ -182,7 +182,8 @@ func (r singleWriter) raw(c *Context, m *model) []Violation {
 // unreadObjects: a table or a dictionary of a layer before the last and not public is
 // read by something of the project (a confirmed reference): a dead end is a forgotten
 // object or a missing reader. Objects read from outside (the application) are listed in
-// external; sources (stream_consumed), sinks and pass-throughs are not checked. Needs a
+// external; sources (stream_consumed), sinks and pass-throughs are not checked. The
+// destination of a Distributed or Buffer table (engine) is read through it. Needs a
 // schema.lock in every module with schema files.
 type unreadObjects struct{}
 
@@ -214,6 +215,8 @@ func (r unreadObjects) Check(c *Context) []Violation {
 		}
 		for to, ref := range n.lock.After {
 			mentioned[to] = mentioned[to] || slices.Contains(readKinds, ref)
+			// A Distributed (or Buffer) table reads its destination on every SELECT.
+			read[to] = read[to] || ref == string(sqlfile.RefEngine)
 		}
 	}
 	last := ls.Order[len(ls.Order)-1]
@@ -242,13 +245,21 @@ func (r unreadObjects) Check(c *Context) []Violation {
 }
 
 // streamErrors: a stream that is a source handles bad messages (its engine's error mode
-// set to stream or a dead letter queue): with the default, one bad message stops the
-// consumer.
+// set to stream or a dead letter queue, or a number of broken messages to skip): with
+// the default, one bad message stops the consumer.
 type streamErrors struct{}
 
 func (streamErrors) Name() string { return "stream_errors" }
 
 func (streamErrors) Params() map[string]ParamKind { return map[string]ParamKind{"engines": ParamList} }
+
+// skipBroken are the settings of the streaming engines that skip a number of messages
+// they cannot parse (FileLog has none); pinned against the server by
+// TestStreamSettingNames.
+var skipBroken = map[string]string{
+	"Kafka": "kafka_skip_broken_messages", "RabbitMQ": "rabbitmq_skip_broken_messages",
+	"NATS": "nats_skip_broken_messages",
+}
 
 // errorModes are the settings of the error mode of the streaming engines.
 var errorModes = map[string]string{
@@ -267,6 +278,9 @@ func (r streamErrors) Check(c *Context) []Violation {
 		}
 		if v, set := setting(n.lock.DDL, name); set && v != "default" {
 			continue
+		}
+		if v, set := setting(n.lock.DDL, skipBroken[n.engine]); set && v != "0" {
+			continue // a bad message is skipped
 		}
 		out = append(out, n.violation(fmt.Sprintf("stream %s (engine %s) does not set %s: one message it cannot "+
 			"parse stops its consumer; set it to 'stream' and keep the errors with a view over _error",

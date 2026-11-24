@@ -22,3 +22,5 @@ objects:
   dict_orders: {kind: dict, file: dict_orders.sql, after: {orders_history: source}, ddl: "CREATE DICTIONARY dict_orders (`id` UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'orders_history')) LIFETIME(0) LAYOUT(FLAT())"}
   tmp_scratch: {kind: table, file: tmp_scratch.sql, ddl: "CREATE TABLE tmp_scratch (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
   v_core_bad: {kind: view, file: v_core_bad.sql, after: {payments: ref}, ddl: "CREATE VIEW v_core_bad (`id` UInt64) AS SELECT id FROM payments"}
+  orders_local: {kind: table, file: orders_local.sql, ddl: "CREATE TABLE orders_local (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
+  orders_dist: {kind: table, file: orders_dist.sql, after: {orders_local: engine}, ddl: "CREATE TABLE orders_dist (`id` UInt64) ENGINE = Distributed('{cluster}', currentDatabase(), orders_local, id)"}

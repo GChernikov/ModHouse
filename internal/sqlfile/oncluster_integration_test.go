@@ -29,7 +29,7 @@ func TestOnClusterVerbs(t *testing.T) {
 		"DELETE":   "DELETE FROM t ON CLUSTER c WHERE a = 1",
 		"UPDATE":   "UPDATE t ON CLUSTER c SET a = 1 WHERE 1",
 		"UNDROP":   "UNDROP TABLE t ON CLUSTER c",
-		"SYSTEM":   "SYSTEM RELOAD DICTIONARY d ON CLUSTER c",
+		"SYSTEM":   "SYSTEM SYNC REPLICA ON CLUSTER c t",
 		"GRANT":    "GRANT ON CLUSTER c SELECT ON db.t TO u",
 		"REVOKE":   "REVOKE ON CLUSTER c SELECT ON db.t FROM u",
 		"KILL":     "KILL QUERY ON CLUSTER c WHERE 1",
@@ -46,6 +46,14 @@ func TestOnClusterVerbs(t *testing.T) {
 		"EXPLAIN ON CLUSTER c SELECT 1",
 		"CHECK TABLE t ON CLUSTER c",
 		"EXISTS TABLE t ON CLUSTER c",
+		// The commands of a refreshable view, in either place of the clause.
+		"SYSTEM REFRESH VIEW v ON CLUSTER c",
+		"SYSTEM REFRESH VIEW ON CLUSTER c v",
+		"SYSTEM WAIT VIEW ON CLUSTER c v",
+		"SYSTEM STOP VIEW ON CLUSTER c v",
+		"SYSTEM START VIEW ON CLUSTER c v",
+		"SYSTEM CANCEL VIEW ON CLUSTER c v",
+		"SYSTEM STOP VIEWS ON CLUSTER c",
 	}
 	format := func(q string) (string, error) {
 		var out string

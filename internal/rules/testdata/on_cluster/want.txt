@@ -1,2 +1,8 @@
+m/migrations/20260101000000_x.sql:1: [on_cluster] ALTER statement without ON CLUSTER
+m/migrations/20260101000000_x.sql:3: [non_idempotent_statement] INSERT has no idempotent form: if the file runs again after a failure, it inserts its rows twice
+m/migrations/20260101000000_x.sql:7: [on_cluster] SYSTEM statement without ON CLUSTER
+m/migrations/20260101000000_x.sql:8: [on_cluster] OPTIMIZE statement without ON CLUSTER
+m/migrations/20260101000000_x.sql:11: [on_cluster] ALTER statement without ON CLUSTER
 m/schema/01_table/t.sql:2: [on_cluster] CREATE statement without ON CLUSTER
 m/schema/01_table/u.sql:2: [on_cluster] ALTER statement without ON CLUSTER
+m/schema/01_table/u.sql:3: [non_idempotent_statement] INSERT has no idempotent form: if the file runs again after a failure, it inserts its rows twice

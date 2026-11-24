@@ -96,7 +96,7 @@ func firedViews(ps ...*project.Project) map[string][]string {
 // that takes it; on 26.10 their edge moves to the renamed table while their query still
 // names the old one, and neither table fires them (docs/research/SERVER_FACTS.md,
 // addendum 2026-11-10). EXCHANGE TABLES and CREATE OR REPLACE TABLE keep the views at
-// the name on every release.
+// the name on every release. Up sections only: a Down that renames back undoes its Up.
 type renameOfViewSource struct{}
 
 func (renameOfViewSource) Name() string { return "rename_of_view_source" }
@@ -115,6 +115,9 @@ func (renameOfViewSource) Check(c *Context) []Violation {
 		scripts, before := refreshScripts(base, m)
 		for _, sc := range scripts[before:] {
 			for _, st := range sqlfile.Statements(sc.Raw) {
+				if st.Section != sqlfile.Up {
+					continue // Down undoes Up: its RENAME puts a table back
+				}
 				for _, p := range sqlfile.RenamedTables(st) {
 					vs := views[p[0]]
 					if len(vs) == 0 {

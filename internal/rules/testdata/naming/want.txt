@@ -3,8 +3,12 @@ core/schema/kafka_archive.sql:1: [naming] table kafka_archive (engine Replicated
 core/schema/orders_all.sql:1: [naming] table orders_all (engine Distributed) does not match the naming pattern "dist_*" of engine Distributed
 core/schema/orders_landing.sql:1: [naming] table orders_landing (engine ReplicatedMergeTree) does not match the naming pattern "raw_*" of role raw
 core/schema/orders_queue.sql:1: [naming] table orders_queue (engine RabbitMQ) does not match the naming pattern "rmq_*" of engine RabbitMQ
+core/schema/orders_view.sql:1: [idempotent_ddl] CREATE VIEW orders_view without IF NOT EXISTS
 core/schema/orders_view.sql:1: [naming] view orders_view does not match the naming pattern "v_*" of kind view
 core/schema/raw_manual.sql:1: [naming] table raw_manual (engine ReplicatedMergeTree) matches the naming pattern "raw_*" of role raw, which it is not: no materialized view that fires on a stream writes into it (schema.lock)
+core/schema/v_orders.sql:1: [idempotent_ddl] CREATE VIEW v_orders without IF NOT EXISTS
 core/schema/v_snapshot.sql:1: [naming] table v_snapshot (engine ReplicatedMergeTree) matches the naming pattern "v_*" of kind view, which it is not
 rep/schema/rep__daily_mv.sql:1: [naming] rmv rep__daily_mv does not match the naming pattern "rmv_*" of kind rmv (after the module prefix "rep__")
+rep/schema/rep__v_daily.sql:1: [idempotent_ddl] CREATE VIEW rep__v_daily without IF NOT EXISTS
+rep/schema/v_rep__daily.sql:1: [idempotent_ddl] CREATE VIEW v_rep__daily without IF NOT EXISTS
 rep/schema/v_rep__daily.sql:1: [module_prefix] object v_rep__daily does not start with the module prefix "rep__"

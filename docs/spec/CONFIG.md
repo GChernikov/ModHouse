@@ -258,7 +258,7 @@ Two kinds of checks (docs/DESIGN.md, "Validation rules"):
 | Default level | Rules |
 |---|---|
 | `error` | `migration_order`, `on_cluster`, `idempotent_ddl`, `hidden_secret`, `alter_of_templated_object`, `rename_of_view_source`, `module_dependencies` |
-| `warning` | `materialize_after_add`, `one_view_per_stream` |
+| `warning` | `non_idempotent_statement`, `materialize_after_add`, `one_view_per_stream` |
 | `disabled` | the data model, turned on by a project: `naming`, `layer_order` and the model checks (below) |
 
 `on_cluster` is active only in cluster topology. `migration_order`,
@@ -313,8 +313,8 @@ may come from env: `aggregate_target: "${MODHOUSE_MODEL_CHECKS}"`). They read `s
 | `aggregate_target` | an MV whose outer query aggregates (`aggregates` of the lock) writes into an aggregating engine; RMVs, sinks, pass-throughs and Distributed targets are not checked | `engines`: added to `*AggregatingMergeTree`, `*SummingMergeTree` |
 | `stream_consumed` | a stream that is a source is read by a materialized view | — |
 | `single_writer` | a table (not a sink or pass-through) is the target of at most one view; a deliberate union is exempted by a policy. With `scope: raw` only a raw table: written by a view over a stream, it is written by no other view | `scope`: `all` or `raw` (`all`) |
-| `unread_objects` | a table or dictionary of a layer before the last and not public, not a source, sink or pass-through, is read by something of the project (a confirmed reference); needs a lock in every module | `external`: name patterns read from outside (the application) |
-| `stream_errors` | a stream that is a source sets its error mode (`kafka_handle_error_mode`, `rabbitmq_handle_error_mode`, `nats_handle_error_mode`, `handle_error_mode` of FileLog) to anything but `default` | `engines` (`Kafka`, `RabbitMQ`, `NATS`, `FileLog`) |
+| `unread_objects` | a table or dictionary of a layer before the last and not public, not a source, sink or pass-through, is read by something of the project (a confirmed reference; the destination of a `Distributed` or `Buffer` table is read through it); needs a lock in every module | `external`: name patterns read from outside (the application) |
+| `stream_errors` | a stream that is a source sets its error mode (`kafka_handle_error_mode`, `rabbitmq_handle_error_mode`, `nats_handle_error_mode`, `handle_error_mode` of FileLog) to anything but `default`, or a number of broken messages to skip (`kafka_skip_broken_messages`, `rabbitmq_skip_broken_messages`, `nats_skip_broken_messages`) other than 0 | `engines` (`Kafka`, `RabbitMQ`, `NATS`, `FileLog`) |
 | `public_documented` | a table, view or dictionary of a public layer has a `COMMENT`, and each of its columns too | `columns` (`true`) |
 | `public_tested` | a table, view or dictionary of a public layer has a contract (`tests/contracts/*.yaml`, `table:`) | — |
 | `public_contract` | `modhouse check` (`check consistency`): a public object keeps its columns — none dropped or renamed, no type changed except to `Nullable(T)`, to or from `LowCardinality(T)` or a change in `allow` — and is not dropped, unless a migration added since the base marks it: `-- +modhouse breaking <object>[, <object>…]: <reason>`; read from `system.columns` of the base, installed before the migrations, and of the fresh install | `allow`: `"<from> -> <to>"` type patterns (path.Match), e.g. `"UInt32 -> UInt64"` |

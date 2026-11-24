@@ -64,8 +64,10 @@ func firstLine(s string) string {
 	return s
 }
 
-// onCluster: in cluster topology every statement of a schema file whose verb accepts
-// ON CLUSTER has it.
+// onCluster: in cluster topology every statement of a schema file or a migration whose
+// verb accepts ON CLUSTER has it. A schema file exempt by its policy (an RMV, placed on
+// one replica) is left alone, and so is a statement of a migration about such an
+// object (of a schema file, or created by a migration).
 type onCluster struct{}
 
 func (onCluster) Name() string { return project.RuleOnCluster }
@@ -74,19 +76,73 @@ func (onCluster) Check(c *Context) []Violation {
 	if !c.Cluster {
 		return nil
 	}
+	exempt := c.onClusterExempt()
 	var out []Violation
+	without := func(m *project.Module, f *project.File, s sqlfile.Statement) {
+		out = append(out, Violation{
+			Module: m.Name, Path: f.Path, Line: s.Line, Message: s.Keyword(0) + " statement without ON CLUSTER",
+		})
+	}
 	for _, sf := range c.SchemaFiles() {
 		for _, s := range c.Statements(sf.File) {
 			if sqlfile.AcceptsOnCluster(s) && !sqlfile.HasOnCluster(s) {
-				out = append(out, Violation{
-					Module: sf.Module.Name, Path: sf.File.Path, Line: s.Line,
-					Message: s.Keyword(0) + " statement without ON CLUSTER",
-				})
+				without(sf.Module, sf.File, s)
+			}
+		}
+	}
+	for _, m := range c.Project.Modules {
+		for _, mig := range m.Migrations {
+			for _, s := range c.Statements(&mig.File) {
+				if sqlfile.AcceptsOnCluster(s) && !sqlfile.HasOnCluster(s) && !exemptFromOnCluster(s, exempt) {
+					without(m, &mig.File, s)
+				}
 			}
 		}
 	}
 
 	return out
+}
+
+// onClusterExempt returns the objects the policies exempt from on_cluster: of the
+// exempt schema files, and created by a migration with a kind and engine they exempt.
+func (c *Context) onClusterExempt() map[string]bool {
+	exempt := make(map[string]bool)
+	for _, sf := range c.SchemaFiles() {
+		if c.Effect(sf).Exempts(project.RuleOnCluster) {
+			for _, obj := range objectNames(c, sf.File) {
+				exempt[obj.name] = true
+			}
+		}
+	}
+	for _, m := range c.Project.Modules {
+		for _, mig := range m.Migrations {
+			for _, s := range c.Statements(&mig.File) {
+				if cr, ok := sqlfile.ParseCreate(s); ok {
+					k, engine := sqlfile.Source(cr, s.Text())
+					exempt[cr.Name] = exempt[cr.Name] ||
+						project.Apply(c.Policies, k, engine).Exempts(project.RuleOnCluster)
+				}
+			}
+		}
+	}
+
+	return exempt
+}
+
+// exemptFromOnCluster reports whether a statement of a migration is about an object
+// of exempt (onClusterExempt).
+func exemptFromOnCluster(s sqlfile.Statement, exempt map[string]bool) bool {
+	if cr, ok := sqlfile.ParseCreate(s); ok {
+		return exempt[cr.Name]
+	}
+	if d, ok := sqlfile.ParseDrop(s); ok {
+		return exempt[d.Name]
+	}
+	if a, ok := sqlfile.ParseAlter(s); ok {
+		return exempt[a.Name]
+	}
+
+	return false
 }
 
 // idempotentDDL: statements are safe to re-run.
@@ -109,6 +165,35 @@ func (idempotentDDL) Check(c *Context) []Violation {
 	return out
 }
 
+// nonIdempotentStatement: no statement that has no idempotent form: a RENAME or an
+// EXCHANGE run again from the first statement fails or swaps the tables back, an
+// INSERT duplicates its rows. A warning by default: they are often needed, and the
+// author makes the migration safe to re-run by hand.
+type nonIdempotentStatement struct{}
+
+func (nonIdempotentStatement) Name() string { return "non_idempotent_statement" }
+
+func (nonIdempotentStatement) Check(c *Context) []Violation {
+	why := map[string]string{
+		"RENAME":   "it fails (the old name is gone) or renames back",
+		"EXCHANGE": "it swaps the tables back",
+		"INSERT":   "it inserts its rows twice",
+	}
+	var out []Violation
+	for _, m := range c.Project.Modules {
+		for _, f := range m.SQLFiles() {
+			for _, s := range c.Statements(f) {
+				if w, ok := why[s.Keyword(0)]; ok {
+					out = append(out, Violation{Module: m.Name, Path: f.Path, Line: s.Line, Message: fmt.Sprintf(
+						"%s has no idempotent form: if the file runs again after a failure, %s", s.Keyword(0), w)})
+				}
+			}
+		}
+	}
+
+	return out
+}
+
 type problem struct {
 	message string
 	line    int
@@ -116,7 +201,7 @@ type problem struct {
 
 func idempotencyProblems(s sqlfile.Statement, stem string) []problem {
 	if cr, ok := sqlfile.ParseCreateOf(s, stem); ok {
-		if cr.Kind != sqlfile.View && !cr.IfNotExists && !cr.OrReplace {
+		if !cr.IfNotExists && !cr.OrReplace {
 			msg := fmt.Sprintf("CREATE %s %s without IF NOT EXISTS", kindWords(cr), cr.Name)
 
 			return []problem{{message: msg, line: cr.Line}}

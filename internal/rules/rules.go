@@ -210,6 +210,7 @@ func All() []Rule {
 		migrationOrder{},
 		onCluster{},
 		idempotentDDL{},
+		nonIdempotentStatement{},
 		hiddenSecret{},
 		alterOfTemplatedObject{},
 		renameOfViewSource{},
@@ -239,6 +240,7 @@ var defaultLevels = map[string]Level{
 	"alter_of_templated_object":    LevelError,
 	"rename_of_view_source":        LevelError,
 	project.RuleModuleDependencies: LevelError,
+	"non_idempotent_statement":     LevelWarning,
 	"materialize_after_add":        LevelWarning,
 	"one_view_per_stream":          LevelWarning,
 }

@@ -1,0 +1,5 @@
+RENAME TABLE a TO b ON CLUSTER '{cluster}';
+EXCHANGE TABLES b AND c ON CLUSTER '{cluster}';
+insert into c SELECT 1;
+-- INSERT INTO c VALUES (2)
+SELECT 'INSERT INTO c VALUES (3)';

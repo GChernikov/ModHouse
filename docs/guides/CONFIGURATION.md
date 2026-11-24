@@ -123,7 +123,7 @@ What modhouse expects from the cluster:
 
 The project's SQL carries the topology. Schema files and migrations contain
 `ON CLUSTER '{cluster}'` and `Replicated*` engines. Rule `on_cluster` checks the schema
-files; in migrations it is up to the author and review. The state
+files and the migrations. The state
 tables follow `topology`: `ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/{table}', '{replica}')`
 unless `state_engine` says otherwise.
 
@@ -192,7 +192,7 @@ Your own policies are added after them:
 ```yaml
 policies:
   - {match: {engine: [URL, S3]}, tags: [external]}             # proxies to other systems
-  - {match: {kind: [view], engine: ["*"]}, exempt: [idempotent_ddl]}
+  - {match: {kind: [dict]}, exempt: [hidden_secret]}           # placeholders written by hand
 ```
 
 A folder can tag its objects too, when the tag follows ownership rather than engine:
