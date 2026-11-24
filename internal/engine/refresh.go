@@ -23,9 +23,11 @@ import (
 // object graph against the server (GraphError), then the dump of each module in the
 // order given. An object whose canonical DDL equals its schema.lock entry keeps its file
 // and entry verbatim; the file of another one is the statement that defined it last,
-// with its placeholders (sqlfile.History; *ProvenanceError when that cannot be), and the
-// written files are proven by an install into a second scratch database (WithScratch)
-// compared with the first (*ProofError; docs/DESIGN.md, "Schema refresh"). Without
+// with its placeholders (sqlfile.History; *ProvenanceError when that cannot be). Every
+// written module, changed or not, is proven by an install into a second scratch
+// database (WithScratch) compared with the first object by object, as check consistency
+// compares (*ProofError; docs/DESIGN.md, "Schema refresh"): a file kept verbatim that
+// was edited without a migration fails it. Without
 // Modules: every module with schema files. The caller creates and drops the scratch
 // database.
 func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump, error) {
@@ -63,14 +65,12 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	facts.graph.Confirm(proven)
 	dumpOpts := runOptions{owners: owners}
 	out := make([]*Dump, 0, len(modules))
-	changed := false
 	for _, name := range modules {
 		d, err := head.dump(ctx, p, facts, name, dumpOpts, pv)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, d)
-		changed = changed || len(d.changed) > 0
 		// The version that wrote the entries: kept when every entry is kept.
 		if m := p.Module(d.Module); len(d.changed) == 0 && m.Lock != nil {
 			d.Lock.ServerVersion = m.Lock.ServerVersion
@@ -79,10 +79,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if len(pv.problems) > 0 {
 		return nil, &ProvenanceError{Problems: pv.problems}
 	}
-	if changed {
-		if err := head.proveWritten(ctx, p, out); err != nil {
-			return nil, err
-		}
+	if err := head.proveWritten(ctx, p, out); err != nil {
+		return nil, err
 	}
 	if err := head.proveOrder(ctx, out); err != nil {
 		return nil, err
@@ -181,12 +179,12 @@ type provenance struct {
 //     verbatim, or the statement (a migration, a renamed object) with the final name,
 //     IF NOT EXISTS where idempotent_ddl needs it and ON CLUSTER where cluster is set;
 //     the placeholders of the statement are written into the entry by position
-//     (ddl.Template); ran reports the schema file the install ran, byte for byte;
+//     (ddl.Template);
 //   - otherwise (ALTERed after its definition, CREATE … AS, no definition seen): ""
 //     (dumped from the server) when no statement of its history has a placeholder, a
 //     problem when one has.
 func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, module, name, entry, cluster string,
-) (string, string, bool, error) {
+) (string, string, error) {
 	o := pv.origins[name]
 	problem := func(l sqlfile.Located, reason string) {
 		pv.problems = append(pv.problems, ProvenanceProblem{
@@ -195,20 +193,20 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 	}
 	switch {
 	case o == nil:
-		return "", entry, false, nil
+		return "", entry, nil
 	case o.Verbatim():
 		def := o.Definition.Source(pv.scripts)
 		t, err := ddl.Template(ctx, k, entry, def, pv.e.lookup(), pv.e.isVar)
 		if te := (*ddl.TemplateError)(nil); errors.As(err, &te) {
 			problem(o.Definition, err.Error())
 		} else if err != nil {
-			return "", "", false, fmt.Errorf("%s: %w", name, err)
+			return "", "", fmt.Errorf("%s: %w", name, err)
 		}
 		if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
-			return sc.Raw, t, true, nil
+			return sc.Raw, t, nil
 		}
 
-		return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", t, false, nil
+		return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", t, nil
 	}
 	if l, ok := o.Templated(pv.scripts, pv.e.isVar); ok {
 		why := "it is defined by CREATE … AS"
@@ -220,7 +218,7 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 			": redefine the object with a full CREATE in a migration")
 	}
 
-	return "", entry, false, nil
+	return "", entry, nil
 }
 
 // defined returns the Keeper arguments of the replicated engine as the definition of

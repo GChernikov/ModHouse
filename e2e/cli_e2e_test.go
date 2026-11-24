@@ -370,20 +370,19 @@ func TestCLI(t *testing.T) {
 			checked.Steps[3].Status != "ok" {
 			t.Fatalf("check --format json: exit %d %+v %v", code, checked, err)
 		}
-		// A failing contract: the test step fails, consistency does not run.
+		// A failing contract: consistency passed before it, the test step fails.
 		p.write("modules/shop/tests/contracts/orders.yaml", "table: orders\nchecks: [columns]\n"+
 			"columns: [{name: amount, type: 'Decimal(18, 3)'}]\n")
-		contains(t, a.expect(2, "check", "--base-ref", "base"), "== test: failed", "FAIL shop/contract/orders/columns",
-			"== consistency: not run", "did not pass: test")
+		contains(t, a.expect(2, "check", "--base-ref", "base"), "== consistency: ok", "== test: failed",
+			"FAIL shop/contract/orders/columns", "did not pass: test")
 		if err := os.Remove(filepath.Join(p.dir, "modules", "shop", "tests", "contracts", "orders.yaml")); err != nil {
 			t.Fatal(err)
 		}
-		// A broken migration: a fresh install bootstraps from schema/, the upgrade path of
-		// consistency runs the migration and stops (exit 1, not a finding).
+		// A broken migration: the upgrade path of consistency runs it and stops (exit 1, not
+		// a finding). modhouse check would stop before, in lint: the lock does not include it.
 		p.write("modules/shop/migrations/20260301000000_broken.sql",
 			p.sql("ALTER TABLE no_such_table@on ADD COLUMN IF NOT EXISTS x UInt8"))
-		contains(t, a.expect(1, "check", "--base-ref", "base"), "== install: ok", "== consistency: error",
-			"no_such_table", "did not pass: consistency")
+		contains(t, a.expect(1, "check", "consistency", "--base-ref", "base"), "upgrade path", "no_such_table")
 		if err := os.Remove(filepath.Join(p.dir, "modules", "shop", "migrations", "20260301000000_broken.sql")); err != nil {
 			t.Fatal(err)
 		}

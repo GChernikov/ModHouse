@@ -10,8 +10,8 @@ migration is run again from its first statement
 The behaviour described here was checked on ClickHouse 25.3 and 26.10 with two
 replicas. The names come from [`examples/shop`](../../examples/shop).
 
-After a migration, run `modhouse schema refresh` so that `schema/` follows
-([POLICY.md](POLICY.md#changing-an-installed-module)).
+After a migration, run `modhouse schema refresh` so that `schema/` follows; `schema/` is
+not edited by hand ([POLICY.md](POLICY.md#changing-an-installed-module)).
 
 ---
 
@@ -407,6 +407,6 @@ rather than promise a rollback that loses data.
 
 - The migration ran locally twice: `modhouse rollback` (or a failure halfway) and
   `modhouse install` again.
-- `modhouse check --base-ref <target>` passes (lint, install, test, consistency).
+- `modhouse check --base-ref <target>` passes (lint, consistency, install, test).
 - Long mutations, copies and stream pauses are announced to the people who run the
   environments.

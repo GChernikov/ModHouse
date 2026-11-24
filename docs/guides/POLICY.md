@@ -237,6 +237,13 @@ ALTER TABLE …
 2. `modhouse install` on your local database; `modhouse test`.
 3. `modhouse schema refresh --module M --base-ref <target branch>` rewrites `schema/` and
    `schema.lock`. Commit them with the migration.
+
+`schema/` of an installed module is what `schema refresh` writes, not a source: every
+change is a migration. A schema file edited by hand fails `schema refresh` and the
+`consistency` step of CI, which name the file; an edit of an object that a migration
+changes too is overwritten by the refresh (the file comes from the migrations), a
+comment included. A module installed nowhere yet may have its schema files written by
+hand.
 4. Open the pull request. CI runs the [pipeline](TESTING.md#ci-pipeline).
 
 ## Review checklist
@@ -248,4 +255,4 @@ ALTER TABLE …
       disk space.
 - [ ] New views / MVs read only from their module and its dependencies.
 - [ ] Contracts or scenarios cover new public objects.
-- [ ] CI passed: `lint --base-ref`, `install`, `test`, `check consistency`.
+- [ ] CI passed: `lint --base-ref`, `check consistency`, `install`, `test`.

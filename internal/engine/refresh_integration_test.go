@@ -123,6 +123,19 @@ func TestRefreshFromHistory(t *testing.T) {
 		t.Errorf("lock changed:\n%s\n%s", second.Lock.Marshal(), first.Lock.Marshal())
 	}
 
+	// 2a. A column added by hand to a schema file since the base, without a migration:
+	// the server still agrees with the lock, so the file would be kept, but it does not create what the
+	// migrations give. Refresh fails and says so (exit 2), it does not keep the edit.
+	edited := maps.Clone(locked)
+	edited["m/schema/t.sql"] = f("CREATE TABLE IF NOT EXISTS t@on (id UInt64, extra UInt8) ENGINE = MergeTree ORDER BY id")
+	_, err = one(newEngine(chtest.Database(t, env), edited, "q").RefreshSchemas(ctx, engine.BaseFS(locked),
+		engine.Modules("m")))
+	var proof *engine.ProofError
+	if !errors.As(err, &proof) || !strings.Contains(err.Error(), "m/schema/t.sql does not create what the migrations give") ||
+		!engine.IsFinding(err) {
+		t.Fatalf("a hand edit: %v", err)
+	}
+
 	// 3. Migrations recreate q, create q2 and d2 under other names and rename them,
 	// create an RMV with EMPTY and ALTER t (no placeholder): q, q2, d2 and r are their
 	// statements, t is dumped, d stays verbatim.

@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -30,51 +31,64 @@ func dropRank(o *object) int {
 	}
 }
 
-// proveWritten compares every changed object of dumps with the object of e's database (the
-// history), canonical DDL formatted by e's server: its lock entry with the placeholders
-// expanded, and, unless its file is the schema file the install ran, the object an
-// install of the modules with their schema/ and schema.lock as the dumps write them
-// creates in a second scratch database.
+// proveWritten proves the dumps (docs/DESIGN.md, "Schema refresh"): the modules, with
+// their schema/ and schema.lock as the dumps write them, are installed into a second
+// scratch database, and every object of the dumps there is compared with the object of
+// e's database (the history) by Diff, as check consistency compares its two databases;
+// the lock entry of every object not kept verbatim, its placeholders expanded, is
+// compared with the history too. A file kept verbatim that does not reproduce the
+// history was edited without a migration (ProofError.Edited).
 func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump) error {
 	k, err := ddl.NewCanonicalizer(ctx, e.db, nil)
 	if err != nil {
 		return err
 	}
-	history, err := canonicalDDL(ctx, e.db, e.db, e.opts.tables)
-	if err != nil {
-		return err
-	}
-	written, err := e.installWritten(ctx, p, dumps)
-	if err != nil {
-		return err
-	}
-	rep := &ProofError{}
-	differs := func(object, a, b string) error {
-		d, err := compareDDL(ctx, k, object, a, b)
-		if d != nil {
-			rep.Diffs = append(rep.Diffs, *d)
+	rep := &ProofError{Edited: map[string]string{}}
+	objects := make(map[string]string) // object → module/object
+	for _, d := range dumps {
+		dir := path.Join(p.Module(d.Module).Dir, project.SchemaDir)
+		for _, f := range d.Files {
+			objects[f.Object] = d.Module + "/" + f.Object
+			if f.Verbatim {
+				rep.Edited[d.Module+"/"+f.Object] = path.Join(dir, f.Path)
+			}
 		}
+	}
+	err = e.installWritten(ctx, p, dumps, func(written *sql.DB) error {
+		diff, err := Diff(ctx, e.db, written, e.opts.tables)
+		if err != nil {
+			return err
+		}
+		rep.add(diff, objects)
 
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	for _, d := range dumps {
 		for _, name := range slices.Sorted(maps.Keys(d.changed)) {
 			obj := d.Module + "/" + name
-			if !d.ran[name] {
-				if err := differs(obj, history[name], written[name]); err != nil {
-					return err
-				}
-			}
 			entry, err := e.lockDDL(ctx, k, d.Lock.Objects[name].DDL)
 			if err != nil {
 				return fmt.Errorf("schema.lock of %s: %w", obj, err)
 			}
-			if err := differs(obj+" (schema.lock)", history[name], entry); err != nil {
+			raw, err := ddl.ShowCreate(ctx, e.db, name)
+			if err != nil {
 				return err
+			}
+			history, err := k.Canonical(ctx, raw)
+			if err != nil {
+				return fmt.Errorf("%s: %w", obj, err)
+			}
+			if diff, err := compareDDL(ctx, k, obj+" (schema.lock)", history, entry); err != nil {
+				return err
+			} else if diff != nil {
+				rep.Diffs = append(rep.Diffs, *diff)
 			}
 		}
 	}
-	if len(rep.Diffs) > 0 {
+	if !rep.empty() {
 		return rep
 	}
 
@@ -82,31 +96,18 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump) er
 }
 
 // installWritten installs the modules of dumps, with their schema/ and schema.lock as
-// the dumps write them, into a second scratch database and returns its canonical DDL
-// formatted by e's server; none when every changed file is a schema file the install
-// ran.
-func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump) (map[string]string, error) {
-	if !slices.ContainsFunc(dumps, func(d *Dump) bool {
-		for name := range d.changed {
-			if !d.ran[name] {
-				return true
-			}
-		}
-
-		return false
-	}) {
-		return map[string]string{}, nil
-	}
+// the dumps write them, into a second scratch database, calls fn with it and drops it.
+func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump, fn func(*sql.DB) error) error {
 	if e.opts.scratch == nil {
-		return nil, ErrNoScratch
+		return ErrNoScratch
 	}
 	fsys, err := writtenFS(e.fsys, p, dumps)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	db, drop, err := e.opts.scratch(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	modules := make([]string, len(dumps))
 	for i, d := range dumps {
@@ -114,11 +115,10 @@ func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump) 
 	}
 	proof := &Engine{db: db, fsys: fsys, opts: e.opts}
 	if err := proof.InstallScratch(ctx, Modules(modules...), oneByOne()); err != nil {
-		return nil, errors.Join(fmt.Errorf("install of the written schema: %w", err), drop())
+		return errors.Join(fmt.Errorf("install of the written schema: %w", err), drop())
 	}
-	written, err := canonicalDDL(ctx, db, e.db, e.opts.tables)
 
-	return written, errors.Join(err, drop())
+	return errors.Join(fn(db), drop())
 }
 
 // writtenFS is fsys with schema/ and schema.lock of the modules of dumps as the dumps

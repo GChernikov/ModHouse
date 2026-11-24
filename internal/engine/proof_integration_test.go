@@ -82,8 +82,20 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		t.Parallel()
 		head, p, d := dump(t)
 		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "ORDER BY id", "ORDER BY (id, s)", 1))
-		d.ran["t"] = false // a file the install did not run
 		wantProof(t, head.proveWritten(ctx, p, []*Dump{d}), "m/t")
+	})
+	t.Run("kept file", func(t *testing.T) {
+		t.Parallel()
+		// A file kept as it is that does not create the object of the history was edited
+		// without a migration: the error says so.
+		head, p, d := dump(t)
+		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "ORDER BY id", "ORDER BY (id, s)", 1))
+		d.Files[0].Verbatim = true
+		err := head.proveWritten(ctx, p, []*Dump{d})
+		wantProof(t, err, "m/t")
+		if !strings.Contains(err.Error(), "m/schema/t.sql does not create what the migrations give: "+EditHint) {
+			t.Errorf("no hint: %v", err)
+		}
 	})
 	t.Run("lock", func(t *testing.T) {
 		t.Parallel()

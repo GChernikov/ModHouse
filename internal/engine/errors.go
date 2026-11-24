@@ -419,29 +419,93 @@ func (e *ProvenanceError) Error() string {
 
 func (*ProvenanceError) finding() {}
 
-// ErrNoScratch is returned by RefreshSchemas when the file of a changed object is not a
-// schema file the install ran and the Engine has no WithScratch for the proof.
+// ErrNoScratch is returned by RefreshSchemas when the Engine has no WithScratch for the
+// proof.
 var ErrNoScratch = errors.New("schema refresh needs a second scratch database (WithScratch) " +
-	"to prove the files of changed objects")
+	"to prove the written schema")
 
 // ProofError is returned by schema refresh when the written schema/, installed into a
 // second scratch database, differs from the first one (a file that does not create what
 // the history created), or when a schema.lock entry, its placeholders expanded, differs
 // from its object. Nothing is written.
 type ProofError struct {
-	Diffs []DDLDiff
+	// Diffs are the objects whose DDL differs, as module/object.
+	Diffs []DDLDiff `json:"diffs"`
+	// Missing are the objects of the history the written schema does not create, Extra
+	// those it creates and the history has not.
+	Missing []string `json:"missing,omitempty"`
+	Extra   []string `json:"extra,omitempty"`
+	// Fires are the views that inserts into other tables fire.
+	Fires []FiresDiff `json:"fires,omitempty"`
+	// Edited maps an object whose file was kept as it is to the path of that file: when
+	// it differs, the file was edited without a migration.
+	Edited map[string]string `json:"-"`
 }
 
+// EditHint is the advice for a schema file that does not create what the migrations
+// give: schema/ is written by schema refresh.
+const EditHint = "edited without a migration? schema/ is written by schema refresh: change the object " +
+	"with a migration and run schema refresh, or revert the edit"
+
 func (e *ProofError) Error() string {
-	parts := make([]string, len(e.Diffs))
-	for i, d := range e.Diffs {
-		parts[i] = "  " + d.Object + " (- history, + written)\n" + indent(d.Diff, "    ")
-		if ddl.NullableOnly(d.Source, d.Target) {
-			parts[i] += "\n    " + ddl.NullableFact
+	parts := make([]string, 0, len(e.Diffs)+len(e.Missing)+len(e.Extra)+len(e.Fires))
+	hint := func(object string) string {
+		if p, ok := e.Edited[object]; ok {
+			return "\n    " + p + " does not create what the migrations give: " + EditHint
 		}
+
+		return ""
+	}
+	for _, d := range e.Diffs {
+		p := "  " + d.Object + " (- history, + written)\n" + indent(d.Diff, "    ")
+		if ddl.NullableOnly(d.Source, d.Target) {
+			p += "\n    " + ddl.NullableFact
+		}
+		parts = append(parts, p+hint(d.Object))
+	}
+	for _, o := range e.Missing {
+		parts = append(parts, "  "+o+": created by the history, not by the written schema"+hint(o))
+	}
+	for _, o := range e.Extra {
+		parts = append(parts, "  "+o+": created by the written schema, not by the history"+hint(o))
+	}
+	for _, f := range e.Fires {
+		parts = append(parts, fmt.Sprintf("  %s: fires on %s in the history but on %s in the written schema%s",
+			f.View, strings.Join(f.Source, ", "), strings.Join(f.Target, ", "), hint(f.View)))
 	}
 
 	return "the written schema does not reproduce the history:\n" + strings.Join(parts, "\n")
+}
+
+// add adds the differences of a Diff of the history (source) and the written schema
+// (target) for the objects of the dumps (object → module/object).
+func (e *ProofError) add(diff *DiffReport, objects map[string]string) {
+	for _, d := range diff.Different {
+		if o, ok := objects[d.Object]; ok {
+			d.Object = o
+			e.Diffs = append(e.Diffs, d)
+		}
+	}
+	for _, n := range diff.OnlySource {
+		if o, ok := objects[n]; ok {
+			e.Missing = append(e.Missing, o)
+		}
+	}
+	for _, n := range diff.OnlyTarget {
+		if o, ok := objects[n]; ok {
+			e.Extra = append(e.Extra, o)
+		}
+	}
+	for _, f := range diff.Fires {
+		if o, ok := objects[f.View]; ok {
+			f.View = o
+			e.Fires = append(e.Fires, f)
+		}
+	}
+}
+
+func (e *ProofError) empty() bool {
+	return len(e.Diffs)+len(e.Missing)+len(e.Extra)+len(e.Fires) == 0
 }
 
 func (*ProofError) finding() {}

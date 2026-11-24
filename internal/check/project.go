@@ -1,6 +1,6 @@
 // Package check runs the checks of a project's CI (`modhouse check`): Project runs them
-// in order, Consistency is its last step (also `modhouse check consistency`). It reads no
-// modhouse state of another database.
+// in order, Consistency is its second step (also `modhouse check consistency`). It reads
+// no modhouse state of another database.
 package check
 
 import (
@@ -16,9 +16,10 @@ import (
 )
 
 // Project runs the checks of a project's CI (docs/DESIGN.md, "Check zones"; modhouse
-// check) in order: lint with the base revision, a fresh install into a scratch
-// database, the tests of the modules there (smoke, contracts, scenarios, layer
-// dependencies), and Consistency. A step runs only when the steps before it passed.
+// check) in order: lint with the base revision, Consistency (the proof of schema/), a
+// fresh install into a scratch database, and the tests of the modules there (smoke,
+// contracts, scenarios, layer dependencies). A step runs only when the steps before it
+// passed: the tests run on a proven schema only.
 // It reads no modhouse state of another database.
 type Project struct {
 	// Base and Head hold the modules at the base revision and now.
@@ -42,9 +43,9 @@ type Project struct {
 // Steps of Project, in order.
 const (
 	StepLint        = "lint"
+	StepConsistency = "consistency"
 	StepInstall     = "install"
 	StepTest        = "test"
-	StepConsistency = "consistency"
 )
 
 // Status is the outcome of a step.
@@ -118,11 +119,15 @@ func (p *Project) Check(ctx context.Context) (*ProjectReport, error) {
 		return nil, ErrNoScratch
 	}
 	rep := &ProjectReport{Steps: []Step{
-		{Name: StepLint}, {Name: StepInstall}, {Name: StepTest}, {Name: StepConsistency},
+		{Name: StepLint}, {Name: StepConsistency}, {Name: StepInstall}, {Name: StepTest},
 	}}
-	lint, install, test, consistency := &rep.Steps[0], &rep.Steps[1], &rep.Steps[2], &rep.Steps[3]
+	lint, consistency, install, test := &rep.Steps[0], &rep.Steps[1], &rep.Steps[2], &rep.Steps[3]
 
+	// The tests run only on a proven schema, so that a failure names its real cause.
 	if p.lint(ctx, lint); lint.Status != StatusOK {
+		return rep.notRun(), nil
+	}
+	if p.consistency(ctx, consistency); consistency.Status != StatusOK {
 		return rep.notRun(), nil
 	}
 	db, drop, err := p.NewDatabase(ctx)
@@ -134,12 +139,8 @@ func (p *Project) Check(ctx context.Context) (*ProjectReport, error) {
 	if p.install(ctx, install, db); install.Status == StatusOK {
 		p.test(ctx, test, db)
 	}
-	dropErr := drop()
-	if test.Status == StatusOK {
-		p.consistency(ctx, consistency)
-	}
 
-	return rep.notRun(), dropErr
+	return rep.notRun(), drop()
 }
 
 // notRun marks the steps that did not run (a step before them did not pass).

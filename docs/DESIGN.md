@@ -458,10 +458,9 @@ placeholder):
   (placeholders, comments, formatting) and the entry stay verbatim. Comparing the file
   itself with the dump was rejected: `SHOW CREATE` adds what the file leaves to defaults
   (`index_granularity`, the columns of a view, the database of an MV target), so almost
-  every table would count as changed; a second fresh install of the files to compare
-  object by object would double the time of refresh and repeat `check consistency`. A
-  file edited by hand without a migration survives refresh; `check consistency` reports
-  it.
+  every table would count as changed. A file kept this way is still installed by the
+  proof below: a file edited by hand without a migration fails refresh instead of
+  surviving it.
 - **a changed object comes from its provenance** (H11): the scratch install runs with the
   real values and records every script it executes, as written; a pass of the lexer
   over them (`sqlfile.History`) follows each object through `CREATE` (an `IF NOT EXISTS`
@@ -499,16 +498,24 @@ placeholder):
   literal does not parse, the server parses some literals (`'${N}'`), and what a
   sentinel could not carry (a password, a number) was bound back to the sources by its
   value or listed to restore by hand.
-- **the proof**: the lock entry of every changed object, its placeholders expanded,
-  must equal the object of the history (canonical DDL); when a file is not the schema
-  file the install ran byte for byte, the written `schema/` and `schema.lock` are also
-  installed into a second scratch database with the same values and every such object
-  there must equal it too; otherwise refresh fails naming it (`ProofError`, exit 2) and
-  writes nothing. A file the install ran needs no second install (the same text with
-  the same values); the first refresh of a project, which writes every lock entry, costs
-  one install, a refresh after migrations two, as with sentinels. The proof finds what a lexer
-  cannot know: a server fact such as `data_type_default_nullable` (a column added by
-  `ALTER` is not Nullable before 26.10, the `CREATE` of the file makes it Nullable).
+- **the proof**, always, also when no file changed (decided 2026-11-23, M0a): the
+  written `schema/` and `schema.lock` of the refreshed modules are installed into a
+  second scratch database with the same values, and every object of those modules
+  there is compared with the history by `Diff`, the comparison of `check consistency`
+  (canonical DDL, objects on one side only, the tables a view fires on); the lock entry
+  of every object not kept verbatim, its placeholders expanded, must equal its object
+  too. A difference fails refresh naming the object (`ProofError`, exit 2) and nothing
+  is written. A file kept verbatim that differs was edited without a migration; the
+  error says so (write a migration and run refresh, or revert the edit) instead of
+  overwriting the author's work. The shortcut "the install ran this file" went: a file
+  the install ran is the file of the base, not necessarily what the history ends with
+  (after a `REPLACE TABLE` the history does not follow). Every refresh costs two
+  installs. The proof finds what a lexer cannot know: a server fact such as
+  `data_type_default_nullable` (a column added by `ALTER` is not Nullable before 26.10,
+  the `CREATE` of the file makes it Nullable). Not caught: a file edited by hand whose
+  object a migration also changes is rewritten from the history and the edit is lost
+  (it never reached a database: it had no migration); `schema/` of an installed module
+  is written by refresh, not by hand.
 - **the dump of a live database** (`schema dump`, an object without a definition in the
   history) has no history: the server's DDL by the built-in transforms on its tokens
   (the database of an object of the database stripped, as `Normalise` does), no
@@ -647,7 +654,7 @@ internal/
                         Verify, Status, Dump, schema refresh, the proof of the order
   modtest/              the tests of the modules (`modhouse test`): smoke, contracts,
                         scenarios, layer dependencies (Suite.Execute → Report)
-  check/                `modhouse check`: Project (lint, install, tests, consistency in
+  check/                `modhouse check`: Project (lint, consistency, install, tests in
                         order) and Consistency on two fs.FS with scratch databases
   project/              domain model: Project, Module, File, Migration, Lock, Policy, Group
   loader/               fs.FS → project model
@@ -833,11 +840,13 @@ The checks split by who runs them and why (decided 2026-11-08, H12):
 2 or 3; a check of modhouse against the server across schemas belongs to zone 1. Zone 1
 never needs a user's schema; zones 2 and 3 never test modhouse itself.
 
-**`modhouse check`** runs zone 2 in one command, in order: `lint --base-ref`, a fresh
-install of HEAD into a scratch database as production installs (plan, state tables,
-lock, verify; the database variable pointing at the scratch database), the tests of the
-modules there (smoke, contracts, scenarios, layer dependencies), `check consistency`. A
-step runs only when the steps before it passed (the later ones are reported as not
+**`modhouse check`** runs zone 2 in one command, in order: `lint --base-ref`, `check
+consistency` (the proof `schema refresh` ends with: CI does not rely on the author
+having run it), a fresh install of HEAD into a scratch database as production installs
+(plan, state tables, lock, verify; the database variable pointing at the scratch
+database), the tests of the modules there (smoke, contracts, scenarios, layer
+dependencies). The tests run on a proven schema only, so that a failure names its real
+cause. A step runs only when the steps before it passed (the later ones are reported as not
 run); one report with a section per step, one exit code (an error of a step: 1, a
 failed step: 2). An error of the server is explained by its code (`server.Explain`:
 344 a feature gate, 115 a setting of a newer release, 452 / 472 constraints, 225 no

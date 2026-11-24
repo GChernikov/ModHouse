@@ -13,7 +13,7 @@ CI. The full format is in [spec/TESTS_FORMAT.md](../spec/TESTS_FORMAT.md).
 | `modhouse install` | ClickHouse | the schema installs; then `verify`: every object of `schema/` exists, on every replica (a refreshable MV on exactly one) |
 | `modhouse test` | installed modules | smoke (objects exist), contracts, scenarios, layer dependencies |
 | `modhouse check consistency --base-ref REF` | ClickHouse, git history, `test_environment: true` | `schema/` at REF + the migrations of HEAD gives the same DDL as `schema/` of HEAD; `schema.lock` matches `schema/` |
-| `modhouse check --base-ref REF` | ClickHouse, git history, `test_environment: true` | all of the above in one run, on scratch databases: `lint`, a fresh install, `test`, `check consistency` |
+| `modhouse check --base-ref REF` | ClickHouse, git history, `test_environment: true` | all of the above in one run, on scratch databases: `lint`, `check consistency`, a fresh install, `test` |
 
 The checks run in two places: on every pull request against a disposable ClickHouse
 ([CI pipeline](#ci-pipeline): `modhouse check`), and before a deploy against the target

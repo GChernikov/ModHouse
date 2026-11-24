@@ -187,7 +187,8 @@ func TestConsistency(t *testing.T) {
 		})
 		got := problems(c.check(t, base, h))
 		if !strings.Contains(got["core"], "object users: DDL mismatch") ||
-			!strings.Contains(got["core"], "object scores: present after upgrade") || got["reports"] != "" {
+			!strings.Contains(got["core"], "object scores: present after upgrade") || got["reports"] != "" ||
+			strings.Contains(got["core"], engine.EditHint) {
 			t.Fatalf("forgotten refresh: %v", got)
 		}
 		got = problems(c.check(t, base, h, true))
@@ -197,11 +198,14 @@ func TestConsistency(t *testing.T) {
 		}
 	})
 
-	// schema/ edited by hand without a migration, schema.lock stale.
+	// schema/ edited by hand without a migration, schema.lock stale: the problem names
+	// the edited file.
 	t.Run("forgotten migration", func(t *testing.T) {
 		t.Parallel()
 		got := problems(c.check(t, base, head(t, newSchema)))
 		if !strings.Contains(got["core"], "object users: DDL mismatch") ||
+			!strings.Contains(got["core"], "object users: core/schema/01_table/users.sql changed since the base and "+
+				"does not create what the migrations give: "+engine.EditHint) ||
 			!strings.Contains(got["core"], "schema.lock: core/users: differs from a fresh install") {
 			t.Fatalf("forgotten migration: %v", got)
 		}

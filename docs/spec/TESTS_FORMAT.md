@@ -247,7 +247,9 @@ For the selected modules (and their dependencies): database A gets `schema/` fro
 migrations from HEAD; database B gets a fresh install from HEAD. All
 objects except state tables and `.inner*` tables (UUID-dependent names; the MV DDL itself
 is compared) are compared as canonical DDL; an object present on only
-one side, or with different DDL, is a failure. objects tagged `external` are included by default;
+one side, or with different DDL, is a failure; when the schema file of such an object
+changed since the base ref, the failure also says that the file was edited without a
+migration (`schema/` is written by `schema refresh`). Objects tagged `external` are included by default;
 `--skip-tag` can exclude them. No data is inserted, but external-engine tables with their
 MVs **do connect to brokers** when those are reachable (Kafka consumers start on
 creation), so scratch databases are allowed only with `test_environment: true`. Scratch

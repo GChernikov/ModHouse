@@ -87,6 +87,10 @@ type ModuleConsistency struct {
 	// ContractWarnings are those changes when the level of public_contract is warning:
 	// reported, the module stays consistent.
 	ContractWarnings []string `json:"contract_warnings,omitempty"`
+	// Edited maps an object that differs to its schema file when that file changed since
+	// the base: it does not create what the migrations give, so it was edited without
+	// a migration (engine.EditHint).
+	Edited map[string]string `json:"edited,omitempty"`
 }
 
 // OK reports whether the module is consistent.
@@ -115,6 +119,10 @@ func (m *ModuleConsistency) Problems() []string {
 	for _, f := range m.Diff.Fires {
 		out = append(out, fmt.Sprintf("view %s: fires on %s after upgrade but on %s in the fresh schema (the DDL "+
 			"does not show it: system.tables.dependencies_table)", f.View, tableList(f.Source), tableList(f.Target)))
+	}
+	for _, o := range slices.Sorted(maps.Keys(m.Edited)) {
+		out = append(out, fmt.Sprintf("object %s: %s changed since the base and does not create what the "+
+			"migrations give: %s", o, m.Edited[o], engine.EditHint))
 	}
 	for _, p := range m.SchemaLock {
 		out = append(out, "schema.lock: "+p)
@@ -300,6 +308,11 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 		return rep.of(cmp.Or(inv.Owners[object], freshOwners[object], upgradeOwners[object]))
 	}
 	rep.addDiff(diff, owner, freshOwners)
+	edited, err := editedFiles(head, c.Base)
+	if err != nil {
+		return nil, err
+	}
+	rep.addEdited(diff, owner, edited)
 	if err := rep.addLock(freshEng.CheckSchemaLock(ctx, opts...)); err != nil {
 		return nil, err
 	}
@@ -401,6 +414,51 @@ func (r *reports) addDiff(diff *engine.DiffReport, owner func(string) *ModuleCon
 			owner(n).Diff.Matching++
 		}
 	}
+}
+
+// addEdited records the objects that differ whose schema file changed since the base.
+func (r *reports) addEdited(diff *engine.DiffReport, owner func(string) *ModuleConsistency,
+	edited map[string]string,
+) {
+	objects := slices.Concat(diff.OnlySource, diff.OnlyTarget)
+	for _, d := range diff.Different {
+		objects = append(objects, d.Object)
+	}
+	for _, f := range diff.Fires {
+		objects = append(objects, f.View)
+	}
+	for _, o := range objects {
+		if p, ok := edited[o]; ok {
+			m := owner(o)
+			if m.Edited == nil {
+				m.Edited = make(map[string]string)
+			}
+			m.Edited[o] = p
+		}
+	}
+}
+
+// editedFiles maps the object of every schema file of head that is new or differs from
+// the file of base at the same path to that path.
+func editedFiles(head *engine.Engine, base fs.FS) (map[string]string, error) {
+	p, err := head.Load()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string)
+	for _, m := range p.Modules {
+		for _, f := range m.Schema {
+			old, err := fs.ReadFile(base, f.Path)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+			if err != nil || !bytes.Equal(old, f.Content) {
+				out[f.Stem()] = f.Path
+			}
+		}
+	}
+
+	return out, nil
 }
 
 // addLock adds the result of CheckSchemaLock; other errors are returned.

@@ -29,9 +29,6 @@ type Dump struct {
 	Partial bool `json:"partial"`
 	// changed are the objects not kept verbatim.
 	changed map[string]bool
-	// ran are the changed objects whose file is the schema file the install ran, byte
-	// for byte: installing it again proves nothing.
-	ran map[string]bool
 }
 
 // DumpFile is one generated schema file.
@@ -125,7 +122,7 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 			Version: project.LockVersion, ServerVersion: f.version, Migration: m.LastMigration(),
 			Objects: map[string]project.LockObject{},
 		},
-		changed: map[string]bool{}, ran: map[string]bool{},
+		changed: map[string]bool{},
 	}
 
 	return d, e.dumpTables(ctx, m, f, keep, d, pv)
@@ -189,11 +186,10 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
 		case pv != nil:
-			content, entry, ran, err := pv.fromHistory(ctx, k, m.Name, t.Name, ddl.LockDDL(canonical, nil), cluster)
+			content, entry, err := pv.fromHistory(ctx, k, m.Name, t.Name, ddl.LockDDL(canonical, nil), cluster)
 			if err != nil {
 				return err
 			}
-			d.ran[t.Name] = ran
 			if content == "" {
 				o := e.transformOptions(t.Name, db, k.Objects, cluster, nil)
 				o.DefaultReplicaPath, o.DefaultReplicaName = defaults.Path, defaults.Name

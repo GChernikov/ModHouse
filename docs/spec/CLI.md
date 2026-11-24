@@ -347,15 +347,17 @@ modhouse check --base-ref REF [selection] [--skip-tag T] [--timeout D] [--format
 The checks of a project's CI in one run (DESIGN.md, "Check zones", zone 2), in order:
 
 1. `lint --base-ref REF`;
-2. `install`: a fresh install of HEAD into a new scratch database, as `install` does on
+2. `check consistency --base-ref REF`: the proof of `schema/`, the comparison `schema
+   refresh` ends with;
+3. `install`: a fresh install of HEAD into a new scratch database, as `install` does on
    production (plan, state tables, lock, verify), with `dump.database_var` set to the
    scratch database;
-3. `test` on that database, scenarios included (`--timeout` per module, default
-   10m);
-4. `check consistency --base-ref REF`.
+4. `test` on that database, scenarios included (`--timeout` per module, default
+   10m).
 
 A step runs only when the steps before it passed; the later ones are reported as not
-run. Needs what the steps need: `test_environment: true` (checked before anything
+run. The tests run on a proven schema only, so that a failure names its real cause (a
+schema file edited by hand fails `consistency`, not a test). Needs what the steps need: `test_environment: true` (checked before anything
 else), permission to create scratch databases, the git history of `REF`; every scratch
 database is dropped afterwards. Exit code: the worst step — 1 when a step could not run
 to its end (an error: e.g. a migration the server refuses in the upgrade path, no
@@ -382,6 +384,10 @@ the git history of `REF` (CI: full clone), permission to create scratch database
 `test_environment: true`; scratch databases are dropped afterwards; no modhouse state of
 the connected database is read or required. Also fails when `schema.lock` of a module does
 not match a fresh install of its `schema/`, or is missing for a module with `schema/`.
+An object that differs whose schema file changed since `REF` gets one more problem:
+the file does not create what the migrations give, so it was edited without a
+migration (`schema/` is written by `schema refresh`: change the object with a
+migration and run `schema refresh`, or revert the edit; json `edited`, object → file).
 Differences → exit 2. Text output: `<module>: consistent (N object(s))` or the list of
 problems per module; json: `{"unchanged", "modules": [{"name", "diff", "schema_lock"}]}`
 (`diff` as in `diff --format json`, upgrade path = source, fresh install = target).
@@ -533,18 +539,22 @@ mutation or a partition operation change nothing):
   full CREATE in a migration". Rule `alter_of_templated_object` of `lint --base-ref`
   finds it before.
 
-**The proof:** the lock entry of every object not kept verbatim, its placeholders
-expanded, is compared with the object of the install (canonical DDL); when a file is
-not the schema file the install ran byte for byte (a migration statement, a dump), the
-written `schema/` and `schema.lock` of the modules are also installed into a second
-scratch database with the same values (fresh, in order C by the references of the
-files) and every such object there is compared too; a difference fails the refresh (exit 2,
-`ProofError` with the diff, "- history, + written") and nothing is written. The proof
+**The proof**, after every refresh, also when no file changed: the written `schema/` and
+`schema.lock` of the modules are installed into a second scratch database with the same
+values (fresh, in order C by the references of the files), and every object of the
+refreshed modules there is compared with the first install as `check consistency`
+compares (canonical DDL, objects on one side only, the tables a view fires on); the
+lock entry of every object not kept verbatim, its placeholders expanded, is compared
+with its object too. A difference fails the refresh (exit 2, `ProofError` with the
+diff, "- history, + written") and nothing is written. A file kept verbatim that
+differs was edited without a migration, and the error says so: change the object with
+a migration and run `schema refresh`, or revert the edit (refresh does not overwrite
+it). A hand edit of an object that a migration changes too is not seen: the file is
+rewritten from the history. The proof
 finds what the lexical pass cannot know, e.g. a column added by `ALTER` under
 `data_type_default_nullable` (not Nullable before 26.10) that the `CREATE` of the file
 makes Nullable. Library: `WithScratch` gives the Engine the second database (the CLI
-creates it like the first); without it refresh fails with `ErrNoScratch` when it needs
-one.
+creates it like the first); without it refresh fails with `ErrNoScratch`.
 
 **The object graph is proven before the dump** (DESIGN.md, "Order"); every problem is
 listed and refresh fails (exit 2) before writing anything:
