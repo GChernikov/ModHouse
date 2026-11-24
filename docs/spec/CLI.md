@@ -505,8 +505,10 @@ module whose migrations created it, also when another module has no prefix. Text
 lists the files per module; json is the list of dumps. Library:
 `Engine.RefreshSchemas(ctx, modhouse.BaseFS(base), modhouse.Modules(modules...))` on a scratch
 database created by the caller. The CLI creates
-`modhouse_scratch_<random>` (`ON CLUSTER` in cluster topology) on the configured server,
-drops it afterwards (bounded by 2 minutes, also after a failure) and reads `REF` from
+`modhouse_scratch_<UTC time>_<random>` (`ON CLUSTER` in cluster topology) on the
+configured server, drops it afterwards (bounded by 2 minutes, also after a failure and
+after Ctrl+C or SIGTERM), warns of the scratch databases older than an hour that a
+killed run left over (it drops none: another run could use one) and reads `REF` from
 git (`git archive` of `modules_dir`; a `modules_dir` absent at `REF` is empty). With
 `dump.database_var`, that variable is set to the scratch database during the installs,
 so that dictionaries resolve their tables and the dump turns the name back into the
@@ -605,9 +607,12 @@ listed and refresh fails (exit 2) before writing anything:
   others); on one shard `Distributed` writes to the local replica;
 - **dictionaries** with a `CLICKHOUSE` source of this server (no `HOST`) are loaded
   (`SYSTEM RELOAD DICTIONARY`): one that does not load fails with the server's error;
-- **refreshable views**: the first refresh must succeed (`SYSTEM WAIT VIEW`; one created
-  with `EMPTY`, as its schema file says, is refreshed first with `SYSTEM REFRESH VIEW`);
-  a failed attempt fails refresh even when a retry of the server would succeed;
+- **refreshable views**: the first refresh must succeed (watched in
+  `system.view_refreshes`; one created with `EMPTY`, as the statement that defined it
+  says, is refreshed first with `SYSTEM REFRESH VIEW`); a failed attempt fails refresh
+  even when a retry of the server would succeed; a refresh still running after one
+  minute (a source that does not answer from the test server) is a warning naming the
+  view, which stays unproven, and refresh goes on;
 - refreshes and dictionaries are probed before the data-flow probe: they see the
   database as installed, not the probe's rows;
 - **cycles order cannot fix** (R2): an MV firing on an RMV without `TO` that is not

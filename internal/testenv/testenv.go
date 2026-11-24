@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,14 +53,26 @@ type Scratch struct {
 	env  *Env
 }
 
-// Create creates an empty scratch database named modhouse_scratch_<random> and connects
-// to it.
+// Prefix starts the name of every scratch database: modhouse_scratch_<UTC time of its
+// creation, YYYYMMDDHHMMSS>_<random>.
+const Prefix = "modhouse_scratch_"
+
+// timeLayout is the time in the name of a scratch database.
+const timeLayout = "20060102150405"
+
+// LeftoverAge is the age from which a scratch database counts as left over by a run
+// that was killed: older than any run (a run drops its databases on a failure and on a
+// signal, bounded by DefaultCleanupTimeout).
+const LeftoverAge = time.Hour
+
+// Create creates an empty scratch database (Prefix) and connects to it.
 func (e *Env) Create(ctx context.Context) (*Scratch, error) {
 	var b [6]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return nil, err
 	}
-	s := &Scratch{Name: "modhouse_scratch_" + hex.EncodeToString(b[:]), env: e}
+	name := Prefix + time.Now().UTC().Format(timeLayout) + "_" + hex.EncodeToString(b[:])
+	s := &Scratch{Name: name, env: e}
 	if _, err := e.Admin.ExecContext(ctx, "CREATE DATABASE "+s.Name+e.onCluster()); err != nil {
 		return nil, fmt.Errorf("create scratch database: %w", err)
 	}
@@ -73,6 +86,32 @@ func (e *Env) Create(ctx context.Context) (*Scratch, error) {
 	s.DB = db
 
 	return s, nil
+}
+
+// Leftovers returns the scratch databases of the server created more than LeftoverAge
+// ago, by the time in their name (a name without one is of an older release): left over
+// by a run that was killed. Nothing drops them, as another run could still use one.
+func (e *Env) Leftovers(ctx context.Context) ([]string, error) {
+	rows, err := e.Admin.QueryContext(ctx, "SELECT name FROM system.databases WHERE startsWith(name, ?) "+
+		"ORDER BY name", Prefix)
+	if err != nil {
+		return nil, fmt.Errorf("read system.databases: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err //nolint:wrapcheck // a row of the query above
+		}
+		stamp, _, _ := strings.Cut(strings.TrimPrefix(name, Prefix), "_")
+		created, err := time.Parse(timeLayout, stamp)
+		if err != nil || time.Since(created) > LeftoverAge {
+			out = append(out, name)
+		}
+	}
+
+	return out, rows.Err() //nolint:wrapcheck // the query above
 }
 
 // Close closes the connection and drops the database, even when ctx of Create was

@@ -253,8 +253,9 @@ migration (`schema/` is written by `schema refresh`). Objects tagged `external` 
 `--skip-tag` can exclude them. No data is inserted, but external-engine tables with their
 MVs **do connect to brokers** when those are reachable (Kafka consumers start on
 creation), so scratch databases are allowed only with `test_environment: true`. Scratch
-databases are named `modhouse_scratch_<random>`; a run drops only the databases it
-created. `check consistency` reads no modhouse state of the connected database. Skipped (success) when the files under `modules_dir` at the base ref
+databases are named `modhouse_scratch_<UTC time>_<random>`; a run drops only the
+databases it created, also after a failure or a signal, and warns of those older than an
+hour (left over by a killed run). `check consistency` reads no modhouse state of the connected database. Skipped (success) when the files under `modules_dir` at the base ref
 and in the working tree are identical.
 
 Details:

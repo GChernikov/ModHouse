@@ -1,6 +1,7 @@
 package ddl
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -31,6 +32,9 @@ type Probes struct {
 	// refreshes an EMPTY view only when everything its refresh writes is local).
 	Insertable func(engine string) bool
 	Logger     *slog.Logger
+	// RefreshTimeout bounds the wait for the first refresh of a view; zero means one
+	// minute.
+	RefreshTimeout time.Duration
 }
 
 func (p *Probes) log() *slog.Logger {
@@ -515,8 +519,8 @@ func (p *Probes) Dictionaries(ctx context.Context) []Problem {
 	return out
 }
 
-// Refreshes waits for the first refresh of every refreshable materialized view
-// (SYSTEM WAIT VIEW; one created with EMPTY is refreshed first): a refresh that fails
+// Refreshes waits for the first refresh of every refreshable materialized view, at most
+// RefreshTimeout each (one created with EMPTY is refreshed first): a refresh that fails
 // is a problem with the server's error.
 func (p *Probes) Refreshes(ctx context.Context) []Problem {
 	var out []Problem
@@ -538,7 +542,7 @@ func (p *Probes) Refreshes(ctx context.Context) []Problem {
 				continue
 			}
 		}
-		if err := p.firstRefresh(ctx, name, view); err != nil {
+		if err := p.firstRefresh(ctx, name); err != nil {
 			out = append(out, Problem{Object: name, Text: "the first refresh fails: " + serverMessage(err)})
 		}
 	}
@@ -546,24 +550,22 @@ func (p *Probes) Refreshes(ctx context.Context) []Problem {
 	return out
 }
 
-// firstRefreshTimeout bounds the wait for the first refresh of a view.
+// firstRefreshTimeout is the default of Probes.RefreshTimeout.
 const firstRefreshTimeout = time.Minute
 
-// firstRefresh waits until the first refresh of view has run and returns its error.
-// SYSTEM WAIT VIEW waits for a refresh that runs, and returns at once when the first one
-// has not started yet (a view just created is refreshed by a background task): so it is
-// repeated while system.view_refreshes shows the attempt running (last_refresh_time is
-// then its start: on 25.5 SYSTEM WAIT VIEW can return just before it) or no attempt
-// (last_refresh_time) and the refresh is due (next_refresh_time; a view created EMPTY
-// and not refreshed by the probe is due at its schedule, and is not waited for). The
-// exception of a failed attempt is the result, also while the server retries; a refresh
-// that does not finish within firstRefreshTimeout is logged.
-func (p *Probes) firstRefresh(ctx context.Context, name, view string) error {
-	deadline := time.Now().Add(firstRefreshTimeout)
+// firstRefresh waits until the first refresh of the view has run and returns its error,
+// by system.view_refreshes (SYSTEM WAIT VIEW blocks as long as the refresh runs, and a
+// refresh whose source does not answer from here runs for minutes): it waits while the
+// attempt runs, or while there was no attempt (last_refresh_time) and the refresh is
+// due (next_refresh_time; a view created EMPTY and not refreshed by the probe is due at
+// its schedule, and is not waited for). The exception of a failed attempt is the
+// result, also while the server retries. A refresh still running after RefreshTimeout
+// is a warning naming the view, and the probe goes on (dropping the scratch database
+// stops it).
+func (p *Probes) firstRefresh(ctx context.Context, name string) error {
+	timeout := cmp.Or(p.RefreshTimeout, firstRefreshTimeout)
+	deadline := time.Now().Add(timeout)
 	for {
-		if err := p.exec(ctx, "SYSTEM WAIT VIEW "+view); err != nil {
-			return err
-		}
 		var (
 			ran, running, due bool
 			exception         string
@@ -581,8 +583,8 @@ func (p *Probes) firstRefresh(ctx context.Context, name, view string) error {
 		case !running && (ran || !due):
 			return nil
 		case time.Now().After(deadline):
-			p.log().WarnContext(ctx, "graph probe: the first refresh did not finish", "view", name,
-				"waited", firstRefreshTimeout)
+			p.log().WarnContext(ctx, "graph probe: the first refresh did not finish, the view is not proven "+
+				"(does its source answer from here?)", "view", name, "waited", timeout)
 
 			return nil
 		}
