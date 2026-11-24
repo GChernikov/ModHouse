@@ -59,7 +59,7 @@ layer: core              # a layer of modhouse.yaml layers.order; default: none
 | `name` | duplicate names → error |
 | `depends_on` | unknown module → error; cycles → error |
 | `prefix` | if non-empty, every object declared in `schema/` must start with it (rule `module_prefix`) |
-| `visibility` | `private`: the module may depend on others, no module may depend on it (rule `module_visibility`, v0.2; the field is parsed in v0.1) |
+| `visibility` | `private`: the module may depend on others, no module may depend on it (rule `module_visibility`) |
 | `layer` | the layer of the module's objects whose names have no layer prefix (CONFIG.md, `layers`; rule `layer_order`); a layer not in `layers.order` → violation |
 
 Unknown keys that do not start with `x-` → error (as in `modhouse.yaml`). Conditions for
@@ -315,9 +315,18 @@ diff of the two canonical texts (`-` schema.lock, `+` live).
   statements (backfills, `MODIFY`) must be written to be repeatable by the author ([migration playbook](../guides/MIGRATION_PLAYBOOK.md#backfills)).
 - A module **without** `schema/` executes all its migrations on a fresh install
   (migration-only project, level 0).
-- Rule `no_foreign_writes` (v0.2): statements must not `ALTER`, `DROP`, `TRUNCATE`, `RENAME`,
-  `INSERT INTO` or `CREATE ... TO` objects owned by another module. Ownership: objects
-  declared in a module's `schema/` plus objects created by its own migrations.
+- Rule `no_foreign_writes`: the statements of a module (schema files and migrations)
+  do not `CREATE`, `CREATE ... TO`, `ALTER`, `DROP`, `TRUNCATE`, `INSERT INTO`, `DELETE`,
+  `UPDATE`, `RENAME`, `EXCHANGE`, `ATTACH` or `DETACH` objects owned by another module.
+  Ownership: objects declared in a module's `schema/`, else created by its own
+  migrations; an object of another database is not checked (unqualified names and the
+  database variable are the project's database).
+- Rule `destructive_change` (`lint --base-ref`, `modhouse check`): the Up section of a
+  migration added since the base ref that runs `DROP TABLE` (of a table, not a view),
+  `ALTER TABLE … DROP COLUMN`, `TRUNCATE`, `CREATE OR REPLACE TABLE` or `REPLACE TABLE`
+  says why on the line before the statement: `-- +modhouse allow destructive_change:
+  <reason>`. `install` does not refuse; `plan` lists these statements of the migrations
+  it would execute (text and JSON `destructive`).
 
 ### Aliases
 

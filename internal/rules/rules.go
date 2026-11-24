@@ -216,6 +216,9 @@ func IsProjectError(name string) bool {
 func All() []Rule {
 	return []Rule{
 		migrationOrder{},
+		destructiveChange{},
+		moduleVisibility{},
+		noForeignWrites{},
 		onCluster{},
 		idempotentDDL{},
 		nonIdempotentStatement{},
@@ -242,6 +245,9 @@ func All() []Rule {
 // the data model, which a project turns on. module_dependencies is run by modhouse test.
 var defaultLevels = map[string]Level{
 	"migration_order":              LevelError,
+	"destructive_change":           LevelError,
+	"module_visibility":            LevelError,
+	"no_foreign_writes":            LevelError,
 	project.RuleOnCluster:          LevelError,
 	"idempotent_ddl":               LevelError,
 	"hidden_secret":                LevelError,

@@ -54,7 +54,7 @@ always run.
 |---|---|
 | 0 | success |
 | 1 | error: bad config, connection failure, SQL execution failure, internal error |
-| 2 | findings: project errors and rules of level `error`, test failures, `verify` differences, consistency differences, drift-gate refusal (v0.2), destructive-change refusal (v0.2), failed adopt precondition |
+| 2 | findings: project errors and rules of level `error`, test failures, `verify` differences, consistency differences, drift-gate refusal (v0.2), failed adopt precondition |
 
 ---
 
@@ -93,7 +93,9 @@ modhouse plan [selection] [--skip-tag T] [--adopt] [--explain] [--format text|js
 
 Output: cluster mode (fresh / managed), module order, per module: install state, the
 number of schema objects before the tail (bootstrap; skipped ones counted), pending
-migrations; then the tail and its objects (MODULE_FORMAT.md, "Order of a fresh
+migrations, each with the statements of its Up that destroy data (`destructive, line N:
+DROP TABLE t drops its data`; JSON `destructive: [{line, what}]`; rule
+`destructive_change`, which `install` does not apply); then the tail and its objects (MODULE_FORMAT.md, "Order of a fresh
 install"); with
 `--adopt`: the rows that would be recorded. Adopt preconditions are evaluated: a failed
 one is an error (exit 2), passed ones are logged. `--explain`: for every module the plan

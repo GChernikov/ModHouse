@@ -99,7 +99,7 @@ func (h history) statement(l Located) {
 		if d, ok := ParseDrop(st); ok {
 			delete(h, d.Name)
 		}
-	case "RENAME":
+	case kwRename:
 		for _, p := range renames(st) {
 			if o := h[p[0]]; o != nil {
 				delete(h, p[0])
@@ -108,13 +108,13 @@ func (h history) statement(l Located) {
 				h[p[1]] = o
 			}
 		}
-	case "EXCHANGE":
+	case kwExchange:
 		if a, b, ok := exchange(st); ok {
 			h[a], h[b] = h[b], h[a]
 			h.moved(a, l)
 			h.moved(b, l)
 		}
-	case "ALTER":
+	case kwAlter:
 		if name, defines, ok := alterOf(st); ok && h[name] != nil {
 			o := h[name]
 			o.Changes = append(o.Changes, l)
@@ -156,7 +156,7 @@ func createsAs(st Statement, c Create) bool {
 // RenamedTables returns the pairs [from, to] of RENAME TABLE a TO b[, c TO d]; nil for
 // another statement.
 func RenamedTables(st Statement) [][2]string {
-	if st.Keyword(0) != "RENAME" || (st.Keyword(1) != kwTable && st.Keyword(1) != kwTables) {
+	if st.Keyword(0) != kwRename || (st.Keyword(1) != kwTable && st.Keyword(1) != kwTables) {
 		return nil
 	}
 

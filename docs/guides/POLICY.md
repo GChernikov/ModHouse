@@ -207,10 +207,15 @@ ALTER TABLE …
 - An object name belongs to exactly one module and one file (`unique_object_names`). A module with a
   `prefix` names all its objects with it (`module_prefix`).
 - A module does not alter, drop, truncate or insert into the objects of another module.
-  Ask the owner for a change, or move the object. (The static rule
-  `no_foreign_writes` is planned for v0.2; until then this is up to review.)
+  Ask the owner for a change, or move the object (rule `no_foreign_writes`: a statement
+  of a module, a migration or the `TO` of a materialized view, changes only its own
+  objects).
 - A `private` module may use others; nobody may depend on it (rule
-  `module_visibility`, v0.2).
+  `module_visibility`).
+- A new migration that destroys data — `DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, a table
+  created again — says so: `-- +modhouse allow destructive_change: <reason>` on the line
+  before it (rule `destructive_change`, `lint --base-ref` and `modhouse check`). `plan`
+  lists such statements of the migrations it would execute.
 
 ## Operations
 

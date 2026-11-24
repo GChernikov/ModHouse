@@ -287,7 +287,7 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 31 {
+	if len(seen) != 34 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 	for name := range defaultLevels {
@@ -548,6 +548,70 @@ func TestAllow(t *testing.T) {
 		"20260101000000_x.sql:13 section_markers",
 		"20260101000000_x.sql:15 section_markers",
 		"c.sql:1 section_markers",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+}
+
+// TestOwnership: module_visibility refuses a dependency on a private module;
+// no_foreign_writes refuses a statement that changes an object of another module (of
+// its schema files or created by its migrations, unqualified or in the database
+// variable), not one of another database nor its own.
+func TestOwnership(t *testing.T) {
+	p := load(t, fstest.MapFS{
+		"core/schema/t.sql":                    file("CREATE TABLE IF NOT EXISTS t (id UInt8) ENGINE = Memory"),
+		"core/migrations/20260101000000_x.sql": file("CREATE TABLE IF NOT EXISTS tmp (id UInt8) ENGINE = Memory"),
+		"priv/module.yaml":                     file("visibility: private\n"),
+		"priv/migrations/20260101000001_y.sql": file("SELECT 1"),
+		"rep/module.yaml":                      file("depends_on: [core, priv]\n"),
+		"rep/schema/r.sql":                     file("CREATE TABLE IF NOT EXISTS r (id UInt8) ENGINE = Memory"),
+		"rep/migrations/20260101000002_z.sql": file("ALTER TABLE t ADD COLUMN IF NOT EXISTS a UInt8;\n" +
+			"INSERT INTO ${DB}.t SELECT 1;\nINSERT INTO other.t SELECT 1;\nINSERT INTO r SELECT 1;\n" +
+			"DROP TABLE IF EXISTS tmp;\nRENAME TABLE r TO r2, t TO t2;\n" +
+			"-- +modhouse allow no_foreign_writes: agreed with core\nTRUNCATE TABLE t"),
+	})
+	c := &Context{Project: p, DatabaseVar: "DB"}
+	vs := Run(c, []Rule{moduleVisibility{}, noForeignWrites{}})
+	got := make([]string, 0, len(vs))
+	for _, v := range vs {
+		got = append(got, fmt.Sprintf("%s:%d %s %s", path.Base(v.Path), v.Line, v.Rule, strings.Fields(v.Message)[2]))
+	}
+	want := []string{
+		"20260101000002_z.sql:1 no_foreign_writes t",
+		"20260101000002_z.sql:2 no_foreign_writes t",
+		"20260101000002_z.sql:5 no_foreign_writes tmp",
+		"20260101000002_z.sql:6 no_foreign_writes t",
+		"module.yaml:0 module_visibility on",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+}
+
+// TestDestructiveChange: the Up sections of the migrations added since the base that
+// destroy data need an exception; a DROP of a view (also written DROP TABLE) does not.
+func TestDestructiveChange(t *testing.T) {
+	base := fstest.MapFS{
+		"m/schema/t.sql":                    file("CREATE TABLE IF NOT EXISTS t (id UInt8, a UInt8) ENGINE = Memory"),
+		"m/schema/mv.sql":                   file("CREATE MATERIALIZED VIEW IF NOT EXISTS mv TO t AS SELECT 1 AS id"),
+		"m/migrations/20260101000000_x.sql": file("DROP TABLE IF EXISTS old"),
+	}
+	head := maps.Clone(base)
+	head["m/migrations/20260102000000_y.sql"] = file("DROP TABLE IF EXISTS t;\nDROP VIEW IF EXISTS v;\n" +
+		"DROP TABLE IF EXISTS mv;\nALTER TABLE t DROP COLUMN IF EXISTS a, ADD COLUMN IF NOT EXISTS b UInt8;\n" +
+		"TRUNCATE TABLE t;\nCREATE OR REPLACE TABLE t (id UInt8) ENGINE = Memory;\n" +
+		"REPLACE TABLE t (id UInt8) ENGINE = Memory;\n" +
+		"-- +modhouse allow destructive_change: the table is empty\nDROP TABLE IF EXISTS u;\n" +
+		"-- +modhouse down\nDROP TABLE IF EXISTS t2")
+	c := &Context{Project: load(t, head), Base: load(t, base)}
+	vs := Run(c, []Rule{destructiveChange{}})
+	got := make([]string, 0, len(vs))
+	for _, v := range vs {
+		got = append(got, fmt.Sprintf("%d %s", v.Line, strings.Join(strings.Fields(v.Message)[:3], " ")))
+	}
+	want := []string{
+		"1 DROP TABLE t", "4 DROP COLUMN a", "5 TRUNCATE t deletes", "6 CREATE OR REPLACE", "7 REPLACE TABLE t",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)

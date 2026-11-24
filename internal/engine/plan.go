@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/gchernikov/modhouse/internal/rules"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
@@ -249,6 +250,7 @@ func (r *run) migrationPlan(mig *Migration, step Step) (*MigrationPlan, error) {
 		if mp.SQL, err = r.prepare(&mig.File); err != nil {
 			return nil, err
 		}
+		mp.Destructive = rules.Destructive(r.p, &mig.File)
 	}
 
 	return mp, nil

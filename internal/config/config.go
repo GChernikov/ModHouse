@@ -579,7 +579,7 @@ func (c *Config) checkPolicies() []error {
 }
 
 // BuiltinRules are the names of the rules a project may set: the static rules, the
-// database-level module_dependencies (run by `modhouse test`) and the rules of v0.2.
+// database-level module_dependencies (run by `modhouse test`).
 var BuiltinRules = builtinRules()
 
 func builtinRules() []string {
@@ -588,16 +588,12 @@ func builtinRules() []string {
 		out = append(out, r.Name())
 	}
 
-	return append(append(out, project.RuleModuleDependencies), PlannedRules...)
+	return append(out, project.RuleModuleDependencies)
 }
-
-// PlannedRules are the built-in rules not implemented yet: they may be disabled, any
-// other level is an error until they are.
-var PlannedRules = []string{"no_foreign_writes", "module_visibility"}
 
 // CheckRules reports project errors named in rules:, rules that are not built in,
 // levels and parameters a rule does not have or of the wrong type (a typo such as
-// `enable: false` would leave the rule on), and planned rules turned on.
+// `enable: false` would leave the rule on).
 func (c *Config) CheckRules() error {
 	params := make(map[string]map[string]rules.ParamKind)
 	choices := make(map[string]map[string][]string)
@@ -609,7 +605,7 @@ func (c *Config) CheckRules() error {
 			choices[r.Name()] = ch.Choices()
 		}
 	}
-	var fixed, unknown, bad, planned []string
+	var fixed, unknown, bad []string
 	for _, name := range slices.Sorted(maps.Keys(c.Rules)) {
 		r := c.Rules[name]
 		switch {
@@ -625,9 +621,6 @@ func (c *Config) CheckRules() error {
 		if r.Level != "" && !slices.Contains(rules.Levels, rules.Level(r.Level)) {
 			bad = append(bad, fmt.Sprintf("%s.level %q (want error, warning or disabled)", name, r.Level))
 		}
-		if slices.Contains(PlannedRules, name) && r.Level != "" && r.Level != string(rules.LevelDisabled) {
-			planned = append(planned, name)
-		}
 		bad = append(bad, badParams(name, r.Params, params[name], choices[name])...)
 	}
 	var errs []error
@@ -640,10 +633,6 @@ func (c *Config) CheckRules() error {
 	}
 	if len(bad) > 0 {
 		errs = append(errs, fmt.Errorf("%w: rules: %s", ErrInvalid, strings.Join(bad, ", ")))
-	}
-	if len(planned) > 0 {
-		errs = append(errs, fmt.Errorf("%w: rules not implemented yet: %s", ErrInvalid,
-			strings.Join(planned, ", ")))
 	}
 
 	return errors.Join(errs...)

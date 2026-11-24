@@ -192,7 +192,7 @@ every version. `schema refresh` proves the same graph against the server
   `layer violation: object X (module A) depends on Y owned by B — not declared in depends_on`.
 - A dependency on an object of another module with `visibility: private` → failure
   `layer violation: object X (module A) depends on Y owned by private module B` (in
-  addition to the static `module_visibility` rule, v0.2).
+  addition to the static `module_visibility` rule).
 - One test case per object of the module that has dependencies: `layer/<object>`.
 
 ## verify

@@ -8,15 +8,19 @@ import (
 )
 
 const (
-	kwIf     = "IF"
-	kwNot    = "NOT"
-	kwExists = "EXISTS"
-	kwDrop   = "DROP"
-	kwCreate = "CREATE"
-	kwTable  = "TABLE"
-	kwView   = "VIEW"
-	kwDict   = "DICTIONARY"
-	kwTables = "TABLES"
+	kwIf       = "IF"
+	kwNot      = "NOT"
+	kwExists   = "EXISTS"
+	kwDrop     = "DROP"
+	kwCreate   = "CREATE"
+	kwTable    = "TABLE"
+	kwView     = "VIEW"
+	kwDict     = "DICTIONARY"
+	kwTables   = "TABLES"
+	kwAlter    = "ALTER"
+	kwInsert   = "INSERT"
+	kwExchange = "EXCHANGE"
+	kwRename   = "RENAME"
 )
 
 // ObjectKind is the kind of a schema object.
@@ -202,7 +206,7 @@ type Alter struct {
 // ParseAlter recognizes ALTER TABLE and lists its ADD / DROP COLUMN | INDEX | PROJECTION
 // and MATERIALIZE INDEX | PROJECTION actions.
 func ParseAlter(s Statement) (Alter, bool) {
-	if s.Keyword(0) != "ALTER" {
+	if s.Keyword(0) != kwAlter {
 		return Alter{}, false
 	}
 	name, body, ok := alterHeader(s)
@@ -288,7 +292,7 @@ func (a *Alter) addAction(s Statement, from, to int) {
 // every supported server version; TestOnClusterVerbs pins the list against the server
 // (formatQuery), together with verbs the server refuses ON CLUSTER after.
 var OnClusterVerbs = []string{
-	kwCreate, "ALTER", kwDrop, "RENAME", "TRUNCATE", "EXCHANGE", "ATTACH", "DETACH", "OPTIMIZE", "DELETE", "UPDATE",
+	kwCreate, kwAlter, kwDrop, kwRename, "TRUNCATE", kwExchange, "ATTACH", "DETACH", "OPTIMIZE", "DELETE", "UPDATE",
 	"UNDROP", "SYSTEM", "GRANT", "REVOKE", "KILL", "BACKUP", "RESTORE",
 }
 
@@ -423,7 +427,7 @@ func Source(c Create, text string) (string, string) {
 // its object (POPULATE, a refreshable view, CREATE TABLE … AS SELECT).
 func Writes(s Statement) bool {
 	switch s.Keyword(0) {
-	case "INSERT":
+	case kwInsert:
 		return true
 	case kwCreate:
 	default:

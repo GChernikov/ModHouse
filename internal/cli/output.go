@@ -91,6 +91,9 @@ func printPlan(w io.Writer, p *engine.Plan, sql shownSQL) {
 		printObjects(w, m.Objects)
 		for _, mig := range m.Migrations {
 			fprintf(w, "  migration %s (%s%s)\n", mig.Path, mig.Step, aliasNote(mig.Aliases))
+			for _, d := range mig.Destructive {
+				fprintf(w, "    destructive, line %d: %s\n", d.Line, d.What)
+			}
 			if sql != nil && mig.SQL != "" {
 				printSQL(w, sql(mig.SQL, mig.Source))
 			}

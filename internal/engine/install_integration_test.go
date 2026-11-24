@@ -553,6 +553,35 @@ func TestCosmeticEdit(t *testing.T) {
 	}
 }
 
+// TestPlanDestructive: plan lists the statements of a pending migration that destroy
+// data, whether an exception allows them or not; install does not refuse them.
+func TestPlanDestructive(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	install(t, f.engine(t))
+	const drop = "reports/migrations/20260104000000_drop.sql"
+	f.fs[drop] = f.sql("ALTER TABLE daily%s ADD COLUMN IF NOT EXISTS x UInt8, DROP COLUMN IF EXISTS x;\n" +
+		"-- +modhouse allow destructive_change: a test\nTRUNCATE TABLE IF EXISTS daily%[1]s")
+	p, err := f.engine(t).Plan(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range p.Modules {
+		for _, mig := range m.Migrations {
+			for _, d := range mig.Destructive {
+				got = append(got, fmt.Sprintf("%s:%d %s", mig.Path, d.Line, strings.Fields(d.What)[0]))
+			}
+		}
+	}
+	if want := []string{drop + ":1 DROP", drop + ":3 TRUNCATE"}; !slices.Equal(got, want) {
+		t.Fatalf("destructive %v, want %v", got, want)
+	}
+	if p := install(t, f.engine(t)); p.Empty() {
+		t.Fatal("install refused or skipped the destructive migration")
+	}
+}
+
 // TestRollbackWithoutVars: an Engine without WithVars rolls back a migration whose Down
 // has a placeholder with an error naming the variable (it used to panic on a nil lookup).
 func TestRollbackWithoutVars(t *testing.T) {

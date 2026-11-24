@@ -123,7 +123,7 @@ type Insert struct {
 
 // ParseInsert recognizes an INSERT into a named table (not into a table function).
 func ParseInsert(s Statement) (Insert, bool) {
-	if s.Keyword(0) != "INSERT" || s.Keyword(1) != "INTO" {
+	if s.Keyword(0) != kwInsert || s.Keyword(1) != "INTO" {
 		return Insert{}, false
 	}
 	i := 2

@@ -148,11 +148,6 @@ func TestLoadPathsAndEnv(t *testing.T) {
 	if c.Rules["idempotent_ddl"].Level != "disabled" || c.Rules["hidden_secret"].Level != "warning" {
 		t.Fatalf("levels %+v", c.Rules)
 	}
-	c.Rules["module_visibility"] = config.Rule{Level: "error"}
-	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "not implemented yet") {
-		t.Fatalf("planned rule turned on: %v", err)
-	}
-	delete(c.Rules, "module_visibility")
 	// Not off: YAML 1.1 tools read it as false.
 	c.Rules["idempotent_ddl"] = config.Rule{Level: "off"}
 	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), `idempotent_ddl.level "off"`) {

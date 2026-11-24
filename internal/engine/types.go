@@ -46,6 +46,9 @@ func DefaultPolicies() []Policy { return project.DefaultPolicies() }
 // Violation is a finding of a validation rule.
 type Violation = rules.Violation
 
+// Destruction is a statement of a migration that destroys data (rules.Destruction).
+type Destruction = rules.Destruction
+
 // RuleLevel is what a violation of a rule does (rules.Level).
 type RuleLevel = rules.Level
 
@@ -205,8 +208,11 @@ type MigrationPlan struct {
 	// Aliases are the names of the migration in the previous migrator
 	// (-- +modhouse alias).
 	Aliases []string `json:"aliases,omitempty"`
-	SQL     string   `json:"-"`
-	Source  string   `json:"-"`
+	// Destructive are the statements of Up that destroy data, of a migration to execute
+	// (rule destructive_change; install does not refuse them).
+	Destructive []Destruction `json:"destructive,omitempty"`
+	SQL         string        `json:"-"`
+	Source      string        `json:"-"`
 
 	checksum string
 }

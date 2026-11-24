@@ -462,3 +462,40 @@ func TestRedactor(t *testing.T) {
 		t.Errorf("glued: got %s, want %s", got, want)
 	}
 }
+
+// TestChanges: the objects a statement changes, qualified as written.
+func TestChanges(t *testing.T) {
+	for src, want := range map[string]string{
+		"CREATE TABLE IF NOT EXISTS t ON CLUSTER c (a UInt8) ENGINE = Memory":         "t",
+		"CREATE MATERIALIZED VIEW IF NOT EXISTS mv TO ${DB}.dst AS SELECT 1 FROM src": "mv ${DB}.dst",
+		"ALTER TABLE IF EXISTS db.t ON CLUSTER c DROP COLUMN a":                       "db.t",
+		"DROP TABLE IF EXISTS t SYNC":                                                 "t",
+		"DROP MATERIALIZED VIEW mv":                                                   "mv",
+		"CREATE MATERIALIZED VIEW r REFRESH EVERY 1 HOUR TO dst AS SELECT 1":          "r dst",
+		"CREATE MATERIALIZED VIEW m ENGINE = Memory AS SELECT 1 AS to":                "m",
+		"DROP VIEW IF EXISTS v":                                                       "v",
+		"DETACH DICTIONARY d":                                                         "d",
+		"TRUNCATE TABLE IF EXISTS t":                                                  "t",
+		"TRUNCATE t":                                                                  "t",
+		"INSERT INTO TABLE t SELECT 1":                                                "t",
+		"INSERT INTO FUNCTION s3('u') SELECT 1":                                       "",
+		"DELETE FROM t WHERE 1":                                                       "t",
+		"UPDATE t SET a = 1 WHERE 1":                                                  "t",
+		"RENAME TABLE a TO b, db.c TO d ON CLUSTER x":                                 "a b db.c d",
+		"EXCHANGE TABLES a AND b":                                                     "a b",
+		"OPTIMIZE TABLE t FINAL":                                                      "",
+		"SELECT 1":                                                                    "",
+	} {
+		var got []string
+		for _, n := range Changes(Statements(src)[0]) {
+			if n.Database != "" {
+				got = append(got, n.Database+"."+n.Name)
+			} else {
+				got = append(got, n.Name)
+			}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: got %q, want %q", src, got, want)
+		}
+	}
+}

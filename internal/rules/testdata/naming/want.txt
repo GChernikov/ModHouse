@@ -9,6 +9,7 @@ core/schema/raw_manual.sql:1: [naming] table raw_manual (engine ReplicatedMergeT
 core/schema/v_orders.sql:1: [idempotent_ddl] CREATE VIEW v_orders without IF NOT EXISTS
 core/schema/v_snapshot.sql:1: [naming] table v_snapshot (engine ReplicatedMergeTree) matches the naming pattern "v_*" of kind view, which it is not
 rep/schema/rep__daily_mv.sql:1: [naming] rmv rep__daily_mv does not match the naming pattern "rmv_*" of kind rmv (after the module prefix "rep__")
+rep/schema/rep__daily_mv.sql:1: [no_foreign_writes] CREATE changes orders of module core: a module changes only its own objects; do it in module core
 rep/schema/rep__v_daily.sql:1: [idempotent_ddl] CREATE VIEW rep__v_daily without IF NOT EXISTS
 rep/schema/v_rep__daily.sql:1: [idempotent_ddl] CREATE VIEW v_rep__daily without IF NOT EXISTS
 rep/schema/v_rep__daily.sql:1: [module_prefix] object v_rep__daily does not start with the module prefix "rep__"
