@@ -932,6 +932,10 @@ changes before the release, while no released version has to stay compatible.
     database), `run_id` in the journal, `status` and the error (M2.2), the guide and
     `TestDeployFailureGuide`, which runs its SQL on a failed migration with a failing
     mutation (M2.3).
+    A journal without `run_id` is not read: modhouse has no deployment yet, and the table
+    of v0.1.0 has the column. The first column added after a release needs it: `status`
+    and the plan read the journal before `install` adds columns, and `rollback` /
+    `reapply` do not add them.
   - **Not taken (decided 2026-11-25):**
     - `rollback --last-run` / `--run`. ClickHouse has no transactional DDL: a run that
       failed midway leaves a state Down was not written for, Down of an `ADD COLUMN`
