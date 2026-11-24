@@ -114,7 +114,7 @@ rule.
 
 | Project error | Checks |
 |---|---|
-| `section_markers` | the section markers of every SQL file are well formed: a mistyped `-- +goose Down` would run Down as Up (MODULE_FORMAT, "SQL file processing") |
+| `section_markers` | the section markers of every SQL file are well formed: a mistyped `-- +goose Down` would run Down as Up (MODULE_FORMAT, "SQL file processing"); its exceptions (`-- +modhouse allow <rule>: <reason>`) are on a statement of a migration, name rules that exist and have a reason |
 | `unclosed_quote_or_comment` | no string, quoted identifier, heredoc or block comment of an SQL file runs to its end: the server would fail the statement in the middle of a deploy (code 62) |
 | `module_graph` | unknown dependencies, cycles, duplicate module names |
 | `schema_lock` | `schema.lock` of a module lists every object of its schema files and nothing else (run `schema refresh`) |
@@ -129,19 +129,21 @@ rule.
 
 A **rule** is everything else. It has one setting, its `level`: `error` fails
 `lint` and `check`, `warning` is reported and does not fail them, `disabled` turns
-it off. Rules never run in `install` or another command that changes the database, so a
+it off. An exception only says "do not check here": `allow` of a policy for a kind of
+object, `-- +modhouse allow <rule>: <reason>` on a statement of a migration
+(MODULE_FORMAT.md, "Exceptions"); there is no level per object. Rules never run in `install` or another command that changes the database, so a
 rule never stops a deploy.
 
 | Rule | Default level | Checks |
 |---|---|---|
 | `migration_order` | error | with `--base-ref`: migrations added since the ref are newer than the module's latest migration at the ref |
-| `on_cluster` | error | statements of schema files and migrations whose verb accepts `ON CLUSTER` have it (cluster topology; exemptions by policy, also for a statement of a migration about an exempt object; the commands of a refreshable view take none; verbs pinned by a test against the server, clause found by the lexer) |
+| `on_cluster` | error | statements of schema files and migrations whose verb accepts `ON CLUSTER` have it (cluster topology; `allow` of a policy, also for a statement of a migration about such an object; the commands of a refreshable view take none; verbs pinned by a test against the server, clause found by the lexer) |
 | `idempotent_ddl` | error | `CREATE` / `DROP` of tables, views, MVs, dictionaries and `ALTER ... ADD/DROP COLUMN, INDEX, PROJECTION` use `IF [NOT] EXISTS` |
 | `non_idempotent_statement` | warning | no `RENAME`, `EXCHANGE` or `INSERT`: they have no idempotent form, and a re-run from the first statement after a failure fails, swaps the tables back or duplicates rows |
 | `hidden_secret` | error | no `'[HIDDEN]'` in a string of a `CREATE` or an `ALTER`: what the server shows instead of a password or another secret, written by the dump of a live database |
 | `alter_of_templated_object` | error | with `--base-ref`: an object the new migrations change, with a placeholder in its history, is defined by one full `CREATE` (renamed at most) that `schema refresh` can write as its file ([Schema refresh](#schema-refresh)) |
 | `rename_of_view_source` | error | with `--base-ref`: the Up sections of the migrations added since the ref do not `RENAME TABLE` a table that materialized views fire on (`fires_on` of `schema.lock` at the ref or now): up to 26.3 the views stay with the name, on 26.10 neither table fires them and the inserts are lost with no error (SERVER_FACTS addendum 2026-11-10); `EXCHANGE TABLES` / `CREATE OR REPLACE TABLE` keep the views at the name. A view created on a table and the table renamed within the new migrations is not seen (the lock knows the names of now) |
-| `materialize_after_add` | warning | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table whose schema file a policy exempts from the rule, or that the new migrations create (no old parts), is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
+| `materialize_after_add` | warning | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table whose schema file a policy allows the rule for, or that the new migrations create (no old parts), is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
 | `one_view_per_stream` | warning | a lazy streaming source (Kafka, FileLog, S3Queue, …: `graph.streaming_engines`) is read by at most one materialized view, by the `fires_on` edges of `schema.lock`: the source reads as soon as one view is ready, so the views created later miss a backlog on a fresh install, and a view dropped and re-created by a migration misses what the others consume meanwhile ([Order](#order); read it with one view into a table, attach the others to that table) |
 | `naming` | disabled | names match the pattern of `naming` in the config for their engine, else role (stream, raw), else kind, after the module prefix; a name with the pattern of something the object is not is refused; the built-in standard (`recommended`) or own patterns (nothing without patterns; not applied to the base of a scratch install) |
 | `layer_order` | disabled | with `layers` in the config: an object reads only the layers its own may read (its own and earlier ones, or `reads`), by the references of `schema.lock` the server confirmed; the layer from the role (source, sink, pass-through: from the engine and the confirmed writes), the confirmed target of a view, the layer prefix after the kind prefix, or the module (`layer:`); unconfirmed references skipped with a note (docs/research/DWH_LAYERS.md) |
@@ -272,7 +274,7 @@ says — `table`, `view`, `mv`, `rmv`, `dict`, `function`, `other` — plus its 
 go). Policies are selectors in config, with these defaults:
 ```yaml
 policies:
-  - {match: {kind: rmv}, replicas: one, exempt: [on_cluster]}
+  - {match: {kind: rmv}, replicas: one, allow: [on_cluster]}
   - {match: {engine: [Kafka, RabbitMQ, NATS, FileLog, S3Queue, AzureQueue]}, tags: [external]}
 ```
 **Tags propagate along references:** skipping an object skips everything that
@@ -809,7 +811,7 @@ What a project adds today is configuration:
 
 | Need | How | Release |
 |---|---|---|
-| Own tags, rule exemptions, replica placement | `policies` / `groups` in config (order is never configured) | v0.1 |
+| Own tags, rules allowed per kind (`allow`), replica placement | `policies` / `groups` in config (order is never configured) | v0.1 |
 | Naming conventions | `naming` in config | v0.1 |
 | Preconditions for adopt | `adopt.preconditions` (SQL) in config | v0.1 |
 | Own rules | a query over the catalog of the scratch install, a forbidden pattern of the SQL (ROADMAP, "Own rules") | v0.2 |

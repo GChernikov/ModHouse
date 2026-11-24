@@ -105,7 +105,7 @@ func (r streamConsumed) Check(c *Context) []Violation {
 }
 
 // singleWriter: a table is the target of at most one materialized view; a table that
-// several views write into on purpose (a union) is exempted by policy. With scope raw
+// several views write into on purpose (a union) is allowed by a policy (allow: [single_writer]). With scope raw
 // only a raw table is checked (the target of a view over a stream): it is written only
 // by its views over streams, as another writer mixes landing data with derived rows.
 type singleWriter struct{}
@@ -133,7 +133,7 @@ func (r singleWriter) Check(c *Context) []Violation {
 	for _, n := range m.sorted() {
 		if ws := m.writers[n.name]; len(ws) > 1 && n.role == "" {
 			out = append(out, n.violation(fmt.Sprintf("%s is written by %d views (%s): if it is a union on purpose, "+
-				"exempt it from single_writer by a policy", n.name, len(ws), strings.Join(ws, ", "))))
+				"allow single_writer for it by a policy", n.name, len(ws), strings.Join(ws, ", "))))
 		}
 	}
 

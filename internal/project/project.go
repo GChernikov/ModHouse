@@ -104,7 +104,7 @@ func (s Selector) Matches(kind, engine string) bool {
 type Policy struct {
 	Match    Selector
 	Replicas Replicas // "" leaves the placement as it is
-	Exempt   []string
+	Allow    []string
 	Tags     []string
 }
 
@@ -112,7 +112,7 @@ type Policy struct {
 // policies"); the configured ones are added after them.
 func DefaultPolicies() []Policy {
 	return []Policy{
-		{Match: Selector{Kind: []string{kind.RMV}}, Replicas: ReplicasOne, Exempt: []string{RuleOnCluster}},
+		{Match: Selector{Kind: []string{kind.RMV}}, Replicas: ReplicasOne, Allow: []string{RuleOnCluster}},
 		{
 			Match: Selector{Engine: []string{"Kafka", "RabbitMQ", "NATS", "FileLog", "S3Queue", "AzureQueue"}},
 			Tags:  []string{"external"},
@@ -123,15 +123,15 @@ func DefaultPolicies() []Policy {
 // Effect is what the policies say about one object.
 type Effect struct {
 	Replicas Replicas
-	Exempt   []string
+	Allow    []string
 	Tags     []string
 }
 
-// Exempts reports whether the rule is not applied to the object's file.
-func (e Effect) Exempts(rule string) bool { return slices.Contains(e.Exempt, rule) }
+// Allows reports whether the rule is not applied to the object's file (allow of a policy).
+func (e Effect) Allows(rule string) bool { return slices.Contains(e.Allow, rule) }
 
 // Apply returns the effect of the policies on an object: the union of the tags and
-// exemptions of every matching policy, the placement of the last one that sets it.
+// allowed rules of every matching policy, the placement of the last one that sets it.
 func Apply(policies []Policy, kind, engine string) Effect {
 	e := Effect{Replicas: ReplicasAll}
 	for _, p := range policies {
@@ -141,7 +141,7 @@ func Apply(policies []Policy, kind, engine string) Effect {
 		if p.Replicas != "" {
 			e.Replicas = p.Replicas
 		}
-		e.Exempt = append(e.Exempt, p.Exempt...)
+		e.Allow = append(e.Allow, p.Allow...)
 		e.Tags = append(e.Tags, p.Tags...)
 	}
 

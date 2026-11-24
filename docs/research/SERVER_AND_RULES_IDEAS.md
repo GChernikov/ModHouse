@@ -125,7 +125,7 @@ Layers and the first model checks are decided for v0.1 (H15,
 - **MV with `GROUP BY` into a plain MergeTree.** The aggregate is computed per insert
   block, so the result is wrong. The target must be Summing- or AggregatingMergeTree.
   Strong and common. *Decided 2026-11-15:* rule `aggregate_target` of H15 (outer query
-  only, RMVs exempt; [DWH_LAYERS.md](DWH_LAYERS.md)).
+  only, RMVs allowed by a policy; [DWH_LAYERS.md](DWH_LAYERS.md)).
 - **AggregatingMergeTree:** `AggregateFunction` types of the target match the `-State`
   functions of the MV.
 - **Reading Replacing- / CollapsingMergeTree in a view without `FINAL`, `argMax` or

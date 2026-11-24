@@ -192,7 +192,7 @@ Your own policies are added after them:
 ```yaml
 policies:
   - {match: {engine: [URL, S3]}, tags: [external]}             # proxies to other systems
-  - {match: {kind: [dict]}, exempt: [hidden_secret]}           # placeholders written by hand
+  - {match: {kind: [dict]}, allow: [hidden_secret]}           # placeholders written by hand
 ```
 
 A folder can tag its objects too, when the tag follows ownership rather than engine:
@@ -229,7 +229,17 @@ rules:
     scope: raw
 ```
 
-Exempt objects from a rule with `exempt` on a policy (as RMVs from `on_cluster`).
+A rule is not checked on the objects of a policy that names it in `allow` (as RMVs
+for `on_cluster`), and not on one statement of a migration with an exception on the
+line before it, with its reason:
+
+```sql
+-- +modhouse allow non_idempotent_statement: a one-off fill of a new table
+INSERT INTO orders_daily SELECT … FROM orders;
+```
+
+An exception names rules that exist and has a reason; a project error cannot be
+allowed. Adding one to an applied migration is not an edit of it.
 
 Rule `naming`, once turned on, checks nothing until the config gives patterns, matched
 against the name after the module prefix (POLICY.md, "Naming"): a built-in standard,

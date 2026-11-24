@@ -187,7 +187,7 @@ The **model checks** are disabled until turned on (CONFIG.md, "Rules"). Choose b
 |---|---|
 | streams (Kafka, NATS, …) | `stream_consumed`, `stream_errors`, `single_writer` with `scope: raw` |
 | aggregating MVs | `aggregate_target` |
-| tables several views write into | `single_writer` (exempt deliberate unions by policy) |
+| tables several views write into | `single_writer` (allow a deliberate union by a policy) |
 | hand-made leftovers | `naming` (its `forbidden` patterns work without others), `unread_objects` (list what the application reads in `external`) |
 | objects other teams read (`public` layers) | `public_contract` (in `modhouse check`), `public_documented`, `public_tested` |
 

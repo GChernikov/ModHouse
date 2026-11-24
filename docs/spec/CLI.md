@@ -423,7 +423,7 @@ Built-in transforms, in order:
    query does not resolve unqualified names in its `DB`.
 4. `CREATE TABLE | DICTIONARY | MATERIALIZED VIEW` → add `IF NOT EXISTS`;
    `CREATE VIEW` → `CREATE OR REPLACE VIEW`.
-5. Add `ON CLUSTER '<cluster>'` in cluster topology, except objects exempt from
+5. Add `ON CLUSTER '<cluster>'` in cluster topology, except objects a policy allows
    `on_cluster` by a policy (by default RMVs).
 6. Remove `DEFINER = ... SQL SECURITY DEFINER`.
 7. Replicated engines: the path / replica arguments as the statement that defined the

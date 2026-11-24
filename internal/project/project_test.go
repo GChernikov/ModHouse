@@ -16,7 +16,7 @@ func TestPolicies(t *testing.T) {
 		kind, engine string
 		want         Effect
 	}{
-		{kind.RMV, "MaterializedView", Effect{Replicas: ReplicasAll, Exempt: []string{"on_cluster"}}},
+		{kind.RMV, "MaterializedView", Effect{Replicas: ReplicasAll, Allow: []string{"on_cluster"}}},
 		{kind.MV, "MaterializedView", Effect{Replicas: ReplicasAll}},
 		{kind.Table, "Kafka", Effect{Replicas: ReplicasAll, Tags: []string{"external"}}},
 		{kind.Table, "ReplicatedMergeTree", Effect{Replicas: ReplicasAll, Tags: []string{"storage"}}},
@@ -26,7 +26,7 @@ func TestPolicies(t *testing.T) {
 			t.Errorf("%s %s: %+v, want %+v", tc.kind, tc.engine, got, tc.want)
 		}
 	}
-	if e := Apply(DefaultPolicies(), kind.RMV, "MaterializedView"); e.Replicas != ReplicasOne || !e.Exempts("on_cluster") {
+	if e := Apply(DefaultPolicies(), kind.RMV, "MaterializedView"); e.Replicas != ReplicasOne || !e.Allows("on_cluster") {
 		t.Errorf("default rmv policy: %+v", e)
 	}
 	groups := []Group{{Path: "kafka", Tags: []string{"external"}}, {Path: "/a/b/", Tags: []string{"x"}}}

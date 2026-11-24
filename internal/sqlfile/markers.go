@@ -65,6 +65,43 @@ func parseMarker(comment string) (Annotation, string) {
 	return "", ""
 }
 
+// Allow is an exception: `-- +modhouse allow <rule>[, <rule>…]: <reason>` before a
+// statement says that the rules are not checked on it, and why.
+type Allow struct {
+	Rules  []string
+	Reason string
+	Line   int
+}
+
+// ParseAllow reads an exception from a comment token; false when it is not one. A
+// missing reason leaves Reason empty and a missing colon leaves Rules empty: the rule
+// section_markers reports both.
+func ParseAllow(t Token) (Allow, bool) {
+	if t.Kind != Comment {
+		return Allow{}, false
+	}
+	body, line := commentBody(t.Text)
+	fields := strings.Fields(body)
+	if !line || len(fields) < 2 || fields[0] != familyModhouse || !strings.EqualFold(fields[1], wordAllow) {
+		return Allow{}, false
+	}
+	_, rest, _ := strings.Cut(body, fields[1])
+	names, reason, ok := strings.Cut(rest, ":")
+	a := Allow{Line: t.Line, Reason: strings.TrimSpace(reason)}
+	if !ok {
+		return a, true
+	}
+	for n := range strings.SplitSeq(names, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			a.Rules = append(a.Rules, n)
+		}
+	}
+
+	return a, true
+}
+
+const wordAllow = "allow"
+
 // MarkerError is a malformed section marker of a SQL file: run as written, the statements
 // of Down could run as Up.
 type MarkerError struct {
@@ -231,7 +268,8 @@ func isSectionWord(w string) bool {
 // SameStatements reports whether two versions of a migration differ only cosmetically:
 // the statements of Up and of Down are equal token by token (comments, whitespace and
 // the family of the section markers aside) and no annotation such as `-- +modhouse
-// alias` changed (docs/spec/MODULE_FORMAT.md, "Versioned migrations").
+// alias` changed; an exception (allow) is cosmetic (docs/spec/MODULE_FORMAT.md,
+// "Versioned migrations").
 func SameStatements(a, b string) bool {
 	sa, sb := Statements(a), Statements(b)
 	if len(sa) != len(sb) || !slices.Equal(annotations(a), annotations(b)) {
@@ -252,7 +290,8 @@ func SameStatements(a, b string) bool {
 }
 
 // annotations are the `-- +modhouse` comments that are not section markers (alias,
-// breaking, allow), with their words normalized.
+// breaking), with their words normalized. An exception (allow) changes nothing that
+// runs: adding one to an applied migration is cosmetic.
 func annotations(src string) []string {
 	var out []string
 	for _, t := range Lex(src) {
@@ -263,6 +302,9 @@ func annotations(src string) []string {
 			continue
 		}
 		body, line := commentBody(t.Text)
+		if _, allow := ParseAllow(t); allow {
+			continue
+		}
 		if fields := strings.Fields(body); line && len(fields) > 0 && fields[0] == familyModhouse {
 			out = append(out, strings.Join(fields, " "))
 		}

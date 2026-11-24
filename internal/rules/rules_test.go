@@ -158,7 +158,7 @@ func TestPolicyExemption(t *testing.T) {
 	c := &Context{
 		Project: p,
 		Policies: append(project.DefaultPolicies(), project.Policy{
-			Match: project.Selector{Engine: []string{"Memory"}}, Exempt: []string{"on_cluster", "idempotent_ddl"},
+			Match: project.Selector{Engine: []string{"Memory"}}, Allow: []string{"on_cluster", "idempotent_ddl"},
 		}),
 		Cluster: true,
 	}
@@ -405,7 +405,7 @@ func TestMaterializeAfterAdd(t *testing.T) {
 	head["a/migrations/20260104000000_n.sql"] = file("CREATE TABLE IF NOT EXISTS n (x UInt8) ENGINE = MergeTree ORDER BY x;\n" +
 		"ALTER TABLE n ADD INDEX IF NOT EXISTS ni x TYPE minmax")
 	policies := append(project.DefaultPolicies(), project.Policy{
-		Match: project.Selector{Engine: []string{"Memory"}}, Exempt: []string{"materialize_after_add"},
+		Match: project.Selector{Engine: []string{"Memory"}}, Allow: []string{"materialize_after_add"},
 	})
 	c := &Context{Project: load(t, head), Base: load(t, base), Policies: policies}
 	vs := Run(c, []Rule{materializeAfterAdd{}})
@@ -512,5 +512,44 @@ func TestStreamErrors(t *testing.T) {
 	}
 	if want := []string{"k_none.sql", "k_zero.sql"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// TestAllow: an exception on the line before a statement of a migration drops the
+// violations of its rules on that statement, not on the next one nor of other rules; a
+// project error cannot be allowed; a malformed, misplaced or unknown exception is a
+// project error (section_markers).
+func TestAllow(t *testing.T) {
+	p := load(t, fstest.MapFS{
+		"m/migrations/20260101000000_x.sql": file("-- +modhouse allow idempotent_ddl: created once by hand\n" +
+			"CREATE TABLE a (id UInt8)\n  ENGINE = Memory;\n" +
+			"CREATE TABLE b (id UInt8) ENGINE = Memory;\n" +
+			"-- +modhouse allow non_idempotent_statement, idempotent_ddl: a one-off fill\n" +
+			"INSERT INTO b SELECT '${UNDEFINED}';\n" +
+			"-- +modhouse allow variables: no\nSELECT 1;\n" +
+			"-- +modhouse allow on_clustr: typo\nSELECT 2;\n" +
+			"-- +modhouse allow idempotent_ddl\nSELECT 3;\n" +
+			"-- +modhouse allow idempotent_ddl:\nSELECT 4;\n" +
+			"-- +modhouse allow idempotent_ddl: at the end\n"),
+		"m/schema/c.sql": file("-- +modhouse allow idempotent_ddl: in a schema file\n" +
+			"CREATE TABLE IF NOT EXISTS c (id UInt8) ENGINE = Memory"),
+	})
+	vs := Run(&Context{Project: p}, withoutLock())
+	got := make([]string, 0, len(vs))
+	for _, v := range vs {
+		got = append(got, fmt.Sprintf("%s:%d %s", path.Base(v.Path), v.Line, v.Rule))
+	}
+	want := []string{
+		"20260101000000_x.sql:4 idempotent_ddl",
+		"20260101000000_x.sql:6 variables",
+		"20260101000000_x.sql:7 section_markers",
+		"20260101000000_x.sql:9 section_markers",
+		"20260101000000_x.sql:11 section_markers",
+		"20260101000000_x.sql:13 section_markers",
+		"20260101000000_x.sql:15 section_markers",
+		"c.sql:1 section_markers",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
 	}
 }

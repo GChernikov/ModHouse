@@ -1,6 +1,7 @@
 package sqlfile
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -101,10 +102,32 @@ func TestSameStatements(t *testing.T) {
 		{"a statement moved to Down", "ALTER TABLE t ADD COLUMN IF NOT EXISTS x UInt8;\n-- +goose Down\n-- +goose Up\nALTER TABLE t DROP COLUMN IF EXISTS x;\n", false},
 		{"Down removed", "ALTER TABLE t ADD COLUMN IF NOT EXISTS x UInt8;\n", false},
 		{"an alias added", "-- +modhouse alias 001_x.sql\n" + base, false},
+		{"an exception added", strings.Replace(base, "ALTER", "-- +modhouse allow idempotent_ddl: why\nALTER", 1), true},
 		{"a string literal", strings.Replace(base, "UInt8", "UInt8 DEFAULT 'a b'", 1), false},
 	} {
 		if got := SameStatements(base, tc.other); got != tc.same {
 			t.Errorf("%s: SameStatements = %v", tc.name, got)
 		}
+	}
+}
+
+// TestParseAllow: the rules and the reason of an exception; it belongs to the statement
+// after it.
+func TestParseAllow(t *testing.T) {
+	src := "-- +modhouse allow a, b : the reason: with a colon\nSELECT 1;\n-- +modhouse ALLOW c\nSELECT 2;\n" +
+		"SELECT 3 -- +modhouse allow d: inside\n;"
+	st := Statements(src)
+	if len(st) != 3 {
+		t.Fatalf("statements %d", len(st))
+	}
+	want := Allow{Rules: []string{"a", "b"}, Reason: "the reason: with a colon", Line: 1}
+	if len(st[0].Allow) != 1 || !reflect.DeepEqual(st[0].Allow[0], want) {
+		t.Errorf("first: %+v", st[0].Allow)
+	}
+	if len(st[1].Allow) != 1 || st[1].Allow[0].Rules != nil || st[1].Allow[0].Reason != "" {
+		t.Errorf("without a colon: %+v", st[1].Allow)
+	}
+	if len(st[2].Allow) != 0 {
+		t.Errorf("inside a statement: %+v", st[2].Allow)
 	}
 }

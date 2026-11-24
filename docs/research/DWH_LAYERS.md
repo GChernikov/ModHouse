@@ -202,7 +202,7 @@ Rule **`layer_order`** (static, `validate`, confirmed edges of `schema.lock`): a
 reads (`ref`, `dict`, `join_get`, `source`, `fires_on`, and `depends_on` of an RMV —
 waiting on a later layer is the same smell) only the layers `reads` allows it — by
 default its own and every earlier one in `order`. An edge to the object's own target is
-ignored (incremental MVs and RMVs read what they wrote); exemptions by policy (`exempt:
+ignored (incremental MVs and RMVs read what they wrote); `allow` of a policy (`allow:
 [layer_order]`). The message names both objects, their layers and the allowed ones.
 Distinct from `module_dependencies` (module boundaries, `depends_on`). `reads` replaces
 the `strict` flag considered first: a project may need "mart reads core" without "mart
@@ -231,7 +231,7 @@ lists them); parameters under the rule; everything env-expandable
 |---|---|---|---|
 | `aggregate_target` | an MV whose **outer** query aggregates writes into an aggregating engine (`*AggregatingMergeTree`, `*SummingMergeTree`, …): a plain MergeTree keeps one partial row per insert block. RMVs are exempt (a refresh reads the whole source) | the engine of the target and the `to` edge; **new fact** `aggregates` of an MV, recorded by refresh: the server's AST of the query (`EXPLAIN AST`: a `GROUP BY` of the outer `SELECT`) and its aggregate functions (`system.functions.is_aggregate`, combinators included) for an aggregate without `GROUP BY` | `engines` (added to the defaults) |
 | `stream_consumed` | a source stream (not a sink) is read by a view: one without is a dead consumer group or an unfinished change (`one_view_per_stream` checks at most one) | engine, `fires_on` / `to` edges | — |
-| `single_writer` | a table is the `TO` target of at most one view (unions written by several views made explicit by exemption); with `scope: raw` (merged from `raw_single_writer`, M0) only a raw table, written only by its view over a stream: other writers mix landing data with derived rows | `to` edges, the role raw | `scope` (`all` or `raw`) |
+| `single_writer` | a table is the `TO` target of at most one view (unions written by several views made explicit by `allow` of a policy); with `scope: raw` (merged from `raw_single_writer`, M0) only a raw table, written only by its view over a stream: other writers mix landing data with derived rows | `to` edges, the role raw | `scope` (`all` or `raw`) |
 | `naming` `forbidden` (was `forbidden_names`, M0) | no name matches a leftover pattern (the final schema only: a migration may use `_new` / `_old` on the way) | — (names only) | `forbidden` (default `tmp_*`, `bak_*`, `*_old`, `*_copy`, `*_bak`, `*_tmp`; `test_*` dropped: a business table `test_results`) |
 | `unread_objects` | a table or dictionary of a layer before the last, not public, is read by something in the project: a dead end is a forgotten object or a missing reader | confirmed edges of every lock of the project | `external` (names / patterns read from outside, e.g. by the application) |
 | `public_contract` | with `--base-ref` (`check`): an object of a `public` layer keeps its columns — none dropped or renamed, no type narrowed or changed incompatibly, a public object not dropped — unless the migration that does it is marked (`-- +modhouse breaking: <reason>`) | `system.columns` of the base and the head scratch installs (both already made by `check consistency`) | `allow` (changes treated as compatible, e.g. widening) |

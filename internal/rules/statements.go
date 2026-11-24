@@ -10,7 +10,9 @@ import (
 )
 
 // sectionMarkers: the section markers of every SQL file are well formed, so that the
-// statements of Down never run as Up (a project error).
+// statements of Down never run as Up, and so are its exceptions (-- +modhouse allow):
+// on a statement of a migration, naming rules that exist, with a reason (a project
+// error).
 type sectionMarkers struct{}
 
 func (sectionMarkers) Name() string { return "section_markers" }
@@ -18,14 +20,78 @@ func (sectionMarkers) Name() string { return "section_markers" }
 func (sectionMarkers) Check(c *Context) []Violation {
 	var out []Violation
 	for _, m := range c.Project.Modules {
+		schema := make(map[string]bool)
+		for _, f := range m.Schema {
+			schema[f.Path] = true
+		}
 		for _, f := range m.SQLFiles() {
 			for _, e := range sqlfile.MarkerErrors(string(f.Content)) {
 				out = append(out, Violation{Module: m.Name, Path: f.Path, Line: e.Line, Message: e.Message})
+			}
+			for line, msg := range c.allowErrors(f, schema[f.Path]) {
+				out = append(out, Violation{Module: m.Name, Path: f.Path, Line: line, Message: msg})
 			}
 		}
 	}
 
 	return out
+}
+
+// allowErrors returns what is wrong with the exceptions of a file, by line.
+func (c *Context) allowErrors(f *project.File, schema bool) map[int]string {
+	attached := make(map[int]bool)
+	for _, s := range c.Statements(f) {
+		for _, a := range s.Allow {
+			attached[a.Line] = true
+		}
+	}
+	out := make(map[int]string)
+	for _, t := range sqlfile.Lex(string(f.Content)) {
+		a, ok := sqlfile.ParseAllow(t)
+		if !ok {
+			continue
+		}
+		if msg := allowProblem(a, schema, attached[a.Line]); msg != "" {
+			out[a.Line] = msg
+		}
+	}
+
+	return out
+}
+
+// allowProblem says what is wrong with an exception ("": nothing).
+func allowProblem(a sqlfile.Allow, schema, attached bool) string {
+	const form = "write -- +modhouse allow <rule>[, <rule>…]: <reason>"
+	switch {
+	case schema:
+		return "an exception goes on a statement of a migration: schema refresh rewrites a schema file; " +
+			"allow the rule for the object by a policy (allow: [<rule>])"
+	case len(a.Rules) == 0:
+		return "an exception without rules: " + form
+	case a.Reason == "":
+		return "an exception without a reason: " + form
+	case !attached:
+		return "an exception before no statement: write it on the line before the statement"
+	}
+	for _, r := range a.Rules {
+		if msg := allowedRule(r); msg != "" {
+			return msg
+		}
+	}
+
+	return ""
+}
+
+// allowedRule says why a rule cannot be named in an exception ("": it can).
+func allowedRule(name string) string {
+	switch {
+	case IsProjectError(name):
+		return name + " is a project error: it is certain to fail, an exception cannot allow it"
+	case !IsRule(name):
+		return "unknown rule " + name + " in an exception"
+	}
+
+	return ""
 }
 
 // unclosedQuoteOrComment: no string, quoted identifier or block comment of an SQL file
@@ -108,7 +174,7 @@ func (onCluster) Check(c *Context) []Violation {
 func (c *Context) onClusterExempt() map[string]bool {
 	exempt := make(map[string]bool)
 	for _, sf := range c.SchemaFiles() {
-		if c.Effect(sf).Exempts(project.RuleOnCluster) {
+		if c.Effect(sf).Allows(project.RuleOnCluster) {
 			for _, obj := range objectNames(c, sf.File) {
 				exempt[obj.name] = true
 			}
@@ -120,7 +186,7 @@ func (c *Context) onClusterExempt() map[string]bool {
 				if cr, ok := sqlfile.ParseCreate(s); ok {
 					k, engine := sqlfile.Source(cr, s.Text())
 					exempt[cr.Name] = exempt[cr.Name] ||
-						project.Apply(c.Policies, k, engine).Exempts(project.RuleOnCluster)
+						project.Apply(c.Policies, k, engine).Allows(project.RuleOnCluster)
 				}
 			}
 		}

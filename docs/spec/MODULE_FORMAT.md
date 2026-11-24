@@ -96,14 +96,14 @@ Policies select objects by kind and engine (CONFIG.md, `policies`) and give them
 | Attribute | Meaning |
 |---|---|
 | `tags` | free-form tags; used by `--skip-tag` |
-| `exempt` | names of rules not applied to the object's file |
+| `allow` | names of rules not checked on the object's file (rules that exist; not project errors) |
 | `replicas` | `all` (default), `one` or `one_per_shard`: where the object exists in cluster topology (`verify`) |
 
 Default policies, which every project has (configured ones are added after them):
 
 | Match | Effect |
 |---|---|
-| kind `rmv` | `replicas: one`, `exempt: [on_cluster]` |
+| kind `rmv` | `replicas: one`, `allow: [on_cluster]` |
 | engine `Kafka`, `RabbitMQ`, `NATS`, `FileLog`, `S3Queue`, `AzureQueue` | `tags: [external]` |
 
 `rmv` defaults to `replicas: one`: RMVs are created without `ON CLUSTER` and run on a
@@ -146,9 +146,9 @@ define order.
   `DROP`, `RENAME`, `TRUNCATE`, `EXCHANGE`, `ATTACH`, `DETACH`, `OPTIMIZE`, `DELETE`,
   `UPDATE`, `UNDROP`, `SYSTEM`, `GRANT`, `REVOKE`, `KILL`, `BACKUP`, `RESTORE` — the list
   is pinned by a test against the server on every supported version) has an `ON CLUSTER
-  <name>` clause unless the object is exempt from `on_cluster` by a policy (rule
-  `on_cluster`, in schema files and migrations; a statement of a migration about an
-  exempt object — of a schema file, or created by a migration — is exempt too). The
+  <name>` clause unless a policy allows `on_cluster` for the object (rule
+  `on_cluster`, in schema files and migrations; a statement of a migration about
+  such an object — of a schema file, or created by a migration — is not checked either). The
   commands of a refreshable view, `SYSTEM REFRESH | WAIT | STOP | START | CANCEL
   VIEW[S]`, take no `ON CLUSTER` (the server refuses it in either place). The clause is found by the lexer at parenthesis depth 0 before the query
   of the statement; keywords in comments and string literals and `ON cluster = …` of a
@@ -301,7 +301,8 @@ diff of the two canonical texts (`-` schema.lock, `+` live).
   **cosmetic edit** (comments, whitespace, `-- +goose` markers rewritten as
   `-- +modhouse`) passes, `status` does not report it and `install` goes on. A change of
   any token, of the section of a statement, or of an annotation (`-- +modhouse alias`,
-  `breaking`, `allow`) is an **error**: reported by `status`, and `install` refuses to run
+  `breaking`) is an **error**; an exception (`-- +modhouse allow`) changes nothing that
+  runs, so adding or changing one is cosmetic. An edit is an **error**: reported by `status`, and `install` refuses to run
   until it is reverted (fixes go into a new migration, or `reapply` where rollback is
   allowed). `reapply` refuses a migration whose statements did not change, before any
   statement: its Down would run for nothing and could drop data.
@@ -338,6 +339,26 @@ ALTER TABLE ...
 - The line is part of the file (checksum, `content`); every event of the migration
   records the alias in `alias` (STATE_TABLES.md).
 - Taking a database over from the previous migrator: CLI.md, "adopt".
+
+### Exceptions
+
+A statement of a migration on which a rule is not checked says so on the line before
+it, with the reason:
+
+```sql
+-- +modhouse allow non_idempotent_statement: a one-off fill of a new table
+INSERT INTO orders_daily SELECT … FROM orders;
+```
+
+- It names one or more rules (`allow a, b: <reason>`), which must exist, and a reason
+  after the colon. A project error cannot be allowed: it is certain to fail.
+- It applies to the one statement after it: the violations of those rules on its lines
+  are dropped. A violation of the file as a whole (a line of 0) is not.
+- Only in migrations: a schema file is rewritten by `schema refresh`, so a rule is
+  allowed there for a kind of object by `allow` of a policy (above).
+- A malformed one — without rules or a reason, naming an unknown rule or a project
+  error, before no statement, in a schema file — is a project error
+  (`section_markers`).
 
 ### Views, dictionaries and reference data
 

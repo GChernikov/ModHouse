@@ -91,7 +91,7 @@ policies:                # optional; added after the defaults of MODULE_FORMAT.m
       kind: [string]     # table, view, mv, rmv, dict, function, other
       engine: [string]   # engine name patterns (path.Match), e.g. "*MergeTree"
     tags: [string]       # for --skip-tag; propagate to what references the object
-    exempt: [string]     # rule names not applied to the object's file
+    allow: [string]      # rules not checked on the object's file (not project errors)
     replicas: all | one | one_per_shard  # where the object exists in cluster topology;
                          # one: one copy in the cluster; last match wins
 
@@ -274,7 +274,10 @@ way). `one_view_per_stream` reads the `fires_on` edges of `schema.lock`
 consistency`, and the module stays consistent. `no_foreign_writes` and `module_visibility` are not
 implemented yet: only `disabled` is accepted for them. A rule name that is not built in,
 a level other than the three and a key other than `level` and the rule's parameters are
-config errors; `enabled` is refused with the hint to use `level`.
+config errors; `enabled` is refused with the hint to use `level`. A rule is not
+checked where an exception says so: `allow` of a policy for a kind of object, or
+`-- +modhouse allow <rule>: <reason>` on a statement of a migration (MODULE_FORMAT.md,
+"Exceptions"); a rule name there that does not exist, or a project error, is an error.
 
 **Layers** (`layers`, docs/research/DWH_LAYERS.md). The layer of an object comes from
 what the server told `schema refresh` (`schema.lock`) and from its name:
@@ -312,7 +315,7 @@ may come from env: `aggregate_target: "${MODHOUSE_MODEL_CHECKS}"`). They read `s
 |---|---|---|
 | `aggregate_target` | an MV whose outer query aggregates (`aggregates` of the lock) writes into an aggregating engine; RMVs, sinks, pass-throughs and Distributed targets are not checked | `engines`: added to `*AggregatingMergeTree`, `*SummingMergeTree` |
 | `stream_consumed` | a stream that is a source is read by a materialized view | — |
-| `single_writer` | a table (not a sink or pass-through) is the target of at most one view; a deliberate union is exempted by a policy. With `scope: raw` only a raw table: written by a view over a stream, it is written by no other view | `scope`: `all` or `raw` (`all`) |
+| `single_writer` | a table (not a sink or pass-through) is the target of at most one view; a deliberate union is allowed by a policy. With `scope: raw` only a raw table: written by a view over a stream, it is written by no other view | `scope`: `all` or `raw` (`all`) |
 | `unread_objects` | a table or dictionary of a layer before the last and not public, not a source, sink or pass-through, is read by something of the project (a confirmed reference; the destination of a `Distributed` or `Buffer` table is read through it); needs a lock in every module | `external`: name patterns read from outside (the application) |
 | `stream_errors` | a stream that is a source sets its error mode (`kafka_handle_error_mode`, `rabbitmq_handle_error_mode`, `nats_handle_error_mode`, `handle_error_mode` of FileLog) to anything but `default`, or a number of broken messages to skip (`kafka_skip_broken_messages`, `rabbitmq_skip_broken_messages`, `nats_skip_broken_messages`) other than 0 | `engines` (`Kafka`, `RabbitMQ`, `NATS`, `FileLog`) |
 | `public_documented` | a table, view or dictionary of a public layer has a `COMMENT`, and each of its columns too | `columns` (`true`) |

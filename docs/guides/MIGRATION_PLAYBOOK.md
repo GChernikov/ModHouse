@@ -151,7 +151,8 @@ ALTER TABLE orders ON CLUSTER '{cluster}'
 so plan for the time on a large table, and a re-run materializes again. Rule
 `materialize_after_add` (`lint --base-ref`, `modhouse check`; a warning by default)
 names an `ADD` without its `MATERIALIZE` in the new migrations, unless they create the
-table too. Exempt the table by a policy when leaving the old data unindexed is
+table too. Allow the rule for the table by a policy, or for the statement with
+`-- +modhouse allow materialize_after_add: <reason>`, when leaving the old data unindexed is
 deliberate.
 
 ## Change the query of a materialized view

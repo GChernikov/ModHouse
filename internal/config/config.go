@@ -82,11 +82,12 @@ type State struct {
 	LockTable     string `yaml:"lock_table"`
 }
 
-// Policy applies to the objects its match selects (added to the default policies).
+// Policy applies to the objects its match selects (added to the default policies);
+// allow names the rules not checked on their files.
 type Policy struct {
 	Match    Match    `yaml:"match"`
 	Replicas string   `yaml:"replicas"`
-	Exempt   []string `yaml:"exempt"`
+	Allow    []string `yaml:"allow"`
 	Tags     []string `yaml:"tags"`
 }
 
@@ -561,6 +562,15 @@ func (c *Config) checkPolicies() []error {
 		for _, e := range p.Match.Engine {
 			if _, err := path.Match(e, ""); err != nil {
 				errs = append(errs, fmt.Errorf("%w: policies[%d]: engine pattern %q: %w", ErrInvalid, i, e, err))
+			}
+		}
+		for _, r := range p.Allow {
+			switch {
+			case rules.IsProjectError(r):
+				errs = append(errs, fmt.Errorf("%w: policies[%d]: allow: %s is a project error, it cannot be allowed",
+					ErrInvalid, i, r))
+			case !rules.IsRule(r):
+				errs = append(errs, fmt.Errorf("%w: policies[%d]: allow: unknown rule %q", ErrInvalid, i, r))
 			}
 		}
 	}

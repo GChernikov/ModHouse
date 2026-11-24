@@ -86,9 +86,10 @@ type Context struct {
 	// Levels are the levels the project sets, by rule; the others have DefaultLevel.
 	Levels map[string]Level
 
-	stmts map[string][]sqlfile.Statement
-	model *model
-	notes []string
+	stmts  map[string][]sqlfile.Statement
+	allows map[string][]sqlfile.Statement // statements with exceptions, by path
+	model  *model
+	notes  []string
 }
 
 // Statements returns the parsed statements of a file (cached).
@@ -198,6 +199,13 @@ func ProjectErrors() []Rule {
 	}
 }
 
+// IsRule reports whether name is a rule with a level (All, or the database-level
+// module_dependencies).
+func IsRule(name string) bool {
+	return name == project.RuleModuleDependencies ||
+		slices.ContainsFunc(All(), func(r Rule) bool { return r.Name() == name })
+}
+
 // IsProjectError reports whether name is a project error.
 func IsProjectError(name string) bool {
 	return slices.ContainsFunc(ProjectErrors(), func(r Rule) bool { return r.Name() == name })
@@ -269,7 +277,10 @@ func Run(c *Context, rules []Rule) []Violation {
 			if c.Selected != nil && v.Module != "" && !c.Selected[v.Module] {
 				continue
 			}
-			if p, ok := exempt[v.Path]; ok && p.Exempts(v.Rule) {
+			if p, ok := exempt[v.Path]; ok && p.Allows(v.Rule) {
+				continue
+			}
+			if !IsProjectError(v.Rule) && c.allowed(v) {
 				continue
 			}
 			out = append(out, v)
@@ -298,6 +309,35 @@ func (c *Context) level(rule string) Level {
 	}
 
 	return DefaultLevel(rule)
+}
+
+// allowed reports whether an exception of the statement of a migration at the line of
+// the violation allows its rule.
+func (c *Context) allowed(v Violation) bool {
+	if c.allows == nil {
+		c.allows = make(map[string][]sqlfile.Statement)
+		for _, m := range c.Project.Modules {
+			for _, mig := range m.Migrations {
+				for _, s := range c.Statements(&mig.File) {
+					if len(s.Allow) > 0 {
+						c.allows[mig.Path] = append(c.allows[mig.Path], s)
+					}
+				}
+			}
+		}
+	}
+	for _, s := range c.allows[v.Path] {
+		if v.Line < s.Line || v.Line > s.EndLine() {
+			continue
+		}
+		for _, a := range s.Allow {
+			if slices.Contains(a.Rules, v.Rule) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // exemptions maps the path of every schema file to the effect of the policies.

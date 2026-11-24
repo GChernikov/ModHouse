@@ -107,6 +107,9 @@ func TestParseErrors(t *testing.T) {
 		"bad replicas":    {"policies: [{match: {kind: [rmv]}, replicas: two}]", "replicas"},
 		"bad kind":        {"policies: [{match: {kind: [source]}, tags: [x]}]", `unknown kind "source"`},
 		"bad engine":      {"policies: [{match: {engine: ['[']}, tags: [x]}]", "engine pattern"},
+		"allow typo":      {"policies: [{match: {kind: [view]}, allow: [on_clustr]}]", `allow: unknown rule "on_clustr"`},
+		"allow error":     {"policies: [{match: {kind: [view]}, allow: [no_set]}]", "no_set is a project error"},
+		"exempt":          {"policies: [{match: {kind: [view]}, exempt: [on_cluster]}]", "exempt"},
 		"naming standard": {"naming: {standard: acme}", `unknown standard "acme"`},
 		"naming kind":     {"naming: {kinds: {source: 's_*'}}", `naming.kinds: unknown key "source"`},
 		"naming role":     {"naming: {roles: {sink: 's_*'}}", `naming.roles: unknown key "sink"`},
@@ -240,7 +243,7 @@ func TestHTTPDSNRefused(t *testing.T) {
 	}
 }
 
-// TestOptionsCarryPolicies: policies of the config reach the engine; an exempt rule is
+// TestOptionsCarryPolicies: policies of the config reach the engine; an allowed rule is
 // not applied to the files of the objects the policy matches, and only to them.
 func TestOptionsCarryPolicies(t *testing.T) {
 	fsys := fstest.MapFS{
@@ -273,7 +276,7 @@ func TestOptionsCarryPolicies(t *testing.T) {
 	if got := violations("connection: {dsn: x}\n"); strings.Join(got, " ") != "core/schema/m.sql core/schema/t.sql" {
 		t.Fatalf("without the policy: %v", got)
 	}
-	got := violations("connection: {dsn: x}\npolicies:\n  - match: {engine: [Memory]}\n    exempt: [idempotent_ddl]\n")
+	got := violations("connection: {dsn: x}\npolicies:\n  - match: {engine: [Memory]}\n    allow: [idempotent_ddl]\n")
 	if strings.Join(got, " ") != "core/schema/m.sql" {
 		t.Fatalf("with the policy: %v", got)
 	}

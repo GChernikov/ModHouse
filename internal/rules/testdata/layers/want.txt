@@ -1,7 +1,7 @@
-core/schema/agg_plain.sql:1: [single_writer] agg_plain is written by 2 views (mv_agg_plain, mv_lookup): if it is a union on purpose, exempt it from single_writer by a policy
+core/schema/agg_plain.sql:1: [single_writer] agg_plain is written by 2 views (mv_agg_plain, mv_lookup): if it is a union on purpose, allow single_writer for it by a policy
 core/schema/agg_plain.sql:1: [unread_objects] table agg_plain (layer core) is read by nothing in the project: drop it, or list it in rules.unread_objects.external if something outside reads it
 core/schema/agg_sum.sql:1: [unread_objects] table agg_sum (layer core) is read by nothing in the project: drop it, or list it in rules.unread_objects.external if something outside reads it
-core/schema/balances.sql:1: [single_writer] balances is written by 2 views (mv_balances_a, mv_balances_b): if it is a union on purpose, exempt it from single_writer by a policy
+core/schema/balances.sql:1: [single_writer] balances is written by 2 views (mv_balances_a, mv_balances_b): if it is a union on purpose, allow single_writer for it by a policy
 core/schema/dict_orders.sql:1: [unread_objects] dict dict_orders (layer core) is read by nothing in the project: drop it, or list it in rules.unread_objects.external if something outside reads it
 core/schema/kafka_orders.sql:1: [stream_errors] stream kafka_orders (engine Kafka) does not set kafka_handle_error_mode: one message it cannot parse stops its consumer; set it to 'stream' and keep the errors with a view over _error
 core/schema/kafka_unread.sql:1: [stream_consumed] stream kafka_unread (engine Kafka) is read by no materialized view and written by none: nothing consumes it
@@ -9,7 +9,7 @@ core/schema/mv_agg_plain.sql:1: [aggregate_target] materialized view mv_agg_plai
 core/schema/mv_backfill.sql:1: [layer_order] mv mv_backfill (layer raw) reads orders_history (layer core, fires_on); layer raw may read source, raw
 core/schema/orders_dist.sql:1: [unread_objects] table orders_dist (layer core) is read by nothing in the project: drop it, or list it in rules.unread_objects.external if something outside reads it
 core/schema/raw_events.sql:1: [unread_objects] table raw_events (layer raw) is read by nothing in the project: drop it, or list it in rules.unread_objects.external if something outside reads it
-core/schema/raw_orders.sql:1: [single_writer] raw_orders is written by 2 views (mv_backfill, mv_raw_orders): if it is a union on purpose, exempt it from single_writer by a policy
+core/schema/raw_orders.sql:1: [single_writer] raw_orders is written by 2 views (mv_backfill, mv_raw_orders): if it is a union on purpose, allow single_writer for it by a policy
 core/schema/tmp_scratch.sql:1: [naming] tmp_scratch matches "tmp_*", a mark of a leftover object (naming.forbidden)
 core/schema/tmp_scratch.sql:1: [unread_objects] table tmp_scratch (layer core) is read by nothing in the project: drop it, or list it in rules.unread_objects.external if something outside reads it
 core/schema/v_core_bad.sql:1: [layer_order] view v_core_bad (layer core) reads payments (layer mart, ref); layer core may read source, raw, core

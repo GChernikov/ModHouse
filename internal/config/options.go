@@ -58,7 +58,7 @@ func (c *Config) Options() []engine.Option {
 	for _, p := range c.Policies {
 		opts = append(opts, engine.WithPolicies(engine.Policy{
 			Match:    engine.Selector{Kind: p.Match.Kind, Engine: p.Match.Engine},
-			Replicas: engine.Replicas(p.Replicas), Exempt: p.Exempt, Tags: p.Tags,
+			Replicas: engine.Replicas(p.Replicas), Allow: p.Allow, Tags: p.Tags,
 		}))
 	}
 	for _, dir := range slices.Sorted(maps.Keys(c.Groups)) {

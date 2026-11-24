@@ -256,7 +256,7 @@ func (r materializeAfterAdd) Check(c *Context) []Violation {
 	}
 	exempt := make(map[string]bool)
 	for _, sf := range c.SchemaFiles() {
-		if c.Effect(sf).Exempts(r.Name()) {
+		if c.Effect(sf).Allows(r.Name()) {
 			exempt[sf.File.Stem()] = true
 		}
 	}
@@ -277,7 +277,7 @@ func (r materializeAfterAdd) Check(c *Context) []Violation {
 				Message: fmt.Sprintf("ADD %s %s on %s without MATERIALIZE %s %s: the %s covers only the parts "+
 					"written after it, and queries over the existing data do not use it until the parts merge; "+
 					"add ALTER TABLE %s MATERIALIZE %s %s (a mutation that rewrites the parts: plan its duration "+
-					"on a large table), or exempt the table from the rule by a policy",
+					"on a large table), or allow the rule for the table by a policy",
 					a.target, a.name, a.table, a.target, a.name, strings.ToLower(a.target), a.table, a.target, a.name),
 			})
 		}

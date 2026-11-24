@@ -32,6 +32,18 @@ type Statement struct {
 	Tokens  []Token
 	Line    int // line of the first token
 	Section Section
+	// Allow are the exceptions written before the statement (`-- +modhouse allow`).
+	Allow []Allow
+}
+
+// EndLine returns the line of the last token of the statement.
+func (s Statement) EndLine() int {
+	if len(s.Tokens) == 0 {
+		return s.Line
+	}
+	t := s.Tokens[len(s.Tokens)-1]
+
+	return t.Line + strings.Count(t.Text, "\n")
 }
 
 // Keyword returns the upper-cased i-th token if it is a word, otherwise "".
@@ -63,18 +75,25 @@ func Statements(src string) []Statement {
 		cur     []Token
 		section = Up
 		inBlock bool
+		allow   []Allow // of the next statement
 	)
 	flush := func() {
 		for len(cur) > 0 && cur[len(cur)-1].Is(";") {
 			cur = cur[:len(cur)-1]
 		}
 		if len(cur) > 0 {
-			out = append(out, Statement{Tokens: cur, Line: cur[0].Line, Section: section})
+			out = append(out, Statement{Tokens: cur, Line: cur[0].Line, Section: section, Allow: allow})
+			allow = nil
 		}
 		cur = nil
 	}
 
 	for _, t := range Lex(src) {
+		if a, ok := ParseAllow(t); ok && len(cur) == 0 {
+			allow = append(allow, a)
+
+			continue
+		}
 		if t.Kind == Comment {
 			switch ParseAnnotation(t.Text) {
 			case AnnotationUp:
