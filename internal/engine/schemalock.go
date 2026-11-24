@@ -12,8 +12,9 @@ import (
 // checkLocks compares every schema object of modules (not skipped by tag) with
 // schema.lock of its module (docs/spec/CLI.md, "adopt", step 3): the canonical DDL of
 // the live object with the canonical DDL of the lock entry, its placeholders expanded
-// with the vars of this environment and formatted by this server.
-func (r *run) checkLocks(ctx context.Context, modules []string) error {
+// with the vars of this environment and formatted by this server. With only, just the
+// objects it holds are compared (those that exist), and a missing lock is not reported.
+func (r *run) checkLocks(ctx context.Context, modules []string, only map[string]bool) error {
 	k, err := ddl.NewCanonicalizer(ctx, r.e.db, nil)
 	if err != nil {
 		return err
@@ -28,32 +29,25 @@ func (r *run) checkLocks(ctx context.Context, modules []string) error {
 			return m.LockErr
 		}
 		if m.Lock == nil {
-			lockErr.NoLock = append(lockErr.NoLock, name)
+			if only == nil {
+				lockErr.NoLock = append(lockErr.NoLock, name)
+			}
 
 			continue
 		}
 		for _, o := range r.moduleObjects(m) {
+			if only != nil && !only[o.name] {
+				continue
+			}
 			entry, ok := m.Lock.Objects[o.name]
 			if !ok {
 				lockErr.Mismatched = append(lockErr.Mismatched, name+"/"+o.name+" (not in schema.lock)")
 
 				continue
 			}
-			raw, err := ddl.ShowCreate(ctx, r.e.db, o.name)
+			d, err := r.compareLockEntry(ctx, k, name, o.name, entry.DDL)
 			if err != nil {
 				return err
-			}
-			live, err := k.Canonical(ctx, raw)
-			if err != nil {
-				return fmt.Errorf("%s: %w", o.name, err)
-			}
-			want, err := r.e.lockDDL(ctx, k, entry.DDL)
-			if err != nil {
-				return fmt.Errorf("schema.lock of %s, %s: %w", name, o.name, err)
-			}
-			d, err := compareDDL(ctx, k, name+"/"+o.name, want, live)
-			if err != nil {
-				return fmt.Errorf("%s: %w", o.name, err)
 			}
 			if d != nil {
 				lockErr.Mismatched = append(lockErr.Mismatched, d.Object)
@@ -66,6 +60,30 @@ func (r *run) checkLocks(ctx context.Context, modules []string) error {
 	}
 
 	return nil
+}
+
+// compareLockEntry compares the live object of module with its schema.lock entry; nil
+// when they agree.
+func (r *run) compareLockEntry(ctx context.Context, k *ddl.Canonicalizer, module, object, entry string,
+) (*DDLDiff, error) {
+	raw, err := ddl.ShowCreate(ctx, r.e.db, object)
+	if err != nil {
+		return nil, err
+	}
+	live, err := k.Canonical(ctx, raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", object, err)
+	}
+	want, err := r.e.lockDDL(ctx, k, entry)
+	if err != nil {
+		return nil, fmt.Errorf("schema.lock of %s, %s: %w", module, object, err)
+	}
+	d, err := compareDDL(ctx, k, module+"/"+object, want, live)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", object, err)
+	}
+
+	return d, nil
 }
 
 // lockDDL returns the canonical DDL of a schema.lock entry in this environment: its
@@ -93,5 +111,5 @@ func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
 	}
 	r.order = slices.DeleteFunc(r.order, func(n string) bool { return len(r.moduleObjects(r.p.Module(n))) == 0 })
 
-	return r.checkLocks(ctx, r.order)
+	return r.checkLocks(ctx, r.order, nil)
 }

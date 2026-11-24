@@ -310,6 +310,30 @@ func (e *SchemaLockError) Error() string {
 
 func (*SchemaLockError) finding() {}
 
+// BootstrapOverError is returned by Install before any change when a module to
+// bootstrap has objects that exist and differ from its schema.lock: the bootstrap
+// would record its migrations without running them. Unknown are installed modules of
+// the journal that have no files: one of them is likely the old name of the module.
+type BootstrapOverError struct {
+	Lock    *SchemaLockError
+	Unknown []string
+}
+
+func (e *BootstrapOverError) Error() string {
+	msg := "cannot bootstrap over existing objects: a bootstrap records the migrations without running them; " +
+		e.Lock.Error()
+	if len(e.Unknown) > 0 {
+		msg += "\nthe journal has installed modules without files: " + list(e.Unknown) +
+			"; a module renamed? Keep its name, or migrate the objects before the rename"
+	}
+
+	return msg
+}
+
+func (e *BootstrapOverError) Unwrap() error { return e.Lock }
+
+func (*BootstrapOverError) finding() {}
+
 // indent prefixes every line of s.
 func indent(s, prefix string) string {
 	return prefix + strings.ReplaceAll(s, "\n", "\n"+prefix)

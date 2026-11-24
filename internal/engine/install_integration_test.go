@@ -458,6 +458,60 @@ func TestRollbackAndReapply(t *testing.T) {
 	}
 }
 
+// TestBootstrapOverChangedObjects: a module renamed with a new migration in one release
+// counts as new, and its bootstrap would record the migration without running it: the
+// run stops before any statement, names the objects that differ from schema.lock and the
+// installed module of the journal without files. A bootstrap over objects that match the
+// lock (an interrupted bootstrap run again) and the removal of a module, also next to a
+// new module, pass.
+func TestBootstrapOverChangedObjects(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	install(t, f.engine(t))
+	events := f.events(t)
+
+	renamed := fstest.MapFS{}
+	for p, mf := range f.fs {
+		if after, ok := strings.CutPrefix(p, "core/"); ok {
+			p = "core2/" + after
+		}
+		renamed[p] = mf
+	}
+	delete(renamed, "core2/schema.lock")
+	renamed["reports/module.yaml"] = file("depends_on: [core2]\n")
+	renamed["core2/schema/01_table/users.sql"] = f.sql("CREATE TABLE IF NOT EXISTS users%s " +
+		"(id UInt64, name String, age UInt8) ENGINE = MergeTree ORDER BY id")
+	renamed["core2/migrations/20260105000000_age.sql"] = f.sql(
+		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS age UInt8")
+	f.fs, f.lockWritten = renamed, false
+	_, err := f.engine(t).Install(t.Context())
+	var over *engine.BootstrapOverError
+	if !errors.As(err, &over) || !engine.IsFinding(err) {
+		t.Fatalf("want BootstrapOverError, got %v", err)
+	}
+	want(t, "differing", over.Lock.Mismatched, []string{"core2/users"})
+	want(t, "modules without files", over.Unknown, []string{"core"})
+	want(t, "events", f.events(t), events)
+	if f.usersHas(t, "age") {
+		t.Fatal("a statement ran")
+	}
+
+	// Another release: reports removed, a module added whose table exists as its lock
+	// says (left by an interrupted bootstrap).
+	g := newFixture(t)
+	install(t, g.engine(t))
+	delete(g.fs, "reports/module.yaml")
+	delete(g.fs, "reports/migrations/20260103000000_daily.sql")
+	g.fs["extra/module.yaml"] = file("depends_on: [core]\n")
+	g.fs["extra/schema/extra_t.sql"] = g.sql("CREATE TABLE IF NOT EXISTS extra_t%s (id UInt64) " +
+		"ENGINE = MergeTree ORDER BY id")
+	g.lockWritten = false
+	g.exec(t, string(g.fs["extra/schema/extra_t.sql"].Data))
+	if p := install(t, g.engine(t)); p.Modules[len(p.Modules)-1].Action != engine.ActionBootstrap {
+		t.Fatalf("extra not bootstrapped: %+v", p.Modules)
+	}
+}
+
 // TestCosmeticEdit: comments, whitespace and the family of the markers of an applied
 // migration may change: install goes on, status does not report it, and reapply refuses
 // it (its Down would drop the table and its rows for nothing). A change of one token is

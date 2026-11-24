@@ -86,6 +86,9 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 		}
 		plan.Modules = append(plan.Modules, mp)
 	}
+	if err := r.checkBootstrap(ctx, snap, plan); err != nil {
+		return nil, err
+	}
 	if err := r.planObjects(plan, bootstrapped); err != nil {
 		return nil, err
 	}
@@ -102,6 +105,49 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 	}
 
 	return plan, errors.Join(errs...)
+}
+
+// checkBootstrap refuses, before any change, to bootstrap a module with schema files
+// over objects that already exist and differ from its schema.lock (docs/spec/CLI.md,
+// "install"): a bootstrap records the migrations without running them, so a module
+// renamed with a new migration would silently miss its change. What an interrupted
+// bootstrap created matches the lock, and a fresh database has nothing to compare.
+func (r *run) checkBootstrap(ctx context.Context, snap *snapshot, plan *Plan) error {
+	var modules []string
+	for _, mp := range plan.Modules {
+		if mp.Action == ActionBootstrap && mp.hasSchema {
+			modules = append(modules, mp.Name)
+		}
+	}
+	if len(modules) == 0 || snap.mode == ModeFresh {
+		return nil
+	}
+	existing, _, err := r.existingObjects(ctx, modules)
+	if err != nil {
+		return err
+	}
+	only := make(map[string]bool)
+	for _, objs := range existing {
+		for _, o := range objs {
+			only[o] = true
+		}
+	}
+	if len(only) == 0 {
+		return nil
+	}
+	err = r.checkLocks(ctx, modules, only)
+	var lockErr *SchemaLockError
+	if !errors.As(err, &lockErr) {
+		return err
+	}
+	out := &BootstrapOverError{Lock: lockErr}
+	for _, name := range snap.journal.Modules() {
+		if r.p.Module(name) == nil && snap.journal.Module(name).Installed() {
+			out.Unknown = append(out.Unknown, name)
+		}
+	}
+
+	return out
 }
 
 // planNew plans a module that is not installed: the rest of an adopt (resumeAdopt) or
@@ -328,7 +374,7 @@ func (r *run) adoptable(ctx context.Context, modules []string) error {
 	if len(missing) > 0 {
 		return &MissingObjectsError{Objects: flatten(modules, missing)}
 	}
-	if err := r.checkLocks(ctx, modules); err != nil {
+	if err := r.checkLocks(ctx, modules, nil); err != nil {
 		return fmt.Errorf("cannot adopt: %w", err)
 	}
 

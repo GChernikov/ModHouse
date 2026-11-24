@@ -151,7 +151,15 @@ modhouse install [selection] [--skip-tag T] [--dry-run [--show-values]] [--no-ve
    a warning. A user
    without access to those tables gets the error with the grants to add. `rollback`
    and `reapply` run the same preflight on the statements they execute.
-6. Per module in order: bootstrap (not installed): its passive objects and triggers in
+6. **Before any change**, every object that already exists in a module to bootstrap
+   (one with schema files, on a managed database) is compared with its `schema.lock`
+   entry, as `adopt` does: a difference → exit 2 with the diff, because the bootstrap
+   records the migrations without running them. When the journal holds an installed
+   module that has no files, the error names it as a likely rename. A fresh database has
+   nothing to compare; what an interrupted bootstrap created matches the lock; a module
+   removed on purpose stops nothing.
+
+   Per module in order: bootstrap (not installed): its passive objects and triggers in
    the order of `schema.lock` (by levels of the graph, `install.parallel` at a time:
    DESIGN.md, "Order"), its migrations recorded; or apply pending migrations
    (installed). Then **the tail** of the run: the initiators of the bootstrapped modules

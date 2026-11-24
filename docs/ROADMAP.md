@@ -269,6 +269,8 @@ which makes the levels and codes of the rules a public contract.
     - A module removed on purpose stops nothing, also next to a new module in one release.
     - Accepted when the rename above stops before any statement, and a re-run of an
       interrupted bootstrap and the removal of a module still pass.
+    - **Done 2026-11-24:** `BootstrapOverError` (exit 2), checked only on a managed
+      database and only for the objects that exist.
   - **Next: modhouse does not get in the way of `Distributed`** (decided 2026-11-23, 18
     valid schemas run through the whole cycle on 26.8, 2 shards × 2 replicas). A
     `Distributed` table is the user's design: modhouse fixes its own two defects and adds
