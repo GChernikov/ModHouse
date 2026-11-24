@@ -90,6 +90,9 @@ func TestRefreshFromHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if first.Lock.Migration != 20260101000000 {
+		t.Errorf("the lock records migration %d", first.Lock.Migration)
+	}
 	for _, df := range first.Files {
 		if df.Verbatim || !bytes.Equal(df.Content, fsys["m/schema/"+df.Path].Data) {
 			t.Errorf("%s:\n%s", df.Path, df.Content)
@@ -188,11 +191,15 @@ func TestRefreshFromHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The one error; the RENAMEs of the history are warnings (non_idempotent_statement).
-	errs := slices.DeleteFunc(slices.Clone(rep.Violations), func(v engine.Violation) bool {
-		return v.Level == engine.LevelWarning
-	})
-	if len(errs) != 1 || errs[0].Rule != "alter_of_templated_object" {
+	// The errors: the ALTER of c and the refresh it did not get; the RENAMEs of the
+	// history are warnings (non_idempotent_statement).
+	var errs []string
+	for _, v := range rep.Violations {
+		if v.Level == engine.LevelError {
+			errs = append(errs, v.Rule)
+		}
+	}
+	if !slices.Equal(errs, []string{"schema_lock_current", "alter_of_templated_object"}) {
 		t.Errorf("lint: %+v", rep.Violations)
 	}
 }

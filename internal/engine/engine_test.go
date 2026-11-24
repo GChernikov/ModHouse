@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -26,7 +27,7 @@ func project() fstest.MapFS {
 	return fstest.MapFS{
 		"core/schema/users.sql": file(
 			"CREATE TABLE IF NOT EXISTS users ON CLUSTER '{cluster}' (id UInt64) ENGINE = MergeTree ORDER BY id"),
-		"core/schema.lock":                        file("version: 5\nobjects:\n  users:\n    kind: table\n    file: users.sql\n    ddl: x\n"),
+		"core/schema.lock":                        file("version: 6\nobjects:\n  users:\n    kind: table\n    file: users.sql\n    ddl: x\n"),
 		"reports/module.yaml":                     file("depends_on: [core]\n"),
 		"reports/migrations/20260101000000_x.sql": file("SELECT '${BROKERS}'"),
 		"other/migrations/20260101000001_y.sql":   file("SELECT '${OTHER}'"),
@@ -227,5 +228,60 @@ func TestPlanEmpty(t *testing.T) {
 	p.Modules = append(p.Modules, &engine.ModulePlan{Action: engine.ActionBootstrap})
 	if p.Empty() {
 		t.Fatal("bootstrap plan is empty")
+	}
+}
+
+// TestRefreshChecksBase: schema refresh refuses, before it installs anything, a base ref
+// whose schema.lock leaves out a migration of the ref, and a base ref with a migration
+// HEAD does not have; a lock of the ref without the migration it includes is checked as
+// one that includes none.
+func TestRefreshChecksBase(t *testing.T) {
+	lock := func(migration string) *fstest.MapFile {
+		return file("version: 6\n" + migration + "objects:\n  t: {kind: table, file: t.sql, ddl: x}\n")
+	}
+	head := fstest.MapFS{
+		"m/schema/t.sql":                    file("CREATE TABLE IF NOT EXISTS t (id UInt8) ENGINE = Memory"),
+		"m/schema.lock":                     lock("migration: 20260102000000\n"),
+		"m/migrations/20260101000000_x.sql": file("SELECT 1"),
+		"m/migrations/20260102000000_y.sql": file("SELECT 1"),
+	}
+	for name, tc := range map[string]struct {
+		base fstest.MapFS
+		want string // "" when the base is accepted
+	}{
+		"base": {fstest.MapFS{
+			"m/schema/t.sql": head["m/schema/t.sql"], "m/schema.lock": lock("migration: 20260101000000\n"),
+			"m/migrations/20260101000000_x.sql": head["m/migrations/20260101000000_x.sql"],
+		}, ""},
+		"no modules": {fstest.MapFS{}, ""},
+		"lock behind": {fstest.MapFS{
+			"m/schema/t.sql": head["m/schema/t.sql"], "m/schema.lock": lock("migration: 20260101000000\n"),
+			"m/migrations/20260101000000_x.sql": head["m/migrations/20260101000000_x.sql"],
+			"m/migrations/20260102000000_y.sql": head["m/migrations/20260102000000_y.sql"],
+		}, "pick an earlier base ref"},
+		"no migration in the lock": {fstest.MapFS{
+			"m/schema/t.sql": head["m/schema/t.sql"], "m/schema.lock": lock(""),
+			"m/migrations/20260101000000_x.sql": head["m/migrations/20260101000000_x.sql"],
+		}, "up to 0, not 20260101000000"},
+		"ahead of HEAD": {fstest.MapFS{
+			"m/schema/t.sql": head["m/schema/t.sql"], "m/schema.lock": lock("migration: 20260103000000\n"),
+			"m/migrations/20260101000000_x.sql": head["m/migrations/20260101000000_x.sql"],
+			"m/migrations/20260103000000_z.sql": file("SELECT 1"),
+		}, "20260103000000_z.sql is at the base ref but not in HEAD"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, err := engine.New(nil, head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = eng.RefreshSchemas(context.Background(), engine.BaseFS(tc.base), engine.Modules("m"))
+			var be *engine.BaseRefError
+			switch {
+			case tc.want == "" && !errors.Is(err, engine.ErrNoDatabase):
+				t.Fatalf("accepted base: %v", err)
+			case tc.want != "" && (!errors.As(err, &be) || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

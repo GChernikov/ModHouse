@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
+	"path"
+	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/graph"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -25,20 +30,12 @@ import (
 // database.
 func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump, error) {
 	ro := newRunOptions(opts)
-	modules := ro.modules
-	if len(modules) == 0 {
-		p, err := e.Load()
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range p.Modules {
-			if len(m.SchemaFiles()) > 0 {
-				modules = append(modules, m.Name)
-			}
-		}
-		if len(modules) == 0 {
-			return nil, ErrNoSchema
-		}
+	modules, err := e.refreshModules(ro.modules)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.checkBase(ro.base, modules); err != nil {
+		return nil, err
 	}
 	owners := make(map[string]string)
 	var scripts []sqlfile.Script
@@ -92,6 +89,80 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 
 	return out, nil
+}
+
+// refreshModules returns the modules to refresh: those selected, else every module with
+// schema files (ErrNoSchema when there is none).
+func (e *Engine) refreshModules(selected []string) ([]string, error) {
+	if len(selected) > 0 {
+		return selected, nil
+	}
+	p, err := e.Load()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, m := range p.Modules {
+		if len(m.SchemaFiles()) > 0 {
+			out = append(out, m.Name)
+		}
+	}
+	if len(out) == 0 {
+		return nil, ErrNoSchema
+	}
+
+	return out, nil
+}
+
+// checkBase refuses a base whose schema is not a base for the migrations of HEAD, for
+// the modules with their dependencies: a module whose schema.lock at the base records
+// an older migration than its newest one at the base (the schema leaves it out, so it
+// would not run), and a migration at the base that HEAD does not have (its change would
+// be written into schema/ of HEAD without it). A lock of the base that cannot be read
+// is not checked.
+func (e *Engine) checkBase(base fs.FS, modules []string) error {
+	if base == nil {
+		return nil
+	}
+	head, err := e.Load()
+	if err != nil {
+		return err
+	}
+	bp, err := (&Engine{fsys: base, opts: e.opts}).Load()
+	if errors.Is(err, ErrNoModules) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("base: %w", err)
+	}
+	rep := &BaseRefError{}
+	closure := graph.Modules(head).Closure(modules...)
+	for _, name := range slices.Sorted(maps.Keys(closure)) {
+		bm, hm := bp.Module(name), head.Module(name)
+		if bm == nil || hm == nil {
+			continue
+		}
+		if l := bm.Lock; l != nil && bm.LockErr == nil && l.Migration < bm.LastMigration() {
+			rep.Problems = append(rep.Problems, fmt.Sprintf("module %s: schema.lock at the base ref includes "+
+				"migrations up to %d, not %d: its schema leaves that migration out; pick an earlier base ref",
+				name, l.Migration, bm.LastMigration()))
+		}
+		have := make(map[int64]bool, len(hm.Migrations))
+		for _, mig := range hm.Migrations {
+			have[mig.Version] = true
+		}
+		for _, mig := range bm.Migrations {
+			if !have[mig.Version] {
+				rep.Problems = append(rep.Problems, fmt.Sprintf("module %s: migration %s is at the base ref but "+
+					"not in HEAD: rebase the branch onto the base ref first", name, path.Base(mig.Path)))
+			}
+		}
+	}
+	if len(rep.Problems) > 0 {
+		return rep
+	}
+
+	return nil
 }
 
 // provenance is what schema refresh knows of the objects of its scratch install: the

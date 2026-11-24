@@ -1,4 +1,4 @@
-version: 5
+version: 6
 objects:
   payments: {kind: table, file: payments.sql, ddl: "CREATE TABLE payments (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
   mv_payments: {kind: mv, file: mv_payments.sql, after: {orders_history: fires_on, payments: to}, ddl: "CREATE MATERIALIZED VIEW mv_payments TO payments (`id` UInt64) AS SELECT id FROM orders_history"}

@@ -24,7 +24,7 @@ func TestLoadMultiModule(t *testing.T) {
 		"core/schema/Any Dir/y.sql":                 file("y"),
 		"core/schema/.hidden/h.sql":                 file("ignored"),
 		"core/schema/root.sql":                      file("r"),
-		"core/schema.lock":                          file("version: 5\n"),
+		"core/schema.lock":                          file("version: 6\n"),
 		"reports/module.yaml":                       file("name: rep\ndepends_on: [core]\nvisibility: private\n"),
 		"reports/migrations/20260101000000_.sql":    file("SELECT 1"),
 		"reports/migrations/20260101000001_a.b.sql": file("SELECT 2"),

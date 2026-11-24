@@ -446,5 +446,18 @@ func (e *ProofError) Error() string {
 
 func (*ProofError) finding() {}
 
+// BaseRefError is returned by schema refresh when the schema at its base ref is not a
+// base for the migrations of HEAD: it leaves out migrations of its own (schema.lock of
+// the ref records an older one), or it includes migrations HEAD does not have. Nothing
+// is installed.
+type BaseRefError struct {
+	Problems []string
+}
+
+func (e *BaseRefError) Error() string {
+	return "the schema of the base ref is not a base for the migrations of HEAD:\n  " +
+		strings.Join(e.Problems, "\n  ")
+}
+
 // ErrNoSchema is returned by RefreshSchemas when no module has schema files.
 var ErrNoSchema = errors.New("no module has schema files")

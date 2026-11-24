@@ -287,7 +287,7 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 34 {
+	if len(seen) != 35 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 	for name := range defaultLevels {
@@ -349,7 +349,7 @@ func TestUnclosed(t *testing.T) {
 // on (by the lock at the base ref or now) is refused, in a list of pairs too; a rename of
 // another table, an EXCHANGE, a CREATE OR REPLACE and a migration of the base are not.
 func TestRenameOfViewSource(t *testing.T) {
-	lock := "version: 5\nobjects:\n" +
+	lock := "version: 6\nobjects:\n" +
 		"  s: {kind: table, file: s.sql, ddl: x}\n" +
 		"  t: {kind: table, file: t.sql, ddl: x}\n" +
 		"  mv: {kind: mv, file: mv.sql, after: {s: fires_on, t: to}, ddl: x}\n"
@@ -364,7 +364,7 @@ func TestRenameOfViewSource(t *testing.T) {
 		"b/schema/mv_u.sql":                 file("CREATE MATERIALIZED VIEW IF NOT EXISTS mv_u TO t AS SELECT x FROM u"),
 	}
 	head := maps.Clone(base)
-	head["b/schema.lock"] = file("version: 5\nobjects:\n  u: {kind: table, file: u.sql, ddl: x}\n" +
+	head["b/schema.lock"] = file("version: 6\nobjects:\n  u: {kind: table, file: u.sql, ddl: x}\n" +
 		"  mv_u: {kind: mv, file: mv_u.sql, after: {u: fires_on, t: to}, ddl: x}\n")
 	head["a/migrations/20260102000000_y.sql"] = file("RENAME TABLE t TO t_old;\n" +
 		"EXCHANGE TABLES s AND s_new;\n" +
@@ -489,7 +489,7 @@ func TestStreamErrors(t *testing.T) {
 		return `"CREATE TABLE %s (` + "`id`" + ` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'k:9092'` +
 			settings + `"`
 	}
-	lock := "version: 5\nobjects:\n" +
+	lock := "version: 6\nobjects:\n" +
 		"  k_none: {kind: table, file: k_none.sql, ddl: " + fmt.Sprintf(kafka(""), "k_none") + "}\n" +
 		"  k_zero: {kind: table, file: k_zero.sql, ddl: " +
 		fmt.Sprintf(kafka(", kafka_skip_broken_messages = 0"), "k_zero") + "}\n" +
@@ -624,6 +624,35 @@ func TestDestructiveChange(t *testing.T) {
 	want := []string{
 		"1 DROP TABLE t", "4 DROP COLUMN a", "5 TRUNCATE t deletes", "6 CREATE OR REPLACE", "7 REPLACE TABLE t",
 	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+}
+
+// TestSchemaLockCurrent: a migration newer than the one schema.lock records is reported;
+// a lock without one includes no migration; a module without a lock is left to
+// schema_lock.
+func TestSchemaLockCurrent(t *testing.T) {
+	lock := func(migration string) *fstest.MapFile {
+		return file("version: 6\n" + migration + "objects:\n  t: {kind: table, file: t.sql, ddl: x}\n")
+	}
+	p := load(t, fstest.MapFS{
+		"a/schema/t.sql":                    file("CREATE TABLE IF NOT EXISTS t (id UInt8) ENGINE = Memory"),
+		"a/schema.lock":                     lock("migration: 20260102000000\n"),
+		"a/migrations/20260101000000_x.sql": file("SELECT 1"),
+		"a/migrations/20260102000000_y.sql": file("SELECT 1"),
+		"a/migrations/20260103000000_z.sql": file("SELECT 1"),
+		"b/schema/u.sql":                    file("CREATE TABLE IF NOT EXISTS u (id UInt8) ENGINE = Memory"),
+		"b/schema.lock":                     file("version: 6\nobjects:\n  u: {kind: table, file: u.sql, ddl: x}\n"),
+		"b/migrations/20260101000000_x.sql": file("SELECT 1"),
+		"c/migrations/20260101000000_x.sql": file("SELECT 1"),
+	})
+	vs := Run(&Context{Project: p}, []Rule{schemaLockCurrent{}})
+	got := make([]string, 0, len(vs))
+	for _, v := range vs {
+		got = append(got, v.Path)
+	}
+	want := []string{"a/migrations/20260103000000_z.sql", "b/migrations/20260101000000_x.sql"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)
 	}

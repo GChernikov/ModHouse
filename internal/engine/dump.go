@@ -122,7 +122,8 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 	d := &Dump{
 		Module: module, Partial: len(ro.objects) > 0,
 		Lock: &SchemaLock{
-			Version: project.LockVersion, ServerVersion: f.version, Objects: map[string]project.LockObject{},
+			Version: project.LockVersion, ServerVersion: f.version, Migration: m.LastMigration(),
+			Objects: map[string]project.LockObject{},
 		},
 		changed: map[string]bool{}, ran: map[string]bool{},
 	}

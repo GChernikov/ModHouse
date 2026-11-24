@@ -329,10 +329,10 @@ func TestCLI(t *testing.T) {
 		// until schema refresh.
 		contains(t, a.expect(2, "check", "consistency", "--base-ref", "base"), "object orders: DDL mismatch",
 			"2 module(s), 1 inconsistent")
-		// modhouse check runs every step and names the one that did not pass: the lock and
-		// schema/ not refreshed.
-		contains(t, a.expect(2, "check", "--base-ref", "base"), "== lint: ok", "== install: ok", "== test: ok",
-			"== consistency: failed", "object orders: DDL mismatch", "did not pass: consistency")
+		// modhouse check finds the forgotten refresh in lint, without a database: the lock
+		// does not include the new migration.
+		contains(t, a.expect(2, "check", "--base-ref", "base"), "== lint: failed", "[schema_lock_current]",
+			"== install: not run", "did not pass: lint")
 		b := p.database()
 		b.ok("install")
 		contains(t, a.expect(2, "diff", "--source", a.env.DSN, "--target", b.env.DSN), "different: orders")

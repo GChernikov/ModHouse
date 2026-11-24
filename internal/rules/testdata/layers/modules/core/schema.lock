@@ -1,4 +1,4 @@
-version: 5
+version: 6
 objects:
   kafka_orders: {kind: table, file: kafka_orders.sql, ddl: "CREATE TABLE kafka_orders (`id` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_format = 'JSONEachRow'"}
   kafka_unread: {kind: table, file: kafka_unread.sql, ddl: "CREATE TABLE kafka_unread (`id` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_format = 'JSONEachRow', kafka_handle_error_mode = 'stream'"}

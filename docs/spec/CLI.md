@@ -476,7 +476,14 @@ modhouse schema refresh [--module M]... --base-ref REF [--format text|json]
 refreshed. One scratch install serves all of them: install `schema/` of `REF` into a scratch database (requires `test_environment: true`;
 usually a local ClickHouse), apply HEAD migrations, `schema dump` the result into `schema/` of HEAD and regenerate `schema.lock`.
 The engineer writes only the migration and commits the refreshed `schema/` +
-`schema.lock`. Every object is installed (including `external` ones) so that the dump is
+`schema.lock`. Before anything is installed, `REF` must be a base for the migrations of
+HEAD, in the refreshed modules and their dependencies; otherwise refresh fails (exit 1,
+`BaseRefError`): a module whose `schema.lock` at `REF` records an older `migration` than
+its newest migration at `REF` (its schema leaves that migration out, which would then
+not run: pick an earlier ref; a lock at `REF` that cannot be read is not checked), and a
+migration at `REF` that HEAD does not have (its change would be written into `schema/`
+of HEAD without it: rebase the branch first). The written `schema.lock` records the
+newest migration of HEAD (`migration`, MODULE_FORMAT.md). Every object is installed (including `external` ones) so that the dump is
 complete, in order C by the references of the schema files (the locks of `REF` and HEAD
 may be missing or stale; the proof below checks the result); the scratch database must
 be empty. Each module gets the objects of its

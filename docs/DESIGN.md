@@ -137,6 +137,7 @@ rule never stops a deploy.
 | Rule | Default level | Checks |
 |---|---|---|
 | `migration_order` | error | with `--base-ref`: migrations added since the ref are newer than the module's latest migration at the ref |
+| `schema_lock_current` | error | every migration of a module is included by its `schema.lock` (`migration`, the newest one the schema includes): a newer one is a forgotten `schema refresh`, found without a database; `install` does not refuse it |
 | `on_cluster` | error | statements of schema files and migrations whose verb accepts `ON CLUSTER` have it (cluster topology; `allow` of a policy, also for a statement of a migration about such an object; the commands of a refreshable view take none; verbs pinned by a test against the server, clause found by the lexer) |
 | `idempotent_ddl` | error | `CREATE` / `DROP` of tables, views, MVs, dictionaries and `ALTER ... ADD/DROP COLUMN, INDEX, PROJECTION` use `IF [NOT] EXISTS` |
 | `non_idempotent_statement` | warning | no `RENAME`, `EXCHANGE` or `INSERT`: they have no idempotent form, and a re-run from the first statement after a failure fails, swaps the tables back or duplicates rows |

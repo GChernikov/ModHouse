@@ -1,4 +1,4 @@
-version: 5
+version: 6
 objects:
   orders: {kind: table, file: orders.sql, class: passive, ddl: x}
   orders_view: {kind: view, file: orders_view.sql, class: passive, ddl: x}

@@ -230,6 +230,19 @@ type Module struct {
 // SchemaFiles returns the schema files by path.
 func (m *Module) SchemaFiles() []*File { return slices.Clone(m.Schema) }
 
+// LastMigration returns the version of the newest migration of the module with a valid
+// name; 0 when it has none.
+func (m *Module) LastMigration() int64 {
+	var out int64
+	for _, mig := range m.Migrations {
+		if mig.Valid {
+			out = max(out, mig.Version)
+		}
+	}
+
+	return out
+}
+
 // SchemaPath returns the path of a schema file relative to schema/.
 func (m *Module) SchemaPath(f *File) string {
 	return strings.TrimPrefix(f.Path, path.Join(m.Dir, SchemaDir)+"/")

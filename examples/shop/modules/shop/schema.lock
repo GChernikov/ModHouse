@@ -1,5 +1,6 @@
-version: 5
+version: 6
 server_version: "26.8.36.3"
+migration: 20260125100000
 objects:
   customers:
     kind: table

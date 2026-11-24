@@ -123,3 +123,31 @@ func (schemaLock) Check(c *Context) []Violation {
 
 	return out
 }
+
+// schemaLockCurrent: schema.lock of a module includes its newest migration (the
+// migration it records, docs/spec/MODULE_FORMAT.md): a migration after it was not run
+// by the schema refresh that wrote the lock, so its change is in no schema file.
+// install does not refuse it.
+type schemaLockCurrent struct{}
+
+func (schemaLockCurrent) Name() string { return "schema_lock_current" }
+
+func (schemaLockCurrent) Check(c *Context) []Violation {
+	var out []Violation
+	for _, m := range c.Project.Modules {
+		if m.Lock == nil || m.LockErr != nil {
+			continue // schema_lock reports it
+		}
+		for _, mig := range m.Migrations {
+			if mig.Valid && mig.Version > m.Lock.Migration {
+				out = append(out, Violation{
+					Module: m.Name, Path: mig.Path,
+					Message: fmt.Sprintf("schema.lock includes the migrations up to %d, not this one: its change "+
+						"is in no schema file; %s", m.Lock.Migration, refreshHint),
+				})
+			}
+		}
+	}
+
+	return out
+}

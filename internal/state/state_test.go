@@ -110,7 +110,7 @@ func TestRetryKeeper(t *testing.T) {
 // settings; another database, another tool or no marker is not ours.
 func TestParseDDLEntry(t *testing.T) {
 	entry := func(settings string) string {
-		return "version: 5\n" +
+		return "version: 6\n" +
 			"query: CREATE TABLE IF NOT EXISTS db.t UUID \\'bb17\\' ON CLUSTER c (`x` UInt8) ENGINE = Memory\n" +
 			"hosts: ['ch1:9000','ch2:9000']\n" +
 			"initiator: ch1:9000\n" +
