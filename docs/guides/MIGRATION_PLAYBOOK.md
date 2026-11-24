@@ -71,6 +71,7 @@ them, and its probes never write through a `Distributed` table into another data
 ## Add a column
 
 ```sql
+-- +modhouse up
 ALTER TABLE orders ON CLUSTER '{cluster}'
     ADD COLUMN IF NOT EXISTS status LowCardinality(String) DEFAULT 'new' AFTER amount;
 

@@ -1,3 +1,4 @@
+-- +modhouse up
 -- Orders get a status; the enriched view exposes it.
 ALTER TABLE raw_orders ON CLUSTER '{cluster}'
     ADD COLUMN IF NOT EXISTS status LowCardinality(String) DEFAULT 'new' AFTER amount;

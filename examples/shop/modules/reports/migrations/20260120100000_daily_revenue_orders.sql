@@ -1,8 +1,9 @@
+-- +modhouse up
 -- The daily revenue counts orders too: new column, then the MV query. Rows written
 -- before the change have orders = 0. Inside ON CLUSTER DDL the dictionary name is
 -- qualified: the DDL worker resolves it without the current database.
 ALTER TABLE reports__daily_revenue ON CLUSTER '{cluster}'
-    ADD COLUMN IF NOT EXISTS raw_orders UInt64 AFTER revenue;
+    ADD COLUMN IF NOT EXISTS orders UInt64 AFTER revenue;
 
 ALTER TABLE reports__mv_daily_revenue ON CLUSTER '{cluster}' MODIFY QUERY
 SELECT
