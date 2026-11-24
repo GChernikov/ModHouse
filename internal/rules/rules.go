@@ -224,6 +224,8 @@ func All() []Rule {
 		idempotentDDL{},
 		nonIdempotentStatement{},
 		hiddenSecret{},
+		fileEncoding{},
+		emptyMigration{},
 		alterOfTemplatedObject{},
 		renameOfViewSource{},
 		materializeAfterAdd{},
@@ -259,6 +261,8 @@ var defaultLevels = map[string]Level{
 	"non_idempotent_statement":     LevelWarning,
 	"materialize_after_add":        LevelWarning,
 	"one_view_per_stream":          LevelWarning,
+	"file_encoding":                LevelWarning,
+	"empty_migration":              LevelWarning,
 }
 
 // DefaultLevel returns the level of a rule a project does not set.

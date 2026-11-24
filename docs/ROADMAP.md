@@ -365,7 +365,7 @@ which makes the levels and codes of the rules a public contract.
     | Default | Rules |
     |---|---|
     | `error` | `on_cluster`, `idempotent_ddl`, `migration_order`, `destructive_change`, `rename_of_view_source`, `alter_of_templated_object`, `hidden_secret`, `schema_lock_current`, `module_dependencies`, `module_visibility`, `no_foreign_writes`; of M0b: `mv_on_replace_rmv` |
-    | `warning` | `non_idempotent_statement`, `materialize_after_add`, `one_view_per_stream`; of M0b: `duplicate_stream_group`, `name_case_collision`, `dict_query_qualified`, `file_encoding`, `empty_migration`, `down_roundtrip` |
+    | `warning` | `non_idempotent_statement`, `materialize_after_add`, `one_view_per_stream`; of M0b: `duplicate_stream_group`, `dict_query_qualified`, `file_encoding`, `empty_migration`, `down_roundtrip` |
     | `disabled` | the data model, turned on by a project: `naming`, `layer_order`, `aggregate_target`, `stream_consumed`, `single_writer`, `unread_objects`, `stream_errors`, `public_documented`, `public_tested`, `public_contract` |
 
   - **Fixes of existing rules:**
@@ -590,8 +590,11 @@ which makes the levels and codes of the rules a public contract.
   - `file_encoding`: a SQL file is valid UTF-8. Not a project error: the server executed
     a migration with invalid UTF-8 in a literal (26.8).
   - `empty_migration`: a migration without statements (it is executed and journaled).
-  - `name_case_collision` (a warning): names that differ only in case. The server accepts them; their
-    files collide on the case-insensitive file systems of macOS and Windows.
+  - ~~`name_case_collision`~~ (a warning): names that differ only in case. The server accepts them; their
+    files collide on the case-insensitive file systems of macOS and Windows. **Dropped
+    2026-11-24:** the project error `unique_object_names` already refuses a schema file
+    whose object differs only in case from another; an object only a migration creates
+    has no file to collide until `schema refresh` writes one, and then that error finds it.
   - **Public objects of a module:** an optional `public:` list in `module.yaml`, checked by
     `module_dependencies`. With it, other modules read only the objects listed; without
     it the module stays open.
@@ -606,6 +609,10 @@ which makes the levels and codes of the rules a public contract.
   - Accepted when each rule has a violating and a passing golden case and a test of its
     server fact; examples, corpus and adoption rehearsal pass or list each new finding; spec CONFIG,
     MODULE_FORMAT, TESTS_FORMAT and DESIGN updated; ci-local green.
+  - **Done 2026-11-24:** `file_encoding` and `empty_migration` (warnings; an empty or
+    missing Down is not reported, it stops a rollback). Facts: SERVER_FACTS addendum
+    2026-11-24 (the rules of M0b). No new finding: `lint` of `examples/shop`, and the 298 SQL
+    files of the corpus are valid UTF-8 and none is without a statement.
 
 ### v0.1 integration — modhouse called by programs (before the v0.1.0 release)
 
@@ -1478,7 +1485,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | C0 | Groups of the CI (before the release) ✅ | `commit`, `full`; `-race` in one environment; the commit rule changed ([C0](#v01-ci-groups-first-of-the-remaining-stages)) | each group runs by name, the workflows read the same groups, the times measured, a full run green |
 | M0 ✅ | Rules review (before the release) | a malformed section marker is a project error, `-- +modhouse up` / `down` the format (`+goose` still read); repeatable migrations removed from the code, a leftover directory is a project error; a DSN over HTTP refused; a cosmetic edit of an applied migration passes and `reapply` refuses it; `install` does not bootstrap over objects that differ from `schema.lock`; `Distributed` not hindered (probes stay in the scratch database, sharding does not fail a valid schema), a compose of 2 × 2 for 26.10 cluster, RMV placement (`one`, `one_per_shard`), synchronous state writes, project errors, one `level` for every rule (`error`, `warning`, `disabled`), exceptions, fixes of the rules, `module_visibility`, `no_foreign_writes`, `destructive_change`, `validate` renamed `lint`, `dump` renamed `schema dump`, `rollback --from`, `new migration` and `migration rebase` removed ([v0.1 rules](#v01-rules--what-a-rule-is-before-the-v010-release)) | each finding of the review is a test; no rule stops `install`; a project error cannot be configured; examples, corpus and adoption rehearsal pass or list new findings; specs updated; no spelling of a marker runs Down in `install`; no code path, flag, setting or state table of repeatables remains; an HTTP DSN stops every command before any statement; a comment added to an applied migration loses no data; ci-local green |
 | M0a | `schema refresh` hardening (before the release) ✅ | written files always proven, the last migration in `schema.lock`, `DROP` / `RENAME`, `EMPTY` and query settings kept, refusals of what it cannot model, bounded waits and cleanup, `ALTER` of objects with placeholders ([M0a](#v01-rules--what-a-rule-is-before-the-v010-release)) | each case of the review is a test; after a successful refresh a fresh install equals the migrated database; corpus, examples and adoption rehearsal pass; specs updated; refresh always ends with the proof of `check consistency`, a hand edit fails it, `check` runs that proof before the tests; ci-local green |
-| M0b | New rules and checks (before the release) | `file_encoding`, `empty_migration`, `name_case_collision`, public objects of a module, `duplicate_stream_group`, `mv_on_replace_rmv`, `dict_query_qualified`, `down_roundtrip` ([M0b](#v01-rules--what-a-rule-is-before-the-v010-release)) | golden cases and a test of the server fact per rule; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
+| M0b | New rules and checks (before the release) | `file_encoding`, `empty_migration`, public objects of a module, `duplicate_stream_group`, `mv_on_replace_rmv`, `dict_query_qualified`, `down_roundtrip` ([M0b](#v01-rules--what-a-rule-is-before-the-v010-release)) | golden cases and a test of the server fact per rule; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
 | M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `--report json`, steps with an unknown outcome, a warning of applied migrations without a file ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
 | T | Tests as files (before the release) | contracts, scenarios and tests of a migration as folders of SQL, CSV and JSONL compared as the server's text (over `http_url` with `wait_end_of_query`), `test --update`, `check consistency --update`, e2e of the binary on `testscript` ([T](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | `examples/shop` in the new format, with a tested backfill; a typo in a fixture, a wrong row, an unstable query and a wrong backfill fail clearly; the same results on every release of the matrix; specs updated; ci-local green |
 | M2 | Runs as units (before the release) | `run_id`, `rollback --last-run` / `--run`, a trace of the statements of a migration read from the server | a repeated rollback continues a partial one and never reverts an earlier deploy; the trace is right with a host down, a killed client and `log_queries = 0`, and never changes the outcome; ci-local green |

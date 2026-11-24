@@ -1,0 +1,2 @@
+shop/migrations/20260101000000_empty.sql:0: [empty_migration] the migration has no statement in its Up section: it is journaled as applied and does nothing
+shop/migrations/20260102000000_down_only.sql:0: [empty_migration] the migration has no statement in its Up section: it is journaled as applied and does nothing

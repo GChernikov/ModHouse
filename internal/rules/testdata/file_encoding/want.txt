@@ -1,0 +1,1 @@
+shop/migrations/20260102000000_latin1.sql:3: [file_encoding] the file is not valid UTF-8: save it as UTF-8

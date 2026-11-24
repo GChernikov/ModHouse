@@ -291,7 +291,7 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 35 {
+	if len(seen) != 37 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 	for name := range defaultLevels {

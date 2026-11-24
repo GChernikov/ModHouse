@@ -235,6 +235,26 @@ func TestStatementsAsTheLexerSplitsThem(t *testing.T) {
 	want(t, "comment of c2", comment, "x;\ny")
 }
 
+// The facts of the rules file_encoding and empty_migration (warnings, not project
+// errors): a migration with no statement in Up is journaled as executed, and the server
+// executes a statement with invalid UTF-8 in a literal and stores its bytes.
+func TestMigrationsTheFileRulesWarnOf(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.fs["reports/migrations/20260104000000_empty.sql"] = file("-- +modhouse up\n-- nothing yet\n")
+	f.fs["reports/migrations/20260105000000_latin1.sql"] = f.sql(
+		"CREATE TABLE IF NOT EXISTS latin1%s (a String) ENGINE = Memory COMMENT 'caf\xe9'")
+	install(t, f.engine(t))
+	events := f.events(t)
+	for _, e := range []string{"reports/20260104000000 executed", "reports/20260105000000 executed"} {
+		if !slices.Contains(events, e) {
+			t.Errorf("no event %q in %v", e, events)
+		}
+	}
+	want(t, "comment of latin1", chtest.Scalar[string](t, f.db, "SELECT hex(comment) FROM system.tables "+
+		"WHERE database = currentDatabase() AND name = 'latin1'"), "636166E9")
+}
+
 func TestInstallSkipTagAndDryRun(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
