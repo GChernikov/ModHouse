@@ -785,3 +785,23 @@ is reinstalled with Keeper kept, and the post-restore check becomes "the RMV on 
 replica, `exception` empty in `system.view_refreshes`". modhouse does not support it yet:
 one database per project, and a `Replicated` database is refused by preflight (ROADMAP,
 Later).
+
+## Addendum (2026-11-24): the rules of M0
+
+Asked of 25.5 and 26.10 (`formatQuery`, `CREATE` in clickhouse-local, FileLog):
+
+- **The commands of a refreshable view take no `ON CLUSTER`.** `SYSTEM REFRESH | WAIT |
+  STOP | START | CANCEL VIEW v` and `SYSTEM STOP VIEWS` are a syntax error with the
+  clause after the name or after the command; the other `SYSTEM` commands take it after
+  the command (`SYSTEM SYNC REPLICA ON CLUSTER c t`). Rule `on_cluster` does not ask for
+  it there (`TestOnClusterVerbs`).
+- **Settings of the streaming engines are checked before the broker.** A misspelled
+  setting of Kafka, RabbitMQ, NATS or FileLog is `UNKNOWN_SETTING` before any
+  connection, so the names are pinned without a broker: `kafka_skip_broken_messages`,
+  `rabbitmq_skip_broken_messages` and `nats_skip_broken_messages` exist, FileLog has no
+  `skip_broken_messages` (`TestStreamSettingNames`).
+- **In error mode `stream` a bad message is a row of defaults.** A message the format
+  cannot parse reaches every view of the stream as a row of the default values of its
+  columns (`0`, `''`) with the error in `_error` (`NULL` for a good one). A view that
+  does not read `_error` writes it into its target with no error; rule `stream_errors`
+  asks each view of such a stream to read `_error` (`TestStreamFacts`).

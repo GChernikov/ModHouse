@@ -483,7 +483,7 @@ func TestNamingForbidden(t *testing.T) {
 }
 
 // TestStreamErrors: a stream handles bad messages by its error mode or by a number of
-// broken messages to skip (not 0).
+// broken messages to skip (not 0); in mode stream each of its views reads _error.
 func TestStreamErrors(t *testing.T) {
 	kafka := func(settings string) string {
 		return `"CREATE TABLE %s (` + "`id`" + ` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'k:9092'` +
@@ -497,7 +497,17 @@ func TestStreamErrors(t *testing.T) {
 		fmt.Sprintf(kafka(", kafka_skip_broken_messages = 10"), "k_skip") + "}\n" +
 		"  k_mode: {kind: table, file: k_mode.sql, ddl: " +
 		fmt.Sprintf(kafka(", kafka_handle_error_mode = 'stream'"), "k_mode") + "}\n"
+	// Of the views of k_mode, mv_ok reads _error, mv_bad does not.
+	lock += "  mv_ok: {kind: mv, file: mv_ok.sql, after: {k_mode: fires_on, t: to}, ddl: \"CREATE MATERIALIZED " +
+		"VIEW mv_ok TO t (`id` UInt64) AS SELECT id FROM k_mode WHERE _error = ''\"}\n" +
+		"  mv_bad: {kind: mv, file: mv_bad.sql, after: {k_mode: fires_on, t: to}, ddl: \"CREATE MATERIALIZED " +
+		"VIEW mv_bad TO t (`id` UInt64) AS SELECT id FROM k_mode\"}\n" +
+		"  t: {kind: table, file: t.sql, ddl: \"CREATE TABLE t (`id` UInt64) ENGINE = Memory\"}\n"
 	fsys := fstest.MapFS{"m/schema.lock": file(lock)}
+	for _, n := range []string{"mv_ok", "mv_bad"} {
+		fsys["m/schema/"+n+".sql"] = file("CREATE MATERIALIZED VIEW " + n + " TO t AS SELECT id FROM k_mode")
+	}
+	fsys["m/schema/t.sql"] = file("CREATE TABLE t (id UInt64) ENGINE = Memory")
 	for _, n := range []string{"k_none", "k_zero", "k_skip", "k_mode"} {
 		fsys["m/schema/"+n+".sql"] = file("CREATE TABLE " + n + " (id UInt64) ENGINE = Kafka")
 	}
@@ -510,7 +520,8 @@ func TestStreamErrors(t *testing.T) {
 	for _, v := range vs {
 		got = append(got, path.Base(v.Path))
 	}
-	if want := []string{"k_none.sql", "k_zero.sql"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"k_mode.sql", "k_none.sql", "k_zero.sql"}; !reflect.DeepEqual(got, want) ||
+		!strings.Contains(vs[0].Message, "view(s) mv_bad do not read _error") {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }

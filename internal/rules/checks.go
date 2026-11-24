@@ -246,12 +246,32 @@ func (r unreadObjects) Check(c *Context) []Violation {
 
 // streamErrors: a stream that is a source handles bad messages (its engine's error mode
 // set to stream or a dead letter queue, or a number of broken messages to skip): with
-// the default, one bad message stops the consumer.
+// the default, one bad message stops the consumer. In mode stream a bad message reaches
+// every view as a row of default values with the error in _error, so each view over the
+// stream reads _error (TestStreamFacts).
 type streamErrors struct{}
 
 func (streamErrors) Name() string { return "stream_errors" }
 
 func (streamErrors) Params() map[string]ParamKind { return map[string]ParamKind{"engines": ParamList} }
+
+// ignoringErrors returns the views that fire on stream n and do not read its _error
+// column (a name in the canonical DDL of the lock), sorted.
+func ignoringErrors(m *model, n *node) []string {
+	var out []string
+	for _, v := range m.sorted() {
+		if v.lock.After[n.name] != refFiresOn {
+			continue
+		}
+		if !slices.ContainsFunc(sqlfile.LexCode(v.lock.DDL), func(t sqlfile.Token) bool {
+			return t.IsName() && t.Value == "_error"
+		}) {
+			out = append(out, v.name)
+		}
+	}
+
+	return out
+}
 
 // skipBroken are the settings of the streaming engines that skip a number of messages
 // they cannot parse (FileLog has none); pinned against the server by
@@ -277,6 +297,13 @@ func (r streamErrors) Check(c *Context) []Violation {
 			continue
 		}
 		if v, set := setting(n.lock.DDL, name); set && v != "default" {
+			if vs := ignoringErrors(c.Model(), n); v == "stream" && len(vs) > 0 {
+				out = append(out, n.violation(fmt.Sprintf("stream %s sets %s = 'stream', and its view(s) %s "+
+					"do not read _error: each message it cannot parse reaches them as a row of default values; filter "+
+					"WHERE _error = '' and keep the errors with a view over _error", n.name, name,
+					strings.Join(vs, ", "))))
+			}
+
 			continue
 		}
 		if v, set := setting(n.lock.DDL, skipBroken[n.engine]); set && v != "0" {

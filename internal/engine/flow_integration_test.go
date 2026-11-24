@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -311,6 +312,29 @@ func TestStreamFacts(t *testing.T) {
 		execOK(t, db, "CREATE MATERIALIZED VIEW gate TO gate_t AS SELECT id FROM "+source+" WHERE 0")
 		execOK(t, db, "DROP TABLE gate_t SYNC")
 	}
+
+	// Rule stream_errors: a view over a stream in error mode stream that does not read
+	// _error writes a row of default values for each bad message.
+	t.Run("in error mode stream a bad message reaches a view as a row of defaults", func(t *testing.T) {
+		t.Parallel()
+		db := chtest.Database(t, env)
+		dir := backlogDir(t, db)
+		execOK(t, db, "INSERT INTO FUNCTION file('"+dir+"/1.jsonl', 'LineAsString') "+
+			`VALUES ('{"id":5,"s":"x"}'), ('not json')`)
+		execOK(t, db, "CREATE TABLE src (id UInt64, s String) ENGINE = FileLog('"+userFiles+dir+
+			"/', 'JSONEachRow') SETTINGS handle_error_mode = 'stream'")
+		execOK(t, db, "CREATE TABLE t (id UInt64, s String) ENGINE = MergeTree ORDER BY id")
+		execOK(t, db, "CREATE MATERIALIZED VIEW v TO t AS SELECT id, s FROM src")
+		for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+			if chtest.Scalar[uint64](t, db, "SELECT count() FROM t") >= 2 {
+				break
+			}
+		}
+		got := chtest.Strings(t, db, "SELECT concat(toString(id), ':', s) FROM t ORDER BY id")
+		if want := []string{"0:", "5:x"}; !slices.Equal(got, want) {
+			t.Errorf("rows %q, want %q", got, want)
+		}
+	})
 
 	t.Run("a stream starts with its first view; a view created later misses what it read", func(t *testing.T) {
 		t.Parallel()

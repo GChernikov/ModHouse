@@ -461,6 +461,23 @@ which makes the levels and codes of the rules a public contract.
     `examples/shop`, the corpus and the adoption rehearsal pass or list each new finding with its
     reason; spec CONFIG, MODULE_FORMAT, TESTS_FORMAT and DESIGN ("Validation rules")
     updated; ci-local green.
+  - **Done 2026-11-24 (project errors, levels, exceptions, fixes, `lint`):** twelve
+    project errors, `unclosed_quote_or_comment` new; `install`, `plan`, `adopt` and
+    `reapply` run only them. One `level` per rule, short and full forms, `enabled`
+    refused with a hint; the data model disabled by default (`examples/shop` turns on
+    what it passes). `module_dependencies` and `public_contract` of level warning report
+    without failing (`WARN` cases, contract warnings). Exceptions: `allow` of a policy
+    (the key `exempt` renamed `allow`, decided 2026-11-24: one word for both) and
+    `-- +modhouse allow <rule>: <reason>` before a statement of a migration, a cosmetic
+    edit of an applied one; a malformed one is a project error (`section_markers`).
+    Every fix above has a test that fails without it. Server facts asked on the way
+    (SERVER_FACTS, addendum 2026-11-24): the commands of a refreshable view take no
+    `ON CLUSTER`; the `*_skip_broken_messages` of Kafka, RabbitMQ and NATS exist and
+    FileLog has none; in error mode `stream` a bad message is a row of defaults with
+    `_error`, so `stream_errors` asks each view of such a stream to read `_error`.
+    `examples/shop` and the corpus pass; the new findings of the golden projects are
+    true ones (a view of one module writing into a table of another, a view ignoring
+    `_error`). `PlannedRules` and `raw_retention` are gone.
 
 - **M0a. `schema refresh` that cannot write a wrong schema** (review of 2026-11-23, every
   case reproduced on 26.8 single). Today it can exit 0 with a wrong result, and `modhouse
