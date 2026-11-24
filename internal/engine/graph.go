@@ -62,7 +62,7 @@ func (e *Engine) proveGraph(ctx context.Context, scripts []sqlfile.Script, trace
 	cycles, warnings := g.Cycles(cc)
 	problems = append(problems, cycles...)
 	for _, w := range warnings {
-		errcode.Warning(ctx, e.opts.logger, "object_graph",
+		errcode.Warning(ctx, e.opts.logger, "graph_workaround",
 			"object graph", "object", w.Object, "warning", w.Text, "advice", w.Advice)
 	}
 

@@ -53,7 +53,7 @@ func errorFiles(t *testing.T) map[string][]*ast.File {
 // sentinel is made by errcode.New, not errors.New; every code is in the registry, every
 // code of the registry is used, and the table of the spec lists exactly the registry.
 func TestErrorCodes(t *testing.T) {
-	used, warned := make(map[string]bool), make(map[string]bool)
+	used, warned, literals := make(map[string]bool), make(map[string]bool), make(map[string]bool)
 	for dir, files := range errorFiles(t) {
 		consts := make(map[string]string)
 		methods := make(map[string]map[string]bool) // type → methods
@@ -75,6 +75,7 @@ func TestErrorCodes(t *testing.T) {
 		}
 		for _, f := range files {
 			collectCodes(f, consts, used, warned)
+			collectLiterals(f, literals)
 		}
 		for typ, m := range methods {
 			if m["Error"] && !m["Code"] && !m["Unwrap"] {
@@ -96,9 +97,18 @@ func TestErrorCodes(t *testing.T) {
 	if spec := specCodes(t, "Error codes"); !slices.Equal(spec, registry) {
 		t.Errorf("the table of codes in docs/spec/CLI.md:\n%v\nthe registry:\n%v", spec, registry)
 	}
+	// A warning of the log goes through errcode.Warning; one of a result is a literal of
+	// its projection (cli).
 	warnings := errcode.WarningCodes()
-	if got := slices.Sorted(maps.Keys(warned)); !slices.Equal(got, warnings) {
-		t.Errorf("the codes of errcode.Warning:\n%v\nthe registry of warnings:\n%v", got, warnings)
+	for c := range warned {
+		if !slices.Contains(warnings, c) {
+			t.Errorf("warning code %q is not in the registry of errcode", c)
+		}
+	}
+	for _, c := range warnings {
+		if !warned[c] && !literals[c] {
+			t.Errorf("warning code %q of the registry is used nowhere", c)
+		}
 	}
 	if spec := specCodes(t, "Warning codes"); !slices.Equal(spec, warnings) {
 		t.Errorf("the table of warning codes in docs/spec/CLI.md:\n%v\nthe registry:\n%v", spec, warnings)
@@ -161,6 +171,19 @@ func collectCodes(f *ast.File, consts map[string]string, used, warned map[string
 
 					return true
 				})
+			}
+		}
+
+		return true
+	})
+}
+
+// collectLiterals adds the string literals of f.
+func collectLiterals(f *ast.File, literals map[string]bool) {
+	ast.Inspect(f, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			if s, err := strconv.Unquote(lit.Value); err == nil {
+				literals[s] = true
 			}
 		}
 

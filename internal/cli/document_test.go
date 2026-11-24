@@ -70,7 +70,7 @@ func TestDocument(t *testing.T) {
 		"extra argument":     {[]string{"--config", cfg, "--format", "json", "lint", "x"}, 1, "lint", "usage"},
 		"bad log level":      {[]string{"--config", cfg, "--format", "json", "--log-level", "loud", "lint"}, 1, "lint", "usage"},
 		"required flag":      {[]string{"--config", cfg, "--format", "json", "check", "consistency"}, 1, "check consistency", "usage"},
-		"unknown module":     {[]string{"--config", cfg, "--format", "json", "lint", "--module", "nope"}, 1, "lint", "unknown_module"},
+		"unknown module":     {[]string{"--config", cfg, "--format", "json", "lint", "--module", "nope"}, 1, "lint", "usage"},
 		"bad config":         {[]string{"--config", "/nonexistent/m.yaml", "--format", "json", "lint"}, 1, "lint", "config_invalid"},
 	} {
 		t.Run(name, func(t *testing.T) {

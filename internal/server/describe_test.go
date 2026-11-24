@@ -32,7 +32,7 @@ func TestCodeOf(t *testing.T) {
 		fmt.Errorf("x: %w", context.Canceled):                "interrupted",
 		fmt.Errorf("x: %w", driver.ErrBadConn):               "database_unavailable",
 		&net.OpError{Op: "dial", Err: errors.New("refused")}: "database_unavailable",
-		errors.New("plain"):                                  "internal",
+		errors.New("plain"):                                  "unexpected",
 	} {
 		if got := CodeOf(err); got != want || !slices.Contains(errcode.Codes(), got) {
 			t.Errorf("%v: %s, want %s", err, got, want)

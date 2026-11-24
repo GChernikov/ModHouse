@@ -76,7 +76,7 @@ without a command) and shell completion print text of their own.
   consistency`: `inconsistent`, a warning of `public_contract` or `down_roundtrip`;
   `verify_failed`; `databases_differ`; an applied version without a file of `plan`,
   `install` and `status`: `applied_newer_than_files`, `applied_file_missing`, both
-  `warning`; the steps of `check`, each with its `error`), then
+  `warning`; the reports of the steps of `check`), then
   the project errors the final error carries and the final error itself, the last
   message. A fact is in `result` or in the log, never in both: `messages` is its one flat
   list, for the reports that annotate files.
@@ -90,58 +90,48 @@ without a command) and shell completion print text of their own.
 ### Error codes
 
 The `code` of an error is stable: a program tells the causes apart by it alone, never by
-the text. The exit code follows from it: a finding exits 2, any other code 1. A step of
-`modhouse check` that stopped or failed carries the same `error`.
+the text. The exit code follows from it: a finding exits 2, any other code 1. One code is
+one thing a program does about it; the message says the rest. When an error has several
+causes the outermost code wins: a statement cut by a lost lock is `outcome_unknown`, the
+lock lost is in the message. `modhouse check` fails with the error of the step that did
+not pass, so its code names the cause as for any command.
 
 | Code | Exit | Cause |
 |---|---|---|
-| `usage` | 1 | a command, a flag or an argument of the command line |
-| `config_invalid` | 1 | modhouse.yaml, the environment, the variables, a setting modhouse fixes |
-| `project_invalid` | 1 | a file of the project modhouse cannot read |
-| `database_unavailable` | 1 | no connection, or it broke outside a statement |
-| `server_setup` | 1 | the server or the cluster lacks what modhouse needs (Keeper, macros, access, logs) |
-| `sql_failed` | 1 | the server refused a statement (`clickhouse_code`) |
-| `outcome_unknown` | 1 | the answer to a statement was lost (a broken connection, a cancel, a lost lock) or the server keeps running it (`TIMEOUT_EXCEEDED`): it may have run (STATE_TABLES.md, "Unknown outcome") |
-| `interrupted` | 1 | canceled by a signal or a deadline |
-| `lock_conflict` | 1 | another run holds the lock after `lock.timeout` |
+| `usage` | 1 | fix the invocation: a command, a flag, an argument, `--module` naming no module |
+| `config_invalid` | 1 | fix the environment: modhouse.yaml, the variables, `test_environment`, a setting modhouse fixes; on connecting, credentials, the database or the access the server refuses (codes 516, 81, 497) |
+| `git_ref_unknown` | 1 | `--base-ref` names no ref: in CI, fetch the base branch |
+| `project_invalid` | 1 | fix the project: a file modhouse cannot read |
+| `project_errors` | 2 | project errors stop a change of the database: nothing was changed |
+| `database_unavailable` | 1 | wait and run again: no connection, or it broke outside a statement |
+| `lock_conflict` | 1 | wait: another run holds the lock after `lock.timeout` |
 | `lock_lost` | 1 | another run took the lock over |
-| `ddl_pending` | 1 | unfinished distributed DDL of the database after `lock.timeout` |
-| `unknown_module` | 1 | `--module` names no module |
-| `git_ref_unknown` | 1 | `--base-ref` names no ref |
-| `rollback_not_allowed` | 1 | `allow_rollback` is false |
-| `not_managed` | 1 | no state tables |
-| `nothing_to_roll_back` | 1 | no applied migration |
-| `not_applied` | 1 | the version is not applied (in the module) |
-| `migration_file_missing` | 1 | an applied version without its file |
-| `not_adoptable` | 1 | a module to adopt is installed or has no schema/ |
-| `database_not_empty` | 1 | a scratch database has objects |
-| `base_ref_invalid` | 1 | the schema of the base ref is no base for the migrations of HEAD |
-| `state_invalid` | 1 | the journal lacks what the operation needs |
-| `http_failed` | 1 | the HTTP interface of the tests answered an error |
-| `check_error` | 1 | a step of `modhouse check` could not run |
-| `internal` | 1 | a defect of modhouse |
-| `project_errors` | 2 | project errors: nothing was changed |
-| `lint_failed` | 2 | `lint` found errors |
-| `unmanaged_schema` | 2 | no state tables but objects of schema/ exist |
+| `ddl_pending` | 1 | wait: unfinished distributed DDL of the database after `lock.timeout` |
+| `interrupted` | 1 | canceled by a signal or a deadline outside a statement |
+| `outcome_unknown` | 1 | find out first: the answer to a statement was lost (a broken connection, a cancel, a lost lock) or the server keeps running it (`TIMEOUT_EXCEEDED`); it may have run (STATE_TABLES.md, "Unknown outcome") |
+| `server_setup` | 1 | the server or the cluster lacks what modhouse needs (Keeper, macros, access, logs, a release) |
+| `sql_failed` | 1 | the server refused a statement (`clickhouse_code`) |
+| `unmanaged_schema` | 2 | no state tables but objects of schema/ exist: take the database over with `adopt` |
 | `migration_order` | 2 | a pending migration older than the latest applied one |
 | `migration_edited` | 2 | an applied migration was edited |
 | `migration_unchanged` | 2 | `reapply` of a migration whose statements did not change |
-| `no_down` | 2 | an applied version to roll back has no Down |
-| `adopt_refused` | 2 | a precondition of `adopt`, missing objects, the history of the previous migrator |
-| `verify_failed` | 2 | objects missing or misplaced |
 | `schema_differs` | 2 | live objects differ from schema.lock |
+| `adopt_refused` | 2 | `adopt` cannot run: a precondition, missing objects, the history of the previous migrator, a module installed or without schema/ |
+| `rollback_refused` | 1 | `rollback` or `reapply` cannot run: not allowed here (`allow_rollback`), no state tables, nothing applied, the version not applied, no file or content of it |
+| `no_down` | 2 | an applied version to roll back has no Down |
 | `graph_invalid` | 2 | the object graph cannot order a fresh install |
-| `refresh_refused` | 2 | `schema refresh` cannot write the schema the history gives |
-| `databases_differ` | 2 | `diff` found differences |
-| `tests_failed` | 2 | a test failed |
-| `inconsistent` | 2 | `check consistency` found differences |
-| `check_failed` | 2 | a step of `modhouse check` failed |
-| `down_roundtrip` | 2 | Down and Up again of the new migrations do not give the schema back |
+| `refresh_refused` | 2 | `schema refresh` cannot write the schema the history gives, or the base ref is no base for HEAD |
+| `lint_failed` | 2 | the verdict of `lint` |
+| `verify_failed` | 2 | the verdict of `verify` (also the verification after `install` and `adopt`) |
+| `tests_failed` | 2 | the verdict of `test` |
+| `inconsistent` | 2 | the verdict of `check consistency` |
+| `databases_differ` | 2 | the verdict of `diff` |
+| `unexpected` | 1 | not classified: a cause from outside modhouse (files, git) or a defect of modhouse |
 
 ### Warning codes
 
-A warning of the run is logged with its code (`code=` in the log) and listed in
-`messages`. It never changes the exit code.
+A warning of the run is logged with its code (`code=` in the log), or is a fact of the
+result; both are listed in `messages`. It never changes the exit code.
 
 | Code | Warning |
 |---|---|
@@ -150,11 +140,13 @@ A warning of the run is logged with its code (`code=` in the log) and listed in
 | `lock_taken_over` | the stale lock of another run was taken over |
 | `lock_heartbeat_failed` | the heartbeat of the lock failed once |
 | `scratch_left_over` | scratch databases of a run that was killed |
-| `object_graph` | a reference of the object graph the order works around |
+| `graph_workaround` | a reference of the object graph the order works around |
 | `reference_unconfirmed` | a reference the server does not confirm |
 | `probe_insert_failed` | the graph probe cannot insert into a table: not probed |
 | `probe_no_views_log` | the server keeps no `system.query_views_log` |
 | `probe_refresh_unfinished` | the first refresh of a view did not finish: not proven |
+| `applied_newer_than_files` | an applied version without a file, newer than every file (a result of `plan`, `install`, `status`) |
+| `applied_file_missing` | an applied version without a file, missing from the history (a result of `plan`, `install`, `status`) |
 
 `--report json=PATH` writes the same document to a file: a readable text log and a
 machine artifact from one run. A report that cannot be written is an error of the run.
@@ -339,13 +331,13 @@ Take over a database whose schema matches `schema/`.
 modhouse adopt [selection] [--skip-tag T] [--no-verify] [--no-lock] [--format text|json]
 ```
 
-1. Refuse if a selected module is already installed (exit 1).
+1. Refuse if a selected module is already installed (`adopt_refused`, exit 2).
 2. Preconditions: each `adopt.preconditions[].query` must return true; failure → exit 2
    with the precondition name. Then `BeforeAdopt` hooks (library, v0.2).
 3. Every object from `schema/` of the selected modules must exist (missing → exit 2 with
    the list) **and match `schema.lock`** of its module (canonical DDL, MODULE_FORMAT.md;
    mismatch → exit 2 with a diff per object). Modules without `schema/` cannot be adopted (nothing to compare
-   with) → exit 1. An empty module (no schema or migrations) is adopted
+   with) → `adopt_refused`, exit 2. An empty module (no schema or migrations) is adopted
    along: it has nothing to compare and needs no `schema.lock`.
 4. Create state tables; write `adopt` events for all migration versions, then version 0
    last.
@@ -497,10 +489,10 @@ A step runs only when the steps before it passed; the later ones are reported as
 run. The tests run on a proven schema only, so that a failure names its real cause (a
 schema file edited by hand fails `consistency`, not a test). Needs what the steps need: `test_environment: true` (checked before anything
 else), permission to create scratch databases, the git history of `REF`; every scratch
-database is dropped afterwards. Exit code: the worst step — 1 when a step could not run
-to its end (an error: e.g. a migration the server refuses in the upgrade path, no
-connection), 2 when a step found problems (violations, failed cases, inconsistencies),
-0 when all passed. An error of the server with a known code gets a `hint:` line
+database is dropped afterwards. The error of the run is the error of the step that did
+not pass: its own (e.g. `sql_failed` for a migration the server refuses in the upgrade
+path, `database_unavailable`), or the verdict of its report (`lint_failed`,
+`inconsistent`, `tests_failed`); its code gives the exit code, 0 when all passed. An error of the server with a known code gets a `hint:` line
 (DESIGN.md, "Check zones"; every command prints it). Text output: `== <step>: ok |
 failed | error | not run` and the output of the step's command, the settings of the
 session not of tier Production after the install, then `all checks passed` or `did not
@@ -621,7 +613,7 @@ refreshed. One scratch install serves all of them: install `schema/` of `REF` in
 usually a local ClickHouse), apply HEAD migrations, `schema dump` the result into `schema/` of HEAD and regenerate `schema.lock`.
 The engineer writes only the migration and commits the refreshed `schema/` +
 `schema.lock`. Before anything is installed, `REF` must be a base for the migrations of
-HEAD, in the refreshed modules and their dependencies; otherwise refresh fails (exit 1,
+HEAD, in the refreshed modules and their dependencies; otherwise refresh fails (exit 2, `refresh_refused`,
 `BaseRefError`): a module whose `schema.lock` at `REF` records an older `migration` than
 its newest migration at `REF` (its schema leaves that migration out, which would then
 not run: pick an earlier ref; a lock at `REF` that cannot be read is not checked), and a

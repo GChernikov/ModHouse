@@ -104,8 +104,23 @@ func (m *ModuleConsistency) OK() bool {
 	return m.Diff.OK() && len(m.SchemaLock) == 0 && len(m.Contract) == 0 && len(m.Roundtrip) == 0
 }
 
-// Problems describes every difference of the module, one per item.
+// Problems describes every difference of the module, one per item: the differences of
+// the schema (Differences), then the findings of public_contract and down_roundtrip.
 func (m *ModuleConsistency) Problems() []string {
+	out := m.Differences()
+	for _, p := range m.Contract {
+		out = append(out, "public contract: "+p)
+	}
+	for _, p := range m.Roundtrip {
+		out = append(out, "down roundtrip: "+p)
+	}
+
+	return out
+}
+
+// Differences describes how the upgraded schema differs from the fresh install and from
+// schema.lock, one per item.
+func (m *ModuleConsistency) Differences() []string {
 	out := make([]string, 0, len(m.Diff.OnlySource)+len(m.Diff.OnlyTarget)+len(m.Diff.Different)+len(m.Diff.Fires)+
 		len(m.SchemaLock))
 	for _, n := range m.Diff.OnlySource {
@@ -133,12 +148,6 @@ func (m *ModuleConsistency) Problems() []string {
 	for _, p := range m.SchemaLock {
 		out = append(out, "schema.lock: "+p)
 	}
-	for _, p := range m.Contract {
-		out = append(out, "public contract: "+p)
-	}
-	for _, p := range m.Roundtrip {
-		out = append(out, "down roundtrip: "+p)
-	}
 
 	return out
 }
@@ -165,7 +174,7 @@ func tableList(tables []string) string {
 }
 
 // ErrNoScratch is returned by Check without NewDatabase.
-var ErrNoScratch = errcode.New("internal", "consistency needs scratch databases (NewDatabase)")
+var ErrNoScratch = errcode.New("unexpected", "consistency needs scratch databases (NewDatabase)")
 
 // Check runs the check. Differences are in the report; an error means a module could
 // not be installed or compared.

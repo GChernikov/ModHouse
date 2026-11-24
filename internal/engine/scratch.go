@@ -161,6 +161,6 @@ func (e *RoundtripError) Error() string {
 }
 
 // Code is the code of the error (errcode).
-func (*RoundtripError) Code() string { return "down_roundtrip" }
+func (*RoundtripError) Code() string { return "inconsistent" }
 
 func (e *RoundtripError) Unwrap() error { return e.Err }

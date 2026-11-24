@@ -136,6 +136,12 @@ func TestContract(t *testing.T) {
 
 	c.expect(1, "config_invalid", dsn, "--config", "missing.yaml", "install")
 	c.expect(1, "database_unavailable", "clickhouse://127.0.0.1:1/x?dial_timeout=1s", "install")
+	wrong, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong.User = url.UserPassword(wrong.User.Username(), "wrong")
+	c.expect(1, "config_invalid", wrong.String(), "install") // the server refuses the credentials: no retry
 	// The bootstrap of the module records its marker (version 0) and the migration.
 	if d := c.expect(0, "", dsn, "install"); len(d.Steps) != 2 || d.Steps[1].Version != 20260101000000 ||
 		d.Steps[1].Outcome != "applied" {

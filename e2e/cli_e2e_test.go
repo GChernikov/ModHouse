@@ -444,7 +444,7 @@ func TestCLI(t *testing.T) {
 		d.ok("install")
 		d.exec(p.sql("DROP TABLE modhouse_versions@on SYNC"))
 		contains(t, d.expect(2, "install"), "adopt")
-		contains(t, d.expect(1, "adopt"), "no schema/ to compare with: reports")
+		contains(t, d.expect(2, "adopt"), "no schema/ to compare with: reports")
 		contains(t, d.ok("plan", "--adopt", "--module", "shop"), "mode: fresh, adopt", "shop: adopt")
 		d.ok("adopt", "--module", "shop")
 		contains(t, d.ok("install"), "reports: bootstrap")

@@ -13,18 +13,19 @@ import (
 
 // The codes of several errors (errcode).
 const (
-	codeAdoptRefused   = "adopt_refused"
-	codeRefreshRefused = "refresh_refused"
+	codeAdoptRefused    = "adopt_refused"
+	codeRefreshRefused  = "refresh_refused"
+	codeRollbackRefused = "rollback_refused"
 )
 
 var (
 	// ErrNoModules is returned when the modules fs.FS contains no modules.
 	ErrNoModules = loader.ErrNoModules
 	// ErrNilFS is returned by New when the modules fs.FS is nil.
-	ErrNilFS = errcode.New("internal", "modhouse: modules fs.FS is nil")
+	ErrNilFS = errcode.New("unexpected", "modhouse: modules fs.FS is nil")
 	// ErrNoDatabase is returned by operations that need a database when the Engine
 	// was created without one.
-	ErrNoDatabase = errcode.New("internal", "no database connection")
+	ErrNoDatabase = errcode.New("unexpected", "no database connection")
 	// ErrOutputModeOverride is returned by New when topology settings change
 	// distributed_ddl_output_mode.
 	ErrOutputModeOverride = state.ErrOutputModeOverride
@@ -35,13 +36,13 @@ var (
 	ErrSet = sqlfile.ErrSet
 	// ErrRollbackNotAllowed is returned by Rollback and Reapply without
 	// WithAllowRollback(true).
-	ErrRollbackNotAllowed = errcode.New("rollback_not_allowed",
+	ErrRollbackNotAllowed = errcode.New(codeRollbackRefused,
 		"rollback is not allowed on this environment (allow_rollback is false)")
 	// ErrNotManaged is returned by Rollback and Reapply when there are no state tables.
-	ErrNotManaged = errcode.New("not_managed", "the database is not managed by modhouse (no state tables)")
+	ErrNotManaged = errcode.New(codeRollbackRefused, "the database is not managed by modhouse (no state tables)")
 	// ErrNothingToRollBack is returned by Rollback without a version when no migration
 	// is applied.
-	ErrNothingToRollBack = errcode.New("nothing_to_roll_back", "no applied migration to roll back")
+	ErrNothingToRollBack = errcode.New(codeRollbackRefused, "no applied migration to roll back")
 	// ErrReferenceCycle is returned when the references of schema objects form a cycle:
 	// no order creates each after what it references.
 	ErrReferenceCycle = errcode.New("graph_invalid", "the references of these objects form a cycle")
@@ -67,7 +68,7 @@ type UnknownModuleError struct {
 func (e *UnknownModuleError) Error() string { return fmt.Sprintf("unknown module %q", e.Name) }
 
 // Code is the code of the error (errcode).
-func (*UnknownModuleError) Code() string { return "unknown_module" }
+func (*UnknownModuleError) Code() string { return "usage" }
 
 // ValidationError is returned by the operations that change the database when the
 // project has project errors (the rules never stop them).
@@ -216,7 +217,7 @@ func (e *NotAdoptableError) Error() string {
 }
 
 // Code is the code of the error (errcode).
-func (*NotAdoptableError) Code() string { return "not_adoptable" }
+func (*NotAdoptableError) Code() string { return codeAdoptRefused }
 
 // UnchangedMigrationError is returned by Reapply for a migration whose statements did
 // not change since it was applied: running its Down could lose data for nothing.
@@ -248,7 +249,7 @@ func (e *NotAppliedError) Error() string {
 }
 
 // Code is the code of the error (errcode).
-func (*NotAppliedError) Code() string { return "not_applied" }
+func (*NotAppliedError) Code() string { return codeRollbackRefused }
 
 // NoDownError is returned by Rollback and Reapply when an applied version has no Down
 // section; nothing is executed.
@@ -275,7 +276,7 @@ func (e *MissingFileError) Error() string {
 }
 
 // Code is the code of the error (errcode).
-func (*MissingFileError) Code() string { return "migration_file_missing" }
+func (*MissingFileError) Code() string { return codeRollbackRefused }
 
 func list(items []string) string { return strings.Join(items, ", ") }
 
@@ -406,7 +407,7 @@ func (*GraphError) Code() string { return "graph_invalid" }
 
 // ErrDatabaseNotEmpty is returned by InstallScratch and RefreshSchema when the database
 // has objects.
-var ErrDatabaseNotEmpty = errcode.New("database_not_empty", "needs an empty scratch database")
+var ErrDatabaseNotEmpty = errcode.New("unexpected", "needs an empty scratch database")
 
 // ProvenanceError is returned by schema refresh when the file of a changed object cannot
 // come from the statement that defined it (docs/DESIGN.md, "Schema refresh"): a
@@ -445,7 +446,7 @@ func (*ProvenanceError) Code() string { return codeRefreshRefused }
 
 // ErrNoScratch is returned by RefreshSchemas when the Engine has no WithScratch for the
 // proof.
-var ErrNoScratch = errcode.New("config_invalid", "schema refresh needs a second scratch database (WithScratch) "+
+var ErrNoScratch = errcode.New("unexpected", "schema refresh needs a second scratch database (WithScratch) "+
 	"to prove the written schema")
 
 // ProofError is returned by schema refresh when the written schema/, installed into a
@@ -549,7 +550,7 @@ func (e *BaseRefError) Error() string {
 }
 
 // Code is the code of the error (errcode).
-func (*BaseRefError) Code() string { return "base_ref_invalid" }
+func (*BaseRefError) Code() string { return codeRefreshRefused }
 
 // UnmodeledError is returned by schema refresh, before anything is installed, for what
 // it cannot write into schema/: a function created by a new migration (global, not an

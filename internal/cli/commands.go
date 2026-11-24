@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/gchernikov/modhouse/internal/check"
 	"github.com/gchernikov/modhouse/internal/engine"
 	"github.com/gchernikov/modhouse/internal/gitref"
 )
@@ -39,7 +40,7 @@ func (a *app) lintCommand() *cobra.Command {
 			}
 			a.output(rep, func(w io.Writer) { printLint(w, rep) })
 			if !rep.OK() {
-				return fmt.Errorf("%w: %d error(s)", errValidation, rep.Errors())
+				return fmt.Errorf("%w: %d error(s)", check.ErrLintFailed, rep.Errors())
 			}
 
 			return nil
@@ -270,7 +271,7 @@ func (a *app) verifyCommand() *cobra.Command {
 			}
 			a.output(rep, func(w io.Writer) { printVerify(w, rep) })
 			if !rep.OK() {
-				return errVerify
+				return &engine.VerifyError{Report: rep}
 			}
 
 			return nil

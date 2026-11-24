@@ -38,7 +38,7 @@ func Describe(err error) *ErrorInfo {
 
 // CodeOf returns the code of err: the code modhouse gave it (errcode), else by the cause
 // from outside modhouse: an exception of the server, a cancel, a broken connection;
-// "internal" for anything else.
+// "unexpected" for anything else.
 func CodeOf(err error) string {
 	if c := errcode.Code(err); c != "" {
 		return c
@@ -56,7 +56,7 @@ func CodeOf(err error) string {
 		return "database_unavailable"
 	}
 
-	return "internal"
+	return "unexpected"
 }
 
 // IsFinding reports whether err is a finding (exit code 2) rather than an error.

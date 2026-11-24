@@ -91,7 +91,7 @@ var layers = []layer{
 	// modhouse.yaml → options of the engine and the scratch databases.
 	{
 		name: "config", pkgs: []string{"internal/config"},
-		imports: []string{"errors", "kind", "text", "project", "rules", "engine", "scratch"}, db: true,
+		imports: []string{"errors", "kind", "text", "project", "rules", "driver", "engine", "scratch"}, db: true,
 	},
 	// Git refs as file systems: the CLI only.
 	{name: "git", pkgs: []string{"internal/gitref"}, imports: []string{"errors"}},

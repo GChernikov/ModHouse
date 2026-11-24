@@ -31,7 +31,7 @@ func (e *UnprovedOrderError) Error() string {
 }
 
 // Code is the code of the error (errcode).
-func (*UnprovedOrderError) Code() string { return "internal" }
+func (*UnprovedOrderError) Code() string { return "unexpected" }
 
 func (e *UnprovedOrderError) Unwrap() error { return e.Err }
 

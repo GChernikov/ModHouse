@@ -374,7 +374,7 @@ func (r *runner) queryJSON(ctx context.Context, q string) ([]map[string]any, err
 }
 
 // ErrHTTP is a non-200 response of the HTTP interface.
-var ErrHTTP = errcode.New("http_failed", "clickhouse HTTP interface")
+var ErrHTTP = errcode.New("tests_failed", "clickhouse HTTP interface")
 
 func decodeJSON(data []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))

@@ -265,18 +265,6 @@ func WithRunID(id string) Option { return func(o *options) { o.runID = id } }
 // fails: the steps of the run (docs/spec/CLI.md, "Output"). Not for scratch databases.
 func WithSteps(fn func(RunStep)) Option { return func(o *options) { o.steps = fn } }
 
-// RunStep is a journal event of the run as the document of the CLI shows it.
-type RunStep struct {
-	Module  string `json:"module"`
-	Version int64  `json:"version"`
-	File    string `json:"file,omitempty"`
-	Action  string `json:"action"`
-	// Outcome is applied, failed or unknown (state.Unknown: the statement may have run).
-	Outcome    string `json:"outcome"`
-	Error      string `json:"error,omitempty"`
-	DurationMS int64  `json:"duration_ms"`
-}
-
 // recorded is the state.Config.Recorded of the steps, nil without WithSteps.
 func (o *options) recorded() func(state.Event) {
 	if o.steps == nil {

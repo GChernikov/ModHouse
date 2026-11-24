@@ -741,6 +741,17 @@ changes before the release, while no released version has to stay compatible.
       migration (`outcome_unknown`, journal `unknown`, the re-run completes), and on a
       cluster the lock held by another run.
   - **Stage M1 done 2026-11-24:** `ci-full` green on the 16 environments.
+  - **Review of the codes 2026-11-24:** the registry follows what a program does about
+    an error (29 codes, was 42): fix the invocation or the environment, fix the project,
+    wait and run again, find out first, the server, a decision about the state, the
+    verdict of a command, `unexpected` (was `internal`, which promised a defect for a
+    cause from outside). A refused connection is `config_invalid` only for the codes of
+    credentials, database and access (516, 81, 497: checked on the server), otherwise
+    `database_unavailable`. `modhouse check` fails with the error of the step that did
+    not pass (`check_failed`, `check_error` gone). `adopt` of an installed module or one
+    without schema/ and a base ref that is no base exit 2 now, as the refusals beside
+    them. The codes of messages are the codes of errcode, the rules and `note`, checked by
+    a test; a rule of consistency keeps its name at level error too.
 - **T. Tests as files** (decided 2026-11-23, right after M1: the fixtures of the e2e pin
   its output, and M2 onwards get them). The primary users work in SQL and CSV, so a test
   is a folder of ordinary files, with no format to learn. No format is copied one to one

@@ -139,14 +139,8 @@ func exitCode(err error) int {
 }
 
 var (
-	errUsage      = errcode.New("usage", "invalid usage")
-	errValidation = errcode.New("lint_failed", "validation failed")
-	errVerify     = errcode.New("verify_failed", "verify found missing or misplaced objects")
-	errDiff       = errcode.New("databases_differ", "the databases differ")
-	errTests      = errcode.New("tests_failed", "tests failed")
-	errConsistent = errcode.New("inconsistent", "schema and migrations are not consistent")
-	errCheck      = errcode.New("check_failed", "the checks of the project did not pass")
-	errCheckError = errcode.New("check_error", "a check of the project could not run")
+	errUsage = errcode.New("usage", "invalid usage")
+	errDiff  = errcode.New("databases_differ", "the databases differ")
 )
 
 func (a *app) versionCommand() *cobra.Command {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/engine"
 	"github.com/gchernikov/modhouse/internal/errcode"
 )
@@ -219,10 +220,22 @@ func (c *Connection) Open(ctx context.Context, database string) (*sql.DB, error)
 	if err := db.PingContext(pctx); err != nil {
 		_ = db.Close()
 
-		return nil, errcode.Wrap("database_unavailable", fmt.Errorf("connect to ClickHouse %v: %w", o.Addr, err))
+		return nil, errcode.Wrap(connectCode(err), fmt.Errorf("connect to ClickHouse %v: %w", o.Addr, err))
 	}
 
 	return db, nil
+}
+
+// connectCode is the code of an error of connecting: the credentials, the database or
+// the access are the config (the server refuses them with 516, 81, 497); anything else,
+// a refused connection or a busy server among them, is worth a retry.
+func connectCode(err error) string {
+	if chsql.Is(err, chsql.AuthenticationFailed) || chsql.Is(err, chsql.UnknownDatabase) ||
+		chsql.Is(err, chsql.AccessDenied) {
+		return "config_invalid"
+	}
+
+	return "database_unavailable"
 }
 
 // Auth returns the user, password and database of the connection (from the DSN when

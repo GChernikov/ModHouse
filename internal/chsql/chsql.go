@@ -13,8 +13,10 @@ import (
 
 // ClickHouse error codes (src/Common/ErrorCodes.cpp).
 const (
+	UnknownDatabase      = 81
 	TimeoutExceeded      = 159
 	AccessDenied         = 497
+	AuthenticationFailed = 516
 	HaveDependentObjects = 630
 	KeeperException      = 999
 )

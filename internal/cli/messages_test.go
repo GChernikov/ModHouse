@@ -2,12 +2,14 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/check"
 	"github.com/gchernikov/modhouse/internal/engine"
 	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/modtest"
+	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/rules"
 	"github.com/gchernikov/modhouse/internal/server"
 )
@@ -22,6 +24,17 @@ func short(ms []message) []string {
 	return out
 }
 
+// vocabulary are the codes a message may have: the names of the rules, the codes of
+// errcode, note, module_dependencies (a rule of modhouse test).
+var vocabulary = func() []string {
+	out := slices.Concat(errcode.Codes(), errcode.WarningCodes(), []string{"note", project.RuleModuleDependencies})
+	for _, r := range slices.Concat(rules.All(), rules.ProjectErrors()) {
+		out = append(out, r.Name())
+	}
+
+	return out
+}()
+
 // Every report projects its findings into messages, with their level, code and place.
 func TestReportMessages(t *testing.T) {
 	lint := &engine.ValidationReport{
@@ -35,7 +48,8 @@ func TestReportMessages(t *testing.T) {
 		{Name: "smoke/t"}, {Name: "contract/v/columns", Failure: "f"}, {Name: "layer/v", Warning: "w"},
 	}}}}
 	cons := &check.ConsistencyReport{Modules: []check.ModuleConsistency{{
-		Name: "core", Diff: &engine.DiffReport{OnlySource: []string{"t"}}, RoundtripWarnings: []string{"r"},
+		Name: "core", Diff: &engine.DiffReport{OnlySource: []string{"t"}}, Contract: []string{"c"},
+		RoundtripWarnings: []string{"r"},
 	}}}
 	for name, tc := range map[string]struct {
 		result any
@@ -47,7 +61,9 @@ func TestReportMessages(t *testing.T) {
 		"tests": {tests, []string{
 			"error/tests_failed/core/contract/v/columns/:0", "warning/module_dependencies/core/layer/v/:0",
 		}},
-		"consistency": {cons, []string{"error/inconsistent/core//:0", "warning/down_roundtrip/core//:0"}},
+		"consistency": {cons, []string{
+			"error/inconsistent/core//:0", "error/public_contract/core//:0", "warning/down_roundtrip/core//:0",
+		}},
 		"verify": {
 			&engine.VerifyReport{Modules: []engine.ModuleVerification{{Name: "core", Missing: []string{"t"}}}},
 			[]string{"error/verify_failed/core/t/:0"},
@@ -59,7 +75,6 @@ func TestReportMessages(t *testing.T) {
 			}},
 		}}, []string{
 			"error/on_cluster/core//core/schema/t.sql:3", "warning/naming/core//:0", "info/note///:0",
-			"error/sql_failed/core//m.sql:2",
 		}},
 		"plan": {&engine.Plan{Modules: []*engine.ModulePlan{{Name: "core", AppliedWithoutFile: []engine.WithoutFile{
 			{Version: 2, File: "2_b.sql"}, {Version: 5, File: "5_e.sql", NewerThanFiles: true},
@@ -69,8 +84,14 @@ func TestReportMessages(t *testing.T) {
 		}}}}, []string{"warning/applied_newer_than_files/core//5_e.sql:0"}},
 		"no findings": {&engine.Status{}, []string{}},
 	} {
-		if got := short(reportMessages(tc.result)); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+		ms := reportMessages(tc.result)
+		if got := short(ms); fmt.Sprint(got) != fmt.Sprint(tc.want) {
 			t.Errorf("%s:\n%v\nwant\n%v", name, got, tc.want)
+		}
+		for _, m := range ms {
+			if !slices.Contains(vocabulary, m.Code) {
+				t.Errorf("%s: code %q is no rule, no code of errcode, not note", name, m.Code)
+			}
 		}
 	}
 }

@@ -13,66 +13,62 @@ import (
 )
 
 // codes maps every code to whether it is a finding (exit code 2) rather than an error
-// (exit code 1). A code is always one or the other.
+// (exit code 1). The groups follow what a program that runs modhouse does about it.
 var codes = map[string]bool{
-	// The run could not do its work: exit code 1.
-	"usage":                  false, // a flag, an argument or a command
-	"config_invalid":         false, // modhouse.yaml, the environment, the variables
-	"project_invalid":        false, // a file of the project modhouse cannot read
-	"database_unavailable":   false, // no connection, or it broke outside a statement
-	"server_setup":           false, // the server or cluster lacks what modhouse needs
-	"sql_failed":             false, // the server refused a statement of the project
-	"outcome_unknown":        false, // no answer to a sent statement: it may have run
-	"interrupted":            false, // canceled: a signal or a deadline
-	"lock_conflict":          false, // another run holds the lock
-	"lock_lost":              false, // another run took the lock over
-	"ddl_pending":            false, // unfinished distributed DDL of the database
-	"unknown_module":         false,
-	"git_ref_unknown":        false,
-	"rollback_not_allowed":   false,
-	"not_managed":            false, // no state tables
-	"nothing_to_roll_back":   false,
-	"not_applied":            false,
-	"migration_file_missing": false,
-	"not_adoptable":          false,
-	"database_not_empty":     false,
-	"base_ref_invalid":       false,
-	"state_invalid":          false, // the journal lacks what the operation needs
-	"http_failed":            false, // the HTTP interface of the tests
-	"check_error":            false, // a step of modhouse check could not run
-	"internal":               false, // a defect of modhouse or a misuse of a package
-	// The run did its work and found a problem: exit code 2.
-	"project_errors":      true, // project errors stop a change of the database
-	"lint_failed":         true,
+	// Fix the invocation or the environment.
+	"usage":           false, // a flag, an argument, a command, a module
+	"config_invalid":  false, // modhouse.yaml, the environment, the variables, the credentials
+	"git_ref_unknown": false, // --base-ref names no ref: in CI, fetch the base branch
+	// Fix the project.
+	"project_invalid": false, // a file modhouse cannot read
+	"project_errors":  true,  // project errors stop a change of the database
+	// Wait and run again.
+	"database_unavailable": false,
+	"lock_conflict":        false, // another run holds the lock
+	"lock_lost":            false, // another run took the lock over
+	"ddl_pending":          false, // unfinished distributed DDL of the database
+	"interrupted":          false, // a signal or a deadline
+	// Find out first: the statement may have run.
+	"outcome_unknown": false,
+	// The server or its administrator.
+	"server_setup": false, // the server or the cluster lacks what modhouse needs
+	"sql_failed":   false, // the server refused a statement
+	// A decision about the state of the database.
 	"unmanaged_schema":    true,
 	"migration_order":     true,
 	"migration_edited":    true,
 	"migration_unchanged": true,
-	"no_down":             true,
-	"adopt_refused":       true,
-	"verify_failed":       true,
 	"schema_differs":      true,
+	"adopt_refused":       true,
+	"rollback_refused":    false, // not allowed here, nothing applied, no file or content
+	"no_down":             true,
 	"graph_invalid":       true,
 	"refresh_refused":     true,
-	"databases_differ":    true,
-	"tests_failed":        true,
-	"inconsistent":        true,
-	"check_failed":        true,
-	"down_roundtrip":      true,
+	// The verdict of a command.
+	"lint_failed":      true,
+	"verify_failed":    true,
+	"tests_failed":     true,
+	"inconsistent":     true,
+	"databases_differ": true,
+	// Not classified: a cause from outside modhouse (files, git) or a defect.
+	"unexpected": false,
 }
 
-// warnings are the codes of the warnings of a run (Warning).
+// warnings are the codes of the warnings of a run: of the log (Warning) and of a result.
 var warnings = map[string]bool{
 	"server_untested":          true, // a release of ClickHouse modhouse is not tested on
 	"lock_other_major":         true, // schema.lock written by another major version
 	"lock_taken_over":          true, // a stale lock of another run taken over
 	"lock_heartbeat_failed":    true,
 	"scratch_left_over":        true, // scratch databases of a killed run
-	"object_graph":             true, // a reference the order works around
+	"graph_workaround":         true, // a reference the order works around
 	"reference_unconfirmed":    true, // a reference the server does not confirm
 	"probe_insert_failed":      true, // a table the graph probe cannot insert into
 	"probe_no_views_log":       true, // the server keeps no system.query_views_log
 	"probe_refresh_unfinished": true, // a refreshable view the probe could not prove
+	// Facts of a result, not of the log.
+	"applied_newer_than_files": true, // an applied version without a file, newer than every file
+	"applied_file_missing":     true, // an applied version without a file, older than one
 }
 
 // Codes returns every code of an error, sorted.

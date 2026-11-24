@@ -6,11 +6,13 @@ package check
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"time"
 
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/modtest"
 	"github.com/gchernikov/modhouse/internal/server"
 )
@@ -71,8 +73,10 @@ type ProjectReport struct {
 type Step struct {
 	Name   string `json:"name"`
 	Status Status `json:"status"`
-	// Error is why the step stopped (StatusError) or failed without a report of its own.
-	Error       *server.ErrorInfo        `json:"error,omitempty"`
+	// Error is why the step stopped (StatusError) or failed: its error, or the verdict of
+	// its report.
+	Error       *server.ErrorInfo `json:"error,omitempty"`
+	err         error
 	Lint        *engine.ValidationReport `json:"lint,omitempty"`
 	Install     *InstallReport           `json:"install,omitempty"`
 	Tests       *modtest.Report          `json:"tests,omitempty"`
@@ -90,28 +94,29 @@ type InstallReport struct {
 	Settings []string `json:"settings,omitempty"`
 }
 
-// OK reports whether every step passed.
-func (r *ProjectReport) OK() bool { return r.Worst() == StatusOK }
+// The verdicts of the steps that fail by their report (docs/spec/CLI.md, "Error codes"):
+// the error of modhouse check and of the command of the step.
+var (
+	ErrLintFailed   = errcode.New("lint_failed", "lint found errors")
+	ErrTestsFailed  = errcode.New("tests_failed", "tests failed")
+	ErrInconsistent = errcode.New("inconsistent", "schema and migrations are not consistent")
+)
 
-// Worst returns the worst status of the steps: StatusError, StatusFailed or StatusOK
-// (a step not run follows a worse one).
-func (r *ProjectReport) Worst() Status {
-	worst := StatusOK
+// err returns the error of the step that did not pass, nil when every step passed (the
+// steps after it do not run).
+func (r *ProjectReport) err() error {
 	for _, s := range r.Checks {
-		switch s.Status {
-		case StatusError:
-			return StatusError
-		case StatusFailed:
-			worst = StatusFailed
-		case StatusOK, StatusNotRun:
+		if s.err != nil {
+			return s.err
 		}
 	}
 
-	return worst
+	return nil
 }
 
-// Check runs the steps. Problems of the project are in the report; an error means a
-// scratch database could not be dropped, or Project is not usable (no NewDatabase).
+// Check runs the steps. The problems of the project are in the report; the error is the
+// error of the step that did not pass (a verdict, ErrLintFailed, for a step that failed
+// by its report), joined with a scratch database that could not be dropped.
 func (p *Project) Check(ctx context.Context) (*ProjectReport, error) {
 	if p.NewDatabase == nil {
 		return nil, ErrNoScratch
@@ -123,22 +128,22 @@ func (p *Project) Check(ctx context.Context) (*ProjectReport, error) {
 
 	// The tests run only on a proven schema, so that a failure names its real cause.
 	if p.lint(ctx, lint); lint.Status != StatusOK {
-		return rep.notRun(), nil
+		return rep.notRun(), rep.err()
 	}
 	if p.consistency(ctx, consistency); consistency.Status != StatusOK {
-		return rep.notRun(), nil
+		return rep.notRun(), rep.err()
 	}
 	db, drop, err := p.NewDatabase(ctx)
 	if err != nil {
 		install.fail(err)
 
-		return rep.notRun(), nil
+		return rep.notRun(), rep.err()
 	}
 	if p.install(ctx, install, db); install.Status == StatusOK {
 		p.test(ctx, test, db)
 	}
 
-	return rep.notRun(), drop()
+	return rep.notRun(), errors.Join(rep.err(), drop())
 }
 
 // notRun marks the steps that did not run (a step before them did not pass).
@@ -155,7 +160,7 @@ func (r *ProjectReport) notRun() *ProjectReport {
 // fail records the error of a step: a finding (server.IsFinding) fails it, another
 // error stops it.
 func (s *Step) fail(err error) {
-	s.Status, s.Error = StatusError, server.Describe(err)
+	s.Status, s.Error, s.err = StatusError, server.Describe(err), err
 	if server.IsFinding(err) {
 		s.Status = StatusFailed
 	}
@@ -182,7 +187,7 @@ func (p *Project) lint(ctx context.Context, s *Step) {
 	}
 	s.Lint, s.Status = rep, StatusOK
 	if !rep.OK() {
-		s.Status = StatusFailed
+		s.fail(fmt.Errorf("%w: %d error(s)", ErrLintFailed, rep.Errors()))
 	}
 }
 
@@ -229,7 +234,7 @@ func (p *Project) test(ctx context.Context, s *Step, db *sql.DB) {
 	}
 	s.Status = StatusOK
 	if !rep.OK() {
-		s.Status = StatusFailed
+		s.fail(ErrTestsFailed)
 	}
 }
 
@@ -246,7 +251,7 @@ func (p *Project) consistency(ctx context.Context, s *Step) {
 	}
 	s.Consistency, s.Status = rep, StatusOK
 	if !rep.OK() {
-		s.Status = StatusFailed
+		s.fail(ErrInconsistent)
 	}
 }
 

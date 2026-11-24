@@ -171,6 +171,18 @@ type ModulePlan struct {
 	checkAfter bool
 }
 
+// RunStep is a journal event of the run as the document of the CLI shows it.
+type RunStep struct {
+	Module  string `json:"module"`
+	Version int64  `json:"version"`
+	File    string `json:"file,omitempty"`
+	Action  string `json:"action"`
+	// Outcome is applied, failed or unknown (state.Unknown: the statement may have run).
+	Outcome    string `json:"outcome"`
+	Error      string `json:"error,omitempty"`
+	DurationMS int64  `json:"duration_ms"`
+}
+
 // WithoutFile is an applied version without its migration file: newer than every file
 // of the module (an older release over a newer database), or missing from the middle of
 // its history (a lost file).

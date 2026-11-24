@@ -8,6 +8,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/engine"
 	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/modtest"
+	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/server"
 )
 
@@ -76,20 +77,20 @@ func withoutFileMessages(result any) []message {
 	return out
 }
 
-// checkMessages are the messages of the steps of modhouse check, each with its error.
+// checkMessages are the messages of the reports of the steps of modhouse check; the
+// error of the step that did not pass is the error of the run.
 func checkMessages(r *check.ProjectReport) []message {
 	var out []message
 	for _, s := range r.Checks {
 		switch {
 		case s.Lint != nil:
 			out = append(out, reportMessages(s.Lint)...)
+		case s.Install != nil:
+			out = append(out, reportMessages(s.Install.Plan)...)
 		case s.Tests != nil:
 			out = append(out, reportMessages(s.Tests)...)
 		case s.Consistency != nil:
 			out = append(out, reportMessages(s.Consistency)...)
-		}
-		if s.Error != nil {
-			out = append(out, errorMessage(s.Error))
 		}
 	}
 
@@ -139,7 +140,7 @@ func testMessages(r *modtest.Report) []message {
 			case c.Failure != "":
 				out = append(out, objectMessage("tests_failed", m.Name, c.Name, c.Failure))
 			case c.Warning != "":
-				msg := objectMessage("module_dependencies", m.Name, c.Name, c.Warning)
+				msg := objectMessage(project.RuleModuleDependencies, m.Name, c.Name, c.Warning)
 				msg.Level = levelWarning
 				out = append(out, msg)
 			}
@@ -152,8 +153,14 @@ func testMessages(r *modtest.Report) []message {
 func consistencyMessages(r *check.ConsistencyReport) []message {
 	var out []message
 	for _, m := range r.Modules {
-		for _, p := range m.Problems() {
+		for _, p := range m.Differences() {
 			out = append(out, moduleMessage(levelError, "inconsistent", m.Name, p))
+		}
+		for _, p := range m.Contract {
+			out = append(out, moduleMessage(levelError, "public_contract", m.Name, p))
+		}
+		for _, p := range m.Roundtrip {
+			out = append(out, moduleMessage(levelError, "down_roundtrip", m.Name, p))
 		}
 		for _, w := range m.ContractWarnings {
 			out = append(out, moduleMessage(levelWarning, "public_contract", m.Name, w))
