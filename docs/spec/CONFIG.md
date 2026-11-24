@@ -92,7 +92,8 @@ policies:                # optional; added after the defaults of MODULE_FORMAT.m
       engine: [string]   # engine name patterns (path.Match), e.g. "*MergeTree"
     tags: [string]       # for --skip-tag; propagate to what references the object
     exempt: [string]     # rule names not applied to the object's file
-    replicas: all | one  # where the object exists in cluster topology; last match wins
+    replicas: all | one | one_per_shard  # where the object exists in cluster topology;
+                         # one: one copy in the cluster; last match wins
 
 groups:                  # optional; tags of the objects of a folder of schema/
   <path>:                # relative to schema/ of every module, subfolders included

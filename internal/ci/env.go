@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,17 +38,35 @@ const (
 	configEager = "eager"
 )
 
-// IsCluster reports whether the environment is the cluster of two replicas.
+// IsCluster reports whether the environment is a cluster.
 func (e Env) IsCluster() bool { return e.Topology == topoCluster }
+
+// Sharded reports whether the cluster has two shards of two replicas (docker/shards):
+// the plain cluster of a release in shardedVersions.
+func (e Env) Sharded() bool {
+	return e.IsCluster() && e.Config == "" && slices.Contains(shardedVersions, e.Version)
+}
 
 // Name describes the environment for a person, e.g. "ClickHouse 26.8, cluster".
 func (e Env) Name() string {
 	s := "ClickHouse " + e.Version + ", " + e.Topology
+	if e.Sharded() {
+		s += " (2 shards)"
+	}
 	if e.Config != "" {
 		s += ", server config " + e.Config
 	}
 
 	return s
+}
+
+// shards is the number of shards of the environment.
+func (e Env) shards() int {
+	if e.Sharded() {
+		return 2
+	}
+
+	return 1
 }
 
 // Port is the native port of ch1 (or of the single server); HTTPPort its HTTP port.
@@ -87,6 +106,10 @@ func (e Env) composeEnv() []string {
 	if e.IsCluster() {
 		out = append(out, "CH2_PORT="+strconv.Itoa(e.Port()+1), "CH2_HTTP_PORT="+strconv.Itoa(e.HTTPPort()+1))
 	}
+	if e.Sharded() {
+		out = append(out, "CH3_PORT="+strconv.Itoa(e.Port()+2), "CH3_HTTP_PORT="+strconv.Itoa(e.HTTPPort()+2),
+			"CH4_PORT="+strconv.Itoa(e.Port()+3), "CH4_HTTP_PORT="+strconv.Itoa(e.HTTPPort()+3))
+	}
 	if e.Codec != "" {
 		out = append(out, "ODD_CODEC="+e.Codec)
 	}
@@ -99,6 +122,9 @@ func (e Env) composeArgs(root string) []string {
 	args := []string{"compose", "-f", filepath.Join(root, "docker", e.Topology, "compose.yml")}
 	if e.Config != "" {
 		args = append(args, "-f", filepath.Join(root, "docker", e.Config, "compose."+e.Topology+".yml"))
+	}
+	if e.Sharded() {
+		args = append(args, "-f", filepath.Join(root, "docker", "shards", "compose.cluster.yml"))
 	}
 
 	return append(args, "-p", e.Project())
@@ -128,6 +154,7 @@ func (e Env) TestEnv(root string) []string {
 		"MODHOUSE_TEST_CLUSTER=" + clusterName,
 		fmt.Sprintf("MODHOUSE_TEST_HTTP_URL=http://localhost:%d", e.HTTPPort()),
 		"MODHOUSE_TEST_COMPOSE=" + e.ComposeCommand(root),
+		"MODHOUSE_TEST_SHARDS=" + strconv.Itoa(e.shards()),
 	}
 }
 
@@ -144,6 +171,9 @@ func (e Env) Up(ctx context.Context, r *Runner) error {
 	ports := []int{e.HTTPPort()}
 	if e.IsCluster() {
 		ports = append(ports, e.HTTPPort()+1)
+	}
+	if e.Sharded() {
+		ports = append(ports, e.HTTPPort()+2, e.HTTPPort()+3)
 	}
 	for _, p := range ports {
 		if err := waitPing(ctx, p); err != nil {

@@ -269,6 +269,10 @@ func (p *Probes) Flow(ctx context.Context) ([]Problem, error) {
 	if len(probed) == 0 {
 		return out, nil
 	}
+	sharded, err := p.sharded(ctx)
+	if err != nil {
+		return nil, err
+	}
 	fired, err := p.fired(ctx, m)
 	if errors.Is(err, errNoViewsLog) {
 		// A server without the log (not in its configuration) cannot say which views
@@ -283,10 +287,13 @@ func (p *Probes) Flow(ctx context.Context) ([]Problem, error) {
 		return nil, err
 	}
 	for _, name := range probed {
-		want := p.Graph.Fires(name)
+		// Behind a Distributed table of several shards a view may fire on another
+		// server: neither its firing nor its silence is a finding. It is proven by the
+		// probe's own insert into the local table.
+		want, remote := p.Graph.FiresOn(name, sharded)
 		got := fired[name]
 		for _, mv := range slices.Sorted(maps.Keys(got)) {
-			if !want[mv] {
+			if !want[mv] && !remote[mv] {
 				out = append(out, Problem{
 					Object: mv, Text: fmt.Sprintf(
 						"fired on an insert into %s, which the graph does not have", name),
@@ -306,6 +313,86 @@ func (p *Probes) Flow(ctx context.Context) ([]Problem, error) {
 	}
 
 	return out, nil
+}
+
+// sharded returns the Distributed tables of the graph whose cluster has several shards
+// on the server of the probes (an unknown cluster counts as several): an insert into
+// them may go to another server.
+func (p *Probes) sharded(ctx context.Context) (map[string]bool, error) {
+	out := make(map[string]bool)
+	var macros map[string]string
+	for _, name := range p.Graph.Names() {
+		o := p.Graph.Objects[name]
+		if o.Engine != engineDistributed {
+			continue
+		}
+		if macros == nil {
+			var err error
+			if macros, err = p.macros(ctx); err != nil {
+				return nil, err
+			}
+		}
+		cluster := expandMacros(distributedCluster(o.Create), macros)
+		var shards uint64
+		if err := p.DB.QueryRowContext(ctx, "SELECT uniqExact(shard_num) FROM system.clusters WHERE cluster = ?",
+			cluster).Scan(&shards); err != nil {
+			return nil, fmt.Errorf("shards of cluster %s: %w", cluster, err)
+		}
+		out[name] = shards != 1
+	}
+
+	return out, nil
+}
+
+// macros returns the macros of the server of the probes.
+func (p *Probes) macros(ctx context.Context) (map[string]string, error) {
+	rows, err := p.DB.QueryContext(ctx, "SELECT macro, substitution FROM system.macros")
+	if err != nil {
+		return nil, fmt.Errorf("read system.macros: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, fmt.Errorf("read system.macros: %w", err)
+		}
+		out[k] = v
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read system.macros: %w", err)
+	}
+
+	return out, nil
+}
+
+// distributedCluster returns the cluster argument of the Distributed engine of a DDL,
+// unquoted ("" when it is not a literal or a name).
+func distributedCluster(create string) string {
+	toks := sqlfile.Lex(create)
+	for i, t := range toks {
+		if t.Kind != sqlfile.Word || t.Text != engineDistributed || i+2 >= len(toks) || !toks[i+1].Is("(") {
+			continue
+		}
+		a := toks[i+2]
+		switch {
+		case a.IsQuoted():
+			return sqlfile.Unquote(a.Text)
+		case a.Kind == sqlfile.Word:
+			return a.Text
+		}
+	}
+
+	return ""
+}
+
+// expandMacros replaces {name} with the macros of the server.
+func expandMacros(s string, macros map[string]string) string {
+	for k, v := range macros {
+		s = strings.ReplaceAll(s, "{"+k+"}", v)
+	}
+
+	return s
 }
 
 // insert writes one row: every column without a default expression gets the default

@@ -211,7 +211,7 @@ Runs on demand (`modhouse verify`) and automatically after `install` / `adopt`.
 | Part | Semantics |
 |---|---|
 | missing | every object from `schema/` of the selected modules (not skipped by tags) exists on at least one replica |
-| misplaced | in cluster topology (`clusterAllReplicas(<cluster>, system.tables)`) an object exists on every replica, except objects with `replicas: one` (a policy; by default RMVs), where it must exist on **exactly one** replica of every shard (the shard of a replica: the row of `system.clusters` it marks `is_local`) |
+| misplaced | in cluster topology (`clusterAllReplicas(<cluster>, system.tables)`) an object exists on every replica, except objects with `replicas: one` (a policy; by default RMVs), which must exist on **exactly one** replica of the cluster, and with `replicas: one_per_shard`, on exactly one replica of every shard (the shard of a replica: the row of `system.clusters` it marks `is_local`) |
 | extra (v0.2) | objects in the database declared by no module. Scope: for a prefixed module — objects starting with its prefix; when all modules are verified — the whole database. Always excluded: state tables, `.inner*` tables (UUID-dependent names), `verify.ignore` patterns. Extras of unprefixed modules are only detectable when verifying all modules |
 | ddl (`--ddl`, v0.2) | install `schema/` of the selected modules into a scratch database, compare canonical DDL (see below) object by object |
 

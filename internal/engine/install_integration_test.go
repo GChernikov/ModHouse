@@ -699,7 +699,7 @@ func TestOnClusterAlterReachesEveryReplica(t *testing.T) {
 		"system.columns) WHERE database = ? AND table = 'rt' AND name = 'c'", db).Scan(&columns); err != nil {
 		t.Fatal(err)
 	}
-	want(t, "replicas with the column", columns, 2)
+	want(t, "replicas with the column", columns, uint64(f.env.Replicas()))
 	f.exec(t, "SYSTEM FLUSH LOGS")
 	var settings []string
 	if err := f.db.QueryRowContext(t.Context(), "SELECT groupUniqArray(Settings['alter_sync']) FROM system.query_log WHERE type = 'QueryFinish' AND current_database = ? AND "+

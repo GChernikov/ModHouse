@@ -21,6 +21,8 @@ type Replicas = project.Replicas
 const (
 	ReplicasAll = project.ReplicasAll
 	ReplicasOne = project.ReplicasOne
+	// ReplicasOnePerShard is one copy on every shard.
+	ReplicasOnePerShard = project.ReplicasOnePerShard
 )
 
 // Policies and groups (docs/DESIGN.md, "Kinds and policies"): a Policy applies to the

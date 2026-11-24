@@ -229,7 +229,8 @@ func (s *Store) insertQuorum(ctx context.Context) (int, error) {
 	return s.quorum, nil
 }
 
-// writeContext carries the settings of state writes. Every insert is a new event:
+// writeContext carries the settings of state writes: synchronous (async_insert = 0)
+// and every insert a new event:
 // replicated tables would otherwise drop a row identical to an earlier one (e.g.
 // executed → rollback → executed), because insert
 // deduplication hashes the block as sent, before the event_at / applied_at defaults.
@@ -240,11 +241,14 @@ func (s *Store) writeContext(ctx context.Context) (context.Context, error) {
 	if err != nil {
 		return nil, err
 	}
-	settings := make(clickhouse.Settings, len(s.cfg.Settings)+3)
+	settings := make(clickhouse.Settings, len(s.cfg.Settings)+4)
 	for k, v := range s.cfg.Settings {
 		settings[k] = v
 	}
 	settings["insert_deduplication_token"] = rand.Text()
+	// Synchronous: 26.8 inserts asynchronously by default, and with a replica not
+	// fetching an asynchronous insert waited 120 s and failed though the row came later.
+	settings["async_insert"] = 0
 	settings[CommentSetting] = Marker(s.cfg.Database, "")
 	if quorum > 0 {
 		settings["insert_quorum"] = quorum

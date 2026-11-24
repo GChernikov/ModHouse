@@ -49,6 +49,25 @@ ORDER BY id;
   without `{shard}` all the shards share one path and become replicas of each other.
   For `{uuid}` against `{table}`, see [Recreate a table](#recreate-a-table).
 
+## Distributed tables
+
+A `Distributed` table and its local tables are your design: modhouse adds no rule about
+them, and its probes never write through a `Distributed` table into another database
+(such a table is not probed). Look after by hand:
+
+- **The columns of the two tables.** A column added to the local tables is added to the
+  `Distributed` table too, in the same migration. modhouse does not compare them: an
+  `ALIAS` only on the `Distributed` table, a subset of columns or a wider type are valid.
+- **Pending inserts before a column is dropped or changed.** Inserts waiting in the queue
+  of the `Distributed` table fail with `No such column` after the change (they stay in
+  the queue, they are not lost). Flush them first:
+
+  ```sql
+  SYSTEM FLUSH DISTRIBUTED orders ON CLUSTER '{cluster}';
+  ALTER TABLE orders_local ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS legacy;
+  ALTER TABLE orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS legacy;
+  ```
+
 ## Add a column
 
 ```sql
@@ -341,7 +360,9 @@ not the secret. The user that runs the migrations needs access to the collection
 ## Refreshable materialized views
 
 Refreshable MVs live on one replica (the default policy for kind `rmv`, `replicas: one`): they are created
-without `ON CLUSTER`, on the server modhouse is connected to.
+without `ON CLUSTER`, on the server modhouse is connected to, one copy in the cluster. An
+RMV that reads local tables of a sharded cluster needs one copy per shard: a policy with
+`replicas: one_per_shard` and a DDL that places it so.
 
 - **Into a replicated table, use `APPEND`.** In a non-replicated database, ClickHouse
   refuses a refreshable MV that replaces the contents of a replicated table. Write

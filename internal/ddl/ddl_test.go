@@ -647,6 +647,48 @@ func TestFlowBehindBuffer(t *testing.T) {
 	}
 }
 
+// A Distributed table: its destination of another database is a write outside the
+// scratch database (never probed); behind a Distributed table of several shards the
+// views may fire on another server.
+func TestFlowBehindDistributed(t *testing.T) {
+	g := &Graph{Database: "p", Objects: map[string]*Object{}}
+	for _, o := range []*Object{
+		{Name: "t_local", Engine: "MergeTree", Create: "CREATE TABLE p.t_local (a UInt8) ENGINE = MergeTree"},
+		{Name: "agg", Engine: "MergeTree", Create: "CREATE TABLE p.agg (a UInt8) ENGINE = MergeTree"},
+		{Name: "t", Engine: engineDistributed, Create: "CREATE TABLE p.t (a UInt8) ENGINE = Distributed('{cluster}', 'p', 't_local', rand())"},
+		{Name: "far", Engine: engineDistributed, Create: "CREATE TABLE p.far (a UInt8) ENGINE = Distributed('c', 'other_db', 't', a)"},
+		{
+			Name: "m_agg", Engine: engineMV, Create: "CREATE MATERIALIZED VIEW p.m_agg TO p.agg AS SELECT a FROM p.t_local",
+			FiresOn: []string{"t_local"},
+		},
+	} {
+		g.Objects[o.Name] = o
+	}
+	for _, o := range g.Objects {
+		g.scan(o)
+	}
+	local := func(e string) bool { return e == "MergeTree" || e == engineDistributed }
+	if got := g.Unsafe("far", local); got != "the flow writes into other_db.t of another database" {
+		t.Errorf("unsafe far: %q", got)
+	}
+	if got := g.Unsafe("t", local); got != "" {
+		t.Errorf("unsafe t: %q", got)
+	}
+	mvs, remote := g.FiresOn("t", map[string]bool{"t": true})
+	if len(mvs) != 0 || !remote["m_agg"] {
+		t.Errorf("several shards: fires %v, remote %v", mvs, remote)
+	}
+	if mvs, remote := g.FiresOn("t", map[string]bool{"t": false}); !mvs["m_agg"] || len(remote) != 0 {
+		t.Errorf("one shard: fires %v, remote %v", mvs, remote)
+	}
+	if mvs, _ := g.FiresOn("t_local", map[string]bool{"t": true}); !mvs["m_agg"] {
+		t.Errorf("the local table: fires %v", mvs)
+	}
+	if got := expandMacros(distributedCluster(g.Objects["t"].Create), map[string]string{"cluster": "shop"}); got != "shop" {
+		t.Errorf("cluster %q", got)
+	}
+}
+
 // A literal with [HIDDEN] matches a literal equal to it with each [HIDDEN] as any text:
 // a secret one release shows and another hides (docs/research/SOURCE_INSIGHTS.md, A4).
 func TestSameUnhides(t *testing.T) {

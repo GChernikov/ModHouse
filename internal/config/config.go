@@ -534,9 +534,10 @@ func (c *Config) check() error {
 func (c *Config) checkPolicies() []error {
 	var errs []error
 	for i, p := range c.Policies {
-		if r := project.Replicas(p.Replicas); r != "" && r != project.ReplicasAll && r != project.ReplicasOne {
-			errs = append(errs, fmt.Errorf("%w: policies[%d]: replicas must be all or one, got %q", ErrInvalid, i,
-				p.Replicas))
+		if r := project.Replicas(p.Replicas); r != "" && r != project.ReplicasAll && r != project.ReplicasOne &&
+			r != project.ReplicasOnePerShard {
+			errs = append(errs, fmt.Errorf("%w: policies[%d]: replicas must be all, one or one_per_shard, got %q",
+				ErrInvalid, i, p.Replicas))
 		}
 		for _, k := range p.Match.Kind {
 			if !slices.Contains(project.Kinds, k) {

@@ -1,0 +1,62 @@
+# The cluster topology on two shards of two replicas (ch1, ch2 | ch3, ch4), the cluster
+# "modhouse" over all four: the environment cluster of the releases in shardedVersions
+# (internal/ci/matrix.go). Paths are relative to docker/cluster.
+x-shard-server: &server
+  image: clickhouse/clickhouse-server:${CH_VERSION:-26.8}
+  ulimits:
+    nofile: {soft: 262144, hard: 262144}
+  healthcheck:
+    test: ["CMD", "clickhouse-client", "--password", "modhouse", "--query", "SELECT 1"]
+    start_period: 10s
+    interval: 2s
+    timeout: 2s
+    retries: 60
+  depends_on:
+    keeper:
+      condition: service_healthy
+
+x-env: &env
+  CLICKHOUSE_DB: modhouse
+  CLICKHOUSE_USER: default
+  CLICKHOUSE_PASSWORD: modhouse
+  CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+
+services:
+  ch1:
+    environment:
+      CH_SHARD: "01"
+    volumes:
+      - ./../shards/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
+      - user_files:/var/lib/clickhouse/user_files
+  ch2:
+    environment:
+      CH_SHARD: "01"
+    volumes:
+      - ./../shards/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
+      - user_files:/var/lib/clickhouse/user_files
+  ch3:
+    <<: *server
+    hostname: ch3
+    environment:
+      <<: *env
+      CH_SHARD: "02"
+      CH_REPLICA: ch3
+    volumes:
+      - ./../shards/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
+      - user_files:/var/lib/clickhouse/user_files
+    ports:
+      - "${CH3_PORT:-29002}:9000"
+      - "${CH3_HTTP_PORT:-28125}:8123"
+  ch4:
+    <<: *server
+    hostname: ch4
+    environment:
+      <<: *env
+      CH_SHARD: "02"
+      CH_REPLICA: ch4
+    volumes:
+      - ./../shards/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
+      - user_files:/var/lib/clickhouse/user_files
+    ports:
+      - "${CH4_PORT:-29003}:9000"
+      - "${CH4_HTTP_PORT:-28126}:8123"

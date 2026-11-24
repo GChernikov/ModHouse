@@ -41,6 +41,11 @@ var (
 	nightlyCross = [][]string{{"25.5", "25.8", "26.9"}, {"25.5", "26.10", "head"}}
 )
 
+// shardedVersions run their plain cluster environment on two shards of two replicas
+// (docker/shards) instead of one shard: Distributed tables, replicas: one and
+// one_per_shard are checked where shards differ.
+var shardedVersions = []string{"26.10"}
+
 // raceEnv is the environment whose integration suite runs with -race: races are in the
 // Go code and do not depend on the release, and a cluster takes the most concurrent paths.
 var raceEnv = Env{Version: "26.10", Topology: topoCluster}

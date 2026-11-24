@@ -447,3 +447,40 @@ func TestRefreshRefusesNonDatabaseObject(t *testing.T) {
 	_, err := refresh(t, env, fsys)
 	wantProblem(t, problems(t, err), "g/schema/"+name+".sql: "+name, "system.tables does not list it")
 }
+
+// TestDistributedOnShards: modhouse does not get in the way of Distributed tables
+// (docs/ROADMAP.md, M0). The probes never write through a Distributed table into
+// another database (it is not probed, and that is no finding); on several shards a view
+// behind a Distributed table may fire on another server, so the probe does not expect
+// it there: with the key id + 1 the probe row of id 0 goes to the second shard.
+func TestDistributedOnShards(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	other := chtest.Database(t, env)
+	otherName := dbName(t, other)
+	if _, err := other.ExecContext(t.Context(), env.SQL("CREATE TABLE t@on (id UInt64) ENGINE = MergeTree ORDER BY id")); err != nil {
+		t.Fatal(err)
+	}
+	d, err := refresh(t, env, graphFS(env, map[string]string{
+		"t_local.sql": "CREATE TABLE IF NOT EXISTS t_local@on (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"agg.sql":     "CREATE TABLE IF NOT EXISTS agg@on (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"t.sql": "CREATE TABLE IF NOT EXISTS t@on AS t_local " +
+			"ENGINE = Distributed('@cluster', currentDatabase(), t_local, id + 1)",
+		"mv_agg.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS mv_agg@on TO agg AS SELECT id FROM t_local",
+		"far.sql": "CREATE TABLE IF NOT EXISTS far@on (id UInt64) " +
+			"ENGINE = Distributed('@cluster', '" + otherName + "', t, rand())",
+	}))
+	if err != nil {
+		t.Fatalf("schema refresh on %d shard(s): %v", env.Shards, err)
+	}
+	if c := d.Lock.Objects["mv_agg"].Class; c != "trigger" {
+		t.Errorf("mv_agg: class %q", c)
+	}
+	from := "t"
+	if env.IsCluster() {
+		from = "clusterAllReplicas('" + env.Cluster + "', currentDatabase(), t)"
+	}
+	if n := chtest.Scalar[uint64](t, other, "SELECT count() FROM "+from); n != 0 {
+		t.Fatalf("the probe wrote %d row(s) into %s.t", n, otherName)
+	}
+}

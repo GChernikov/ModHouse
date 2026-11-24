@@ -278,8 +278,9 @@ Down would run for nothing.
 modhouse verify [selection] [--skip-tag T] [--format text|json]
 ```
 
-v0.1: missing objects and replica placement (all replicas; exactly one replica of every
-shard for objects with `replicas: one` by a policy, by default RMVs). v0.2: extra objects and `--ddl` comparison (TESTS_FORMAT.md); `--ddl`
+v0.1: missing objects and replica placement (all replicas; exactly one replica of the
+cluster for objects with `replicas: one` by a policy, by default RMVs; one replica of
+every shard with `replicas: one_per_shard`). v0.2: extra objects and `--ddl` comparison (TESTS_FORMAT.md); `--ddl`
 needs permission to create a scratch database; outside `test_environment: true` (e.g. on
 production) the scratch install skips objects tagged `external` so that no consumer connects to
 brokers, and their objects are compared by existence only. Differences → exit 2.

@@ -308,6 +308,13 @@ which makes the levels and codes of the rules a public contract.
       insert and failed, though the row appeared later.
 
     Both are covered by the regression test on two shards.
+  - **Done 2026-11-24 (Distributed and the two fixes):** `docker/shards` (ch1–ch4) is the
+    cluster of 26.10 (`shardedVersions`); the flow probe takes a `Distributed` table of
+    another database as a write outside (not probed) and does not expect the views behind
+    a `Distributed` table of several shards on its server (`TestDistributedOnShards`);
+    `replicas: one` is one copy in the cluster, `one_per_shard` new; state writes carry
+    `async_insert = 0`. The tests that assumed one shard read `chtest.Env.Shards`, and
+    `@replicated(NAME)` of the tests puts `{shard}` in the Keeper path.
   - **A project error** is what is certain to fail or to give a wrong result. It has no
     settings: `lint`, `check`, `install`, `plan`, `adopt` and `reapply` stop before any
     change. Naming one under `rules:` is a config error that says why. Only the selected

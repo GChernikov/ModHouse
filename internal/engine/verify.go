@@ -35,7 +35,8 @@ type ModuleVerification struct {
 // Misplacement is an object that exists on a wrong number of replicas.
 type Misplacement struct {
 	Object string `json:"object"`
-	// Expected is where the object should exist: all replicas or exactly one.
+	// Expected is where the object should exist: all replicas, exactly one, or one per
+	// shard.
 	Expected Replicas `json:"expected"`
 	// Hosts is the number of replicas that have the object, of Replicas in Shards.
 	Hosts    int `json:"hosts"`
@@ -46,7 +47,10 @@ type Misplacement struct {
 // String tells where the object is and where it should be.
 func (m Misplacement) String() string {
 	want := string(m.Expected)
-	if m.Expected == ReplicasOne && m.Shards > 1 {
+	switch m.Expected {
+	case ReplicasOne:
+		want = "one in the cluster"
+	case ReplicasOnePerShard:
 		want = fmt.Sprintf("one per shard, %d shards", m.Shards)
 	}
 
@@ -54,8 +58,9 @@ func (m Misplacement) String() string {
 }
 
 // Verify checks that every object of schema/ of the selected modules (not skipped by
-// tag) exists; in cluster topology on every replica, or on exactly one replica of
-// every shard for objects with replicas: one (docs/spec/TESTS_FORMAT.md, "verify"). Differences are
+// tag) exists; in cluster topology on every replica, on exactly one replica of the
+// cluster for objects with replicas: one, or of every shard with replicas:
+// one_per_shard (docs/spec/TESTS_FORMAT.md, "verify"). Differences are
 // in the report, not an error. No modhouse state is read.
 func (e *Engine) Verify(ctx context.Context, opts ...RunOption) (*VerifyReport, error) {
 	r, err := e.begin(ctx, opts, unvalidated)
@@ -95,10 +100,14 @@ func (r *run) verify(ctx context.Context) (*VerifyReport, error) {
 	return rep, nil
 }
 
-// placed reports whether an object is where its policy wants it: on every replica, or
-// on exactly one replica of every shard (replicas: one).
+// placed reports whether an object is where its policy wants it: on every replica, on
+// exactly one replica of the cluster (replicas: one), or of every shard (one_per_shard).
 func placed(p *ddl.Placement, name string, replicas Replicas) bool {
-	if replicas != ReplicasOne {
+	switch replicas {
+	case ReplicasOne:
+		return p.Hosts[name] == 1
+	case ReplicasOnePerShard:
+	default:
 		return p.Hosts[name] == p.Replicas
 	}
 	per := p.PerShard[name]
@@ -139,8 +148,8 @@ func (r *run) placement(ctx context.Context) (*ddl.Placement, error) {
 }
 
 func expectedReplicas(r Replicas) Replicas {
-	if r == ReplicasOne {
-		return ReplicasOne
+	if r == ReplicasOne || r == ReplicasOnePerShard {
+		return r
 	}
 
 	return ReplicasAll

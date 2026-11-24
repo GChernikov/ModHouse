@@ -25,8 +25,8 @@ func TestInsertQuorumDefault(t *testing.T) {
 	if err := st.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if q, err := st.insertQuorum(ctx); err != nil || q != 2 {
-		t.Fatalf("quorum %d %v, want 2 (replicas of the cluster)", q, err)
+	if q, err := st.insertQuorum(ctx); err != nil || q != env.Replicas() {
+		t.Fatalf("quorum %d %v, want %d (replicas of the table)", q, err, env.Replicas())
 	}
 	st.cfg.InsertQuorum = -1
 	if q, err := st.insertQuorum(ctx); err != nil || q != 0 {

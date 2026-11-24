@@ -4,7 +4,6 @@ package state_test
 
 import (
 	"database/sql"
-	"fmt"
 	"testing"
 	"time"
 
@@ -87,7 +86,9 @@ func TestEnsureAddsMissingColumns(t *testing.T) {
 	if err := st.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	q := fmt.Sprintf("ALTER TABLE v%s DROP COLUMN tool_version, DROP COLUMN duration_ms", env.OnCluster())
+	// One replicated table in the whole cluster: the ALTER of one replica reaches all
+	// (ON CLUSTER would run it once per shard, the second time on a dropped column).
+	q := "ALTER TABLE v DROP COLUMN IF EXISTS tool_version, DROP COLUMN IF EXISTS duration_ms SETTINGS alter_sync = 2"
 	if _, err := db.ExecContext(ctx, q); err != nil {
 		t.Fatal(err)
 	}

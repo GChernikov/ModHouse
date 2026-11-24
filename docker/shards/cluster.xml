@@ -1,0 +1,41 @@
+<clickhouse>
+    <remote_servers>
+        <!-- two shards of two replicas -->
+        <modhouse>
+            <shard>
+                <internal_replication>true</internal_replication>
+                <replica><host>ch1</host><port>9000</port><user>default</user><password>modhouse</password></replica>
+                <replica><host>ch2</host><port>9000</port><user>default</user><password>modhouse</password></replica>
+            </shard>
+            <shard>
+                <internal_replication>true</internal_replication>
+                <replica><host>ch3</host><port>9000</port><user>default</user><password>modhouse</password></replica>
+                <replica><host>ch4</host><port>9000</port><user>default</user><password>modhouse</password></replica>
+            </shard>
+        </modhouse>
+        <!-- one replica of each shard -->
+        <modhouse_shards>
+            <shard>
+                <replica><host>ch1</host><port>9000</port><user>default</user><password>modhouse</password></replica>
+            </shard>
+            <shard>
+                <replica><host>ch3</host><port>9000</port><user>default</user><password>modhouse</password></replica>
+            </shard>
+        </modhouse_shards>
+    </remote_servers>
+    <zookeeper>
+        <node>
+            <host>keeper</host>
+            <port>9181</port>
+        </node>
+    </zookeeper>
+    <macros>
+        <cluster>modhouse</cluster>
+        <shard from_env="CH_SHARD"/>
+        <replica from_env="CH_REPLICA"/>
+    </macros>
+    <distributed_ddl>
+        <pool_size>8</pool_size>
+    </distributed_ddl>
+    <keeper_map_path_prefix>/keeper_map_tables</keeper_map_path_prefix>
+</clickhouse>

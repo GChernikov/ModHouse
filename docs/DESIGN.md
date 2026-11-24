@@ -49,7 +49,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Migration-only module | fresh install executes all migrations |
 | Implementation | clean implementation from the spec; no code copied from the previous migrator |
 | JSON checks in tests | over the ClickHouse HTTP interface (`connection.http_url`) |
-| RMV placement | one replica (default policy for kind `rmv`: `replicas: one`); `verify` expects exactly one replica of every shard (the shard of a replica: its `is_local` row of `system.clusters`) |
+| RMV placement | one copy in the cluster (default policy for kind `rmv`: `replicas: one`), as `install` creates it; `replicas: one_per_shard` for an RMV that reads local tables, placed by its own DDL; `verify` checks either (the shard of a replica: its `is_local` row of `system.clusters`) |
 | Multiple databases per project | not supported |
 | Engine settings / external resource naming | not checked |
 | Examples | `examples/` in this repo, run by CI; `modhouse init` generates projects from the same templates |

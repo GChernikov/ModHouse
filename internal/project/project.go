@@ -17,7 +17,12 @@ type Replicas string
 
 const (
 	ReplicasAll Replicas = "all"
+	// ReplicasOne is one copy in the cluster, as an object without ON CLUSTER is created
+	// on the connected server (the default of an RMV).
 	ReplicasOne Replicas = "one"
+	// ReplicasOnePerShard is one copy on every shard, for an RMV that reads local tables;
+	// its DDL places it so (e.g. ON CLUSTER of a cluster of one replica per shard).
+	ReplicasOnePerShard Replicas = "one_per_shard"
 )
 
 // Kinds are the kinds a policy or a naming pattern may name; function is a kind of

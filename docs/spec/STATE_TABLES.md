@@ -25,7 +25,9 @@ All state tables live in the connection database. Names are configurable
   `log_comment = {"tool":"modhouse","database":"<db>"[,"file":"<path>"]}`; it shows in
   `system.query_log` and in the queue of distributed DDL (below). `topology.settings`
   may not set `log_comment`.
-- Every write carries a unique `insert_deduplication_token`. Replicated tables
+- Every write is synchronous (`async_insert = 0`: 26.8 inserts asynchronously by default,
+  and an asynchronous insert waited for a replica that did not fetch) and carries a
+  unique `insert_deduplication_token`. Replicated tables
   deduplicate an insert by the block as sent, before the `event_at` default, so an
   event identical to an earlier one (executed → rollback → executed with the same
   duration) would otherwise be dropped silently. `insert_deduplicate = 0` is not enough: in 26.x `deduplicate_insert`

@@ -118,8 +118,8 @@ What modhouse expects from the cluster:
 - The user may read `clusterAllReplicas(<cluster>, system.tables)` and
   `clusterAllReplicas(<cluster>, system.clusters)`. `verify` (also after `install`)
   checks every replica with them; an object with `replicas: one` (an RMV) must exist on
-  one replica of every shard, the shard of a replica being the row of `system.clusters`
-  the replica marks `is_local`.
+  one replica of the cluster, one with `replicas: one_per_shard` on one replica of every
+  shard (the shard of a replica being the row of `system.clusters` it marks `is_local`).
 
 The project's SQL carries the topology. Schema files and migrations contain
 `ON CLUSTER '{cluster}'` and `Replicated*` engines. Rule `on_cluster` checks the schema

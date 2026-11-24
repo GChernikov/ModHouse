@@ -75,45 +75,85 @@ var readOnlyLocal = map[string]bool{"Merge": true, "Dictionary": true, "Generate
 // Buffer fire at its flush, in the server's context, not as part of the insert: they
 // are not in the first map.
 func (g *Graph) flow(name string) (map[string]bool, map[string]bool) {
-	mvs := make(map[string]bool)
-	writes := make(map[string]bool)
-	type visit struct {
-		table   string
-		delayed bool
-	}
-	seen := make(map[visit]bool)
-	firing := g.firing()
-	var walk func(t string, delayed bool)
-	walk = func(t string, delayed bool) {
-		if seen[visit{t, delayed}] || seen[visit{t, false}] {
-			return
-		}
-		seen[visit{t, delayed}] = true
-		if o := g.Objects[t]; o != nil && o.forwards() {
-			for _, d := range o.WritesInto() {
-				writes[d] = true
-				walk(d, delayed || o.Engine == engineBuffer)
-			}
-		}
-		for _, n := range firing[t] {
-			mv := g.Objects[n]
-			if !delayed {
-				mvs[n] = true
-			}
-			for _, d := range mv.WritesInto() {
-				writes[d] = true
-				walk(d, delayed)
-			}
-			for _, e := range mv.External {
-				if e.Kind == sqlfile.RefTo {
-					writes[e.To] = true
-				}
-			}
-		}
-	}
-	walk(name, false)
+	mvs, remote, writes := g.flowOn(name, nil)
+	maps.Copy(mvs, remote)
 
 	return mvs, writes
+}
+
+// flowOn is flow on a cluster: the views behind a Distributed table that sharded
+// reports may fire on another shard, out of sight of the server of the insert; they
+// are returned apart (remote), unless an insert also reaches them locally. A Distributed
+// table of another database is a write into that database.
+func (g *Graph) flowOn(name string, sharded map[string]bool) (map[string]bool, map[string]bool, map[string]bool) {
+	w := &flowWalk{
+		g: g, sharded: sharded, firing: g.firing(), seen: make(map[flowVisit]bool),
+		mvs: make(map[string]bool), remote: make(map[string]bool), writes: make(map[string]bool),
+	}
+	w.walk(flowVisit{table: name})
+	for n := range w.mvs {
+		delete(w.remote, n)
+	}
+
+	return w.mvs, w.remote, w.writes
+}
+
+// flowVisit is a table reached by an insert: behind a Buffer (delayed: its views fire
+// at the flush) or behind a Distributed table of several shards (faraway).
+type flowVisit struct {
+	table            string
+	delayed, faraway bool
+}
+
+// flowWalk is the state of flowOn.
+type flowWalk struct {
+	g                   *Graph
+	sharded             map[string]bool
+	firing              map[string][]string
+	seen                map[flowVisit]bool
+	mvs, remote, writes map[string]bool
+}
+
+func (w *flowWalk) walk(v flowVisit) {
+	if w.seen[v] || w.seen[flowVisit{table: v.table}] {
+		return
+	}
+	w.seen[v] = true
+	if o := w.g.Objects[v.table]; o != nil && o.forwards() {
+		for _, d := range o.WritesInto() {
+			w.writes[d] = true
+			w.walk(flowVisit{d, v.delayed || o.Engine == engineBuffer, v.faraway || w.sharded[v.table]})
+		}
+		for _, e := range o.External {
+			if e.Kind == sqlfile.RefEngine {
+				w.writes[e.To] = true
+			}
+		}
+	}
+	for _, n := range w.firing[v.table] {
+		w.fire(n, v)
+	}
+}
+
+// fire follows a materialized view that fires on the table of v.
+func (w *flowWalk) fire(n string, v flowVisit) {
+	mv := w.g.Objects[n]
+	switch {
+	case v.delayed:
+	case v.faraway:
+		w.remote[n] = true
+	default:
+		w.mvs[n] = true
+	}
+	for _, d := range mv.WritesInto() {
+		w.writes[d] = true
+		w.walk(flowVisit{d, v.delayed, v.faraway})
+	}
+	for _, e := range mv.External {
+		if e.Kind == sqlfile.RefTo {
+			w.writes[e.To] = true
+		}
+	}
 }
 
 // firing returns, per table, the materialized views that fire on it, sorted.
@@ -128,6 +168,15 @@ func (g *Graph) firing() map[string][]string {
 	}
 
 	return out
+}
+
+// FiresOn returns the materialized views that an insert into name fires on the server
+// of the insert, and apart those that may fire on another shard: behind a Distributed
+// table that sharded reports (several shards), where the row may go elsewhere.
+func (g *Graph) FiresOn(name string, sharded map[string]bool) (map[string]bool, map[string]bool) {
+	mvs, remote, _ := g.flowOn(name, sharded)
+
+	return mvs, remote
 }
 
 // Fires returns the materialized views that an insert into name fires, by the graph:

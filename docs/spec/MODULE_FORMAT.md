@@ -97,7 +97,7 @@ Policies select objects by kind and engine (CONFIG.md, `policies`) and give them
 |---|---|
 | `tags` | free-form tags; used by `--skip-tag` |
 | `exempt` | names of rules not applied to the object's file |
-| `replicas` | `all` (default) or `one`: where the object exists in cluster topology (`verify`) |
+| `replicas` | `all` (default), `one` or `one_per_shard`: where the object exists in cluster topology (`verify`) |
 
 Default policies, which every project has (configured ones are added after them):
 
@@ -108,8 +108,11 @@ Default policies, which every project has (configured ones are added after them)
 
 `rmv` defaults to `replicas: one`: RMVs are created without `ON CLUSTER` and run on a
 single replica, so that they are not recomputed on every node; `verify` expects exactly
-one replica of every shard (the shard of a replica is the row of `system.clusters` it
-marks `is_local`).
+**one copy in the cluster**, as `install` creates it. `replicas: one_per_shard` is for an
+RMV that reads local tables: one copy on every shard (the shard of a replica is the row of
+`system.clusters` it marks `is_local`), placed so by its own DDL (e.g. `ON CLUSTER` of a
+cluster of one replica per shard). Which of the two is the author's design: modhouse does
+not guess it.
 
 **Tags propagate along references:** `--skip-tag T` skips the objects tagged `T` (by a
 policy or a group) and every object that references a skipped one (`after` in

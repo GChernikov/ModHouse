@@ -76,6 +76,15 @@ matrix`, `local` runs it); a change updates `server.Tested` / `server.MinVersion
 `docs/research/SERVER_FACTS.md`. modhouse refuses a server older than `MinVersion` and
 warns on a release not in `Tested`.
 
+### The cluster of two shards
+
+The cluster topology is one shard of two replicas (`docker/cluster`), except on the
+releases of `shardedVersions` (`internal/ci/matrix.go`, now 26.10): there it is two shards
+of two replicas (`docker/shards`, servers ch1–ch4, `MODHOUSE_TEST_SHARDS=2`), so that
+`Distributed` tables and `replicas: one` / `one_per_shard` run where shards differ.
+`make up TOPOLOGY=cluster CH_VERSION=26.10` starts it too. Tests read the shape from
+`chtest.Env` (`Shards`, `Replicas()`); `@replicated(NAME)` keeps a table per shard.
+
 ### Groups of the CI
 
 | Group | When | What |

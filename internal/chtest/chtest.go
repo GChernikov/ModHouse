@@ -8,6 +8,7 @@
 //	MODHOUSE_TEST_CLUSTER   cluster name for cluster topology (default "modhouse")
 //	MODHOUSE_TEST_HTTP_URL  HTTP interface of the same server, e.g. http://localhost:18123
 //	                       (optional; tests that need it are skipped without it)
+//	MODHOUSE_TEST_SHARDS    shards of the cluster, of two replicas each (default 1)
 package chtest
 
 import (
@@ -20,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +39,17 @@ type Env struct {
 	Topology string
 	Cluster  string
 	HTTPURL  string
+	// Shards of the cluster (two replicas each): 2 on docker/shards.
+	Shards int
+}
+
+// Replicas is the number of servers of the cluster (1 on a single server).
+func (e Env) Replicas() int {
+	if !e.IsCluster() {
+		return 1
+	}
+
+	return 2 * e.Shards
 }
 
 // IsCluster reports whether the tests run against a cluster.
@@ -57,11 +70,12 @@ var replicated = regexp.MustCompile(`@replicated\((\w+)\)`)
 // SQL fills the placeholders of test SQL for the topology under test: @on is
 // OnCluster, @cluster the cluster of a Distributed table ({cluster}, or default on a
 // single server), @replicated(NAME) a ReplicatedMergeTree with a path of NAME in the
-// cluster (MergeTree on a single server).
+// shard (MergeTree on a single server).
 func (e Env) SQL(s string) string {
 	cluster, engine := "default", "MergeTree"
 	if e.IsCluster() {
-		cluster, engine = "{cluster}", "ReplicatedMergeTree('/clickhouse/{cluster}/{database}/$1-{uuid}', '{replica}')"
+		cluster = "{cluster}"
+		engine = "ReplicatedMergeTree('/clickhouse/{cluster}/{shard}/{database}/$1-{uuid}', '{replica}')"
 	}
 	s = replicated.ReplaceAllString(s, engine)
 
@@ -128,6 +142,11 @@ func LoadEnv(tb testing.TB) Env {
 	}
 	if env.Cluster == "" {
 		env.Cluster = "modhouse"
+	}
+	if n, err := strconv.Atoi(os.Getenv("MODHOUSE_TEST_SHARDS")); err == nil && n > 0 {
+		env.Shards = n
+	} else {
+		env.Shards = 1
 	}
 
 	return env
