@@ -225,6 +225,37 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 	return "", entry, nil
 }
 
+// kept returns the DDL dumped from the server for an object with what its definition
+// says and the server does not keep (docs/DESIGN.md, "Schema refresh"): EMPTY of a
+// materialized view, and the settings of a query (querySettings) in the SETTINGS of a
+// CREATE TABLE that the dump does not show (a setting of the table it shows), such as
+// allow_suspicious_low_cardinality_types, without which the table cannot be created
+// again.
+func (pv *provenance) kept(name, dumped string, querySettings map[string]bool) string {
+	o := pv.origins[name]
+	if o == nil {
+		return dumped
+	}
+	def := o.Definition.Statement
+	if o.Create.Kind == sqlfile.MaterializedView && sqlfile.ScanRefs(o.Definition.Source(pv.scripts)).Empty {
+		dumped = sqlfile.WithEmpty(dumped)
+	}
+	shown := make(map[string]bool)
+	if sts := sqlfile.Statements(dumped); len(sts) > 0 {
+		for _, s := range sqlfile.TableSettings(sts[0]) {
+			shown[s.Name] = true
+		}
+	}
+	var add []sqlfile.Setting
+	for _, s := range sqlfile.TableSettings(def) {
+		if querySettings[s.Name] && !shown[s.Name] {
+			add = append(add, s)
+		}
+	}
+
+	return sqlfile.WithSettings(dumped, add)
+}
+
 // renamedFrom returns the schema file of m of the name a renamed object had at its
 // definition; nil without a history, a rename or such a file.
 func (pv *provenance) renamedFrom(m *Module, name string) *File {

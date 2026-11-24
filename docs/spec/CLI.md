@@ -537,7 +537,10 @@ file:
 - **`ALTER`ed after its definition, `CREATE … AS other`, `CREATE TABLE … AS SELECT`, or
   without a definition in the history**: dumped (built-in transforms above, without
   `dump.replace`; the Keeper arguments of a replicated engine as the definition wrote
-  them, transform 7) when no statement of its history has a placeholder other than
+  them, transform 7; what the server does not keep comes from the definition: `EMPTY`
+  of a materialized view, and the settings of a query in the `SETTINGS` of a `CREATE
+  TABLE`, such as `allow_suspicious_low_cardinality_types`, without which the table
+  cannot be created again) when no statement of its history has a placeholder other than
   `database_var`; with one, refresh fails (exit 2, `ProvenanceError` with the object,
   the file and line of the statement with the placeholder): "redefine the object with a
   full CREATE in a migration". Rule `alter_of_templated_object` of `lint --base-ref`

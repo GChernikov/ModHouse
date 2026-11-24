@@ -32,12 +32,7 @@ func (e *Engine) proveGraph(ctx context.Context, scripts []sqlfile.Script, trace
 	if err != nil {
 		return nil, err
 	}
-	// The server does not keep EMPTY in the DDL of a refreshable view: the file tells.
-	for name, f := range files {
-		if o := g.Objects[name]; o != nil && o.IsRMV() {
-			o.Empty = sqlfile.ScanRefs(string(f.Content)).Empty
-		}
-	}
+	markEmpty(g, files, scripts, trace)
 	cc := e.opts.classes
 	problems := g.Check(cc.Opaque)
 	for _, name := range slices.Sorted(maps.Keys(files)) {
@@ -156,6 +151,21 @@ func (e *Engine) schemaFiles() (map[string]*File, error) {
 	}
 
 	return out, nil
+}
+
+// markEmpty sets Empty of the refreshable views of g: the server does not keep EMPTY in
+// their DDL, the statement that defined a view last tells, else its file.
+func markEmpty(g *ddl.Graph, files map[string]*File, scripts []sqlfile.Script, trace *sqlfile.Trace) {
+	for name, o := range g.Objects {
+		if !o.IsRMV() {
+			continue
+		}
+		if def := trace.Origins[name]; def != nil {
+			o.Empty = sqlfile.ScanRefs(def.Definition.Source(scripts)).Empty
+		} else if f := files[name]; f != nil {
+			o.Empty = sqlfile.ScanRefs(string(f.Content)).Empty
+		}
+	}
 }
 
 // insertable reports whether the data-flow probe may insert into a table of the engine:

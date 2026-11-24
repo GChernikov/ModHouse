@@ -805,3 +805,21 @@ Asked of 25.5 and 26.10 (`formatQuery`, `CREATE` in clickhouse-local, FileLog):
   columns (`0`, `''`) with the error in `_error` (`NULL` for a good one). A view that
   does not read `_error` writes it into its target with no error; rule `stream_errors`
   asks each view of such a stream to read `_error` (`TestStreamFacts`).
+
+## Addendum (2026-11-24): what schema refresh of M0a keeps
+
+Asked of 25.5 and 26.10 (clickhouse-local, `formatQuery`):
+
+- **`DROP TABLE` takes several names**: `DROP TABLE IF EXISTS a, db.b ON CLUSTER c SYNC`
+  (also `DROP DICTIONARY a, b`), and `DROP TABLE` drops a view among them. `REPLACE TABLE
+  t (…) ENGINE …` creates the table again with the new definition. `sqlfile.History`
+  follows both (`TestHistory`, `TestRefreshDropRenameReplace`).
+- **`EMPTY` of a refreshable view is not kept**: neither `create_table_query` nor `SHOW
+  CREATE` shows it, before or after `ALTER TABLE … MODIFY QUERY`. The server takes it
+  after the columns and the engine, before `DEFINER` / `SQL SECURITY` and `AS`.
+- **A setting of a query in the `SETTINGS` of a `CREATE TABLE` is applied and not
+  shown**: `CREATE TABLE lc (x LowCardinality(UInt8)) … SETTINGS
+  allow_suspicious_low_cardinality_types = 1` succeeds and `SHOW CREATE` shows only the
+  settings of the table (`index_granularity`); the same `CREATE` from that DDL fails with
+  code 455. A dump from the server keeps both from the definition
+  (`TestRefreshKeepsWhatTheServerDoesNot`).

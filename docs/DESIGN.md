@@ -489,8 +489,10 @@ placeholder):
     the placeholder could be in either place. A password is not shown by the server and
     stays `'[HIDDEN]'` in the lock;
   - `ALTER`ed after its definition, `CREATE … AS other` / `AS SELECT`, or no definition
-    seen: dumped from the server (below) when no statement of its history has a
-    placeholder; with one, **refused** ("redefine the object with a full `CREATE` in a
+    seen: dumped from the server (below), with what the server does not keep taken from
+    the definition (`EMPTY` of a materialized view, the settings of a query in the
+    `SETTINGS` of a `CREATE TABLE`; SERVER_FACTS addendum 2026-11-24), when no statement
+    of its history has a placeholder; with one, **refused** ("redefine the object with a full `CREATE` in a
     migration"; rule `alter_of_templated_object` finds it in `lint --base-ref`).
     Composing the `ALTER`s into the slots of the definition would rewrite the semantics
     of `ALTER` outside the server; the placeholders of such an object are put back into the

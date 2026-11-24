@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/server"
@@ -73,6 +74,10 @@ type dumpFacts struct {
 	// defaults are default_replica_path and default_replica_name of the server
 	// (serverReplicaDefaults).
 	defaults server.ReplicaDefault
+	// querySettings are the settings of a query (system.settings): in the SETTINGS of a
+	// CREATE TABLE the server applies them and does not show them; the settings of the
+	// table it shows.
+	querySettings map[string]bool
 }
 
 func (e *Engine) dumpFacts(ctx context.Context) (*dumpFacts, error) {
@@ -98,6 +103,9 @@ func (e *Engine) dumpFacts(ctx context.Context) (*dumpFacts, error) {
 	}
 	if f.defaults, err = e.serverReplicaDefaults(ctx); err != nil {
 		return nil, err
+	}
+	if f.querySettings, err = chsql.Set(ctx, e.db, "SELECT name FROM system.settings"); err != nil {
+		return nil, fmt.Errorf("read system.settings: %w", err)
 	}
 
 	return f, nil
@@ -136,7 +144,7 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep map[string]bool, d *Dump,
 	pv *provenance,
 ) error {
-	k, g, db, defaults := f.k, f.graph, f.k.DB, f.defaults
+	k, g, db, defaults, facts := f.k, f.graph, f.k.DB, f.defaults, f
 	var collect []string
 	for _, t := range f.tables {
 		if keep[t.Name] || t.Engine == "MaterializedView" {
@@ -196,7 +204,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 				o := e.transformOptions(t.Name, db, k.Objects, cluster, nil)
 				o.DefaultReplicaPath, o.DefaultReplicaName = defaults.Path, defaults.Name
 				o.Defined = pv.defined(t.Name)
-				content = ddl.Transform(raw[t.Name], o)
+				content = pv.kept(t.Name, ddl.Transform(raw[t.Name], o), facts.querySettings)
 			}
 			f.Content, lo.DDL = []byte(content), entry
 		default:

@@ -516,3 +516,45 @@ func TestChanges(t *testing.T) {
 		}
 	}
 }
+
+// TestKeep: the settings of a CREATE TABLE are read from its own SETTINGS clause and
+// added to a dumped one; EMPTY goes before DEFINER, SQL SECURITY or AS.
+func TestKeep(t *testing.T) {
+	st := Statements("CREATE TABLE t (x LowCardinality(UInt8)) ENGINE = MergeTree ORDER BY tuple() " +
+		"SETTINGS allow_suspicious_low_cardinality_types = 1, index_granularity = 8192 COMMENT 'c'")[0]
+	got := TableSettings(st)
+	if len(got) != 2 || got[0].Name != "allow_suspicious_low_cardinality_types" ||
+		got[0].Text != "allow_suspicious_low_cardinality_types = 1" || got[1].Name != "index_granularity" {
+		t.Fatalf("settings %+v", got)
+	}
+	if s := TableSettings(Statements("CREATE TABLE t ENGINE = Memory AS SELECT 1 SETTINGS max_threads = 1")[0]); s != nil {
+		t.Errorf("the settings of the query: %+v", s)
+	}
+	add := got[:1]
+	for src, want := range map[string]string{
+		"CREATE TABLE t (x UInt8) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192;\n": "CREATE TABLE t " +
+			"(x UInt8) ENGINE = MergeTree ORDER BY x SETTINGS allow_suspicious_low_cardinality_types = 1, " +
+			"index_granularity = 8192;\n",
+		"CREATE TABLE t (x UInt8) ENGINE = Memory COMMENT 'c'": "CREATE TABLE t (x UInt8) ENGINE = Memory " +
+			"SETTINGS allow_suspicious_low_cardinality_types = 1 COMMENT 'c'",
+		"CREATE TABLE t (x UInt8) ENGINE = Memory;\n": "CREATE TABLE t (x UInt8) ENGINE = Memory " +
+			"SETTINGS allow_suspicious_low_cardinality_types = 1;\n",
+	} {
+		if got := WithSettings(src, add); got != want {
+			t.Errorf("WithSettings(%q):\n%s\nwant\n%s", src, got, want)
+		}
+	}
+	for src, want := range map[string]string{
+		"CREATE MATERIALIZED VIEW r REFRESH EVERY 1 HOUR TO t (`x` UInt8) DEFINER = default SQL SECURITY DEFINER " +
+			"AS SELECT 1 AS x": "CREATE MATERIALIZED VIEW r REFRESH EVERY 1 HOUR TO t (`x` UInt8) EMPTY " +
+			"DEFINER = default SQL SECURITY DEFINER AS SELECT 1 AS x",
+		"CREATE MATERIALIZED VIEW r REFRESH EVERY 1 HOUR TO t AS SELECT 1": "CREATE MATERIALIZED VIEW r REFRESH " +
+			"EVERY 1 HOUR TO t EMPTY AS SELECT 1",
+		"CREATE MATERIALIZED VIEW r REFRESH EVERY 1 HOUR TO t EMPTY AS SELECT 1": "CREATE MATERIALIZED VIEW r " +
+			"REFRESH EVERY 1 HOUR TO t EMPTY AS SELECT 1",
+	} {
+		if got := WithEmpty(src); got != want {
+			t.Errorf("WithEmpty(%q):\n%s", src, got)
+		}
+	}
+}

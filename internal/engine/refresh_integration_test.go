@@ -366,3 +366,55 @@ func TestRefreshDropRenameReplace(t *testing.T) {
 		t.Fatalf("a file without an object: %v", err)
 	}
 }
+
+// TestRefreshKeepsWhatTheServerDoesNot (docs/DESIGN.md, "Schema refresh"): an object
+// changed by ALTER is dumped from the server, which keeps neither EMPTY of a refreshable
+// view nor a query setting in the SETTINGS of a CREATE TABLE; both come from the
+// definition. Without the setting the table cannot be created again (code 455), and
+// without EMPTY a fresh install refreshes the view at once.
+func TestRefreshKeepsWhatTheServerDoesNot(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	ctx := t.Context()
+	on := env.OnCluster()
+	fsys := fstest.MapFS{
+		"m/schema/t.sql": file("CREATE TABLE IF NOT EXISTS t" + on + " (x UInt8) ENGINE = MergeTree ORDER BY x\n"),
+		"m/schema/r.sql": file("CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR APPEND TO t EMPTY " +
+			"AS SELECT 1 AS x\n"),
+		"m/schema/lc.sql": file("CREATE TABLE IF NOT EXISTS lc" + on + " (x LowCardinality(UInt8)) ENGINE = MergeTree " +
+			"ORDER BY tuple() SETTINGS allow_suspicious_low_cardinality_types = 1\n"),
+		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
+	}
+	refresh := func(fsys, base fstest.MapFS) (*engine.Dump, error) {
+		eng := testEngine(t, env, chtest.Database(t, env), fsys) //nolint:contextcheck // lives as long as the test
+		var opts []engine.RunOption
+		if base != nil {
+			opts = append(opts, engine.BaseFS(base))
+		}
+
+		return one(eng.RefreshSchemas(ctx, append(opts, engine.Modules("m"))...))
+	}
+	first, err := refresh(fsys, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := withDump(fsys, first)
+	head := maps.Clone(locked)
+	head["m/migrations/20260102000000_alter.sql"] = file("ALTER TABLE r MODIFY QUERY SELECT 2 AS x;\n" +
+		"ALTER TABLE lc" + on + " ADD COLUMN IF NOT EXISTS y UInt8;\n")
+	d, err := refresh(head, locked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string]string)
+	for _, f := range d.Files {
+		files[f.Path] = string(f.Content)
+	}
+	if r := files["r.sql"]; !strings.Contains(r, "EMPTY") || !strings.Contains(r, "SELECT 2") {
+		t.Errorf("r.sql:\n%s", r)
+	}
+	if lc := files["lc.sql"]; !strings.Contains(lc, "allow_suspicious_low_cardinality_types = 1") ||
+		!strings.Contains(lc, "`y` UInt8") {
+		t.Errorf("lc.sql:\n%s", lc)
+	}
+}
