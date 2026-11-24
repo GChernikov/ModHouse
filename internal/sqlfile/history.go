@@ -58,6 +58,68 @@ func (o *Origin) Templated(scripts []Script, isVar func(envsub.Placeholder) bool
 	return Located{}, false
 }
 
+// Placed returns the statements of the history whose placeholders schema refresh puts
+// back by position (ddl.TemplateAll), in the order they ran: the definition and the
+// ALTERs that change it (Altered). It refuses, with the statement and the reason, a
+// placeholder it cannot place: in a definition that is no full CREATE (CREATE … AS,
+// REPLACE TABLE, ATTACH: the server's DDL has no statement to align with), or in an
+// ALTER command other than those of slotCommands. Without a placeholder it returns
+// none.
+func (o *Origin) Placed(scripts []Script, isVar func(envsub.Placeholder) bool) ([]string, Located, string) {
+	has := func(l Located) bool { return slices.ContainsFunc(envsub.Scan(l.Source(scripts)), isVar) }
+	stmts := []string{o.Definition.Source(scripts)}
+	templated := has(o.Definition)
+	if templated && !o.Full {
+		return nil, o.Definition, "it is defined by " + o.Definition.Keyword(0) + " without a full definition"
+	}
+	for _, l := range o.Altered {
+		if !has(l) {
+			stmts = append(stmts, l.Source(scripts))
+
+			continue
+		}
+		templated = true
+		if cmd := unplaced(l.Statement, scripts[l.Script].Raw, isVar); cmd != "" {
+			return nil, l, "ALTER … " + cmd + " has a placeholder: schema refresh places those of MODIFY SETTING, " +
+				"MODIFY QUERY, ADD COLUMN, MODIFY COLUMN, MODIFY TTL and MODIFY COMMENT"
+		}
+		stmts = append(stmts, l.Source(scripts))
+	}
+	if !templated {
+		return nil, Located{}, ""
+	}
+
+	return stmts, Located{}, ""
+}
+
+// slotCommands are the commands of ALTER TABLE whose placeholders schema refresh puts
+// back by position.
+var slotCommands = map[[2]string]bool{
+	{"MODIFY", "SETTING"}: true, {"MODIFY", "QUERY"}: true, {"ADD", "COLUMN"}: true, {"MODIFY", "COLUMN"}: true,
+	{"MODIFY", "TTL"}: true, {"MODIFY", "COMMENT"}: true,
+}
+
+// unplaced returns the first command of ALTER TABLE st (of the script raw) with a
+// placeholder isVar accepts that is not one of slotCommands, as "VERB TARGET"; "" when
+// there is none.
+func unplaced(st Statement, raw string, isVar func(envsub.Placeholder) bool) string {
+	_, body, ok := alterHeader(st)
+	if !ok {
+		return ""
+	}
+	for _, cmd := range alterCommands(st, body) {
+		from, to := cmd[0], cmd[1]
+		if from >= to || !slices.ContainsFunc(envsub.Scan(raw[st.Tokens[from].Off:st.Tokens[to-1].End]), isVar) {
+			continue
+		}
+		if verb := [2]string{st.Keyword(from), st.Keyword(from + 1)}; !slotCommands[verb] {
+			return verb[0] + " " + verb[1]
+		}
+	}
+
+	return ""
+}
+
 // Source is the text of the statement in its script, from its first token to its last
 // (comments inside it kept).
 func (l Located) Source(scripts []Script) string {

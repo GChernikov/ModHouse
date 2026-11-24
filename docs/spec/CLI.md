@@ -549,11 +549,19 @@ file:
   them, transform 7; what the server does not keep comes from the definition: `EMPTY`
   of a materialized view, and the settings of a query in the `SETTINGS` of a `CREATE
   TABLE`, such as `allow_suspicious_low_cardinality_types`, without which the table
-  cannot be created again) when no statement of its history has a placeholder other than
-  `database_var`; with one, refresh fails (exit 2, `ProvenanceError` with the object,
-  the file and line of the statement with the placeholder): "redefine the object with a
-  full CREATE in a migration". Rule `alter_of_templated_object` of `lint --base-ref`
-  finds it before.
+  cannot be created again). The placeholders (other than `database_var`) of its
+  definition and of the `ALTER`s after it are put back into the file and the lock
+  entry by position, as above: each statement is formatted by the server with its
+  markers (an `ALTER` as the server formats an `ALTER`) and aligned with the DDL; a slot
+  two statements write gets the placeholder, or the plain value, of the later one. The
+  semantics of `ALTER` are not recomputed: a slot is where the server shows its value,
+  at the place the statement writes it. Placed are the placeholders of a full
+  `CREATE` and of `MODIFY SETTING`, `MODIFY QUERY`, `ADD COLUMN`, `MODIFY COLUMN`,
+  `MODIFY TTL` and `MODIFY COMMENT`; one in a `CREATE … AS`, `REPLACE TABLE`, `ATTACH`
+  or another `ALTER` command, or a value the server shows where no statement writes
+  it, fails the refresh (exit 2, `ProvenanceError` with the object and the file and
+  line of the statement): "redefine the object with a full CREATE in a migration". Rule
+  `alter_of_templated_object` of `lint --base-ref` finds the first kinds before.
 
 **The proof**, after every refresh, also when no file changed: the written `schema/` and
 `schema.lock` of the modules are installed into a second scratch database with the same

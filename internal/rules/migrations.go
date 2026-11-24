@@ -198,22 +198,14 @@ func (alterOfTemplatedObject) Check(c *Context) []Violation {
 				func(l sqlfile.Located) bool { return l.Script >= before })) {
 				continue
 			}
-			l, ok := o.Templated(scripts, isVar)
-			if !ok {
+			_, l, why := o.Placed(scripts, isVar)
+			if why == "" {
 				continue
-			}
-			why := "is created by CREATE … AS"
-			if k := o.Definition.Keyword(0); k != keywordCreate {
-				why = "is created by " + k + ", whose definition comes from the server"
-			}
-			if len(o.Altered) > 0 {
-				a := o.Altered[0]
-				why = fmt.Sprintf("is changed by ALTER at %s:%d after its definition", scripts[a.Script].Path, a.Line)
 			}
 			out = append(out, Violation{
 				Module: m.Name, Path: scripts[l.Script].Path, Line: l.Line,
-				Message: fmt.Sprintf("%s has a placeholder in its history and %s: schema refresh cannot write "+
-					"its file; redefine it with a full CREATE in a migration", name, why),
+				Message: fmt.Sprintf("%s has a placeholder schema refresh cannot put back into its file: %s; "+
+					"redefine it with a full CREATE in a migration", name, why),
 			})
 		}
 	}

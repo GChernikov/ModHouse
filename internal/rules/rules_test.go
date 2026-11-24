@@ -246,10 +246,11 @@ func TestMigrationAliases(t *testing.T) {
 	}
 }
 
-// TestAlterOfTemplatedObject: an object with a placeholder in its history that the new
-// migrations ALTER, or create with CREATE … AS, is refused; renamed, recreated, without
-// a placeholder (or with the database variable only), or untouched since the base it is
-// not.
+// TestAlterOfTemplatedObject: a placeholder schema refresh cannot put back by position,
+// in an object the new migrations change, is refused: in a CREATE … AS, or in an ALTER
+// command other than MODIFY SETTING / QUERY / COLUMN / TTL / COMMENT and ADD COLUMN. An
+// ALTER of an object with a placeholder in its definition, renamed, recreated, without a
+// placeholder (or with the database variable only), or untouched since the base is not.
 func TestAlterOfTemplatedObject(t *testing.T) {
 	k := func(name string) string {
 		return "CREATE TABLE IF NOT EXISTS " + name + " (x UInt8) ENGINE = Kafka SETTINGS kafka_broker_list = '${B}'"
@@ -266,14 +267,17 @@ func TestAlterOfTemplatedObject(t *testing.T) {
 		"ALTER TABLE t MODIFY SETTING s = ${S};\n" +
 		"ALTER TABLE d ADD COLUMN y UInt8;\n" +
 		k("r_tmp") + ";\nRENAME TABLE r_tmp TO r;\n" +
-		"CREATE TABLE c AS t ENGINE = Kafka SETTINGS kafka_broker_list = '${B}'")
+		"CREATE TABLE c AS t ENGINE = Kafka SETTINGS kafka_broker_list = '${B}';\n" +
+		"ALTER TABLE t COMMENT COLUMN x '${C}'")
 	c := &Context{Project: load(t, head), Base: load(t, base), Policies: project.DefaultPolicies(), DatabaseVar: "DB"}
 	vs := Run(c, []Rule{alterOfTemplatedObject{}})
 	got := make([]string, 0, len(vs))
 	for _, v := range vs {
 		got = append(got, fmt.Sprintf("%s:%d %s", v.Path, v.Line, strings.Fields(v.Message)[0]))
 	}
-	want := []string{"a/migrations/20260102000000_y.sql:2 t", "a/migrations/20260102000000_y.sql:6 c", "a/schema/k.sql:1 k"}
+	// k (ALTER without a placeholder) and t (MODIFY SETTING) are put back by position;
+	// CREATE … AS and COMMENT COLUMN are not.
+	want := []string{"a/migrations/20260102000000_y.sql:6 c", "a/migrations/20260102000000_y.sql:7 t"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)
 	}

@@ -185,22 +185,44 @@ func TestRefreshFromHistory(t *testing.T) {
 		}
 	}
 
-	// 4. An ALTER of an object whose definition has a placeholder: refused, nothing
-	// written, at the statement with the placeholder; lint finds it first.
+	// 4. ALTERs of an object whose definition has a placeholder: the file is the DDL of
+	// the server, each placeholder put back where its statement wrote it last (the
+	// default of s from the CREATE, the comment from MODIFY COMMENT), in the file and in
+	// the lock entry.
 	refreshed := withDump(head, third)
 	altered := maps.Clone(refreshed)
-	altered["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64) " +
-		"ENGINE = MergeTree ORDER BY id COMMENT '${TOPIC_PREFIX}c';\nALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8")
-	_, err = one(newEngine(chtest.Database(t, env), altered, "").RefreshSchemas(ctx, engine.BaseFS(refreshed), engine.Modules("m")))
+	altered["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64, " +
+		"s String DEFAULT '${TOPIC_PREFIX}d') ENGINE = MergeTree ORDER BY id COMMENT '${TOPIC_PREFIX}c';\n" +
+		"ALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8;\nALTER TABLE c@on MODIFY COMMENT '${GROUP_PREFIX}note'")
+	fourth, err := one(newEngine(chtest.Database(t, env), altered, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
+		engine.Modules("m")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cFile := content(fourth, "c.sql")
+	for _, want := range []string{"DEFAULT '${TOPIC_PREFIX}d'", "COMMENT '${GROUP_PREFIX}note'", "`v` UInt8"} {
+		if !strings.Contains(cFile, want) || !strings.Contains(fourth.Lock.Objects["c"].DDL, want) {
+			t.Errorf("c without %s:\n%s\n%s", want, cFile, fourth.Lock.Objects["c"].DDL)
+		}
+	}
+
+	// 5. A placeholder in an ALTER command refresh does not put back (COMMENT COLUMN):
+	// refused, nothing written, at that statement; lint finds it first.
+	unplaced := maps.Clone(refreshed)
+	unplaced["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64) " +
+		"ENGINE = MergeTree ORDER BY id;\nALTER TABLE c@on COMMENT COLUMN id '${TOPIC_PREFIX}c'")
+	_, err = one(newEngine(chtest.Database(t, env), unplaced, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
+		engine.Modules("m")))
 	var pe *engine.ProvenanceError
-	if !errors.As(err, &pe) || len(pe.Problems) != 1 || pe.Problems[0].Object != "c" || pe.Problems[0].Line != 1 ||
-		pe.Problems[0].Path != "m/migrations/20260106000000_c.sql" || !strings.Contains(pe.Problems[0].Reason, "c.sql:2") {
+	if !errors.As(err, &pe) || len(pe.Problems) != 1 || pe.Problems[0].Object != "c" || pe.Problems[0].Line != 2 ||
+		pe.Problems[0].Path != "m/migrations/20260106000000_c.sql" ||
+		!strings.Contains(pe.Problems[0].Reason, "COMMENT COLUMN") {
 		t.Fatalf("want a ProvenanceError of c, got %v", err)
 	}
 	if !engine.IsFinding(err) {
 		t.Errorf("not a finding: %v", err)
 	}
-	rep, err := newEngine(nil, altered, "").Lint(ctx, engine.BaseFS(refreshed))
+	rep, err := newEngine(nil, unplaced, "").Lint(ctx, engine.BaseFS(refreshed))
 	if err != nil {
 		t.Fatal(err)
 	}

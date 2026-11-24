@@ -32,16 +32,127 @@ func (e *TemplateError) Error() string { return "${" + e.Variable + "}: " + e.Re
 func Template(ctx context.Context, k *Canonicalizer, entry, def string, lookup envsub.Lookup,
 	isVar func(envsub.Placeholder) bool,
 ) (string, error) {
-	m, err := Mark(def, lookup, isVar, k.DB, k.Objects)
-	if err != nil || len(m.marks) == 0 {
-		return entry, err
-	}
-	c, err := k.Canonical(ctx, m.SQL)
-	if err != nil {
-		return "", err
+	return TemplateAll(ctx, k, entry, []string{def}, lookup, isVar)
+}
+
+// TemplateAll is Template for the statements of the history of an object in the order
+// they ran: the statement that defined it, then the ALTERs that changed its definition
+// (docs/DESIGN.md, "Schema refresh"). Each is canonicalised with its markers (an ALTER
+// as the server formats an ALTER) and aligned with target, which may be the canonical
+// DDL of the lock entry or the file dumped from the server; where two place a
+// placeholder on one token of target, the later one wrote the slot last and wins. The
+// semantics of ALTER are not recomputed: a slot is where the server shows its value, at
+// the place the statement writes it. A value of a placeholder the server shows where no
+// statement writes it is refused (*TemplateError).
+func TemplateAll(ctx context.Context, k *Canonicalizer, target string, stmts []string, lookup envsub.Lookup,
+	isVar func(envsub.Placeholder) bool,
+) (string, error) {
+	var (
+		marked    []Marked
+		canonical []string
+	)
+	for _, st := range stmts {
+		m, err := Mark(st, lookup, isVar, k.DB, k.Objects)
+		if err != nil {
+			return "", err
+		}
+		if len(m.marks) == 0 {
+			continue
+		}
+		c, err := k.Canonical(ctx, m.SQL)
+		if err != nil {
+			return "", err
+		}
+		marked, canonical = append(marked, m), append(canonical, LockDDL(c, nil))
 	}
 
-	return m.Place(entry, LockDDL(c, nil))
+	return place(target, marked, canonical)
+}
+
+// Place writes the placeholders of m into entry; canonical is the canonical DDL of m.SQL
+// (escaped as in LockDDL). TemplateAll of one statement.
+func (m Marked) Place(entry, canonical string) (string, error) {
+	return place(entry, []Marked{m}, []string{canonical})
+}
+
+// place writes the placeholders of the marked statements, in the order they ran, into
+// target; canonical[i] is the canonical DDL of marked[i].SQL (TemplateAll).
+func place(target string, marked []Marked, canonical []string) (string, error) {
+	b := sqlfile.LexCode(target)
+	claims := make(map[int]mark)
+	matched := make([]bool, len(b))
+	var all []mark
+	for i, m := range marked {
+		for j, mk := range m.claims(canonical[i], b, matched) {
+			if mk.text == "" {
+				delete(claims, j) // a later statement writes the value itself
+
+				continue
+			}
+			claims[j] = mk
+		}
+		for _, mk := range m.marks {
+			all = append(all, mk)
+		}
+	}
+	var edits []edit
+	for j := range b {
+		if mk, ok := claims[j]; ok {
+			edits = append(edits, edit{b[j].Off, b[j].End, mk.text})
+
+			continue
+		}
+		if matched[j] {
+			continue // a token the statement writes as it is
+		}
+		for _, mk := range all {
+			if shows(mk, b, j) && (mk.setting == "" || setting(b, j) == mk.setting) {
+				return "", &TemplateError{Variable: mk.name, Reason: fmt.Sprintf(
+					"the server shows its value %s where the statement does not write it; "+
+						"give the variable a distinct value where schema refresh runs", b[j].Text)}
+			}
+		}
+	}
+
+	return apply(target, edits), nil
+}
+
+// shows reports whether the token b[j] shows the value of the mark.
+func shows(mk mark, b []sqlfile.Token, j int) bool {
+	if mk.setting != "" {
+		return b[j].Kind == sqlfile.Number && b[j].Text == mk.value
+	}
+
+	return b[j].IsQuoted() && sqlfile.Unquote(b[j].Text) == mk.value
+}
+
+// claims aligns canonical, the canonical DDL of m.SQL (escaped as in LockDDL), with the
+// tokens b of a target and returns the marks matched, by index in b, and an empty mark
+// for a value (a literal, a number) the statement writes as it is; matched records
+// every token of b matched.
+func (m Marked) claims(canonical string, b []sqlfile.Token, matched []bool) map[int]mark {
+	a := sqlfile.LexCode(canonical)
+	match := align(len(a), len(b), func(i, j int) bool {
+		if mk, ok := m.marks[a[i].Text]; ok {
+			return shows(mk, b, j)
+		}
+
+		return a[i].Text == b[j].Text
+	})
+	out := make(map[int]mark)
+	for i, j := range match {
+		if j < 0 {
+			continue
+		}
+		matched[j] = true
+		if mk, ok := m.marks[a[i].Text]; ok {
+			out[j] = mk
+		} else if b[j].IsQuoted() || b[j].Kind == sqlfile.Number {
+			out[j] = mark{}
+		}
+	}
+
+	return out
 }
 
 // Marked is a defining statement with a marker for each placeholder whose value the
@@ -137,51 +248,6 @@ func markedLiteral(toks []sqlfile.Token, i int, lookup envsub.Lookup, isVar func
 	}
 
 	return LockDDL(sqlfile.Unquote(n), nil), phs[j].Name, nil
-}
-
-// Place writes the placeholders into entry; canonical is the canonical DDL of m.SQL
-// (escaped as in LockDDL). A literal of entry with the value of a placeholder that no
-// token of the statement matches is refused (*TemplateError): the server shows the value
-// where the statement does not write it, and the placeholder could be in either place.
-func (m Marked) Place(entry, canonical string) (string, error) {
-	a, b := sqlfile.LexCode(canonical), sqlfile.LexCode(entry)
-	shows := func(mk mark, j int) bool {
-		if mk.setting != "" {
-			return b[j].Kind == sqlfile.Number && b[j].Text == mk.value
-		}
-
-		return b[j].IsQuoted() &&
-			sqlfile.Unquote(b[j].Text) == mk.value
-	}
-	match := align(len(a), len(b), func(i, j int) bool {
-		if mk, ok := m.marks[a[i].Text]; ok {
-			return shows(mk, j)
-		}
-
-		return a[i].Text == b[j].Text
-	})
-	matched := make([]bool, len(b))
-	var edits []edit
-	for i, j := range match {
-		if j < 0 {
-			continue
-		}
-		matched[j] = true
-		if mk, ok := m.marks[a[i].Text]; ok {
-			edits = append(edits, edit{b[j].Off, b[j].End, mk.text})
-		}
-	}
-	for j := range b {
-		for _, mk := range m.marks {
-			if !matched[j] && shows(mk, j) && (mk.setting == "" || setting(b, j) == mk.setting) {
-				return "", &TemplateError{Variable: mk.name, Reason: fmt.Sprintf(
-					"the server shows its value %s where the statement does not write it; "+
-						"give the variable a distinct value where schema refresh runs", b[j].Text)}
-			}
-		}
-	}
-
-	return apply(entry, edits), nil
 }
 
 // align returns for every element of a sequence of n the index of the element of a

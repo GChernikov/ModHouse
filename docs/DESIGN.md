@@ -142,7 +142,7 @@ rule never stops a deploy.
 | `idempotent_ddl` | error | `CREATE` / `DROP` of tables, views, MVs, dictionaries and `ALTER ... ADD/DROP COLUMN, INDEX, PROJECTION` use `IF [NOT] EXISTS` |
 | `non_idempotent_statement` | warning | no `RENAME`, `EXCHANGE` or `INSERT`: they have no idempotent form, and a re-run from the first statement after a failure fails, swaps the tables back or duplicates rows |
 | `hidden_secret` | error | no `'[HIDDEN]'` in a string of a `CREATE` or an `ALTER`: what the server shows instead of a password or another secret, written by the dump of a live database |
-| `alter_of_templated_object` | error | with `--base-ref`: an object the new migrations change, with a placeholder in its history, is defined by one full `CREATE` (renamed at most) that `schema refresh` can write as its file ([Schema refresh](#schema-refresh)) |
+| `alter_of_templated_object` | error | with `--base-ref`: in an object the new migrations change, no placeholder `schema refresh` cannot put back by position: in a `CREATE … AS`, `REPLACE TABLE` or `ATTACH`, or in an `ALTER` command other than `MODIFY SETTING / QUERY / COLUMN / TTL / COMMENT` and `ADD COLUMN` ([Schema refresh](#schema-refresh)) |
 | `rename_of_view_source` | error | with `--base-ref`: the Up sections of the migrations added since the ref do not `RENAME TABLE` a table that materialized views fire on (`fires_on` of `schema.lock` at the ref or now): up to 26.3 the views stay with the name, on 26.10 neither table fires them and the inserts are lost with no error (SERVER_FACTS addendum 2026-11-10); `EXCHANGE TABLES` / `CREATE OR REPLACE TABLE` keep the views at the name. A view created on a table and the table renamed within the new migrations is not seen (the lock knows the names of now) |
 | `materialize_after_add` | warning | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table whose schema file a policy allows the rule for, or that the new migrations create (no old parts), is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
 | `one_view_per_stream` | warning | a lazy streaming source (Kafka, FileLog, S3Queue, …: `graph.streaming_engines`) is read by at most one materialized view, by the `fires_on` edges of `schema.lock`: the source reads as soon as one view is ready, so the views created later miss a backlog on a fresh install, and a view dropped and re-created by a migration misses what the others consume meanwhile ([Order](#order); read it with one view into a table, attach the others to that table) |
@@ -491,12 +491,17 @@ placeholder):
   - `ALTER`ed after its definition, `CREATE … AS other` / `AS SELECT`, or no definition
     seen: dumped from the server (below), with what the server does not keep taken from
     the definition (`EMPTY` of a materialized view, the settings of a query in the
-    `SETTINGS` of a `CREATE TABLE`; SERVER_FACTS addendum 2026-11-24), when no statement
-    of its history has a placeholder; with one, **refused** ("redefine the object with a full `CREATE` in a
-    migration"; rule `alter_of_templated_object` finds it in `lint --base-ref`).
-    Composing the `ALTER`s into the slots of the definition would rewrite the semantics
-    of `ALTER` outside the server; the placeholders of such an object are put back into the
-    server's DDL by position instead (ROADMAP, M0a).
+    `SETTINGS` of a `CREATE TABLE`; SERVER_FACTS addendum 2026-11-24). The placeholders
+    of its history are put back into that DDL **by position** (`ddl.TemplateAll`, M0a):
+    the definition and every `ALTER` after it are aligned with it as above, in the
+    order they ran, and a slot two of them write keeps what the later one wrote (a
+    placeholder or a plain value). Composing the `ALTER`s into the slots of the
+    definition was rejected: it rewrites the semantics of `ALTER` outside the server.
+    **Refused** ("redefine the object with a full `CREATE` in a migration"; rule
+    `alter_of_templated_object` finds it in `lint --base-ref`): a placeholder in a
+    definition that is no full `CREATE` (`CREATE … AS`, `REPLACE TABLE`, `ATTACH`),
+    or in an `ALTER` command other than `MODIFY SETTING | QUERY | COLUMN | TTL |
+    COMMENT` and `ADD COLUMN`.
 
   Rejected: the second install with sentinel values of H5 (`__modhouse_<NAME>_end__`):
   a dictionary could not load at `CREATE` with a sentinel password, a sentinel outside a

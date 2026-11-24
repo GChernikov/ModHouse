@@ -753,3 +753,39 @@ func TestFiresOn(t *testing.T) {
 		t.Errorf("firesOn = %v, want %v", got, want)
 	}
 }
+
+// TestTemplateHistory: the placeholders of the statements of a history go where the
+// server shows their values, by position; a later statement that writes a slot wins,
+// with its placeholder or with a plain value.
+func TestTemplateHistory(t *testing.T) {
+	lookup := envsub.MapLookup(map[string]string{"B": "kafka:9092", "B2": "kafka2:9092", "P": "dev_", "C": "c"})
+	isVar := func(envsub.Placeholder) bool { return true }
+	place := func(entry string, stmts ...string) (string, error) {
+		var (
+			ms []Marked
+			cs []string
+		)
+		for _, s := range stmts {
+			m, err := Mark(s, lookup, isVar, "scratch", nil)
+			if err != nil {
+				return "", err
+			}
+			n, _ := Normalise(m.SQL, "scratch", nil)
+			ms, cs = append(ms, m), append(cs, LockDDL(n, nil))
+		}
+
+		return place(entry, ms, cs)
+	}
+	def := "CREATE TABLE k (id UInt64, s String DEFAULT '${P}s') ENGINE = Kafka SETTINGS kafka_broker_list = '${B}', " +
+		"kafka_topic_list = '${P}t' COMMENT '${C}'"
+	entry := "CREATE TABLE k (`id` UInt64, `s` String DEFAULT 'dev_s', `v` UInt8) ENGINE = Kafka SETTINGS " +
+		"kafka_broker_list = 'kafka2:9092', kafka_topic_list = 'topic' COMMENT 'c'"
+	got, err := place(entry, def, "ALTER TABLE k ADD COLUMN v UInt8",
+		"ALTER TABLE k MODIFY SETTING kafka_broker_list = '${B2}'",
+		"ALTER TABLE k MODIFY SETTING kafka_topic_list = 'topic'")
+	want := "CREATE TABLE k (`id` UInt64, `s` String DEFAULT '${P}s', `v` UInt8) ENGINE = Kafka SETTINGS " +
+		"kafka_broker_list = '${B2}', kafka_topic_list = 'topic' COMMENT '${C}'"
+	if err != nil || got != want {
+		t.Fatalf("got %s, %v\nwant %s", got, err, want)
+	}
+}

@@ -58,7 +58,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	pv := &provenance{e: head, scripts: scripts, origins: trace.Origins}
+	pv := &provenance{e: head, scripts: scripts, origins: trace.Origins, placed: map[string][]string{}}
 	p, err := head.Load()
 	if err != nil {
 		return nil, err
@@ -287,6 +287,9 @@ type provenance struct {
 	scripts  []sqlfile.Script
 	origins  map[string]*sqlfile.Origin
 	problems []ProvenanceProblem
+	// placed are the statements whose placeholders an object dumped from the server gets
+	// back (sqlfile.Origin.Placed), by object.
+	placed map[string][]string
 }
 
 // fromHistory returns the file and the schema.lock entry of a changed object from its
@@ -325,20 +328,64 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 
 		return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", t, nil
 	}
-	if l, ok := o.Templated(pv.scripts, pv.e.isVar); ok {
-		why := "it is defined by CREATE … AS"
-		if k := o.Definition.Keyword(0); k != "CREATE" {
-			why = "it is defined by " + k + ", whose definition comes from the server"
-		}
-		if len(o.Altered) > 0 {
-			a := o.Altered[0]
-			why = fmt.Sprintf("it is changed by ALTER (%s:%d) after its definition", pv.scripts[a.Script].Path, a.Line)
-		}
-		problem(l, "a placeholder in the history of the object and "+why+
-			": redefine the object with a full CREATE in a migration")
+	stmts, l, why := o.Placed(pv.scripts, pv.e.isVar)
+	switch {
+	case why != "":
+		problem(l, "a placeholder schema refresh cannot put back: "+why+
+			"; redefine the object with a full CREATE in a migration")
+
+		return "", entry, nil
+	case stmts == nil:
+		return "", entry, nil
+	}
+	t, err := ddl.TemplateAll(ctx, k, entry, stmts, pv.e.lookup(), pv.e.isVar)
+	if te := (*ddl.TemplateError)(nil); errors.As(err, &te) {
+		l, _ := o.Templated(pv.scripts, pv.e.isVar)
+		problem(l, err.Error())
+
+		return "", entry, nil
+	} else if err != nil {
+		return "", "", fmt.Errorf("%s: %w", name, err)
+	}
+	pv.placed[name] = stmts
+
+	return "", t, nil
+}
+
+// serverFile is the file of an object refresh dumps from the server (raw, its DDL there,
+// transformed by o): the Keeper arguments as its definition wrote them, what the server
+// does not keep (kept) and the placeholders of its history put back (placeFile).
+func (pv *provenance) serverFile(ctx context.Context, k *ddl.Canonicalizer, module, name, raw string,
+	o ddl.TransformOptions, facts *dumpFacts,
+) (string, error) {
+	o.Defined = pv.defined(name)
+
+	return pv.placeFile(ctx, k, module, name, pv.kept(name, ddl.Transform(raw, o), facts.querySettings))
+}
+
+// placeFile puts the placeholders of the history of an object back into its file dumped
+// from the server, as into its lock entry (fromHistory); a problem when it cannot.
+func (pv *provenance) placeFile(ctx context.Context, k *ddl.Canonicalizer, module, name, dumped string,
+) (string, error) {
+	stmts := pv.placed[name]
+	if stmts == nil {
+		return dumped, nil
+	}
+	out, err := ddl.TemplateAll(ctx, k, dumped, stmts, pv.e.lookup(), pv.e.isVar)
+	if te := (*ddl.TemplateError)(nil); errors.As(err, &te) {
+		o := pv.origins[name]
+		l, _ := o.Templated(pv.scripts, pv.e.isVar)
+		pv.problems = append(pv.problems, ProvenanceProblem{
+			Module: module, Object: name, Path: pv.scripts[l.Script].Path, Line: l.Line, Reason: err.Error(),
+		})
+
+		return dumped, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
 	}
 
-	return "", entry, nil
+	return out, nil
 }
 
 // kept returns the DDL dumped from the server for an object with what its definition
