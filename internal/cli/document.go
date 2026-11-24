@@ -102,11 +102,12 @@ func (a *app) document(cmd *cobra.Command, err error) document {
 		OK:            err == nil,
 		RunID:         a.runID,
 		Result:        a.result,
-		Messages:      a.messages.all(),
+		Messages:      append(a.messages.all(), reportMessages(a.result)...),
 		Steps:         []any{},
 	}
 	if err != nil {
 		d.Error = server.Describe(err)
+		d.Messages = append(d.Messages, errMessages(err)...)
 	}
 
 	return d

@@ -67,11 +67,17 @@ without a command) and shell completion print text of their own.
   of the server with a known code, `clickhouse_code` of that exception, and where known
   `module`, `version`, `file`, `statement` (index from 1) and `line` (empty fields
   omitted).
-- `messages`: the warnings of the run, each `{level, code, message}` with, where known,
-  `module`, `object`, `file` and the other attributes of the record in `attrs`; the same
-  message twice is listed once. `--log-level` filters stderr only: the document lists them
-  whatever the level ("Warning codes"). The findings of the reports join them in a later
-  stage of M1.
+- `messages`: every finding and warning of the run, each `{level, code, message}` with,
+  where known, `module`, `object`, `file`, `line` and other attributes in `attrs`, in this
+  order: the warnings of the run ("Warning codes"; listed whatever `--log-level`, which
+  filters stderr only; the same warning twice once), the findings of `result` (a
+  violation: the level and name of its rule; a note of `lint`: `info`, `note`; a failed
+  test: `tests_failed`, a warning of `module_dependencies`; a problem of `check
+  consistency`: `inconsistent`, a warning of `public_contract` or `down_roundtrip`;
+  `verify_failed`; `databases_differ`; the steps of `check`, each with its `error`), then
+  the project errors the final error carries and the final error itself, the last
+  message. A fact is in `result` or in the log, never in both: `messages` is its one flat
+  list, for the reports that annotate files.
 - `steps`: a list, filled by a later stage of M1.
 
 ### Error codes

@@ -15,25 +15,33 @@ import (
 
 // logLevels are the values of --log-level: the four levels, and warn for warning.
 var logLevels = map[string]slog.Level{
-	"debug":   slog.LevelDebug,
-	"info":    slog.LevelInfo,
-	"warning": slog.LevelWarn,
-	"warn":    slog.LevelWarn,
-	"error":   slog.LevelError,
+	levelDebug:   slog.LevelDebug,
+	levelInfo:    slog.LevelInfo,
+	levelWarning: slog.LevelWarn,
+	"warn":       slog.LevelWarn,
+	levelError:   slog.LevelError,
 }
+
+// The names of the levels in the log, the document and --log-level.
+const (
+	levelError   = "error"
+	levelWarning = "warning"
+	levelInfo    = "info"
+	levelDebug   = "debug"
+)
 
 // levelName is the name of a level in the log and the document: error, warning, info,
 // debug.
 func levelName(l slog.Level) string {
 	switch {
 	case l >= slog.LevelError:
-		return "error"
+		return levelError
 	case l >= slog.LevelWarn:
-		return "warning"
+		return levelWarning
 	case l >= slog.LevelInfo:
-		return "info"
+		return levelInfo
 	default:
-		return "debug"
+		return levelDebug
 	}
 }
 

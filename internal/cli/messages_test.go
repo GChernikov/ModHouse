@@ -1,0 +1,82 @@
+package cli
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/gchernikov/modhouse/internal/check"
+	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
+	"github.com/gchernikov/modhouse/internal/modtest"
+	"github.com/gchernikov/modhouse/internal/rules"
+	"github.com/gchernikov/modhouse/internal/server"
+)
+
+// short is a message as level/code/module/object/file:line.
+func short(ms []message) []string {
+	out := make([]string, len(ms))
+	for i, m := range ms {
+		out[i] = fmt.Sprintf("%s/%s/%s/%s/%s:%d", m.Level, m.Code, m.Module, m.Object, m.File, m.Line)
+	}
+
+	return out
+}
+
+// Every report projects its findings into messages, with their level, code and place.
+func TestReportMessages(t *testing.T) {
+	lint := &engine.ValidationReport{
+		Violations: []engine.Violation{
+			{Rule: "on_cluster", Level: rules.LevelError, Module: "core", Path: "core/schema/t.sql", Line: 3},
+			{Rule: "naming", Level: rules.LevelWarning, Module: "core"},
+		},
+		Notes: []string{"not checked"},
+	}
+	tests := &modtest.Report{Modules: []modtest.ModuleReport{{Name: "core", Cases: []modtest.Case{
+		{Name: "smoke/t"}, {Name: "contract/v/columns", Failure: "f"}, {Name: "layer/v", Warning: "w"},
+	}}}}
+	cons := &check.ConsistencyReport{Modules: []check.ModuleConsistency{{
+		Name: "core", Diff: &engine.DiffReport{OnlySource: []string{"t"}}, RoundtripWarnings: []string{"r"},
+	}}}
+	for name, tc := range map[string]struct {
+		result any
+		want   []string
+	}{
+		"lint": {lint, []string{
+			"error/on_cluster/core//core/schema/t.sql:3", "warning/naming/core//:0", "info/note///:0",
+		}},
+		"tests": {tests, []string{
+			"error/tests_failed/core/contract/v/columns/:0", "warning/module_dependencies/core/layer/v/:0",
+		}},
+		"consistency": {cons, []string{"error/inconsistent/core//:0", "warning/down_roundtrip/core//:0"}},
+		"verify": {
+			&engine.VerifyReport{Modules: []engine.ModuleVerification{{Name: "core", Missing: []string{"t"}}}},
+			[]string{"error/verify_failed/core/t/:0"},
+		},
+		"diff": {&engine.DiffReport{OnlyTarget: []string{"t"}}, []string{"error/databases_differ//t/:0"}},
+		"check": {&check.ProjectReport{Checks: []check.Step{
+			{Name: "lint", Lint: lint}, {Name: "install", Error: &server.ErrorInfo{
+				Code: "sql_failed", Place: errcode.Place{Module: "core", File: "m.sql", Line: 2},
+			}},
+		}}, []string{
+			"error/on_cluster/core//core/schema/t.sql:3", "warning/naming/core//:0", "info/note///:0",
+			"error/sql_failed/core//m.sql:2",
+		}},
+		"no findings": {&engine.Status{}, []string{}},
+	} {
+		if got := short(reportMessages(tc.result)); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("%s:\n%v\nwant\n%v", name, got, tc.want)
+		}
+	}
+}
+
+// The error that stopped the run is the last message, after the project errors it
+// carries.
+func TestErrMessages(t *testing.T) {
+	err := fmt.Errorf("install: %w", &engine.ValidationError{Violations: []engine.Violation{
+		{Rule: "migration_names", Level: rules.LevelError, Module: "core", Path: "core/migrations/x.sql"},
+	}})
+	want := "[error/migration_names/core//core/migrations/x.sql:0 error/project_errors///:0]"
+	if got := fmt.Sprint(short(errMessages(err))); got != want {
+		t.Errorf("%s", got)
+	}
+}

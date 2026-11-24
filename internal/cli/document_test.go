@@ -22,8 +22,11 @@ type testDocument struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
-	Messages []any `json:"messages"`
-	Steps    []any `json:"steps"`
+	Messages []struct {
+		Level string `json:"level"`
+		Code  string `json:"code"`
+	} `json:"messages"`
+	Steps []any `json:"steps"`
 }
 
 // oneDocument parses out as exactly one JSON document.
@@ -79,6 +82,13 @@ func TestDocument(t *testing.T) {
 			}
 			if d.Error != nil && !strings.Contains(errOut, "error: "+d.Error.Message) {
 				t.Errorf("the error is not on stderr too: %s", errOut)
+			}
+			// The error is the last message, after the findings of the result.
+			if d.Error != nil && (len(d.Messages) == 0 || d.Messages[len(d.Messages)-1].Code != d.Error.Code) {
+				t.Errorf("messages %+v", d.Messages)
+			}
+			if name == "findings" && (len(d.Messages) < 2 || d.Messages[0].Code != "migration_names") {
+				t.Errorf("the violations are not in messages: %+v", d.Messages)
 			}
 		})
 	}
