@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -27,7 +28,7 @@ type document struct {
 	RunID         string            `json:"run_id"`
 	Result        any               `json:"result"`
 	Error         *server.ErrorInfo `json:"error"`
-	Messages      []any             `json:"messages"`
+	Messages      []message         `json:"messages"`
 	Steps         []any             `json:"steps"`
 }
 
@@ -60,17 +61,37 @@ func (a *app) finish(cmd *cobra.Command, err error, reports []string) int {
 		a.text(stdout)
 	}
 	if err != nil {
-		var verr *engine.ValidationError
-		if errors.As(err, &verr) {
-			printViolations(stderr, verr.Violations)
-		}
-		fprintf(stderr, "error: %s\n", err)
-		if hint := server.Explain(err); hint != "" {
-			fprintf(stderr, "hint: %s\n", hint)
-		}
+		a.printError(stderr, err)
 	}
 
 	return exitCode(err)
+}
+
+// printError prints the error that stopped the run on stderr: as text lines (error:,
+// hint:), or with --log-format json as records of the log, its project errors first.
+func (a *app) printError(w io.Writer, err error) {
+	var verr *engine.ValidationError
+	errors.As(err, &verr)
+	if a.logFormat != formatJSON {
+		if verr != nil {
+			printViolations(w, verr.Violations)
+		}
+		fprintf(w, "error: %s\n", err)
+		if hint := server.Explain(err); hint != "" {
+			fprintf(w, "hint: %s\n", hint)
+		}
+
+		return
+	}
+	h, _ := newHandler(w, formatJSON, slog.LevelDebug)
+	log := slog.New(h)
+	if verr != nil {
+		for _, v := range verr.Violations {
+			log.Error(v.Message, "code", v.Rule, "module", v.Module, "file", v.Path, "line", v.Line)
+		}
+	}
+	d := server.Describe(err)
+	log.Error(d.Message, "code", d.Code, "hint", d.Hint)
 }
 
 // document is the JSON document of the outcome of cmd.
@@ -81,7 +102,7 @@ func (a *app) document(cmd *cobra.Command, err error) document {
 		OK:            err == nil,
 		RunID:         a.runID,
 		Result:        a.result,
-		Messages:      []any{},
+		Messages:      a.messages.all(),
 		Steps:         []any{},
 	}
 	if err != nil {

@@ -265,7 +265,8 @@ func (p *Probes) Flow(ctx context.Context) ([]Problem, error) {
 		}
 		if err := p.insert(ctx, m, o); err != nil {
 			// A row of defaults the table refuses says nothing about the graph.
-			p.log().WarnContext(ctx, "graph probe: insert fails, table not probed", "table", name,
+			errcode.Warning(ctx, p.log(), "probe_insert_failed",
+				"graph probe: insert fails, table not probed", "table", name,
 				"error", serverMessage(err))
 
 			continue
@@ -284,8 +285,9 @@ func (p *Probes) Flow(ctx context.Context) ([]Problem, error) {
 		// A server without the log (not in its configuration) cannot say which views
 		// fire: the flow is not checked, and the targets stay confirmed by the other
 		// sources only (system.tables.target_table, 26.8+).
-		p.log().WarnContext(ctx, "graph probe: the server keeps no system.query_views_log (query_views_log in "+
-			"its configuration); which materialized views fire is not checked")
+		errcode.Warning(ctx, p.log(), "probe_no_views_log",
+			"graph probe: the server keeps no system.query_views_log (query_views_log in "+
+				"its configuration); which materialized views fire is not checked")
 
 		return out, nil
 	}
@@ -585,8 +587,9 @@ func (p *Probes) firstRefresh(ctx context.Context, name string) error {
 		case !running && (ran || !due):
 			return nil
 		case time.Now().After(deadline):
-			p.log().WarnContext(ctx, "graph probe: the first refresh did not finish, the view is not proven "+
-				"(does its source answer from here?)", "view", name, "waited", timeout)
+			errcode.Warning(ctx, p.log(), "probe_refresh_unfinished",
+				"graph probe: the first refresh did not finish, the view is not proven "+
+					"(does its source answer from here?)", "view", name, "waited", timeout)
 
 			return nil
 		}

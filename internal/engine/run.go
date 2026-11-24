@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/runner"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -70,13 +71,14 @@ func (e *Engine) begin(ctx context.Context, opts []RunOption, validate validatio
 		return nil, &PreflightError{Problems: []server.Problem{p}}
 	}
 	if srv.Untested() {
-		e.opts.logger.WarnContext(ctx, "ClickHouse release not tested by modhouse",
+		errcode.Warning(ctx, e.opts.logger, "server_untested", "ClickHouse release not tested by modhouse",
 			"version", srv.Version, "tested", strings.Join(server.Tested, ", "))
 	}
 	for _, name := range rep.Modules {
 		if m := p.Module(name); m.Lock != nil && server.OtherMajor(m.Lock.ServerVersion, srv.Version) {
-			e.opts.logger.WarnContext(ctx, "schema.lock was written by another major version of ClickHouse: "+
-				"its graph was proven there (run schema refresh on this version to prove it here)",
+			errcode.Warning(ctx, e.opts.logger, "lock_other_major",
+				"schema.lock was written by another major version of ClickHouse: "+
+					"its graph was proven there (run schema refresh on this version to prove it here)",
 				"module", name, "lock", m.Lock.ServerVersion, "server", srv.Version)
 		}
 	}

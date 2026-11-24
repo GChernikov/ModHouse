@@ -165,7 +165,8 @@ func (s *Store) AcquireLock(ctx context.Context, owner string, cfg LockConfig) (
 
 			continue
 		case cfg.TTL > 0 && row.age > cfg.TTL:
-			log.WarnContext(ctx, "taking over stale lock", "owner", row.owner, "heartbeat_age", row.age)
+			errcode.Warning(ctx, log, "lock_taken_over",
+				"taking over stale lock", "owner", row.owner, "heartbeat_age", row.age)
 			sent := time.Now()
 			took, err := s.takeOver(ctx, row, owner)
 			if err != nil {
@@ -305,7 +306,7 @@ func (l *Lock) heartbeat(interval time.Duration, log *slog.Logger) {
 
 			return
 		case herr != nil:
-			log.WarnContext(l.ctx, "lock heartbeat failed", "error", herr)
+			errcode.Warning(l.ctx, log, "lock_heartbeat_failed", "lock heartbeat failed", "error", herr)
 		case err == nil:
 			l.confirm(sent)
 		}

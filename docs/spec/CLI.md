@@ -17,8 +17,8 @@ Status: specification. Each command is marked with the release that introduces i
 | `--dsn DSN` | `MODHOUSE_DSN` | overrides `connection` |
 | `--format F` | `MODHOUSE_FORMAT` | `text` \| `json`, for every command; default `text`; anything else is a usage error (exit 1), printed as text |
 | `--report json=PATH` | | also write the JSON document ("Output") to PATH, with either format and on a failure too (repeatable) |
-| `--log-level L` | `MODHOUSE_LOG_LEVEL` | `debug` \| `info` \| `warning` \| `error` (`warn` is `warning`; any case); default `info`; anything else, `info+2` included, is a usage error |
-| `--log-format F` | `MODHOUSE_LOG_FORMAT` | `text` \| `json`; default `text` |
+| `--log-level L` | `MODHOUSE_LOG_LEVEL` | `debug` \| `info` \| `warning` \| `error` (`warn` is `warning`; any case); default `info`; anything else, `info+2` included, is a usage error. The log names the levels the same way |
+| `--log-format F` | `MODHOUSE_LOG_FORMAT` | `text` \| `json`; default `text`. With `json` every line of stderr is a JSON record, the final error (`code`, `hint`) and the project errors before it included |
 
 Precedence: flags > `MODHOUSE_*` env > file > defaults (CONFIG.md).
 
@@ -67,7 +67,12 @@ without a command) and shell completion print text of their own.
   of the server with a known code, `clickhouse_code` of that exception, and where known
   `module`, `version`, `file`, `statement` (index from 1) and `line` (empty fields
   omitted).
-- `messages`, `steps`: lists, filled by later stages of M1.
+- `messages`: the warnings of the run, each `{level, code, message}` with, where known,
+  `module`, `object`, `file` and the other attributes of the record in `attrs`; the same
+  message twice is listed once. `--log-level` filters stderr only: the document lists them
+  whatever the level ("Warning codes"). The findings of the reports join them in a later
+  stage of M1.
+- `steps`: a list, filled by a later stage of M1.
 
 ### Error codes
 
@@ -118,6 +123,24 @@ the text. The exit code follows from it: a finding exits 2, any other code 1. A 
 | `inconsistent` | 2 | `check consistency` found differences |
 | `check_failed` | 2 | a step of `modhouse check` failed |
 | `down_roundtrip` | 2 | Down and Up again of the new migrations do not give the schema back |
+
+### Warning codes
+
+A warning of the run is logged with its code (`code=` in the log) and listed in
+`messages`. It never changes the exit code.
+
+| Code | Warning |
+|---|---|
+| `server_untested` | the release of ClickHouse is not one modhouse is tested on |
+| `lock_other_major` | schema.lock was written by another major version: its graph was proven there |
+| `lock_taken_over` | the stale lock of another run was taken over |
+| `lock_heartbeat_failed` | the heartbeat of the lock failed once |
+| `scratch_left_over` | scratch databases of a run that was killed |
+| `object_graph` | a reference of the object graph the order works around |
+| `reference_unconfirmed` | a reference the server does not confirm |
+| `probe_insert_failed` | the graph probe cannot insert into a table: not probed |
+| `probe_no_views_log` | the server keeps no `system.query_views_log` |
+| `probe_refresh_unfinished` | the first refresh of a view did not finish: not proven |
 
 `--report json=PATH` writes the same document to a file: a readable text log and a
 machine artifact from one run. A report that cannot be written is an error of the run.

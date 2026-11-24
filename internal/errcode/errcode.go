@@ -5,7 +5,9 @@
 package errcode
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"maps"
 	"slices"
 )
@@ -58,8 +60,31 @@ var codes = map[string]bool{
 	"down_roundtrip":      true,
 }
 
-// Codes returns every code, sorted.
+// warnings are the codes of the warnings of a run (Warning).
+var warnings = map[string]bool{
+	"server_untested":          true, // a release of ClickHouse modhouse is not tested on
+	"lock_other_major":         true, // schema.lock written by another major version
+	"lock_taken_over":          true, // a stale lock of another run taken over
+	"lock_heartbeat_failed":    true,
+	"scratch_left_over":        true, // scratch databases of a killed run
+	"object_graph":             true, // a reference the order works around
+	"reference_unconfirmed":    true, // a reference the server does not confirm
+	"probe_insert_failed":      true, // a table the graph probe cannot insert into
+	"probe_no_views_log":       true, // the server keeps no system.query_views_log
+	"probe_refresh_unfinished": true, // a refreshable view the probe could not prove
+}
+
+// Codes returns every code of an error, sorted.
 func Codes() []string { return slices.Sorted(maps.Keys(codes)) }
+
+// WarningCodes returns every code of a warning, sorted.
+func WarningCodes() []string { return slices.Sorted(maps.Keys(warnings)) }
+
+// Warning logs a warning of the run with its code (one of WarningCodes): the document of
+// the run lists it in messages whatever the level of the log (docs/spec/CLI.md).
+func Warning(ctx context.Context, log *slog.Logger, code, msg string, args ...any) {
+	log.WarnContext(ctx, msg, append([]any{"code", code}, args...)...) //nolint:forbidigo // the one place
+}
 
 // IsFinding reports whether code is a finding (exit code 2).
 func IsFinding(code string) bool { return codes[code] }

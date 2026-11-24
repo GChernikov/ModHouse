@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -35,34 +34,8 @@ type app struct {
 	format         string          // of the outcome (outputFormat), also on a usage error
 	result         any             // of the command (output)
 	text           func(io.Writer) // prints result as text
-}
-
-// logLevels are the values of --log-level: the four levels, and warn for warning.
-var logLevels = map[string]slog.Level{
-	"debug":   slog.LevelDebug,
-	"info":    slog.LevelInfo,
-	"warning": slog.LevelWarn,
-	"warn":    slog.LevelWarn,
-	"error":   slog.LevelError,
-}
-
-func (a *app) initLogger(w io.Writer) error {
-	level, ok := logLevels[strings.ToLower(a.flags.LogLevel)]
-	if !ok {
-		return fmt.Errorf("%w: --log-level must be debug, info, warning or error, got %q", errUsage,
-			a.flags.LogLevel)
-	}
-	opts := &slog.HandlerOptions{Level: level}
-	switch a.flags.LogFormat {
-	case formatText:
-		a.logger = slog.New(slog.NewTextHandler(w, opts))
-	case "json":
-		a.logger = slog.New(slog.NewJSONHandler(w, opts))
-	default:
-		return fmt.Errorf("%w: --log-format must be text or json, got %q", errUsage, a.flags.LogFormat)
-	}
-
-	return nil
+	logFormat      string          // of stderr (outputFormat of --log-format), also on a usage error
+	messages       messages        // of the document: the warnings of the log
 }
 
 // config loads modhouse.yaml once; precedence flags > MODHOUSE_* env > file > defaults.

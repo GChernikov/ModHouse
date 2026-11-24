@@ -55,7 +55,8 @@ func WithOutput(stdout, stderr io.Writer) Option {
 func Execute(ctx context.Context, args []string, opts ...Option) int {
 	root, a := newRoot(opts...) //nolint:contextcheck // the commands take ctx from ExecuteContextC
 	root.SetArgs(args)
-	a.format = outputFormat(args)
+	a.format = outputFormat(args, "format", "MODHOUSE_FORMAT")
+	a.logFormat = outputFormat(args, "log-format", "MODHOUSE_LOG_FORMAT")
 	cmd, err := root.ExecuteContextC(ctx)
 	if err != nil && !a.started && errcode.Code(err) == "" {
 		err = errcode.Wrap("usage", err) // of cobra: a command, a flag, an argument
@@ -193,13 +194,13 @@ func scanFlag(args []string, name string) []string {
 	return out
 }
 
-// outputFormat is the --format of args, else MODHOUSE_FORMAT, else text.
-func outputFormat(args []string) string {
-	if f := scanFlag(args, "format"); len(f) > 0 {
+// outputFormat is the value of a format flag in args, else of its variable, else text.
+func outputFormat(args []string, flag, env string) string {
+	if f := scanFlag(args, flag); len(f) > 0 {
 		return f[len(f)-1]
 	}
 
-	return envOr("MODHOUSE_FORMAT", formatText)
+	return envOr(env, formatText)
 }
 
 // checkOutputFlags refuses a --format or --report the CLI cannot write.

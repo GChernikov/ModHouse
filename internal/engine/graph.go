@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -61,7 +62,8 @@ func (e *Engine) proveGraph(ctx context.Context, scripts []sqlfile.Script, trace
 	cycles, warnings := g.Cycles(cc)
 	problems = append(problems, cycles...)
 	for _, w := range warnings {
-		e.opts.logger.WarnContext(ctx, "object graph", "object", w.Object, "warning", w.Text, "advice", w.Advice)
+		errcode.Warning(ctx, e.opts.logger, "object_graph",
+			"object graph", "object", w.Object, "warning", w.Text, "advice", w.Advice)
 	}
 
 	conn, err := e.db.Conn(ctx)
@@ -125,7 +127,8 @@ func (e *Engine) warnUnconfirmed(ctx context.Context, g *ddl.Graph) {
 		}
 		for _, r := range o.Refs {
 			if r.Kind == sqlfile.RefSelect && !o.Confirmed[r.To] {
-				e.opts.logger.WarnContext(ctx, "object graph: a reference the server does not confirm",
+				errcode.Warning(ctx, e.opts.logger, "reference_unconfirmed",
+					"object graph: a reference the server does not confirm",
 					"object", name, "reference", r.To, "line", r.Line,
 					"advice", "the DESCRIBE of its query does not read it; schema.lock marks it unconfirmed")
 			}

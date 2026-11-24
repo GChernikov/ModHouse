@@ -53,7 +53,7 @@ func errorFiles(t *testing.T) map[string][]*ast.File {
 // sentinel is made by errcode.New, not errors.New; every code is in the registry, every
 // code of the registry is used, and the table of the spec lists exactly the registry.
 func TestErrorCodes(t *testing.T) {
-	used := make(map[string]bool)
+	used, warned := make(map[string]bool), make(map[string]bool)
 	for dir, files := range errorFiles(t) {
 		consts := make(map[string]string)
 		methods := make(map[string]map[string]bool) // type → methods
@@ -74,7 +74,7 @@ func TestErrorCodes(t *testing.T) {
 			}
 		}
 		for _, f := range files {
-			collectCodes(f, consts, used)
+			collectCodes(f, consts, used, warned)
 		}
 		for typ, m := range methods {
 			if m["Error"] && !m["Code"] && !m["Unwrap"] {
@@ -93,8 +93,15 @@ func TestErrorCodes(t *testing.T) {
 			t.Errorf("code %q of the registry is used by no error", c)
 		}
 	}
-	if spec := specCodes(t); !slices.Equal(spec, registry) {
+	if spec := specCodes(t, "Error codes"); !slices.Equal(spec, registry) {
 		t.Errorf("the table of codes in docs/spec/CLI.md:\n%v\nthe registry:\n%v", spec, registry)
+	}
+	warnings := errcode.WarningCodes()
+	if got := slices.Sorted(maps.Keys(warned)); !slices.Equal(got, warnings) {
+		t.Errorf("the codes of errcode.Warning:\n%v\nthe registry of warnings:\n%v", got, warnings)
+	}
+	if spec := specCodes(t, "Warning codes"); !slices.Equal(spec, warnings) {
+		t.Errorf("the table of warning codes in docs/spec/CLI.md:\n%v\nthe registry:\n%v", spec, warnings)
 	}
 }
 
@@ -118,21 +125,23 @@ func checkSentinels(t *testing.T, dir string, d *ast.GenDecl, consts map[string]
 	}
 }
 
-// collectCodes adds the codes f gives errors: the first argument of errcode.New and
-// errcode.Wrap, what methods Code return, the string literals of server.CodeOf.
-func collectCodes(f *ast.File, consts map[string]string, used map[string]bool) {
-	value := func(e ast.Expr) {
+// collectCodes adds the codes f gives errors (the first argument of errcode.New and
+// errcode.Wrap, what methods Code and server.CodeOf return) to used and the codes of
+// errcode.Warning to warned.
+func collectCodes(f *ast.File, consts map[string]string, used, warned map[string]bool) {
+	add := func(set map[string]bool, e ast.Expr) {
 		switch v := e.(type) {
 		case *ast.BasicLit:
 			if s, err := strconv.Unquote(v.Value); err == nil && v.Kind == token.STRING && s != "" {
-				used[s] = true
+				set[s] = true
 			}
 		case *ast.Ident:
 			if s, ok := consts[v.Name]; ok {
-				used[s] = true
+				set[s] = true
 			}
 		}
 	}
+	value := func(e ast.Expr) { add(used, e) }
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.CallExpr:
@@ -140,6 +149,8 @@ func collectCodes(f *ast.File, consts map[string]string, used map[string]bool) {
 				value(c.Args[0])
 			} else if c := callOf(x, "errcode", "Wrap"); c != nil {
 				value(c.Args[0])
+			} else if c := callOf(x, "errcode", "Warning"); c != nil {
+				add(warned, c.Args[2])
 			}
 		case *ast.FuncDecl:
 			if x.Name.Name == "Code" || x.Name.Name == "CodeOf" {
@@ -186,16 +197,16 @@ func receiverType(d *ast.FuncDecl) string {
 	return ""
 }
 
-// specCodes are the codes of the table of the section "Error codes" of docs/spec/CLI.md.
-func specCodes(t *testing.T) []string {
+// specCodes are the codes of the table of a section of docs/spec/CLI.md.
+func specCodes(t *testing.T, title string) []string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("docs", "spec", "CLI.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(data), "\n### Error codes\n")
+	_, section, ok := strings.Cut(string(data), "\n### "+title+"\n")
 	if !ok {
-		t.Fatal(`docs/spec/CLI.md has no section "### Error codes"`)
+		t.Fatalf("docs/spec/CLI.md has no section ### %s", title)
 	}
 	section, _, _ = strings.Cut(section, "\n#")
 	codes := make(map[string]bool)

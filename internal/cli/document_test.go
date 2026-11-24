@@ -120,3 +120,28 @@ func TestReport(t *testing.T) {
 		t.Fatalf("unwritable report: exit %d\n%s", code, errOut)
 	}
 }
+
+// With --log-format json every line of stderr is JSON, the final error included, also
+// for an error of usage before the flags are parsed.
+func TestLogFormatJSON(t *testing.T) {
+	cfg := project(t, shop)
+	for _, args := range [][]string{
+		{"--config", cfg, "--log-format", "json", "lint", "--module", "nope"},
+		{"--log-format", "json", "lint", "--bogus"},
+	} {
+		code, _, errOut := run(t, args...)
+		lines := strings.Split(strings.TrimSpace(errOut), "\n")
+		var last struct {
+			Level string `json:"level"`
+			Code  string `json:"code"`
+		}
+		for _, l := range lines {
+			if err := json.Unmarshal([]byte(l), &last); err != nil {
+				t.Fatalf("%v: a line of stderr is not JSON: %q", args, l)
+			}
+		}
+		if code != cli.ExitCodeError || last.Level != "error" || last.Code == "" {
+			t.Errorf("%v: exit %d, %s", args, code, errOut)
+		}
+	}
+}

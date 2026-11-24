@@ -12,7 +12,6 @@ linters:
     - depguard           # dependency boundaries are checked by architecture_test.go
     - exhaustive
     - exhaustruct
-    - forbidigo
     - funcorder
     - gochecknoglobals   # package-level regexp / tables are fine
     - godox
@@ -34,6 +33,10 @@ linters:
       max-complexity: 20
     errcheck:
       check-type-assertions: true
+    forbidigo:
+      forbid:
+        - pattern: ^.*\.(Warn|WarnContext)$
+          msg: log a warning with errcode.Warning, which gives it its code
     funlen:
       lines: 100
       statements: 60

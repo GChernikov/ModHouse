@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/testenv"
 )
 
@@ -35,8 +36,9 @@ func (c *Config) ScratchDatabases(ctx context.Context, log *slog.Logger) (engine
 		if left, err := env.Leftovers(ctx); err != nil {
 			log.DebugContext(ctx, "scratch databases left over not read", "error", err)
 		} else if len(left) > 0 {
-			log.WarnContext(ctx, "scratch databases left over by a run that was killed: drop them with DROP "+
-				"DATABASE when no run uses them", "databases", strings.Join(left, ", "))
+			errcode.Warning(ctx, log, "scratch_left_over",
+				"scratch databases left over by a run that was killed: drop them with DROP "+
+					"DATABASE when no run uses them", "databases", strings.Join(left, ", "))
 		}
 	}
 
