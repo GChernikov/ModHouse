@@ -24,7 +24,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Layout | no phases: `schema/` flat or in any folders; kind from the server, behaviour by policies on kind / engine, tags by policies and folder groups, propagating along references; order of a fresh install from `schema.lock` ([Layout without phases](#layout-without-phases), [Order](#order)) |
 | Variables | `${NAME}` from `vars` in config only; substituted by modhouse before the statements are split; `$${` escapes; inside a string literal a value is escaped once per level of literals (H9: a password with a quote); goose ENVSUB is not used (it reads only the process env, blanks undefined variables and expands `$NAME` and `${X:-default}`) |
 | Migration versions | UTC timestamps (up to 14 digits; shorter numbers for ported migrations), globally unique |
-| Migration order | linear per module: out-of-order pending migration → `install` fails (`--allow-out-of-order` for dev); `migration_order` rule in CI; `migration rebase` to fix (as Atlas) |
+| Migration order | linear per module: out-of-order pending migration → `install` fails (`--allow-out-of-order` for dev); `migration_order` rule in CI; the errors name the version to exceed, the author renames the file |
 | Section markers | `-- +modhouse up` / `down`, optional (a file without them is all Up); `+goose` still read, not mixed in one file; a malformed marker is a project error (MODULE_FORMAT, "SQL file processing") |
 | Views, dictionaries, reference data | `schema/` plus a migration with `CREATE OR REPLACE`; small reference data a view over `VALUES` in `schema/` |
 | Validation rules | built-in: project errors always checked, rules with one level each (error, warning, disabled) in config; a project's own rules as configuration in v0.2 (ROADMAP, "Own rules"), not Go code |
@@ -37,7 +37,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Auto-adopt | `adopt.auto: true` lets `install` take over a database on first run (deploy via container entrypoint) — v0.1 |
 | Logging | `--log-level` (default info) / `--log-format` (text \| json), stderr; results on stdout; progress lines per module / object / migration / tail |
 | Timeouts | `connection.dial_timeout` 5s; `test --timeout` 10m per module; scratch cleanup 2m; no statement timeout by default |
-| `dump` | an object keeps its file, a new one goes to the root of `schema/`; `schema refresh`: a changed object is the statement that defined it, with its placeholders ([Schema refresh](#schema-refresh)); a live database: built-in transforms on the tokens, `dump.replace` rules optional (deprecated) |
+| `schema dump` | an object keeps its file, a new one goes to the root of `schema/`; `schema refresh`: a changed object is the statement that defined it, with its placeholders ([Schema refresh](#schema-refresh)); a live database: built-in transforms on the tokens, `dump.replace` rules optional (deprecated) |
 | `.inner*` tables | excluded from consistency, `diff`, `verify` extras |
 | Rollback scope | per module by default; `--across-modules` for one global order across modules |
 | Module selection | `--module` list, may be built from env (empty items ignored) — v0.1; `module_sets` — v0.2 |
@@ -508,7 +508,7 @@ placeholder):
   one install, a refresh after migrations two, as with sentinels. The proof finds what a lexer
   cannot know: a server fact such as `data_type_default_nullable` (a column added by
   `ALTER` is not Nullable before 26.10, the `CREATE` of the file makes it Nullable).
-- **the dump of a live database** (`dump`, an object without a definition in the
+- **the dump of a live database** (`schema dump`, an object without a definition in the
   history) has no history: the server's DDL by the built-in transforms on its tokens
   (the database of an object of the database stripped, as `Normalise` does), no
   placeholder but the database variable; `dump.replace` (regular expressions) applies

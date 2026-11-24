@@ -41,7 +41,7 @@ ORDER BY id;
   paths and do not replicate, with no error. The preflight of `install` checks it, and
   that the macros of the defaults (`{shard}`, `{replica}`) exist on every replica.
 - **`schema refresh` keeps the form you wrote**, also when it writes a file from the
-  server after an `ALTER`. `dump.replicated_args: omit` does the same for `dump` of a
+  server after an `ALTER`. `dump.replicated_args: omit` does the same for `schema dump` of a
   live database ([CONFIGURATION.md](CONFIGURATION.md#dump)).
 - **An explicit path needs `{uuid}` and `{shard}`:**
   `ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')`. With

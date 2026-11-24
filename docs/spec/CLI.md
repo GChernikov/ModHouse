@@ -4,7 +4,7 @@ Status: specification. Each command is marked with the release that introduces i
 
 | Release | Commands / features |
 |---|---|
-| v0.1 | `lint` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default in cluster topology, `--no-lock`) + `unlock`, `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, layer dependencies), `check consistency`, `dump`, `diff`, `schema refresh`, `new migration`, `migration rebase`, `version`; formats `text`, `json` |
+| v0.1 | `lint` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default in cluster topology, `--no-lock`) + `unlock`, `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, layer dependencies), `check consistency`, `schema dump`, `diff`, `schema refresh`, `version`; formats `text`, `json` |
 | v0.2 | drift gate (`--allow-drift`), `verify` extra objects and `--ddl`, `test` `--junit` / `--affected`, `affected`, `--module-set`, `init`, `doctor`, formats `markdown` (plan), `gitlab-codequality`, `github` (lint); library hooks and executor middleware |
 
 ---
@@ -15,7 +15,7 @@ Status: specification. Each command is marked with the release that introduces i
 |---|---|---|
 | `--config PATH` | `MODHOUSE_CONFIG` | config file (default `./modhouse.yaml`) |
 | `--dsn DSN` | `MODHOUSE_DSN` | overrides `connection` |
-| `--format F` | | output format; allowed values per command below; default `text`. A value the command does not support is a usage error (exit 1); `unlock`, `new migration` and `migration rebase` print text only |
+| `--format F` | | output format; allowed values per command below; default `text`. A value the command does not support is a usage error (exit 1); `unlock` prints text only |
 | `--log-level L` | `MODHOUSE_LOG_LEVEL` | `debug` \| `info` \| `warn` \| `error`; default `info` |
 | `--log-format F` | `MODHOUSE_LOG_FORMAT` | `text` \| `json`; default `text` |
 
@@ -244,15 +244,16 @@ them is *done* (some of the aliases of a squash but not all: exit 2 before any c
 ## rollback — v0.1
 
 ```
-modhouse rollback [VERSION] [--module M] [--across-modules] [--dry-run [--show-values]] [--no-lock] [--format text|json]
+modhouse rollback [--from VERSION] [--module M] [--across-modules] [--dry-run [--show-values]] [--no-lock] [--format text|json]
 ```
 
-- With `VERSION`: rolls back VERSION **and every newer applied version of the same
-  module**, newest first. The module is inferred from VERSION (versions are globally
-  unique); `--module` is only a cross-check.
-- With `VERSION --across-modules`: rolls back every applied version ≥ VERSION in **all**
-  modules, newest first. VERSION itself must be applied (exit 1 otherwise).
-- Without `VERSION`: rolls back the most recently applied migration (latest applying
+- With `--from VERSION`: rolls back VERSION **and every newer applied version of the
+  same module**, newest first: VERSION is not kept (unlike `install --to`). The module
+  is inferred from VERSION (versions are globally unique); `--module` is only a
+  cross-check.
+- With `--from VERSION --across-modules`: rolls back every applied version ≥ VERSION in
+  **all** modules, newest first. VERSION itself must be applied (exit 1 otherwise).
+- Without `--from`: rolls back the most recently applied migration (latest applying
   event), across all modules or within `--module`.
 - Runs the `Down` section of each migration **as applied** (`content` in
   `modhouse_versions`), writes a `rollback` event per version (STATE_TABLES.md). Rows are
@@ -385,12 +386,12 @@ Differences → exit 2. Text output: `<module>: consistent (N object(s))` or the
 problems per module; json: `{"unchanged", "modules": [{"name", "diff", "schema_lock"}]}`
 (`diff` as in `diff --format json`, upgrade path = source, fresh install = target).
 
-## dump — v0.1
+## schema dump — v0.1
 
 Generate `schema/` files from a live database.
 
 ```
-modhouse dump --module M [--objects PATTERN] [--out DIR] [--format text|json]
+modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--format text|json]
 ```
 
 - One file per object (`<name>.sql`); an object keeps the file it has in the module (in
@@ -437,7 +438,7 @@ Built-in transforms, in order:
    (ClickHouse keeps macros such as `{uuid}`, `{shard}`, `{replica}` but expands
    `{database}`), with the database name in the path turned back into `{database}`.
    Other engine arguments are kept.
-8. Project rules `dump.replace` (CONFIG.md), applied in order — `dump` of a live
+8. Project rules `dump.replace` (CONFIG.md), applied in order — `schema dump` of a live
    database only, deprecated (a regular expression guesses which value is a variable).
 
 A live database has no history: a password is written as the server shows it,
@@ -449,32 +450,8 @@ statement.
 Writing a full dump removes the `.sql` files under the output directory and its
 subfolders first (folders left empty are removed), so dropped objects disappear; with
 `--objects` other files are kept and the objects are merged into the existing
-`schema.lock`. `dump` also writes `schema.lock` of the module (with each object's
+`schema.lock`. `schema dump` also writes `schema.lock` of the module (with each object's
 `file`).
-
-## new migration — v0.1
-
-```
-modhouse new migration --module M <description>
-```
-
-Creates `modules_dir/M/migrations/<YYYYMMDDHHMMSS>_<description>.sql` (UTC timestamp)
-with a header comment and prints its path. Several description words are joined with
-`_`; path separators and whitespace are refused. Fails if the version already exists in
-any module.
-
-## migration rebase — v0.1
-
-```
-modhouse migration rebase <file>...
-```
-
-Renames the given migration files to fresh timestamps (keeping descriptions and order),
-for migrations that became out of order after the target branch moved on.
-Cf. `atlas migrate rebase`. The first new version is `max(now, newest other migration of
-the project + 1s)` (UTC), the next ones follow second by second in the current order of
-the files. Files are renamed on disk (not `git mv`); arguments that are not migrations of
-the project are refused before anything is renamed.
 
 ## init — v0.2
 
@@ -497,7 +474,7 @@ modhouse schema refresh [--module M]... --base-ref REF [--format text|json]
 
 `--module` is repeatable (or comma-separated); without it every module with `schema/` is
 refreshed. One scratch install serves all of them: install `schema/` of `REF` into a scratch database (requires `test_environment: true`;
-usually a local ClickHouse), apply HEAD migrations, `dump` the result into `schema/` of HEAD and regenerate `schema.lock`.
+usually a local ClickHouse), apply HEAD migrations, `schema dump` the result into `schema/` of HEAD and regenerate `schema.lock`.
 The engineer writes only the migration and commits the refreshed `schema/` +
 `schema.lock`. Every object is installed (including `external` ones) so that the dump is
 complete, in order C by the references of the schema files (the locks of `REF` and HEAD

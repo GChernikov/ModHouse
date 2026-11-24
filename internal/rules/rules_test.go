@@ -212,7 +212,7 @@ func TestMigrationOrder(t *testing.T) {
 	c.Base = base
 	got := Run(c, []Rule{migrationOrder{}})
 	if len(got) != 1 || got[0].Path != "a/migrations/20260101000000_old.sql" ||
-		!strings.Contains(got[0].Message, "modhouse migration rebase") {
+		!strings.Contains(got[0].Message, "rename the file to a version above 20260102000000") {
 		t.Fatalf("got %v", got)
 	}
 }

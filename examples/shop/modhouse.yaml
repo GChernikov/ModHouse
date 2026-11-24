@@ -23,7 +23,7 @@ vars:
   KAFKA_BROKERS: kafka:9092
   TOPIC_PREFIX: dev.
 
-# How `dump` and `schema refresh` write live objects back as files.
+# How `schema dump` and `schema refresh` write live objects back as files.
 dump:
   database_var: CH_DB                # the database name inside string literals → ${CH_DB}
   # The tables leave out the Keeper path and replica name: the server fills in its

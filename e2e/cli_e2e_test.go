@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
 )
@@ -260,10 +261,10 @@ func TestCLI(t *testing.T) {
 
 	if !t.Run("new migration", func(t *testing.T) {
 		p.bind(t)
-		// A new migration: plan, install, rollback, edit + reapply.
-		created := strings.TrimSpace(a.ok("new", "migration", "--module", "shop", "add_status"))
-		file = filepath.Base(created)
-		version = file[:14]
+		// A new migration, named by the current UTC time as the docs say: plan, install,
+		// rollback, edit + reapply.
+		version = time.Now().UTC().Format("20060102150405")
+		file = version + "_add_status.sql"
 		p.write("modules/shop/migrations/"+file, p.sql("ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS status String "+
 			"DEFAULT 'new'\n-- +goose Down\nALTER TABLE orders@on DROP COLUMN IF EXISTS status"))
 		contains(t, a.ok("plan"), "migration shop/migrations/"+file+" (execute)")
@@ -285,7 +286,7 @@ func TestCLI(t *testing.T) {
 		if !a.hasColumn("note") {
 			t.Fatal("reapply did not apply the new file")
 		}
-		contains(t, a.ok("rollback", "20260102000000", "--across-modules", "--dry-run"),
+		contains(t, a.ok("rollback", "--from", "20260102000000", "--across-modules", "--dry-run"),
 			"rollback shop/"+file, "rollback reports/20260102000000_daily.sql")
 	}) {
 		return
@@ -303,13 +304,13 @@ func TestCLI(t *testing.T) {
 		return
 	}
 
-	if !t.Run("dump", func(t *testing.T) {
+	if !t.Run("schema dump", func(t *testing.T) {
 		p.bind(t)
 		// dump writes the database as its variable; a live database has no history, so the
 		// password is the server's '[HIDDEN]' (rule hidden_secret). Without
 		// --objects it would also take daily: reports has no schema/ that declares it.
 		out := filepath.Join(t.TempDir(), "schema")
-		contains(t, a.ok("dump", "--module", "shop", "--objects", "orders*", "--out", out), "9 object(s) of shop")
+		contains(t, a.ok("schema", "dump", "--module", "shop", "--objects", "orders*", "--out", out), "9 object(s) of shop")
 		dict, err := os.ReadFile(filepath.Join(out, "orders_dict.sql"))
 		if err != nil {
 			t.Fatal(err)

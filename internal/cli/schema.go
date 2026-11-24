@@ -170,7 +170,7 @@ func (a *app) schemaCommand() *cobra.Command {
 		"modules to refresh, repeatable or comma-separated (default: every module with schema/)")
 	refresh.Flags().StringVar(&baseRef, "base-ref", "", "git ref with the schema before the new migrations (required)")
 	_ = refresh.MarkFlagRequired("base-ref")
-	cmd.AddCommand(refresh)
+	cmd.AddCommand(refresh, a.dumpCommand())
 
 	return cmd
 }

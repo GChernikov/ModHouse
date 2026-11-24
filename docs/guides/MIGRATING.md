@@ -21,7 +21,7 @@ modules/
     module.yaml        # depends_on: [core]
 ```
 
-A `prefix` (e.g. `reports__`) is worth having where names already share one. `dump`
+A `prefix` (e.g. `reports__`) is worth having where names already share one. `schema dump`
 takes only objects with the module's prefix, and the rule `module_prefix` keeps new
 objects in line. A one-module project needs no `module.yaml`.
 
@@ -32,19 +32,19 @@ credentials).
 
 ## 2. Dump the schema
 
-`dump` writes `schema/` and `schema.lock` of a module from a live database. Before the
+`schema dump` writes `schema/` and `schema.lock` of a module from a live database. Before the
 first run, configure the `dump` section. It turns environment-specific values back into
 `${VAR}` placeholders ([CONFIGURATION.md](CONFIGURATION.md#dump)):
 
 ```bash
-modhouse dump --module core --objects 'events*,users*'   # no prefix: select by pattern
-modhouse dump --module reports                            # prefix reports__
+modhouse schema dump --module core --objects 'events*,users*'   # no prefix: select by pattern
+modhouse schema dump --module reports                            # prefix reports__
 ```
 
 - Run it against production, or a fresh copy of it, with the same ClickHouse version.
-  `dump` only reads. The `schema.lock` it writes is what `adopt` later compares
+  `schema dump` only reads. The `schema.lock` it writes is what `adopt` later compares
   with production, and `SHOW CREATE` output can differ between ClickHouse versions.
-- ClickHouse hides passwords: `dump` writes `PASSWORD '[HIDDEN]'` and lists the line;
+- ClickHouse hides passwords: `schema dump` writes `PASSWORD '[HIDDEN]'` and lists the line;
   write the placeholder there (`lint` refuses `'[HIDDEN]'`). Values of variables
   (broker lists, topic prefixes) are written as they are on the server: put the
   placeholders into the files once, then `schema refresh` keeps them.
@@ -116,7 +116,7 @@ The steps above hold. In addition:
 3. **Guard with a precondition** on the old tool's version table (above). An
    environment that is behind X refuses adoption instead of being recorded wrongly.
 4. **Keep the old table** as history. modhouse never changes, truncates or drops tables
-   that no module declares (`dump` and `diff` do read them; exclude it there).
+   that no module declares (`schema dump` and `diff` do read them; exclude it there).
 5. **Port, don't replay.** The old migrations are not copied: `schema/` already
    contains their result. New changes are modhouse migrations. Logic that the old tool
    computed at run time becomes `vars`, e.g. a `CLUSTER_HOST_COUNT` variable for an

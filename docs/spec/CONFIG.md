@@ -36,7 +36,7 @@ environment when the file is loaded. Users choose their own env names.
 - Expansion happens once, on load; it is separate from SQL variable substitution
   (`vars`, below).
 - Exception: `dump.replace[].replacement` is not expanded; its `${VAR}` are the SQL
-  placeholders that `dump` writes.
+  placeholders that `schema dump` writes.
 - A value that becomes `true` / `false` or a number after expansion fills boolean and
   numeric settings, e.g. `allow_rollback: "${MODHOUSE_ALLOW_ROLLBACK}"`.
 
@@ -176,7 +176,7 @@ verify:
                          # error when set in v0.1)
 
 dump:
-  replace:               # deprecated; project-specific rewrites of `dump` of a live
+  replace:               # deprecated; project-specific rewrites of `schema dump` of a live
                          # database, applied in order after built-ins and to the DDL of
                          # schema.lock (MODULE_FORMAT.md); schema refresh ignores them:
                          # placeholders come from the statements that defined the objects

@@ -47,10 +47,12 @@ line are two statements. goose ends a statement at a line whose last word ends w
   migrations modhouse creates, unique across the whole project (all modules).
   Sequential numbers (`00001_init.sql`) are kept as they are: they are older than every
   timestamp, so new migrations come after them.
-- `modhouse new migration --module M DESCRIPTION` creates the file (goose `create`).
-- goose `fix` turns timestamps into sequential numbers for release; modhouse does the
-  opposite job: `modhouse migration rebase FILE...` gives the migrations of a branch
-  fresh timestamps newer than everything merged, keeping their order.
+- A migration is a file you create yourself, named by the current UTC time:
+  `$(date -u +%Y%m%d%H%M%S)_add_status.sql` (goose `create`).
+- goose `fix` turns timestamps into sequential numbers for release; modhouse keeps the
+  timestamps. When the target branch has moved on, rename the files of your branch to
+  versions above its latest: `lint --base-ref` and an out-of-order `install` name the
+  version to exceed.
 
 ## Order
 
@@ -112,12 +114,12 @@ in `vars`.
 | `goose up` | `modhouse install` (also schema objects and the tail; `modhouse plan` shows it first) |
 | `goose up-by-one`, `up-to VERSION` | none: `install` applies everything pending |
 | `goose down` | `modhouse rollback` (the latest applied migration; `--module M`) |
-| `goose down-to VERSION` | `modhouse rollback VERSION` (VERSION and newer of its module; `--across-modules` for every module) |
+| `goose down-to VERSION` | `modhouse rollback --from NEXT`, NEXT the first applied version after VERSION: goose keeps VERSION, `--from` rolls back NEXT and newer of its module (`--across-modules` for every module) |
 | `goose redo` | `modhouse reapply VERSION` (Down of the content as applied, then Up of the current file) |
 | `goose reset` | none |
 | `goose status`, `goose version` | `modhouse status` |
-| `goose create NAME sql` | `modhouse new migration --module M NAME` |
-| `goose fix` | `modhouse migration rebase FILE...` (see Versions) |
+| `goose create NAME sql` | a file `$(date -u +%Y%m%d%H%M%S)_NAME.sql` (see Versions) |
+| `goose fix` | none: rename the files (see Versions) |
 | `goose validate` | `modhouse lint` (project errors and rules with levels, `--base-ref` for the order) |
 | `-dir` | `modules_dir` in `modhouse.yaml` |
 | driver and DSN arguments, `GOOSE_DBSTRING` | `connection` in `modhouse.yaml`, `--dsn`, `MODHOUSE_DSN` |

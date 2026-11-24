@@ -171,27 +171,27 @@ func (a *app) adoptCommand() *cobra.Command {
 
 func (a *app) rollbackCommand() *cobra.Command {
 	var (
-		module                             string
+		module, from                       string
 		across, dryRun, noLock, showValues bool
 	)
 	cmd := &cobra.Command{
-		Use:   "rollback [VERSION]",
-		Short: "Roll back VERSION and newer versions of its module (default: the latest applied migration)",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		Use:   "rollback [--from VERSION]",
+		Short: "Roll back VERSION and the newer versions of its module (default: the latest applied migration)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.checkFormat("json"); err != nil {
 				return err
 			}
 			var version int64
-			if len(args) == 1 {
-				v, err := parseVersion(args[0])
+			if from != "" {
+				v, err := parseVersion(from)
 				if err != nil {
 					return err
 				}
 				version = v
 			}
 			if across && version == 0 {
-				return fmt.Errorf("%w: --across-modules needs a VERSION", errUsage)
+				return fmt.Errorf("%w: --across-modules needs --from VERSION", errUsage)
 			}
 			eng, done, err := a.engine(cmd.Context(), true)
 			if err != nil {
@@ -211,6 +211,7 @@ func (a *app) rollbackCommand() *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
+	f.StringVar(&from, "from", "", "roll back this version and the newer ones of its module (it is rolled back too)")
 	f.StringVar(&module, "module", "", "module of VERSION (cross-check) or of the latest migration")
 	f.BoolVar(&across, "across-modules", false, "roll back every applied version >= VERSION in all modules")
 	f.BoolVar(&dryRun, "dry-run", false, "print what would be rolled back")

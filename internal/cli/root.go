@@ -91,13 +91,10 @@ func NewRootCommand(opts ...Option) *cobra.Command {
 		a.verifyCommand(),
 		a.statusCommand(),
 		a.unlockCommand(),
-		a.dumpCommand(),
 		a.diffCommand(),
 		a.schemaCommand(),
 		a.testCommand(),
 		a.checkCommand(),
-		a.newCommand(),
-		a.migrationCommand(),
 	)
 
 	return root
@@ -145,7 +142,6 @@ func (e *ExitError) Unwrap() error { return e.Err }
 
 var (
 	errUsage      = errors.New("invalid usage")
-	errExists     = errors.New("already exists")
 	errValidation = errors.New("validation failed")
 	errVerify     = errors.New("verify found missing or misplaced objects")
 	errDiff       = errors.New("the databases differ")

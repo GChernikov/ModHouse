@@ -16,7 +16,7 @@ in the declared state:
 - **Modules** with `depends_on`, ownership boundaries and per-environment selection.
 - **Desired state** (`schema/`) plus **human-written SQL migrations**, proven equivalent
   to it (`check consistency`). Migrations are never generated.
-- **Verification** of live databases on every replica; `dump` and `adopt` to take over
+- **Verification** of live databases on every replica; `schema dump` and `adopt` to take over
   existing databases.
 - **ClickHouse correctness**: cluster topology, replicated state, `ON CLUSTER`, a fresh
   install ordered by the object graph that starts flows (Kafka MVs, refreshable views)
@@ -83,8 +83,8 @@ modhouse plan --explain            # what install would do, and why in this orde
 modhouse install                   # fresh install in the order of schema.lock, then verify
 git add -A && git commit -m "core: schema.lock"
 
-modhouse new migration --module core add_country
-# write the change into the new file:
+f=modules/core/migrations/$(date -u +%Y%m%d%H%M%S)_add_country.sql
+# write the change into $f:
 #   ALTER TABLE events ADD COLUMN IF NOT EXISTS country String;
 modhouse install                   # applies the migration
 modhouse schema refresh --module core --base-ref main   # schema/ and schema.lock follow it
@@ -100,7 +100,7 @@ commands).
 Guides:
 
 - [Configuring a project](docs/guides/CONFIGURATION.md) — single node, cluster, cluster
-  of one, environments, `dump`
+  of one, environments, `schema dump`
 - [Schema policy](docs/guides/POLICY.md) — what goes where, migrations, module
   boundaries, review checklist
 - [Migration playbook](docs/guides/MIGRATION_PLAYBOOK.md) — SQL templates for columns,

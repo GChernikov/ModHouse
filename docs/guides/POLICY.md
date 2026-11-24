@@ -27,8 +27,8 @@ Templates for hard changes: [MIGRATION_PLAYBOOK.md](MIGRATION_PLAYBOOK.md).
 | Place | Contains | Changed by |
 |---|---|---|
 | `schema/**/<object>.sql`, `schema.lock` | the desired state, one object per file (any folders); the lock with the order | `modhouse schema refresh` once the module is installed somewhere; written by hand only for a module that is not installed anywhere yet |
-| `schema.lock` | canonical DDL of the objects of `schema/` | `schema refresh` / `dump`, never by hand |
-| `migrations/<version>_<name>.sql` | a change of an installed module, executed once | a new file per change (`modhouse new migration`) |
+| `schema.lock` | canonical DDL of the objects of `schema/` | `schema refresh` / `schema dump`, never by hand |
+| `migrations/<version>_<name>.sql` | a change of an installed module, executed once | a new file per change, named by the current UTC time |
 | `tests/` | contracts and scenarios ([TESTING.md](TESTING.md)) | by hand |
 
 A fresh database gets `schema/` and records the migrations as applied without running
@@ -38,16 +38,17 @@ that in CI, and the [workflow below](#changing-an-installed-module) keeps it tru
 
 ## Versioned migrations
 
-- Name: `YYYYMMDDHHMMSS_<description>.sql` (`modhouse new migration`; ported migrations
-  may keep a shorter number). Versions are unique in the whole project.
-  Create the file with `modhouse new migration --module M <description>`.
+- Name: `YYYYMMDDHHMMSS_<description>.sql`, the current UTC time (ported migrations
+  may keep a shorter number). Versions are unique in the whole project. Create the file
+  yourself: `$(date -u +%Y%m%d%H%M%S)_<description>.sql` in `migrations/` of the module.
 - **Immutable once applied.** `install` refuses to run when the file of an applied
   migration changed. On an environment with `allow_rollback: true`, `reapply VERSION`
   runs the Down of the applied version and then the edited file. Everywhere else, write
   a new migration.
 - **Linear per module.** A migration must be newer than every migration of its module
   on the target branch. `lint --base-ref` enforces this in CI. When the target
-  branch has moved on, rename your files with `modhouse migration rebase`.
+  branch has moved on, rename your files to versions above its latest (the error names
+  the version).
 - **Every statement can run twice.** ClickHouse DDL is not transactional. After a
   failure, `install` runs the migration again from its first statement. Rule
   `idempotent_ddl` requires `IF [NOT] EXISTS` (or `CREATE OR REPLACE`) for `CREATE` /
@@ -231,7 +232,7 @@ ALTER TABLE …
 
 ## Changing an installed module
 
-1. `modhouse new migration --module M <description>` and write the SQL (idempotent,
+1. Create `migrations/$(date -u +%Y%m%d%H%M%S)_<description>.sql` in the module and write the SQL (idempotent,
    `ON CLUSTER` on a cluster, Down where it makes sense).
 2. `modhouse install` on your local database; `modhouse test`.
 3. `modhouse schema refresh --module M --base-ref <target branch>` rewrites `schema/` and

@@ -109,11 +109,12 @@ type OutOfOrderError struct {
 func (e *OutOfOrderError) Error() string {
 	parts := make([]string, len(e.Migrations))
 	for i, m := range e.Migrations {
-		parts[i] = fmt.Sprintf("%s (latest applied %d)", m.Path, m.Latest)
+		parts[i] = fmt.Sprintf("%s (rename it to a version above %d)", m.Path, m.Latest)
 	}
 
 	return "pending migrations older than the latest applied one of their module: " + strings.Join(parts, ", ") +
-		"; rename them with `modhouse migration rebase` (or allow out of order on development databases)"
+		"; rename each file to a version above the latest applied one, e.g. the current UTC time " +
+		"(or allow out of order on development databases)"
 }
 
 func (*OutOfOrderError) finding() {}

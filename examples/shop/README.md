@@ -75,8 +75,8 @@ modules/
 An engineer writes only the migration; `schema/` and `schema.lock` are regenerated.
 
 ```bash
-modhouse new migration --module shop add_discount
-# edit modules/shop/migrations/<version>_add_discount.sql:
+f=modules/shop/migrations/$(date -u +%Y%m%d%H%M%S)_add_discount.sql
+# write into $f:
 #   ALTER TABLE raw_orders ON CLUSTER '{cluster}' ADD COLUMN IF NOT EXISTS discount Decimal(18, 2);
 #   -- +modhouse down
 #   ALTER TABLE raw_orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS discount;

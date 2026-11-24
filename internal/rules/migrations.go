@@ -162,7 +162,8 @@ func (migrationOrder) Check(c *Context) []Violation {
 				Module: m.Name, Path: mig.Path,
 				Message: fmt.Sprintf(
 					"migration %d is older than %d, the latest migration of module %s at the base ref; "+
-						"rename it with `modhouse migration rebase`", mig.Version, latest, m.Name),
+						"rename the file to a version above %d, e.g. the current UTC time", mig.Version, latest,
+					m.Name, latest),
 			})
 		}
 	}

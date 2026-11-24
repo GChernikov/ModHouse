@@ -302,7 +302,7 @@ threads (default 1); a larger pool helps parallel installs further.
 
 ## dump
 
-`dump` and `schema refresh` turn objects back into files. `schema/` and `schema.lock`
+`schema dump` and `schema refresh` turn objects back into files. `schema/` and `schema.lock`
 look the same whatever the values of the variables where they were generated:
 `schema refresh` keeps the files of unchanged objects verbatim and writes a changed one
 from the statement that defined it, with its placeholders
@@ -324,13 +324,13 @@ dump:
 - The variables of the test server may have any values, empty or equal to each other:
   refresh finds where a placeholder goes in `schema.lock` by its position in the
   statement, not by its value.
-- `dump` of a live database has no history: it writes the values and
+- `schema dump` of a live database has no history: it writes the values and
   `PASSWORD '[HIDDEN]'`, which `lint` refuses until you write the placeholder.
   `dump.replace` (regular expressions over that dump) is deprecated.
 - Keeper arguments of replicated engines. `schema refresh` writes them as the
   statement that defined the object wrote them, also for an object changed by `ALTER`
   (whose file comes from the server): left out stays left out, an explicit path stays
-  as written. `dump.replicated_args` applies to `dump` of a live database and to
+  as written. `dump.replicated_args` applies to `schema dump` of a live database and to
   objects without such a statement:
   - `omit` leaves out the arguments equal to the server's `default_replica_path` and
     `default_replica_name` (`ENGINE = ReplicatedMergeTree`, `…(updated_at)`) and keeps
