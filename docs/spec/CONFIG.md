@@ -49,7 +49,8 @@ connection:              # required (or --dsn / MODHOUSE_DSN)
                          # as DSN parameters. http:// and https:// are a config error
                          # before connecting, for every command, --dsn and MODHOUSE_DSN
                          # too: over HTTP the driver reports no failure of ON CLUSTER on
-                         # another host, and a canceled query keeps running
+                         # another host, and a canceled query keeps running. The error
+                         # of a DSN that is not a URL never repeats it (the password)
   # or, instead of dsn (the keys below apply only with hosts):
   hosts: [string]        # host:port
   database: string
