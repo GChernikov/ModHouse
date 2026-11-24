@@ -51,17 +51,17 @@ test-integration test-fault test-e2e test-corpus:
 	$(V)$(CI) test $(ENV_FLAGS) -suite $(subst test-,,$@)
 
 # Jobs that bring their own environments up and down.
-.PHONY: test-examples test-cross ci-quick ci-commit ci-full ci-project cover
+.PHONY: test-examples test-cross ci-commit ci-full ci-project cover
 test-examples ci-project:
 	$(V)$(CI) examples
 test-cross:
 	$(V)$(CI) cross $(if $(CROSS_VERSIONS),-versions "$(CROSS_VERSIONS)")
 # The groups of the CI (Docker required): lint, unit tests, then the environments in
-# parallel, logs in .ci-local/. quick while developing, commit before a commit (the
-# workflow of a pull request), full at the end of a stage and before a release. CI_JOBS,
+# parallel, logs in .ci-local/. commit before a commit (the workflow of a pull request),
+# full at the end of a stage and before a release. CI_JOBS,
 # CI_VERSIONS, CI_TOPOLOGIES, CI_CONFIGS, CI_CORPUS, CI_EXAMPLES=0, CI_CROSS=0 narrow them
 # (internal/ci, command local).
-ci-quick ci-commit ci-full: lint test
+ci-commit ci-full: lint test
 	$(V)$(CI) local -group $(subst ci-,,$@)
 cover:
 	$(V)$(CI) cover -version $(CH_VERSION)

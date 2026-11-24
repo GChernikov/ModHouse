@@ -9,7 +9,7 @@
 //	env           [env flags] [-suites S,...]    up, the suites, down (a job of the matrix)
 //	examples      [-version V] [-base-ref REF]   modhouse check and the e2e test of examples/shop
 //	cross         [-versions 'V ...']            schema.lock across releases
-//	local         [-group G] [-jobs N] [flags]   a group: quick, commit (default) or full
+//	local         [-group G] [-jobs N] [flags]   a group: commit (default) or full
 //	matrix        -group commit|full             the matrix of a workflow, as JSON
 //	cover         [-version V]                   coverage of every test into coverage.out
 //
@@ -188,7 +188,7 @@ func envCommand(ctx context.Context, r *Runner, cmd string, e Env, suite, list s
 // CI_CONFIGS (config:version:topology), CI_CORPUS (version:topology), CI_EXAMPLES,
 // CI_CROSS (0 skips). A variable or flag narrows the group; an empty list skips that part.
 func localCommand(ctx context.Context, r *Runner, fs *flag.FlagSet, args []string) error {
-	name := fs.String("group", envOr("CI_GROUP", groupCommit), "quick, commit or full")
+	name := fs.String("group", envOr("CI_GROUP", groupCommit), "commit or full")
 	jobs := fs.Int("jobs", envInt("CI_JOBS", 8), "environments at a time")
 	fs.String("versions", "", "releases of the matrix (default: of the group)")
 	fs.String("topologies", "", "topologies of the matrix (default: of the group)")

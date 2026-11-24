@@ -47,7 +47,6 @@ var raceEnv = Env{Version: "26.10", Topology: topoCluster}
 
 // The groups of the CI (docs/ROADMAP.md, C0).
 const (
-	groupQuick  = "quick"  // while developing
 	groupCommit = "commit" // before a commit, on a pull request
 	groupFull   = "full"   // at the end of a stage, before a release, nightly
 )
@@ -61,8 +60,6 @@ type Group struct {
 // GroupByName returns a group of the CI.
 func GroupByName(name string) (Group, error) {
 	switch name {
-	case groupQuick:
-		return Group{Matrix: []Env{raceEnv, {Version: "26.10", Topology: topoSingle}}}, nil
 	case groupCommit:
 		return Group{
 			Matrix:  []Env{{Version: "25.5", Topology: topoSingle}, raceEnv},
@@ -78,8 +75,7 @@ func GroupByName(name string) (Group, error) {
 		}, nil
 	}
 
-	return Group{}, fmt.Errorf("%w: unknown group %q (want %s, %s or %s)",
-		errUsage, name, groupQuick, groupCommit, groupFull)
+	return Group{}, fmt.Errorf("%w: unknown group %q (want %s or %s)", errUsage, name, groupCommit, groupFull)
 }
 
 // crossEnvs is every release on every topology.

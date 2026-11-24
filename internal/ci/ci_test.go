@@ -101,19 +101,13 @@ func TestParseEnvs(t *testing.T) {
 	}
 }
 
-// Every environment of a smaller group is in the next one, so full finds what commit
-// finds; each group runs -race in exactly one environment.
+// Every environment of commit is in full, so full finds what commit finds; each group
+// runs -race in exactly one environment.
 func TestGroups(t *testing.T) {
-	quick, _ := GroupByName(groupQuick)
 	commit, _ := GroupByName(groupCommit)
 	full, err := GroupByName(groupFull)
 	if err != nil {
 		t.Fatal(err)
-	}
-	for _, e := range quick.Matrix {
-		if !slices.Contains(full.Matrix, e) {
-			t.Errorf("quick %s is not in full", e.Name())
-		}
 	}
 	for _, e := range commit.Matrix {
 		if !slices.Contains(full.Matrix, e) {
@@ -125,7 +119,7 @@ func TestGroups(t *testing.T) {
 			t.Errorf("commit corpus %s is not in full", e.Name())
 		}
 	}
-	for name, g := range map[string]Group{groupQuick: quick, groupCommit: commit, groupFull: full} {
+	for name, g := range map[string]Group{groupCommit: commit, groupFull: full} {
 		jobs := LocalPlan(g).Jobs()
 		race := 0
 		for _, j := range jobs {
@@ -208,9 +202,7 @@ func TestWorkflowMatrix(t *testing.T) {
 	if race != 1 || !nightly.Cross.Include[2].Optional {
 		t.Fatalf("full: %d jobs with -race, cross %+v", race, nightly.Cross.Include)
 	}
-	for _, g := range []string{groupQuick, "weekly"} {
-		if _, err := WorkflowMatrix(g); err == nil {
-			t.Fatalf("group %s has a workflow", g)
-		}
+	if _, err := WorkflowMatrix("weekly"); err == nil {
+		t.Fatal("unknown group accepted")
 	}
 }

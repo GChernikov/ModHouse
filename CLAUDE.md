@@ -16,7 +16,6 @@ make lint                       # golangci-lint; after every change of code
 make test                       # unit tests
 go run ./internal/ci            # the library CI: lists its commands
 make up TOPOLOGY=cluster        # a ClickHouse for development; make down
-CI_JOBS=4 make ci-quick         # while developing: lint, unit, 26.10 on both topologies
 CI_JOBS=4 make ci-commit        # before a commit; the CI of a pull request
 CI_JOBS=4 make ci-full          # every environment: end of a stage, before a release
 go test -update .               # redraw the diagram of the layers in docs/DESIGN.md
@@ -29,8 +28,7 @@ go test -update .               # redraw the diagram of the layers in docs/DESIG
   remains is listed in docs/research/GUESSES.md.
 - **Commit only after a green `CI_JOBS=4 make ci-commit`; end a stage and prepare a
   release with a green `CI_JOBS=4 make ci-full`** (under `caffeinate -i` on macOS). A
-  change of documentation only needs `go test .`. While debugging, use `ci-quick` or
-  narrow a group (`CI_VERSIONS`, `CI_TOPOLOGIES`, `CI_CONFIGS`, `CI_CORPUS`,
+  change of documentation only needs `go test .`. While debugging, narrow a group (`CI_VERSIONS`, `CI_TOPOLOGIES`, `CI_CONFIGS`, `CI_CORPUS`,
   `CI_EXAMPLES=0`, `CI_CROSS=0`). More than 4 jobs, or another heavy load on the
   machine, times the clusters out (Keeper `Operation timeout`, FileLog waits): a failure
   under load says nothing until it repeats on an idle machine.

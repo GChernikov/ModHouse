@@ -80,7 +80,6 @@ warns on a release not in `Tested`.
 
 | Group | When | What |
 |---|---|---|
-| `make ci-quick` | while developing | lint, unit, 26.10 single and cluster |
 | `make ci-commit` | before a commit; the workflow of a pull request | lint, unit, 25.5 single, 26.10 cluster, the server configs (`odd` on 25.5 cluster, `eager` on 26.10 single), the corpus on 26.10 on both topologies, the example, cross-version |
 | `make ci-full` | at the end of a stage, before a release | every main release on both topologies, the server configs, the corpus on 26.3 and 26.10 on both topologies, the example, cross-version |
 
