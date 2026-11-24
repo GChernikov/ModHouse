@@ -1,3 +1,0 @@
-table: orders_v
-checks: [compile, columns]
-columns: [{name: amount, type: 'Decimal(18, 2)'}]

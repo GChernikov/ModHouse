@@ -19,10 +19,11 @@ func mapFS(files map[string]string) fstest.MapFS {
 
 func TestLoadTests(t *testing.T) {
 	fsys := mapFS(map[string]string{
-		"m/tests/contracts/a.yaml":         "table: a\nchecks: [compile]\n",
-		"m/tests/contracts/b.yml":          "table: b\n",
+		"m/tests/contracts/a.csv":          "name,type\nid,UInt64\nt,\"Tuple(a UInt8, b String)\"\n",
+		"m/tests/contracts/b.csv":          "name,type\n",
+		"m/tests/contracts/b.sql":          "SELECT * FROM b(x = 1);\n",
 		"m/tests/contracts/notes.txt":      "ignored",
-		"m/tests/contracts/nested/x.yaml":  "not: loaded",
+		"m/tests/contracts/nested/x.csv":   "not loaded",
 		"m/tests/scenarios/z/scenario.yml": "checks: [{name: c, query: SELECT 1}]\n",
 		"m/tests/scenarios/a/scenario.yaml": "name: first\nfixtures: [{table: t, file: f.jsonl}]\n" +
 			"checks: [{name: c, query_file: q.sql, expected_rows_file: r.json}]\n",
@@ -32,7 +33,9 @@ func TestLoadTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.contracts) != 2 || got.contracts[0].Table != "a" || got.contracts[1].Table != "b" {
+	if len(got.contracts) != 2 || got.contracts[0].Object != "a" || len(got.contracts[0].Columns) != 2 ||
+		got.contracts[0].Columns[1].Type != "Tuple(a UInt8, b String)" || got.contracts[1].Object != "b" ||
+		len(got.contracts[1].Columns) != 0 || got.contracts[1].Query != "SELECT * FROM b(x = 1)" {
 		t.Fatalf("contracts %+v", got.contracts)
 	}
 	if len(got.scenarios) != 2 || got.scenarios[0].Name != "first" || got.scenarios[0].dir != "m/tests/scenarios/a" ||
@@ -44,9 +47,11 @@ func TestLoadTests(t *testing.T) {
 	}
 
 	for name, files := range map[string]map[string]string{
-		"contract without table": {"m/tests/contracts/a.yaml": "checks: [compile]\n"},
-		"check without name":     {"m/tests/s.yaml": "checks: [{query: SELECT 1}]\n"},
-		"check without query":    {"m/tests/s.yaml": "checks: [{name: c}]\n"},
+		"contract without header": {"m/tests/contracts/a.csv": "id,UInt64\n"},
+		"contract empty":          {"m/tests/contracts/a.csv": ""},
+		"contract of 3 fields":    {"m/tests/contracts/a.csv": "name,type\nid,UInt64,x\n"},
+		"check without name":      {"m/tests/s.yaml": "checks: [{query: SELECT 1}]\n"},
+		"check without query":     {"m/tests/s.yaml": "checks: [{name: c}]\n"},
 		"json and rows": {"m/tests/s.yaml": "checks: [{name: c, query: SELECT 1, expected_json_file: a.json, " +
 			"expected_rows: [[\"1\"]]}]\n"},
 		"fixture without file": {"m/tests/s.yaml": "fixtures: [{name: f, table: t}]\n"},

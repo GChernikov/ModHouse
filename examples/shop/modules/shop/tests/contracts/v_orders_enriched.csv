@@ -1,0 +1,5 @@
+name,type
+id,UInt64
+status,LowCardinality(String)
+customer_name,String
+country,String

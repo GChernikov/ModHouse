@@ -1,0 +1,5 @@
+shop/tests/README.md:0: [test_layout] not a file of the tests: tests/ holds contracts/ and scenarios/
+shop/tests/contracts/lonely.sql:0: [test_layout] a query of a contract without its columns: add tests/contracts/lonely.csv
+shop/tests/contracts/nested/x.csv:0: [test_layout] not a file of a contract: a contract is tests/contracts/<object>.csv (name,type) with an optional <object>.sql, the query of a parameterised view
+shop/tests/contracts/orders.yaml:0: [test_layout] not a file of a contract: a contract is tests/contracts/<object>.csv (name,type) with an optional <object>.sql, the query of a parameterised view
+shop/tests/migrations/20260101000000.csv:0: [test_layout] not a file of the tests: tests/ holds contracts/ and scenarios/

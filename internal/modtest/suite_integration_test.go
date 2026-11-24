@@ -49,10 +49,11 @@ func newProject(t *testing.T) *project {
 		"core/schema/03_view/users_v.sql": "CREATE OR REPLACE VIEW users_v@on AS SELECT id, name FROM users",
 		"core/schema/03_view/users_p32.sql": "CREATE OR REPLACE VIEW users_p32@on AS SELECT id FROM users " +
 			"WHERE id > {from:UInt32}",
-		"core/tests/contracts/users_v.yaml": "table: users_v\nchecks: [compile, columns]\ncolumns:\n" +
-			"  - {name: id, type: UInt64}\n  - {name: name, type: String}\n",
-		"core/tests/contracts/users_p.yaml": "table: users\ncompile_query: SELECT id FROM users_v WHERE id = 0\n" +
-			"checks: [compile]\n",
+		"core/tests/contracts/users_v.csv":   "name,type\nid,UInt64\nname,String\n",
+		"core/tests/contracts/users_p32.csv": "name,type\nid,UInt64\n",
+		"core/tests/contracts/users_p32.sql": "SELECT * FROM users_p32(from = 0);\n",
+		"bad/tests/contracts/users.csv":      "name,type\nscore,\"Decimal(10,2)\"\nnope,String\n",
+		"bad/tests/contracts/report_p.csv":   "name,type\n",
 		"core/tests/scenarios/basic/scenario.yaml": `name: basic
 setup: ["INSERT INTO users VALUES (99, 'stale', 0)", "TRUNCATE TABLE users"]
 fixtures:
@@ -181,7 +182,7 @@ func TestSuite(t *testing.T) {
 	got := cases(rep)
 	pass := []string{
 		"core/smoke/users", "core/smoke/users_dict", "core/smoke/users_v",
-		"core/contract/users_v/compile", "core/contract/users_v/columns", "core/contract/users/compile",
+		"core/contract/users_v", "core/contract/users_p32",
 		"core/scenario/basic/count", "core/scenario/basic/rows", "core/scenario/basic/rows file",
 		"core/scenario/basic/json", "core/scenario/basic/dict",
 		"core/layer/users_dict", "core/layer/users_v",
@@ -198,6 +199,8 @@ func TestSuite(t *testing.T) {
 	}
 	fail := map[string]string{
 		"core/scenario/failing.yml/wrong": `got="1" expected="2"`,
+		"bad/contract/users":              "column score is Decimal(10, 2), the contract says Decimal(10,2)\ncolumn nope not found",
+		"bad/contract/report_p":           "DESCRIBE", // a parameterised view without its query
 		"bad/smoke/missing_v":             "not found",
 		"bad/layer/bad_v":                 "depends on users owned by core",
 		"bad/layer/bad_p":                 "depends on users_v owned by core",

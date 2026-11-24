@@ -44,8 +44,8 @@ func TestExampleShop(t *testing.T) {
 	contains(t, d.ok("verify"), "shop: 7 present", "reports: 5 present")
 	contains(t, d.ok("status"), "shop: installed", "reports: installed")
 	// Twice: the scenarios clean up after themselves.
-	contains(t, d.ok("test"), "shop: 16 passed, 0 failed", "reports: 12 passed, 0 failed", "28 case(s), 0 failed")
-	contains(t, d.ok("test"), "28 case(s), 0 failed")
+	contains(t, d.ok("test"), "shop: 14 passed, 0 failed", "reports: 12 passed, 0 failed", "26 case(s), 0 failed")
+	contains(t, d.ok("test"), "26 case(s), 0 failed")
 
 	// The Down sections of the migrations work.
 	contains(t, d.ok("rollback"), "rollback reports/20260120100000_daily_revenue_orders.sql")

@@ -65,7 +65,7 @@ type ModuleReport struct {
 	Cases []Case `json:"cases"`
 }
 
-// Case is a test case: smoke/<object>, contract/<table>/<check>,
+// Case is a test case: smoke/<object>, contract/<object>,
 // scenario/<scenario>/<check> or layer/<object>.
 type Case struct {
 	Name string `json:"name"`
@@ -188,7 +188,7 @@ func (r *runner) module(ctx context.Context, mr *ModuleReport, m engine.Inventor
 		mr.Cases = append(mr.Cases, c)
 	}
 	for _, c := range t.contracts {
-		mr.Cases = append(mr.Cases, r.contract(ctx, c)...)
+		mr.Cases = append(mr.Cases, r.contract(ctx, c))
 	}
 	if !r.s.NoScenarios {
 		for _, sc := range t.scenarios {

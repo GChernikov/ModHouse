@@ -13,68 +13,61 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// contract runs the checks of a contract: contract/<table>/<check>.
-func (r *runner) contract(ctx context.Context, c contract) []Case {
-	out := make([]Case, 0, len(c.Checks))
-	for _, name := range c.Checks {
-		k := Case{Name: "contract/" + c.Table + "/" + name}
-		var err error
-		switch name {
-		case "compile":
-			err = r.compile(ctx, c)
-		case "columns":
-			err = r.columns(ctx, c)
-		default:
-			err = fmt.Errorf("%w: unknown check %q in the contract of %s", ErrInvalidTest, name, c.Table)
-		}
-		if err != nil {
-			k.Failure = err.Error()
-		}
-		out = append(out, k)
+// contract runs DESCRIBE of the object, or of the query of a parameterised view: it
+// compiles, and every declared column exists with exactly its type
+// (docs/spec/TESTS_FORMAT.md, "Contracts"): contract/<object>.
+func (r *runner) contract(ctx context.Context, c contract) Case {
+	k := Case{Name: "contract/" + c.Object}
+	if err := r.describe(ctx, c); err != nil {
+		k.Failure = err.Error()
 	}
 
-	return out
+	return k
 }
 
-func (r *runner) compile(ctx context.Context, c contract) error {
-	q := c.CompileQuery
-	if q == "" {
-		q = "SELECT 1 FROM " + sqlfile.QuoteName(c.Table) + " LIMIT 0"
+func (r *runner) describe(ctx context.Context, c contract) error {
+	q := "DESCRIBE TABLE " + sqlfile.QuoteName(c.Object)
+	if c.Query != "" {
+		q = "DESCRIBE (" + c.Query + ")"
 	}
-	if _, err := r.s.DB.ExecContext(ctx, q); err != nil {
-		return fmt.Errorf("compile check failed: %w", err)
-	}
-
-	return nil
-}
-
-func (r *runner) columns(ctx context.Context, c contract) error {
-	rows, err := r.s.DB.QueryContext(ctx, "SELECT name, type FROM system.columns "+
-		"WHERE database = currentDatabase() AND table = ? ORDER BY position", c.Table)
+	// A nested type on one line, as a contract writes it.
+	rows, err := r.s.DB.QueryContext(ctx, q+" SETTINGS print_pretty_type_names = 0")
 	if err != nil {
-		return fmt.Errorf("read columns of %s: %w", c.Table, err)
+		return fmt.Errorf("DESCRIBE: %w", err)
 	}
 	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return err
+	}
 	actual := make(map[string]string)
 	for rows.Next() {
-		var name, typ string
-		if err := rows.Scan(&name, &typ); err != nil {
-			return fmt.Errorf("read columns of %s: %w", c.Table, err)
+		name, typ := "", ""
+		dest := make([]any, len(cols))
+		dest[0], dest[1] = &name, &typ
+		for i := 2; i < len(dest); i++ {
+			dest[i] = new(string)
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return err
 		}
 		actual[name] = typ
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read columns of %s: %w", c.Table, err)
+		return err
+	}
+	if len(actual) == 0 {
+		return fmt.Errorf("%w: DESCRIBE gives no columns: a parameterised view needs tests/contracts/%s.sql, "+
+			"a query with its parameters", errColumns, c.Object)
 	}
 	var problems []string
 	for _, col := range c.Columns {
 		got, ok := actual[col.Name]
 		switch {
 		case !ok:
-			problems = append(problems, fmt.Sprintf("column %q not found in %s", col.Name, c.Table))
+			problems = append(problems, fmt.Sprintf("column %s not found", col.Name))
 		case got != col.Type:
-			problems = append(problems, fmt.Sprintf("column %q in %s: type mismatch: got=%q expected=%q", col.Name,
-				c.Table, got, col.Type))
+			problems = append(problems, fmt.Sprintf("column %s is %s, the contract says %s", col.Name, got, col.Type))
 		}
 	}
 	if len(problems) > 0 {

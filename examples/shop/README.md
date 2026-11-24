@@ -63,7 +63,7 @@ modules/
                                     for people, it does not change the order
     schema.lock                     kind, file, order class, references, canonical DDL (generated)
     migrations/                     changes after the module was installed
-    tests/contracts/                columns of v_orders_enriched are a contract
+    tests/contracts/                columns of v_orders_enriched are a contract (CSV)
     tests/scenarios/enrichment/     fixtures (JSONL), checks
   reports/
     module.yaml                     depends_on: [shop], prefix: reports__, layer: mart

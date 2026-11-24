@@ -1,6 +1,8 @@
 package modtest
 
 import (
+	"bytes"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,17 +18,18 @@ import (
 // ErrInvalidTest is returned for a contract or scenario file that cannot be used.
 var ErrInvalidTest = errcode.New("project_invalid", "invalid test file")
 
-// contract is a tests/contracts/*.yaml file (docs/spec/TESTS_FORMAT.md, "Contracts").
+// contract is tests/contracts/<object>.csv with its optional query
+// (docs/spec/TESTS_FORMAT.md, "Contracts").
 type contract struct {
-	Table        string   `yaml:"table"`
-	CompileQuery string   `yaml:"compile_query"`
-	Checks       []string `yaml:"checks"`
-	Columns      []column `yaml:"columns"`
+	Object  string
+	Columns []column
+	// Query is <object>.sql, the query of a parameterised view; "" for none.
+	Query string
 }
 
 type column struct {
-	Name string `yaml:"name"`
-	Type string `yaml:"type"`
+	Name string
+	Type string
 }
 
 // scenario is a scenario file (docs/spec/TESTS_FORMAT.md, "Scenarios").
@@ -147,28 +150,52 @@ func (s *scenario) validate() error {
 	return nil
 }
 
+// loadContracts reads tests/contracts/<object>.csv (CSVWithNames: the header name,type,
+// then a column per row) and <object>.sql. Other files are left to rule test_layout.
 func loadContracts(fsys fs.FS, dir string) ([]contract, error) {
-	entries, err := fs.ReadDir(fsys, dir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	paths, err := fs.Glob(fsys, path.Join(dir, "*.csv"))
+	if err != nil {
 		return nil, err
 	}
-	out := make([]contract, 0, len(entries))
-	for _, e := range entries {
-		p := path.Join(dir, e.Name())
-		if e.IsDir() || !isYAML(p) {
-			continue
-		}
-		var c contract
-		if err := decode(fsys, p, &c); err != nil {
-			return nil, err
-		}
-		if c.Table == "" {
-			return nil, fmt.Errorf("contract %s: %w: table is required", p, ErrInvalidTest)
+	out := make([]contract, 0, len(paths))
+	for _, p := range paths {
+		c, err := loadContract(fsys, p)
+		if err != nil {
+			return nil, fmt.Errorf("contract %s: %w", p, err)
 		}
 		out = append(out, c)
 	}
 
 	return out, nil
+}
+
+func loadContract(fsys fs.FS, p string) (contract, error) {
+	c := contract{Object: strings.TrimSuffix(path.Base(p), ".csv")}
+	data, err := fs.ReadFile(fsys, p)
+	if err != nil {
+		return c, err
+	}
+	r := csv.NewReader(bytes.NewReader(data))
+	r.FieldsPerRecord = 2
+	rows, err := r.ReadAll()
+	if err != nil {
+		return c, fmt.Errorf("%w: %w", ErrInvalidTest, err)
+	}
+	if len(rows) == 0 || rows[0][0] != "name" || rows[0][1] != "type" {
+		return c, fmt.Errorf("%w: the first line must be the header name,type", ErrInvalidTest)
+	}
+	for _, row := range rows[1:] {
+		c.Columns = append(c.Columns, column{Name: row[0], Type: row[1]})
+	}
+	q, err := fs.ReadFile(fsys, strings.TrimSuffix(p, ".csv")+".sql")
+	switch {
+	case err == nil:
+		c.Query = strings.TrimRight(strings.TrimSpace(string(q)), ";")
+	case !errors.Is(err, fs.ErrNotExist):
+		return c, err
+	}
+
+	return c, nil
 }
 
 func isYAML(p string) bool {

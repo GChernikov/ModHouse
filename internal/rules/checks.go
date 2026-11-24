@@ -362,7 +362,7 @@ func (r publicTested) Check(c *Context) []Violation {
 			continue
 		}
 		out = append(out, n.violation(fmt.Sprintf("%s %s of public layer %s has no contract "+
-			"(tests/contracts/*.yaml with table: %s)", n.kind, n.name, n.layer, n.name)))
+			"(tests/contracts/%s.csv)", n.kind, n.name, n.layer, n.name)))
 	}
 
 	return out

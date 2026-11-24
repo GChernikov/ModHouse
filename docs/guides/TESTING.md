@@ -25,25 +25,26 @@ production deploy.
 
 ## Contracts
 
-A contract states what readers of an object rely on. One file per object in
-`tests/contracts/`:
+A contract states what readers of an object rely on: a CSV of the required columns, one
+file per object in `tests/contracts/`, named after it:
 
-```yaml
-# modules/shop/tests/contracts/v_orders_enriched.yaml
-table: v_orders_enriched
-checks: [compile, columns]
-columns:
-  - {name: id, type: UInt64}
-  - {name: status, type: LowCardinality(String)}
-  - {name: customer_name, type: String}
-  - {name: country, type: String}
+```csv
+name,type
+id,UInt64
+status,LowCardinality(String)
+customer_name,String
+country,String
 ```
 
-- `compile` runs `SELECT 1 FROM <table> LIMIT 0`, or `compile_query` when given. A
-  parameterised view needs one, with parameter values:
-  `compile_query: SELECT * FROM reports__v_revenue_by_period(from = '2026-01-01', to = '2026-01-31') LIMIT 0`.
-- `columns` requires each listed column with exactly this type. Columns that are not
-  listed may exist. A contract is the subset that readers rely on.
+`modhouse test` runs `DESCRIBE` of the object: it compiles, and each listed column
+exists with exactly this type, as the server prints it (`Decimal(18, 2)` with the space;
+the failure shows the server's type to copy). Columns that are not listed may exist. A
+header alone only checks that the object compiles. A parameterised view needs a query
+with parameter values next to it, `reports__v_revenue_by_period.sql`:
+
+```sql
+SELECT * FROM reports__v_revenue_by_period(from = '2026-01-01', to = '2026-01-31')
+```
 
 Write contracts for objects read outside the module, by other modules, BI tools or
 services.

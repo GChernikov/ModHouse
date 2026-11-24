@@ -859,8 +859,9 @@ changes before the release, while no released version has to stay compatible.
     - `.sql` files of a test are split into statements as migrations are, and a failure
       names the file and the statement; `SET` is refused (over HTTP without a session it
       would act on its own request only).
-    - A file under `tests/` that is not of the layout is a project error: the YAML of
-      before, a typo in an extension, an `expect/` query with no result (except under
+    - A file under `tests/` that is not of the layout fails rule `test_layout` (level
+      `error`: lint and check, never a deploy, which a test file cannot break): the YAML
+      of before, a typo in an extension, an `expect/` query with no result (except under
       `--update`), a result with both `.csv` and `.error`. No code for the old format.
     - `--update` writes only `.csv` of queries that succeed and leaves unchanged files
       alone; an `.error` is written by hand, so a typo never becomes an expected error.

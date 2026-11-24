@@ -213,7 +213,11 @@ type Module struct {
 	// define order.
 	Schema     []*File
 	Migrations []*Migration
-	// Contracts are the objects the contracts of the module name (tests/contracts).
+	// Tests are the paths in the fs.FS of the files under tests/ (hidden ones skipped),
+	// sorted; rule test_layout checks them (docs/spec/TESTS_FORMAT.md).
+	Tests []string
+	// Contracts are the objects of the contracts of the module: the names of
+	// tests/contracts/*.csv.
 	Contracts []string
 	HasLock   bool  // schema.lock exists
 	Lock      *Lock // parsed schema.lock, nil when absent or unreadable
@@ -321,4 +325,8 @@ const (
 	SchemaDir     = "schema"
 	MigrationsDir = "migrations"
 	LockFile      = "schema.lock"
+	TestsDir      = "tests"
+	// ContractsDir and ScenariosDir are the folders of tests/ (docs/spec/TESTS_FORMAT.md).
+	ContractsDir = "contracts"
+	ScenariosDir = "scenarios"
 )

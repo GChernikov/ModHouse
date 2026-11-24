@@ -114,7 +114,9 @@ func loadModule(fsys fs.FS, dir, defaultName string) (*project.Module, error) {
 	if err := readMigrations(fsys, m); err != nil {
 		return nil, err
 	}
-	readContracts(fsys, m)
+	if err := readTests(fsys, m); err != nil {
+		return nil, err
+	}
 	lockPath := path.Join(dir, project.LockFile)
 	data, err := fs.ReadFile(fsys, lockPath)
 	switch {
@@ -185,29 +187,35 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 	return nil
 }
 
-// readContracts reads the objects of the contracts of the module (tests/contracts/*.yaml,
-// docs/spec/TESTS_FORMAT.md) for rule public_tested; a contract that cannot be read is
-// left to modhouse test, which reports it.
-func readContracts(fsys fs.FS, m *project.Module) {
-	entries, err := fs.ReadDir(fsys, path.Join(m.Dir, "tests", "contracts"))
-	if err != nil {
-		return
+// readTests lists the files under tests/ (hidden files and folders skipped) and the
+// objects of the contracts (tests/contracts/<object>.csv, docs/spec/TESTS_FORMAT.md).
+func readTests(fsys fs.FS, m *project.Module) error {
+	dir := path.Join(m.Dir, project.TestsDir)
+	err := fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case p != dir && strings.HasPrefix(d.Name(), "."):
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+
+			return nil
+		case d.IsDir():
+			return nil
+		}
+		m.Tests = append(m.Tests, p)
+		if path.Dir(p) == path.Join(dir, project.ContractsDir) && path.Ext(p) == ".csv" {
+			m.Contracts = append(m.Contracts, strings.TrimSuffix(path.Base(p), ".csv"))
+		}
+
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") && !strings.HasSuffix(e.Name(), ".yml") {
-			continue
-		}
-		data, err := fs.ReadFile(fsys, path.Join(m.Dir, "tests", "contracts", e.Name()))
-		if err != nil {
-			continue
-		}
-		var c struct {
-			Table string `yaml:"table"`
-		}
-		if yaml.Unmarshal(data, &c) == nil && c.Table != "" {
-			m.Contracts = append(m.Contracts, c.Table)
-		}
-	}
+
+	return err
 }
 
 // readSchema reads the .sql files of schema/ and of its subfolders at any depth

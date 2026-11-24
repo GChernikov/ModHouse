@@ -2,8 +2,12 @@ package rules
 
 import (
 	"bytes"
+	"path"
+	"slices"
+	"strings"
 	"unicode/utf8"
 
+	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -77,4 +81,49 @@ func hasUp(stmts []sqlfile.Statement) bool {
 	}
 
 	return false
+}
+
+// testLayout: every file under tests/ has a place in the layout of the tests
+// (docs/spec/TESTS_FORMAT.md). modhouse test reads only that layout, so a file outside
+// it (a typo in an extension, a contract in the YAML of before, a stray file) would
+// silently test nothing.
+type testLayout struct{}
+
+func (testLayout) Name() string { return "test_layout" }
+
+func (testLayout) Check(c *Context) []Violation {
+	var out []Violation
+	for _, m := range c.Project.Modules {
+		tests := path.Join(m.Dir, project.TestsDir)
+		for _, p := range m.Tests {
+			if msg := testFileProblem(m, strings.TrimPrefix(p, tests+"/")); msg != "" {
+				out = append(out, Violation{Module: m.Name, Path: p, Message: msg})
+			}
+		}
+	}
+
+	return out
+}
+
+// testFileProblem says why the file rel (relative to tests/) has no place in the
+// layout; "" when it has one.
+func testFileProblem(m *project.Module, rel string) string {
+	folder, name, _ := strings.Cut(rel, "/")
+	switch folder {
+	case project.ContractsDir:
+		stem, ext := strings.TrimSuffix(name, path.Ext(name)), path.Ext(name)
+		switch {
+		case strings.Contains(name, "/"), ext != ".csv" && ext != ".sql":
+			return "not a file of a contract: a contract is tests/contracts/<object>.csv (name,type) " +
+				"with an optional <object>.sql, the query of a parameterised view"
+		case ext == ".sql" && !slices.Contains(m.Contracts, stem):
+			return "a query of a contract without its columns: add tests/contracts/" + stem + ".csv"
+		}
+
+		return ""
+	case project.ScenariosDir:
+		return ""
+	}
+
+	return "not a file of the tests: tests/ holds contracts/ and scenarios/"
 }

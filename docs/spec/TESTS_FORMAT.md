@@ -17,7 +17,7 @@ For the selected modules, in install order, against a database where they are in
 | # | Check | Source |
 |---|---|---|
 | 1 | smoke | `schema/` of the module |
-| 2 | contracts | `tests/contracts/*.yaml` |
+| 2 | contracts | `tests/contracts/<object>.csv` |
 | 3 | scenarios | other `*.yaml` / `*.yml` under `tests/` |
 | 4 | layer dependencies | module graph + `system.tables` |
 
@@ -32,32 +32,45 @@ Every object declared in `schema/` of the module (not skipped by tag) exists in
 
 (`verify` performs the same check plus replica placement; see below.)
 
-## Contracts
+## Layout
 
-Location: `tests/contracts/*.yaml` and `*.yml` (non-recursive). A missing directory means
-no contracts.
+Every file under `tests/` of a module has a place in the layout below; hidden files
+(`.gitkeep`) are skipped. A file outside it is reported by rule `test_layout` (level
+`error` by default: it fails `lint` and `check`, never a deploy): it would test
+nothing, silently (a contract in the YAML of before, a typo in an extension).
 
-```yaml
-table: customers                # required: object name (table, view, MV, dictionary)
-compile_query: "SELECT * FROM v_report(from = 0, to = 1) LIMIT 0"   # optional
-checks:                         # list; allowed values: compile, columns
-  - compile
-  - columns
-columns:                        # used by the columns check
-  - name: customer_id
-    type: UUID
-  - name: email
-    type: Nullable(String)
+```text
+tests/
+  contracts/
+    <object>.csv     # name,type: the columns required
+    <object>.sql     # optional: the query of a parameterised view
+  scenarios/         # see Scenarios
 ```
 
-| Check | Semantics |
-|---|---|
-| `compile` | executes `compile_query` if set, otherwise ``SELECT 1 FROM `<table>` LIMIT 0``; failure on error. `compile_query` is needed for parameterised views |
-| `columns` | reads `SELECT name, type FROM system.columns WHERE database = currentDatabase() AND table = <table>`; every declared column must exist with **exactly** the declared type string. Columns present in the database but not declared are **not** reported (contract = required subset) |
+## Contracts
 
-- `table` empty → load error.
-- Unknown check name → failure.
-- Each contract is one test case per check: `contract/<table>/<check>`.
+`tests/contracts/<object>.csv` (`CSVWithNames`): the header `name,type`, then one
+required column per row. A missing directory means no contracts.
+
+```csv
+name,type
+id,UInt64
+status,LowCardinality(String)
+amount,"Decimal(18, 2)"
+```
+
+- The case `contract/<object>` runs `DESCRIBE TABLE <object>` with
+  `print_pretty_type_names = 0` (a nested type on one line): the object compiles and
+  gives its types in one step. Every row must be a column of exactly that type string;
+  columns not listed are allowed (a contract is the subset readers rely on). A failure
+  names each missing column and the type the server gives.
+- A header without rows only checks that the object compiles.
+- A parameterised view needs `<object>.sql`, a query with parameter values
+  (`SELECT * FROM v(from = 1)`): `DESCRIBE (<query>)` is run instead. Without it 25.5
+  describes the view as no columns and 26.10 refuses; both fail the case.
+- A file without the header `name,type`, or a row of other than two fields, is an
+  invalid test (exit 1, `project_invalid`); `<object>.sql` without `<object>.csv` is
+  reported by `test_layout`.
 
 ## Scenarios
 

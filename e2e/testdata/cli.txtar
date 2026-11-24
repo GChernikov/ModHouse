@@ -38,10 +38,10 @@ modhouse verify
 stdout 'shop: 9 present'
 stdout 'reports: 0 present'
 modhouse test
-stdout 'shop: 19 passed, 0 failed'
-stdout '19 case\(s\), 0 failed'
+stdout 'shop: 18 passed, 0 failed'
+stdout '18 case\(s\), 0 failed'
 modhouse test --no-scenarios --skip-tag external
-stdout 'shop: 14 passed, 0 failed'
+stdout 'shop: 13 passed, 0 failed'
 
 # status
 modhouse status --format json
@@ -138,7 +138,7 @@ modhouse check --base-ref base
 stdout '== lint: ok'
 stdout 'shop: bootstrap'
 stdout '== test: ok'
-stdout 'shop: 19 passed, 0 failed'
+stdout 'shop: 18 passed, 0 failed'
 stdout '== consistency: ok'
 stdout 'shop: consistent'
 stdout 'all checks passed'
@@ -147,14 +147,14 @@ stdout 'all checks passed'
 modhouse check --base-ref base --module reports --format json
 stdout '"name": "consistency",\n\s*"status": "ok"'
 # A failing contract: consistency passed before it, the test step fails.
-cp orders_contract.yaml modules/shop/tests/contracts/orders.yaml
+cp orders_contract.csv modules/shop/tests/contracts/orders.csv
 ! modhouse check --base-ref base
 code 2
 stdout '== consistency: ok'
 stdout '== test: failed'
-stdout 'FAIL shop/contract/orders/columns'
+stdout 'FAIL shop/contract/orders\n\s*columns differ from the contract:\n\s*column amount is Decimal\(18, 2\), the contract says Decimal\(18, 3\)'
 stdout 'did not pass: test'
-rm modules/shop/tests/contracts/orders.yaml
+rm modules/shop/tests/contracts/orders.csv
 # A broken migration: the upgrade path of consistency runs it and stops (exit 1, not a
 # finding). modhouse check would stop before, in lint: the lock does not include it.
 cp broken.sql modules/shop/migrations/20260701000000_broken.sql
@@ -170,6 +170,16 @@ cp old.sql modules/shop/migrations/20251231000000_old.sql
 code 2
 stdout 'migration_order'
 rm modules/shop/migrations/20251231000000_old.sql
+
+# A file under tests/ outside the layout (a contract in the YAML of before) fails lint,
+# never a deploy.
+cp old_contract.yaml modules/shop/tests/contracts/orders.yaml
+! modhouse lint
+code 2
+stdout 'shop/tests/contracts/orders.yaml: not a file of a contract: .* \[test_layout\]'
+modhouse install
+stdout 'nothing to do'
+rm modules/shop/tests/contracts/orders.yaml
 
 # A mistyped Down marker would run the rollback as Up: every command stops before any
 # statement. The applied migration of the steps above is not edited.
@@ -282,10 +292,11 @@ ALTER TABLE orders@on DROP COLUMN IF EXISTS status
 ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS status String DEFAULT 'new', ADD COLUMN IF NOT EXISTS note String
 -- +goose Down
 ALTER TABLE orders@on DROP COLUMN IF EXISTS status, DROP COLUMN IF EXISTS note
--- orders_contract.yaml --
+-- orders_contract.csv --
+name,type
+amount,"Decimal(18, 3)"
+-- old_contract.yaml --
 table: orders
-checks: [columns]
-columns: [{name: amount, type: 'Decimal(18, 3)'}]
 -- broken.sql --
 ALTER TABLE no_such_table@on ADD COLUMN IF NOT EXISTS x UInt8
 -- old.sql --

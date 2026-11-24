@@ -16,27 +16,27 @@ core/schema/tmp_scratch.sql:1: [unread_objects] table tmp_scratch (layer core) i
 core/schema/v_core_bad.sql:1: [layer_order] view v_core_bad (layer core) reads payments (layer mart, ref); layer core may read source, raw, core
 export/schema/exp__kafka_maybe.sql:1: [public_documented] table exp__kafka_maybe of public layer export has no COMMENT
 export/schema/exp__kafka_maybe.sql:1: [public_documented] table exp__kafka_maybe of public layer export: 1 column(s) without COMMENT (id)
-export/schema/exp__kafka_maybe.sql:1: [public_tested] table exp__kafka_maybe of public layer export has no contract (tests/contracts/*.yaml with table: exp__kafka_maybe)
+export/schema/exp__kafka_maybe.sql:1: [public_tested] table exp__kafka_maybe of public layer export has no contract (tests/contracts/exp__kafka_maybe.csv)
 export/schema/exp__kafka_out.sql:1: [public_documented] table exp__kafka_out of public layer export has no COMMENT
 export/schema/exp__kafka_out.sql:1: [public_documented] table exp__kafka_out of public layer export: 1 column(s) without COMMENT (id)
-export/schema/exp__kafka_out.sql:1: [public_tested] table exp__kafka_out of public layer export has no contract (tests/contracts/*.yaml with table: exp__kafka_out)
+export/schema/exp__kafka_out.sql:1: [public_tested] table exp__kafka_out of public layer export has no contract (tests/contracts/exp__kafka_out.csv)
 export/schema/exp__mv_maybe.sql:1: [mv_on_replace_rmv] materialized view exp__mv_maybe fires on exp__snap, which the refreshable view exp__rmv_snap replaces on every refresh (no APPEND): the rows reach a new table exchanged with exp__snap, so exp__mv_maybe receives nothing; read the source of exp__rmv_snap, or refresh it with APPEND
 export/schema/exp__mv_out.sql:1: [mv_on_replace_rmv] materialized view exp__mv_out fires on exp__snap, which the refreshable view exp__rmv_snap replaces on every refresh (no APPEND): the rows reach a new table exchanged with exp__snap, so exp__mv_out receives nothing; read the source of exp__rmv_snap, or refresh it with APPEND
 export/schema/exp__snap.sql:1: [public_documented] table exp__snap of public layer export: 1 column(s) without COMMENT (id)
-export/schema/exp__snap.sql:1: [public_tested] table exp__snap of public layer export has no contract (tests/contracts/*.yaml with table: exp__snap)
+export/schema/exp__snap.sql:1: [public_tested] table exp__snap of public layer export has no contract (tests/contracts/exp__snap.csv)
 reports/schema/fields.sql:1: [public_documented] table fields of public layer mart has no COMMENT
 reports/schema/fields.sql:1: [public_documented] table fields of public layer mart: 1 column(s) without COMMENT (id)
-reports/schema/fields.sql:1: [public_tested] table fields of public layer mart has no contract (tests/contracts/*.yaml with table: fields)
+reports/schema/fields.sql:1: [public_tested] table fields of public layer mart has no contract (tests/contracts/fields.csv)
 reports/schema/mv_fields.sql:1: [layer_order] mv mv_fields (layer mart) reads raw_orders (layer raw, fires_on); layer mart may read core, mart
 reports/schema/payments.sql:1: [public_documented] table payments of public layer mart has no COMMENT
 reports/schema/payments.sql:1: [public_documented] table payments of public layer mart: 1 column(s) without COMMENT (id)
-reports/schema/payments.sql:1: [public_tested] table payments of public layer mart has no contract (tests/contracts/*.yaml with table: payments)
+reports/schema/payments.sql:1: [public_tested] table payments of public layer mart has no contract (tests/contracts/payments.csv)
 reports/schema/v_report.sql:1: [public_documented] view v_report of public layer mart has no COMMENT
 reports/schema/v_report.sql:1: [public_documented] view v_report of public layer mart: 2 column(s) without COMMENT (id, c)
-reports/schema/v_report.sql:1: [public_tested] view v_report of public layer mart has no contract (tests/contracts/*.yaml with table: v_report)
+reports/schema/v_report.sql:1: [public_tested] view v_report of public layer mart has no contract (tests/contracts/v_report.csv)
 reports/schema/v_s3.sql:1: [layer_order] view v_s3 (layer mart) reads s3() (layer source, table function); layer mart may read core, mart
 reports/schema/v_s3.sql:1: [public_documented] view v_s3 of public layer mart: 1 column(s) without COMMENT (x)
-reports/schema/v_s3.sql:1: [public_tested] view v_s3 of public layer mart has no contract (tests/contracts/*.yaml with table: v_s3)
+reports/schema/v_s3.sql:1: [public_tested] view v_s3 of public layer mart has no contract (tests/contracts/v_s3.csv)
 note: 1 reference(s) the server did not confirm when schema.lock was written are not checked (v_report → dict_currency (dict)): dictGet, joinGet, DEPENDS ON and the destination of Buffer are recorded nowhere by the server, a view's target only from ClickHouse 26.8 (system.tables.target_table) or when the probe of schema refresh fires it [layer_order]
 note: not checked: exp__kafka_maybe (engine Kafka) is written by exp__mv_maybe, a target the server did not confirm (ClickHouse 26.8+ records it): a sink or a source [stream_consumed]
 note: not checked: exp__kafka_maybe (engine Kafka) is written by exp__mv_maybe, a target the server did not confirm (ClickHouse 26.8+ records it): a sink or a source [stream_errors]

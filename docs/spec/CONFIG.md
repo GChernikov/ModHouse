@@ -258,7 +258,7 @@ Two kinds of checks (docs/DESIGN.md, "Validation rules"):
 
 | Default level | Rules |
 |---|---|
-| `error` | `migration_order`, `schema_lock_current`, `destructive_change`, `module_visibility`, `no_foreign_writes`, `on_cluster`, `idempotent_ddl`, `hidden_secret`, `alter_of_templated_object`, `rename_of_view_source`, `mv_on_replace_rmv`, `module_dependencies` |
+| `error` | `migration_order`, `schema_lock_current`, `destructive_change`, `module_visibility`, `no_foreign_writes`, `on_cluster`, `idempotent_ddl`, `test_layout`, `hidden_secret`, `alter_of_templated_object`, `rename_of_view_source`, `mv_on_replace_rmv`, `module_dependencies` |
 | `warning` | `non_idempotent_statement`, `materialize_after_add`, `one_view_per_stream`, `file_encoding`, `empty_migration`, `duplicate_stream_group`, `dict_query_qualified`, `down_roundtrip` |
 | `disabled` | the data model, turned on by a project: `naming`, `layer_order` and the model checks (below) |
 
@@ -320,7 +320,7 @@ may come from env: `aggregate_target: "${MODHOUSE_MODEL_CHECKS}"`). They read `s
 | `unread_objects` | a table or dictionary of a layer before the last and not public, not a source, sink or pass-through, is read by something of the project (a confirmed reference; the destination of a `Distributed` or `Buffer` table is read through it); needs a lock in every module | `external`: name patterns read from outside (the application) |
 | `stream_errors` | a stream that is a source sets its error mode (`kafka_handle_error_mode`, `rabbitmq_handle_error_mode`, `nats_handle_error_mode`, `handle_error_mode` of FileLog) to anything but `default`, or a number of broken messages to skip (`kafka_skip_broken_messages`, `rabbitmq_skip_broken_messages`, `nats_skip_broken_messages`) other than 0; in mode `stream` a bad message reaches every view as a row of defaults with the error in `_error`, so each view of the stream reads `_error` (e.g. `WHERE _error = ''`) | `engines` (`Kafka`, `RabbitMQ`, `NATS`, `FileLog`) |
 | `public_documented` | a table, view or dictionary of a public layer has a `COMMENT`, and each of its columns too | `columns` (`true`) |
-| `public_tested` | a table, view or dictionary of a public layer has a contract (`tests/contracts/*.yaml`, `table:`) | — |
+| `public_tested` | a table, view or dictionary of a public layer has a contract (`tests/contracts/<object>.csv`) | — |
 | `public_contract` | `modhouse check` (`check consistency`): a public object keeps its columns — none dropped or renamed, no type changed except to `Nullable(T)`, to or from `LowCardinality(T)` or a change in `allow` — and is not dropped, unless a migration added since the base marks it: `-- +modhouse breaking <object>[, <object>…]: <reason>`; read from `system.columns` of the base, installed before the migrations, and of the fresh install | `allow`: `"<from> -> <to>"` type patterns (path.Match), e.g. `"UInt32 -> UInt64"` |
 
 ### Module selection
