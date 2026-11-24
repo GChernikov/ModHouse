@@ -26,7 +26,11 @@ issue to discuss a change before sending a large pull request.
    suites, down). The partial `ON CLUSTER` test stops a server of the cluster and runs
    alone (`make test-fault TOPOLOGY=cluster`, build tags `integration,fault`; `env`
    runs it after the other integration tests).
-3. CLI behaviour has e2e tests in `e2e/` (build tag `e2e`).
+3. CLI behaviour has e2e tests in `e2e/` (build tag `e2e`): scripts in
+   `e2e/testdata/*.txtar` (testscript: the commands, the files of the project and the
+   expected output in one file; its own commands are listed in `script_e2e_test.go`);
+   `go test -tags e2e ./e2e/ -run TestScripts -args -update` rewrites the expected
+   output of `cmp`. Faults that need control of the server or the cluster stay Go tests.
 4. Unit tests build real module layouts with `t.TempDir()` or `fstest.MapFS`; no mock
    framework.
 5. Commit messages: imperative mood, short summary line.

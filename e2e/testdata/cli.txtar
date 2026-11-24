@@ -1,0 +1,306 @@
+# Every v0.1 command of the binary on one project, the steps building on each other:
+# install, migrate, rollback / reapply, verify, status, dump, diff, schema refresh,
+# check, adopt, unlock and the file commands.
+
+shop modules/shop
+[cluster] cp cluster.yaml modhouse.yaml
+exec git init -q -b main
+exec git add .
+exec git commit -q -m base
+exec git tag base
+db a
+
+# install. The order of an install comes from schema.lock, which schema refresh writes.
+! modhouse lint
+code 2
+stdout 'module has schema files but no schema.lock; run modhouse schema refresh'
+modhouse schema refresh --base-ref base
+stdout '9 object\(s\) of shop'
+modhouse lint
+exec git add .
+exec git commit -q -m locks
+exec git tag -f base
+modhouse plan --skip-tag external
+cmp stdout plan.txt
+# The values of variables are shown as their placeholders, unless --show-values.
+modhouse install --dry-run
+stdout 'CREATE TABLE IF NOT EXISTS orders'
+stdout 'PASSWORD ''\$\{CH_PASSWORD\}'''
+! stdout '''modhouse'''
+modhouse install --dry-run --show-values
+stdout 'PASSWORD ''modhouse'''
+sql 'SELECT count() FROM system.tables WHERE database = currentDatabase()'
+stdout '^0$'
+modhouse install
+modhouse install
+stdout 'nothing to do'
+modhouse verify
+stdout 'shop: 9 present'
+stdout 'reports: 0 present'
+modhouse test
+stdout 'shop: 19 passed, 0 failed'
+stdout '19 case\(s\), 0 failed'
+modhouse test --no-scenarios --skip-tag external
+stdout 'shop: 14 passed, 0 failed'
+
+# status
+modhouse status --format json
+stdout '"mode": "managed"'
+stdout '"action": "bootstrap"'
+stdout '"action": "executed"'
+
+# A new migration: plan, install, rollback, edit and reapply.
+cp add_status.sql modules/shop/migrations/20260601000000_add_status.sql
+modhouse plan
+stdout 'migration shop/migrations/20260601000000_add_status.sql \(execute\)'
+modhouse install
+sql 'SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ''orders'' AND name IN (''status'', ''note'')'
+stdout '^status$'
+modhouse rollback
+stdout 'rollback shop/20260601000000_add_status.sql'
+sql 'SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ''orders'' AND name IN (''status'', ''note'')'
+! stdout .
+modhouse status
+stdout 'pending shop/migrations/20260601000000_add_status.sql \(last rollback'
+modhouse install
+cp add_status_note.sql modules/shop/migrations/20260601000000_add_status.sql
+! modhouse install
+code 2
+stderr 'edited'
+modhouse reapply 20260601000000
+stdout 'apply shop/migrations/20260601000000_add_status.sql'
+sql 'SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ''orders'' AND name IN (''status'', ''note'') ORDER BY name'
+stdout '^note\nstatus$'
+modhouse rollback --from 20260102000000 --across-modules --dry-run
+stdout 'rollback shop/20260601000000_add_status.sql'
+stdout 'rollback reports/20260102000000_daily.sql'
+
+# verify finds a view dropped by hand (on one replica in cluster topology).
+sql 'DROP VIEW orders_v'
+! modhouse verify
+code 2
+stdout 'orders_v'
+! modhouse install
+code 2
+stderr 'verify failed'
+sql 'CREATE VIEW orders_v AS SELECT id, amount FROM orders WHERE amount > 0'
+modhouse verify
+
+# schema dump writes the database as its variable; a live database has no history, so
+# the password is the server's '[HIDDEN]' (rule hidden_secret). Without --objects it
+# would also take daily: reports has no schema/ that declares it.
+modhouse schema dump --module shop --objects 'orders*' --out dump/schema
+stdout '9 object\(s\) of shop'
+grep 'DB ''\$\{CH_DB\}''' dump/schema/orders_dict.sql
+grep 'PASSWORD ''\[HIDDEN\]''' dump/schema/orders_dict.sql
+grep '`\$\{CH_DB\}`.orders' dump/schema/orders_dict.sql
+exists dump/schema.lock
+
+# schema refresh. schema/ lacks the new migration: a fresh install differs from the
+# upgraded one until schema refresh.
+! modhouse check consistency --base-ref base
+code 2
+stdout 'object orders: DDL mismatch'
+stdout '2 module\(s\), 1 inconsistent'
+# modhouse check finds the forgotten refresh in lint, without a database: the lock does
+# not include the new migration.
+! modhouse check --base-ref base
+code 2
+stdout '== lint: failed'
+stdout '\[schema_lock_current\]'
+stdout '== install: not run'
+stdout 'did not pass: lint'
+db b
+modhouse install
+db a
+! modhouse diff --source $A_DSN --target $B_DSN
+code 2
+stdout 'different: orders'
+modhouse schema refresh --module shop --base-ref base
+stdout '9 object\(s\) of shop'
+grep '`status` String DEFAULT ''new''' modules/shop/schema/orders.sql
+grep 'DB ''\$\{CH_DB\}''' modules/shop/schema/orders_dict.sql
+grep 'kafka_topic_list = ''\$\{TOPIC_PREFIX\}orders''' modules/shop/schema/kafka/orders_queue.sql
+grep -count=1 '^  orders_dict:\n    kind: dict\n    file: orders_dict.sql\n    class: passive\n    after: \{orders: source\}\n    ddl: \|-\n      CREATE DICTIONARY orders_dict' modules/shop/schema.lock
+db c
+modhouse plan --explain --module shop
+stdout '^  object orders_dict: passive, dictionary; 3: passive: before the triggers of the module\n    after orders \(source\)$'
+stdout '^  object orders_queue_mv: initiator, fires on orders_queue \(streaming engine Kafka\); tail '
+stdout '^  object orders_rmv: initiator, refreshable materialized view; tail '
+modhouse install
+db a
+modhouse diff --source $A_DSN --target $C_DSN
+stdout '0 different'
+modhouse check consistency --base-ref base
+stdout 'shop: consistent'
+stdout 'reports: consistent'
+modhouse check --base-ref base
+stdout '== lint: ok'
+stdout 'shop: bootstrap'
+stdout '== test: ok'
+stdout 'shop: 19 passed, 0 failed'
+stdout '== consistency: ok'
+stdout 'shop: consistent'
+stdout 'all checks passed'
+
+# check
+modhouse check --base-ref base --module reports --format json
+stdout '"name": "consistency",\n\s*"status": "ok"'
+# A failing contract: consistency passed before it, the test step fails.
+cp orders_contract.yaml modules/shop/tests/contracts/orders.yaml
+! modhouse check --base-ref base
+code 2
+stdout '== consistency: ok'
+stdout '== test: failed'
+stdout 'FAIL shop/contract/orders/columns'
+stdout 'did not pass: test'
+rm modules/shop/tests/contracts/orders.yaml
+# A broken migration: the upgrade path of consistency runs it and stops (exit 1, not a
+# finding). modhouse check would stop before, in lint: the lock does not include it.
+cp broken.sql modules/shop/migrations/20260701000000_broken.sql
+! modhouse check consistency --base-ref base
+code 1
+stderr 'upgrade path'
+stderr 'no_such_table'
+rm modules/shop/migrations/20260701000000_broken.sql
+
+# migration_order against the base ref.
+cp old.sql modules/shop/migrations/20251231000000_old.sql
+! modhouse lint --base-ref base
+code 2
+stdout 'migration_order'
+rm modules/shop/migrations/20251231000000_old.sql
+
+# A mistyped Down marker would run the rollback as Up: every command stops before any
+# statement. The applied migration of the steps above is not edited.
+cp typo.sql modules/shop/migrations/20260801000000_typo.sql
+! modhouse lint
+code 2
+stdout '20260801000000_typo.sql:2.*unknown goose annotation "Dwon".*\[section_markers\]'
+! modhouse plan
+code 2
+stderr '20260801000000_typo.sql:2.*unknown goose annotation "Dwon".*\[section_markers\]'
+! modhouse install
+code 2
+stderr '20260801000000_typo.sql:2.*unknown goose annotation "Dwon".*\[section_markers\]'
+sql 'SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ''orders'' AND name = ''status'''
+stdout '^status$'
+rm modules/shop/migrations/20260801000000_typo.sql
+modhouse install
+stdout 'nothing to do'
+
+# Over HTTP the driver reports no failure of ON CLUSTER on another host: every command
+# refuses such a DSN before connecting.
+! modhouse lint --dsn http://default:x@localhost:8123/db
+code 1
+stderr 'HTTP and HTTPS are not supported'
+! modhouse plan --dsn http://default:x@localhost:8123/db
+code 1
+stderr 'HTTP and HTTPS are not supported'
+! modhouse install --dsn http://default:x@localhost:8123/db
+code 1
+stderr 'HTTP and HTTPS are not supported'
+! modhouse status --dsn http://default:x@localhost:8123/db
+code 1
+stderr 'HTTP and HTTPS are not supported'
+
+# adopt a database that has the schema but no modhouse state, on an environment where
+# the topic prefix is empty: the schema.lock of the refresh holds.
+env E2E_TOPIC_PREFIX=
+db d
+modhouse install
+sql 'DROP TABLE modhouse_versions@on SYNC'
+! modhouse install
+code 2
+stderr 'adopt'
+! modhouse adopt
+code 2
+stderr 'no schema/ to compare with: reports'
+modhouse plan --adopt --module shop
+stdout 'mode: fresh, adopt'
+stdout 'shop: adopt'
+modhouse adopt --module shop
+modhouse install
+stdout 'reports: bootstrap'
+modhouse status
+stdout 'shop: installed'
+stdout 'reports: installed'
+# schema refresh with an empty topic prefix keeps every file and the lock as they are.
+exec git add -A
+exec git commit -q -m refresh
+modhouse schema refresh --module shop --base-ref base
+stdout '9 unchanged kept verbatim'
+exec git status --porcelain
+! stdout .
+env E2E_TOPIC_PREFIX=dev.
+
+db a
+modhouse unlock
+stdout 'the lock was free'
+
+-- modhouse.yaml --
+connection:
+  dsn: "${E2E_DSN}"
+  http_url: "${E2E_HTTP_URL}"
+topology: {mode: single}
+modules_dir: modules
+allow_rollback: true
+test_environment: true
+vars:
+  CH_DB: "${E2E_DB}"
+  CH_PASSWORD: modhouse
+  KAFKA_BROKERS: kafka:9092
+  TOPIC_PREFIX: "${E2E_TOPIC_PREFIX}"
+dump:
+  database_var: CH_DB
+-- cluster.yaml --
+connection:
+  dsn: "${E2E_DSN}"
+  http_url: "${E2E_HTTP_URL}"
+topology: {mode: cluster, cluster: '{cluster}', insert_quorum: 2}
+modules_dir: modules
+allow_rollback: true
+test_environment: true
+vars:
+  CH_DB: "${E2E_DB}"
+  CH_PASSWORD: modhouse
+  KAFKA_BROKERS: kafka:9092
+  TOPIC_PREFIX: "${E2E_TOPIC_PREFIX}"
+dump:
+  database_var: CH_DB
+-- modules/reports/module.yaml --
+depends_on: [shop]
+-- modules/reports/migrations/20260102000000_daily.sql --
+CREATE TABLE IF NOT EXISTS daily@on (d Date) ENGINE = MergeTree ORDER BY d
+-- +goose Down
+DROP TABLE IF EXISTS daily@on SYNC
+-- add_status.sql --
+ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS status String DEFAULT 'new'
+-- +goose Down
+ALTER TABLE orders@on DROP COLUMN IF EXISTS status
+-- add_status_note.sql --
+ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS status String DEFAULT 'new', ADD COLUMN IF NOT EXISTS note String
+-- +goose Down
+ALTER TABLE orders@on DROP COLUMN IF EXISTS status, DROP COLUMN IF EXISTS note
+-- orders_contract.yaml --
+table: orders
+checks: [columns]
+columns: [{name: amount, type: 'Decimal(18, 3)'}]
+-- broken.sql --
+ALTER TABLE no_such_table@on ADD COLUMN IF NOT EXISTS x UInt8
+-- old.sql --
+SELECT 1
+-- typo.sql --
+SELECT 1;
+-- +goose Dwon
+ALTER TABLE orders@on DROP COLUMN IF EXISTS status
+-- plan.txt --
+mode: fresh
+shop: bootstrap
+  schema: 7 object(s), 1 skipped by tag
+  migration shop/migrations/20260101000000_orders.sql (record)
+reports: bootstrap
+  migration reports/migrations/20260102000000_daily.sql (execute)
+tail: 2 object(s), 1 skipped by tag
+  object shop/orders_queue_mv (skipped by tag): shop/schema/kafka/orders_queue_mv.sql
+  object shop/orders_rmv (initiator): shop/schema/orders_rmv.sql

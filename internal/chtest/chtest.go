@@ -16,6 +16,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
@@ -198,33 +199,48 @@ func NewDatabase(tb testing.TB, env Env) (Env, *sql.DB) {
 func NamedDatabase(tb testing.TB, env Env, name string) (Env, *sql.DB) {
 	tb.Helper()
 
-	admin := Open(tb, env)
+	dbEnv, drop, err := CreateDatabase(context.Background(), Open(tb, env), env, name)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(func() {
+		if err := drop(); err != nil {
+			tb.Log(err)
+		}
+	})
+
+	return dbEnv, Open(tb, dbEnv)
+}
+
+// CreateDatabase creates the database name with admin (ON CLUSTER in cluster topology),
+// dropped first if it exists, and returns its environment and the function that drops
+// it: for a caller without a testing.TB (the commands of a test script).
+func CreateDatabase(ctx context.Context, admin *sql.DB, env Env, name string) (Env, func() error, error) {
 	onCluster := ""
 	if env.IsCluster() {
 		onCluster = " ON CLUSTER '" + env.Cluster + "'"
 	}
 	quoted := sqlfile.QuoteName(name)
-	ctx := context.Background()
 	drop := "DROP DATABASE IF EXISTS " + quoted + onCluster + " SYNC"
 	if _, err := admin.ExecContext(ctx, drop); err != nil {
-		tb.Fatalf("drop database %s: %v", name, err)
+		return env, nil, fmt.Errorf("drop database %s: %w", name, err)
 	}
 	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+quoted+onCluster); err != nil {
-		tb.Fatalf("create database: %v", err)
+		return env, nil, fmt.Errorf("create database %s: %w", name, err)
 	}
-	tb.Cleanup(func() {
-		if _, err := admin.ExecContext(context.Background(), drop); err != nil {
-			tb.Logf("drop database %s: %v", name, err)
-		}
-	})
-
 	dbEnv := env
 	var err error
 	if dbEnv.DSN, err = dsnOf(env.DSN, name); err != nil {
-		tb.Fatalf("parse DSN: %v", err)
+		return env, nil, fmt.Errorf("parse DSN: %w", err)
 	}
 
-	return dbEnv, Open(tb, dbEnv)
+	return dbEnv, func() error {
+		if _, err := admin.ExecContext(context.WithoutCancel(ctx), drop); err != nil {
+			return fmt.Errorf("drop database %s: %w", name, err)
+		}
+
+		return nil
+	}, nil
 }
 
 // dsnOf returns dsn with the database replaced.

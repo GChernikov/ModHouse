@@ -713,8 +713,9 @@ examples/
   standalone/           consumer repo without Go: GitLab CI + GitHub Actions, docker-compose (v0.2)
 testdata/shop/          the module shop of the integration and e2e tests (every dump kind,
                         tests/); its SQL has the placeholders of chtest.Env.SQL
-e2e/                    CLI e2e (build tag e2e): a generated project in single and cluster
-                        topology; examples/shop unchanged on a cluster
+e2e/                    CLI e2e (build tag e2e): testscript scripts in testdata/*.txtar in
+                        single and cluster topology, the faults of the contract, and
+                        examples/shop unchanged on a cluster
 architecture_test.go    the import rules below
 docs/
 ```

@@ -4,6 +4,7 @@ package e2e_test
 
 import (
 	"bytes"
+	"context"
 	"net/url"
 	"os"
 	"os/exec"
@@ -28,13 +29,12 @@ func TestExampleShop(t *testing.T) {
 	if !env.IsCluster() {
 		t.Skip("examples/shop is written for a cluster")
 	}
-	p := &project{t: t, bin: binary(t), env: env}
 	dir, err := filepath.Abs(exampleDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.dir = dir
-	d := p.database()
+	dbEnv, _ := chtest.NewDatabase(t, env)
+	d := &target{t: t, bin: binary(t), dir: dir, env: dbEnv}
 	d.config = exampleConfig(t, dir, filepath.Join(dir, "modules"), d)
 
 	d.ok("lint")
@@ -136,7 +136,7 @@ func exampleConfig(t *testing.T, dir, modules string, d *target) string {
 	for old, repl := range map[string]string{
 		"dsn: clickhouse://default:shop@localhost:19000/shop": "dsn: " + d.env.DSN,
 		"http_url: http://localhost:18123":                    "http_url: " + d.env.HTTPURL,
-		"CH_DB: shop":                                         "CH_DB: " + d.name(),
+		"CH_DB: shop":                                         "CH_DB: " + d.env.Database(),
 		"CH_PASSWORD: shop":                                   "CH_PASSWORD: " + password,
 		"modules_dir: modules":                                "modules_dir: " + modules,
 	} {
@@ -151,4 +151,43 @@ func exampleConfig(t *testing.T, dir, modules string, d *target) string {
 	}
 
 	return path
+}
+
+// target is a database the binary works on, with the modhouse.yaml of the example.
+type target struct {
+	t      *testing.T
+	bin    string
+	dir    string
+	env    chtest.Env
+	config string
+}
+
+// ok runs the binary in the example's directory, requires exit 0 and returns its
+// output.
+func (d *target) ok(args ...string) string {
+	d.t.Helper()
+	cmd := exec.CommandContext(context.Background(), d.bin, append([]string{"--config", d.config}, args...)...)
+	cmd.Dir = d.dir
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "MODHOUSE_") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		d.t.Fatalf("modhouse %s: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(args, " "), err, stdout.String(),
+			stderr.String())
+	}
+
+	return stdout.String() + stderr.String()
+}
+
+func contains(t *testing.T, out string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(out, w) {
+			t.Fatalf("output does not contain %q:\n%s", w, out)
+		}
+	}
 }
