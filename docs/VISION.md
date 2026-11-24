@@ -44,7 +44,7 @@ domains in one database — whatever the ingestion technology.
 
 | Pillar | Contents |
 |---|---|
-| **Ownership** (key feature) | modules with `depends_on`, unique object names, no writes to other modules' objects, layer dependency check, private modules, optional prefixes, module sets per environment |
+| **Ownership** (key feature) | modules with `depends_on`, unique object names, no writes to other modules' objects, layer dependency check, public objects of a module, optional prefixes, module sets per environment |
 | **Proof** | desired state (`schema/`) + human-written migrations; the tool proves `schema(base) + migrations(head) == schema(head)` |
 | **Reality** | `verify` (missing / extra / all replicas / DDL), drift gate before install, `dump` + `adopt` for existing databases |
 | **ClickHouse correctness** | cluster topology, replicated state, quorum, ordering by the object graph, idempotent DDL, external-engine handling, dry-run |
@@ -101,7 +101,7 @@ In scope:
 - Lifecycle of ClickHouse objects: tables, views, materialized and refreshable
   materialized views, dictionaries, external engine tables.
 - Desired state plus versioned migrations, including SQL backfills.
-- Modules with dependencies, ownership, visibility, selective installation.
+- Modules with dependencies, ownership, public objects, selective installation.
 - Static validation without a database.
 - Data-driven tests: smoke, contracts, scenarios, layer dependencies, consistency.
 - Cluster awareness and verification on all replicas.
@@ -138,7 +138,7 @@ Typical modules in a ClickHouse-based system and how modhouse protects them:
 | Risk / antifraud features | broken aggregation leads to wrong decisions | contracts as the service interface |
 | Product analytics | another team creates a table with the same name | `unique_object_names`, prefixes |
 | Logs / observability | heavy logs changed "on the way" | separate module; layer check |
-| DS / ML sandbox | production reports depend on an experiment | `visibility: private` |
+| DS / ML sandbox | production reports depend on an experiment | `public: []` |
 
 ## Positioning
 

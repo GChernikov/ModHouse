@@ -569,7 +569,8 @@ func TestAllow(t *testing.T) {
 	}
 }
 
-// TestOwnership: module_visibility refuses a dependency on a private module;
+// TestOwnership: module_visibility refuses a dependency on a module with no public
+// object and a public name the module does not declare;
 // no_foreign_writes refuses a statement that changes an object of another module (of
 // its schema files or created by its migrations, unqualified or in the database
 // variable), not one of another database nor its own.
@@ -577,7 +578,8 @@ func TestOwnership(t *testing.T) {
 	p := load(t, fstest.MapFS{
 		"core/schema/t.sql":                    file("CREATE TABLE IF NOT EXISTS t (id UInt8) ENGINE = Memory"),
 		"core/migrations/20260101000000_x.sql": file("CREATE TABLE IF NOT EXISTS tmp (id UInt8) ENGINE = Memory"),
-		"priv/module.yaml":                     file("visibility: private\n"),
+		"priv/module.yaml":                     file("public: []\n"),
+		"core/module.yaml":                     file("public: [t, tmp, nope]\n"),
 		"priv/migrations/20260101000001_y.sql": file("SELECT 1"),
 		"rep/module.yaml":                      file("depends_on: [core, priv]\n"),
 		"rep/schema/r.sql":                     file("CREATE TABLE IF NOT EXISTS r (id UInt8) ENGINE = Memory"),
@@ -593,6 +595,7 @@ func TestOwnership(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s:%d %s %s", path.Base(v.Path), v.Line, v.Rule, strings.Fields(v.Message)[2]))
 	}
 	want := []string{
+		"module.yaml:0 module_visibility nope,",
 		"20260101000002_z.sql:1 no_foreign_writes t",
 		"20260101000002_z.sql:2 no_foreign_writes t",
 		"20260101000002_z.sql:5 no_foreign_writes tmp",

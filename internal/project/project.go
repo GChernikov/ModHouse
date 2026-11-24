@@ -176,14 +176,6 @@ const (
 	MultiModule  Layout = "multi"
 )
 
-// Visibility of a module.
-type Visibility string
-
-const (
-	Public  Visibility = "public"
-	Private Visibility = "private"
-)
-
 // Project is a loaded project.
 type Project struct {
 	Layout  Layout
@@ -203,12 +195,15 @@ func (p *Project) Module(name string) *Module {
 
 // Module is one module of the project.
 type Module struct {
-	Name       string
-	Dir        string // path in the fs.FS; "." for a single-module project at the root
-	Manifest   string // path of module.yaml, "" when absent
-	DependsOn  []string
-	Prefix     string
-	Visibility Visibility
+	Name      string
+	Dir       string // path in the fs.FS; "." for a single-module project at the root
+	Manifest  string // path of module.yaml, "" when absent
+	DependsOn []string
+	Prefix    string
+	// Public are the objects other modules may read (module.yaml public), when
+	// HasPublic; without the key every object is public. `public: []` closes the module.
+	Public    []string
+	HasPublic bool
 	// Layer is the layer of the module's objects whose names have no layer prefix
 	// (modhouse.yaml layers); "" none.
 	Layer string

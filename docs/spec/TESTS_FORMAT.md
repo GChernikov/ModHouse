@@ -190,9 +190,10 @@ every version. `schema refresh` proves the same graph against the server
 - Allowed modules for module M = M + transitive `depends_on`.
 - A dependency on an object of a non-allowed module → failure:
   `layer violation: object X (module A) depends on Y owned by B — not declared in depends_on`.
-- A dependency on an object of another module with `visibility: private` → failure
-  `layer violation: object X (module A) depends on Y owned by private module B` (in
-  addition to the static `module_visibility` rule).
+- A dependency on an object of another module that its `public` list (module.yaml) does
+  not name → failure `layer violation: object X (module A) depends on Y owned by B — not
+  in the public list of B`. Without the list every object of B is public; `public: []`
+  closes B (and the static `module_visibility` refuses a `depends_on` of it).
 - One test case per object of the module that has dependencies: `layer/<object>`.
 
 ## verify

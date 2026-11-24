@@ -211,7 +211,9 @@ ALTER TABLE …
   Ask the owner for a change, or move the object (rule `no_foreign_writes`: a statement
   of a module, a migration or the `TO` of a materialized view, changes only its own
   objects).
-- A `private` module may use others; nobody may depend on it (rule
+- A module may list what other modules read: `public: [orders_v]` in its module.yaml
+  (`modhouse test` fails a read of another object, rule `module_dependencies`).
+  `public: []` makes it private: it may use others, nobody may depend on it (rule
   `module_visibility`).
 - A new migration that destroys data — `DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, a table
   created again — says so: `-- +modhouse allow destructive_change: <reason>` on the line

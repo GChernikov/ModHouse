@@ -10,21 +10,32 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// moduleVisibility: no module depends on a private module (module.yaml visibility:
-// private): its objects are its own, read by no other module.
+// moduleVisibility: the public list of a module (module.yaml public) names objects of
+// the module, and no module depends on a module whose list is empty (a private module:
+// its objects are its own, read by no other module). module_dependencies checks the
+// reads of the objects of other modules against the lists.
 type moduleVisibility struct{}
 
 func (moduleVisibility) Name() string { return "module_visibility" }
 
 func (moduleVisibility) Check(c *Context) []Violation {
+	owners := c.owners()
 	var out []Violation
 	for _, m := range c.Project.Modules {
-		for _, d := range m.DependsOn {
-			if dep := c.Project.Module(d); dep != nil && dep.Visibility == project.Private {
+		for _, name := range m.Public {
+			if owners[name] != m.Name {
 				out = append(out, Violation{
 					Module: m.Name, Path: modulePath(m),
-					Message: fmt.Sprintf("%s depends on private module %s: make %s public, or move what %s needs "+
-						"out of it", m.Name, d, d, m.Name),
+					Message: fmt.Sprintf("public lists %s, which is not an object of module %s", name, m.Name),
+				})
+			}
+		}
+		for _, d := range m.DependsOn {
+			if dep := c.Project.Module(d); dep != nil && dep.HasPublic && len(dep.Public) == 0 {
+				out = append(out, Violation{
+					Module: m.Name, Path: modulePath(m),
+					Message: fmt.Sprintf("%s depends on %s, which has no public object (public: []): list in %s "+
+						"what %s reads, or move it out of %s", m.Name, d, d, m.Name, d),
 				})
 			}
 		}

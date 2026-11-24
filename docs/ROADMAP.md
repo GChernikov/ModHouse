@@ -620,7 +620,14 @@ which makes the levels and codes of the rules a public contract.
     default database of its user). `dict_query_qualified` reads the schema files: the
     canonical DDL of the lock drops the own database, and on it the rule reported the
     qualified query of `examples/shop`. No new finding in `examples/shop` and the corpus
-    (no dictionary with `QUERY`, no refreshable view, one Kafka table).
+    (no dictionary with `QUERY`, no refreshable view, one Kafka table). The golden
+    project `layers` has a true finding: two views export the target of a refreshable
+    view without `APPEND` into Kafka.
+  - **Done 2026-11-24 (public objects):** `public:` replaces `visibility` (decided
+    2026-11-24: one key; `public: []` is a private module, the old key is refused with
+    a hint). `module_dependencies` fails a read of an object of another module that
+    its list does not name; `module_visibility` refuses a listed name the module does
+    not declare and a `depends_on` of a module with `public: []`.
 
 ### v0.1 integration — modhouse called by programs (before the v0.1.0 release)
 

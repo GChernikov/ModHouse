@@ -103,7 +103,7 @@ func isModuleDir(fsys fs.FS, dir string) (bool, error) {
 }
 
 func loadModule(fsys fs.FS, dir, defaultName string) (*project.Module, error) {
-	m := &project.Module{Name: defaultName, Dir: dir, Visibility: project.Public}
+	m := &project.Module{Name: defaultName, Dir: dir}
 	if err := readManifest(fsys, m); err != nil {
 		return nil, err
 	}
@@ -130,14 +130,14 @@ func loadModule(fsys fs.FS, dir, defaultName string) (*project.Module, error) {
 }
 
 type manifest struct {
-	Name       string             `yaml:"name"`
-	DependsOn  []string           `yaml:"depends_on"`
-	Prefix     string             `yaml:"prefix"`
-	Visibility project.Visibility `yaml:"visibility"`
-	Layer      string             `yaml:"layer"`
+	Name      string    `yaml:"name"`
+	DependsOn []string  `yaml:"depends_on"`
+	Prefix    string    `yaml:"prefix"`
+	Public    *[]string `yaml:"public"`
+	Layer     string    `yaml:"layer"`
 }
 
-var manifestKeys = []string{"name", "depends_on", "prefix", "visibility", "layer"}
+var manifestKeys = []string{"name", "depends_on", "prefix", "public", "layer"}
 
 func readManifest(fsys fs.FS, m *project.Module) error {
 	p := path.Join(m.Dir, project.ManifestFile)
@@ -158,6 +158,10 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 		return fmt.Errorf("%s: %w", p, err)
 	}
 	for k := range keys {
+		if k == "visibility" {
+			return fmt.Errorf("%w: %s: visibility is replaced by public, the list of the objects other modules "+
+				"may read (public: [] for a private module)", errInvalidManifest, p)
+		}
 		if !slices.Contains(manifestKeys, k) && !strings.HasPrefix(k, "x-") {
 			return fmt.Errorf("%w: %s: unknown key %q", errInvalidManifest, p, k)
 		}
@@ -173,12 +177,8 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 	m.DependsOn = mf.DependsOn
 	m.Prefix = mf.Prefix
 	m.Layer = mf.Layer
-	switch mf.Visibility {
-	case "":
-	case project.Public, project.Private:
-		m.Visibility = mf.Visibility
-	default:
-		return fmt.Errorf("%w: %s: visibility must be public or private, got %q", errInvalidManifest, p, mf.Visibility)
+	if mf.Public != nil {
+		m.Public, m.HasPublic = *mf.Public, true
 	}
 
 	return nil

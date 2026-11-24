@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/graph"
-	"github.com/gchernikov/modhouse/internal/project"
 )
 
 // Inventory is the part of the project model that database-level checks need
@@ -17,8 +16,9 @@ type Inventory struct {
 	// Owners maps every object declared in schema/ of any module (skipped or not) to its
 	// module.
 	Owners map[string]string `json:"owners"`
-	// Private are the modules with visibility: private.
-	Private map[string]bool `json:"private,omitempty"`
+	// Public are the objects other modules may read, of the modules that list them
+	// (module.yaml public; an empty list closes the module).
+	Public map[string][]string `json:"public,omitempty"`
 }
 
 // InventoryModule is a selected module.
@@ -45,10 +45,10 @@ func (e *Engine) Inventory(opts ...RunOption) (*Inventory, error) {
 		return nil, err
 	}
 	r := &run{e: e, ro: ro, p: p, order: order}
-	inv := &Inventory{Owners: make(map[string]string), Private: make(map[string]bool)}
+	inv := &Inventory{Owners: make(map[string]string), Public: make(map[string][]string)}
 	for _, m := range p.Modules {
-		if m.Visibility == project.Private {
-			inv.Private[m.Name] = true
+		if m.HasPublic {
+			inv.Public[m.Name] = append([]string{}, m.Public...)
 		}
 		for _, n := range r.declaredNames(m) {
 			if _, ok := inv.Owners[n]; !ok {

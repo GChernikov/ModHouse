@@ -129,7 +129,7 @@ for development and staging, not production).
 
 ## What goose does not have
 
-- **Modules** with `depends_on`, prefixes and visibility, in one project.
+- **Modules** with `depends_on`, prefixes and public objects, in one project.
 - **`schema/` and `schema.lock`**: the current schema as files; a fresh database is
   installed from them, not by replaying every migration; `modhouse check consistency`
   proves that `schema(base) + migrations == schema(HEAD)`.

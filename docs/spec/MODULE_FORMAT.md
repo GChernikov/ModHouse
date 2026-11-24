@@ -50,7 +50,7 @@ Only `.sql` files are read from `schema/` and `migrations/`. Other files are ign
 name: reports            # string; default: directory name; must be unique in the project
 depends_on: [core]       # list of module names; default: []
 prefix: ""               # string; default: "" (no prefix rule)
-visibility: public       # public | private; default: public
+public: [orders_v]       # objects other modules may read; default: every object
 layer: core              # a layer of modhouse.yaml layers.order; default: none
 ```
 
@@ -59,7 +59,7 @@ layer: core              # a layer of modhouse.yaml layers.order; default: none
 | `name` | duplicate names → error |
 | `depends_on` | unknown module → error; cycles → error |
 | `prefix` | if non-empty, every object declared in `schema/` must start with it (rule `module_prefix`) |
-| `visibility` | `private`: the module may depend on others, no module may depend on it (rule `module_visibility`) |
+| `public` | the objects other modules may read; without the key every object is public. `modhouse test` fails an object of another module that reads one not listed (`module_dependencies`). `public: []` makes the module private: it may depend on others, no module may depend on it. A listed name that is not an object of the module, and a `depends_on` of a module with `public: []`, are violations of rule `module_visibility`. The former key `visibility` is refused with this hint |
 | `layer` | the layer of the module's objects whose names have no layer prefix (CONFIG.md, `layers`; rule `layer_order`); a layer not in `layers.order` → violation |
 
 Unknown keys that do not start with `x-` → error (as in `modhouse.yaml`). Conditions for

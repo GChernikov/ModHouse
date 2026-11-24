@@ -25,7 +25,7 @@ func TestLoadMultiModule(t *testing.T) {
 		"core/schema/.hidden/h.sql":                 file("ignored"),
 		"core/schema/root.sql":                      file("r"),
 		"core/schema.lock":                          file("version: 6\n"),
-		"reports/module.yaml":                       file("name: rep\ndepends_on: [core]\nvisibility: private\n"),
+		"reports/module.yaml":                       file("name: rep\ndepends_on: [core]\npublic: []\n"),
 		"reports/migrations/20260101000000_.sql":    file("SELECT 1"),
 		"reports/migrations/20260101000001_a.b.sql": file("SELECT 2"),
 		"reports/migrations/bad.sql":                file("SELECT 3"),
@@ -43,7 +43,7 @@ func TestLoadMultiModule(t *testing.T) {
 	}
 
 	core := p.Module("core")
-	if core == nil || core.Prefix != "core_" || core.Visibility != project.Public || !core.HasSchema || !core.HasLock {
+	if core == nil || core.Prefix != "core_" || core.HasPublic || !core.HasSchema || !core.HasLock {
 		t.Fatalf("core: %+v", core)
 	}
 	files := make([]string, 0, 4)
@@ -62,7 +62,7 @@ func TestLoadMultiModule(t *testing.T) {
 	}
 
 	rep := p.Module("rep")
-	if rep == nil || rep.Dir != "reports" || rep.Visibility != project.Private || !reflect.DeepEqual(rep.DependsOn, []string{"core"}) {
+	if rep == nil || rep.Dir != "reports" || !rep.HasPublic || len(rep.Public) != 0 || !reflect.DeepEqual(rep.DependsOn, []string{"core"}) {
 		t.Fatalf("reports: %+v", rep)
 	}
 	if len(rep.Migrations) != 3 {
@@ -107,7 +107,7 @@ func TestLoadErrors(t *testing.T) {
 		"unknown key": {fstest.MapFS{"a/module.yaml": file("deps: [b]\n")}, `a/module.yaml: unknown key "deps"`},
 		"bad yaml":    {fstest.MapFS{"a/module.yaml": file("name: [\n")}, "a/module.yaml"},
 		"bad type":    {fstest.MapFS{"a/module.yaml": file("depends_on: core\n")}, "a/module.yaml"},
-		"visibility":  {fstest.MapFS{"a/module.yaml": file("visibility: secret\n")}, "visibility must be public or private"},
+		"visibility":  {fstest.MapFS{"a/module.yaml": file("visibility: private\n")}, "visibility is replaced by public"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

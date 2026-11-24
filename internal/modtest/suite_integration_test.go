@@ -31,7 +31,8 @@ type project struct {
 // oldAnalyzerFiles turn the analyzer off.
 var oldAnalyzerFiles = []string{"reports/schema/03_view/report_old.sql", "bad/schema/04_mv/bad_old_mv.sql"}
 
-// newProject builds modules core, reports (depends on core), secret (private) and bad
+// newProject builds modules core, reports (depends on core and secret), secret (only
+// secret_pub public) and bad
 // (no depends_on) and creates their schema with plain SQL, without modhouse.
 func newProject(t *testing.T) *project {
 	t.Helper()
@@ -72,8 +73,9 @@ checks:
 		"core/tests/scenarios/basic/expected/names.json":  `[["a"], ["b"]]`,
 		"core/tests/scenarios/basic/expected/scores.json": `[{"id": 1, "score": 1.5}, {"id": 2, "score": 2}]`,
 		"core/tests/scenarios/failing.yml":                "checks:\n  - {name: wrong, query: SELECT 1, expected: \"2\"}\n",
-		"secret/module.yaml":                              "visibility: private\n",
+		"secret/module.yaml":                              "public: [secret_pub]\n",
 		"secret/schema/01_table/secret_t.sql":             "CREATE TABLE IF NOT EXISTS secret_t@on (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"secret/schema/01_table/secret_pub.sql":           "CREATE TABLE IF NOT EXISTS secret_pub@on (id UInt64) ENGINE = MergeTree ORDER BY id",
 		"reports/module.yaml":                             "depends_on: [core, secret]\n",
 		"reports/schema/01_table/daily.sql":               "CREATE TABLE IF NOT EXISTS daily@on (id UInt64, name String) ENGINE = MergeTree ORDER BY id",
 		"reports/schema/03_view/report_p.sql":             "CREATE OR REPLACE VIEW report_p@on AS SELECT id FROM users_v WHERE id > {min:UInt64}",
@@ -81,6 +83,7 @@ checks:
 		"reports/schema/03_view/report_nested.sql": "CREATE OR REPLACE VIEW report_nested@on AS " +
 			"SELECT id FROM users_p32(from = {from:UInt64} - 100)",
 		"reports/schema/03_view/report_secret.sql": "CREATE OR REPLACE VIEW report_secret@on AS SELECT id FROM secret_t",
+		"reports/schema/03_view/report_pub.sql":    "CREATE OR REPLACE VIEW report_pub@on AS SELECT id FROM secret_pub",
 		// A query that turns the analyzer off cannot be explained by 25.x: skipped there.
 		"reports/schema/03_view/report_old.sql": "CREATE OR REPLACE VIEW report_old@on AS SELECT id FROM users " +
 			"SETTINGS allow_experimental_analyzer = 0",
@@ -182,7 +185,7 @@ func TestSuite(t *testing.T) {
 		"core/scenario/basic/count", "core/scenario/basic/rows", "core/scenario/basic/rows file",
 		"core/scenario/basic/json", "core/scenario/basic/dict",
 		"core/layer/users_dict", "core/layer/users_v",
-		"reports/layer/daily_mv", "reports/layer/report_p", "reports/layer/report_nested", "bad/smoke/bad_v",
+		"reports/layer/daily_mv", "reports/layer/report_p", "reports/layer/report_pub", "reports/layer/report_nested", "bad/smoke/bad_v",
 	}
 	if p.oldAnalyzer {
 		pass = append(pass, "reports/layer/report_old")
@@ -201,7 +204,7 @@ func TestSuite(t *testing.T) {
 		"bad/layer/bad_dict":              "depends on users_dict owned by core",
 		"bad/layer/bad_mv":                "depends on users owned by core",
 		"bad/layer/bad_old_mv":            "depends on users owned by core",
-		"reports/layer/report_secret":     "private module secret",
+		"reports/layer/report_secret":     "not in the public list of secret",
 	}
 	if !p.oldAnalyzer {
 		delete(fail, "bad/layer/bad_old_mv")

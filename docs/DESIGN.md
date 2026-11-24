@@ -64,8 +64,9 @@ in [ROADMAP.md](ROADMAP.md).
 
 - A project is a `modules_dir` with one or more modules. A directory without
   `module.yaml` and without sub-modules is one implicit module (level 0).
-- A module has `name`, `depends_on`, optional `prefix`, `visibility` (`public` |
-  `private`), `schema/`, `migrations/`, `tests/`.
+- A module has `name`, `depends_on`, optional `prefix`, `public` (the objects
+  other modules may read; every one without it, none with `public: []`), `schema/`,
+  `migrations/`, `tests/`.
 - Install order: topological sort of `depends_on` (DFS), name as tie-breaker.
 - Module sets (`module_sets` in config) select modules per environment; dependencies
   are added automatically.
@@ -153,7 +154,7 @@ rule never stops a deploy.
 | `dict_query_qualified` | warning | every table in the `QUERY` of a ClickHouse source of a dictionary names its database (the schema files: the canonical DDL drops the own database): the server looks an unqualified one up in the default database of the user of the source, also with `DB`, so the dictionary loads only for a user whose default database matches (SERVER_FACTS addendum 2026-11-24). `TABLE` without `DB` is the dictionary's database |
 | `naming` | disabled | names match the pattern of `naming` in the config for their engine, else role (stream, raw), else kind, after the module prefix; a name with the pattern of something the object is not is refused; the built-in standard (`recommended`) or own patterns (nothing without patterns; not applied to the base of a scratch install) |
 | `layer_order` | disabled | with `layers` in the config: an object reads only the layers its own may read (its own and earlier ones, or `reads`), by the references of `schema.lock` the server confirmed; the layer from the role (source, sink, pass-through: from the engine and the confirmed writes), the confirmed target of a view, the layer prefix after the kind prefix, or the module (`layer:`); unconfirmed references skipped with a note (docs/research/DWH_LAYERS.md) |
-| `module_visibility` | error | nobody depends on a `private` module |
+| `module_visibility` | error | the `public` list of a module names its own objects, and nobody depends on a module with `public: []` (a private module); `module_dependencies` checks the reads against the lists |
 | `no_foreign_writes` | error | the statements of a module (schema files and migrations) do not `CREATE`, `CREATE ... TO`, `ALTER`, `DROP`, `TRUNCATE`, `INSERT`, `DELETE`, `UPDATE`, `RENAME`, `EXCHANGE`, `ATTACH` / `DETACH` objects of other modules (of their schema files, else created by their migrations); other databases are not checked |
 | `destructive_change` | error | with `--base-ref`: the Up sections of the migrations added since the ref that drop a table (not a view), drop a column, truncate or create a table again carry `-- +modhouse allow destructive_change: <reason>`; `install` does not refuse, `plan` lists them |
 
@@ -167,7 +168,8 @@ find a reference: what they use of an object is what the server told `schema ref
 canonical DDL (TTL, engine settings, COMMENT).
 
 Database-level (run by `modhouse test` after install): `module_dependencies` (default
-level error), objects read only from own module and declared dependencies. `layer_order`
+level error), objects read only from own module and declared dependencies, and of those
+only the objects their `public` list names. `layer_order`
 checks the layers.
 
 Validation is deterministic (topological order, name tie-breaker), collects all

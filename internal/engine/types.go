@@ -7,12 +7,11 @@ import (
 
 // Project model, read from the modules fs.FS (docs/spec/MODULE_FORMAT.md).
 type (
-	Project    = project.Project
-	Module     = project.Module
-	File       = project.File
-	Migration  = project.Migration
-	Layout     = project.Layout
-	Visibility = project.Visibility
+	Project   = project.Project
+	Module    = project.Module
+	File      = project.File
+	Migration = project.Migration
+	Layout    = project.Layout
 )
 
 // Replicas tells where an object exists in cluster topology.

@@ -202,7 +202,8 @@ func (r *runner) module(ctx context.Context, mr *ModuleReport, m engine.Inventor
 }
 
 // layers checks that every object of the module depends only on objects of the module
-// and of its transitive depends_on, and on no object of another private module. The
+// and of its transitive depends_on, and of those only on the objects their public list
+// names (module.yaml public; every object without one). The
 // dependencies are the references of the object graph (docs/spec/TESTS_FORMAT.md,
 // "Layer dependencies"); an object with a reference the graph cannot resolve (declared
 // opaque) is skipped with the reason.
@@ -221,9 +222,9 @@ func (r *runner) layers(m engine.InventoryModule, g *ddl.Graph) []Case {
 			case !slices.Contains(m.Allowed, owner):
 				problems = append(problems, fmt.Sprintf("layer violation: object %s (module %s) depends on %s owned "+
 					"by %s — not declared in depends_on", obj, m.Name, dep, owner))
-			case r.inv.Private[owner]:
+			case !r.exposes(owner, dep):
 				problems = append(problems, fmt.Sprintf("layer violation: object %s (module %s) depends on %s owned "+
-					"by private module %s", obj, m.Name, dep, owner))
+					"by %s — not in the public list of %s", obj, m.Name, dep, owner, owner))
 			}
 		}
 		k := Case{Name: "layer/" + obj, Failure: strings.Join(problems, "\n")}
@@ -237,4 +238,11 @@ func (r *runner) layers(m engine.InventoryModule, g *ddl.Graph) []Case {
 	}
 
 	return out
+}
+
+// exposes reports whether module owner lets other modules read its object name.
+func (r *runner) exposes(owner, name string) bool {
+	public, ok := r.inv.Public[owner]
+
+	return !ok || slices.Contains(public, name)
 }
