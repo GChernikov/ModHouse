@@ -15,19 +15,58 @@ Status: specification. Each command is marked with the release that introduces i
 |---|---|---|
 | `--config PATH` | `MODHOUSE_CONFIG` | config file (default `./modhouse.yaml`) |
 | `--dsn DSN` | `MODHOUSE_DSN` | overrides `connection` |
-| `--format F` | | output format; allowed values per command below; default `text`. A value the command does not support is a usage error (exit 1); `unlock` prints text only |
+| `--format F` | `MODHOUSE_FORMAT` | `text` \| `json`, for every command; default `text`; anything else is a usage error (exit 1), printed as text |
+| `--report json=PATH` | | also write the JSON document ("Output") to PATH, with either format and on a failure too (repeatable) |
 | `--log-level L` | `MODHOUSE_LOG_LEVEL` | `debug` \| `info` \| `warning` \| `error` (`warn` is `warning`; any case); default `info`; anything else, `info+2` included, is a usage error |
 | `--log-format F` | `MODHOUSE_LOG_FORMAT` | `text` \| `json`; default `text` |
 
 Precedence: flags > `MODHOUSE_*` env > file > defaults (CONFIG.md).
 
-Logs go to stderr; command results to stdout. At `info` level the tool prints progress
+Logs go to stderr; command results to stdout ("Output"). At `info` level the tool prints progress
 lines per module, schema object, migration and the tail with the outcome
 (`applied`, `skipped`, `recorded`). `debug` adds every executed statement.
 
 Connection: `connection.dial_timeout` (CONFIG.md, default 5s) bounds connect + ping;
 failure → exit 1. There is no statement timeout by default; ClickHouse settings such as
 `max_execution_time` can be set in `connection.settings`.
+
+## Output
+
+Three channels: stdout holds the result only, stderr the logs and diagnostics, the exit
+code the outcome. With `--format text` stdout is the text of the result; the final error
+goes to stderr as `error: …` and, for an error of the server with a known code, `hint: …`.
+
+With `--format json` stdout holds exactly one JSON document for every outcome of every
+command: success, findings, an error, an error of usage (an unknown command or flag, a
+missing value, a bad `--log-level`, wherever `--format json` stands among the arguments).
+The final error is in the document and on stderr. Help (`--help`, `help`, a command group
+without a command) and shell completion print text of their own.
+
+```json
+{
+  "format_version": 1,
+  "command": "check consistency",
+  "ok": false,
+  "run_id": "3f9a0c1b2d4e",
+  "result": {},
+  "error": {"message": "…", "hint": "…"},
+  "messages": [],
+  "steps": []
+}
+```
+
+- `format_version`: incremented by a change that is not an addition.
+- `command`: the command path without `modhouse`; empty when no command was found.
+- `ok`: the exit code is 0.
+- `run_id`: 12 hex digits, one per run; the last part of the owner of the lock
+  (`host:pid:run_id`, STATE_TABLES.md).
+- `result`: the report of the command, `null` when it stopped before one; the JSON of each
+  command below is this field.
+- `error`: `null` on success; `message` and `hint` (empty fields omitted).
+- `messages`, `steps`: lists, filled by later stages of M1.
+
+`--report json=PATH` writes the same document to a file: a readable text log and a
+machine artifact from one run. A report that cannot be written is an error of the run.
 
 ## Module selection flags
 
@@ -680,7 +719,8 @@ Modules with changed files since `REF` plus their transitive dependants, in inst
 modhouse version
 ```
 
-Prints the version of the binary (`dev` for a build without release metadata).
+Prints the version of the binary (`dev` for a build without release metadata); JSON
+`{version}`.
 
 ## unlock — v0.1
 
@@ -688,4 +728,5 @@ Prints the version of the binary (`dev` for a build without release metadata).
 modhouse unlock
 ```
 
-Deletes the lock row unconditionally (after a crashed run). Prints the removed owner.
+Deletes the lock row unconditionally (after a crashed run). Prints the removed owner;
+JSON `{owner}`, empty when the lock was free.

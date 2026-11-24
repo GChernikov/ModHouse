@@ -12,7 +12,7 @@ import (
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := cli.Execute(ctx, cli.NewRootCommand())
+	code := cli.Execute(ctx, os.Args[1:])
 	stop()
 	os.Exit(code)
 }

@@ -24,7 +24,7 @@ func (a *app) dumpCommand() *cobra.Command {
 		Use:   "dump --module M",
 		Short: "Generate schema/ and schema.lock of a module from the live database",
 		Args:  cobra.NoArgs,
-		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *engine.Engine) error {
+		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			c, err := a.config()
 			if err != nil {
 				return err
@@ -37,7 +37,9 @@ func (a *app) dumpCommand() *cobra.Command {
 				return err
 			}
 
-			return a.output(cmd, d, func(w io.Writer) { printDump(w, d, out) })
+			a.output(d, func(w io.Writer) { printDump(w, d, out) })
+
+			return nil
 		}),
 	}
 	f := cmd.Flags()
@@ -72,9 +74,6 @@ func (a *app) diffCommand() *cobra.Command {
 		Short: "Compare the normalised DDL of two databases",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
 			c, err := a.config()
 			if err != nil {
 				return err
@@ -99,9 +98,7 @@ func (a *app) diffCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.output(cmd, rep, func(w io.Writer) { printDiff(w, rep) }); err != nil {
-				return err
-			}
+			a.output(rep, func(w io.Writer) { printDiff(w, rep) })
 			if !rep.OK() {
 				return findings(errDiff)
 			}
@@ -128,9 +125,6 @@ func (a *app) schemaCommand() *cobra.Command {
 		Short: "Regenerate schema/ and schema.lock: schema of REF + HEAD migrations, dumped",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
 			c, err := a.config()
 			if err != nil {
 				return err
@@ -159,11 +153,13 @@ func (a *app) schemaCommand() *cobra.Command {
 				}
 			}
 
-			return a.output(cmd, ds, func(w io.Writer) {
+			a.output(ds, func(w io.Writer) {
 				for i, d := range ds {
 					printDump(w, d, dirs[i])
 				}
 			})
+
+			return nil
 		},
 	}
 	refresh.Flags().StringSliceVar(&modules, "module", nil,

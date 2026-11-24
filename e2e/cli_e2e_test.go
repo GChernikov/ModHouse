@@ -248,7 +248,7 @@ func TestCLI(t *testing.T) {
 				} `json:"applied"`
 			} `json:"modules"`
 		}
-		if err := json.Unmarshal([]byte(a.ok("status", "--format", "json")), &st); err != nil {
+		if err := json.Unmarshal(result(t, a.ok("status", "--format", "json")), &st); err != nil {
 			t.Fatal(err)
 		}
 		if st.Mode != "managed" || len(st.Modules) != 2 || !st.Modules[1].Installed ||
@@ -366,7 +366,7 @@ func TestCLI(t *testing.T) {
 			} `json:"steps"`
 		}
 		code, stdout, _ := a.run("check", "--base-ref", "base", "--module", "reports", "--format", "json")
-		if err := json.Unmarshal([]byte(stdout), &checked); code != 0 || err != nil || len(checked.Steps) != 4 ||
+		if err := json.Unmarshal(result(t, stdout), &checked); code != 0 || err != nil || len(checked.Steps) != 4 ||
 			checked.Steps[3].Status != "ok" {
 			t.Fatalf("check --format json: exit %d %+v %v", code, checked, err)
 		}
@@ -470,4 +470,17 @@ func TestCLI(t *testing.T) {
 	}) {
 		return
 	}
+}
+
+// result is the result of the JSON document of a command (docs/spec/CLI.md, "Output").
+func result(t *testing.T, stdout string) json.RawMessage {
+	t.Helper()
+	var d struct {
+		Result json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &d); err != nil {
+		t.Fatalf("not a JSON document: %v\n%s", err, stdout)
+	}
+
+	return d.Result
 }

@@ -184,8 +184,8 @@ modhouse verify               # every object of schema/ is there, on every repli
 modhouse test --no-scenarios  # smoke, contracts, layer dependencies; no data touched
 ```
 
-`--format json` gives machine-readable results for `lint`, `test` and most other
-commands ([CLI](../spec/CLI.md)).
+`--format json` gives one machine-readable document for every command and outcome
+([CLI](../spec/CLI.md), "Output").
 
 ## Assertions beyond the formats
 

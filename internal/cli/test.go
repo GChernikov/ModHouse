@@ -27,9 +27,6 @@ func (a *app) testCommand() *cobra.Command {
 		Short: "Run smoke, contracts, scenarios and layer dependency checks against the installed modules",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
 			c, err := a.config()
 			if err != nil {
 				return err
@@ -53,9 +50,7 @@ func (a *app) testCommand() *cobra.Command {
 			}
 			rep, err := s.Execute(cmd.Context())
 			if rep != nil {
-				if oerr := a.output(cmd, rep, func(w io.Writer) { printTests(w, rep) }); oerr != nil {
-					return oerr
-				}
+				a.output(rep, func(w io.Writer) { printTests(w, rep) })
 			}
 			if err != nil {
 				return err
@@ -135,9 +130,6 @@ func (a *app) checkCommand() *cobra.Command {
 			"check consistency",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
 			env, closeAdmin, err := a.openCheckEnv(cmd.Context(), baseRef)
 			if err != nil {
 				return err
@@ -153,9 +145,7 @@ func (a *app) checkCommand() *cobra.Command {
 			}
 			rep, err := p.Check(cmd.Context())
 			if rep != nil {
-				if oerr := a.output(cmd, rep, func(w io.Writer) { printProject(w, rep) }); oerr != nil {
-					return oerr
-				}
+				a.output(rep, func(w io.Writer) { printProject(w, rep) })
 			}
 			switch {
 			case err != nil:
@@ -190,9 +180,6 @@ func (a *app) consistencyCommand() *cobra.Command {
 		Short: "Check schema(REF) + migrations(HEAD) == schema(HEAD) and schema.lock, per module",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
 			env, closeAdmin, err := a.openCheckEnv(cmd.Context(), baseRef)
 			if err != nil {
 				return err
@@ -206,9 +193,7 @@ func (a *app) consistencyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.output(cmd, rep, func(w io.Writer) { printConsistency(w, rep) }); err != nil {
-				return err
-			}
+			a.output(rep, func(w io.Writer) { printConsistency(w, rep) })
 			if !rep.OK() {
 				return findings(errConsistent)
 			}

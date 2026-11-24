@@ -56,6 +56,7 @@ type options struct {
 	adopt         AdoptConfig
 	allowRollback bool
 	appliedBy     string
+	runID         string
 	dump          DumpConfig
 	dumpRules     []ddl.Rule          // compiled dump.Replace, set by New
 	classes       ddl.ClassConfig     // of graph, set by New
@@ -76,6 +77,7 @@ func defaultOptions() options {
 		tables:    DefaultStateTables(),
 		lock:      DefaultLockConfig(),
 		appliedBy: host,
+		runID:     NewRunID(),
 		parallel:  DefaultParallel,
 	}
 }
@@ -253,6 +255,10 @@ func WithAllowRollback(allow bool) Option { return func(o *options) { o.allowRol
 // WithAppliedBy sets the identifier recorded with every state row; default the host
 // name.
 func WithAppliedBy(id string) Option { return func(o *options) { o.appliedBy = id } }
+
+// WithRunID sets the identifier of the run, the last part of the owner of the lock
+// (host:pid:run_id); default NewRunID per Engine.
+func WithRunID(id string) Option { return func(o *options) { o.runID = id } }
 
 // WithDump configures Dump and schema.lock.
 func WithDump(c DumpConfig) Option { return func(o *options) { o.dump = c } }

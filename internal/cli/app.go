@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -18,7 +17,11 @@ import (
 	"github.com/gchernikov/modhouse/internal/engine"
 )
 
-const formatText = "text"
+// The output formats (--format).
+const (
+	formatText = "text"
+	formatJSON = "json"
+)
 
 // app is the state shared by the commands of one invocation.
 type app struct {
@@ -27,6 +30,10 @@ type app struct {
 	configExplicit bool
 	logger         *slog.Logger
 	cfg            *config.Config
+	runID          string
+	format         string          // of the outcome (outputFormat), also on a usage error
+	result         any             // of the command (output)
+	text           func(io.Writer) // prints result as text
 }
 
 // logLevels are the values of --log-level: the four levels, and warn for warning.
@@ -106,21 +113,11 @@ func (a *app) engine(ctx context.Context, connect bool) (*engine.Engine, func(),
 	return eng, closeDB, nil
 }
 
-// The formats of commands besides text (checkFormat).
-var (
-	withJSON = []string{"json"}
-	textOnly []string
-)
-
-// engineRun is the RunE of a command that works with the Engine: the --format check
-// (text and formats), the Engine (connected to the database with connect), then fn.
-func (a *app) engineRun(connect bool, formats []string,
-	fn func(cmd *cobra.Command, eng *engine.Engine) error,
+// engineRun is the RunE of a command that works with the Engine: the Engine (connected
+// to the database with connect), then fn.
+func (a *app) engineRun(connect bool, fn func(cmd *cobra.Command, eng *engine.Engine) error,
 ) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, _ []string) error {
-		if err := a.checkFormat(formats...); err != nil {
-			return err
-		}
 		eng, done, err := a.engine(cmd.Context(), connect)
 		if err != nil {
 			return err
@@ -152,32 +149,8 @@ func modulesFS(c *config.Config) (fs.FS, error) {
 
 // engineOptions are the Engine options of the config and the logger of the CLI.
 func (a *app) engineOptions(c *config.Config, extra ...engine.Option) []engine.Option {
-	return slices.Concat(c.Options(), []engine.Option{engine.WithLogger(a.logger)}, extra)
-}
-
-// output prints v to the output of cmd as JSON or with text, depending on --format
-// (checked by the command before any work, checkFormat).
-func (a *app) output(cmd *cobra.Command, v any, text func(w io.Writer)) error {
-	w := cmd.OutOrStdout()
-	if a.flags.Format == formatText {
-		text(w)
-
-		return nil
-	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-
-	return enc.Encode(v)
-}
-
-// checkFormat fails early, before any work, for an unsupported --format.
-func (a *app) checkFormat(formats ...string) error {
-	if a.flags.Format == formatText || slices.Contains(formats, a.flags.Format) {
-		return nil
-	}
-
-	return fmt.Errorf("%w: --format %q is not supported by this command (use %s)", errUsage, a.flags.Format,
-		strings.Join(append([]string{formatText}, formats...), ", "))
+	return slices.Concat(c.Options(), []engine.Option{engine.WithLogger(a.logger), engine.WithRunID(a.runID)},
+		extra)
 }
 
 // selection holds the module selection flags (docs/spec/CLI.md, "Module selection

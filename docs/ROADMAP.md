@@ -692,6 +692,27 @@ changes before the release, while no released version has to stay compatible.
     gives the code and nothing else.
   - Accepted when a wrapper tells the main causes apart by `code` alone, on a real cluster
     with the connection cut in the middle of a migration.
+  - **Settled in the review of 2026-11-24:**
+    - One place per fact: a fact of a command is in `result`, and `messages` projects it
+      (one function per report: the only code that knows the reports, so the renderers of
+      M5 stay thin); the log carries only the facts no result has (an untested release, a
+      lock taken over, the probes). A fact is logged or reported, never both.
+    - The final error is `error` (why the run stopped, its `code`) and also the last entry
+      of `messages`, for the annotations of M5.
+    - One classification: every error has a `Code()`; the exit code follows from the code.
+    - `steps` are the journal events of the run (an option of the Engine of the command,
+      not of scratch engines), kept when the write to the journal fails.
+    - `unknown`: no answer after the statement was sent (a broken connection, a cancel, a
+      lost lock) or `TIMEOUT_EXCEEDED` (159, the server keeps running the task); any other
+      exception of the server is `failed`.
+    - Found on the way and fixed first: the error of a DSN that is not a URL repeated it
+      with the password; `database/sql` resent a statement whose connection broke after it
+      was sent (clickhouse-go answers `driver.ErrBadConn`), now the statements of a file
+      run on a connection of their own.
+    - For H16: the writes of the lock and the journal still go through the pool, and the
+      same retry can resend them.
+    - For M5: JUnit lists passed cases, which `messages` does not hold; settle there
+      whether they become `info` messages or JUnit reads the result of the tests.
 - **T. Tests as files** (decided 2026-11-23, right after M1: the fixtures of the e2e pin
   its output, and M2 onwards get them). The primary users work in SQL and CSV, so a test
   is a folder of ordinary files, with no format to learn. No format is copied one to one

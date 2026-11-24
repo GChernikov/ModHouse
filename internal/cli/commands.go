@@ -20,7 +20,7 @@ func (a *app) lintCommand() *cobra.Command {
 		Use:   "lint",
 		Short: "Check the files: project errors and rules (no database)",
 		Args:  cobra.NoArgs,
-		RunE: a.engineRun(false, withJSON, func(cmd *cobra.Command, eng *engine.Engine) error {
+		RunE: a.engineRun(false, func(cmd *cobra.Command, eng *engine.Engine) error {
 			opts := sel.options()
 			if baseRef != "" {
 				c, err := a.config()
@@ -37,9 +37,7 @@ func (a *app) lintCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.output(cmd, rep, func(w io.Writer) { printLint(w, rep) }); err != nil {
-				return err
-			}
+			a.output(rep, func(w io.Writer) { printLint(w, rep) })
 			if !rep.OK() {
 				return findings(fmt.Errorf("%w: %d error(s)", errValidation, rep.Errors()))
 			}
@@ -62,14 +60,14 @@ func (a *app) planCommand() *cobra.Command {
 		Use:   "plan",
 		Short: "Show what install (or adopt) would do; read-only",
 		Args:  cobra.NoArgs,
-		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *engine.Engine) error {
+		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			plan := eng.Plan
 			if adopt {
 				plan = eng.PlanAdopt
 			}
 			p, err := plan(cmd.Context(), appendIf(sel.options(), explain, engine.Explain())...)
 
-			return a.planResult(cmd, p, err, nil)
+			return a.planResult(p, err, nil)
 		}),
 	}
 	sel.add(cmd, true)
@@ -80,12 +78,10 @@ func (a *app) planCommand() *cobra.Command {
 	return cmd
 }
 
-// planResult prints a plan, also when it comes with findings, and returns err.
-func (a *app) planResult(cmd *cobra.Command, p *engine.Plan, err error, sql shownSQL) error {
+// planResult keeps a plan, also when it comes with findings, and returns err.
+func (a *app) planResult(p *engine.Plan, err error, sql shownSQL) error {
 	if p != nil {
-		if oerr := a.output(cmd, p, func(w io.Writer) { printPlan(w, p, sql) }); oerr != nil {
-			return oerr
-		}
+		a.output(p, func(w io.Writer) { printPlan(w, p, sql) })
 	}
 
 	return err
@@ -101,7 +97,7 @@ func (a *app) installCommand() *cobra.Command {
 		Use:   "install",
 		Short: "Install modules and apply pending migrations",
 		Args:  cobra.NoArgs,
-		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *engine.Engine) error {
+		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			opts := sel.options()
 			opts = appendIf(opts, dryRun, engine.DryRun())
 			opts = appendIf(opts, noVerify, engine.NoVerify())
@@ -109,7 +105,7 @@ func (a *app) installCommand() *cobra.Command {
 			opts = appendIf(opts, noLock, engine.NoLock())
 			p, err := eng.Install(cmd.Context(), opts...)
 
-			return a.planResult(cmd, p, err, shown(dryRun, showValues))
+			return a.planResult(p, err, shown(dryRun, showValues))
 		}),
 	}
 	sel.add(cmd, true)
@@ -152,13 +148,13 @@ func (a *app) adoptCommand() *cobra.Command {
 		Use:   "adopt",
 		Short: "Take over a database whose schema matches schema/ and schema.lock",
 		Args:  cobra.NoArgs,
-		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *engine.Engine) error {
+		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			opts := sel.options()
 			opts = appendIf(opts, noVerify, engine.NoVerify())
 			opts = appendIf(opts, noLock, engine.NoLock())
 			p, err := eng.Adopt(cmd.Context(), opts...)
 
-			return a.planResult(cmd, p, err, nil)
+			return a.planResult(p, err, nil)
 		}),
 	}
 	sel.add(cmd, true)
@@ -179,9 +175,6 @@ func (a *app) rollbackCommand() *cobra.Command {
 		Short: "Roll back VERSION and the newer versions of its module (default: the latest applied migration)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
 			var version int64
 			if from != "" {
 				v, err := parseVersion(from)
@@ -207,7 +200,9 @@ func (a *app) rollbackCommand() *cobra.Command {
 				return err
 			}
 
-			return a.output(cmd, p, func(w io.Writer) { printRollback(w, p.Steps, shown(dryRun, showValues)) })
+			a.output(p, func(w io.Writer) { printRollback(w, p.Steps, shown(dryRun, showValues)) })
+
+			return nil
 		},
 	}
 	f := cmd.Flags()
@@ -231,9 +226,6 @@ func (a *app) reapplyCommand() *cobra.Command {
 		Short: "Run Down of VERSION as applied, then Up of its current file",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.checkFormat("json"); err != nil {
-				return err
-			}
 			version, err := parseVersion(args[0])
 			if err != nil {
 				return err
@@ -251,7 +243,9 @@ func (a *app) reapplyCommand() *cobra.Command {
 				return err
 			}
 
-			return a.output(cmd, p, func(w io.Writer) { printReapply(w, p, shown(dryRun, showValues)) })
+			a.output(p, func(w io.Writer) { printReapply(w, p, shown(dryRun, showValues)) })
+
+			return nil
 		},
 	}
 	f := cmd.Flags()
@@ -269,14 +263,12 @@ func (a *app) verifyCommand() *cobra.Command {
 		Use:   "verify",
 		Short: "Check that the objects of schema/ exist on the expected replicas",
 		Args:  cobra.NoArgs,
-		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *engine.Engine) error {
+		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			rep, err := eng.Verify(cmd.Context(), sel.options()...)
 			if err != nil {
 				return err
 			}
-			if err := a.output(cmd, rep, func(w io.Writer) { printVerify(w, rep) }); err != nil {
-				return err
-			}
+			a.output(rep, func(w io.Writer) { printVerify(w, rep) })
 			if !rep.OK() {
 				return findings(errVerify)
 			}
@@ -295,13 +287,15 @@ func (a *app) statusCommand() *cobra.Command {
 		Use:   "status",
 		Short: "Show installed modules, applied and pending migrations",
 		Args:  cobra.NoArgs,
-		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *engine.Engine) error {
+		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			st, err := eng.Status(cmd.Context(), sel.options()...)
 			if err != nil {
 				return err
 			}
 
-			return a.output(cmd, st, func(w io.Writer) { printStatus(w, st) })
+			a.output(st, func(w io.Writer) { printStatus(w, st) })
+
+			return nil
 		}),
 	}
 	sel.add(cmd, false)
@@ -314,16 +308,21 @@ func (a *app) unlockCommand() *cobra.Command {
 		Use:   "unlock",
 		Short: "Delete the lock row unconditionally (after a crashed run)",
 		Args:  cobra.NoArgs,
-		RunE: a.engineRun(true, textOnly, func(cmd *cobra.Command, eng *engine.Engine) error {
+		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			owner, err := eng.Unlock(cmd.Context())
 			if err != nil {
 				return err
 			}
-			if owner == "" {
-				fprintf(cmd.OutOrStdout(), "the lock was free\n")
-			} else {
-				fprintf(cmd.OutOrStdout(), "removed the lock of %s\n", owner)
-			}
+			res := struct {
+				Owner string `json:"owner"` // of the removed lock; empty: the lock was free
+			}{owner}
+			a.output(res, func(w io.Writer) {
+				if owner == "" {
+					fprintf(w, "the lock was free\n")
+				} else {
+					fprintf(w, "removed the lock of %s\n", owner)
+				}
+			})
 
 			return nil
 		}),

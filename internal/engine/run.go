@@ -186,10 +186,8 @@ func (r *run) locked(ctx context.Context, fn func(ctx context.Context) error) er
 	if err := r.st.EnsureLockTable(ctx, cfg.KeeperPathPrefix); err != nil {
 		return err
 	}
-	owner, err := lockOwner()
-	if err != nil {
-		return err
-	}
+	host, _ := os.Hostname()
+	owner := fmt.Sprintf("%s:%d:%s", host, os.Getpid(), r.e.opts.runID)
 	lctx, l, err := r.st.AcquireLock(ctx, owner, state.LockConfig{
 		TTL: cfg.TTL, Timeout: cfg.Timeout, Logger: r.e.opts.logger,
 	})
@@ -214,15 +212,12 @@ func (r *run) awaitDDL(ctx context.Context) error {
 	return r.st.AwaitDDL(ctx, r.e.opts.lock.Timeout, 0, r.e.opts.logger)
 }
 
-// lockOwner is host:pid:run_id.
-func lockOwner() (string, error) {
-	host, _ := os.Hostname()
+// NewRunID returns a new identifier of a run (WithRunID): 12 random hex digits.
+func NewRunID() string {
 	var b [6]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("lock owner: %w", err)
-	}
+	_, _ = rand.Read(b[:]) // never fails (crypto/rand)
 
-	return fmt.Sprintf("%s:%d:%s", host, os.Getpid(), hex.EncodeToString(b[:])), nil
+	return hex.EncodeToString(b[:])
 }
 
 // existingObjects returns, per module of modules, its schema objects (not skipped by

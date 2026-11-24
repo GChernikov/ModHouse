@@ -28,9 +28,7 @@ func TestUnknownCommandIsError(t *testing.T) {
 // TestWithOutput: the option sets the writers of the root command.
 func TestWithOutput(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	cmd := cli.NewRootCommand(cli.WithOutput(&stdout, &stderr))
-	cmd.SetArgs([]string{"version"})
-	if code := cli.Execute(t.Context(), cmd); code != cli.ExitCodeOK || strings.TrimSpace(stdout.String()) != engine.Version {
+	if code := cli.Execute(t.Context(), []string{"version"}, cli.WithOutput(&stdout, &stderr)); code != cli.ExitCodeOK || strings.TrimSpace(stdout.String()) != engine.Version {
 		t.Fatalf("exit code %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 }

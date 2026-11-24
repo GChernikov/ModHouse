@@ -26,11 +26,7 @@ func project(t *testing.T, files map[string]string) string {
 func run(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	cmd := cli.NewRootCommand()
-	cmd.SetOut(&stdout)
-	cmd.SetErr(&stderr)
-	cmd.SetArgs(args)
-	code := cli.Execute(context.Background(), cmd)
+	code := cli.Execute(context.Background(), args, cli.WithOutput(&stdout, &stderr))
 
 	return code, stdout.String(), stderr.String()
 }
@@ -61,14 +57,17 @@ func TestValidate(t *testing.T) {
 	if code != cli.ExitCodeFindings {
 		t.Fatalf("exit %d, want findings\n%s", code, out)
 	}
-	var rep struct {
-		Violations []struct {
-			Rule string `json:"rule"`
-		} `json:"violations"`
+	var doc struct {
+		Result struct {
+			Violations []struct {
+				Rule string `json:"rule"`
+			} `json:"violations"`
+		} `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
 		t.Fatalf("json output: %v\n%s", err, out)
 	}
+	rep := doc.Result
 	got := make([]string, 0, len(rep.Violations))
 	for _, v := range rep.Violations {
 		got = append(got, v.Rule)
@@ -87,8 +86,8 @@ func TestErrors(t *testing.T) {
 		code int
 		want string
 	}{
-		"bad format":     {[]string{"--config", cfg, "lint", "--format", "xml"}, 1, "not supported"},
-		"text only":      {[]string{"--config", cfg, "--format", "json", "unlock"}, 1, "not supported"},
+		"bad format":     {[]string{"--config", cfg, "lint", "--format", "xml"}, 1, "--format must be text or json"},
+		"bad report":     {[]string{"--config", cfg, "lint", "--report", "xml=x"}, 1, "--report must be json=PATH"},
 		"missing config": {[]string{"--config", filepath.Join(t.TempDir(), "x.yaml"), "lint"}, 1, "no such file"},
 		"unknown module": {[]string{"--config", cfg, "lint", "--module", "nope"}, 1, `unknown module "nope"`},
 		"no connection":  {[]string{"--config", cfg, "--dsn", "", "status"}, 1, "no connection"},
