@@ -195,6 +195,11 @@ which makes the levels and codes of the rules a public contract.
     - Docs: MODULE_FORMAT, DESIGN, FROM_GOOSE, the playbook. Accepted when every spelling
       above stops `lint`, `plan` and `install` before any statement, and goose files
       already applied are not reported as edited.
+    - **Done 2026-11-24:** rule `section_markers`, the first project error (always run, a
+      config error under `rules:`); `-- +goose NO TRANSACTION` is read too. The two
+      migrations of `examples/shop` keep `+goose`: they are applied at the base ref, so
+      rewriting their markers is an edit for `check consistency`. They move to
+      `+modhouse` with the cosmetic edits below, which prove that change cosmetic.
   - **Then: repeatable migrations are removed completely** (decided 2026-11-23; what they
     were, why they went and what a return must solve:
     [research/REPEATABLES.md](research/REPEATABLES.md)). They duplicated `schema/` as a

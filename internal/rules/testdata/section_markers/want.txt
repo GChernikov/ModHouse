@@ -1,0 +1,2 @@
+shop/migrations/20260101000000_add_x.sql:3: [section_markers] unknown goose annotation "Dwon": want Up, Down, StatementBegin or StatementEnd
+shop/migrations/20260102000000_add_y.sql:3: [section_markers] marker in a /* */ comment: write it as a line comment, -- +modhouse

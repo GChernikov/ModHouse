@@ -152,10 +152,10 @@ func (e *Engine) PublicObjects() (map[string]string, error) {
 	return e.rulesContext(p).PublicObjects(), nil
 }
 
-// rules returns the enabled built-in rules: those on by default and not turned off, and
-// the model checks turned on.
+// rules returns the project errors, the enabled built-in rules (those on by default and
+// not turned off) and the model checks turned on.
 func (e *Engine) rules() []rules.Rule {
-	var out []rules.Rule
+	out := rules.ProjectErrors()
 	for _, r := range rules.Builtin() {
 		if !e.opts.disabled[r.Name()] {
 			out = append(out, r)

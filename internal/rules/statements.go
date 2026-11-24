@@ -9,6 +9,25 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
+// sectionMarkers: the section markers of every SQL file are well formed, so that the
+// statements of Down never run as Up (a project error).
+type sectionMarkers struct{}
+
+func (sectionMarkers) Name() string { return "section_markers" }
+
+func (sectionMarkers) Check(c *Context) []Violation {
+	var out []Violation
+	for _, m := range c.Project.Modules {
+		for _, f := range m.SQLFiles() {
+			for _, e := range sqlfile.MarkerErrors(string(f.Content)) {
+				out = append(out, Violation{Module: m.Name, Path: f.Path, Line: e.Line, Message: e.Message})
+			}
+		}
+	}
+
+	return out
+}
+
 // onCluster: in cluster topology every statement of a schema file whose verb accepts
 // ON CLUSTER has it.
 type onCluster struct{}

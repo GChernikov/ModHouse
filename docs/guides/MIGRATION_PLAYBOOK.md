@@ -55,7 +55,7 @@ ORDER BY id;
 ALTER TABLE orders ON CLUSTER '{cluster}'
     ADD COLUMN IF NOT EXISTS status LowCardinality(String) DEFAULT 'new' AFTER amount;
 
--- +goose Down
+-- +modhouse down
 ALTER TABLE orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS status;
 ```
 

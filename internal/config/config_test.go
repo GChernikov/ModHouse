@@ -153,6 +153,13 @@ func TestLoadPathsAndEnv(t *testing.T) {
 		t.Fatalf("unknown rule accepted: %v", err)
 	}
 	delete(c.Rules, "mine")
+	// A project error has no settings: turning it off is refused.
+	off := false
+	c.Rules["section_markers"] = config.Rule{Enabled: &off}
+	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "a project error") {
+		t.Fatalf("project error turned off: %v", err)
+	}
+	delete(c.Rules, "section_markers")
 	// A key other than enabled under a built-in rule: a typo would leave it on.
 	c.Rules["idempotent_ddl"] = config.Rule{Params: map[string]any{"enable": false}}
 	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "idempotent_ddl.enable") {

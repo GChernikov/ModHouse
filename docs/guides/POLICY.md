@@ -58,7 +58,7 @@ that in CI, and the [workflow below](#changing-an-installed-module) keeps it tru
   must be written to be repeatable ([playbook](MIGRATION_PLAYBOOK.md#backfills)).
 - **One concern per migration.** Smaller migrations fail and recover more clearly.
   Put a non-repeatable step, such as `EXCHANGE TABLES`, in a migration of its own.
-- **Down is optional.** A `-- +goose Down` section lets environments with
+- **Down is optional.** A `-- +modhouse down` section lets environments with
   `allow_rollback: true` run `rollback` / `reapply`. Without it the migration cannot
   be rolled back. Write a Down when the change is reversible without data loss.
 - **Cluster:** write `ON CLUSTER '{cluster}'` in every DDL statement, except for objects

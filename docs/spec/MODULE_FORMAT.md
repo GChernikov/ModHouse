@@ -368,15 +368,37 @@ Applied to every `.sql` file (schema, migrations, repeatables) before execution:
 
      An error cut in the middle of a value still shows its start; keep secrets out of
      SQL ([playbook](../guides/MIGRATION_PLAYBOOK.md#keep-secrets-out-of-sql)).
-2. **Annotations.** goose's: statements before any annotation and after
-   `-- +goose Up` form the Up section, those after `-- +goose Down` the Down section;
-   `-- +goose StatementBegin/End` make a block one statement. `-- +goose ENVSUB ON|OFF`
-   and `-- +goose NO TRANSACTION` are ignored (substitution is always done, step 1;
-   ClickHouse has no transactions). `-- +goose Down` sections are optional; they are
-   executed only by `rollback` / `reapply`, which are allowed only where
-   `allow_rollback: true` (CLI.md, CONFIG.md). Without a Down section a migration cannot
-   be rolled back. Any comment line containing `+goose` is read as an annotation, as
-   goose reads it.
+2. **Section markers.** Statements before any marker and after `-- +modhouse up` form
+   the Up section, those after `-- +modhouse down` the Down section;
+   `-- +modhouse statement begin` / `-- +modhouse statement end` make a block one
+   statement (for inline data with an unquoted `;`). A migration is one file, and both
+   markers are optional: a file without them is all Up. Down is executed only by
+   `rollback` / `reapply`, which are allowed only where `allow_rollback: true` (CLI.md,
+   CONFIG.md); without a Down section a migration cannot be rolled back.
+
+   ```sql
+   -- +modhouse up
+   ALTER TABLE orders ON CLUSTER '{cluster}' ADD COLUMN IF NOT EXISTS discount Decimal(18, 2);
+   -- +modhouse down
+   ALTER TABLE orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS discount;
+   ```
+
+   goose's markers are still read, so that files taken over from goose keep their
+   checksums: `-- +goose Up`, `Down`, `StatementBegin`, `StatementEnd` (any case of the
+   word, as in goose); `-- +goose ENVSUB ON|OFF` is ignored (substitution is always done,
+   step 1). The two families are not mixed in one file (`alias`, `breaking` and `allow`
+   are not section markers and go with either).
+
+   **A malformed marker is a project error** (`section_markers`, always checked, no
+   settings): `lint`, `plan`, `install` and every command that executes files stop before
+   any statement and name the right spelling. Malformed is: an unknown word after
+   `+modhouse` or `+goose` (`-- +goose Dwon`), another case of the tool's name
+   (`-- +Goose Down`), a space after `+` (`-- + goose Down`), a marker in another kind of
+   comment (`# +goose Down`, `/* +modhouse down */`, `// +goose Down`), a comment of only
+   the two words `goose down` or `modhouse up`, two families in one file, and a
+   `statement begin` without its `end` (or the reverse, or a section marker inside a
+   block). Read as text, each of these would run the statements of Down as Up. Ordinary
+   comments that merely contain the words are left alone.
 3. **Statement terminator.** The last statement of a section needs no `;`.
 
 Statements are split as the server reads them (`;` outside literals and comments —

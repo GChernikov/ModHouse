@@ -78,7 +78,7 @@ An engineer writes only the migration; `schema/` and `schema.lock` are regenerat
 modhouse new migration --module shop add_discount
 # edit modules/shop/migrations/<version>_add_discount.sql:
 #   ALTER TABLE raw_orders ON CLUSTER '{cluster}' ADD COLUMN IF NOT EXISTS discount Decimal(18, 2);
-#   -- +goose Down
+#   -- +modhouse down
 #   ALTER TABLE raw_orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS discount;
 
 modhouse install                                     # apply it locally

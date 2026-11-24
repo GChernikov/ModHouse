@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Section is the goose section a statement belongs to.
+// Section is the section (Up or Down) a statement belongs to.
 type Section int
 
 const (
@@ -13,7 +13,8 @@ const (
 	Down
 )
 
-// Annotation is a recognized `-- +goose <word>` comment.
+// Annotation is a recognized section or block marker: `-- +modhouse <word>` or
+// `-- +goose <word>`.
 type Annotation string
 
 const (
@@ -22,21 +23,9 @@ const (
 	AnnotationStatementBegin Annotation = "statementbegin"
 	AnnotationStatementEnd   Annotation = "statementend"
 	AnnotationEnvsub         Annotation = "envsub"
+	// AnnotationNoTransaction is goose's `NO TRANSACTION`: ClickHouse has none.
+	AnnotationNoTransaction Annotation = "no"
 )
-
-// ParseAnnotation returns the annotation of a comment token text ("" if none).
-func ParseAnnotation(comment string) Annotation {
-	rest, ok := strings.CutPrefix(comment, "--")
-	if !ok {
-		return ""
-	}
-	fields := strings.Fields(rest)
-	if len(fields) < 2 || fields[0] != "+goose" {
-		return ""
-	}
-
-	return Annotation(strings.ToLower(fields[1]))
-}
 
 // Statement is one SQL statement without comments and without the terminating `;`.
 type Statement struct {
@@ -64,10 +53,10 @@ func (s Statement) Text() string {
 	return strings.Join(parts, " ")
 }
 
-// Statements splits src into statements. Statements before any goose annotation and
-// after `-- +goose Up` are in section Up; after `-- +goose Down` in section Down.
-// A `;` separates statements; inside StatementBegin / StatementEnd only StatementEnd
-// does.
+// Statements splits src into statements. Statements before any section marker and after
+// `-- +modhouse up` (`-- +goose Up`) are in section Up; after `-- +modhouse down` in
+// section Down. A `;` separates statements; inside `statement begin` / `statement end`
+// only the end does. Malformed markers are found by MarkerErrors.
 func Statements(src string) []Statement {
 	var (
 		out     []Statement
@@ -100,7 +89,7 @@ func Statements(src string) []Statement {
 			case AnnotationStatementEnd:
 				flush()
 				inBlock = false
-			case AnnotationEnvsub, "":
+			case AnnotationEnvsub, AnnotationNoTransaction, "":
 			}
 
 			continue

@@ -157,6 +157,12 @@ func (c *Context) Effect(sf SchemaFile) project.Effect {
 	return project.Apply(c.Policies, k, engine)
 }
 
+// ProjectErrors returns the checks of what is certain to fail or to give a wrong result
+// (docs/DESIGN.md, "Validation rules"): they always run and have no settings.
+func ProjectErrors() []Rule {
+	return []Rule{sectionMarkers{}}
+}
+
 // Builtin returns the built-in static rules of v0.1 in a fixed order.
 func Builtin() []Rule {
 	return []Rule{

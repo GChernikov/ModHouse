@@ -42,7 +42,7 @@ func Prepare(raw string, lookup envsub.Lookup) (string, error) {
 	return src, nil
 }
 
-// HasDown reports whether the file has a `-- +goose Down` section with at least one
+// HasDown reports whether the file has a Down section with at least one
 // statement.
 func HasDown(raw string) bool {
 	for _, s := range Statements(raw) {

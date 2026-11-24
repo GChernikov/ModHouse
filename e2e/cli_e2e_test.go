@@ -402,6 +402,27 @@ func TestCLI(t *testing.T) {
 		return
 	}
 
+	if !t.Run("section markers", func(t *testing.T) {
+		p.bind(t)
+		// A mistyped Down marker would run the rollback as Up: every command stops before
+		// any statement. The applied goose migration of the step above is not edited.
+		path := "modules/shop/migrations/20260401000000_typo.sql"
+		p.write(path, p.sql("SELECT 1;\n-- +goose Dwon\nALTER TABLE orders@on DROP COLUMN IF EXISTS status"))
+		for _, cmd := range [][]string{{"validate"}, {"plan"}, {"install"}} {
+			contains(t, a.expect(2, cmd...), "20260401000000_typo.sql:2", "unknown goose annotation \"Dwon\"",
+				"[section_markers]")
+		}
+		if !a.hasColumn("status") {
+			t.Fatal("the Down section ran")
+		}
+		if err := os.Remove(filepath.Join(p.dir, path)); err != nil {
+			t.Fatal(err)
+		}
+		contains(t, a.ok("install"), "nothing to do")
+	}) {
+		return
+	}
+
 	if !t.Run("adopt", func(t *testing.T) {
 		p.bind(t)
 		// adopt a database that has the schema but no modhouse state, on an environment

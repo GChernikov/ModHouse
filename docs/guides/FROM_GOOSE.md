@@ -8,7 +8,7 @@ adopt).
 
 ---
 
-## The file format: the same
+## The file format: read as it is
 
 ```sql
 -- +goose Up
@@ -27,6 +27,13 @@ ALTER TABLE orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS status;
 - `-- +goose ENVSUB ON|OFF` is ignored: substitution is always on, with modhouse's rules
   (below).
 - The last statement of a section needs no `;`.
+- Keep your goose files as they are: rewriting a marker changes the checksum, and an
+  applied migration would count as edited. New migrations use modhouse's own markers,
+  `-- +modhouse up`, `-- +modhouse down`, `-- +modhouse statement begin` / `end`. The two
+  families are not mixed in one file.
+- A malformed marker stops every command before any statement, where goose may read the
+  Down section as Up: `-- +goose Dwon`, `-- +Goose Down`, `-- + goose Down`,
+  `# +goose Down`, a comment of only `goose down`.
 - Go migrations are not supported: SQL only.
 
 **Statements are split as the server reads them**: a `;` inside a string literal or a

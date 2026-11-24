@@ -62,6 +62,7 @@ func TestGolden(t *testing.T) {
 			if name != "schema_lock" {
 				rules = withoutLock()
 			}
+			rules = append(ProjectErrors(), rules...)
 			if name == "layers" {
 				// Layers with raw by prefix and the others by the layer of the module,
 				// mart refusing raw, the naming standard (the layer is read after the

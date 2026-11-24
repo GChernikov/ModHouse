@@ -584,9 +584,11 @@ func (c *Config) CheckRules() error {
 			params[r.Name()] = p.Params()
 		}
 	}
-	var unknown, bad, planned []string
+	var fixed, unknown, bad, planned []string
 	for _, name := range slices.Sorted(maps.Keys(c.Rules)) {
 		switch {
+		case slices.ContainsFunc(rules.ProjectErrors(), func(r rules.Rule) bool { return r.Name() == name }):
+			fixed = append(fixed, name)
 		case !slices.Contains(BuiltinRules, name):
 			unknown = append(unknown, name)
 		case len(c.Rules[name].Params) > 0:
@@ -604,6 +606,10 @@ func (c *Config) CheckRules() error {
 		}
 	}
 	var errs []error
+	if len(fixed) > 0 {
+		errs = append(errs, fmt.Errorf("%w: rules: %s: a project error, always checked, has no settings",
+			ErrInvalid, strings.Join(fixed, ", ")))
+	}
 	if len(unknown) > 0 {
 		errs = append(errs, fmt.Errorf("%w: unknown rules: %s", ErrInvalid, strings.Join(unknown, ", ")))
 	}

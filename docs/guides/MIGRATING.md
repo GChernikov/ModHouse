@@ -166,8 +166,9 @@ the environments are at different versions of it, mirror it instead of freezing 
 
 ### From goose or a goose-based layout
 
-modhouse reads goose's file format (`-- +goose Up`, `-- +goose Down`,
-`StatementBegin/End`); state, order, variables and commands differ.
+modhouse reads goose's markers (`-- +goose Up`, `-- +goose Down`,
+`StatementBegin/End`) unchanged, so the files keep their checksums; new migrations use
+`-- +modhouse up` / `down`. State, order, variables and commands differ.
 [FROM_GOOSE.md](FROM_GOOSE.md) maps them. In short:
 
 - Variables come from `vars` in `modhouse.yaml`, not from the process environment;
