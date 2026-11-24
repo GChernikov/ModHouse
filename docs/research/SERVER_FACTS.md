@@ -885,3 +885,27 @@ runs on every release of the matrix (`TestOutputText`, `internal/modtest/testdat
 - **compatibility 24.8 turns `Variant` off** as it does `JSON` and `Dynamic`
   (`enable_variant_type = 0`, code 44).
 
+
+## Addendum (2026-11-25): the marker of a statement on every host (M2)
+
+Asked on a 2×2 cluster of 26.10; `TestMarkerOnEveryHost` runs on every release and
+topology of the matrix. A migration of five statements: `CREATE TABLE … ON CLUSTER` of a
+`ReplicatedMergeTree`, `ALTER TABLE … ON CLUSTER … ADD COLUMN`, an `INSERT`, a `SELECT
+throwIf(1)`, a statement after it.
+
+- **The `log_comment` of the initial query reaches every host**: the queue entry keeps
+  it in its settings, and the query each host runs from the queue (`is_initial_query =
+  0`) logs it in its own `system.query_log`. Read with
+  `clusterAllReplicas(<cluster>, system.query_log)`.
+- **An `ALTER` of a replicated table `ON CLUSTER` is run by one replica of each shard**
+  (a different one from run to run); the other replicas get it from the replication log
+  and have no row of it. A missing row on a host proves nothing.
+- **A failed statement** is `ExceptionWhileProcessing` on the host that ran it; a
+  statement never sent has no row.
+- **An `INSERT` logs two rows on 26.10**: `query_kind` `Insert` and `AsyncInsertFlush`
+  (`async_insert` is on by default since 26.8, `wait_for_async_insert = 1` answers after
+  the flush), both with the marker.
+- **`currentDatabase()` in the query of `clusterAllReplicas` is the remote default
+  database without the analyzer** (25.5 under the profile `odd`, `enable_analyzer = 0`):
+  a filter on it drops the rows of the other hosts. With the analyzer (26.10) it is the
+  initiator's. A query over the logs of all hosts names the database.

@@ -22,9 +22,12 @@ All state tables live in the connection database. Names are configurable
   quorum, reads use `select_sequential_consistency = 1`, so a run connected to another
   replica sees every quorum write.
 - Every statement modhouse sends (state writes and DDL, user SQL) carries
-  `log_comment = {"tool":"modhouse","database":"<db>"[,"file":"<path>"]}`; it shows in
-  `system.query_log` and in the queue of distributed DDL (below). `topology.settings`
-  may not set `log_comment`.
+  `log_comment = {"tool":"modhouse","database":"<db>","run":"<run_id>"[,"file":"<path>"[,"section":"up|down"],"statement":<n>]}`:
+  the run (`run_id` of the JSON document, CLI.md) and, for user SQL, the file, the
+  section of a migration (none for a schema file) and the number of the statement in
+  it, from 1. It shows in `system.query_log` of every host that ran the statement and
+  in the queue of distributed DDL (below), which is how a failed run is read back from
+  the server. `tool` stays first. `topology.settings` may not set `log_comment`.
 - Every write is synchronous (`async_insert = 0`: 26.8 inserts asynchronously by default,
   and an asynchronous insert waited for a replica that did not fetch) and carries a
   unique `insert_deduplication_token`. Replicated tables

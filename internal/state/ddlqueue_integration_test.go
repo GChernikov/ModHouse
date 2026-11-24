@@ -32,7 +32,7 @@ func TestUnfinishedDDL(t *testing.T) {
 	slow := func(table, database string) {
 		t.Helper()
 		ctx := clickhouse.Context(t.Context(), clickhouse.WithSettings(clickhouse.Settings{
-			CommentSetting: Marker(database, ""), OutputModeSetting: "none", "distributed_ddl_task_timeout": 0,
+			CommentSetting: marker{Tool: markerTool, Database: database}.String(), OutputModeSetting: "none", "distributed_ddl_task_timeout": 0,
 			"function_sleep_max_microseconds_per_block": 10_000_000,
 		}))
 		if _, err := db.ExecContext(ctx, "CREATE TABLE "+table+" ON CLUSTER '"+env.Cluster+"' ENGINE = Memory "+

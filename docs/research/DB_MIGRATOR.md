@@ -25,13 +25,19 @@ fixed in the code. A mode for databases with engine `Replicated` (no `ON CLUSTER
 
 | Idea | There | In modhouse | When |
 |---|---|---|---|
-| A run rolled back as a unit | `release` writes one `apply_time`, `rollback` reverts the batch with the latest | `run_id` in the journal, `rollback --last-run` across modules | v0.1 (M2) |
+| A run as a unit | `release` writes one `apply_time` | `run_id` in the journal and in the marker of every statement: a deploy is identified and read back from the server | v0.1 (M2) |
 | Install up to a version | `to VERSION`, `up N` | `install --to VERSION` | v0.1 (M3) |
 | Databases with engine `Replicated` | `MIGRATION_REPLICATED` | `topology.mode: replicated`; refused by preflight today | v0.1 (M7) |
 | Distribution | Homebrew cask, nfpms packages, image, Helm chart with a Job as hook | GoReleaser nfpms and image; tap and chart with consent | stage 10 |
 
 ## Not taken
 
+- Rolling a release back as a unit (`rollback` of the batch with the latest
+  `apply_time`; planned 2026-11-16, dropped 2026-11-25). It rests on a transaction: the
+  README promises an atomic `release` and `rollback`, which ClickHouse cannot give (its
+  DDL is not transactional; the README makes the caveat for Iceberg only). Without it a
+  failed release leaves a state Down was not written for, and Down loses data. modhouse
+  goes forward after a failure (roadmap, M2).
 - Waiting for the server at start (`MAX_CONN_ATTEMPTS`, 1–100, 1 s apart): planned on
   2026-11-16, dropped on 2026-11-23. Waiting is a step of the pipeline (a healthcheck,
   `docker compose up --wait`, a restart policy), and `install` fails at once.

@@ -70,6 +70,8 @@ type Config struct {
 	InsertQuorum int
 	// Settings are added to state writes and DDL (and to user SQL, see DDLSettings).
 	Settings map[string]string
+	// Run is the identifier of the run, in the Marker of every statement.
+	Run string
 	// AppliedBy and ToolVersion are recorded with every row.
 	AppliedBy   string
 	ToolVersion string
@@ -111,9 +113,6 @@ func New(db *sql.DB, cfg Config) *Store {
 // Tables returns the state table names.
 func (s *Store) Tables() Tables { return s.cfg.Tables }
 
-// Database returns the connection database (Config.Database).
-func (s *Store) Database() string { return s.cfg.Database }
-
 // OutputModeSetting is the setting modhouse fixes to 'throw' on a cluster, so that an
 // ON CLUSTER statement is done only when every host has executed it.
 const OutputModeSetting = "distributed_ddl_output_mode"
@@ -130,21 +129,33 @@ var ErrCommentOverride = errcode.New("config_invalid",
 	CommentSetting+" marks the statements of modhouse and cannot be set")
 
 // Marker is the log_comment of the statements modhouse sends: a JSON object with the
-// tool, the database and, for user SQL, the file. Queued distributed DDL keeps it in the
-// settings of its entry, which is how UnfinishedDDL finds the tasks of the database
-// without parsing their query text; query_log shows it too.
-func Marker(database, file string) string {
-	b, _ := json.Marshal(marker{markerTool, database, file}) //nolint:errchkjson // strings only
-
-	return string(b)
+// tool, the database, the run (Config.Run) and, for user SQL, the file, the section of
+// a migration (up, down; none for a schema file) and the number of the statement in it,
+// from 1. Queued distributed DDL keeps it in the settings of its entry, which is how
+// UnfinishedDDL finds the tasks of the database without parsing their query text;
+// query_log shows it too, so a failed run can be read back from the server
+// (docs/spec/STATE_TABLES.md, "Common rules").
+func (s *Store) Marker(file, section string, statement int) string {
+	return marker{
+		Tool: markerTool, Database: s.cfg.Database, Run: s.cfg.Run, File: file, Section: section, Statement: statement,
+	}.String()
 }
 
 // marker is the JSON of Marker. Tool comes first: ownEntries finds the entries of
 // modhouse by the text markerPrefix, which json.Marshal writes without spaces.
 type marker struct {
-	Tool     string `json:"tool"`
-	Database string `json:"database"`
-	File     string `json:"file,omitempty"`
+	Tool      string `json:"tool"`
+	Database  string `json:"database"`
+	Run       string `json:"run,omitempty"`
+	File      string `json:"file,omitempty"`
+	Section   string `json:"section,omitempty"`
+	Statement int    `json:"statement,omitempty"`
+}
+
+func (m marker) String() string {
+	b, _ := json.Marshal(m) //nolint:errchkjson // strings and an int
+
+	return string(b)
 }
 
 const (
@@ -198,7 +209,7 @@ func (s *Store) cluster() bool { return s.cfg.Cluster != "" }
 // ddlContext carries the settings of state DDL.
 func (s *Store) ddlContext(ctx context.Context) context.Context {
 	settings := maps.Clone(s.ddl)
-	settings[CommentSetting] = Marker(s.cfg.Database, "")
+	settings[CommentSetting] = s.Marker("", "", 0)
 	// A profile with data_type_default_nullable makes every column Nullable, which
 	// LowCardinality and the sorting key refuse.
 	settings["data_type_default_nullable"] = 0
@@ -255,7 +266,7 @@ func (s *Store) writeContext(ctx context.Context) (context.Context, error) {
 	// Synchronous: 26.8 inserts asynchronously by default, and with a replica not
 	// fetching an asynchronous insert waited 120 s and failed though the row came later.
 	settings["async_insert"] = 0
-	settings[CommentSetting] = Marker(s.cfg.Database, "")
+	settings[CommentSetting] = s.Marker("", "", 0)
 	if quorum > 0 {
 		settings["insert_quorum"] = quorum
 	}

@@ -98,6 +98,7 @@ func (e *Engine) stateConfig(srv *server.Info) state.Config {
 		InsertQuorum: t.InsertQuorum,
 		Settings:     t.Settings,
 		AppliedBy:    e.opts.appliedBy,
+		Run:          e.opts.runID,
 		ToolVersion:  Version,
 		Recorded:     e.opts.recorded(),
 	}

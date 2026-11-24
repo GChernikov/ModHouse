@@ -40,7 +40,8 @@ deployment entry point, environment-specific options and application tests usabl
   to serialize deployments when multiple application instances run `install` together.
 - **Down migrations on allowed environments:** optional `Down` sections, `rollback`,
   `reapply`, gated by `allow_rollback` (the consuming project sets it per environment) —
-  for emergency rollbacks.
+  for stands (VISION: no Down migrations in production; a failed deploy goes forward,
+  M2).
 - `verify`: missing objects, replica placement (all replicas / exactly one for RMV).
 - `validate`: rules `module_graph`, `schema_lock`, `migration_names`, `unique_versions`,
   `migration_aliases`,
@@ -605,7 +606,7 @@ which makes the levels and codes of the rules a public contract.
   - `dict_query_qualified`: the tables in the `QUERY` of a dictionary name their
     database, or it loads only for a user whose default database matches.
   - `down_roundtrip`: `Up → Down → Up` of new migrations that have `Down`: the schema returns to the
-    base, then to HEAD. `rollback --last-run` (M2) relies on `Down`. The schema only.
+    base, then to HEAD. The schema only.
   - Accepted when each rule has a violating and a passing golden case and a test of its
     server fact; examples, corpus and adoption rehearsal pass or list each new finding; spec CONFIG,
     MODULE_FORMAT, TESTS_FORMAT and DESIGN updated; ci-local green.
@@ -900,50 +901,44 @@ changes before the release, while no released version has to stay compatible.
       expression, `--update` and the failing cast are accepted by
       `e2e/testdata/migrations.txtar` on every environment instead.
   - **Stage T done 2026-11-25:** `ci-full` green on every environment.
-- **M2. Runs as units** (from db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)):
-  - `run_id` in `modhouse_versions` (additive), one per run, in the journal before the
-    a project switches migrators so that its whole history has runs;
-  - `rollback --last-run` rolls back every migration the latest run executed, across
-    modules, newest first (the emergency "revert what this deploy applied";
-    `--across-modules` cuts by version number, not by run). `--run ID` names the run;
-  - a rollback event records the run it reverts. A repeated `--last-run` continues a
-    partial rollback from the journal and never moves on to the deploy before it;
-  - refused before any change: a migration of the run without `Down`, a newer applied
-    migration outside the run, a run recorded before `run_id`. `bootstrap` and `adopt`
-    are not reverted (they have no `Down`).
-  - **Trace of the statements of a migration, from the server** (decided 2026-11-23): what
-    was applied, what was not, where it stopped. No table of statements and no write per
-    statement: the journal keeps its `failed` event with the statement index.
-    - The `log_comment` marker of user SQL gains `run`, `section` and `statement`, per
-      statement. `tool` stays first (the queue is searched by that prefix). `log_queries`
-      is not forced: a profile may turn it off on purpose.
-    - **When it is read:** never on a successful run. After a failure `install` writes the
-      `failed` event first, then builds the report (stderr, `steps` of M1) in its own
-      context, bounded at about 10 s for the flush of `query_log`, without requiring
-      `SYSTEM FLUSH LOGS`, and skipped on SIGTERM. After a killed run the next `install`
-      reports it when it takes over the stale lock (the owner names the run). `status`
-      shows the same for every pending migration; in single topology, with the lock off
-      by default, it is the only place for a killed run. No separate command.
-    - **Sources:** per host from the distributed DDL queue (read in Keeper as today);
-      `query_log` of all hosts for the rest. `ALTER` of a replicated table is logged on one
-      replica of a shard, a different one from run to run, so a missing row proves nothing.
-      The client's error does not give the outcome either: after a timeout (159) or a
-      killed client (210 on 25.5 / 25.8, 236 on 26.3 / 26.10) the statement still ran on
-      every host.
-    - **Outcomes:** `applied` only when the server confirms it, `failed`, `unknown`,
-      `not run` only for a statement modhouse never sent. Missing data is reported as
-      "no data" with the reason (no grant, log off, host unavailable).
-    - **Never in the way:** an error of the trace changes neither the outcome nor the exit
-      code. Statement text is shown from the file by index, because `query_log` holds it
-      with the values of variables.
-    - Checked on 2x2 clusters of 25.5, 25.8, 26.3, 26.8 and 26.10: the marker reaches the
-      queue and the logs of the hosts. A prototype of the marker alone passes the full
-      CI; the report is not prototyped. Accepted on a real cluster with a host down, a
-      client killed mid-migration and `log_queries = 0`.
-    - Not taken: a table `modhouse_statements`. It knows only what the client knew, so a
-      timeout still needs the queue; it adds a write per statement and a state format. It
-      can be added later without breaking anything if an audit is required or "no data"
-      proves frequent.
+- **M2. Runs: identify and investigate a deploy** (decided 2026-11-25, after five reviews of
+  the plan of 2026-11-23). A deploy is identified and read back from the server, not
+  reverted.
+  - **`run_id` in `modhouse_versions`** (additive), on every event: the identifier of
+    the JSON document, of the owner of the lock and of the marker below. In the journal
+    before switching migrators, so that the history records runs. `status`
+    shows it (JSON always, text next to a `failed` or `unknown` event); the text of a
+    failed command prints `run <id>`.
+  - **The marker of every statement:** `log_comment` gains `run`, `section` and
+    `statement` (`tool` stays first). `log_queries` is not forced: a profile may turn it
+    off on purpose.
+  - **A guide instead of a report in the code:** "If a deploy fails" in
+    MIGRATION_PLAYBOOK, with the queries that read a failed run by its `run_id` (query
+    parameters, `{run:String}`): the distributed DDL queue (a statement `ON CLUSTER`,
+    per host), `query_log` of all hosts (the rest), `system.mutations` (a backfill: its
+    `QueryFinish` only queued the mutation). What a missing row proves (nothing for an
+    `ALTER` of a replicated table, run by one replica of a shard); `query` is not read,
+    it holds the values of variables. The path: read the state, fix the migration if a
+    statement without an idempotent form already ran, run `install` again, then check
+    the result (`modhouse diff` against the same commit installed into another
+    database; `verify --ddl` in v0.2), not trust it. A test runs the SQL of the guide on
+    a failed migration.
+  - Accepted when the queries of the guide, given the `run_id` of a failed `install`,
+    find the failed statement and its outcome per host on both topologies of the matrix;
+    ci-local green.
+  - **Not taken (decided 2026-11-25):**
+    - `rollback --last-run` / `--run`. ClickHouse has no transactional DDL: a run that
+      failed midway leaves a state Down was not written for, Down of an `ADD COLUMN`
+      drops what the new release wrote, a backfill and a `DROP` cannot be reverted, and
+      a command for "revert the deploy" invites an automatic rollback, which VISION
+      excludes. db-migrator.go, where the idea came from, promises an atomic release and
+      rollback in one transaction, which ClickHouse cannot give. A failed deploy goes
+      forward: idempotent statements, the migration fixed and run again, the result
+      checked. `rollback --from` stays for stands.
+    - A report of the statements in the code (after a failure, on a takeover of a stale
+      lock, in `status`; about 700 lines): the case it serves is rare, and the guide over
+      the marker gives the same facts from the server. It can be added later without
+      breaking anything; so can a table `modhouse_statements`.
 - **M3. `install --to VERSION`:** pending migrations of an installed module up to and
   including VERSION (staged rollouts, bisecting a failure, rehearsals of a takeover).
   - Refused before any change: a fresh database (it installs the schema of HEAD), an
@@ -1028,7 +1023,7 @@ needed goes before them, or into v0.2.
 
 - **H16. Hardening of what M0–M7 added.** Defects are fixed here; nothing new is added.
   - **Faults:** the connection cut, the server restarted, `SIGTERM` and the lock lost at
-    each step of `install`, `install --to`, `adopt`, `rollback --last-run` and `reapply`,
+    each step of `install`, `install --to`, `adopt`, `rollback` and `reapply`,
     on a cluster. After each: one valid JSON document, the requested reports, the right
     exit code, steps that agree with the journal, a re-run that completes the work.
   - **The contract:** every command crossed with every outcome (success, findings, bad
@@ -1616,7 +1611,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M0b | New rules and checks (before the release) ✅ | `file_encoding`, `empty_migration`, public objects of a module, `duplicate_stream_group`, `mv_on_replace_rmv`, `dict_query_qualified`, `down_roundtrip` ([M0b](#v01-rules--what-a-rule-is-before-the-v010-release)) | golden cases and a test of the server fact per rule; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
 | M1 ✅ | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `--report json`, steps with an unknown outcome, a warning of applied migrations without a file ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
 | T | Tests as files (before the release) | contracts, scenarios and tests of a migration as folders of SQL, CSV and JSONL compared as the server's text (over `http_url` with `wait_end_of_query`), `test --update`, `check consistency --update`, e2e of the binary on `testscript` ([T](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | `examples/shop` in the new format, with a tested backfill; a typo in a fixture, a wrong row, an unstable query and a wrong backfill fail clearly; the same results on every release of the matrix; specs updated; ci-local green |
-| M2 | Runs as units (before the release) | `run_id`, `rollback --last-run` / `--run`, a trace of the statements of a migration read from the server | a repeated rollback continues a partial one and never reverts an earlier deploy; the trace is right with a host down, a killed client and `log_queries = 0`, and never changes the outcome; ci-local green |
+| M2 | Runs (before the release) | `run_id` in the journal and in the marker of every statement, a guide that reads a failed run from the server; no rollback by run | the queries of the guide find the failed statement of a failed `install` and its outcome per host, on both topologies; ci-local green |
 | M3 | `install --to` (before the release) | an installed module up to a version | `plan` and the run agree; later migrations do not run; bad states refused before any change; ci-local green |
 | M4 | Guide from db-migrator.go (before the release) | conversion, aliases, `adopt.previous`, rehearsal | the procedure run on a copy with a partly applied history |
 | M5 | CI reports (before the release) | `--report junit` / `gitlab-codequality`, `--format github` over the messages of M1 | the reports of a failing `modhouse check` pass their schemas and name the same findings as the JSON document; spec CLI updated; ci-local green |

@@ -5,7 +5,7 @@
 //
 // SQL given to this package is already prepared (sqlfile.Prepare): variables
 // substituted, no SET (rule no_set). Every statement gets the settings of the Runner and
-// a log_comment marker with the file (state.Marker).
+// a log_comment marker with the run, the file and the statement (state.Store.Marker).
 package runner
 
 import (
@@ -52,7 +52,7 @@ type Script struct {
 
 // Exec runs the Up section of a script without recording it (schema files).
 func (r *Runner) Exec(ctx context.Context, s Script) error {
-	if err := r.exec(ctx, s.Name, s.SQL, s.Source, sqlfile.Up); err != nil {
+	if err := r.exec(ctx, s.Name, s.SQL, s.Source, sqlfile.Up, ""); err != nil {
 		return fmt.Errorf("%s: %w", s.Name, err)
 	}
 
@@ -93,7 +93,7 @@ func (r *Runner) run(ctx context.Context, m Migration, section sqlfile.Section, 
 		Module: m.Module, Version: m.Version, Action: action, File: m.File, Checksum: m.Checksum,
 		Alias: sqlfile.AliasValue(m.Content),
 	}
-	err := r.exec(ctx, name, m.SQL, m.Content, section)
+	err := r.exec(ctx, name, m.SQL, m.Content, section, sectionNames[section])
 	var serr *StatementError
 	if errors.As(err, &serr) {
 		serr.At.Module, serr.At.Version = m.Module, m.Version
@@ -128,19 +128,22 @@ func (r *Runner) run(ctx context.Context, m Migration, section sqlfile.Section, 
 	return fmt.Errorf("%s: %w", m.File, err)
 }
 
+// sectionNames are the sections of a migration in the marker of its statements.
+var sectionNames = map[sqlfile.Section]string{sqlfile.Up: "up", sqlfile.Down: "down"}
+
 // exec runs the statements of a section of prepared SQL in order, on a connection of
 // their own: on a connection broken after a statement was sent, clickhouse-go answers
 // driver.ErrBadConn, and database/sql sends the statement again on another connection
 // of the pool (DB.ExecContext), while sql.Conn returns the error. The error names the
-// failed statement: its index and line. The log shows each statement as written in the
+// failed statement: its index and line. Each statement carries its marker (label is the
+// section of a migration, "" for a schema file); the log shows it as written in the
 // source.
-func (r *Runner) exec(ctx context.Context, name, src, source string, section sqlfile.Section) error {
+func (r *Runner) exec(ctx context.Context, name, src, source string, section sqlfile.Section, label string) error {
 	stmts := statements(src, section)
 	if len(stmts) == 0 {
 		return nil
 	}
 	shown := statements(source, section)
-	ctx = r.context(ctx, name)
 	conn, err := r.DB.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("connection: %w", err)
@@ -157,7 +160,7 @@ func (r *Runner) exec(ctx context.Context, name, src, source string, section sql
 			r.Logger.DebugContext(ctx, "statement", "file", name, "index", i+1, "line", s.line,
 				"sql", sourceText(shown, len(stmts), i))
 		}
-		if _, err := conn.ExecContext(ctx, s.text); err != nil {
+		if _, err := conn.ExecContext(r.context(ctx, name, label, i+1), s.text); err != nil {
 			serr := &StatementError{
 				At:    errcode.Place{File: name, Statement: i + 1, Line: s.line},
 				Count: len(stmts), Err: &redacted{err: err, redact: r.Redact},
@@ -243,11 +246,12 @@ func statements(src string, section sqlfile.Section) []statement {
 	return out
 }
 
-// context carries the settings of the statements of file name.
-func (r *Runner) context(ctx context.Context, name string) context.Context {
+// context carries the settings of statement i (from 1) of the section label of file
+// name.
+func (r *Runner) context(ctx context.Context, name, label string, i int) context.Context {
 	settings := make(clickhouse.Settings, len(r.Settings)+1)
 	maps.Copy(settings, r.Settings)
-	settings[state.CommentSetting] = state.Marker(r.State.Database(), name)
+	settings[state.CommentSetting] = r.State.Marker(name, label, i)
 
 	return clickhouse.Context(ctx, clickhouse.WithSettings(settings))
 }
