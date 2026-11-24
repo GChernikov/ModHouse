@@ -116,13 +116,24 @@ func (r *Runner) run(ctx context.Context, m Migration, section sqlfile.Section, 
 	return fmt.Errorf("%s: %w", m.File, err)
 }
 
-// exec runs the statements of a section of prepared SQL in order. The error names the
+// exec runs the statements of a section of prepared SQL in order, on a connection of
+// their own: on a connection broken after a statement was sent, clickhouse-go answers
+// driver.ErrBadConn, and database/sql sends the statement again on another connection
+// of the pool (DB.ExecContext), while sql.Conn returns the error. The error names the
 // failed statement: its index and line. The log shows each statement as written in the
 // source.
 func (r *Runner) exec(ctx context.Context, name, src, source string, section sqlfile.Section) error {
 	stmts := statements(src, section)
+	if len(stmts) == 0 {
+		return nil
+	}
 	shown := statements(source, section)
 	ctx = r.context(ctx, name)
+	conn, err := r.DB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
 	for i, s := range stmts {
 		if err := ctx.Err(); err != nil {
 			return err //nolint:wrapcheck // the cause of the stop
@@ -134,7 +145,7 @@ func (r *Runner) exec(ctx context.Context, name, src, source string, section sql
 			r.Logger.DebugContext(ctx, "statement", "file", name, "index", i+1, "line", s.line,
 				"sql", sourceText(shown, len(stmts), i))
 		}
-		if _, err := r.DB.ExecContext(ctx, s.text); err != nil {
+		if _, err := conn.ExecContext(ctx, s.text); err != nil {
 			return fmt.Errorf("statement %d of %d (line %d): %w", i+1, len(stmts), s.line,
 				&redacted{err: err, redact: r.Redact})
 		}

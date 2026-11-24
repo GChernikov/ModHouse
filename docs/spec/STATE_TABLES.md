@@ -156,7 +156,10 @@ Derived state (what all commands use):
 - **Unknown outcome.** Two cases leave the result of a statement unknown:
   (1) the client dies or the connection drops after sending a statement — no `failed`
   event is written; the migration is still pending and is re-run from its first
-  statement (idempotency as above); (2) an `ON CLUSTER` statement hit
+  statement (idempotency as above). The statements of a file run on a connection of
+  their own, so a statement whose connection broke after it was sent is never sent
+  again within the run (from the pool, database/sql would resend it on another
+  connection: clickhouse-go answers `driver.ErrBadConn` for a broken connection); (2) an `ON CLUSTER` statement hit
   `distributed_ddl_task_timeout` — ClickHouse **keeps executing the task on the hosts in
   the background**. Therefore, in cluster topology, before applying anything (under the
   lock) `install`, `adopt`, `rollback` and `reapply` check the distributed DDL queue
