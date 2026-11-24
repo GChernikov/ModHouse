@@ -130,7 +130,7 @@ func ParseInsert(s Statement) (Insert, bool) {
 	if s.Keyword(i) == kwTable {
 		i++
 	}
-	if s.Keyword(i) == "FUNCTION" {
+	if s.Keyword(i) == kwFunction {
 		return Insert{}, false
 	}
 	db, name, ok := objectName(s, i)

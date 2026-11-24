@@ -489,7 +489,14 @@ its newest migration at `REF` (its schema leaves that migration out, which would
 not run: pick an earlier ref; a lock at `REF` that cannot be read is not checked), and a
 migration at `REF` that HEAD does not have (its change would be written into `schema/`
 of HEAD without it: rebase the branch first). The written `schema.lock` records the
-newest migration of HEAD (`migration`, MODULE_FORMAT.md). Every object is installed (including `external` ones) so that the dump is
+newest migration of HEAD (`migration`, MODULE_FORMAT.md). What refresh cannot write
+into `schema/` is refused before anything is installed too (exit 2, `UnmodeledError`),
+in the migrations the install runs (those `REF` does not have): `CREATE FUNCTION` (a
+function is global: it would stay on the test server, and a fresh install of `schema/`
+does not create it; functions come in v0.2), and with `--module` a new migration of a
+module that is installed as a dependency but not refreshed, or a statement that changes
+an object of such a module (its change would be in no schema file: refresh that module
+too). Every object is installed (including `external` ones) so that the dump is
 complete, in order C by the references of the schema files (the locks of `REF` and HEAD
 may be missing or stale; the proof below checks the result); the scratch database must
 be empty. Each module gets the objects of its

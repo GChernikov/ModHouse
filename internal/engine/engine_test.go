@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -283,5 +284,50 @@ func TestRefreshChecksBase(t *testing.T) {
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// TestRefreshRefusesUnmodeled: before it installs anything, schema refresh refuses a
+// CREATE FUNCTION of a new migration and, with --module, a new migration of a module it
+// installs and does not refresh and a statement that changes an object of such a module.
+func TestRefreshRefusesUnmodeled(t *testing.T) {
+	base := fstest.MapFS{
+		"core/schema/t.sql":                       file("CREATE TABLE IF NOT EXISTS t (id UInt8) ENGINE = Memory"),
+		"core/migrations/20260101000000_x.sql":    file("SELECT 1"),
+		"reports/module.yaml":                     file("depends_on: [core]\n"),
+		"reports/schema/r.sql":                    file("CREATE TABLE IF NOT EXISTS r (id UInt8) ENGINE = Memory"),
+		"reports/migrations/20260101000001_y.sql": file("CREATE FUNCTION old AS (x) -> x"),
+	}
+	head := maps.Clone(base)
+	head["core/migrations/20260102000000_c.sql"] = file("ALTER TABLE t ADD COLUMN IF NOT EXISTS b UInt8")
+	head["reports/migrations/20260102000001_r.sql"] = file("CREATE OR REPLACE FUNCTION f AS (x) -> x;\n" +
+		"ALTER TABLE t ADD COLUMN IF NOT EXISTS a UInt8;\nALTER TABLE r ADD COLUMN IF NOT EXISTS a UInt8;\n" +
+		"-- +modhouse down\nCREATE FUNCTION g AS (x) -> x;\n")
+	eng, err := engine.New(nil, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = eng.RefreshSchemas(context.Background(), engine.BaseFS(base), engine.Modules("reports"))
+	var ue *engine.UnmodeledError
+	if !errors.As(err, &ue) || !engine.IsFinding(err) {
+		t.Fatalf("got %v", err)
+	}
+	want := []string{
+		"core/migrations/20260102000000_c.sql: a new migration of module core",
+		"reports/migrations/20260102000001_r.sql:1: CREATE FUNCTION",
+		"reports/migrations/20260102000001_r.sql:2: ALTER changes t of module core",
+	}
+	if len(ue.Problems) != len(want) {
+		t.Fatalf("problems:\n%s", strings.Join(ue.Problems, "\n"))
+	}
+	for i, w := range want {
+		if !strings.HasPrefix(ue.Problems[i], w) {
+			t.Errorf("problem %d: %s, want %s…", i, ue.Problems[i], w)
+		}
+	}
+	// Both modules refreshed: only the function.
+	_, err = eng.RefreshSchemas(context.Background(), engine.BaseFS(base), engine.Modules("core", "reports"))
+	if !errors.As(err, &ue) || len(ue.Problems) != 1 || !strings.Contains(ue.Problems[0], "CREATE FUNCTION") {
+		t.Fatalf("both modules: %v", err)
 	}
 }

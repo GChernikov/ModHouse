@@ -12,6 +12,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/graph"
+	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -37,6 +38,9 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	if err := e.checkBase(ro.base, modules); err != nil {
+		return nil, err
+	}
+	if err := e.checkModeled(ro.base, modules); err != nil {
 		return nil, err
 	}
 	owners := make(map[string]string)
@@ -162,6 +166,118 @@ func (e *Engine) checkBase(base fs.FS, modules []string) error {
 	}
 
 	return nil
+}
+
+// checkModeled refuses what refresh cannot write into schema/ (UnmodeledError), in the
+// new migrations of the modules it installs (not at the base; without a base, those of
+// the modules without schema files, which a fresh install runs): CREATE FUNCTION, a new
+// migration of a module that is installed and not refreshed, and a statement that
+// changes an object declared by the schema files of a module not refreshed.
+func (e *Engine) checkModeled(base fs.FS, modules []string) error {
+	head, err := e.Load()
+	if err != nil {
+		return err
+	}
+	var bp *Project
+	if base != nil {
+		if bp, err = (&Engine{fsys: base, opts: e.opts}).Load(); errors.Is(err, ErrNoModules) {
+			bp = nil
+		} else if err != nil {
+			return fmt.Errorf("base: %w", err)
+		}
+	}
+	refreshed := make(map[string]bool, len(modules))
+	for _, m := range modules {
+		refreshed[m] = true
+	}
+	declared := make(map[string]string)
+	for _, m := range head.Modules {
+		for name := range schemaObjects(m) {
+			declared[name] = m.Name
+		}
+	}
+	rep := &UnmodeledError{}
+	for _, name := range slices.Sorted(maps.Keys(graph.Modules(head).Closure(modules...))) {
+		for _, mig := range newMigrations(head.Module(name), bp) {
+			if !refreshed[name] {
+				rep.Problems = append(rep.Problems, fmt.Sprintf("%s: a new migration of module %s, which is "+
+					"installed but not refreshed: its change would be in no schema file; refresh it too (--module %s)",
+					mig.Path, name, name))
+
+				continue
+			}
+			rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed)...)
+		}
+	}
+	if len(rep.Problems) > 0 {
+		return rep
+	}
+
+	return nil
+}
+
+// unmodeled lists the statements of the Up section of a migration that refresh cannot
+// write into schema/ (checkModeled).
+func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, refreshed map[string]bool) []string {
+	var out []string
+	for _, st := range sqlfile.Statements(string(mig.Content)) {
+		if st.Section != sqlfile.Up {
+			continue
+		}
+		if sqlfile.IsCreateFunction(st) {
+			out = append(out, fmt.Sprintf("%s:%d: CREATE FUNCTION: a function is global, not an object of the "+
+				"database: it stays on the test server and a fresh install of schema/ does not create it; until "+
+				"functions are supported (v0.2) create it outside the migrations of modhouse", mig.Path, st.Line))
+		}
+		for _, n := range sqlfile.Changes(st) {
+			local := n.Database == "" || n.Database == "${"+e.opts.dump.DatabaseVar+"}"
+			if owner := declared[n.Name]; local && owner != "" && !refreshed[owner] {
+				out = append(out, fmt.Sprintf("%s:%d: %s changes %s of module %s, which is not refreshed: refresh "+
+					"it too (--module %s)", mig.Path, st.Line, st.Keyword(0), n.Name, owner, owner))
+			}
+		}
+	}
+
+	return out
+}
+
+// newMigrations returns the migrations of m that a scratch install on top of the base
+// bp runs: those the base does not have; without a base, all of them when m has no
+// schema files (a fresh install bootstraps the others from schema/).
+func newMigrations(m *Module, bp *Project) []*project.Migration {
+	applied := make(map[int64]bool)
+	if bp == nil && len(m.Schema) > 0 {
+		return nil
+	}
+	if bp != nil {
+		if bm := bp.Module(m.Name); bm != nil {
+			for _, mig := range bm.Migrations {
+				applied[mig.Version] = true
+			}
+		}
+	}
+	var out []*project.Migration
+	for _, mig := range m.Migrations {
+		if !applied[mig.Version] {
+			out = append(out, mig)
+		}
+	}
+
+	return out
+}
+
+// schemaObjects returns the objects the schema files of m create.
+func schemaObjects(m *Module) map[string]bool {
+	out := make(map[string]bool)
+	for _, f := range m.Schema {
+		for _, st := range sqlfile.Statements(string(f.Content)) {
+			if c, ok := sqlfile.ParseCreateOf(st, f.Stem()); ok {
+				out[c.Name] = true
+			}
+		}
+	}
+
+	return out
 }
 
 // provenance is what schema refresh knows of the objects of its scratch install: the

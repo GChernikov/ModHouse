@@ -24,6 +24,7 @@ const (
 	kwReplace  = "REPLACE"
 	kwAttach   = "ATTACH"
 	kwDetach   = "DETACH"
+	kwFunction = "FUNCTION"
 )
 
 // ObjectKind is the kind of a schema object.
@@ -104,6 +105,11 @@ func kindAt(s Statement) int {
 	}
 
 	return 1
+}
+
+// IsCreateFunction reports whether the statement is CREATE [OR REPLACE] FUNCTION.
+func IsCreateFunction(s Statement) bool {
+	return s.Keyword(0) == kwCreate && s.Keyword(kindAt(s)) == kwFunction
 }
 
 // setOffsets records the offsets of the kind keywords (token k) and of `[db.]name` (tokens i

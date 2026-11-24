@@ -34,7 +34,7 @@ func Changes(st Statement) []Name {
 	case "TRUNCATE":
 		return nameAfter(st, 1, "TEMPORARY", kwTable, kwIf, kwExists)
 	case kwInsert:
-		if st.Keyword(1) != "INTO" || st.Keyword(2) == "FUNCTION" {
+		if st.Keyword(1) != "INTO" || st.Keyword(2) == kwFunction {
 			return nil
 		}
 

@@ -69,6 +69,21 @@ type corpusSchema struct {
 // the schema's own tool, placeholders for modhouse.
 type corpusVars struct{ db, password string }
 
+// modhouse reports whether the values are the placeholders of modhouse.
+func (v corpusVars) modhouse() bool { return strings.HasPrefix(v.db, "${") }
+
+// withoutFunctions returns the statements of sql but CREATE FUNCTION, joined by ";".
+func withoutFunctions(sql string) string {
+	var out []string
+	for _, st := range sqlfile.Statements(sql) {
+		if !sqlfile.IsCreateFunction(st) && len(st.Tokens) > 0 {
+			out = append(out, sql[st.Tokens[0].Off:st.Tokens[len(st.Tokens)-1].End])
+		}
+	}
+
+	return strings.Join(out, ";\n\n") + ";\n"
+}
+
 // corpusCache is where fetched files are kept: MODHOUSE_CORPUS_CACHE or the user cache.
 func corpusCache(t *testing.T) string {
 	t.Helper()
@@ -498,6 +513,12 @@ var corpus = []corpusSchema{
 		prepare: func(sql string, v corpusVars) string {
 			// The migrations name the database default.
 			sql = laminarDefault.ReplaceAllLiteralString(sql, v.db+".")
+			if v.modhouse() {
+				// Functions are global, and schema refresh refuses them in a migration
+				// until v0.2: the team taking the schema over creates them outside the
+				// migrations of modhouse. The schema's own tool created them here (step 1).
+				sql = withoutFunctions(sql)
+			}
 
 			return strings.ReplaceAll(sql, "database = 'default'", "database = '"+v.db+"'")
 		},

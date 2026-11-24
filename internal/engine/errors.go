@@ -523,5 +523,19 @@ func (e *BaseRefError) Error() string {
 		strings.Join(e.Problems, "\n  ")
 }
 
+// UnmodeledError is returned by schema refresh, before anything is installed, for what
+// it cannot write into schema/: a function created by a new migration (global, not an
+// object of the database), and with --module a new migration of a module that is
+// installed but not refreshed, or a statement that changes an object of such a module.
+type UnmodeledError struct {
+	Problems []string
+}
+
+func (e *UnmodeledError) Error() string {
+	return "schema refresh cannot write these changes into schema/:\n  " + strings.Join(e.Problems, "\n  ")
+}
+
+func (*UnmodeledError) finding() {}
+
 // ErrNoSchema is returned by RefreshSchemas when no module has schema files.
 var ErrNoSchema = errors.New("no module has schema files")
