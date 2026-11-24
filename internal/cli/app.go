@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -36,6 +37,15 @@ type app struct {
 	text           func(io.Writer) // prints result as text
 	logFormat      string          // of stderr (outputFormat of --log-format), also on a usage error
 	messages       messages        // of the document: the warnings of the log
+	stepsMu        sync.Mutex
+	steps          []engine.RunStep // of the document: the journal events of the Engine of the command
+}
+
+// addStep adds a journal event of the Engine of the command to steps.
+func (a *app) addStep(s engine.RunStep) {
+	a.stepsMu.Lock()
+	defer a.stepsMu.Unlock()
+	a.steps = append(a.steps, s)
 }
 
 // config loads modhouse.yaml once; precedence flags > MODHOUSE_* env > file > defaults.
@@ -77,7 +87,7 @@ func (a *app) engine(ctx context.Context, connect bool) (*engine.Engine, func(),
 		}
 		closeDB = func() { _ = db.Close() }
 	}
-	eng, err := a.newEngine(c, db)
+	eng, err := a.newEngine(c, db, engine.WithSteps(a.addStep))
 	if err != nil {
 		closeDB()
 

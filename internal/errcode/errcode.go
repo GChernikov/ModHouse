@@ -22,6 +22,7 @@ var codes = map[string]bool{
 	"database_unavailable":   false, // no connection, or it broke outside a statement
 	"server_setup":           false, // the server or cluster lacks what modhouse needs
 	"sql_failed":             false, // the server refused a statement of the project
+	"outcome_unknown":        false, // no answer to a sent statement: it may have run
 	"interrupted":            false, // canceled: a signal or a deadline
 	"lock_conflict":          false, // another run holds the lock
 	"lock_lost":              false, // another run took the lock over

@@ -73,6 +73,9 @@ type Config struct {
 	// AppliedBy and ToolVersion are recorded with every row.
 	AppliedBy   string
 	ToolVersion string
+	// Recorded, when set, gets every event Record writes, before the write: also an
+	// event whose write fails.
+	Recorded func(Event)
 }
 
 // Conn is the subset of *sql.DB, *sql.Conn and *sql.Tx used by the package.

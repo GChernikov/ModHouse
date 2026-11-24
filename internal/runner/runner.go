@@ -11,14 +11,18 @@ package runner
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
@@ -114,6 +118,9 @@ func (r *Runner) run(ctx context.Context, m Migration, section sqlfile.Section, 
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	ev.Action, ev.Error, ev.Duration = state.Failed, msg, time.Since(start)
+	if errcode.Code(err) == "outcome_unknown" {
+		ev.Action = state.Unknown
+	}
 	if rerr := r.State.Record(rctx, ev); rerr != nil {
 		return errors.Join(fmt.Errorf("%s: %w", m.File, err), rerr)
 	}
@@ -151,14 +158,32 @@ func (r *Runner) exec(ctx context.Context, name, src, source string, section sql
 				"sql", sourceText(shown, len(stmts), i))
 		}
 		if _, err := conn.ExecContext(ctx, s.text); err != nil {
-			return &StatementError{
+			serr := &StatementError{
 				At:    errcode.Place{File: name, Statement: i + 1, Line: s.line},
 				Count: len(stmts), Err: &redacted{err: err, redact: r.Redact},
 			}
+			if unknownOutcome(err) {
+				return errcode.Wrap("outcome_unknown", serr)
+			}
+
+			return serr
 		}
 	}
 
 	return nil
+}
+
+// unknownOutcome reports whether the error of a statement sent to the server leaves its
+// outcome unknown (docs/spec/STATE_TABLES.md, "Unknown outcome"): no answer (a broken
+// connection, which clickhouse-go answers with driver.ErrBadConn; a cancel or a deadline,
+// a lost lock among them), or TIMEOUT_EXCEEDED, after which the server keeps running the
+// task (distributed DDL, a mutation). Any other exception of the server is a failure.
+func unknownOutcome(err error) bool {
+	var nerr net.Error
+
+	return errors.Is(err, driver.ErrBadConn) || errors.Is(err, io.EOF) || errors.As(err, &nerr) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		chsql.Is(err, chsql.TimeoutExceeded)
 }
 
 // StatementError is the failure of a statement of a file: where it is and why.

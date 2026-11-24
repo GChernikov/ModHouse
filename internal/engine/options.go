@@ -57,6 +57,7 @@ type options struct {
 	allowRollback bool
 	appliedBy     string
 	runID         string
+	steps         func(RunStep)
 	dump          DumpConfig
 	dumpRules     []ddl.Rule          // compiled dump.Replace, set by New
 	classes       ddl.ClassConfig     // of graph, set by New
@@ -259,6 +260,40 @@ func WithAppliedBy(id string) Option { return func(o *options) { o.appliedBy = i
 // WithRunID sets the identifier of the run, the last part of the owner of the lock
 // (host:pid:run_id); default NewRunID per Engine.
 func WithRunID(id string) Option { return func(o *options) { o.runID = id } }
+
+// WithSteps calls fn with every journal event the Engine records, also one whose write
+// fails: the steps of the run (docs/spec/CLI.md, "Output"). Not for scratch databases.
+func WithSteps(fn func(RunStep)) Option { return func(o *options) { o.steps = fn } }
+
+// RunStep is a journal event of the run as the document of the CLI shows it.
+type RunStep struct {
+	Module  string `json:"module"`
+	Version int64  `json:"version"`
+	File    string `json:"file,omitempty"`
+	Action  string `json:"action"`
+	// Outcome is applied, failed or unknown (state.Unknown: the statement may have run).
+	Outcome    string `json:"outcome"`
+	Error      string `json:"error,omitempty"`
+	DurationMS int64  `json:"duration_ms"`
+}
+
+// recorded is the state.Config.Recorded of the steps, nil without WithSteps.
+func (o *options) recorded() func(state.Event) {
+	if o.steps == nil {
+		return nil
+	}
+
+	return func(e state.Event) {
+		outcome := "applied"
+		if e.Action == state.Failed || e.Action == state.Unknown {
+			outcome = string(e.Action)
+		}
+		o.steps(RunStep{
+			Module: e.Module, Version: e.Version, File: e.File, Action: string(e.Action), Outcome: outcome,
+			Error: e.Error, DurationMS: e.Duration.Milliseconds(),
+		})
+	}
+}
 
 // WithDump configures Dump and schema.lock.
 func WithDump(c DumpConfig) Option { return func(o *options) { o.dump = c } }

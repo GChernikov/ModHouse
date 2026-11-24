@@ -78,7 +78,12 @@ without a command) and shell completion print text of their own.
   the project errors the final error carries and the final error itself, the last
   message. A fact is in `result` or in the log, never in both: `messages` is its one flat
   list, for the reports that annotate files.
-- `steps`: a list, filled by a later stage of M1.
+- `steps`: the journal events the run recorded or tried to record, in order, kept on a
+  failure: `{module, version, file, action, outcome, error, duration_ms}`; `action` as
+  in the journal (STATE_TABLES.md), `outcome` `applied`, `failed` or `unknown` (the
+  answer of the server was lost: the statement may have run). Not the events of scratch
+  databases (`check`, `test`, `schema refresh`); empty for a read-only command and
+  `--dry-run`.
 
 ### Error codes
 
@@ -94,6 +99,7 @@ the text. The exit code follows from it: a finding exits 2, any other code 1. A 
 | `database_unavailable` | 1 | no connection, or it broke outside a statement |
 | `server_setup` | 1 | the server or the cluster lacks what modhouse needs (Keeper, macros, access, logs) |
 | `sql_failed` | 1 | the server refused a statement (`clickhouse_code`) |
+| `outcome_unknown` | 1 | the answer to a statement was lost (a broken connection, a cancel, a lost lock) or the server keeps running it (`TIMEOUT_EXCEEDED`): it may have run (STATE_TABLES.md, "Unknown outcome") |
 | `interrupted` | 1 | canceled by a signal or a deadline |
 | `lock_conflict` | 1 | another run holds the lock after `lock.timeout` |
 | `lock_lost` | 1 | another run took the lock over |

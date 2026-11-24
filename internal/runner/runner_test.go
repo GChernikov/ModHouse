@@ -5,11 +5,15 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
@@ -62,6 +66,43 @@ func TestNoResendOnBrokenConnection(t *testing.T) {
 	}
 	if n := sent.Load(); n != 1 {
 		t.Errorf("the statement was sent %d times", n)
+	}
+	if code := errcode.Code(err); code != "outcome_unknown" {
+		t.Errorf("code %q", code)
+	}
+}
+
+// The journal records the outcome of a statement whose answer was lost as unknown, not
+// failed; the event reaches Recorded also when its write fails.
+func TestUnknownOutcomeRecorded(t *testing.T) {
+	var sent atomic.Int32
+	db := sql.OpenDB(connector{badConnDriver{&sent}})
+	t.Cleanup(func() { _ = db.Close() })
+	var got []state.Event
+	st := state.New(db, state.Config{Database: "db", Recorded: func(e state.Event) { got = append(got, e) }})
+	r := &Runner{DB: db, State: st}
+	err := r.Up(t.Context(), Migration{Module: "core", Version: 1, File: "1_a.sql", SQL: "SELECT 1"}, state.Executed)
+	if err == nil || len(got) != 1 || got[0].Action != state.Unknown || got[0].Module != "core" {
+		t.Fatalf("err %v, events %+v", err, got)
+	}
+	if p := errcode.PlaceOf(err); p.Module != "core" || p.Version != 1 || p.Statement != 1 {
+		t.Errorf("place %+v", p)
+	}
+}
+
+// An exception of the server is a failure, except TIMEOUT_EXCEEDED: the server keeps
+// running the task.
+func TestUnknownOutcome(t *testing.T) {
+	for err, want := range map[error]bool{
+		&clickhouse.Exception{Code: 60}:               false,
+		&clickhouse.Exception{Code: 159}:              true,
+		fmt.Errorf("x: %w", context.Canceled):         true,
+		fmt.Errorf("x: %w", context.DeadlineExceeded): true,
+		driver.ErrBadConn:                             true,
+	} {
+		if got := unknownOutcome(err); got != want {
+			t.Errorf("%v: %v", err, got)
+		}
 	}
 }
 

@@ -22,8 +22,12 @@ const (
 	Adopt     Action = "adopt"
 	Executed  Action = "executed"
 	Failed    Action = "failed"
-	Rollback  Action = "rollback"
-	Reapply   Action = "reapply"
+	// Unknown: the answer of the server to a statement was lost after it was sent (a
+	// broken connection, a cancel, a lost lock) or the server keeps running it
+	// (TIMEOUT_EXCEEDED): the statement may have run. Pending, as after failed.
+	Unknown  Action = "unknown"
+	Rollback Action = "rollback"
+	Reapply  Action = "reapply"
 )
 
 // applying are the actions after which a version counts as applied.
@@ -58,6 +62,11 @@ const eventColumns = "module, version, action, file, checksum, content, error, d
 func (s *Store) Record(ctx context.Context, events ...Event) error {
 	if len(events) == 0 {
 		return nil
+	}
+	if s.cfg.Recorded != nil {
+		for _, e := range events {
+			s.cfg.Recorded(e)
+		}
 	}
 	rows := make([]string, len(events))
 	args := make([]any, 0, len(events)*11)

@@ -99,6 +99,7 @@ func (e *Engine) stateConfig(srv *server.Info) state.Config {
 		Settings:     t.Settings,
 		AppliedBy:    e.opts.appliedBy,
 		ToolVersion:  Version,
+		Recorded:     e.opts.recorded(),
 	}
 }
 

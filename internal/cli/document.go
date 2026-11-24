@@ -29,7 +29,7 @@ type document struct {
 	Result        any               `json:"result"`
 	Error         *server.ErrorInfo `json:"error"`
 	Messages      []message         `json:"messages"`
-	Steps         []any             `json:"steps"`
+	Steps         []engine.RunStep  `json:"steps"`
 }
 
 // output keeps the result of the command and its text form; finish prints one of them.
@@ -103,7 +103,7 @@ func (a *app) document(cmd *cobra.Command, err error) document {
 		RunID:         a.runID,
 		Result:        a.result,
 		Messages:      append(a.messages.all(), reportMessages(a.result)...),
-		Steps:         []any{},
+		Steps:         append([]engine.RunStep{}, a.steps...),
 	}
 	if err != nil {
 		d.Error = server.Describe(err)

@@ -71,12 +71,12 @@ CREATE TABLE IF NOT EXISTS modhouse_versions ON CLUSTER '{cluster}'   -- ON CLUS
 (
     module       String,
     version      Int64,                      -- the number of the file name (a timestamp); 0 = module baseline
-    action       LowCardinality(String),     -- bootstrap | adopt | executed | failed | rollback | reapply
+    action       LowCardinality(String),     -- bootstrap | adopt | executed | failed | unknown | rollback | reapply
     file         String,                     -- file name, e.g. 20260309114700_add_col.sql; '' for version 0
     checksum     String,                     -- SHA-256 hex of the raw file at the time of the event; '' for version 0
     content      String,                     -- raw file content for applying events (executed / reapply / bootstrap / adopt);
                                              -- rollback and reapply run the Down section of the content as applied
-    error        String,                     -- failed: error message; otherwise ''
+    error        String,                     -- failed, unknown: error message; otherwise ''
     event_at     DateTime64(6) DEFAULT now64(6),  -- microseconds: rollback + reapply of a fast
                                                   -- migration must not share a timestamp
     duration_ms  UInt64,                     -- 0 for recorded (not executed) events
@@ -98,6 +98,7 @@ Actions:
 | `adopt` | `adopt` / auto-adopt: same events as bootstrap (not executed); with `adopt.previous` only for the migrations the previous migrator applied, the others are executed (`executed`) | yes |
 | `executed` | migration executed successfully (also: fresh install of a module **without** `schema/`, where every migration is executed) | yes |
 | `failed` | a statement of the migration (Up, or Down during `rollback` / `reapply`) failed; `error` set, naming the statement (`statement 2 of 3 (line 14): …`), prefixed `down: ` for Down | no |
+| `unknown` | as `failed`, but the outcome of the statement is unknown: it may have run ("Unknown outcome") | no |
 | `rollback` | `Down` executed successfully (`rollback`, and the first half of `reapply`) | no |
 | `reapply` | after the `rollback` event of `reapply`: `Up` of the current file executed; `checksum` and `content` = new file | yes |
 
@@ -118,7 +119,8 @@ Derived state (what all commands use):
 - A module is **installed** iff version 0 is applied.
 - **Edited applied migration**: file checksum ≠ `checksum` of the latest applying event →
   error (CLI.md `install`), fixed with `reapply` where rollback is allowed.
-- `status` shows the derived state plus the last `failed` event of every pending version.
+- `status` shows the derived state plus the last `failed` or `unknown` event of every pending
+  version.
 
 ### Fresh install of a module
 
@@ -154,14 +156,17 @@ Derived state (what all commands use):
   never starts against a host that has not caught up. The timeout may be raised via
   `topology.settings`; overriding the output mode is rejected.
 - **Unknown outcome.** Two cases leave the result of a statement unknown:
-  (1) the client dies or the connection drops after sending a statement — no `failed`
-  event is written; the migration is still pending and is re-run from its first
-  statement (idempotency as above). The statements of a file run on a connection of
+  (1) the client dies, or the answer to a statement it sent is lost: the connection
+  breaks, the run is canceled (a signal, a lost lock). A client that lives writes an
+  `unknown` event (best effort: the journal may be out of reach too), never `failed`;
+  the migration is still pending and is re-run from its first statement (idempotency as
+  above); the error of the run has the code `outcome_unknown` (CLI.md). The statements of a file run on a connection of
   their own, so a statement whose connection broke after it was sent is never sent
   again within the run (from the pool, database/sql would resend it on another
-  connection: clickhouse-go answers `driver.ErrBadConn` for a broken connection); (2) an `ON CLUSTER` statement hit
-  `distributed_ddl_task_timeout` — ClickHouse **keeps executing the task on the hosts in
-  the background**. Therefore, in cluster topology, before applying anything (under the
+  connection: clickhouse-go answers `driver.ErrBadConn` for a broken connection); (2) an
+  `ON CLUSTER` statement hit `distributed_ddl_task_timeout`, or another statement
+  `TIMEOUT_EXCEEDED` (159, a mutation) — ClickHouse **keeps executing the task in the
+  background**: `unknown` as well. Therefore, in cluster topology, before applying anything (under the
   lock) `install`, `adopt`, `rollback` and `reapply` check the distributed DDL queue
   for unfinished entries that modhouse sent for the connection database, wait for them
   up to `lock.timeout`, and otherwise refuse (exit 1, entries listed). An entry is the
