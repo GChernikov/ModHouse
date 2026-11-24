@@ -72,6 +72,10 @@ connection:
   secure: true                  # TLS; tls_skip_verify for self-signed certificates
 ```
 
+The DSN uses the native protocol, port 9000 (9440 with TLS). `http://` and `https://` are
+refused before connecting: over HTTP the driver does not see a failure of `ON CLUSTER` on
+another host, so a failed migration could be recorded as executed.
+
 `secure`, `tls_skip_verify`, `database`, `user` and `password` apply only together with
 `hosts`. With a `dsn` (also from `--dsn` or `MODHOUSE_DSN`), put them into the DSN.
 `settings` adds ClickHouse settings to the session, e.g.

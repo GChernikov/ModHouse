@@ -44,8 +44,12 @@ environment when the file is loaded. Users choose their own env names.
 
 ```yaml
 connection:              # required (or --dsn / MODHOUSE_DSN)
-  dsn: string            # clickhouse-go DSN, may list several hosts; TLS etc. as DSN
-                         # parameters (e.g. ?secure=true)
+  dsn: string            # clickhouse-go DSN of the native protocol (clickhouse://host:9000,
+                         # port 9440 with ?secure=true), may list several hosts; TLS etc.
+                         # as DSN parameters. http:// and https:// are a config error
+                         # before connecting, for every command, --dsn and MODHOUSE_DSN
+                         # too: over HTTP the driver reports no failure of ON CLUSTER on
+                         # another host, and a canceled query keeps running
   # or, instead of dsn (the keys below apply only with hosts):
   hosts: [string]        # host:port
   database: string

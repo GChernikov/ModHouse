@@ -200,6 +200,30 @@ func TestLoadPathsAndEnv(t *testing.T) {
 	}
 }
 
+// A DSN over HTTP or HTTPS, in any spelling, is refused before connecting: the driver
+// reports no failure of ON CLUSTER on another host over HTTP.
+func TestHTTPDSNRefused(t *testing.T) {
+	for _, dsn := range []string{
+		"http://default:x@localhost:8123/db",
+		"https://default:x@localhost:8443/db?secure=true",
+		"HTTP://localhost:8123/db",
+		"Https://localhost:8443/db?secure=true",
+	} {
+		c := config.Connection{DSN: dsn}
+		if err := c.CheckDSN(); !errors.Is(err, config.ErrHTTPDSN) || !errors.Is(err, config.ErrInvalid) {
+			t.Errorf("%s: CheckDSN %v", dsn, err)
+		}
+		if _, err := c.ClickHouseOptions(""); !errors.Is(err, config.ErrHTTPDSN) {
+			t.Errorf("%s: ClickHouseOptions %v", dsn, err)
+		}
+	}
+	for _, dsn := range []string{"clickhouse://localhost:9000/db", "tcp://localhost:9000/db", "localhost:9000", ""} {
+		if err := (&config.Connection{DSN: dsn}).CheckDSN(); err != nil {
+			t.Errorf("%s: %v", dsn, err)
+		}
+	}
+}
+
 // TestOptionsCarryPolicies: policies of the config reach the engine; an exempt rule is
 // not applied to the files of the objects the policy matches, and only to them.
 func TestOptionsCarryPolicies(t *testing.T) {

@@ -63,6 +63,9 @@ func (a *app) config() (*config.Config, error) {
 	if a.flags.DSN != "" {
 		c.SetDSN(a.flags.DSN)
 	}
+	if err := c.Connection.CheckDSN(); err != nil {
+		return nil, err
+	}
 	a.cfg = c
 
 	return c, nil

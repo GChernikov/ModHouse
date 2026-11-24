@@ -238,6 +238,8 @@ which makes the levels and codes of the rules a public contract.
       the native protocol. A DSN whose protocol is HTTP or HTTPS, in any form, is a config
       error before connecting, naming the ports 9000 and 9440.
     - Accepted when `http://` and `https://` DSNs stop every command before any statement.
+    - **Done 2026-11-24:** checked when the config is loaded, after `--dsn` and
+      `MODHOUSE_DSN`, so `lint` refuses it too; `diff --source/--target` as well.
   - **Then: a cosmetic edit of an applied migration cannot lose data** (decided 2026-11-23,
     reproduced on 26.8). A comment added to an applied migration made `install` refuse and
     advise `reapply`; `reapply` ran `Down` (`DROP COLUMN`), then `Up`: the values of the

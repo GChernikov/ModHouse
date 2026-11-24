@@ -19,6 +19,13 @@ import (
 // ErrNoConnection is returned by Open when neither a DSN nor hosts are configured.
 var ErrNoConnection = errors.New("no connection: set connection in modhouse.yaml, --dsn or MODHOUSE_DSN")
 
+// ErrHTTPDSN refuses a DSN over HTTP or HTTPS (docs/spec/CONFIG.md, "connection"): over
+// HTTP the driver reports no error of ON CLUSTER on another host, and a canceled query
+// goes on running on the server.
+var ErrHTTPDSN = fmt.Errorf("%w: connection.dsn: HTTP and HTTPS are not supported: modhouse changes the "+
+	"database over the native protocol (clickhouse://host:9000, or port 9440 with secure=true); over HTTP a "+
+	"failure of ON CLUSTER on another host is not reported and a canceled query keeps running", ErrInvalid)
+
 // DefaultDialTimeout bounds connect + ping.
 const DefaultDialTimeout = 5 * time.Second
 
@@ -139,6 +146,9 @@ func (c *Connection) ClickHouseOptions(database string) (*clickhouse.Options, er
 		if o, err = clickhouse.ParseDSN(c.DSN); err != nil {
 			return nil, fmt.Errorf("connection.dsn: %w", err)
 		}
+		if o.Protocol == clickhouse.HTTP {
+			return nil, ErrHTTPDSN
+		}
 	case len(c.Hosts) > 0:
 		o = &clickhouse.Options{
 			Addr: c.Hosts,
@@ -165,6 +175,19 @@ func (c *Connection) ClickHouseOptions(database string) (*clickhouse.Options, er
 	}
 
 	return o, nil
+}
+
+// CheckDSN refuses a DSN over HTTP or HTTPS before any connection (ErrHTTPDSN); other
+// errors of the DSN are reported when connecting.
+func (c *Connection) CheckDSN() error {
+	if c.DSN == "" {
+		return nil
+	}
+	if o, err := clickhouse.ParseDSN(c.DSN); err == nil && o.Protocol == clickhouse.HTTP {
+		return ErrHTTPDSN
+	}
+
+	return nil
 }
 
 // Open connects to the configured database (or to database when not empty) and pings

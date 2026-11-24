@@ -423,6 +423,18 @@ func TestCLI(t *testing.T) {
 		return
 	}
 
+	if !t.Run("http dsn", func(t *testing.T) {
+		p.bind(t)
+		// Over HTTP the driver reports no failure of ON CLUSTER on another host: every
+		// command refuses such a DSN before connecting.
+		for _, cmd := range [][]string{{"validate"}, {"plan"}, {"install"}, {"status"}} {
+			contains(t, a.expect(1, append(cmd, "--dsn", "http://default:x@localhost:8123/db")...),
+				"HTTP and HTTPS are not supported")
+		}
+	}) {
+		return
+	}
+
 	if !t.Run("adopt", func(t *testing.T) {
 		p.bind(t)
 		// adopt a database that has the schema but no modhouse state, on an environment
