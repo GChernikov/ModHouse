@@ -22,6 +22,9 @@ func (e *UnknownDependencyError) Error() string {
 	return fmt.Sprintf("%s depends on unknown module %s", e.Node, e.Dependency)
 }
 
+// Code is the code of the error (errcode).
+func (*UnknownDependencyError) Code() string { return "project_invalid" }
+
 // CycleError reports a dependency cycle; Path starts and ends with the same node.
 type CycleError struct {
 	Path []string
@@ -30,6 +33,9 @@ type CycleError struct {
 func (e *CycleError) Error() string {
 	return "dependency cycle: " + strings.Join(e.Path, " -> ")
 }
+
+// Code is the code of the error (errcode).
+func (*CycleError) Code() string { return "project_invalid" }
 
 // Problems returns all unknown dependencies (sorted by node, then dependency) and one
 // error per dependency cycle found.

@@ -107,6 +107,9 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("line %d: variable ${%s} is not defined", e.Line, e.Name)
 }
 
+// Code is the code of the error (errcode).
+func (*Error) Code() string { return "config_invalid" }
+
 // Expand substitutes every placeholder in src using lookup and turns $${ into ${.
 // All malformed and undefined placeholders are reported together; an unterminated
 // placeholder is reported as malformed and kept as text.

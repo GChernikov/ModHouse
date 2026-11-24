@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"path"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gchernikov/modhouse/internal/chsql"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -41,11 +41,14 @@ func (e *PendingDDLError) Error() string {
 	return b.String()
 }
 
+// Code is the code of the error (errcode).
+func (*PendingDDLError) Code() string { return "ddl_pending" }
+
 // DefaultDDLQueue is distributed_ddl.path of a server that does not set it.
 const DefaultDDLQueue = "/clickhouse/task_queue/ddl"
 
 // ErrDDLQueue is returned when the distributed DDL queue is not at Config.DDLQueue.
-var ErrDDLQueue = errors.New("the distributed DDL queue is not in Keeper at this path; " +
+var ErrDDLQueue = errcode.New("server_setup", "the distributed DDL queue is not in Keeper at this path; "+
 	"set topology.ddl_queue_path to distributed_ddl.path of the server")
 
 // UnfinishedDDL lists the tasks of the distributed DDL queue that some host has not

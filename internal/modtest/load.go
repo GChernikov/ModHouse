@@ -9,10 +9,12 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
 // ErrInvalidTest is returned for a contract or scenario file that cannot be used.
-var ErrInvalidTest = errors.New("invalid test file")
+var ErrInvalidTest = errcode.New("project_invalid", "invalid test file")
 
 // contract is a tests/contracts/*.yaml file (docs/spec/TESTS_FORMAT.md, "Contracts").
 type contract struct {

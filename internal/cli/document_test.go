@@ -19,6 +19,7 @@ type testDocument struct {
 	RunID         string          `json:"run_id"`
 	Result        json.RawMessage `json:"result"`
 	Error         *struct {
+		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
 	Messages []any `json:"messages"`
@@ -53,23 +54,27 @@ func TestDocument(t *testing.T) {
 		"modules/core/migrations/bad_name.sql": "SELECT 1",
 	})
 	for name, tc := range map[string]struct {
-		args    []string
-		code    int
-		command string
+		args          []string
+		code          int
+		command, want string
 	}{
-		"success":            {[]string{"--config", cfg, "lint", "--format", "json"}, 0, "lint"},
-		"findings":           {[]string{"--config", bad, "--format=json", "lint"}, 2, "lint"},
-		"unknown flag after": {[]string{"--config", cfg, "lint", "--format", "json", "--bogus"}, 1, "lint"},
-		"unknown flag":       {[]string{"--config", cfg, "lint", "--bogus", "--format", "json"}, 1, "lint"},
-		"unknown command":    {[]string{"--format", "json", "bogus"}, 1, ""},
-		"missing value":      {[]string{"--format", "json", "lint", "--module"}, 1, "lint"},
-		"bad log level":      {[]string{"--config", cfg, "--format", "json", "--log-level", "loud", "lint"}, 1, "lint"},
-		"nested command":     {[]string{"--config", cfg, "--format", "json", "check", "consistency"}, 1, "check consistency"},
+		"success":            {[]string{"--config", cfg, "lint", "--format", "json"}, 0, "lint", ""},
+		"findings":           {[]string{"--config", bad, "--format=json", "lint"}, 2, "lint", "lint_failed"},
+		"unknown flag after": {[]string{"--config", cfg, "lint", "--format", "json", "--bogus"}, 1, "lint", "usage"},
+		"unknown flag":       {[]string{"--config", cfg, "lint", "--bogus", "--format", "json"}, 1, "lint", "usage"},
+		"unknown command":    {[]string{"--format", "json", "bogus"}, 1, "", "usage"},
+		"missing value":      {[]string{"--format", "json", "lint", "--module"}, 1, "lint", "usage"},
+		"extra argument":     {[]string{"--config", cfg, "--format", "json", "lint", "x"}, 1, "lint", "usage"},
+		"bad log level":      {[]string{"--config", cfg, "--format", "json", "--log-level", "loud", "lint"}, 1, "lint", "usage"},
+		"required flag":      {[]string{"--config", cfg, "--format", "json", "check", "consistency"}, 1, "check consistency", "usage"},
+		"unknown module":     {[]string{"--config", cfg, "--format", "json", "lint", "--module", "nope"}, 1, "lint", "unknown_module"},
+		"bad config":         {[]string{"--config", "/nonexistent/m.yaml", "--format", "json", "lint"}, 1, "lint", "config_invalid"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, out, errOut := run(t, tc.args...)
 			d := oneDocument(t, out)
-			if code != tc.code || d.OK != (code == 0) || d.Command != tc.command || (d.Error == nil) != (code == 0) {
+			if code != tc.code || d.OK != (code == 0) || d.Command != tc.command || (d.Error == nil) != (code == 0) ||
+				(d.Error != nil && d.Error.Code != tc.want) {
 				t.Fatalf("exit %d, document %+v\nstderr: %s", code, d, errOut)
 			}
 			if d.Error != nil && !strings.Contains(errOut, "error: "+d.Error.Message) {

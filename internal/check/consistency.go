@@ -15,6 +15,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
 // DefaultParallel is the default number of modules checked at the same time.
@@ -164,7 +165,7 @@ func tableList(tables []string) string {
 }
 
 // ErrNoScratch is returned by Check without NewDatabase.
-var ErrNoScratch = errors.New("consistency needs scratch databases (NewDatabase)")
+var ErrNoScratch = errcode.New("internal", "consistency needs scratch databases (NewDatabase)")
 
 // Check runs the check. Differences are in the report; an error means a module could
 // not be installed or compared.

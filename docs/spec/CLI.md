@@ -49,7 +49,7 @@ without a command) and shell completion print text of their own.
   "ok": false,
   "run_id": "3f9a0c1b2d4e",
   "result": {},
-  "error": {"message": "…", "hint": "…"},
+  "error": {"code": "sql_failed", "message": "…", "clickhouse_code": 60, "file": "…", "line": 3},
   "messages": [],
   "steps": []
 }
@@ -62,8 +62,62 @@ without a command) and shell completion print text of their own.
   (`host:pid:run_id`, STATE_TABLES.md).
 - `result`: the report of the command, `null` when it stopped before one; the JSON of each
   command below is this field.
-- `error`: `null` on success; `message` and `hint` (empty fields omitted).
+- `error`: `null` on success, else the error that stopped the run: `code` ("Error
+  codes"), `message` (its text, the values of variables hidden), `hint` for an exception
+  of the server with a known code, `clickhouse_code` of that exception, and where known
+  `module`, `version`, `file`, `statement` (index from 1) and `line` (empty fields
+  omitted).
 - `messages`, `steps`: lists, filled by later stages of M1.
+
+### Error codes
+
+The `code` of an error is stable: a program tells the causes apart by it alone, never by
+the text. The exit code follows from it: a finding exits 2, any other code 1. A step of
+`modhouse check` that stopped or failed carries the same `error`.
+
+| Code | Exit | Cause |
+|---|---|---|
+| `usage` | 1 | a command, a flag or an argument of the command line |
+| `config_invalid` | 1 | modhouse.yaml, the environment, the variables, a setting modhouse fixes |
+| `project_invalid` | 1 | a file of the project modhouse cannot read |
+| `database_unavailable` | 1 | no connection, or it broke outside a statement |
+| `server_setup` | 1 | the server or the cluster lacks what modhouse needs (Keeper, macros, access, logs) |
+| `sql_failed` | 1 | the server refused a statement (`clickhouse_code`) |
+| `interrupted` | 1 | canceled by a signal or a deadline |
+| `lock_conflict` | 1 | another run holds the lock after `lock.timeout` |
+| `lock_lost` | 1 | another run took the lock over |
+| `ddl_pending` | 1 | unfinished distributed DDL of the database after `lock.timeout` |
+| `unknown_module` | 1 | `--module` names no module |
+| `git_ref_unknown` | 1 | `--base-ref` names no ref |
+| `rollback_not_allowed` | 1 | `allow_rollback` is false |
+| `not_managed` | 1 | no state tables |
+| `nothing_to_roll_back` | 1 | no applied migration |
+| `not_applied` | 1 | the version is not applied (in the module) |
+| `migration_file_missing` | 1 | an applied version without its file |
+| `not_adoptable` | 1 | a module to adopt is installed or has no schema/ |
+| `database_not_empty` | 1 | a scratch database has objects |
+| `base_ref_invalid` | 1 | the schema of the base ref is no base for the migrations of HEAD |
+| `state_invalid` | 1 | the journal lacks what the operation needs |
+| `http_failed` | 1 | the HTTP interface of the tests answered an error |
+| `check_error` | 1 | a step of `modhouse check` could not run |
+| `internal` | 1 | a defect of modhouse |
+| `project_errors` | 2 | project errors: nothing was changed |
+| `lint_failed` | 2 | `lint` found errors |
+| `unmanaged_schema` | 2 | no state tables but objects of schema/ exist |
+| `migration_order` | 2 | a pending migration older than the latest applied one |
+| `migration_edited` | 2 | an applied migration was edited |
+| `migration_unchanged` | 2 | `reapply` of a migration whose statements did not change |
+| `no_down` | 2 | an applied version to roll back has no Down |
+| `adopt_refused` | 2 | a precondition of `adopt`, missing objects, the history of the previous migrator |
+| `verify_failed` | 2 | objects missing or misplaced |
+| `schema_differs` | 2 | live objects differ from schema.lock |
+| `graph_invalid` | 2 | the object graph cannot order a fresh install |
+| `refresh_refused` | 2 | `schema refresh` cannot write the schema the history gives |
+| `databases_differ` | 2 | `diff` found differences |
+| `tests_failed` | 2 | a test failed |
+| `inconsistent` | 2 | `check consistency` found differences |
+| `check_failed` | 2 | a step of `modhouse check` failed |
+| `down_roundtrip` | 2 | Down and Up again of the new migrations do not give the schema back |
 
 `--report json=PATH` writes the same document to a file: a readable text log and a
 machine artifact from one run. A report that cannot be written is an error of the run.
@@ -405,7 +459,7 @@ connection), 2 when a step found problems (violations, failed cases, inconsisten
 (DESIGN.md, "Check zones"; every command prints it). Text output: `== <step>: ok |
 failed | error | not run` and the output of the step's command, the settings of the
 session not of tier Production after the install, then `all checks passed` or `did not
-pass: <steps>`; json: `{"steps": [{"name", "status", "error", "hint", "lint",
+pass: <steps>`; json: `{"checks": [{"name", "status", "error", "lint",
 "install": {"plan", "settings"}, "tests", "consistency"}]}` (the report of each step as
 its command prints it in json; empty fields omitted).
 

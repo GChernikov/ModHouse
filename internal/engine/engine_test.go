@@ -11,6 +11,7 @@ import (
 	"testing/fstest"
 
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
 func file(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
@@ -213,10 +214,10 @@ func TestNewRejectsBadDumpRule(t *testing.T) {
 }
 
 func TestIsFinding(t *testing.T) {
-	if !engine.IsFinding(fmt.Errorf("wrapped: %w", &engine.EditedMigrationError{})) {
+	if !errcode.IsFinding(errcode.Code(fmt.Errorf("wrapped: %w", &engine.EditedMigrationError{}))) {
 		t.Fatal("edited migration is a finding")
 	}
-	if engine.IsFinding(engine.ErrNoDatabase) || engine.IsFinding(&engine.UnknownModuleError{}) {
+	if errcode.IsFinding(errcode.Code(engine.ErrNoDatabase)) || errcode.IsFinding(errcode.Code(&engine.UnknownModuleError{})) {
 		t.Fatal("errors are not findings")
 	}
 }
@@ -309,7 +310,7 @@ func TestRefreshRefusesUnmodeled(t *testing.T) {
 	}
 	_, err = eng.RefreshSchemas(context.Background(), engine.BaseFS(base), engine.Modules("reports"))
 	var ue *engine.UnmodeledError
-	if !errors.As(err, &ue) || !engine.IsFinding(err) {
+	if !errors.As(err, &ue) || !errcode.IsFinding(errcode.Code(err)) {
 		t.Fatalf("got %v", err)
 	}
 	want := []string{

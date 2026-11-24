@@ -19,6 +19,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
@@ -89,6 +90,10 @@ func (r *Runner) run(ctx context.Context, m Migration, section sqlfile.Section, 
 		Alias: sqlfile.AliasValue(m.Content),
 	}
 	err := r.exec(ctx, name, m.SQL, m.Content, section)
+	var serr *StatementError
+	if errors.As(err, &serr) {
+		serr.At.Module, serr.At.Version = m.Module, m.Version
+	}
 	if err == nil {
 		if action != state.Rollback {
 			ev.Content = m.Content
@@ -146,13 +151,31 @@ func (r *Runner) exec(ctx context.Context, name, src, source string, section sql
 				"sql", sourceText(shown, len(stmts), i))
 		}
 		if _, err := conn.ExecContext(ctx, s.text); err != nil {
-			return fmt.Errorf("statement %d of %d (line %d): %w", i+1, len(stmts), s.line,
-				&redacted{err: err, redact: r.Redact})
+			return &StatementError{
+				At:    errcode.Place{File: name, Statement: i + 1, Line: s.line},
+				Count: len(stmts), Err: &redacted{err: err, redact: r.Redact},
+			}
 		}
 	}
 
 	return nil
 }
+
+// StatementError is the failure of a statement of a file: where it is and why.
+type StatementError struct {
+	At    errcode.Place // the module and the version for a migration
+	Count int           // statements in the section
+	Err   error
+}
+
+func (e *StatementError) Error() string {
+	return fmt.Sprintf("statement %d of %d (line %d): %v", e.At.Statement, e.Count, e.At.Line, e.Err)
+}
+
+func (e *StatementError) Unwrap() error { return e.Err }
+
+// Place is where the statement is (errcode.PlaceOf).
+func (e *StatementError) Place() errcode.Place { return e.At }
 
 // redacted is an error of the server with the values of variables hidden in its text
 // (the server often repeats the statement); errors.Is and errors.As see the original.

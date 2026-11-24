@@ -19,6 +19,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -27,9 +28,9 @@ var migrationPattern = regexp.MustCompile(`^(\d{1,14})_(.*)\.sql$`)
 
 var (
 	// ErrNoModules is returned when the project contains no modules.
-	ErrNoModules = errors.New("no modules found")
+	ErrNoModules = errcode.New("project_invalid", "no modules found")
 	// errInvalidManifest is returned for a module.yaml with unknown keys or values.
-	errInvalidManifest = errors.New("invalid module.yaml")
+	errInvalidManifest = errcode.New("project_invalid", "invalid module.yaml")
 )
 
 // Options control loading.

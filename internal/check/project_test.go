@@ -21,7 +21,7 @@ func TestProjectWorst(t *testing.T) {
 	} {
 		rep := &ProjectReport{}
 		for _, s := range c.statuses {
-			rep.Steps = append(rep.Steps, Step{Status: s})
+			rep.Checks = append(rep.Checks, Step{Status: s})
 		}
 		if got := rep.Worst(); got != c.want || rep.OK() != (c.want == StatusOK) {
 			t.Errorf("%v: %s", c.statuses, got)
@@ -49,8 +49,8 @@ func TestProjectStopsAfterAFailedStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := make([]Status, 0, len(rep.Steps))
-	for _, s := range rep.Steps {
+	got := make([]Status, 0, len(rep.Checks))
+	for _, s := range rep.Checks {
 		got = append(got, s.Status)
 	}
 	if want := []Status{StatusFailed, StatusNotRun, StatusNotRun, StatusNotRun}; !slices.Equal(got, want) {

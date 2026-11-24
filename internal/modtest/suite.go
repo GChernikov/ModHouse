@@ -7,7 +7,6 @@ package modtest
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io/fs"
 	"slices"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
 )
 
@@ -27,8 +27,9 @@ const cleanupTimeout = 2 * time.Minute
 
 // ErrScenariosNotAllowed is returned before anything runs when a selected module has
 // scenarios and the database is not a test environment.
-var ErrScenariosNotAllowed = errors.New("scenarios truncate tables and load fixtures: they run only with " +
-	"test_environment: true (use --no-scenarios for the read-only checks)")
+var ErrScenariosNotAllowed = errcode.New("config_invalid",
+	"scenarios truncate tables and load fixtures: they run only with "+
+		"test_environment: true (use --no-scenarios for the read-only checks)")
 
 // Suite is a test run.
 type Suite struct {

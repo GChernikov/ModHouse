@@ -20,6 +20,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/check"
 	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
 // shopFS is the module testdata/shop (shared with the e2e tests), with every dump kind
@@ -242,7 +243,7 @@ func TestVerifyMissingAndPlacement(t *testing.T) {
 	exec("DROP VIEW orders_v") // on one replica only in cluster topology
 	_, err = eng.Install(ctx)
 	var verr *engine.VerifyError
-	if !errors.As(err, &verr) || !engine.IsFinding(err) {
+	if !errors.As(err, &verr) || !errcode.IsFinding(errcode.Code(err)) {
 		t.Fatalf("want VerifyError from auto-verify, got %v", err)
 	}
 	m := verr.Report.Modules[0]

@@ -4,7 +4,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
+	"github.com/gchernikov/modhouse/internal/server"
 )
 
 // Exit codes of the CLI (docs/spec/CLI.md).
@@ -50,13 +51,15 @@ func WithOutput(stdout, stderr io.Writer) Option {
 }
 
 // Execute runs the command of args, prints its outcome (docs/spec/CLI.md, "Output") and
-// returns the exit code: ExitError carries its code, findings (engine.IsFinding) exit
-// with ExitCodeFindings, other errors with ExitCodeError.
+// returns the exit code, which follows from the code of the error (exitCode).
 func Execute(ctx context.Context, args []string, opts ...Option) int {
 	root, a := newRoot(opts...) //nolint:contextcheck // the commands take ctx from ExecuteContextC
 	root.SetArgs(args)
 	a.format = outputFormat(args)
 	cmd, err := root.ExecuteContextC(ctx)
+	if err != nil && !a.started && errcode.Code(err) == "" {
+		err = errcode.Wrap("usage", err) // of cobra: a command, a flag, an argument
+	}
 
 	return a.finish(cmd, err, scanFlag(args, "report"))
 }
@@ -90,8 +93,15 @@ func newRoot(opts ...Option) (*cobra.Command, *app) {
 		if err := checkOutputFlags(a.flags); err != nil {
 			return err
 		}
+		if err := cmd.ValidateRequiredFlags(); err != nil {
+			return errcode.Wrap("usage", err)
+		}
+		if err := a.initLogger(cmd.ErrOrStderr()); err != nil {
+			return err
+		}
+		a.started = true
 
-		return a.initLogger(cmd.ErrOrStderr())
+		return nil
 	}
 
 	root.AddCommand(
@@ -114,45 +124,29 @@ func newRoot(opts ...Option) (*cobra.Command, *app) {
 	return root, a
 }
 
-// exitCode maps the outcome of a command to its exit code.
+// exitCode maps the outcome of a command to its exit code: a finding exits with
+// ExitCodeFindings, another error with ExitCodeError.
 func exitCode(err error) int {
-	var exitErr *ExitError
 	switch {
 	case err == nil:
 		return ExitCodeOK
-	case errors.As(err, &exitErr):
-		return exitErr.Code
-	case engine.IsFinding(err):
+	case server.IsFinding(err):
 		return ExitCodeFindings
 	default:
 		return ExitCodeError
 	}
 }
 
-// ExitError carries a specific exit code (e.g. ExitCodeFindings) out of a command.
-type ExitError struct {
-	Code int
-	Err  error
-}
-
-func (e *ExitError) Error() string { return e.Err.Error() }
-
-func (e *ExitError) Unwrap() error { return e.Err }
-
 var (
-	errUsage      = errors.New("invalid usage")
-	errValidation = errors.New("validation failed")
-	errVerify     = errors.New("verify found missing or misplaced objects")
-	errDiff       = errors.New("the databases differ")
-	errTests      = errors.New("tests failed")
-	errConsistent = errors.New("schema and migrations are not consistent")
-	errCheck      = errors.New("the checks of the project did not pass")
+	errUsage      = errcode.New("usage", "invalid usage")
+	errValidation = errcode.New("lint_failed", "validation failed")
+	errVerify     = errcode.New("verify_failed", "verify found missing or misplaced objects")
+	errDiff       = errcode.New("databases_differ", "the databases differ")
+	errTests      = errcode.New("tests_failed", "tests failed")
+	errConsistent = errcode.New("inconsistent", "schema and migrations are not consistent")
+	errCheck      = errcode.New("check_failed", "the checks of the project did not pass")
+	errCheckError = errcode.New("check_error", "a check of the project could not run")
 )
-
-// findings returns an ExitError with ExitCodeFindings.
-func findings(err error) error {
-	return &ExitError{Code: ExitCodeFindings, Err: err}
-}
 
 func (a *app) versionCommand() *cobra.Command {
 	return &cobra.Command{

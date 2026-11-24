@@ -1,14 +1,16 @@
 package sqlfile
 
 import (
-	"errors"
 	"strings"
+
+	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
 // ErrSet describes why a SET statement is refused.
-var ErrSet = errors.New("SET is not supported: statements are sent one by one through a connection pool, " +
-	"so the setting would not reliably reach the following statements and could leak into later queries; " +
-	"use the SETTINGS clause of the statement or topology.settings")
+var ErrSet = errcode.New("project_invalid",
+	"SET is not supported: statements are sent one by one through a connection pool, "+
+		"so the setting would not reliably reach the following statements and could leak into later queries; "+
+		"use the SETTINGS clause of the statement or topology.settings")
 
 // IsSet reports whether the statement is a SET (of settings, a role, ...).
 func IsSet(s Statement) bool { return s.Keyword(0) == "SET" }

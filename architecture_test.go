@@ -37,22 +37,24 @@ var dbDrivers = []string{"database/sql", "github.com/ClickHouse/clickhouse-go/v2
 // (driver, catalog, store), read and written through a connection; neither knows the
 // other.
 var layers = []layer{
+	// The codes of errors: what a program that runs modhouse tells the causes apart by.
+	{name: "errors", pkgs: []string{"internal/errcode"}},
 	// The kinds of objects: the vocabulary of both stacks.
 	{name: "kind", pkgs: []string{"internal/kind"}},
 
 	// The text of SQL: placeholders, lexer, statements, normalisation, object names.
 	{
-		name: "text", pkgs: []string{"internal/envsub", "internal/sqlfile"}, imports: []string{"kind"},
+		name: "text", pkgs: []string{"internal/envsub", "internal/sqlfile"}, imports: []string{"errors", "kind"},
 		within: [][2]string{{"internal/sqlfile", "internal/envsub"}},
 	},
 	// The model of a project and its graph: modules, files, schema.lock, policies,
 	// layers. Owned here, not by whoever reads it from disk.
 	{
-		name: "project", pkgs: []string{"internal/project", "internal/graph"}, imports: []string{"kind"},
+		name: "project", pkgs: []string{"internal/project", "internal/graph"}, imports: []string{"errors", "kind"},
 		within: [][2]string{{"internal/graph", "internal/project"}},
 	},
 	// The project read from an fs.FS.
-	{name: "loader", pkgs: []string{"internal/loader"}, imports: []string{"text", "project"}},
+	{name: "loader", pkgs: []string{"internal/loader"}, imports: []string{"errors", "text", "project"}},
 	// The rules of lint: on the model, not on the files.
 	{name: "rules", pkgs: []string{"internal/rules"}, imports: []string{"kind", "text", "project"}},
 
@@ -62,41 +64,42 @@ var layers = []layer{
 	// the model of the server is apart from the lock format.
 	{
 		name: "catalog", pkgs: []string{"internal/server", "internal/ddl"},
-		imports: []string{"kind", "text", "driver"}, db: true,
+		imports: []string{"errors", "kind", "text", "driver"}, db: true,
 	},
 	// modhouse's own tables: the journal, the lock, the runner that records migrations.
 	{
-		name: "store", pkgs: []string{"internal/state", "internal/runner"}, imports: []string{"text", "driver"},
-		db: true, within: [][2]string{{"internal/runner", "internal/state"}},
+		name: "store", pkgs: []string{"internal/state", "internal/runner"},
+		imports: []string{"errors", "text", "driver"}, db: true, within: [][2]string{{"internal/runner", "internal/state"}},
 	},
 	// Scratch databases, given to the engine by its caller.
-	{name: "scratch", pkgs: []string{"internal/testenv"}, imports: []string{"text"}, db: true},
+	{name: "scratch", pkgs: []string{"internal/testenv"}, imports: []string{"errors", "text"}, db: true},
 
 	// The engine: plan, install, adopt, refresh. Git-agnostic, no scratch databases of its
 	// own.
 	{
 		name: "engine", pkgs: []string{"internal/engine"},
-		imports: []string{"kind", "text", "project", "loader", "rules", "driver", "catalog", "store"}, db: true,
+		imports: []string{"errors", "kind", "text", "project", "loader", "rules", "driver", "catalog", "store"},
+		db:      true,
 	},
 	// The checks of a database: they work on a schema created by any migrator, so never
 	// through modhouse's own tables.
 	{
 		name: "checks", pkgs: []string{"internal/modtest", "internal/check"},
-		imports: []string{"kind", "text", "project", "driver", "catalog", "engine"}, db: true,
+		imports: []string{"errors", "kind", "text", "project", "driver", "catalog", "engine"}, db: true,
 		within: [][2]string{{"internal/check", "internal/modtest"}},
 	},
 	// modhouse.yaml → options of the engine and the scratch databases.
 	{
 		name: "config", pkgs: []string{"internal/config"},
-		imports: []string{"kind", "text", "project", "rules", "engine", "scratch"}, db: true,
+		imports: []string{"errors", "kind", "text", "project", "rules", "engine", "scratch"}, db: true,
 	},
 	// Git refs as file systems: the CLI only.
-	{name: "git", pkgs: []string{"internal/gitref"}},
+	{name: "git", pkgs: []string{"internal/gitref"}, imports: []string{"errors"}},
 	// The CLI composes everything of the binary.
 	{
 		name: "cli", pkgs: []string{"internal/cli"},
 		imports: []string{
-			"kind", "text", "project", "loader", "rules", "driver", "catalog", "store", "scratch",
+			"errors", "kind", "text", "project", "loader", "rules", "driver", "catalog", "store", "scratch",
 			"engine", "checks", "config", "git",
 		},
 		db: true,

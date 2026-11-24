@@ -20,6 +20,9 @@ type TemplateError struct {
 
 func (e *TemplateError) Error() string { return "${" + e.Variable + "}: " + e.Reason }
 
+// Code is the code of the error (errcode).
+func (*TemplateError) Code() string { return "project_invalid" }
+
 // Template writes the placeholders of def, the statement that defined an object
 // (placeholders not expanded), into entry, the canonical DDL of its schema.lock entry
 // (LockDDL), by position (docs/DESIGN.md, "Schema refresh"): def is canonicalised by k

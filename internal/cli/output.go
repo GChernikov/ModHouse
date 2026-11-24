@@ -302,7 +302,7 @@ func printConsistency(w io.Writer, rep *check.ConsistencyReport) {
 
 // printProject prints the steps of modhouse check, each with the output of its command.
 func printProject(w io.Writer, rep *check.ProjectReport) {
-	for _, s := range rep.Steps {
+	for _, s := range rep.Checks {
 		fprintf(w, "== %s: %s\n", s.Name, strings.ReplaceAll(string(s.Status), "_", " "))
 		switch {
 		case s.Lint != nil:
@@ -317,15 +317,15 @@ func printProject(w io.Writer, rep *check.ProjectReport) {
 		case s.Consistency != nil:
 			printConsistency(w, s.Consistency)
 		}
-		if s.Error != "" {
-			fprintf(w, "error: %s\n", s.Error)
-		}
-		if s.Hint != "" {
-			fprintf(w, "hint: %s\n", s.Hint)
+		if s.Error != nil {
+			fprintf(w, "error: %s\n", s.Error.Message)
+			if s.Error.Hint != "" {
+				fprintf(w, "hint: %s\n", s.Error.Hint)
+			}
 		}
 	}
 	failed := []string{}
-	for _, s := range rep.Steps {
+	for _, s := range rep.Checks {
 		if s.Status == check.StatusFailed || s.Status == check.StatusError {
 			failed = append(failed, s.Name)
 		}

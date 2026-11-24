@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
 // previousFixture is the install fixture with aliases on the migrations of core, the
@@ -119,7 +120,7 @@ func TestAdoptPreviousRefused(t *testing.T) {
 			f := previousFixture(t, c.applied...)
 			_, err := f.engine(t, previous).Install(t.Context(), core)
 			var pe *engine.PreviousError
-			if !errors.As(err, &pe) || !c.check(pe) || !engine.IsFinding(err) {
+			if !errors.As(err, &pe) || !c.check(pe) || !errcode.IsFinding(errcode.Code(err)) {
 				t.Fatalf("got %v", err)
 			}
 			if slices.Contains(f.tables(t), "modhouse_versions") {

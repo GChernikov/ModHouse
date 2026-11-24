@@ -19,12 +19,13 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/rules"
 )
 
 // ErrInvalid wraps every error in the content of a config file.
-var ErrInvalid = errors.New("invalid config")
+var ErrInvalid = errcode.New("config_invalid", "invalid config")
 
 // Config is the content of modhouse.yaml with defaults applied.
 type Config struct {
@@ -401,7 +402,7 @@ func Load(path string, optional bool, lookup Lookup) (*Config, error) {
 		return Default(), nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, errcode.Wrap("config_invalid", err)
 	}
 	c, err := Parse(data, lookup)
 	if err != nil {

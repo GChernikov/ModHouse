@@ -15,6 +15,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/gchernikov/modhouse/internal/chsql"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -41,9 +42,12 @@ func (e *LockTimeoutError) Error() string {
 	return "timed out waiting for the lock held by " + e.Owner
 }
 
+// Code is the code of the error (errcode).
+func (*LockTimeoutError) Code() string { return "lock_conflict" }
+
 // ErrLockLost is the cancellation cause of a Lock context when the lock row no longer
 // belongs to the holder (for example after a stale takeover).
-var ErrLockLost = errors.New("lock lost: the lock row was taken over by another run")
+var ErrLockLost = errcode.New("lock_lost", "lock lost: the lock row was taken over by another run")
 
 // ErrLockExpired is the cancellation cause of a Lock context when no heartbeat of the
 // holder was confirmed for TTL: another run may have taken the lock over, so no further

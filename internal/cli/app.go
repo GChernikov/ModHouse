@@ -31,6 +31,7 @@ type app struct {
 	logger         *slog.Logger
 	cfg            *config.Config
 	runID          string
+	started        bool            // cobra parsed the command and its flags (PersistentPreRunE)
 	format         string          // of the outcome (outputFormat), also on a usage error
 	result         any             // of the command (output)
 	text           func(io.Writer) // prints result as text

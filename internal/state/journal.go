@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -127,7 +128,7 @@ func (s *Store) Journal(ctx context.Context) (Journal, error) {
 }
 
 // ErrNoContent is returned by Content when the version has no applying event.
-var ErrNoContent = errors.New("no applying event")
+var ErrNoContent = errcode.New("state_invalid", "no applying event")
 
 // Content returns the content of the latest applying event of a version: the file as
 // it was applied, whose Down section rollback and reapply run.

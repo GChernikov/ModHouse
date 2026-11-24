@@ -56,7 +56,7 @@ func (a *app) testCommand() *cobra.Command {
 				return err
 			}
 			if !rep.OK() {
-				return findings(errTests)
+				return errTests
 			}
 
 			return nil
@@ -151,9 +151,9 @@ func (a *app) checkCommand() *cobra.Command {
 			case err != nil:
 				return err
 			case rep.Worst() == check.StatusError:
-				return errCheck // not a finding: ExitCodeError
+				return errCheckError
 			case rep.Worst() == check.StatusFailed:
-				return findings(errCheck)
+				return errCheck
 			}
 
 			return nil
@@ -195,7 +195,7 @@ func (a *app) consistencyCommand() *cobra.Command {
 			}
 			a.output(rep, func(w io.Writer) { printConsistency(w, rep) })
 			if !rep.OK() {
-				return findings(errConsistent)
+				return errConsistent
 			}
 
 			return nil

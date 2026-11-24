@@ -360,14 +360,14 @@ func TestCLI(t *testing.T) {
 	if !t.Run("check", func(t *testing.T) {
 		p.bind(t)
 		var checked struct {
-			Steps []struct {
+			Checks []struct {
 				Name   string `json:"name"`
 				Status string `json:"status"`
-			} `json:"steps"`
+			} `json:"checks"`
 		}
 		code, stdout, _ := a.run("check", "--base-ref", "base", "--module", "reports", "--format", "json")
-		if err := json.Unmarshal(result(t, stdout), &checked); code != 0 || err != nil || len(checked.Steps) != 4 ||
-			checked.Steps[3].Status != "ok" {
+		if err := json.Unmarshal(result(t, stdout), &checked); code != 0 || err != nil || len(checked.Checks) != 4 ||
+			checked.Checks[3].Status != "ok" {
 			t.Fatalf("check --format json: exit %d %+v %v", code, checked, err)
 		}
 		// A failing contract: consistency passed before it, the test step fails.

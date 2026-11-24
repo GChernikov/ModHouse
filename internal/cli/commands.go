@@ -39,7 +39,7 @@ func (a *app) lintCommand() *cobra.Command {
 			}
 			a.output(rep, func(w io.Writer) { printLint(w, rep) })
 			if !rep.OK() {
-				return findings(fmt.Errorf("%w: %d error(s)", errValidation, rep.Errors()))
+				return fmt.Errorf("%w: %d error(s)", errValidation, rep.Errors())
 			}
 
 			return nil
@@ -270,7 +270,7 @@ func (a *app) verifyCommand() *cobra.Command {
 			}
 			a.output(rep, func(w io.Writer) { printVerify(w, rep) })
 			if !rep.OK() {
-				return findings(errVerify)
+				return errVerify
 			}
 
 			return nil

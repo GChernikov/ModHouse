@@ -11,6 +11,7 @@ import (
 	"testing/fstest"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -75,7 +76,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 	wantProof := func(t *testing.T, err error, object string) {
 		t.Helper()
 		var pe *ProofError
-		if !errors.As(err, &pe) || len(pe.Diffs) != 1 || pe.Diffs[0].Object != object || !IsFinding(err) {
+		if !errors.As(err, &pe) || len(pe.Diffs) != 1 || pe.Diffs[0].Object != object || !errcode.IsFinding(errcode.Code(err)) {
 			t.Fatalf("want a ProofError of %s, got %v", object, err)
 		}
 	}

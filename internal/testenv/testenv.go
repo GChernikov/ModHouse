@@ -18,12 +18,13 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // ErrNotTestEnvironment is returned where scratch databases are needed and the
 // environment is not marked as a test environment.
-var ErrNotTestEnvironment = errors.New("not a test environment: set test_environment: true " +
+var ErrNotTestEnvironment = errcode.New("config_invalid", "not a test environment: set test_environment: true "+
 	"(only on disposable CI or local ClickHouse) to create scratch databases")
 
 // DefaultCleanupTimeout bounds dropping a scratch database (docs/DESIGN.md, "Timeouts").

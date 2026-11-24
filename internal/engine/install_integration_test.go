@@ -19,6 +19,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
 // fixture builds modules for the topology under test: core (schema + migrations) and
@@ -291,7 +292,7 @@ func TestManagedUpgradeEditedAndOutOfOrder(t *testing.T) {
 		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS late UInt8")
 	_, err := f.engine(t).Install(t.Context())
 	var ooo *engine.OutOfOrderError
-	if !errors.As(err, &ooo) || !engine.IsFinding(err) {
+	if !errors.As(err, &ooo) || !errcode.IsFinding(errcode.Code(err)) {
 		t.Fatalf("want OutOfOrderError, got %v", err)
 	}
 	install(t, f.engine(t), engine.AllowOutOfOrder())
@@ -372,7 +373,7 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 	var lockErr *engine.SchemaLockError
 	f.exec(t, "ALTER TABLE users ADD COLUMN extra UInt8")
 	_, err = f.engine(t).Adopt(t.Context(), core)
-	if !errors.As(err, &lockErr) || !slices.Equal(lockErr.Mismatched, []string{"core/users"}) || !engine.IsFinding(err) {
+	if !errors.As(err, &lockErr) || !slices.Equal(lockErr.Mismatched, []string{"core/users"}) || !errcode.IsFinding(errcode.Code(err)) {
 		t.Fatalf("want SchemaLockError for users, got %v", err)
 	}
 	// The mismatch is shown as a diff of the canonical DDL.
@@ -506,7 +507,7 @@ func TestBootstrapOverChangedObjects(t *testing.T) {
 	f.fs, f.lockWritten = renamed, false
 	_, err := f.engine(t).Install(t.Context())
 	var over *engine.BootstrapOverError
-	if !errors.As(err, &over) || !engine.IsFinding(err) {
+	if !errors.As(err, &over) || !errcode.IsFinding(errcode.Code(err)) {
 		t.Fatalf("want BootstrapOverError, got %v", err)
 	}
 	want(t, "differing", over.Lock.Mismatched, []string{"core2/users"})

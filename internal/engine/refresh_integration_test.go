@@ -15,6 +15,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
 // TestRefreshFromHistory (docs/DESIGN.md, "Schema refresh"): the file of a changed object
@@ -132,7 +133,7 @@ func TestRefreshFromHistory(t *testing.T) {
 		engine.Modules("m")))
 	var proof *engine.ProofError
 	if !errors.As(err, &proof) || !strings.Contains(err.Error(), "m/schema/t.sql does not create what the migrations give") ||
-		!engine.IsFinding(err) {
+		!errcode.IsFinding(errcode.Code(err)) {
 		t.Fatalf("a hand edit: %v", err)
 	}
 
@@ -223,7 +224,7 @@ func TestRefreshFromHistory(t *testing.T) {
 		!strings.Contains(pe.Problems[0].Reason, "${N} is neither in a string literal") {
 		t.Fatalf("want a ProvenanceError of c, got %v", err)
 	}
-	if !engine.IsFinding(err) {
+	if !errcode.IsFinding(errcode.Code(err)) {
 		t.Errorf("not a finding: %v", err)
 	}
 	rep, err := newEngine(nil, unplaced, "").Lint(ctx, engine.BaseFS(refreshed))

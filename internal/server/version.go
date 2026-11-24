@@ -1,11 +1,12 @@
 package server
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
 // MinVersion is the oldest release modhouse runs on (docs/DESIGN.md, "Support"; the list
@@ -33,7 +34,7 @@ func Release(version string) (int, int, error) {
 }
 
 // errVersion is returned by Release for a version that is not major.minor[.…].
-var errVersion = errors.New("ClickHouse version is not major.minor")
+var errVersion = errcode.New("server_setup", "ClickHouse version is not major.minor")
 
 // Older reports whether release a (major.minor) is older than release b.
 func Older(a, b string) bool {

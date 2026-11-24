@@ -1,24 +1,30 @@
 package engine
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/loader"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
+)
+
+// The codes of several errors (errcode).
+const (
+	codeAdoptRefused   = "adopt_refused"
+	codeRefreshRefused = "refresh_refused"
 )
 
 var (
 	// ErrNoModules is returned when the modules fs.FS contains no modules.
 	ErrNoModules = loader.ErrNoModules
 	// ErrNilFS is returned by New when the modules fs.FS is nil.
-	ErrNilFS = errors.New("modhouse: modules fs.FS is nil")
+	ErrNilFS = errcode.New("internal", "modhouse: modules fs.FS is nil")
 	// ErrNoDatabase is returned by operations that need a database when the Engine
 	// was created without one.
-	ErrNoDatabase = errors.New("no database connection")
+	ErrNoDatabase = errcode.New("internal", "no database connection")
 	// ErrOutputModeOverride is returned by New when topology settings change
 	// distributed_ddl_output_mode.
 	ErrOutputModeOverride = state.ErrOutputModeOverride
@@ -29,18 +35,19 @@ var (
 	ErrSet = sqlfile.ErrSet
 	// ErrRollbackNotAllowed is returned by Rollback and Reapply without
 	// WithAllowRollback(true).
-	ErrRollbackNotAllowed = errors.New("rollback is not allowed on this environment (allow_rollback is false)")
+	ErrRollbackNotAllowed = errcode.New("rollback_not_allowed",
+		"rollback is not allowed on this environment (allow_rollback is false)")
 	// ErrNotManaged is returned by Rollback and Reapply when there are no state tables.
-	ErrNotManaged = errors.New("the database is not managed by modhouse (no state tables)")
+	ErrNotManaged = errcode.New("not_managed", "the database is not managed by modhouse (no state tables)")
 	// ErrNothingToRollBack is returned by Rollback without a version when no migration
 	// is applied.
-	ErrNothingToRollBack = errors.New("no applied migration to roll back")
+	ErrNothingToRollBack = errcode.New("nothing_to_roll_back", "no applied migration to roll back")
 	// ErrReferenceCycle is returned when the references of schema objects form a cycle:
 	// no order creates each after what it references.
-	ErrReferenceCycle = errors.New("the references of these objects form a cycle")
+	ErrReferenceCycle = errcode.New("graph_invalid", "the references of these objects form a cycle")
 	// ErrNotFileName is returned by Dump for an object whose name cannot be the stem of a
 	// file on every file system (docs/DESIGN.md, "Naming and files").
-	ErrNotFileName = errors.New("object name cannot be a file name")
+	ErrNotFileName = errcode.New("project_invalid", "object name cannot be a file name")
 	// ErrLockLost cancels an operation whose lock was taken over.
 	ErrLockLost = state.ErrLockLost
 )
@@ -59,14 +66,8 @@ type UnknownModuleError struct {
 
 func (e *UnknownModuleError) Error() string { return fmt.Sprintf("unknown module %q", e.Name) }
 
-// IsFinding reports whether err is a finding (CLI exit code 2) rather than an error:
-// validation violations, unmanaged schema, out-of-order or edited migrations, failed
-// adopt preconditions, missing objects on adopt, versions without Down.
-func IsFinding(err error) bool {
-	var f interface{ finding() }
-
-	return errors.As(err, &f)
-}
+// Code is the code of the error (errcode).
+func (*UnknownModuleError) Code() string { return "unknown_module" }
 
 // ValidationError is returned by the operations that change the database when the
 // project has project errors (the rules never stop them).
@@ -78,7 +79,8 @@ func (e *ValidationError) Error() string {
 	return fmt.Sprintf("%d project error(s), nothing was changed", len(e.Violations))
 }
 
-func (*ValidationError) finding() {}
+// Code is the code of the error (errcode).
+func (*ValidationError) Code() string { return "project_errors" }
 
 // UnmanagedSchemaError is returned by Install when there are no state tables but
 // objects of schema/ exist and auto-adopt is off.
@@ -91,7 +93,8 @@ func (e *UnmanagedSchemaError) Error() string {
 		"); take it over with adopt"
 }
 
-func (*UnmanagedSchemaError) finding() {}
+// Code is the code of the error (errcode).
+func (*UnmanagedSchemaError) Code() string { return "unmanaged_schema" }
 
 // OutOfOrderMigration is a pending migration older than the latest applied one.
 type OutOfOrderMigration struct {
@@ -117,7 +120,8 @@ func (e *OutOfOrderError) Error() string {
 		"(or allow out of order on development databases)"
 }
 
-func (*OutOfOrderError) finding() {}
+// Code is the code of the error (errcode).
+func (*OutOfOrderError) Code() string { return "migration_order" }
 
 // EditedMigrationError is returned by Install when applied migration files changed.
 type EditedMigrationError struct {
@@ -129,7 +133,8 @@ func (e *EditedMigrationError) Error() string {
 		"; revert the change and add a new migration (or reapply where rollback is allowed)"
 }
 
-func (*EditedMigrationError) finding() {}
+// Code is the code of the error (errcode).
+func (*EditedMigrationError) Code() string { return "migration_edited" }
 
 // PreconditionError is returned by Adopt when a precondition does not hold.
 type PreconditionError struct {
@@ -140,7 +145,8 @@ func (e *PreconditionError) Error() string {
 	return "adopt precondition failed: " + e.Name
 }
 
-func (*PreconditionError) finding() {}
+// Code is the code of the error (errcode).
+func (*PreconditionError) Code() string { return codeAdoptRefused }
 
 // MissingObjectsError is returned by Adopt when objects of schema/ do not exist.
 type MissingObjectsError struct {
@@ -151,7 +157,8 @@ func (e *MissingObjectsError) Error() string {
 	return "cannot adopt, objects of schema/ are missing: " + list(e.Objects)
 }
 
-func (*MissingObjectsError) finding() {}
+// Code is the code of the error (errcode).
+func (*MissingObjectsError) Code() string { return codeAdoptRefused }
 
 // PreviousError is returned by Adopt when the migrations the previous migrator applied
 // (adopt.previous) do not fit the project: names no migration has as its alias, or a
@@ -186,7 +193,8 @@ func (e *PreviousError) Error() string {
 		"apply it with the previous migrator or reorder the migrations", e.Module, e.Gap, e.Before)
 }
 
-func (*PreviousError) finding() {}
+// Code is the code of the error (errcode).
+func (*PreviousError) Code() string { return codeAdoptRefused }
 
 // NotAdoptableError is returned by Adopt for modules that are installed or have no
 // schema/.
@@ -207,6 +215,9 @@ func (e *NotAdoptableError) Error() string {
 	return "cannot adopt modules (" + strings.Join(parts, "; ") + ")"
 }
 
+// Code is the code of the error (errcode).
+func (*NotAdoptableError) Code() string { return "not_adoptable" }
+
 // UnchangedMigrationError is returned by Reapply for a migration whose statements did
 // not change since it was applied: running its Down could lose data for nothing.
 type UnchangedMigrationError struct {
@@ -218,7 +229,8 @@ func (e *UnchangedMigrationError) Error() string {
 		"whitespace or the markers): nothing to reapply, install accepts the file as it is"
 }
 
-func (*UnchangedMigrationError) finding() {}
+// Code is the code of the error (errcode).
+func (*UnchangedMigrationError) Code() string { return "migration_unchanged" }
 
 // NotAppliedError is returned by Rollback and Reapply for a version that is not
 // applied.
@@ -235,6 +247,9 @@ func (e *NotAppliedError) Error() string {
 	return fmt.Sprintf("version %d is not applied", e.Version)
 }
 
+// Code is the code of the error (errcode).
+func (*NotAppliedError) Code() string { return "not_applied" }
+
 // NoDownError is returned by Rollback and Reapply when an applied version has no Down
 // section; nothing is executed.
 type NoDownError struct {
@@ -245,7 +260,8 @@ func (e *NoDownError) Error() string {
 	return "no Down section in applied migrations: " + list(e.Versions)
 }
 
-func (*NoDownError) finding() {}
+// Code is the code of the error (errcode).
+func (*NoDownError) Code() string { return "no_down" }
 
 // MissingFileError is returned by Reapply when the migration file of the version does
 // not exist.
@@ -257,6 +273,9 @@ type MissingFileError struct {
 func (e *MissingFileError) Error() string {
 	return fmt.Sprintf("module %q has no migration file of version %d", e.Module, e.Version)
 }
+
+// Code is the code of the error (errcode).
+func (*MissingFileError) Code() string { return "migration_file_missing" }
 
 func list(items []string) string { return strings.Join(items, ", ") }
 
@@ -280,7 +299,8 @@ func (e *VerifyError) Error() string {
 	return "verify failed: " + list(parts)
 }
 
-func (*VerifyError) finding() {}
+// Code is the code of the error (errcode).
+func (*VerifyError) Code() string { return "verify_failed" }
 
 // SchemaLockError is returned by Adopt (wrapped: cannot adopt) and CheckSchemaLock when
 // a module has no schema.lock or live objects differ from it.
@@ -309,7 +329,8 @@ func (e *SchemaLockError) Error() string {
 	return b.String()
 }
 
-func (*SchemaLockError) finding() {}
+// Code is the code of the error (errcode).
+func (*SchemaLockError) Code() string { return "schema_differs" }
 
 // BootstrapOverError is returned by Install before any change when a module to
 // bootstrap has objects that exist and differ from its schema.lock: the bootstrap
@@ -331,9 +352,10 @@ func (e *BootstrapOverError) Error() string {
 	return msg
 }
 
-func (e *BootstrapOverError) Unwrap() error { return e.Lock }
+// Code is the code of the error (errcode).
+func (*BootstrapOverError) Code() string { return "schema_differs" }
 
-func (*BootstrapOverError) finding() {}
+func (e *BootstrapOverError) Unwrap() error { return e.Lock }
 
 // indent prefixes every line of s.
 func indent(s, prefix string) string {
@@ -379,11 +401,12 @@ func (e *GraphError) Error() string {
 	return "the object graph cannot order a fresh install:\n" + strings.Join(parts, "\n")
 }
 
-func (*GraphError) finding() {}
+// Code is the code of the error (errcode).
+func (*GraphError) Code() string { return "graph_invalid" }
 
 // ErrDatabaseNotEmpty is returned by InstallScratch and RefreshSchema when the database
 // has objects.
-var ErrDatabaseNotEmpty = errors.New("needs an empty scratch database")
+var ErrDatabaseNotEmpty = errcode.New("database_not_empty", "needs an empty scratch database")
 
 // ProvenanceError is returned by schema refresh when the file of a changed object cannot
 // come from the statement that defined it (docs/DESIGN.md, "Schema refresh"): a
@@ -417,11 +440,12 @@ func (e *ProvenanceError) Error() string {
 		strings.Join(parts, "\n")
 }
 
-func (*ProvenanceError) finding() {}
+// Code is the code of the error (errcode).
+func (*ProvenanceError) Code() string { return codeRefreshRefused }
 
 // ErrNoScratch is returned by RefreshSchemas when the Engine has no WithScratch for the
 // proof.
-var ErrNoScratch = errors.New("schema refresh needs a second scratch database (WithScratch) " +
+var ErrNoScratch = errcode.New("config_invalid", "schema refresh needs a second scratch database (WithScratch) "+
 	"to prove the written schema")
 
 // ProofError is returned by schema refresh when the written schema/, installed into a
@@ -477,6 +501,9 @@ func (e *ProofError) Error() string {
 	return "the written schema does not reproduce the history:\n" + strings.Join(parts, "\n")
 }
 
+// Code is the code of the error (errcode).
+func (*ProofError) Code() string { return codeRefreshRefused }
+
 // add adds the differences of a Diff of the history (source) and the written schema
 // (target) for the objects of the dumps (object → module/object).
 func (e *ProofError) add(diff *DiffReport, objects map[string]string) {
@@ -508,8 +535,6 @@ func (e *ProofError) empty() bool {
 	return len(e.Diffs)+len(e.Missing)+len(e.Extra)+len(e.Fires) == 0
 }
 
-func (*ProofError) finding() {}
-
 // BaseRefError is returned by schema refresh when the schema at its base ref is not a
 // base for the migrations of HEAD: it leaves out migrations of its own (schema.lock of
 // the ref records an older one), or it includes migrations HEAD does not have. Nothing
@@ -523,6 +548,9 @@ func (e *BaseRefError) Error() string {
 		strings.Join(e.Problems, "\n  ")
 }
 
+// Code is the code of the error (errcode).
+func (*BaseRefError) Code() string { return "base_ref_invalid" }
+
 // UnmodeledError is returned by schema refresh, before anything is installed, for what
 // it cannot write into schema/: a function created by a new migration (global, not an
 // object of the database), and with --module a new migration of a module that is
@@ -535,7 +563,8 @@ func (e *UnmodeledError) Error() string {
 	return "schema refresh cannot write these changes into schema/:\n  " + strings.Join(e.Problems, "\n  ")
 }
 
-func (*UnmodeledError) finding() {}
+// Code is the code of the error (errcode).
+func (*UnmodeledError) Code() string { return codeRefreshRefused }
 
 // ErrNoSchema is returned by RefreshSchemas when no module has schema files.
-var ErrNoSchema = errors.New("no module has schema files")
+var ErrNoSchema = errcode.New("project_invalid", "no module has schema files")

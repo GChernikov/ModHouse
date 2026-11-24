@@ -14,10 +14,12 @@ import (
 	"path"
 	"strings"
 	"testing/fstest"
+
+	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
 // errUnknownRef is returned for a ref that is not a commit of the repository.
-var errUnknownRef = errors.New("unknown git ref")
+var errUnknownRef = errcode.New("git_ref_unknown", "unknown git ref")
 
 // FS returns the content of dir (a directory inside a git working tree) at ref. A
 // directory that does not exist at ref is an empty fs.FS.

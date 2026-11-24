@@ -21,20 +21,14 @@ const formatVersion = 1
 // document is the outcome of a command in JSON (docs/spec/CLI.md, "Output"): one per
 // run, for every outcome.
 type document struct {
-	FormatVersion int       `json:"format_version"`
-	Command       string    `json:"command"`
-	OK            bool      `json:"ok"`
-	RunID         string    `json:"run_id"`
-	Result        any       `json:"result"`
-	Error         *docError `json:"error"`
-	Messages      []any     `json:"messages"`
-	Steps         []any     `json:"steps"`
-}
-
-// docError is the error that stopped the command.
-type docError struct {
-	Message string `json:"message"`
-	Hint    string `json:"hint,omitempty"`
+	FormatVersion int               `json:"format_version"`
+	Command       string            `json:"command"`
+	OK            bool              `json:"ok"`
+	RunID         string            `json:"run_id"`
+	Result        any               `json:"result"`
+	Error         *server.ErrorInfo `json:"error"`
+	Messages      []any             `json:"messages"`
+	Steps         []any             `json:"steps"`
 }
 
 // output keeps the result of the command and its text form; finish prints one of them.
@@ -91,7 +85,7 @@ func (a *app) document(cmd *cobra.Command, err error) document {
 		Steps:         []any{},
 	}
 	if err != nil {
-		d.Error = &docError{Message: err.Error(), Hint: server.Explain(err)}
+		d.Error = server.Describe(err)
 	}
 
 	return d

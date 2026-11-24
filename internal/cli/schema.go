@@ -100,7 +100,7 @@ func (a *app) diffCommand() *cobra.Command {
 			}
 			a.output(rep, func(w io.Writer) { printDiff(w, rep) })
 			if !rep.OK() {
-				return findings(errDiff)
+				return errDiff
 			}
 
 			return nil

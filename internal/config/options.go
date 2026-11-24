@@ -15,10 +15,12 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
 // ErrNoConnection is returned by Open when neither a DSN nor hosts are configured.
-var ErrNoConnection = errors.New("no connection: set connection in modhouse.yaml, --dsn or MODHOUSE_DSN")
+var ErrNoConnection = errcode.New("config_invalid",
+	"no connection: set connection in modhouse.yaml, --dsn or MODHOUSE_DSN")
 
 // ErrHTTPDSN refuses a DSN over HTTP or HTTPS (docs/spec/CONFIG.md, "connection"): over
 // HTTP the driver reports no error of ON CLUSTER on another host, and a canceled query
@@ -174,7 +176,7 @@ func (c *Connection) ClickHouseOptions(database string) (*clickhouse.Options, er
 	return o, nil
 }
 
-var errDSNEscape = errors.New("not a URL: invalid percent-encoding")
+var errDSNEscape = errcode.New("config_invalid", "not a URL: invalid percent-encoding")
 
 // dsnError is an error of parsing a DSN without the DSN: url.Parse repeats the whole URL,
 // the password included, and an invalid escape repeats a piece of it.
@@ -217,7 +219,7 @@ func (c *Connection) Open(ctx context.Context, database string) (*sql.DB, error)
 	if err := db.PingContext(pctx); err != nil {
 		_ = db.Close()
 
-		return nil, fmt.Errorf("connect to ClickHouse %v: %w", o.Addr, err)
+		return nil, errcode.Wrap("database_unavailable", fmt.Errorf("connect to ClickHouse %v: %w", o.Addr, err))
 	}
 
 	return db, nil

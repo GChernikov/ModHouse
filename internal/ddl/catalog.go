@@ -6,13 +6,13 @@ package ddl
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -250,7 +250,7 @@ GROUP BY hostName()`, cluster, cluster)
 }
 
 // ErrShardUnknown is returned when the shard of a replica cannot be told.
-var ErrShardUnknown = errors.New("the shard of a replica is unknown")
+var ErrShardUnknown = errcode.New("server_setup", "the shard of a replica is unknown")
 
 // Version returns the version of the server.
 func Version(ctx context.Context, c Conn) (string, error) {

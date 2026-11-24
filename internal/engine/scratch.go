@@ -160,4 +160,7 @@ func (e *RoundtripError) Error() string {
 	return fmt.Sprintf("%s again: %v", e.Step, e.Err)
 }
 
+// Code is the code of the error (errcode).
+func (*RoundtripError) Code() string { return "down_roundtrip" }
+
 func (e *RoundtripError) Unwrap() error { return e.Err }

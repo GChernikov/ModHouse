@@ -7,7 +7,6 @@ package server
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -15,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/chsql"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -115,7 +115,7 @@ func macros(ctx context.Context, c Conn) (map[string]string, error) {
 }
 
 // errAccess wraps an ACCESS_DENIED error of a read of the server facts.
-var errAccess = errors.New("in cluster topology modhouse reads system.macros, system.clusters and, " +
+var errAccess = errcode.New("server_setup", "in cluster topology modhouse reads system.macros, system.clusters and, "+
 	"with clusterAllReplicas, the macros and tables of every replica; grant SELECT on them and REMOTE")
 
 // accessHint adds errAccess to an ACCESS_DENIED error.
@@ -133,6 +133,9 @@ type UnknownClusterError struct{ Name string }
 func (e *UnknownClusterError) Error() string {
 	return fmt.Sprintf("cluster %q is not in system.clusters", e.Name)
 }
+
+// Code is the code of the error (errcode).
+func (*UnknownClusterError) Code() string { return "server_setup" }
 
 // macroRe matches a macro reference {name}. ClickHouse macro names are identifiers.
 var macroRe = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
@@ -154,7 +157,7 @@ func MacroNames(s string) []string {
 }
 
 // errUndefinedMacro is returned by ExpandMacros for a macro not in system.macros.
-var errUndefinedMacro = errors.New("macro not defined in system.macros")
+var errUndefinedMacro = errcode.New("server_setup", "macro not defined in system.macros")
 
 // ExpandMacros replaces every {name} in s with its value; an undefined macro is an
 // error.
@@ -296,6 +299,9 @@ func (e *PreflightError) Error() string {
 
 	return b.String()
 }
+
+// Code is the code of the error (errcode).
+func (*PreflightError) Code() string { return "server_setup" }
 
 // Requirements is what a run needs from the server.
 type Requirements struct {

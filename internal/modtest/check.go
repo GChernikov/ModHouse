@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -374,7 +374,7 @@ func (r *runner) queryJSON(ctx context.Context, q string) ([]map[string]any, err
 }
 
 // ErrHTTP is a non-200 response of the HTTP interface.
-var ErrHTTP = errors.New("clickhouse HTTP interface")
+var ErrHTTP = errcode.New("http_failed", "clickhouse HTTP interface")
 
 func decodeJSON(data []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -385,9 +385,9 @@ func decodeJSON(data []byte, v any) error {
 
 // Failures of checks.
 var (
-	errMismatch   = errors.New("unexpected rows")
-	errUnexpected = errors.New("unexpected result")
-	errColumns    = errors.New("columns differ from the contract")
+	errMismatch   = errcode.New("tests_failed", "unexpected rows")
+	errUnexpected = errcode.New("tests_failed", "unexpected result")
+	errColumns    = errcode.New("tests_failed", "columns differ from the contract")
 )
 
 // compareJSONRows compares by position; only the fields of the expected objects are

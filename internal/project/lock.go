@@ -1,7 +1,6 @@
 package project
 
 import (
-	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -9,6 +8,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
 // LockVersion is the format version of schema.lock written and read by this release;
@@ -55,7 +56,7 @@ type LockObject struct {
 }
 
 // ErrInvalidLock is returned for a schema.lock that cannot be read.
-var ErrInvalidLock = errors.New("invalid schema.lock")
+var ErrInvalidLock = errcode.New("project_invalid", "invalid schema.lock")
 
 // ParseLock reads schema.lock.
 func ParseLock(data []byte) (*Lock, error) {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -56,7 +57,8 @@ func (p *Probes) exec(ctx context.Context, q string) error {
 }
 
 // ErrNoQueryLog is returned when the system logs hold no row of a probe.
-var ErrNoQueryLog = errors.New("system.query_log has no row of the probe (is query logging enabled on the server?)")
+var ErrNoQueryLog = errcode.New("server_setup",
+	"system.query_log has no row of the probe (is query logging enabled on the server?)")
 
 // marker is the log_comment prefix of the queries of one probe run, by which their
 // rows are read back from the system logs.
@@ -447,7 +449,7 @@ ORDER BY default_kind != '', position`, table)
 }
 
 // errNoViewsLog is returned by fired when the server has no system.query_views_log.
-var errNoViewsLog = errors.New("no system.query_views_log")
+var errNoViewsLog = errcode.New("server_setup", "no system.query_views_log")
 
 // fired returns, per probed table, the materialized views of the database that fired,
 // and confirms the target each of them wrote into.

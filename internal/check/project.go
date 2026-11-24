@@ -64,7 +64,7 @@ const (
 
 // ProjectReport is the result of Project: one step per check, in order.
 type ProjectReport struct {
-	Steps []Step `json:"steps"`
+	Checks []Step `json:"checks"`
 }
 
 // Step is the result of one check of Project; the report of the check that ran is set.
@@ -72,9 +72,7 @@ type Step struct {
 	Name   string `json:"name"`
 	Status Status `json:"status"`
 	// Error is why the step stopped (StatusError) or failed without a report of its own.
-	Error string `json:"error,omitempty"`
-	// Hint explains an error of the server by its code.
-	Hint        string                   `json:"hint,omitempty"`
+	Error       *server.ErrorInfo        `json:"error,omitempty"`
 	Lint        *engine.ValidationReport `json:"lint,omitempty"`
 	Install     *InstallReport           `json:"install,omitempty"`
 	Tests       *modtest.Report          `json:"tests,omitempty"`
@@ -99,7 +97,7 @@ func (r *ProjectReport) OK() bool { return r.Worst() == StatusOK }
 // (a step not run follows a worse one).
 func (r *ProjectReport) Worst() Status {
 	worst := StatusOK
-	for _, s := range r.Steps {
+	for _, s := range r.Checks {
 		switch s.Status {
 		case StatusError:
 			return StatusError
@@ -118,10 +116,10 @@ func (p *Project) Check(ctx context.Context) (*ProjectReport, error) {
 	if p.NewDatabase == nil {
 		return nil, ErrNoScratch
 	}
-	rep := &ProjectReport{Steps: []Step{
+	rep := &ProjectReport{Checks: []Step{
 		{Name: StepLint}, {Name: StepConsistency}, {Name: StepInstall}, {Name: StepTest},
 	}}
-	lint, consistency, install, test := &rep.Steps[0], &rep.Steps[1], &rep.Steps[2], &rep.Steps[3]
+	lint, consistency, install, test := &rep.Checks[0], &rep.Checks[1], &rep.Checks[2], &rep.Checks[3]
 
 	// The tests run only on a proven schema, so that a failure names its real cause.
 	if p.lint(ctx, lint); lint.Status != StatusOK {
@@ -145,20 +143,20 @@ func (p *Project) Check(ctx context.Context) (*ProjectReport, error) {
 
 // notRun marks the steps that did not run (a step before them did not pass).
 func (r *ProjectReport) notRun() *ProjectReport {
-	for i := range r.Steps {
-		if r.Steps[i].Status == "" {
-			r.Steps[i].Status = StatusNotRun
+	for i := range r.Checks {
+		if r.Checks[i].Status == "" {
+			r.Checks[i].Status = StatusNotRun
 		}
 	}
 
 	return r
 }
 
-// fail records the error of a step: a finding (engine.IsFinding) fails it, another
+// fail records the error of a step: a finding (server.IsFinding) fails it, another
 // error stops it.
 func (s *Step) fail(err error) {
-	s.Status, s.Error, s.Hint = StatusError, err.Error(), server.Explain(err)
-	if engine.IsFinding(err) {
+	s.Status, s.Error = StatusError, server.Describe(err)
+	if server.IsFinding(err) {
 		s.Status = StatusFailed
 	}
 }

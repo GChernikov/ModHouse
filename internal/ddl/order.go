@@ -30,6 +30,9 @@ func (e *UnprovedOrderError) Error() string {
 		"it: %v", e.Object, e.Err)
 }
 
+// Code is the code of the error (errcode).
+func (*UnprovedOrderError) Code() string { return "internal" }
+
 func (e *UnprovedOrderError) Unwrap() error { return e.Err }
 
 // Dropped is an object DropInOrder drops: its name and kind.

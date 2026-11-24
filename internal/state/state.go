@@ -20,6 +20,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/gchernikov/modhouse/internal/chsql"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -115,13 +116,15 @@ func (s *Store) Database() string { return s.cfg.Database }
 const OutputModeSetting = "distributed_ddl_output_mode"
 
 // ErrOutputModeOverride is returned when the settings try to change the DDL output mode.
-var ErrOutputModeOverride = errors.New(OutputModeSetting + " is fixed to 'throw' and cannot be overridden")
+var ErrOutputModeOverride = errcode.New("config_invalid",
+	OutputModeSetting+" is fixed to 'throw' and cannot be overridden")
 
 // CommentSetting carries the Marker of every statement modhouse sends.
 const CommentSetting = "log_comment"
 
 // ErrCommentOverride is returned when the settings try to set log_comment.
-var ErrCommentOverride = errors.New(CommentSetting + " marks the statements of modhouse and cannot be set")
+var ErrCommentOverride = errcode.New("config_invalid",
+	CommentSetting+" marks the statements of modhouse and cannot be set")
 
 // Marker is the log_comment of the statements modhouse sends: a JSON object with the
 // tool, the database and, for user SQL, the file. Queued distributed DDL keeps it in the
