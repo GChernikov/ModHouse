@@ -69,7 +69,7 @@ func NewRootCommand(opts ...Option) *cobra.Command {
 	pf.StringVar(&a.flags.Config, "config", envOr("MODHOUSE_CONFIG", "modhouse.yaml"), "config file")
 	pf.StringVar(&a.flags.DSN, "dsn", os.Getenv("MODHOUSE_DSN"), "connection DSN; overrides the config")
 	pf.StringVar(&a.flags.Format, "format", "text", "output format")
-	pf.StringVar(&a.flags.LogLevel, "log-level", envOr("MODHOUSE_LOG_LEVEL", "info"), "debug | info | warn | error")
+	pf.StringVar(&a.flags.LogLevel, "log-level", envOr("MODHOUSE_LOG_LEVEL", "info"), "debug | info | warning | error")
 	pf.StringVar(&a.flags.LogFormat, "log-format", envOr("MODHOUSE_LOG_FORMAT", "text"), "text | json")
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		a.configExplicit = cmd.Flags().Changed("config") || os.Getenv("MODHOUSE_CONFIG") != ""

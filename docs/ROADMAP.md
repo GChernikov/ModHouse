@@ -595,8 +595,8 @@ changes before the release, while no released version has to stay compatible.
     both the document and stderr. With `--log-format json` every line of stderr is JSON,
     the final `error` and `hint` included (they are plain text today).
   - **Exactly four levels** everywhere (`--log-level`, logs, JSON): `error`, `warning`,
-    `info`, `debug`. `warn` is not kept as a synonym, and offsets such as `info+2` are
-    refused (`slog` accepts them and refuses `warning`).
+    `info`, `debug`. Done for `--log-level`: it takes `warning`, keeps `warn` as its
+    synonym and refuses offsets such as `info+2`; the logs and JSON still print `WARN`.
   - `messages`: every `error` and `warning` of the run and the `info` notes of the checks,
     each with a code and its place. `--log-level` filters stderr only, so the document
     does not depend on it (warnings exist only in the log today).

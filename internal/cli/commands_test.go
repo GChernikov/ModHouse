@@ -93,6 +93,7 @@ func TestErrors(t *testing.T) {
 		"unknown module": {[]string{"--config", cfg, "lint", "--module", "nope"}, 1, `unknown module "nope"`},
 		"no connection":  {[]string{"--config", cfg, "--dsn", "", "status"}, 1, "no connection"},
 		"bad log level":  {[]string{"--config", cfg, "--log-level", "loud", "lint"}, 1, "log-level"},
+		"level offset":   {[]string{"--config", cfg, "--log-level", "info+2", "lint"}, 1, "log-level"},
 		"bad version":    {[]string{"--config", cfg, "rollback", "--from", "abc"}, 1, "invalid version"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -102,6 +103,16 @@ func TestErrors(t *testing.T) {
 				t.Fatalf("exit %d (want %d)\nstdout: %s\nstderr: %s", code, tc.code, out, errOut)
 			}
 		})
+	}
+}
+
+// TestLogLevels: --log-level takes the four levels, warn for warning, in any case.
+func TestLogLevels(t *testing.T) {
+	cfg := project(t, shop)
+	for _, level := range []string{"debug", "info", "warning", "warn", "error", "WARNING"} {
+		if code, _, errOut := run(t, "--config", cfg, "--log-level", level, "lint"); code != cli.ExitCodeOK {
+			t.Errorf("--log-level %s: exit %d\n%s", level, code, errOut)
+		}
 	}
 }
 

@@ -29,10 +29,20 @@ type app struct {
 	cfg            *config.Config
 }
 
+// logLevels are the values of --log-level: the four levels, and warn for warning.
+var logLevels = map[string]slog.Level{
+	"debug":   slog.LevelDebug,
+	"info":    slog.LevelInfo,
+	"warning": slog.LevelWarn,
+	"warn":    slog.LevelWarn,
+	"error":   slog.LevelError,
+}
+
 func (a *app) initLogger(w io.Writer) error {
-	var level slog.Level
-	if err := level.UnmarshalText([]byte(a.flags.LogLevel)); err != nil {
-		return fmt.Errorf("--log-level: %w", err)
+	level, ok := logLevels[strings.ToLower(a.flags.LogLevel)]
+	if !ok {
+		return fmt.Errorf("%w: --log-level must be debug, info, warning or error, got %q", errUsage,
+			a.flags.LogLevel)
 	}
 	opts := &slog.HandlerOptions{Level: level}
 	switch a.flags.LogFormat {

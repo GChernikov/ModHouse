@@ -16,7 +16,7 @@ Status: specification. Each command is marked with the release that introduces i
 | `--config PATH` | `MODHOUSE_CONFIG` | config file (default `./modhouse.yaml`) |
 | `--dsn DSN` | `MODHOUSE_DSN` | overrides `connection` |
 | `--format F` | | output format; allowed values per command below; default `text`. A value the command does not support is a usage error (exit 1); `unlock` prints text only |
-| `--log-level L` | `MODHOUSE_LOG_LEVEL` | `debug` \| `info` \| `warn` \| `error`; default `info` |
+| `--log-level L` | `MODHOUSE_LOG_LEVEL` | `debug` \| `info` \| `warning` \| `error` (`warn` is `warning`; any case); default `info`; anything else, `info+2` included, is a usage error |
 | `--log-format F` | `MODHOUSE_LOG_FORMAT` | `text` \| `json`; default `text` |
 
 Precedence: flags > `MODHOUSE_*` env > file > defaults (CONFIG.md).
