@@ -3,17 +3,14 @@
 package engine_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/engine"
 )
 
 // TestStatus: every migration pending on a fresh database; after install an edited and a
-// deleted migration file are reported. A table modhouse_repeatables left by an earlier
-// release is neither read nor dropped.
+// deleted migration file are reported.
 func TestStatus(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -45,14 +42,5 @@ func TestStatus(t *testing.T) {
 	delete(f.fs, daily)
 	if a := status().Modules[1].Applied; len(a) != 1 || a[0].Edited || !a[0].MissingFile {
 		t.Fatalf("deleted: %+v", a)
-	}
-
-	f.exec(t, "CREATE TABLE modhouse_repeatables"+f.env.OnCluster()+" (module String) ENGINE = Memory")
-	if st := status(); st.Mode != engine.ModeManaged {
-		t.Fatalf("with a leftover modhouse_repeatables: %+v", st)
-	}
-	if !slices.Contains(chtest.Strings(t, f.db, "SELECT name FROM system.tables WHERE database = currentDatabase()"),
-		"modhouse_repeatables") {
-		t.Fatal("modhouse_repeatables dropped")
 	}
 }

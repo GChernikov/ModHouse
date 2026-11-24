@@ -332,13 +332,7 @@ ALTER TABLE ...
   records the alias in `alias` (STATE_TABLES.md).
 - Taking a database over from the previous migrator: CLI.md, "adopt".
 
-### No repeatable migrations
-
-modhouse has no repeatable migrations (removed before v0.1.0,
-[research/REPEATABLES.md](../research/REPEATABLES.md)): a second source of truth next to
-`schema/` duplicated rows and could silently replace an object of `schema/`. A directory
-`migrations/repeatable/` is a project error (`repeatable_dir`), so that its files are not
-silently ignored. Instead:
+### Views, dictionaries and reference data
 
 - **A view or dictionary:** its file in `schema/`, changed by a migration with
   `CREATE OR REPLACE`; `check consistency` proves that the two agree.

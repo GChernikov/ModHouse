@@ -213,9 +213,6 @@ type Module struct {
 	// define order.
 	Schema     []*File
 	Migrations []*Migration
-	// RepeatableDir reports a leftover migrations/repeatable/: repeatable migrations
-	// were removed (docs/research/REPEATABLES.md), and it is a project error.
-	RepeatableDir bool
 	// Contracts are the objects the contracts of the module name (tests/contracts).
 	Contracts []string
 	HasLock   bool  // schema.lock exists
@@ -310,6 +307,5 @@ const (
 	ManifestFile  = "module.yaml"
 	SchemaDir     = "schema"
 	MigrationsDir = "migrations"
-	RepeatableDir = "repeatable" // removed; a leftover directory is a project error
 	LockFile      = "schema.lock"
 )

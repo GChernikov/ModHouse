@@ -1,1 +1,0 @@
-m/migrations/repeatable:0: [repeatable_dir] repeatable migrations are not supported: declare a view or dictionary in schema/ and change it with a migration (CREATE OR REPLACE); small reference data is a view over VALUES in schema/ (docs/spec/MODULE_FORMAT.md)

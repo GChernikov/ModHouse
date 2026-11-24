@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
-	"path"
 	"slices"
 	"strings"
 
@@ -12,29 +11,6 @@ import (
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
-
-// repeatableDir: a leftover migrations/repeatable/ is a project error. Repeatable
-// migrations were removed before v0.1.0 (docs/research/REPEATABLES.md); without the
-// error its files would silently never run.
-type repeatableDir struct{}
-
-func (repeatableDir) Name() string { return "repeatable_dir" }
-
-func (repeatableDir) Check(c *Context) []Violation {
-	var out []Violation
-	for _, m := range c.Project.Modules {
-		if m.RepeatableDir {
-			out = append(out, Violation{
-				Module: m.Name, Path: path.Join(m.Dir, project.MigrationsDir, project.RepeatableDir),
-				Message: "repeatable migrations are not supported: declare a view or dictionary in schema/ and " +
-					"change it with a migration (CREATE OR REPLACE); small reference data is a view over VALUES " +
-					"in schema/ (docs/spec/MODULE_FORMAT.md)",
-			})
-		}
-	}
-
-	return out
-}
 
 // migrationNames: files directly in migrations/ are named <version>_<description>.sql,
 // the version up to 14 digits (YYYYMMDDHHMMSS for the migrations modhouse creates).

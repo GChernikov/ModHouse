@@ -1,6 +1,8 @@
 # Repeatable migrations
 
-Decided 2026-11-23: removed completely in stage M0, before v0.1.0. Whether they ever come
+Decided 2026-11-23: removed completely in stage M0, before v0.1.0. On 2026-11-24 the
+error for a leftover `migrations/repeatable/` went too: nothing of them is left in the
+code, and such a directory is ignored like any other. Whether they ever come
 back is an open question ([roadmap](../ROADMAP.md), "Later"). This text keeps what they
 were, why they went and what a return must solve. The code is in the history: commit
 `cf5d536` still has all of it.

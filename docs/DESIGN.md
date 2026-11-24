@@ -26,7 +26,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Migration versions | UTC timestamps (up to 14 digits; shorter numbers for ported migrations), globally unique |
 | Migration order | linear per module: out-of-order pending migration → `install` fails (`--allow-out-of-order` for dev); `migration_order` rule in CI; `migration rebase` to fix (as Atlas) |
 | Section markers | `-- +modhouse up` / `down`, optional (a file without them is all Up); `+goose` still read, not mixed in one file; a malformed marker is a project error (MODULE_FORMAT, "SQL file processing") |
-| Repeatable migrations | none (removed before v0.1.0: research/REPEATABLES.md); a view or dictionary is `schema/` plus a migration with `CREATE OR REPLACE`, small reference data a view over `VALUES` |
+| Views, dictionaries, reference data | `schema/` plus a migration with `CREATE OR REPLACE`; small reference data a view over `VALUES` in `schema/` |
 | Validation rules | built-in, toggled in config; a project's own rules as configuration in v0.2 (ROADMAP, "Own rules"), not Go code |
 | Company conventions | not in the library; configuration in the consuming repo, recipes in examples |
 | Down migrations | optional `Down` sections; `rollback` / `reapply` only where `allow_rollback: true` (set per environment by the consuming project; default false) — v0.1 |
@@ -103,13 +103,12 @@ Guards:
 
 ### Validation rules
 
-Static (no database). The first rows are **project errors**: always checked, no
+Static (no database). The first row is a **project error**: always checked, no
 settings (naming one under `rules:` is a config error); the rest are rules, configurable.
 
 | Rule | Checks |
 |---|---|
 | `section_markers` (project error) | the section markers of every SQL file are well formed: a mistyped `-- +goose Down` would run Down as Up (MODULE_FORMAT, "SQL file processing") |
-| `repeatable_dir` (project error) | no leftover `migrations/repeatable/`: repeatable migrations were removed, its files would silently never run |
 | `module_graph` | unknown dependencies, cycles, duplicate module names |
 | `module_visibility` | nobody depends on a `private` module |
 | `schema_lock` | `schema.lock` of a module lists every object of its schema files and nothing else (run `schema refresh`) |

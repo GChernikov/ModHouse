@@ -260,12 +260,6 @@ func readMigrations(fsys fs.FS, m *project.Module) error {
 		m.Migrations = append(m.Migrations, mig)
 	}
 
-	// Repeatable migrations were removed before v0.1.0: a leftover directory is a
-	// project error (rule repeatable_dir), so that its files are not silently ignored.
-	if fi, err := fs.Stat(fsys, path.Join(dir, project.RepeatableDir)); err == nil && fi.IsDir() {
-		m.RepeatableDir = true
-	}
-
 	return nil
 }
 

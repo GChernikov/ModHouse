@@ -213,19 +213,18 @@ which makes the levels and codes of the rules a public contract.
       grants; `--apply-repeatables`, `adopt.apply_repeatables`, `tables.repeatable_table`
       (refused afterwards as any unknown key); their fields in text and JSON output;
       their tests and testdata.
-    - **The one thing left:** a directory `migrations/repeatable/` is a project error that
-      points to the replacement, because otherwise its files would silently never run.
-      A table `modhouse_repeatables` in an existing database is neither read nor dropped.
+    - **Nothing is left** (decided 2026-11-24, replacing a project error for a leftover
+      `migrations/repeatable/`): such a directory is ignored like any other, and a table
+      `modhouse_repeatables` is not known to modhouse.
     - **Replacement:** a view or dictionary is its file in `schema/` plus a migration with
       `CREATE OR REPLACE`; small reference data is a view over `VALUES` in `schema/`,
       run through the whole cycle in this stage.
     - Docs: spec CLI, CONFIG, MODULE_FORMAT, STATE_TABLES; DESIGN, VISION; guides POLICY,
       MIGRATION_PLAYBOOK, MIGRATING, FROM_GOOSE. Accepted when no code path, flag, setting
-      or state table of repeatables remains, a leftover directory stops `lint`, `plan`
-      and `install` before any change, the lines removed are counted in the commit, and
-      ci-local is green.
-    - **Done 2026-11-24:** production code 434 lines out, 128 in (the project error
-      `repeatable_dir` among them); `examples/shop` gets `v_order_statuses`, a view over
+      or state table of repeatables remains, the lines removed are counted in the commit,
+      and ci-local is green.
+    - **Done 2026-11-24:** production code 434 lines out, 128 in; the project error
+      `repeatable_dir` added with them was removed the same day; `examples/shop` gets `v_order_statuses`, a view over
       `VALUES` with a migration and a contract, through `check` on every pull request.
       The key is `state.repeatable_table` (not `tables.`), refused now as unknown.
   - **Then: a DSN over HTTP is refused** (decided 2026-11-23, reproduced on 2 shards × 2

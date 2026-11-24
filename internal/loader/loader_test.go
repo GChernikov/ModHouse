@@ -30,8 +30,6 @@ func TestLoadMultiModule(t *testing.T) {
 		"reports/migrations/20260101000001_a.b.sql": file("SELECT 2"),
 		"reports/migrations/bad.sql":                file("SELECT 3"),
 		"reports/migrations/README.md":              file("ignored"),
-		"reports/migrations/repeatable/z.sql":       file("z"),
-		"reports/migrations/repeatable/a.sql":       file("a"),
 		"no_module/README.md":                       file("not a module"),
 		".hidden/module.yaml":                       file(""),
 	}
@@ -76,9 +74,6 @@ func TestLoadMultiModule(t *testing.T) {
 	}
 	if !m1.Valid || m1.Description != "a.b" || bad.Valid {
 		t.Fatalf("m1 %+v bad %+v", m1, bad)
-	}
-	if !rep.RepeatableDir {
-		t.Fatal("leftover migrations/repeatable/ not reported")
 	}
 	if len(rep.SQLFiles()) != 3 {
 		t.Fatalf("SQLFiles: %d", len(rep.SQLFiles()))

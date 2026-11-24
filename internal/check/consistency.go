@@ -26,7 +26,7 @@ type NewDatabase = engine.NewDatabase
 
 // Consistency checks schema(base) + migrations(head) == schema(head)
 // (docs/spec/TESTS_FORMAT.md, "check consistency"): database A gets schema/ of base and
-// then the migrations and repeatables of head, database B gets a fresh install of head;
+// then the migrations of head, database B gets a fresh install of head;
 // their objects are compared as canonical DDL, and the objects of B with schema.lock of
 // their modules. By default one pair of databases holds the selected modules with their
 // dependencies and every difference is reported for the module of the object; Isolated

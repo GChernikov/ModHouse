@@ -57,10 +57,6 @@ not drift, while manual changes are. Exact DDL defined in v0.2.
 | absent | fresh (or unmanaged — see guard) |
 | present | managed |
 
-A table `modhouse_repeatables` left by an earlier development release is neither read
-nor dropped: repeatable migrations were removed before v0.1.0
-([research/REPEATABLES.md](../research/REPEATABLES.md)).
-
 Unmanaged-schema guard: in "fresh" mode, if any object declared in `schema/` of the
 selected modules already exists in the database, `install` refuses and suggests `adopt`.
 

@@ -1,7 +1,7 @@
 // Package runner executes SQL files statement by statement (docs/DESIGN.md, "Migration
 // engine"): the statements of the lexer (sqlfile.Statements), one ExecContext each.
 // Migrations record their outcome in the event journal (internal/state); schema files
-// and repeatables are only executed.
+// are only executed.
 //
 // SQL given to this package is already prepared (sqlfile.Prepare): variables
 // substituted, no SET (rule no_set). Every statement gets the settings of the Runner and
@@ -45,7 +45,7 @@ type Script struct {
 	Source string // the raw file, for the log
 }
 
-// Exec runs the Up section of a script without recording it (schema files, repeatables).
+// Exec runs the Up section of a script without recording it (schema files).
 func (r *Runner) Exec(ctx context.Context, s Script) error {
 	if err := r.exec(ctx, s.Name, s.SQL, s.Source, sqlfile.Up); err != nil {
 		return fmt.Errorf("%s: %w", s.Name, err)

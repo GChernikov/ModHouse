@@ -8,7 +8,7 @@ import (
 )
 
 // Script is a SQL file as an install ran it, placeholders not expanded: a schema file,
-// the Up section of a migration or a repeatable.
+// the Up section of a migration.
 type Script struct {
 	Module string
 	Path   string

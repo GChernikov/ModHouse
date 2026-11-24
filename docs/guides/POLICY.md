@@ -67,8 +67,7 @@ that in CI, and the [workflow below](#changing-an-installed-module) keeps it tru
 ## Views, dictionaries and reference data
 
 - A view or dictionary is its file in `schema/`; a change is a migration with
-  `CREATE OR REPLACE`, and `schema refresh` rewrites the file. modhouse has no repeatable
-  migrations: a second file of the same object could disagree with `schema/`.
+  `CREATE OR REPLACE`, and `schema refresh` rewrites the file.
 - Small reference data (statuses, codes) is a view over `VALUES` in `schema/`: it is in
   a fresh install and cannot duplicate rows (`examples/shop`, `v_order_statuses`). A row
   inserted by a migration is not in a fresh install, which runs no migration.
