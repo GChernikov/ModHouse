@@ -13,10 +13,12 @@
             <!-- defaults of an older release; analyzer off -->
             <compatibility>24.8</compatibility>
             <enable_analyzer>0</enable_analyzer>
-            <!-- compatibility 24.8 turns the JSON and Dynamic types off; a production that
-                 pins it and uses them turns them on again (explicit settings win) -->
+            <!-- compatibility 24.8 turns the JSON, Dynamic and Variant types off; a
+                 production that pins it and uses them turns them on again (explicit
+                 settings win) -->
             <enable_json_type>1</enable_json_type>
             <enable_dynamic_type>1</enable_dynamic_type>
+            <enable_variant_type>1</enable_variant_type>
             <!-- what CREATE does: Nested kept, the engine of CREATE TABLE without ENGINE
                  (data_type_default_nullable would make the schemas of the tests invalid,
                  nullable sorting keys; the state tables are tested with it) -->
@@ -28,6 +30,17 @@
             <!-- SELECT * of views reads MATERIALIZED / ALIAS columns too -->
             <asterisk_include_materialized_columns>1</asterisk_include_materialized_columns>
             <asterisk_include_alias_columns>1</asterisk_include_alias_columns>
+            <!-- the text of a result: the tests of a project print it with their own
+                 settings (TestOutputText) -->
+            <format_csv_delimiter>;</format_csv_delimiter>
+            <format_csv_null_representation>NULL</format_csv_null_representation>
+            <output_format_csv_crlf_end_of_line>1</output_format_csv_crlf_end_of_line>
+            <output_format_decimal_trailing_zeros>1</output_format_decimal_trailing_zeros>
+            <date_time_output_format>iso</date_time_output_format>
+            <bool_true_representation>yes</bool_true_representation>
+            <output_format_json_quote_64bit_integers>1</output_format_json_quote_64bit_integers>
+            <output_format_json_escape_forward_slashes>1</output_format_json_escape_forward_slashes>
+            <print_pretty_type_names>1</print_pretty_type_names>
         </default>
     </profiles>
 </clickhouse>

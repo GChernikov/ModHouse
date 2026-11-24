@@ -1,35 +1,17 @@
 package modtest
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
-
-// HTTP is the ClickHouse HTTP interface for expected_json_file checks
-// (connection.http_url in modhouse.yaml; basic auth with the connection user and
-// password).
-type HTTP struct {
-	URL      string
-	User     string
-	Password string
-	// Database defaults to the current database of Suite.DB.
-	Database string
-	// Client defaults to http.DefaultClient.
-	Client *http.Client
-}
 
 // contract runs the checks of a contract: contract/<table>/<check>.
 func (r *runner) contract(ctx context.Context, c contract) []Case {
@@ -307,9 +289,6 @@ func (r *runner) queryRows(ctx context.Context, q string) ([][]string, error) {
 // errNoHTTP is the failure of an expected_json_file check without an HTTP interface.
 var errNoHTTP = fmt.Errorf("%w: expected_json_file needs connection.http_url", ErrInvalidTest)
 
-// httpTimeout bounds one JSON check query.
-const httpTimeout = 5 * time.Minute
-
 // queryJSON runs the query over HTTP with FORMAT JSONEachRow and decodes the rows,
 // keeping numbers as json.Number (their exact textual form).
 func (r *runner) queryJSON(ctx context.Context, q string) ([]map[string]any, error) {
@@ -317,50 +296,21 @@ func (r *runner) queryJSON(ctx context.Context, q string) ([]map[string]any, err
 	if h == nil || h.URL == "" {
 		return nil, errNoHTTP
 	}
-	u, err := url.Parse(h.URL)
-	if err != nil {
-		return nil, fmt.Errorf("http_url: %w", err)
-	}
 	database := h.Database
 	if database == "" {
+		var err error
 		if database, err = ddl.CurrentDatabase(ctx, r.s.DB); err != nil {
 			return nil, err
 		}
 	}
-	params := u.Query()
-	params.Set("database", database)
-	params.Set("output_format_json_quote_64bit_integers", "0")
-	u.RawQuery = params.Encode()
-	body := strings.TrimRight(strings.TrimSpace(q), ";") + " FORMAT JSONEachRow"
-	ctx, cancel := context.WithTimeout(ctx, httpTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(body))
+	body, err := h.post(ctx, database, outputSettings, strings.TrimRight(strings.TrimSpace(q), ";")+
+		"\nFORMAT JSONEachRow")
 	if err != nil {
 		return nil, err
-	}
-	if h.User != "" || h.Password != "" {
-		req.SetBasicAuth(h.User, h.Password)
-	}
-	client := h.Client
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-
-		return nil, fmt.Errorf("%w: HTTP %d: %s", ErrHTTP, resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	out := []map[string]any{}
-	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 0, 64*1024), 64<<20)
-	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
+	for line := range bytes.SplitSeq(body, []byte("\n")) {
+		if line = bytes.TrimSpace(line); len(line) == 0 {
 			continue
 		}
 		var row map[string]any
@@ -370,11 +320,8 @@ func (r *runner) queryJSON(ctx context.Context, q string) ([]map[string]any, err
 		out = append(out, row)
 	}
 
-	return out, sc.Err()
+	return out, nil
 }
-
-// ErrHTTP is a non-200 response of the HTTP interface.
-var ErrHTTP = errcode.New("tests_failed", "clickhouse HTTP interface")
 
 func decodeJSON(data []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))

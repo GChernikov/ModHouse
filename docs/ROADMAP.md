@@ -837,7 +837,8 @@ changes before the release, while no released version has to stay compatible.
     rows, a cast that fails on real values. Run by `check consistency` on its upgrade path
     (`schema/` of the base ref, then the new migrations; `install --to` is not needed): in
     one pass over the new migrations in order, before a migration with a test the tables
-    of its module are truncated and `given/` runs, then the migration, then `expect/`. On
+    declared in `schema/` are truncated, as before a scenario, and `given/` runs, then the
+    migration, then `expect/`. On
     a cluster the replicas are synchronised before `expect/`.
     - A test runs while its migration is new relative to the base ref; after the merge
       the folder stays as documentation, because `given/` fits the schema of its time.
@@ -850,6 +851,26 @@ changes before the release, while no released version has to stay compatible.
     and the expected output in one file) under `go test`, on the real binary against a
     real ClickHouse; output and exit code are compared, changing values (`run_id`, time)
     replaced by placeholders. Faults that need control of a cluster stay Go tests.
+  - **Settled in the review of 2026-11-24:**
+    - A scenario runs entirely over HTTP, the truncation and `teardown.sql` included: one
+      address, and the native connection is not used by it. A test of a migration is the
+      same run with the migration between `given/` and `expect/` (a hook around a
+      migration in the scratch install, like `AfterBase`).
+    - `.sql` files of a test are split into statements as migrations are, and a failure
+      names the file and the statement; `SET` is refused (over HTTP without a session it
+      would act on its own request only).
+    - A file under `tests/` that is not of the layout is a project error: the YAML of
+      before, a typo in an extension, an `expect/` query with no result (except under
+      `--update`), a result with both `.csv` and `.error`. No code for the old format.
+    - `--update` writes only `.csv` of queries that succeed and leaves unchanged files
+      alone; an `.error` is written by hand, so a typo never becomes an expected error.
+    - When an expected `.csv` differs from the result only by CRLF or a BOM, the failure
+      says so; nothing is normalised.
+    - `DESCRIBE` of a contract sets `print_pretty_type_names = 0`, which prints a nested
+      type on one line.
+    - e2e on `testscript` comes first, `TestCLI` converted whole; the files of a script
+      get the placeholders of `chtest` (`@on`, `@replicated`), `[cluster]` conditions
+      cover the differences, the scripts run with limited parallelism.
   - Docs: TESTS_FORMAT, TESTING guide, CLI; `examples/` and `testdata/` rewritten. The
     comparison and the output settings are prototyped first, across the whole matrix.
   - Accepted when `examples/shop` passes in the new format, with a backfill and its test;

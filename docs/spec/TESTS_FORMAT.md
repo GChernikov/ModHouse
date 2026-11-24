@@ -134,7 +134,7 @@ Comparison mode is chosen by the first populated field:
 
 | Priority | Field(s) | Query path | Comparison |
 |---|---|---|---|
-| 1 | `expected_json_file` | HTTP interface (`connection.http_url`, basic auth with the connection user / password; the database the tests run in), `FORMAT JSONEachRow`, with `output_format_json_quote_64bit_integers = 0`; numbers decoded as JSON numbers (exact textual value) | see JSON rules |
+| 1 | `expected_json_file` | HTTP interface (`connection.http_url`, basic auth with the connection user / password; the database the tests run in), `FORMAT JSONEachRow`, with the settings of "Output"; numbers decoded as JSON numbers (exact textual value) | see JSON rules |
 | 2 | `expected_rows` (inline) or `expected_rows_file` | native driver; every value converted to string with Go `fmt.Sprint` | see string-rows rules |
 | 3 | `expected` | native driver; first column of the first row, `fmt.Sprint` | exact string equality |
 
@@ -161,6 +161,34 @@ strings):
 
 File references (`expected_rows_file`, `expected_json_file`) must have the `.json`
 extension.
+
+### Output
+
+A query over the HTTP interface is sent with `wait_end_of_query = 1`: without it a query
+that fails in the middle of its result can answer status 200 with the error in the body
+(25.5); with it the answer is 500, the code of the error in the header
+`X-ClickHouse-Exception-Code`, and no partial rows. The text of a result is fixed by
+these settings, which win over the profile of the user:
+
+| Setting | Value |
+|---|---|
+| `format_csv_delimiter` | `,` |
+| `format_csv_null_representation` | `\N` (a string `\N` is printed in quotes) |
+| `output_format_csv_crlf_end_of_line` | `0` |
+| `output_format_csv_serialize_tuple_into_separate_columns` | `0`: a tuple is one column |
+| `output_format_decimal_trailing_zeros` | `0` |
+| `date_time_output_format` | `simple` |
+| `bool_true_representation`, `bool_false_representation` | `true`, `false` |
+| `output_format_json_quote_64bit_integers` | `0` |
+| `output_format_json_escape_forward_slashes` | `0` |
+| `print_pretty_type_names` | `0`: a type name on one line |
+| `session_timezone` | `UTC` (a column with its own time zone prints in it) |
+
+With them every type prints the same text on every release of the matrix, also under a
+profile that sets other values (`internal/modtest/testdata/output`). What the server
+prints differently on purpose is settled in the query: aggregate states through `-Merge`
+or `finalizeAggregation`, `round` for floats, `hex` for binary strings, no raw `now()`
+or `rand()`, `arraySort` for `groupArray`.
 
 ## Layer dependencies
 

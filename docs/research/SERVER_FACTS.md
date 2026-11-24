@@ -853,3 +853,35 @@ Asked on 26.10 (single); the test runs on every release of the matrix.
   topics and the group as written, in `SETTINGS` or as the arguments of the engine (rule
   `duplicate_stream_group`, `TestKafkaSourceAsPrinted`). That two tables of one group
   share the messages is Kafka's behaviour; the CI has no broker.
+
+## Addendum (2026-11-24): the text of a result over HTTP (T)
+
+Asked on 25.5 and 26.10 (single) and under the profile of `SERVER_CONFIG=odd`; the test
+runs on every release of the matrix (`TestOutputText`, `internal/modtest/testdata/output`).
+
+- **The defaults print a tuple differently**: in `CSVWithNames` 25.5 prints a tuple
+  column as one header and several data columns, 26.10 as several headers and several
+  data columns (`tup.1`, `tup.2`). With
+  `output_format_csv_serialize_tuple_into_separate_columns = 0` both print one column
+  `(1,'a',NULL)`.
+- **The defaults quote the 64-bit integers inside a `JSON` column on 25.5**
+  (`"d":["1","2"]`), not on 26.10; `output_format_json_quote_64bit_integers = 0` prints
+  numbers on both. A `/` inside JSON is printed as `\/` by default on both.
+- **`DESCRIBE` prints a nested type on several lines by default** on both releases
+  (`Tuple(\n    a UInt8,\n    b Tuple(…`); `print_pretty_type_names = 0` prints one line.
+- **A profile changes the text**: delimiter, `NULL`, CRLF, `date_time_output_format =
+  iso`, `bool_true_representation`, trailing zeros of decimals all come from the profile
+  unless the request sets them. With the settings of TESTS_FORMAT.md ("Output") 25.5,
+  26.10 and the profile `odd` print the same bytes for integers to 256 bits, `Decimal`,
+  floats with `nan` / `inf`, strings with quotes and line breaks, `FixedString`, dates,
+  `DateTime` with and without a time zone, `DateTime64`, UUID, IP, `Enum`,
+  `LowCardinality`, `Nullable`, `Array`, `Map`, `Tuple`, `JSON`, `Variant`, `Dynamic`,
+  `Point`, `LineString`.
+- **`NULL` and the string `\N` differ in CSV**: `NULL` prints unquoted `\N`, the string
+  prints quoted `"\N"`.
+- **A query failing in the middle of its result** (`throwIf` at row 300000 of a million)
+  answers 500 with `X-ClickHouse-Exception-Code: 395` under `wait_end_of_query = 1` on
+  both releases.
+- **compatibility 24.8 turns `Variant` off** as it does `JSON` and `Dynamic`
+  (`enable_variant_type = 0`, code 44).
+
