@@ -199,7 +199,7 @@ func TestMarkerOnEveryHost(t *testing.T) {
 // TestMigrationEvents: a migration without statements is recorded as executed; the
 // event is written after the last statement; a failing statement leaves the ones
 // before it applied, records a failed event naming the statement (Down: prefixed) and
-// leaves the migration pending.
+// the run, and leaves the migration pending.
 func TestMigrationEvents(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -218,7 +218,8 @@ func TestMigrationEvents(t *testing.T) {
 	const partialPath = "reports/migrations/20260104000200_partial.sql"
 	f.fs[partialPath] = f.sql("CREATE TABLE IF NOT EXISTS p1%s (a UInt8) ENGINE = Memory;\n" +
 		"SELECT throwIf(1, 'up boom');\nCREATE TABLE IF NOT EXISTS p2%[1]s (a UInt8) ENGINE = Memory\n")
-	if _, err := f.engine(t).Install(t.Context()); err == nil || !strings.Contains(err.Error(), "up boom") {
+	if _, err := f.engine(t, engine.WithRunID("0123456789ab")).Install(t.Context()); err == nil ||
+		!strings.Contains(err.Error(), "up boom") {
 		t.Fatalf("install: %v", err)
 	}
 	tables := strings.Join(f.tables(t), " ")
@@ -233,8 +234,9 @@ func TestMigrationEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := st.Modules[1].Pending; len(p) != 1 || p[0].Version != partial || p[0].Event.Action != "failed" {
-		t.Fatalf("pending: %+v", p)
+	if p := st.Modules[1].Pending; len(p) != 1 || p[0].Version != partial || p[0].Event.Action != "failed" ||
+		p[0].Event.RunID != "0123456789ab" {
+		t.Fatalf("pending: %+v", p[0].Event)
 	}
 
 	f.fs[partialPath] = f.sql("CREATE TABLE IF NOT EXISTS p1%s (a UInt8) ENGINE = Memory;\n" +

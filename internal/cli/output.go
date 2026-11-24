@@ -213,6 +213,9 @@ func printStatus(w io.Writer, st *engine.Status) {
 			fprintf(w, "  pending %s", mig.Path)
 			if e := mig.Event; e != nil {
 				fprintf(w, " (last %s at %s", e.Action, e.EventAt.UTC().Format(time.DateTime))
+				if e.RunID != "" && (e.Action == "failed" || e.Action == "unknown") {
+					fprintf(w, " by run %s", e.RunID)
+				}
 				if e.Error != "" {
 					fprintf(w, ": %s", firstLine(e.Error))
 				}

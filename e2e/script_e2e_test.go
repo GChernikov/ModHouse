@@ -204,14 +204,20 @@ type scriptState struct {
 	code    int
 }
 
-// runID matches the run id of a JSON document and of a lock owner.
-var runID = regexp.MustCompile(`"run_id": "[^"]*"`)
+// runID matches the run id of a JSON document and of a lock owner; runText the run of
+// a failed statement and of a failed event of status in the text output.
+var (
+	runID   = regexp.MustCompile(`"run_id": "[^"]*"`)
+	runText = regexp.MustCompile(`\b(run:? )[0-9a-f]{12}\b`)
+)
 
 // placeholders replaces what changes from run to run in the output of modhouse.
 func (s *scriptState) placeholders(out string) string {
 	for name, e := range s.dbs {
 		out = strings.ReplaceAll(out, e.Database(), "<"+name+">")
 	}
+
+	out = runText.ReplaceAllString(out, "${1}<run_id>")
 
 	return runID.ReplaceAllString(out, `"run_id": "<run_id>"`)
 }

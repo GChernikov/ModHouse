@@ -75,6 +75,18 @@ modhouse rollback --from 20260102000000 --across-modules --dry-run
 stdout 'rollback shop/20260601000000_add_status.sql'
 stdout 'rollback reports/20260102000000_daily.sql'
 
+# A failed statement: the error names the run, which its statements carry in their
+# marker (docs/guides/MIGRATION_PLAYBOOK.md, "If a deploy fails"), and status names it
+# next to the failed event.
+cp failing.sql modules/shop/migrations/20260602000000_failing.sql
+! modhouse install
+stderr '^run: <run_id>$'
+modhouse status
+stdout 'pending shop/migrations/20260602000000_failing.sql \(last failed at .* by run <run_id>: statement 2 of 2'
+modhouse status --format json
+stdout '"action": "failed",[\s\S]*"run_id": "<run_id>",\n\s*"error": "statement 2 of 2'
+rm modules/shop/migrations/20260602000000_failing.sql
+
 # verify finds a view dropped by hand (on one replica in cluster topology).
 sql 'DROP VIEW orders_v'
 ! modhouse verify
@@ -315,3 +327,6 @@ reports: bootstrap
 tail: 2 object(s), 1 skipped by tag
   object shop/orders_queue_mv (skipped by tag): shop/schema/kafka/orders_queue_mv.sql
   object shop/orders_rmv (initiator): shop/schema/orders_rmv.sql
+-- failing.sql --
+SELECT 1;
+SELECT throwIf(1, 'boom')

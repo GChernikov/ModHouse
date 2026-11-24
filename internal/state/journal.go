@@ -52,13 +52,16 @@ type Event struct {
 	// Alias is the name of the migration in the previous migrator, the names separated
 	// by spaces for one that squashes several ("" is NULL).
 	Alias string
+	// RunID is the run that wrote the event; Record defaults it to Config.Run. "" for an
+	// event written before the column.
+	RunID string
 }
 
 const eventColumns = "module, version, action, file, checksum, content, error, duration_ms, applied_by, " +
-	"tool_version, alias"
+	"tool_version, alias, run_id"
 
-// Record inserts events in one statement. AppliedBy and ToolVersion default to the
-// store configuration.
+// Record inserts events in one statement. AppliedBy, ToolVersion and RunID default to
+// the store configuration.
 func (s *Store) Record(ctx context.Context, events ...Event) error {
 	if len(events) == 0 {
 		return nil
@@ -69,16 +72,17 @@ func (s *Store) Record(ctx context.Context, events ...Event) error {
 		}
 	}
 	rows := make([]string, len(events))
-	args := make([]any, 0, len(events)*11)
+	const n = 12 // eventColumns
+	args := make([]any, 0, len(events)*n)
 	for i, e := range events {
-		rows[i] = placeholders(11)
+		rows[i] = placeholders(n)
 		var alias *string
 		if e.Alias != "" {
 			alias = &e.Alias
 		}
 		args = append(args, e.Module, e.Version, string(e.Action), e.File, e.Checksum, e.Content, e.Error,
 			uint64(max(e.Duration.Milliseconds(), 0)), cmp.Or(e.AppliedBy, s.cfg.AppliedBy),
-			cmp.Or(e.ToolVersion, s.cfg.ToolVersion), alias)
+			cmp.Or(e.ToolVersion, s.cfg.ToolVersion), alias, cmp.Or(e.RunID, s.cfg.Run))
 	}
 	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES %s",
 		sqlfile.QuoteName(s.cfg.Tables.Versions), eventColumns, strings.Join(rows, ", "))
@@ -98,7 +102,8 @@ type Journal []Event
 
 // Journal reads the journal of all modules without the content column.
 func (s *Store) Journal(ctx context.Context) (Journal, error) {
-	q := "SELECT module, version, action, file, checksum, error, event_at, duration_ms, applied_by, tool_version" +
+	q := "SELECT module, version, action, file, checksum, error, event_at, duration_ms, applied_by, tool_version, " +
+		"run_id" +
 		" FROM " + sqlfile.QuoteName(s.cfg.Tables.Versions) + " ORDER BY module, version, event_at"
 	rctx, err := s.readContext(ctx)
 	if err != nil {
@@ -118,7 +123,7 @@ func (s *Store) Journal(ctx context.Context) (Journal, error) {
 			ms     uint64
 		)
 		if err := rows.Scan(&e.Module, &e.Version, &action, &e.File, &e.Checksum, &e.Error, &e.EventAt, &ms,
-			&e.AppliedBy, &e.ToolVersion); err != nil {
+			&e.AppliedBy, &e.ToolVersion, &e.RunID); err != nil {
 			return nil, fmt.Errorf("read %s: %w", s.cfg.Tables.Versions, err)
 		}
 		e.Action = Action(action)

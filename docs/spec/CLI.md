@@ -34,7 +34,10 @@ failure → exit 1. There is no statement timeout by default; ClickHouse setting
 
 Three channels: stdout holds the result only, stderr the logs and diagnostics, the exit
 code the outcome. With `--format text` stdout is the text of the result; the final error
-goes to stderr as `error: …` and, for an error of the server with a known code, `hint: …`.
+goes to stderr as `error: …`; for a statement the server refused or that lost its answer,
+`run: <run_id>` (its statements carry it in their `log_comment`, STATE_TABLES.md, read back
+as in MIGRATION_PLAYBOOK.md, "If a deploy fails"); for an error of the server with a known
+code, `hint: …`. With `--log-format json` the record of the error has `run` instead.
 
 With `--format json` stdout holds exactly one JSON document for every outcome of every
 command: success, findings, an error, an error of usage (an unknown command or flag, a
@@ -430,13 +433,14 @@ modhouse status [selection] [--format text|json]
 ```
 
 Per module: installed or not, applied versions with their latest event (`action`,
-`event_at`, `applied_by`, `tool_version`), pending migrations with the last `failed` /
-`rollback` event, applied migrations whose
+`event_at`, `applied_by`, `tool_version`, `run_id`), pending migrations with the last `failed` /
+`unknown` / `rollback` event (the text names the run of a `failed` or `unknown` one),
+applied migrations whose
 file checksum changed, migrations recorded in the database but missing in files.
 `--format json` is meant for tools, e.g. an admin API listing migrations. Read-only; works on a database without state tables (`mode: fresh`).
 
 JSON: `{mode, modules: [{name, installed, applied: [{version, file, event: {action,
-event_at, applied_by, tool_version, error}, edited, missing_file, newer_than_files}],
+event_at, applied_by, tool_version, run_id, error}, edited, missing_file, newer_than_files}],
 pending: [{version,
 path, event}]}]}`. Version 0
 (the bootstrap marker) is not listed in `applied`; `installed` reflects it.

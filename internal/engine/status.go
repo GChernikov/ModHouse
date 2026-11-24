@@ -30,7 +30,9 @@ type JournalEvent struct {
 	EventAt     time.Time `json:"event_at"`
 	AppliedBy   string    `json:"applied_by"`
 	ToolVersion string    `json:"tool_version"`
-	Error       string    `json:"error,omitempty"`
+	// RunID is the run that wrote the event ("" before the column, STATE_TABLES.md).
+	RunID string `json:"run_id"`
+	Error string `json:"error,omitempty"`
 }
 
 // AppliedMigration is an applied version with its latest event.
@@ -116,6 +118,6 @@ func (r *run) moduleStatus(ctx context.Context, m *Module, snap *snapshot) (*Mod
 func event(e state.Event) *JournalEvent {
 	return &JournalEvent{
 		Action: string(e.Action), EventAt: e.EventAt, AppliedBy: e.AppliedBy, ToolVersion: e.ToolVersion,
-		Error: e.Error,
+		RunID: e.RunID, Error: e.Error,
 	}
 }

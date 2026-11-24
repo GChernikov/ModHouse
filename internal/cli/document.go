@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/server"
 )
 
@@ -77,6 +78,9 @@ func (a *app) printError(w io.Writer, err error) {
 			printViolations(w, verr.Violations)
 		}
 		fprintf(w, "error: %s\n", err)
+		if sent(err) {
+			fprintf(w, "run: %s\n", a.runID)
+		}
 		if hint := server.Explain(err); hint != "" {
 			fprintf(w, "hint: %s\n", hint)
 		}
@@ -91,8 +95,17 @@ func (a *app) printError(w io.Writer, err error) {
 		}
 	}
 	d := server.Describe(err)
-	log.Error(d.Message, "code", d.Code, "hint", d.Hint)
+	args := []any{"code", d.Code, "hint", d.Hint}
+	if sent(err) {
+		args = append(args, "run", a.runID)
+	}
+	log.Error(d.Message, args...)
 }
+
+// sent reports whether err is the failure of a statement sent to the server: its run
+// is then read back from the server by the marker of its statements
+// (docs/guides/MIGRATION_PLAYBOOK.md, "If a deploy fails").
+func sent(err error) bool { return errcode.PlaceOf(err).Statement > 0 }
 
 // document is the JSON document of the outcome of cmd.
 func (a *app) document(cmd *cobra.Command, err error) document {

@@ -85,9 +85,12 @@ CREATE TABLE IF NOT EXISTS modhouse_versions ON CLUSTER '{cluster}'   -- ON CLUS
     duration_ms  UInt64,                     -- 0 for recorded (not executed) events
     applied_by   String,                     -- host / CI job identifier
     tool_version String,
-    alias        Nullable(String)            -- the migration's aliases (MODULE_FORMAT.md, "Aliases"):
+    alias        Nullable(String),           -- the migration's aliases (MODULE_FORMAT.md, "Aliases"):
                                              -- its names in the previous migrator, separated by
                                              -- spaces; NULL without one
+    run_id       String                      -- the run that wrote the event: run_id of the JSON document
+                                             -- (CLI.md) and of the marker of its statements; '' for an
+                                             -- event written before the column
 )
 ENGINE = ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/modhouse_versions', '{replica}')  -- single: MergeTree
 ORDER BY (module, version, event_at)

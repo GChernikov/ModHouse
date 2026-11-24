@@ -302,6 +302,7 @@ var versionColumns = []column{
 	{"applied_by", "String"},
 	{"tool_version", "String"},
 	{"alias", "Nullable(String)"},
+	{"run_id", "String"},
 }
 
 // Exists reports whether the versions table exists.
