@@ -69,7 +69,12 @@ type Consistency struct {
 func (c *Consistency) addUpdated(paths []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.updated = append(c.updated, paths...)
+	for _, p := range paths {
+		// With Isolated the test of a dependency runs once per module that installs it.
+		if !slices.Contains(c.updated, p) {
+			c.updated = append(c.updated, p)
+		}
+	}
 }
 
 // ConsistencyReport is the result of Consistency.

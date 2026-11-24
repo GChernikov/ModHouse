@@ -32,6 +32,13 @@ cp backfill_wrong.sql modules/shop/migrations/20260201000000_amount_cents.sql
 ! modhouse check consistency --base-ref base
 code 2
 cmp stdout wrong.txt
+
+# A cast that fails on the values of given/: the mutation fails, the check stops with its
+# reason at once.
+cp backfill_cast.sql modules/shop/migrations/20260201000000_amount_cents.sql
+! modhouse check consistency --base-ref base
+code 1
+stderr 'a mutation of the migration fails: orders: .*Cannot parse'
 cp backfill.sql modules/shop/migrations/20260201000000_amount_cents.sql
 
 # A test of a migration the module does not have: renamed by hand, it would be lost.
@@ -75,6 +82,9 @@ ALTER TABLE orders@on UPDATE amount_cents = toUInt64(amount * 100) WHERE amount_
 -- backfill_wrong.sql --
 ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS amount_cents UInt64;
 ALTER TABLE orders@on UPDATE amount_cents = toUInt64(amount * 10) WHERE amount_cents = 0;
+-- backfill_cast.sql --
+ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS amount_cents UInt64;
+ALTER TABLE orders@on UPDATE amount_cents = toUInt64(toString(amount)) WHERE amount_cents = 0;
 -- orders.jsonl --
 {"id": 1, "amount": 1.5}
 {"id": 2, "amount": 20}

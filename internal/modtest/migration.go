@@ -12,6 +12,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -65,14 +66,14 @@ func NewMigrationTests(ctx context.Context, db *sql.DB, fsys fs.FS, opts []engin
 	if h == nil || h.URL == "" {
 		return nil, ErrNoHTTP
 	}
-	hc := *h
-	if hc.Database, err = ddl.CurrentDatabase(ctx, db); err != nil {
+	database, err := ddl.CurrentDatabase(ctx, db)
+	if err != nil {
 		return nil, err
 	}
-	s := &Suite{DB: db, FS: fsys, HTTP: &hc, Update: update, Write: write, TestEnvironment: true}
+	s := &Suite{DB: db, FS: fsys, HTTP: h, Update: update, Write: write}
 
 	return &MigrationTests{
-		r: &runner{s: s, inv: inv, database: hc.Database}, tests: tests, Cases: map[string][]Case{},
+		r: &runner{s: s, inv: inv, database: database}, tests: tests, Cases: map[string][]Case{},
 	}, nil
 }
 
@@ -100,6 +101,9 @@ func (t *MigrationTests) Updated() []string {
 	return t.r.updated
 }
 
+// errMutation is a mutation of a migration that fails.
+var errMutation = errcode.New("sql_failed", "a mutation of the migration fails")
+
 // settleTimeout bounds the wait for the mutations and replicas after a migration.
 const settleTimeout = 5 * time.Minute
 
@@ -117,12 +121,18 @@ func (r *runner) between(ctx context.Context, f func(context.Context) error) err
 	ctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	defer cancel()
 	for {
-		out, err := r.s.HTTP.post(ctx, r.database, "", "SELECT count() FROM system.mutations "+
+		// A mutation that fails retries forever: its error is the result.
+		out, err := r.s.HTTP.post(ctx, r.database, "", "SELECT count(), "+
+			"anyIf(table || ': ' || latest_fail_reason, latest_fail_reason != '') FROM system.mutations "+
 			"WHERE database = currentDatabase() AND NOT is_done FORMAT TSVRaw")
 		if err != nil {
 			return err
 		}
-		if strings.TrimSpace(string(out)) == "0" {
+		n, failure, _ := strings.Cut(strings.TrimSpace(string(out)), "\t")
+		if failure != "" {
+			return fmt.Errorf("%w: %s", errMutation, failure)
+		}
+		if n == "0" {
 			break
 		}
 		select {

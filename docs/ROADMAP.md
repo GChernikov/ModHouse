@@ -878,6 +878,28 @@ changes before the release, while no released version has to stay compatible.
     a typo in a fixture column, a wrong expected row, an unstable query under `--update`
     and a backfill with a wrong expression each fail with a clear message, on both
     topologies; results are identical on every release of the matrix; ci-local green.
+  - **What was built (2026-11-25), beyond the plan above:**
+    - `TestOutputText` prints every type over HTTP and compares a golden file on every
+      release and under the profile of `SERVER_CONFIG=odd`, which now changes the output
+      (delimiter, `NULL`, CRLF, `iso` dates, booleans, decimal zeros, JSON quoting, pretty
+      types): the defaults of 25.5 and 26.10 differ for a tuple and for 64-bit integers in
+      `JSON` (SERVER_FACTS.md).
+    - The loading of `given/` also pins `async_insert = 0` and
+      `distributed_foreground_insert = 1`: a profile must not make the rows appear after
+      the INSERT answers.
+    - A contract of only a header checks that the object compiles (the `compile` check
+      of before).
+    - The test of a migration waits for the mutations of its migration and fails at once
+      with `latest_fail_reason` when one fails (a cast that fails on real values), and
+      runs `SYSTEM SYNC REPLICA`.
+    - `check consistency` always has a base ref (`--base-ref` is required): no note for
+      tests skipped without one. A module new at HEAD is bootstrapped from `schema/`, so
+      the tests of its migrations do not run.
+    - `examples/shop` holds a test of its status migration (old orders get `new`); its CI
+      compares with HEAD, where that migration is not new, so the backfill with a wrong
+      expression, `--update` and the failing cast are accepted by
+      `e2e/testdata/migrations.txtar` on every environment instead.
+  - **Stage T done 2026-11-25:** `ci-full` green on every environment.
 - **M2. Runs as units** (from db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)):
   - `run_id` in `modhouse_versions` (additive), one per run, in the journal before the
     a project switches migrators so that its whole history has runs;

@@ -149,10 +149,14 @@ A query over the HTTP interface is sent with `wait_end_of_query = 1`: without it
 that fails in the middle of its result can answer status 200 with the error in the body
 (25.5); with it the answer is 500, the code of the error in the header
 `X-ClickHouse-Exception-Code`, and no partial rows. The text of a result is fixed by
-these settings, which win over the profile of the user:
+these settings, which win over the profile of the user, and so is the loading of the data
+files of `given/`:
 
 | Setting | Value |
 |---|---|
+| `input_format_skip_unknown_fields` | `0`: a column the table does not have fails the load |
+| `async_insert` | `0`: the rows are in the table when the INSERT answers |
+| `distributed_foreground_insert` | `1`: an INSERT into a `Distributed` table answers when it is sent |
 | `format_csv_delimiter` | `,` |
 | `format_csv_null_representation` | `\N` (a string `\N` is printed in quotes) |
 | `output_format_csv_crlf_end_of_line` | `0` |

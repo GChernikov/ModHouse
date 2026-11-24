@@ -158,9 +158,7 @@ func (p *project) suite(t *testing.T) *modtest.Suite {
 			t.Fatal(err)
 		}
 		pw, _ := u.User.Password()
-		s.HTTP = &modtest.HTTP{
-			URL: p.env.HTTPURL, User: u.User.Username(), Password: pw, Database: strings.TrimPrefix(u.Path, "/"),
-		}
+		s.HTTP = &modtest.HTTP{URL: p.env.HTTPURL, User: u.User.Username(), Password: pw}
 	}
 
 	return s

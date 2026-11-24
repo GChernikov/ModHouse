@@ -20,19 +20,21 @@ type HTTP struct {
 	URL      string
 	User     string
 	Password string
-	// Database defaults to the current database of Suite.DB.
-	Database string
 	// Client defaults to http.DefaultClient.
 	Client *http.Client
 }
 
 // settings go with every request (docs/spec/TESTS_FORMAT.md, "Output"): they fix the
-// text of a result, which a profile or a release changes otherwise, and the reading of
-// data files, which must not drop a column it does not know (the server's default). With
-// them every type prints the same on every release of the matrix (TestOutputText).
+// text of a result, which a profile or a release changes otherwise, and the loading of
+// data files, which must not drop a column it does not know (the server's default) and
+// must be visible when the INSERT answers (a profile with async_insert, a Distributed
+// table sending in the background). With them every type prints the same on every
+// release of the matrix (TestOutputText).
 var settings = map[string]string{
 	"wait_end_of_query":                                       "1",
 	"input_format_skip_unknown_fields":                        "0",
+	"async_insert":                                            "0",
+	"distributed_foreground_insert":                           "1",
 	"format_csv_delimiter":                                    ",",
 	"format_csv_null_representation":                          `\N`,
 	"output_format_csv_crlf_end_of_line":                      "0",

@@ -98,8 +98,7 @@ func httpInterface(c *config.Config) (*modtest.HTTP, error) {
 		return nil, err
 	}
 
-	return &modtest.HTTP{URL: conn.HTTPURL, User: auth.Username, Password: auth.Password, Database: auth.Database},
-		nil
+	return &modtest.HTTP{URL: conn.HTTPURL, User: auth.Username, Password: auth.Password}, nil
 }
 
 // checkEnv holds what modhouse check and check consistency share: the config, the

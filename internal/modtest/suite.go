@@ -170,10 +170,9 @@ func (s *Suite) Execute(ctx context.Context) (*Report, error) {
 
 	r := &runner{s: s, inv: inv, depsWarn: eng.RuleLevel(project.RuleModuleDependencies) == engine.LevelWarning}
 	if scenarios {
-		if r.database = s.HTTP.Database; r.database == "" {
-			if r.database, err = ddl.CurrentDatabase(ctx, s.DB); err != nil {
-				return nil, err
-			}
+		// The scenarios read and write the database of DB, over HTTP.
+		if r.database, err = ddl.CurrentDatabase(ctx, s.DB); err != nil {
+			return nil, err
 		}
 	}
 	rep := &Report{}

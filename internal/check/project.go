@@ -35,8 +35,8 @@ type Project struct {
 	// NewDatabase creates the scratch databases: one for the install and the tests, two
 	// for Consistency.
 	NewDatabase NewDatabase
-	// HTTP is the HTTP interface of the server for the scenarios; its Database is the
-	// scratch database.
+	// HTTP is the HTTP interface of the server for the scenarios and the tests of
+	// migrations.
 	HTTP *modtest.HTTP
 	// Timeout limits the tests of one module; zero means modtest.DefaultTimeout.
 	Timeout time.Duration
@@ -218,12 +218,7 @@ func (p *Project) install(ctx context.Context, s *Step, db *sql.DB) {
 func (p *Project) test(ctx context.Context, s *Step, db *sql.DB) {
 	suite := &modtest.Suite{
 		DB: db, FS: p.Head, Options: p.Options, Modules: p.Modules, SkipTags: p.SkipTags,
-		TestEnvironment: true, Timeout: p.Timeout,
-	}
-	if p.HTTP != nil {
-		h := *p.HTTP
-		h.Database = "" // the database of db
-		suite.HTTP = &h
+		TestEnvironment: true, Timeout: p.Timeout, HTTP: p.HTTP,
 	}
 	rep, err := suite.Execute(ctx)
 	s.Tests = rep
