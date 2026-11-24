@@ -73,6 +73,9 @@ type Case struct {
 	// Skipped is the reason a case could not be checked on this server (it is not a
 	// failure).
 	Skipped string `json:"skipped,omitempty"`
+	// Warning is what a check of level warning found (module_dependencies): the case
+	// passes.
+	Warning string `json:"warning,omitempty"`
 }
 
 // Failures returns the number of failed cases.
@@ -138,13 +141,13 @@ func (s *Suite) Execute(ctx context.Context) (*Report, error) {
 		existing[t.Name] = true
 	}
 	var deps *ddl.Graph
-	if eng.RuleEnabled(project.RuleLayerDependencies) {
+	if eng.RuleEnabled(project.RuleModuleDependencies) {
 		if deps, err = ddl.ReadGraph(ctx, s.DB); err != nil {
 			return nil, err
 		}
 	}
 
-	r := &runner{s: s, inv: inv}
+	r := &runner{s: s, inv: inv, depsWarn: eng.RuleLevel(project.RuleModuleDependencies) == engine.LevelWarning}
 	rep := &Report{}
 	for _, m := range inv.Modules {
 		mr := ModuleReport{Name: m.Name, Cases: []Case{}}
@@ -162,10 +165,12 @@ func (s *Suite) Execute(ctx context.Context) (*Report, error) {
 type runner struct {
 	s   *Suite
 	inv *engine.Inventory
+	// depsWarn: the level of module_dependencies is warning, its findings do not fail.
+	depsWarn bool
 }
 
 func (r *runner) module(ctx context.Context, mr *ModuleReport, m engine.InventoryModule, t *moduleTests,
-	existing map[string]bool, deps *ddl.Graph, // nil: layer_dependencies is disabled
+	existing map[string]bool, deps *ddl.Graph, // nil: module_dependencies is disabled
 ) error {
 	timeout := r.s.Timeout
 	if timeout == 0 {
@@ -222,7 +227,10 @@ func (r *runner) layers(m engine.InventoryModule, g *ddl.Graph) []Case {
 			}
 		}
 		k := Case{Name: "layer/" + obj, Failure: strings.Join(problems, "\n")}
-		if len(o.Refusals) > 0 && k.Failure == "" {
+		if r.depsWarn {
+			k.Warning, k.Failure = k.Failure, ""
+		}
+		if len(o.Refusals) > 0 && k.Failure == "" && k.Warning == "" {
 			k.Skipped = "a reference cannot be resolved statically: " + o.Refusals[0].What
 		}
 		out = append(out, k)

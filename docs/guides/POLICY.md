@@ -46,7 +46,7 @@ that in CI, and the [workflow below](#changing-an-installed-module) keeps it tru
   runs the Down of the applied version and then the edited file. Everywhere else, write
   a new migration.
 - **Linear per module.** A migration must be newer than every migration of its module
-  on the target branch. `validate --base-ref` enforces this in CI. When the target
+  on the target branch. `lint --base-ref` enforces this in CI. When the target
   branch has moved on, rename your files with `modhouse migration rebase`.
 - **Every statement can run twice.** ClickHouse DDL is not transactional. After a
   failure, `install` runs the migration again from its first statement. Rule
@@ -148,7 +148,7 @@ is not is refused as well: a table `v_snapshot`, a MergeTree table `kafka_archiv
 is not applied to the base revision of `check consistency`: a project turns it on
 without renaming its history.
 
-Whatever the convention, `validate` refuses names that would break on some machine or
+Whatever the convention, `lint` refuses names that would break on some machine or
 collide: two objects whose names differ only in case (`Orders`, `orders`: one file on a
 case-insensitive file system), a name a file cannot have (a space, `/`, `:`, a leading
 dot, …), the same name in two folders, and the name of a modhouse state table.
@@ -179,14 +179,14 @@ the server records nowhere (`dictGet` in a view, `DEPENDS ON`, the destination o
 Buffer) is skipped and named in a note: an unchecked edge, never a false violation.
 Restrict a layer further with `reads` (`mart: [core, mart]`: marts do not read raw).
 
-The **model checks** are off until turned on (CONFIG.md, "Rules"). Choose by what hurts:
+The **model checks** are disabled until turned on (CONFIG.md, "Rules"). Choose by what hurts:
 
 | If you have | Turn on |
 |---|---|
-| streams (Kafka, NATS, …) | `stream_consumed`, `stream_errors`, `raw_single_writer`, `raw_retention` |
+| streams (Kafka, NATS, …) | `stream_consumed`, `stream_errors`, `single_writer` with `scope: raw` |
 | aggregating MVs | `aggregate_target` |
 | tables several views write into | `single_writer` (exempt deliberate unions by policy) |
-| hand-made leftovers | `forbidden_names`, `unread_objects` (list what the application reads in `external`) |
+| hand-made leftovers | `naming` (its `forbidden` patterns work without others), `unread_objects` (list what the application reads in `external`) |
 | objects other teams read (`public` layers) | `public_contract` (in `modhouse check`), `public_documented`, `public_tested` |
 
 `public_contract` refuses a change that breaks readers of a public object — a column
@@ -201,7 +201,7 @@ ALTER TABLE …
 
 - A module declares what it reads: `depends_on` in `module.yaml`. `modhouse test`
   checks every view, MV, refreshable MV and dictionary of a module against it, using
-  the dependencies ClickHouse reports (check `layer_dependencies`).
+  the dependencies ClickHouse reports (check `module_dependencies`).
 - An object name belongs to exactly one module and one file (`unique_object_names`). A module with a
   `prefix` names all its objects with it (`module_prefix`).
 - A module does not alter, drop, truncate or insert into the objects of another module.
@@ -240,4 +240,4 @@ ALTER TABLE …
       disk space.
 - [ ] New views / MVs read only from their module and its dependencies.
 - [ ] Contracts or scenarios cover new public objects.
-- [ ] CI passed: `validate --base-ref`, `install`, `test`, `check consistency`.
+- [ ] CI passed: `lint --base-ref`, `install`, `test`, `check consistency`.

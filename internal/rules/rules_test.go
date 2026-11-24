@@ -74,7 +74,6 @@ func TestGolden(t *testing.T) {
 					Public:   []string{"mart", "export"},
 				}
 				c.Naming = project.NamingStandards["recommended"]
-				c.Params = map[string]map[string]any{"raw_retention": {"min": "7 DAY"}}
 			}
 			got := format(Run(c, rules)) + formatNotes(c.Notes())
 
@@ -288,11 +287,11 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 33 {
+	if len(seen) != 30 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 	for name := range defaultLevels {
-		if !seen[name] && name != project.RuleLayerDependencies {
+		if !seen[name] && name != project.RuleModuleDependencies {
 			t.Errorf("default level of an unknown rule %s", name)
 		}
 	}
@@ -418,5 +417,62 @@ func TestMaterializeAfterAdd(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)
+	}
+}
+
+// TestSingleWriterScopes: scope all (default) reports every table of several writers,
+// scope raw only a raw table written by a view over a stream and by another view.
+func TestSingleWriterScopes(t *testing.T) {
+	p, err := loader.Load(os.DirFS("testdata/layers/modules"), loader.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(scope string) []string {
+		c := &Context{
+			Project: p, StreamingEngines: streaming,
+			Streaming: func(engine string) bool { return slices.Contains(streaming, engine) },
+		}
+		if scope != "" {
+			c.Params = map[string]map[string]any{"single_writer": {"scope": scope}}
+		}
+		vs := Run(c, []Rule{singleWriter{}})
+		out := make([]string, 0, len(vs))
+		for _, v := range vs {
+			out = append(out, path.Base(v.Path))
+		}
+
+		return out
+	}
+	if got := run(""); !reflect.DeepEqual(got, []string{"agg_plain.sql", "balances.sql", "raw_orders.sql"}) {
+		t.Errorf("scope all: %v", got)
+	}
+	if got := run("raw"); !reflect.DeepEqual(got, []string{"raw_orders.sql"}) {
+		t.Errorf("scope raw: %v", got)
+	}
+}
+
+// TestNamingForbidden: naming refuses the marks of a leftover without patterns too;
+// test_ is not one (a business table test_results), and forbidden replaces the default.
+func TestNamingForbidden(t *testing.T) {
+	p := load(t, fstest.MapFS{
+		"m/schema/tmp_x.sql":        file("CREATE TABLE tmp_x (id UInt8) ENGINE = Memory"),
+		"m/schema/orders_old.sql":   file("CREATE TABLE orders_old (id UInt8) ENGINE = Memory"),
+		"m/schema/test_results.sql": file("CREATE TABLE test_results (id UInt8) ENGINE = Memory"),
+	})
+	names := func(c *Context) []string {
+		vs := Run(c, []Rule{naming{}})
+		out := make([]string, 0, len(vs))
+		for _, v := range vs {
+			out = append(out, path.Base(v.Path))
+		}
+
+		return out
+	}
+	if got := names(&Context{Project: p}); !reflect.DeepEqual(got, []string{"orders_old.sql", "tmp_x.sql"}) {
+		t.Errorf("default: %v", got)
+	}
+	c := &Context{Project: p, Params: map[string]map[string]any{"naming": {"forbidden": []any{"test_*"}}}}
+	if got := names(c); !reflect.DeepEqual(got, []string{"test_results.sql"}) {
+		t.Errorf("forbidden: %v", got)
 	}
 }

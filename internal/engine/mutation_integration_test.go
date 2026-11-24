@@ -125,7 +125,7 @@ func sameLock(t *testing.T, got, want *engine.Dump) {
 }
 
 // Keywords in random case (IF NOT EXISTS, ON CLUSTER, ENGINE, AS, SOURCE, …): the
-// files validate, refresh writes the same schema.lock, install takes its order from it
+// files pass lint, refresh writes the same schema.lock, install takes its order from it
 // and adopt accepts it.
 func TestMutatedKeywordCase(t *testing.T) {
 	t.Parallel()

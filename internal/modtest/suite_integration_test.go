@@ -265,14 +265,38 @@ func TestSuiteSelectionAndSafety(t *testing.T) {
 		t.Fatalf("read-only run: %v", got)
 	}
 
-	// rules.layer_dependencies: disabled drops the layer cases.
-	s.Options = append(s.Options, engine.WithRuleLevel("layer_dependencies", engine.LevelDisabled))
+	// rules.module_dependencies: warning reports the layer case and does not fail it.
+	opts := s.Options
+	s.Options = append(slices.Clone(opts), engine.WithRuleLevel("module_dependencies", engine.LevelWarning))
+	if rep, err = s.Execute(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if w := warnings(rep)["reports/layer/report_secret"]; rep.Failures() != 0 || w == "" {
+		t.Fatalf("module_dependencies warning: %d failures, warning %q", rep.Failures(), w)
+	}
+
+	// rules.module_dependencies: disabled drops the layer cases.
+	s.Options = append(slices.Clone(opts), engine.WithRuleLevel("module_dependencies", engine.LevelDisabled))
 	if rep, err = s.Execute(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	for c := range cases(rep) {
 		if strings.Contains(c, "/layer/") {
-			t.Fatalf("layer case %s with layer_dependencies disabled", c)
+			t.Fatalf("layer case %s with module_dependencies disabled", c)
 		}
 	}
+}
+
+// warnings maps module/case to the warning of every case of the report.
+func warnings(rep *modtest.Report) map[string]string {
+	out := make(map[string]string)
+	for _, m := range rep.Modules {
+		for _, c := range m.Cases {
+			if c.Warning != "" {
+				out[m.Name+"/"+c.Name] = c.Warning
+			}
+		}
+	}
+
+	return out
 }

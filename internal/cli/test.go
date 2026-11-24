@@ -131,7 +131,7 @@ func (a *app) checkCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use: "check --base-ref REF",
-		Short: "The checks of a project's CI in one run: validate, install into a scratch database, test, " +
+		Short: "The checks of a project's CI in one run: lint, install into a scratch database, test, " +
 			"check consistency",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {

@@ -38,7 +38,7 @@ type objectSet struct {
 
 // objects returns the schema objects of the project (computed once per run). The
 // first CREATE of a file is its object; files without one and repeated names are left
-// to validate.
+// to the project errors.
 func (r *run) objects() *objectSet {
 	if r.objs != nil {
 		return r.objs
@@ -114,7 +114,7 @@ func (r *run) newObject(m *Module, f *File, db string) (*object, ddl.Locked, boo
 }
 
 // firstCreate returns the first CREATE of a schema file and the file with its variables
-// expanded (the raw file when a variable is undefined: validate reports it).
+// expanded (the raw file when a variable is undefined: lint reports it).
 func (r *run) firstCreate(f *File) (sqlfile.Create, string, bool) {
 	text := string(f.Content)
 	if expanded, err := sqlfile.Expand(text, r.e.lookup()); err == nil {

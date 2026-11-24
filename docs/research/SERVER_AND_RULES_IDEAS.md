@@ -96,7 +96,7 @@ maintainers. Not recommended: A gives most of the value.
 
 ## 3. More CI checks
 
-Exists today: the rules of `validate` (DESIGN, "Validation rules"), `layer_dependencies`,
+Exists today: the rules of `lint` (DESIGN, "Validation rules"), `module_dependencies`,
 `check consistency`; planned in v0.2: data checks of the upgrade path and the
 destructive-change guard. Below is new. Many of these can be own rules as catalog
 queries (ROADMAP v0.2, "Own rules as configuration"); only universal ones should be

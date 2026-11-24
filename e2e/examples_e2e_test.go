@@ -37,7 +37,7 @@ func TestExampleShop(t *testing.T) {
 	d := p.database()
 	d.config = exampleConfig(t, dir, filepath.Join(dir, "modules"), d)
 
-	d.ok("validate")
+	d.ok("lint")
 	contains(t, d.ok("plan"), "mode: fresh", "shop: bootstrap", "reports: bootstrap", "tail: 2 object(s)")
 	d.ok("install")
 	contains(t, d.ok("install"), "nothing to do")

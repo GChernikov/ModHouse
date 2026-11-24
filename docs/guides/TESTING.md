@@ -9,11 +9,11 @@ CI. The full format is in [spec/TESTS_FORMAT.md](../spec/TESTS_FORMAT.md).
 
 | Command | Needs | Checks |
 |---|---|---|
-| `modhouse validate [--base-ref REF]` | nothing | the module graph, `schema.lock` covering every schema file, file and object names, unique versions, linear migration order since REF, `ON CLUSTER` in schema files, idempotent DDL, defined variables, prefixes |
+| `modhouse lint [--base-ref REF]` | nothing | the module graph, `schema.lock` covering every schema file, file and object names, unique versions, linear migration order since REF, `ON CLUSTER` in schema files, idempotent DDL, defined variables, prefixes |
 | `modhouse install` | ClickHouse | the schema installs; then `verify`: every object of `schema/` exists, on every replica (a refreshable MV on exactly one) |
 | `modhouse test` | installed modules | smoke (objects exist), contracts, scenarios, layer dependencies |
 | `modhouse check consistency --base-ref REF` | ClickHouse, git history, `test_environment: true` | `schema/` at REF + the migrations of HEAD gives the same DDL as `schema/` of HEAD; `schema.lock` matches `schema/` |
-| `modhouse check --base-ref REF` | ClickHouse, git history, `test_environment: true` | all of the above in one run, on scratch databases: `validate`, a fresh install, `test`, `check consistency` |
+| `modhouse check --base-ref REF` | ClickHouse, git history, `test_environment: true` | all of the above in one run, on scratch databases: `lint`, a fresh install, `test`, `check consistency` |
 
 The checks run in two places: on every pull request against a disposable ClickHouse
 ([CI pipeline](#ci-pipeline): `modhouse check`), and before a deploy against the target
@@ -108,7 +108,7 @@ and views that turn the analyzer off are checked like any other, on every versio
 Tables computed at query time (`merge()`, `remote()`, a dictionary name built by an
 expression) cannot be seen: `schema refresh` refuses them unless the object is declared
 opaque (`graph.opaque`), and the layer case of such an object is reported as `SKIP`
-with the reason. Turn the check off with `rules: {layer_dependencies: disabled}`.
+with the reason. Turn the check off with `rules: {module_dependencies: disabled}`, or keep it as a warning (`WARN`, not a failure) with `warning`.
 
 ## Consistency and schema.lock
 
@@ -133,7 +133,7 @@ project) and the ClickHouse release of production:
 modhouse check --base-ref "$BASE"      # --skip-tag external when no broker is available
 ```
 
-It runs `validate --base-ref`, a fresh install into a scratch database, `test` there
+It runs `lint --base-ref`, a fresh install into a scratch database, `test` there
 and `check consistency`, in that order, stops at the first step that does not pass,
 and names it (`== install: error`, `did not pass: test`). Exit 2 means the project has
 problems (violations, failed cases, inconsistencies), exit 1 that a step could not run,
@@ -143,7 +143,7 @@ newer releases refuse some `CREATE`s older ones accepted. The steps are also com
 their own, for a pipeline that wants them separately:
 
 ```bash
-modhouse validate --base-ref "$BASE"
+modhouse lint --base-ref "$BASE"
 modhouse install
 modhouse test
 modhouse check consistency --base-ref "$BASE"
@@ -184,7 +184,7 @@ modhouse verify               # every object of schema/ is there, on every repli
 modhouse test --no-scenarios  # smoke, contracts, layer dependencies; no data touched
 ```
 
-`--format json` gives machine-readable results for `validate`, `test` and most other
+`--format json` gives machine-readable results for `lint`, `test` and most other
 commands ([CLI](../spec/CLI.md)).
 
 ## Assertions beyond the formats

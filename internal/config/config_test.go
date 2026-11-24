@@ -129,7 +129,7 @@ func TestLoadPathsAndEnv(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "modhouse.yaml")
 	if err := os.WriteFile(path, []byte("modules_dir: dwh\nrules: {idempotent_ddl: disabled, "+
-		"hidden_password: {level: warning}, module_visibility: disabled}\n"), 0o600); err != nil {
+		"hidden_secret: {level: warning}, module_visibility: disabled}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := config.Load(path, false, env(nil))
@@ -142,7 +142,7 @@ func TestLoadPathsAndEnv(t *testing.T) {
 	if err := c.CheckRules(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Rules["idempotent_ddl"].Level != "disabled" || c.Rules["hidden_password"].Level != "warning" {
+	if c.Rules["idempotent_ddl"].Level != "disabled" || c.Rules["hidden_secret"].Level != "warning" {
 		t.Fatalf("levels %+v", c.Rules)
 	}
 	c.Rules["module_visibility"] = config.Rule{Level: "error"}
@@ -178,16 +178,21 @@ func TestLoadPathsAndEnv(t *testing.T) {
 	}
 	c.Rules["idempotent_ddl"] = config.Rule{}
 	// Parameters of a model check: known and typed.
-	c.Rules["forbidden_names"] = config.Rule{Level: "error", Params: map[string]any{"prefixes": []any{"tmp_"}}}
+	c.Rules["naming"] = config.Rule{Level: "error", Params: map[string]any{"forbidden": []any{"tmp_*"}}}
 	if err := c.CheckRules(); err != nil {
 		t.Fatal(err)
 	}
-	c.Rules["forbidden_names"] = config.Rule{Params: map[string]any{"prefixes": "tmp_", "suffix": []any{"_old"}}}
-	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "forbidden_names.prefixes (want a list") ||
-		!strings.Contains(err.Error(), "forbidden_names.suffix (unknown)") {
+	c.Rules["naming"] = config.Rule{Params: map[string]any{"forbidden": "tmp_", "suffix": []any{"_old"}}}
+	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "naming.forbidden (want a list") ||
+		!strings.Contains(err.Error(), "naming.suffix (unknown)") {
 		t.Fatalf("bad parameters accepted: %v", err)
 	}
-	delete(c.Rules, "forbidden_names")
+	delete(c.Rules, "naming")
+	c.Rules["single_writer"] = config.Rule{Params: map[string]any{"scope": "rwa"}}
+	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), `single_writer.scope "rwa" (want all or raw)`) {
+		t.Fatalf("bad scope accepted: %v", err)
+	}
+	delete(c.Rules, "single_writer")
 
 	c.ApplyEnv(env(map[string]string{"MODHOUSE_DSN": "clickhouse://x:9000/db", "MODHOUSE_MODULES_DIR": "m"}))
 	cwd, _ := os.Getwd()
@@ -252,7 +257,7 @@ func TestOptionsCarryPolicies(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rep, err := eng.Validate(t.Context())
+		rep, err := eng.Lint(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,0 +1,4 @@
+shop/migrations/20260101000000_x.sql:6: [hidden_secret] '[HIDDEN]' is what the server shows instead of a secret, not the secret: write its placeholder (e.g. PASSWORD '${CLICKHOUSE_PASSWORD}')
+shop/migrations/20260101000000_x.sql:7: [hidden_secret] '[HIDDEN]' is what the server shows instead of a secret, not the secret: write its placeholder (e.g. PASSWORD '${CLICKHOUSE_PASSWORD}')
+shop/migrations/20260101000000_x.sql:9: [hidden_secret] '[HIDDEN]' is what the server shows instead of a secret, not the secret: write its placeholder (e.g. PASSWORD '${CLICKHOUSE_PASSWORD}')
+shop/schema/shop_d.sql:2: [hidden_secret] '[HIDDEN]' is what the server shows instead of a secret, not the secret: write its placeholder (e.g. PASSWORD '${CLICKHOUSE_PASSWORD}')

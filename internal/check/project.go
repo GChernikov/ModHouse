@@ -16,7 +16,7 @@ import (
 )
 
 // Project runs the checks of a project's CI (docs/DESIGN.md, "Check zones"; modhouse
-// check) in order: validate with the base revision, a fresh install into a scratch
+// check) in order: lint with the base revision, a fresh install into a scratch
 // database, the tests of the modules there (smoke, contracts, scenarios, layer
 // dependencies), and Consistency. A step runs only when the steps before it passed.
 // It reads no modhouse state of another database.
@@ -41,7 +41,7 @@ type Project struct {
 
 // Steps of Project, in order.
 const (
-	StepValidate    = "validate"
+	StepLint        = "lint"
 	StepInstall     = "install"
 	StepTest        = "test"
 	StepConsistency = "consistency"
@@ -74,7 +74,7 @@ type Step struct {
 	Error string `json:"error,omitempty"`
 	// Hint explains an error of the server by its code.
 	Hint        string                   `json:"hint,omitempty"`
-	Validation  *engine.ValidationReport `json:"validation,omitempty"`
+	Lint        *engine.ValidationReport `json:"lint,omitempty"`
 	Install     *InstallReport           `json:"install,omitempty"`
 	Tests       *modtest.Report          `json:"tests,omitempty"`
 	Consistency *ConsistencyReport       `json:"consistency,omitempty"`
@@ -118,11 +118,11 @@ func (p *Project) Check(ctx context.Context) (*ProjectReport, error) {
 		return nil, ErrNoScratch
 	}
 	rep := &ProjectReport{Steps: []Step{
-		{Name: StepValidate}, {Name: StepInstall}, {Name: StepTest}, {Name: StepConsistency},
+		{Name: StepLint}, {Name: StepInstall}, {Name: StepTest}, {Name: StepConsistency},
 	}}
-	validate, install, test, consistency := &rep.Steps[0], &rep.Steps[1], &rep.Steps[2], &rep.Steps[3]
+	lint, install, test, consistency := &rep.Steps[0], &rep.Steps[1], &rep.Steps[2], &rep.Steps[3]
 
-	if p.validate(ctx, validate); validate.Status != StatusOK {
+	if p.lint(ctx, lint); lint.Status != StatusOK {
 		return rep.notRun(), nil
 	}
 	db, drop, err := p.NewDatabase(ctx)
@@ -168,20 +168,20 @@ func (p *Project) runOptions() []engine.RunOption {
 	return opts
 }
 
-func (p *Project) validate(ctx context.Context, s *Step) {
+func (p *Project) lint(ctx context.Context, s *Step) {
 	eng, err := engine.New(nil, p.Head, p.Options...)
 	if err != nil {
 		s.fail(err)
 
 		return
 	}
-	rep, err := eng.Validate(ctx, append(p.runOptions(), engine.BaseFS(p.Base))...)
+	rep, err := eng.Lint(ctx, append(p.runOptions(), engine.BaseFS(p.Base))...)
 	if err != nil {
 		s.fail(err)
 
 		return
 	}
-	s.Validation, s.Status = rep, StatusOK
+	s.Lint, s.Status = rep, StatusOK
 	if !rep.OK() {
 		s.Status = StatusFailed
 	}

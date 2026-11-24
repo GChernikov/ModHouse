@@ -185,20 +185,20 @@ func (noSet) Check(c *Context) []Violation {
 	return out
 }
 
-// hiddenPassword: no '[HIDDEN]' in a string literal of a CREATE. The server never
+// hiddenSecret: no '[HIDDEN]' in a string literal of a CREATE or an ALTER. The server never
 // shows a password or another secret (a Kafka SASL password, credentials in a URL, s3
 // keys, …: which ones depends on the release); a dump writes what it shows and lists the
 // line (docs/DESIGN.md, "Schema refresh"): the author writes the placeholder there.
-type hiddenPassword struct{}
+type hiddenSecret struct{}
 
-func (hiddenPassword) Name() string { return "hidden_password" }
+func (hiddenSecret) Name() string { return "hidden_secret" }
 
-func (hiddenPassword) Check(c *Context) []Violation {
+func (hiddenSecret) Check(c *Context) []Violation {
 	var out []Violation
 	for _, m := range c.Project.Modules {
 		for _, f := range m.SQLFiles() {
 			for _, s := range c.Statements(f) {
-				if _, ok := sqlfile.ParseCreate(s); !ok {
+				if k := s.Keyword(0); k != "CREATE" && k != "ALTER" {
 					continue
 				}
 				for _, t := range s.Tokens {

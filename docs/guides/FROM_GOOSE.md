@@ -62,7 +62,7 @@ version unless `-allow-missing`. modhouse:
 - refuses an **out-of-order** pending migration (older than the latest applied one of
   its module) for **every** selected module before the first statement runs;
   `--allow-out-of-order` is for development databases;
-- checks the order in CI before merge: `modhouse validate --base-ref origin/main` (rule
+- checks the order in CI before merge: `modhouse lint --base-ref origin/main` (rule
   `migration_order`).
 
 ## Variables
@@ -118,7 +118,7 @@ in `vars`.
 | `goose status`, `goose version` | `modhouse status` |
 | `goose create NAME sql` | `modhouse new migration --module M NAME` |
 | `goose fix` | `modhouse migration rebase FILE...` (see Versions) |
-| `goose validate` | `modhouse validate` (17 built-in rules, `--base-ref` for the order) |
+| `goose validate` | `modhouse lint` (project errors and rules with levels, `--base-ref` for the order) |
 | `-dir` | `modules_dir` in `modhouse.yaml` |
 | driver and DSN arguments, `GOOSE_DBSTRING` | `connection` in `modhouse.yaml`, `--dsn`, `MODHOUSE_DSN` |
 

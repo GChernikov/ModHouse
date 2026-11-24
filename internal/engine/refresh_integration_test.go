@@ -170,7 +170,7 @@ func TestRefreshFromHistory(t *testing.T) {
 	}
 
 	// 4. An ALTER of an object whose definition has a placeholder: refused, nothing
-	// written, at the statement with the placeholder; validate finds it first.
+	// written, at the statement with the placeholder; lint finds it first.
 	refreshed := withDump(head, third)
 	altered := maps.Clone(refreshed)
 	altered["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64) " +
@@ -184,12 +184,12 @@ func TestRefreshFromHistory(t *testing.T) {
 	if !engine.IsFinding(err) {
 		t.Errorf("not a finding: %v", err)
 	}
-	rep, err := newEngine(nil, altered, "").Validate(ctx, engine.BaseFS(refreshed))
+	rep, err := newEngine(nil, altered, "").Lint(ctx, engine.BaseFS(refreshed))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rep.Violations) != 1 || rep.Violations[0].Rule != "alter_of_templated_object" {
-		t.Errorf("validate: %+v", rep.Violations)
+		t.Errorf("lint: %+v", rep.Violations)
 	}
 }
 

@@ -82,7 +82,7 @@ func NewRootCommand(opts ...Option) *cobra.Command {
 
 	root.AddCommand(
 		newVersionCommand(),
-		a.validateCommand(),
+		a.lintCommand(),
 		a.planCommand(),
 		a.installCommand(),
 		a.adoptCommand(),

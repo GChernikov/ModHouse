@@ -267,7 +267,7 @@ func TestTransform(t *testing.T) {
 		}
 	}
 
-	// A hidden password stays (rule hidden_password refuses it); a qualifier of a name
+	// A hidden password stays (rule hidden_secret refuses it); a qualifier of a name
 	// that is not an object of the database is not the database: a column of a Nested
 	// probe, or a table alias named like it.
 	if got := Transform(showDict, TransformOptions{DB: "probe", Name: "d", Objects: objects}); !strings.Contains(got, "'[HIDDEN]'") {

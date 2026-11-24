@@ -34,8 +34,8 @@ func printViolations(w io.Writer, vs []engine.Violation) {
 	}
 }
 
-// printValidation prints the violations of a validation and their count.
-func printValidation(w io.Writer, rep *engine.ValidationReport) {
+// printLint prints the violations of lint and their count.
+func printLint(w io.Writer, rep *engine.ValidationReport) {
 	printViolations(w, rep.Violations)
 	for _, n := range rep.Notes {
 		fprintf(w, "note: %s\n", n)
@@ -252,6 +252,8 @@ func printTests(w io.Writer, rep *modtest.Report) {
 			case c.Skipped != "":
 				skipped++
 				fprintf(w, "SKIP %s/%s\n    %s\n", m.Name, c.Name, strings.ReplaceAll(c.Skipped, "\n", "\n    "))
+			case c.Warning != "":
+				fprintf(w, "WARN %s/%s\n    %s\n", m.Name, c.Name, strings.ReplaceAll(c.Warning, "\n", "\n    "))
 			}
 		}
 		total += len(m.Cases)
@@ -280,12 +282,15 @@ func printConsistency(w io.Writer, rep *check.ConsistencyReport) {
 		problems := m.Problems()
 		if len(problems) == 0 {
 			fprintf(w, "%s: consistent (%d object(s))\n", m.Name, m.Diff.Matching)
+			for _, p := range m.Warnings() {
+				fprintf(w, "  %s\n", strings.ReplaceAll(p, "\n", "\n  "))
+			}
 
 			continue
 		}
 		failed++
 		fprintf(w, "%s: %d problem(s)\n", m.Name, len(problems))
-		for _, p := range problems {
+		for _, p := range append(problems, m.Warnings()...) {
 			fprintf(w, "  %s\n", strings.ReplaceAll(p, "\n", "\n  "))
 		}
 	}
@@ -297,8 +302,8 @@ func printProject(w io.Writer, rep *check.ProjectReport) {
 	for _, s := range rep.Steps {
 		fprintf(w, "== %s: %s\n", s.Name, strings.ReplaceAll(string(s.Status), "_", " "))
 		switch {
-		case s.Validation != nil:
-			printValidation(w, s.Validation)
+		case s.Lint != nil:
+			printLint(w, s.Lint)
 		case s.Install != nil:
 			printPlan(w, s.Install.Plan, nil)
 			for _, setting := range s.Install.Settings {

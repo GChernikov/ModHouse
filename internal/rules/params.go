@@ -58,6 +58,11 @@ type Parametrised interface {
 	Params() map[string]ParamKind
 }
 
+// Choices is a rule whose string parameters take one of a few values, by parameter.
+type Choices interface {
+	Choices() map[string][]string
+}
+
 // list returns the list parameter of a rule, def when it is not set.
 func (c *Context) list(rule, key string, def []string) []string {
 	v, ok := c.Params[rule][key].([]any)

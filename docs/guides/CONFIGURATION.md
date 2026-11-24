@@ -22,7 +22,7 @@ connection:
 ```
 
 That is enough for a single node: topology `single`, modules in `modules/`, default
-policies and rules. `modhouse validate` does not connect to ClickHouse.
+policies and rules. `modhouse lint` does not connect to ClickHouse.
 
 modhouse looks for the file in `--config`, then `MODHOUSE_CONFIG`, then
 `./modhouse.yaml`. `modules_dir` is relative to the file. The environment variables
@@ -36,8 +36,8 @@ There are two kinds of placeholders, and they are resolved at different times:
 
 | Where | Syntax | Resolved |
 |---|---|---|
-| any string in `modhouse.yaml` | `${ENV_NAME}` | from the process environment when the file is loaded (by every command, also `validate`); an unset variable is an error, an empty one is fine for strings but not for booleans and numbers |
-| SQL files | `${NAME}` | from `vars` in `modhouse.yaml` when a statement is executed; `validate` reports names missing from `vars` |
+| any string in `modhouse.yaml` | `${ENV_NAME}` | from the process environment when the file is loaded (by every command, also `lint`); an unset variable is an error, an empty one is fine for strings but not for booleans and numbers |
+| SQL files | `${NAME}` | from `vars` in `modhouse.yaml` when a statement is executed; `lint` reports names missing from `vars` |
 
 The usual pattern is to keep one file for all environments and pass the
 differences through env variables:
@@ -182,7 +182,7 @@ of one.
 (`kafka/`, `billing/`). Folders never change the order — `schema refresh` derives it from
 the references of the objects and records it in `schema.lock` (one per module, commit
 it). After adding or changing a schema file by hand, run `modhouse schema refresh`;
-`validate` refuses a file that the lock does not list.
+`lint` refuses a file that the lock does not list.
 
 Behaviour attaches by kind and engine through policies. Two are built in: RMVs live on
 one replica and are created without `ON CLUSTER`, and tables of streaming engines
@@ -213,7 +213,7 @@ get the skipped objects from a later `install` without the flag.
 Two kinds of checks run on the files. A **project error** is certain to fail or to give
 a wrong result (a malformed section marker, a version used twice, a cycle of modules):
 it has no settings, and `install` stops on one before any change. A **rule** has one
-setting, its level, set once for the project: `error` fails `validate` and `check`,
+setting, its level, set once for the project: `error` fails `lint` and `check`,
 `warning` is reported only, `disabled` turns it off. Rules never run in `install`, so
 none of them stops a deploy. The defaults are in [CONFIG.md](../spec/CONFIG.md#rules):
 the rules of the data model (`naming`, `layer_order`, the model checks) are disabled
@@ -223,10 +223,10 @@ until a project turns them on.
 rules:
   naming: error                  # short form: only the level
   idempotent_ddl: warning
-  layer_dependencies: disabled   # the database-level check of `modhouse test`
-  forbidden_names:               # full form: the level next to the parameters
-    level: error
-    prefixes: [tmp_, bak_]
+  module_dependencies: disabled  # the database-level check of `modhouse test`
+  single_writer:                 # full form: the level next to the parameters
+    level: warning
+    scope: raw
 ```
 
 Exempt objects from a rule with `exempt` on a policy (as RMVs from `on_cluster`).
@@ -309,14 +309,14 @@ dump:
 - Change an object with placeholders (a Kafka table, a dictionary with credentials) by
   defining it again with a full `CREATE` in a migration (after `DROP`, or under another
   name and `RENAME`): refresh writes that statement as its file. An `ALTER` of such an
-  object is refused (`validate --base-ref` reports it, rule
+  object is refused (`lint --base-ref` reports it, rule
   `alter_of_templated_object`). Values that differ between environments are best kept
   in named collections, which the schema only names.
 - The variables of the test server may have any values, empty or equal to each other:
   refresh finds where a placeholder goes in `schema.lock` by its position in the
   statement, not by its value.
 - `dump` of a live database has no history: it writes the values and
-  `PASSWORD '[HIDDEN]'`, which `validate` refuses until you write the placeholder.
+  `PASSWORD '[HIDDEN]'`, which `lint` refuses until you write the placeholder.
   `dump.replace` (regular expressions over that dump) is deprecated.
 - Keeper arguments of replicated engines. `schema refresh` writes them as the
   statement that defined the object wrote them, also for an object changed by `ALTER`

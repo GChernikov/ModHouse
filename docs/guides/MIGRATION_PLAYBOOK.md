@@ -149,7 +149,7 @@ ALTER TABLE orders ON CLUSTER '{cluster}'
 
 `MATERIALIZE PROJECTION` works the same way. Both are mutations: they rewrite the parts,
 so plan for the time on a large table, and a re-run materializes again. Rule
-`materialize_after_add` (`validate --base-ref`, `modhouse check`) refuses an `ADD`
+`materialize_after_add` (`lint --base-ref`, `modhouse check`) refuses an `ADD`
 without its `MATERIALIZE` in the new migrations. Exempt the table by a policy when
 leaving the old data unindexed is deliberate.
 
@@ -221,7 +221,7 @@ ATTACH TABLE IF NOT EXISTS mv_kafka_orders ON CLUSTER '{cluster}';
   the old name and fires on whatever table takes it next. On 26.10 its edge moves to the
   renamed table while its query still names the old one, and inserts into either table
   never reach the view, with no error. Swap with `EXCHANGE TABLES` instead. Rule
-  `rename_of_view_source` (`validate --base-ref`, `modhouse check`) refuses such a
+  `rename_of_view_source` (`lint --base-ref`, `modhouse check`) refuses such a
   `RENAME` in a new migration.
 - **The Keeper path must have `{uuid}`, not `{table}`.** The default path has it
   ([Replicated tables](#replicated-tables)); check an explicit one. The path is fixed
@@ -404,6 +404,6 @@ rather than promise a rollback that loses data.
 
 - The migration ran locally twice: `modhouse rollback` (or a failure halfway) and
   `modhouse install` again.
-- `modhouse check --base-ref <target>` passes (validate, install, test, consistency).
+- `modhouse check --base-ref <target>` passes (lint, install, test, consistency).
 - Long mutations, copies and stream pauses are announced to the people who run the
   environments.

@@ -49,7 +49,7 @@ var shop = map[string]string{
 
 func TestValidate(t *testing.T) {
 	cfg := project(t, shop)
-	code, out, errOut := run(t, "--config", cfg, "validate")
+	code, out, errOut := run(t, "--config", cfg, "lint")
 	if code != cli.ExitCodeOK || !strings.Contains(out, "0 error(s), 0 warning(s) in 2 module(s)") {
 		t.Fatalf("exit %d\n%s%s", code, out, errOut)
 	}
@@ -59,7 +59,7 @@ func TestValidate(t *testing.T) {
 		"modules/core/schema/01_table/a.sql":   "CREATE TABLE b (id UInt64) ENGINE = MergeTree ORDER BY id",
 		"modules/core/migrations/bad_name.sql": "SELECT 1",
 	})
-	code, out, _ = run(t, "--config", bad, "validate", "--format", "json")
+	code, out, _ = run(t, "--config", bad, "lint", "--format", "json")
 	if code != cli.ExitCodeFindings {
 		t.Fatalf("exit %d, want findings\n%s", code, out)
 	}
@@ -89,12 +89,12 @@ func TestErrors(t *testing.T) {
 		code int
 		want string
 	}{
-		"bad format":     {[]string{"--config", cfg, "validate", "--format", "xml"}, 1, "not supported"},
+		"bad format":     {[]string{"--config", cfg, "lint", "--format", "xml"}, 1, "not supported"},
 		"text only":      {[]string{"--config", cfg, "--format", "json", "new", "migration", "--module", "core", "x"}, 1, "not supported"},
-		"missing config": {[]string{"--config", filepath.Join(t.TempDir(), "x.yaml"), "validate"}, 1, "no such file"},
-		"unknown module": {[]string{"--config", cfg, "validate", "--module", "nope"}, 1, `unknown module "nope"`},
+		"missing config": {[]string{"--config", filepath.Join(t.TempDir(), "x.yaml"), "lint"}, 1, "no such file"},
+		"unknown module": {[]string{"--config", cfg, "lint", "--module", "nope"}, 1, `unknown module "nope"`},
 		"no connection":  {[]string{"--config", cfg, "--dsn", "", "status"}, 1, "no connection"},
-		"bad log level":  {[]string{"--config", cfg, "--log-level", "loud", "validate"}, 1, "log-level"},
+		"bad log level":  {[]string{"--config", cfg, "--log-level", "loud", "lint"}, 1, "log-level"},
 		"bad version":    {[]string{"--config", cfg, "rollback", "abc"}, 1, "invalid version"},
 	} {
 		t.Run(name, func(t *testing.T) {

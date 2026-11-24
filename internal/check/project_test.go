@@ -36,12 +36,12 @@ func TestProjectNeedsScratch(t *testing.T) {
 	}
 }
 
-// TestProjectStopsAfterAFailedStep: violations fail validate, the steps after it do not
+// TestProjectStopsAfterAFailedStep: violations fail lint, the steps after it do not
 // run and no scratch database is created.
 func TestProjectStopsAfterAFailedStep(t *testing.T) {
 	fsys := fstest.MapFS{"core/migrations/bad_name.sql": {Data: []byte("SELECT 1")}}
 	p := &Project{Base: fsys, Head: fsys, NewDatabase: func(context.Context) (*sql.DB, func() error, error) {
-		t.Fatal("a scratch database after a failed validate")
+		t.Fatal("a scratch database after a failed lint")
 
 		return nil, nil, nil
 	}}

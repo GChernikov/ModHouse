@@ -57,7 +57,5 @@ rules:
   layer_order: error
   aggregate_target: error
   stream_consumed: error
-  raw_single_writer: error
   single_writer: error
-  forbidden_names: error
   unread_objects: error

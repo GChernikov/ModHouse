@@ -106,7 +106,7 @@ Guards:
 Static (no database), of two kinds ([spec/CONFIG.md](spec/CONFIG.md), "Rules").
 
 A **project error** is what is certain to fail or to give a wrong result: always
-checked, no settings (naming one under `rules:` is a config error). `validate`, `check`,
+checked, no settings (naming one under `rules:` is a config error). `lint`, `check`,
 `plan`, `install`, `adopt` and `reapply` stop on one before any change; only the
 selected modules and their dependencies are checked, so a broken optional module does
 not stop the deploy of another. "Certain" is strict: what the server can execute is a
@@ -128,7 +128,7 @@ rule.
 | `no_set` | no `SET` statement in SQL files: statements go one by one through a connection pool, a session setting would not reliably reach the next statement and could leak into later queries (ROADMAP, "Hardening follow-ups") |
 
 A **rule** is everything else. It has one setting, its `level`: `error` fails
-`validate` and `check`, `warning` is reported and does not fail them, `disabled` turns
+`lint` and `check`, `warning` is reported and does not fail them, `disabled` turns
 it off. Rules never run in `install` or another command that changes the database, so a
 rule never stops a deploy.
 
@@ -137,7 +137,7 @@ rule never stops a deploy.
 | `migration_order` | error | with `--base-ref`: migrations added since the ref are newer than the module's latest migration at the ref |
 | `on_cluster` | error | statements of schema files whose verb accepts `ON CLUSTER` have it (cluster topology; exemptions by policy; verbs pinned by a test against the server, clause found by the lexer) |
 | `idempotent_ddl` | error | `CREATE` / `DROP` of tables, MVs, dictionaries and `ALTER ... ADD/DROP COLUMN, INDEX, PROJECTION` use `IF [NOT] EXISTS` |
-| `hidden_password` | error | no `PASSWORD '[HIDDEN]'` in SQL files: what the server shows instead of a password, written by the dump of a live database |
+| `hidden_secret` | error | no `'[HIDDEN]'` in a string of a `CREATE` or an `ALTER`: what the server shows instead of a password or another secret, written by the dump of a live database |
 | `alter_of_templated_object` | error | with `--base-ref`: an object the new migrations change, with a placeholder in its history, is defined by one full `CREATE` (renamed at most) that `schema refresh` can write as its file ([Schema refresh](#schema-refresh)) |
 | `rename_of_view_source` | error | with `--base-ref`: the migrations added since the ref do not `RENAME TABLE` a table that materialized views fire on (`fires_on` of `schema.lock` at the ref or now): up to 26.3 the views stay with the name, on 26.10 neither table fires them and the inserts are lost with no error (SERVER_FACTS addendum 2026-11-10); `EXCHANGE TABLES` / `CREATE OR REPLACE TABLE` keep the views at the name. A view created on a table and the table renamed within the new migrations is not seen (the lock knows the names of now) |
 | `materialize_after_add` | warning | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table whose schema file a policy exempts from the rule is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
@@ -148,16 +148,17 @@ rule never stops a deploy.
 | `no_foreign_writes` | v0.2 | migrations do not `ALTER` / `DROP` / `TRUNCATE` / `RENAME` / `INSERT INTO` / `CREATE ... TO` objects of other modules |
 
 Model checks (static from `schema.lock`, disabled by default, turned on in `rules:`; CONFIG.md
-"Rules"): `aggregate_target`, `stream_consumed`, `raw_single_writer`, `single_writer`,
-`forbidden_names`, `unread_objects`, `raw_retention`, `stream_errors`,
+"Rules"): `aggregate_target`, `stream_consumed`, `single_writer` (`scope: all | raw`),
+`unread_objects`, `stream_errors`,
 `public_documented`, `public_tested`; `public_contract` runs in `check consistency`
 (columns of public objects at the base and now, from `system.columns`). None reads SQL to
 find a reference: what they use of an object is what the server told `schema refresh`
 (kind, engine, confirmed references, `aggregates`, `table_functions`) or a clause of its
 canonical DDL (TTL, engine settings, COMMENT).
 
-Database-level (run by `modhouse test` after install): `layer_dependencies` (default
-level error), objects read only from own module and declared dependencies.
+Database-level (run by `modhouse test` after install): `module_dependencies` (default
+level error), objects read only from own module and declared dependencies. `layer_order`
+checks the layers.
 
 Validation is deterministic (topological order, name tie-breaker), collects all
 violations, honours `--module`. Rule names are the identifiers used in `modhouse.yaml`
@@ -483,7 +484,7 @@ placeholder):
   - `ALTER`ed after its definition, `CREATE … AS other` / `AS SELECT`, or no definition
     seen: dumped from the server (below) when no statement of its history has a
     placeholder; with one, **refused** ("redefine the object with a full `CREATE` in a
-    migration"; rule `alter_of_templated_object` finds it in `validate --base-ref`).
+    migration"; rule `alter_of_templated_object` finds it in `lint --base-ref`).
     Composing the `ALTER`s into the slots of the definition would rewrite the semantics
     of `ALTER` outside the server; the placeholders of such an object are put back into the
     server's DDL by position instead (ROADMAP, M0a).
@@ -548,11 +549,11 @@ of scope until v0.2 (several projects meanwhile).
   `db.dict_currency` and `${CLICKHOUSE_DB}.dict_currency` are the same edge; a name
   the project does not define (another database, an unmanaged object) is an external
   node: not ordered, its existence checked before applying;
-- **collisions refused by `validate`:** the same name twice in a namespace (across
+- **collisions refused by `lint`:** the same name twice in a namespace (across
   modules and folders; `unique_object_names`), names differing only in case
   (case-insensitive file systems), a schema object named like a modhouse state table;
 - **names that cannot be file names** (`/`, `:`, spaces, a leading dot, longer than
-  255 bytes) are refused by `validate` with a clear message (percent-encoding the stem
+  255 bytes) are refused by `lint` with a clear message (percent-encoding the stem
   comes in v0.2);
 - **naming conventions are config, not code:** optional rule `naming` with patterns by
   kind, role and engine (`naming: {standard: recommended, engines: {RabbitMQ: "rmq_*"}}`),
@@ -637,11 +638,11 @@ internal/
   cli/                  the root cobra command, all commands, output, exit codes
   config/               modhouse.yaml loading, env expansion, conversion to engine options,
                         the scratch databases of the project (ScratchDatabases)
-  engine/               Engine, New, options; Validate, Plan, Install, Adopt, Rollback,
+  engine/               Engine, New, options; Lint, Plan, Install, Adopt, Rollback,
                         Verify, Status, Dump, schema refresh, the proof of the order
   modtest/              the tests of the modules (`modhouse test`): smoke, contracts,
                         scenarios, layer dependencies (Suite.Execute → Report)
-  check/                `modhouse check`: Project (validate, install, tests, consistency in
+  check/                `modhouse check`: Project (lint, install, tests, consistency in
                         order) and Consistency on two fs.FS with scratch databases
   project/              domain model: Project, Module, File, Migration, Lock, Policy, Group
   loader/               fs.FS → project model
@@ -698,7 +699,7 @@ package); who may import whom is the list of layers of
 
 Checks are of two kinds, and the boundaries follow them:
 
-- **Static** (`internal/rules`, run by `validate`): work on the project model
+- **Static** (`internal/rules`, run by `lint`): work on the project model
   (`internal/project`: modules, files; SQL parsed by `sqlfile`) only; no database, no
   migrator, not even the loader — the model is owned by `project`, not by whoever reads
   it from disk.
@@ -827,7 +828,7 @@ The checks split by who runs them and why (decided 2026-11-08, H12):
 2 or 3; a check of modhouse against the server across schemas belongs to zone 1. Zone 1
 never needs a user's schema; zones 2 and 3 never test modhouse itself.
 
-**`modhouse check`** runs zone 2 in one command, in order: `validate --base-ref`, a fresh
+**`modhouse check`** runs zone 2 in one command, in order: `lint --base-ref`, a fresh
 install of HEAD into a scratch database as production installs (plan, state tables,
 lock, verify; the database variable pointing at the scratch database), the tests of the
 modules there (smoke, contracts, scenarios, layer dependencies), `check consistency`. A

@@ -569,7 +569,7 @@ func (c *Config) checkPolicies() []error {
 }
 
 // BuiltinRules are the names of the rules a project may set: the static rules, the
-// database-level layer_dependencies (run by `modhouse test`) and the rules of v0.2.
+// database-level module_dependencies (run by `modhouse test`) and the rules of v0.2.
 var BuiltinRules = builtinRules()
 
 func builtinRules() []string {
@@ -578,7 +578,7 @@ func builtinRules() []string {
 		out = append(out, r.Name())
 	}
 
-	return append(append(out, project.RuleLayerDependencies), PlannedRules...)
+	return append(append(out, project.RuleModuleDependencies), PlannedRules...)
 }
 
 // PlannedRules are the built-in rules not implemented yet: they may be disabled, any
@@ -590,9 +590,13 @@ var PlannedRules = []string{"no_foreign_writes", "module_visibility"}
 // `enable: false` would leave the rule on), and planned rules turned on.
 func (c *Config) CheckRules() error {
 	params := make(map[string]map[string]rules.ParamKind)
+	choices := make(map[string]map[string][]string)
 	for _, r := range rules.All() {
 		if p, ok := r.(rules.Parametrised); ok {
 			params[r.Name()] = p.Params()
+		}
+		if ch, ok := r.(rules.Choices); ok {
+			choices[r.Name()] = ch.Choices()
 		}
 	}
 	var fixed, unknown, bad, planned []string
@@ -614,17 +618,7 @@ func (c *Config) CheckRules() error {
 		if slices.Contains(PlannedRules, name) && r.Level != "" && r.Level != string(rules.LevelDisabled) {
 			planned = append(planned, name)
 		}
-		for _, k := range slices.Sorted(maps.Keys(r.Params)) {
-			kind, ok := params[name][k]
-			switch {
-			case k == "enabled":
-				bad = append(bad, name+".enabled (replaced by level: error, warning or disabled)")
-			case !ok:
-				bad = append(bad, name+"."+k+" (unknown)")
-			case !kind.Accepts(r.Params[k]):
-				bad = append(bad, fmt.Sprintf("%s.%s (want %s)", name, k, kind))
-			}
-		}
+		bad = append(bad, badParams(name, r.Params, params[name], choices[name])...)
 	}
 	var errs []error
 	if len(fixed) > 0 {
@@ -643,6 +637,30 @@ func (c *Config) CheckRules() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// badParams lists the parameters of a rule that it does not have, or of the wrong kind
+// or value.
+func badParams(
+	name string, set map[string]any, kinds map[string]rules.ParamKind, choices map[string][]string,
+) []string {
+	var bad []string
+	for _, k := range slices.Sorted(maps.Keys(set)) {
+		kind, ok := kinds[k]
+		switch {
+		case k == "enabled":
+			bad = append(bad, name+".enabled (replaced by level: error, warning or disabled)")
+		case !ok:
+			bad = append(bad, name+"."+k+" (unknown)")
+		case !kind.Accepts(set[k]):
+			bad = append(bad, fmt.Sprintf("%s.%s (want %s)", name, k, kind))
+		case choices[k] != nil && !slices.Contains(choices[k], fmt.Sprint(set[k])):
+			bad = append(bad, fmt.Sprintf("%s.%s %q (want %s)", name, k, fmt.Sprint(set[k]),
+				strings.Join(choices[k], " or ")))
+		}
+	}
+
+	return bad
 }
 
 // ApplyEnv applies the MODHOUSE_* overrides (MODHOUSE_DSN, MODHOUSE_MODULES_DIR).

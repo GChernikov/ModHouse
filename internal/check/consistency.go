@@ -84,6 +84,9 @@ type ModuleConsistency struct {
 	// Contract lists the changes of public objects since the base that break their
 	// readers (rule public_contract).
 	Contract []string `json:"contract,omitempty"`
+	// ContractWarnings are those changes when the level of public_contract is warning:
+	// reported, the module stays consistent.
+	ContractWarnings []string `json:"contract_warnings,omitempty"`
 }
 
 // OK reports whether the module is consistent.
@@ -118,6 +121,16 @@ func (m *ModuleConsistency) Problems() []string {
 	}
 	for _, p := range m.Contract {
 		out = append(out, "public contract: "+p)
+	}
+
+	return out
+}
+
+// Warnings describes the findings of the module that do not fail it, one per item.
+func (m *ModuleConsistency) Warnings() []string {
+	out := make([]string, 0, len(m.ContractWarnings))
+	for _, p := range m.ContractWarnings {
+		out = append(out, "warning: public contract: "+p)
 	}
 
 	return out
@@ -297,7 +310,11 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 		}
 		for module, ps := range ct.problems(cols) {
 			m := rep.of(module)
-			m.Contract = append(m.Contract, ps...)
+			if ct.warning {
+				m.ContractWarnings = append(m.ContractWarnings, ps...)
+			} else {
+				m.Contract = append(m.Contract, ps...)
+			}
 		}
 	}
 

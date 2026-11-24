@@ -14,7 +14,8 @@ import (
 // TestPublicContract (rule public_contract): with the rule on, check consistency reports
 // a column of a public object dropped and a type changed since the base, read from
 // system.columns of the base installed before the migrations of head; a change listed in
-// allow passes, and a migration marked breaking for the object allows anything.
+// allow passes, a level warning reports without failing, and a migration marked
+// breaking for the object allows anything.
 func TestPublicContract(t *testing.T) {
 	t.Parallel()
 	c := newConsistencyEnv(t)
@@ -63,6 +64,14 @@ func TestPublicContract(t *testing.T) {
 	c.opts = saved
 	if strings.Contains(got, "amount") || !strings.Contains(got, "column name") {
 		t.Errorf("allow: %s", got)
+	}
+
+	// Level warning: reported, the module stays consistent.
+	c.opts = append(slices.Clone(saved), engine.WithRuleLevel("public_contract", engine.LevelWarning))
+	rep := c.check(t, base, head(change))
+	c.opts = saved
+	if !rep.OK() || len(rep.Modules[0].Warnings()) != 2 {
+		t.Errorf("warning: OK %v, warnings %q", rep.OK(), rep.Modules[0].Warnings())
 	}
 
 	if got := problems(c.check(t, base, head("-- +modhouse breaking t: the name moves to a dictionary\n"+change)))["core"]; got != "" {

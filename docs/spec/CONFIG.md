@@ -131,11 +131,11 @@ rules:                   # optional; per rule: its level, and its parameters if 
   <rule_name>: error|warning|disabled   # short form: only the level
   <rule_name>:                          # full form: the level next to the parameters
     level: error|warning|disabled       # default: the default level of the rule
-    # rule-specific params: only the model checks have some (below); any other key is an
-    # error; e.g.:
-  raw_retention:
-    level: error
-    min: "7 DAY"
+    # rule-specific params: naming and the model checks have some (below); any other
+    # key is an error; e.g.:
+  single_writer:
+    level: warning
+    scope: raw
 
 module_sets:             # v0.2; an error when set in v0.1 (--module list, may be built from env)
   <set_name>: [module]
@@ -243,30 +243,35 @@ project tables that a migration may recreate, `{uuid}` is the safer path
 Two kinds of checks (docs/DESIGN.md, "Validation rules"):
 
 - **Project errors**: what is certain to fail or to give a wrong result. They have no
-  settings: `validate`, `check`, `plan`, `install`, `adopt` and `reapply` stop on one
+  settings: `lint`, `check`, `plan`, `install`, `adopt` and `reapply` stop on one
   before any change, and naming one under `rules:` is a config error. Only the selected
   modules and their dependencies are checked. They are `section_markers`,
   `unclosed_quote_or_comment`, `module_graph`, `schema_lock`, `migration_names`,
   `unique_versions`, `migration_aliases`, `file_object_name`, `module_prefix`,
   `variables`, `unique_object_names` and `no_set` (MODULE_FORMAT.md).
 - **Rules**: everything else. Each has one setting, its `level`: `error` fails
-  `validate` and `check` (exit 2), `warning` is reported and does not fail them,
+  `lint` and `check` (exit 2), `warning` is reported and does not fail them,
   `disabled` turns it off (not `off`: YAML 1.1 tools read it as `false`). Rules never
   run in `install` or another command that changes the database, so they never stop a
   deploy.
 
 | Default level | Rules |
 |---|---|
-| `error` | `migration_order`, `on_cluster`, `idempotent_ddl`, `hidden_password`, `alter_of_templated_object`, `rename_of_view_source`, `layer_dependencies` |
+| `error` | `migration_order`, `on_cluster`, `idempotent_ddl`, `hidden_secret`, `alter_of_templated_object`, `rename_of_view_source`, `module_dependencies` |
 | `warning` | `materialize_after_add`, `one_view_per_stream` |
 | `disabled` | the data model, turned on by a project: `naming`, `layer_order` and the model checks (below) |
 
 `on_cluster` is active only in cluster topology. `migration_order`,
 `alter_of_templated_object`, `rename_of_view_source` and `materialize_after_add` run only
-with `validate --base-ref` (and `modhouse check`). `naming` checks nothing without
-`naming` patterns. `one_view_per_stream` reads the `fires_on` edges of `schema.lock`
-(nothing for a module without one). `layer_dependencies` is run by `modhouse test`;
-`disabled` drops its cases. `no_foreign_writes` and `module_visibility` are not
+with `lint --base-ref` (and `modhouse check`). `naming` checks nothing without
+`naming` patterns, except its parameter `forbidden`: no name, after the module prefix,
+matches a pattern of a leftover (path.Match; default `tmp_*`, `bak_*`, `*_old`,
+`*_copy`, `*_bak`, `*_tmp`; schema files only, a migration may use such names on the
+way). `one_view_per_stream` reads the `fires_on` edges of `schema.lock`
+(nothing for a module without one). `module_dependencies` is run by `modhouse test`;
+`disabled` drops its cases, `warning` reports them as `WARN` without failing.
+`public_contract` of level `warning` lists its findings as warnings of `check
+consistency`, and the module stays consistent. `no_foreign_writes` and `module_visibility` are not
 implemented yet: only `disabled` is accepted for them. A rule name that is not built in,
 a level other than the three and a key other than `level` and the rule's parameters are
 config errors; `enabled` is refused with the hint to use `level`.
@@ -296,7 +301,7 @@ are the references of `schema.lock` the server confirmed of kind `ref`, `fires_o
 `dict`, `join_get`, `source`, `depends_on`, a table function (`table_functions`; the
 first layer) and an object of another database (`external`); a reference to its own `TO`
 target is not a read (an incremental view reads what it wrote). References the server
-did not confirm are skipped and named in a note of `validate`. An object without a layer
+did not confirm are skipped and named in a note of `lint`. An object without a layer
 is not checked, or a violation with `require: true`.
 
 **Model checks** — built in, disabled by default, each turned on with a level (a value
@@ -307,11 +312,8 @@ may come from env: `aggregate_target: "${MODHOUSE_MODEL_CHECKS}"`). They read `s
 |---|---|---|
 | `aggregate_target` | an MV whose outer query aggregates (`aggregates` of the lock) writes into an aggregating engine; RMVs, sinks, pass-throughs and Distributed targets are not checked | `engines`: added to `*AggregatingMergeTree`, `*SummingMergeTree` |
 | `stream_consumed` | a stream that is a source is read by a materialized view | — |
-| `raw_single_writer` | a table written by a view over a stream is written by no other view | — |
-| `single_writer` | a table (not a sink or pass-through) is the target of at most one view; a deliberate union is exempted by a policy | — |
-| `forbidden_names` | no name (after the module prefix) starts or ends with a mark of a leftover; schema files only | `prefixes` (`tmp_`, `bak_`, `test_`), `suffixes` (`_old`, `_copy`, `_bak`, `_tmp`) |
+| `single_writer` | a table (not a sink or pass-through) is the target of at most one view; a deliberate union is exempted by a policy. With `scope: raw` only a raw table: written by a view over a stream, it is written by no other view | `scope`: `all` or `raw` (`all`) |
 | `unread_objects` | a table or dictionary of a layer before the last and not public, not a source, sink or pass-through, is read by something of the project (a confirmed reference); needs a lock in every module | `external`: name patterns read from outside (the application) |
-| `raw_retention` | a raw table — of the layers in `layers`, or written by a view over a stream — has a `TTL` (of the lock DDL) | `min` (e.g. `7 DAY`: the first `toInterval…` of the TTL), `layers` (`raw`) |
 | `stream_errors` | a stream that is a source sets its error mode (`kafka_handle_error_mode`, `rabbitmq_handle_error_mode`, `nats_handle_error_mode`, `handle_error_mode` of FileLog) to anything but `default` | `engines` (`Kafka`, `RabbitMQ`, `NATS`, `FileLog`) |
 | `public_documented` | a table, view or dictionary of a public layer has a `COMMENT`, and each of its columns too | `columns` (`true`) |
 | `public_tested` | a table, view or dictionary of a public layer has a contract (`tests/contracts/*.yaml`, `table:`) | — |

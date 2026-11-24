@@ -4,8 +4,8 @@ Status: specification. Each command is marked with the release that introduces i
 
 | Release | Commands / features |
 |---|---|
-| v0.1 | `validate` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default in cluster topology, `--no-lock`) + `unlock`, `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, layer dependencies), `check consistency`, `dump`, `diff`, `schema refresh`, `new migration`, `migration rebase`, `version`; formats `text`, `json` |
-| v0.2 | drift gate (`--allow-drift`), `verify` extra objects and `--ddl`, `test` `--junit` / `--affected`, `affected`, `--module-set`, `init`, `doctor`, formats `markdown` (plan), `gitlab-codequality`, `github` (validate); library hooks and executor middleware |
+| v0.1 | `lint` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default in cluster topology, `--no-lock`) + `unlock`, `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, layer dependencies), `check consistency`, `dump`, `diff`, `schema refresh`, `new migration`, `migration rebase`, `version`; formats `text`, `json` |
+| v0.2 | drift gate (`--allow-drift`), `verify` extra objects and `--ddl`, `test` `--junit` / `--affected`, `affected`, `--module-set`, `init`, `doctor`, formats `markdown` (plan), `gitlab-codequality`, `github` (lint); library hooks and executor middleware |
 
 ---
 
@@ -31,7 +31,7 @@ failure → exit 1. There is no statement timeout by default; ClickHouse setting
 
 ## Module selection flags
 
-Used by `plan`, `install`, `adopt`, `verify`, `status`, `test`, `check consistency`, `validate`:
+Used by `plan`, `install`, `adopt`, `verify`, `status`, `test`, `check consistency`, `lint`:
 
 | Flag | Meaning |
 |---|---|
@@ -58,12 +58,12 @@ always run.
 
 ---
 
-## validate — v0.1
+## lint — v0.1
 
 Static checks without a database.
 
 ```
-modhouse validate [--module ...] [--base-ref REF] [--format text|json]
+modhouse lint [--module ...] [--base-ref REF] [--format text|json]
 ```
 
 - `--base-ref REF`: also runs rule `migration_order` against REF (migrations added since
@@ -343,7 +343,7 @@ modhouse check --base-ref REF [selection] [--skip-tag T] [--timeout D] [--format
 
 The checks of a project's CI in one run (DESIGN.md, "Check zones", zone 2), in order:
 
-1. `validate --base-ref REF`;
+1. `lint --base-ref REF`;
 2. `install`: a fresh install of HEAD into a new scratch database, as `install` does on
    production (plan, state tables, lock, verify), with `dump.database_var` set to the
    scratch database;
@@ -361,7 +361,7 @@ connection), 2 when a step found problems (violations, failed cases, inconsisten
 (DESIGN.md, "Check zones"; every command prints it). Text output: `== <step>: ok |
 failed | error | not run` and the output of the step's command, the settings of the
 session not of tier Production after the install, then `all checks passed` or `did not
-pass: <steps>`; json: `{"steps": [{"name", "status", "error", "hint", "validation",
+pass: <steps>`; json: `{"steps": [{"name", "status", "error", "hint", "lint",
 "install": {"plan", "settings"}, "tests", "consistency"}]}` (the report of each step as
 its command prints it in json; empty fields omitted).
 
@@ -439,7 +439,7 @@ Built-in transforms, in order:
    database only, deprecated (a regular expression guesses which value is a variable).
 
 A live database has no history: a password is written as the server shows it,
-`PASSWORD '[HIDDEN]'`, which rule `hidden_password` refuses until the author writes the
+`PASSWORD '[HIDDEN]'`, which rule `hidden_secret` refuses until the author writes the
 placeholder. `schema refresh` writes files from the history of each object instead
 (below); it uses these transforms only for an object whose definition is not one
 statement.
@@ -544,7 +544,7 @@ mutation or a partition operation change nothing):
   them, transform 7) when no statement of its history has a placeholder other than
   `database_var`; with one, refresh fails (exit 2, `ProvenanceError` with the object,
   the file and line of the statement with the placeholder): "redefine the object with a
-  full CREATE in a migration". Rule `alter_of_templated_object` of `validate --base-ref`
+  full CREATE in a migration". Rule `alter_of_templated_object` of `lint --base-ref`
   finds it before.
 
 **The proof:** the lock entry of every object not kept verbatim, its placeholders

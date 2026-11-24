@@ -45,7 +45,7 @@ modhouse dump --module reports                            # prefix reports__
   `dump` only reads. The `schema.lock` it writes is what `adopt` later compares
   with production, and `SHOW CREATE` output can differ between ClickHouse versions.
 - ClickHouse hides passwords: `dump` writes `PASSWORD '[HIDDEN]'` and lists the line;
-  write the placeholder there (`validate` refuses `'[HIDDEN]'`). Values of variables
+  write the placeholder there (`lint` refuses `'[HIDDEN]'`). Values of variables
   (broker lists, topic prefixes) are written as they are on the server: put the
   placeholders into the files once, then `schema refresh` keeps them.
 - Objects of other modules (their `schema/`), modhouse's state tables and `.inner*`

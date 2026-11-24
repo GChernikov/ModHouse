@@ -22,7 +22,7 @@ The same files go to every environment; only the connection and `vars` differ.
 cd examples/shop
 docker compose up -d --wait        # ClickHouse on localhost:19000 (HTTP 18123)
 
-modhouse validate                   # static rules, no database
+modhouse lint                   # static rules, no database
 modhouse plan --explain             # what install would do, and why in this order
 modhouse install                    # fresh install from schema/
 modhouse verify                     # every object present (the RMV on one replica)
@@ -83,7 +83,7 @@ modhouse new migration --module shop add_discount
 
 modhouse install                                     # apply it locally
 modhouse schema refresh --module shop --base-ref HEAD   # rewrite schema/ and schema.lock
-modhouse check --base-ref HEAD                       # what CI runs: validate, a fresh install,
+modhouse check --base-ref HEAD                       # what CI runs: lint, a fresh install,
                                                     # test, base schema + new migrations ==
                                                     # new schema
 modhouse rollback                                    # the Down section (allow_rollback: true)

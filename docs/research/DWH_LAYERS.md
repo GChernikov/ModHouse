@@ -204,7 +204,7 @@ waiting on a later layer is the same smell) only the layers `reads` allows it �
 default its own and every earlier one in `order`. An edge to the object's own target is
 ignored (incremental MVs and RMVs read what they wrote); exemptions by policy (`exempt:
 [layer_order]`). The message names both objects, their layers and the allowed ones.
-Distinct from `layer_dependencies` (module boundaries, `depends_on`). `reads` replaces
+Distinct from `module_dependencies` (module boundaries, `depends_on`). `reads` replaces
 the `strict` flag considered first: a project may need "mart reads core" without "mart
 reads raw" in one layer and an exemption in another, which a single flag cannot say.
 
@@ -231,12 +231,10 @@ lists them); parameters under the rule; everything env-expandable
 |---|---|---|---|
 | `aggregate_target` | an MV whose **outer** query aggregates writes into an aggregating engine (`*AggregatingMergeTree`, `*SummingMergeTree`, …): a plain MergeTree keeps one partial row per insert block. RMVs are exempt (a refresh reads the whole source) | the engine of the target and the `to` edge; **new fact** `aggregates` of an MV, recorded by refresh: the server's AST of the query (`EXPLAIN AST`: a `GROUP BY` of the outer `SELECT`) and its aggregate functions (`system.functions.is_aggregate`, combinators included) for an aggregate without `GROUP BY` | `engines` (added to the defaults) |
 | `stream_consumed` | a source stream (not a sink) is read by a view: one without is a dead consumer group or an unfinished change (`one_view_per_stream` checks at most one) | engine, `fires_on` / `to` edges | — |
-| `raw_single_writer` | a raw table is written only by its view over a stream: other writers mix landing data with derived rows | `to` edges, the role raw | — |
-| `single_writer` | a table is the `TO` target of at most one view (unions written by several views made explicit by exemption) | `to` edges | — |
-| `forbidden_names` | no name starts or ends with a leftover marker (the final schema only: a migration may use `_new` / `_old` on the way) | — (names only) | `prefixes` (default `tmp_`, `bak_`, `test_`), `suffixes` (`_old`, `_copy`, `_bak`, `_tmp`) |
+| `single_writer` | a table is the `TO` target of at most one view (unions written by several views made explicit by exemption); with `scope: raw` (merged from `raw_single_writer`, M0) only a raw table, written only by its view over a stream: other writers mix landing data with derived rows | `to` edges, the role raw | `scope` (`all` or `raw`) |
+| `naming` `forbidden` (was `forbidden_names`, M0) | no name matches a leftover pattern (the final schema only: a migration may use `_new` / `_old` on the way) | — (names only) | `forbidden` (default `tmp_*`, `bak_*`, `*_old`, `*_copy`, `*_bak`, `*_tmp`; `test_*` dropped: a business table `test_results`) |
 | `unread_objects` | a table or dictionary of a layer before the last, not public, is read by something in the project: a dead end is a forgotten object or a missing reader | confirmed edges of every lock of the project | `external` (names / patterns read from outside, e.g. by the application) |
 | `public_contract` | with `--base-ref` (`check`): an object of a `public` layer keeps its columns — none dropped or renamed, no type narrowed or changed incompatibly, a public object not dropped — unless the migration that does it is marked (`-- +modhouse breaking: <reason>`) | `system.columns` of the base and the head scratch installs (both already made by `check consistency`) | `allow` (changes treated as compatible, e.g. widening) |
-| `raw_retention` | a raw table has a `TTL`: landing data grows without bound otherwise | `create_table_query` / `engine_full` of the lock DDL | `min` (shortest allowed, e.g. `7 DAY`) |
 | `stream_errors` | a source stream has error handling (`kafka_handle_error_mode = 'stream'` with a view that keeps the errors, or the engine's equivalent): one bad message otherwise stops the consumer | `engine_full` (settings of the engine) | `engines` (which engines and settings; Kafka by default) |
 | `public_documented` | an object of a `public` layer and its columns have a `COMMENT` | `system.tables.comment`, `system.columns.comment` (recorded into the lock by refresh) | `columns` (bool, default true) |
 | `public_tested` | an object of a `public` layer has a contract or a scenario (TESTS_FORMAT.md) | — (test files) | — |

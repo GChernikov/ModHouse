@@ -53,7 +53,7 @@ var layers = []layer{
 	},
 	// The project read from an fs.FS.
 	{name: "loader", pkgs: []string{"internal/loader"}, imports: []string{"text", "project"}},
-	// The rules of validate: on the model, not on the files.
+	// The rules of lint: on the model, not on the files.
 	{name: "rules", pkgs: []string{"internal/rules"}, imports: []string{"kind", "text", "project"}},
 
 	// The database driver and what ClickHouse tells through it (error codes).

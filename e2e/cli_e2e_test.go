@@ -204,9 +204,9 @@ func TestCLI(t *testing.T) {
 	if !t.Run("install", func(t *testing.T) {
 		p.bind(t)
 		// The order of an install comes from schema.lock, which schema refresh writes.
-		contains(t, a.expect(2, "validate"), "module has schema files but no schema.lock; run modhouse schema refresh")
+		contains(t, a.expect(2, "lint"), "module has schema files but no schema.lock; run modhouse schema refresh")
 		contains(t, a.ok("schema", "refresh", "--base-ref", "base"), "9 object(s) of shop")
-		a.ok("validate")
+		a.ok("lint")
 		p.git("add", ".")
 		p.git("commit", "-q", "-m", "locks")
 		p.git("tag", "-f", "base")
@@ -306,7 +306,7 @@ func TestCLI(t *testing.T) {
 	if !t.Run("dump", func(t *testing.T) {
 		p.bind(t)
 		// dump writes the database as its variable; a live database has no history, so the
-		// password is the server's '[HIDDEN]' (rule hidden_password). Without
+		// password is the server's '[HIDDEN]' (rule hidden_secret). Without
 		// --objects it would also take daily: reports has no schema/ that declares it.
 		out := filepath.Join(t.TempDir(), "schema")
 		contains(t, a.ok("dump", "--module", "shop", "--objects", "orders*", "--out", out), "9 object(s) of shop")
@@ -330,7 +330,7 @@ func TestCLI(t *testing.T) {
 			"2 module(s), 1 inconsistent")
 		// modhouse check runs every step and names the one that did not pass: the lock and
 		// schema/ not refreshed.
-		contains(t, a.expect(2, "check", "--base-ref", "base"), "== validate: ok", "== install: ok", "== test: ok",
+		contains(t, a.expect(2, "check", "--base-ref", "base"), "== lint: ok", "== install: ok", "== test: ok",
 			"== consistency: failed", "object orders: DDL mismatch", "did not pass: consistency")
 		b := p.database()
 		b.ok("install")
@@ -350,7 +350,7 @@ func TestCLI(t *testing.T) {
 		c.ok("install")
 		contains(t, a.ok("diff", "--source", a.env.DSN, "--target", c.env.DSN), "0 different")
 		contains(t, a.ok("check", "consistency", "--base-ref", "base"), "shop: consistent", "reports: consistent")
-		contains(t, a.ok("check", "--base-ref", "base"), "== validate: ok", "shop: bootstrap", "== test: ok",
+		contains(t, a.ok("check", "--base-ref", "base"), "== lint: ok", "shop: bootstrap", "== test: ok",
 			"shop: 19 passed, 0 failed", "== consistency: ok", "shop: consistent", "all checks passed")
 	}) {
 		return
@@ -394,7 +394,7 @@ func TestCLI(t *testing.T) {
 		p.bind(t)
 		// migration_order against the base ref.
 		p.write("modules/shop/migrations/20251231000000_old.sql", "SELECT 1")
-		contains(t, a.expect(2, "validate", "--base-ref", "base"), "migration_order")
+		contains(t, a.expect(2, "lint", "--base-ref", "base"), "migration_order")
 		if err := os.Remove(filepath.Join(p.dir, "modules", "shop", "migrations", "20251231000000_old.sql")); err != nil {
 			t.Fatal(err)
 		}
@@ -408,7 +408,7 @@ func TestCLI(t *testing.T) {
 		// any statement. The applied goose migration of the step above is not edited.
 		path := "modules/shop/migrations/20260401000000_typo.sql"
 		p.write(path, p.sql("SELECT 1;\n-- +goose Dwon\nALTER TABLE orders@on DROP COLUMN IF EXISTS status"))
-		for _, cmd := range [][]string{{"validate"}, {"plan"}, {"install"}} {
+		for _, cmd := range [][]string{{"lint"}, {"plan"}, {"install"}} {
 			contains(t, a.expect(2, cmd...), "20260401000000_typo.sql:2", "unknown goose annotation \"Dwon\"",
 				"[section_markers]")
 		}
@@ -427,7 +427,7 @@ func TestCLI(t *testing.T) {
 		p.bind(t)
 		// Over HTTP the driver reports no failure of ON CLUSTER on another host: every
 		// command refuses such a DSN before connecting.
-		for _, cmd := range [][]string{{"validate"}, {"plan"}, {"install"}, {"status"}} {
+		for _, cmd := range [][]string{{"lint"}, {"plan"}, {"install"}, {"status"}} {
 			contains(t, a.expect(1, append(cmd, "--dsn", "http://default:x@localhost:8123/db")...),
 				"HTTP and HTTPS are not supported")
 		}

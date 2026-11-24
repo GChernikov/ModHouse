@@ -302,9 +302,9 @@ const maxFileName = 255
 
 // Names of the rules that code outside the rules refers to.
 const (
-	RuleOnCluster         = "on_cluster"
-	RuleSchemaLock        = "schema_lock"
-	RuleLayerDependencies = "layer_dependencies" // a check of modhousetest, not a static rule
+	RuleOnCluster          = "on_cluster"
+	RuleSchemaLock         = "schema_lock"
+	RuleModuleDependencies = "module_dependencies" // a check of modhouse test, not a static rule
 )
 
 // The layout of a module (docs/spec/MODULE_FORMAT.md).

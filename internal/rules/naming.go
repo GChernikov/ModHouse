@@ -19,10 +19,17 @@ import (
 // stream, by schema.lock), else of its kind. An
 // object without a pattern is free, unless its name matches the pattern of an engine,
 // role or kind it does not have (a table named v_orders, raw_x that no view over a
-// stream writes into). Without patterns it checks nothing.
+// stream writes into). Without patterns it checks only forbidden: no name (after the
+// module prefix) matches a pattern of a leftover (tmp_*, *_old, …); the final schema
+// only, a migration may use such names on the way.
 type naming struct{}
 
 func (naming) Name() string { return "naming" }
+
+func (naming) Params() map[string]ParamKind { return map[string]ParamKind{"forbidden": ParamList} }
+
+// defaultForbidden are the marks of a leftover object (naming.forbidden).
+var defaultForbidden = []string{"tmp_*", "bak_*", "*_old", "*_copy", "*_bak", "*_tmp"}
 
 // namePattern is a pattern of naming and what it is for.
 type namePattern struct {
@@ -30,9 +37,10 @@ type namePattern struct {
 	pattern string
 }
 
-func (naming) Check(c *Context) []Violation {
+func (r naming) Check(c *Context) []Violation {
+	out := r.forbidden(c)
 	if c.Naming.Empty() {
-		return nil
+		return out
 	}
 	type item struct {
 		sf           SchemaFile
@@ -51,7 +59,6 @@ func (naming) Check(c *Context) []Violation {
 		}
 	}
 	raw := rawTables(c.Project, streams)
-	var out []Violation
 	for _, it := range items {
 		var roles []string
 		if it.kind == kind.Table {
@@ -70,6 +77,30 @@ func (naming) Check(c *Context) []Violation {
 			msg += fmt.Sprintf(" (after the module prefix %q)", it.sf.Module.Prefix)
 		}
 		out = append(out, Violation{Module: it.sf.Module.Name, Path: it.sf.File.Path, Line: it.obj.line, Message: msg})
+	}
+
+	return out
+}
+
+// forbidden reports the names that match a pattern of parameter forbidden.
+func (r naming) forbidden(c *Context) []Violation {
+	patterns := c.list(r.Name(), "forbidden", defaultForbidden)
+	var out []Violation
+	for _, sf := range c.SchemaFiles() {
+		for _, obj := range objectNames(c, sf.File) {
+			name := strings.TrimPrefix(obj.name, sf.Module.Prefix)
+			for _, p := range patterns {
+				if ok, _ := path.Match(p, name); ok {
+					out = append(out, Violation{
+						Module: sf.Module.Name, Path: sf.File.Path, Line: obj.line,
+						Message: fmt.Sprintf("%s matches %q, a mark of a leftover object (naming.forbidden)",
+							obj.name, p),
+					})
+
+					break
+				}
+			}
+		}
 	}
 
 	return out

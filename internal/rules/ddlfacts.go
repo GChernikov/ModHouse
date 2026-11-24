@@ -2,7 +2,6 @@ package rules
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -29,50 +28,6 @@ func topLevel(ddl string) ([]sqlfile.Token, []int) {
 	}
 
 	return toks, depth
-}
-
-// ttl reports whether the table has a TTL (outside its columns) and the first interval
-// of it in seconds (0 when none is written as toInterval<Unit>(N)).
-func ttl(ddl string) (bool, int64) {
-	toks, depth := topLevel(ddl)
-	for i, t := range toks {
-		if depth[i] != 0 || !t.Is("TTL") {
-			continue
-		}
-		for j := i + 1; j+3 < len(toks); j++ {
-			if depth[j] == 0 && (toks[j].Is("SETTINGS") || toks[j].Is("COMMENT")) {
-				break
-			}
-			unit, ok := strings.CutPrefix(toks[j].Text, "toInterval")
-			if ok && toks[j+1].Is("(") && toks[j+2].Kind == sqlfile.Number && toks[j+3].Is(")") {
-				n, err := strconv.ParseInt(toks[j+2].Text, 10, 64)
-				if s, known := unitSeconds[strings.ToLower(unit)]; err == nil && known {
-					return true, n * s
-				}
-			}
-		}
-
-		return true, 0
-	}
-
-	return false, 0
-}
-
-var unitSeconds = map[string]int64{
-	"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 7 * 86400, "month": 30 * 86400,
-	"quarter": 90 * 86400, "year": 365 * 86400,
-}
-
-// parseInterval reads an interval such as "7 DAY" or "1 month" into seconds.
-func parseInterval(s string) (int64, bool) {
-	f := strings.Fields(s)
-	if len(f) != 2 {
-		return 0, false
-	}
-	n, err := strconv.ParseInt(f[0], 10, 64)
-	unit, ok := unitSeconds[strings.TrimSuffix(strings.ToLower(f[1]), "s")]
-
-	return n * unit, err == nil && ok
 }
 
 // setting returns the value of a setting of the engine (SETTINGS name = value).

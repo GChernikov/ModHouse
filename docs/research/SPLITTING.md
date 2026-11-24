@@ -88,7 +88,7 @@ the ones modhouse pins.
   `IF NOT EXISTS`, no `SET`, no `RENAME` of a table MVs fire on, `ADD INDEX` without
   `MATERIALIZE`, no `[HIDDEN]` passwords.
 - **Reality:** the rules useful without modhouse's layout are `on_cluster`,
-  `idempotent_ddl`, `no_set`, `hidden_password`, `materialize_after_add`, partly
+  `idempotent_ddl`, `no_set`, `hidden_secret`, `materialize_after_add`, partly
   `rename_of_view_source`; the others need modules or a lock. Little competition
   (sqlfluff knows the dialect poorly, Atlas lint for ClickHouse is paid). No separate
   binary: `modhouse validate` on a bare folder of SQL without `modhouse.yaml`.

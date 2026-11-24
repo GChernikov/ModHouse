@@ -11,14 +11,14 @@ import (
 	"github.com/gchernikov/modhouse/internal/gitref"
 )
 
-func (a *app) validateCommand() *cobra.Command {
+func (a *app) lintCommand() *cobra.Command {
 	var (
 		sel     selection
 		baseRef string
 	)
 	cmd := &cobra.Command{
-		Use:   "validate",
-		Short: "Run the static checks (no database)",
+		Use:   "lint",
+		Short: "Check the files: project errors and rules (no database)",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(false, withJSON, func(cmd *cobra.Command, eng *engine.Engine) error {
 			opts := sel.options()
@@ -33,11 +33,11 @@ func (a *app) validateCommand() *cobra.Command {
 				}
 				opts = append(opts, engine.BaseFS(base))
 			}
-			rep, err := eng.Validate(cmd.Context(), opts...)
+			rep, err := eng.Lint(cmd.Context(), opts...)
 			if err != nil {
 				return err
 			}
-			if err := a.output(cmd, rep, func(w io.Writer) { printValidation(w, rep) }); err != nil {
+			if err := a.output(cmd, rep, func(w io.Writer) { printLint(w, rep) }); err != nil {
 				return err
 			}
 			if !rep.OK() {

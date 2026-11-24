@@ -56,6 +56,7 @@ type contract struct {
 	base     map[string][]column
 	allow    []string
 	breaking map[string]bool
+	warning  bool // the level of the rule is warning: reported, not a failure
 }
 
 // problems returns, per module, the changes of public objects that break their readers.
@@ -170,7 +171,7 @@ func newContract(head *engine.Engine, base fs.FS) (*contract, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &contract{public: public, breaking: marked}
+	c := &contract{public: public, breaking: marked, warning: head.RuleLevel(ruleContract) == engine.LevelWarning}
 	if l, ok := head.RuleParams(ruleContract)["allow"].([]any); ok {
 		for _, a := range l {
 			if s, ok := a.(string); ok {

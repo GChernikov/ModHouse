@@ -67,10 +67,10 @@ func (e *Engine) Load() (*Project, error) {
 	return loader.Load(e.fsys, loader.Options{RootName: e.opts.rootName})
 }
 
-// Validate runs the project errors and the rules whose level is not disabled (lint, no
+// Lint runs the project errors and the rules whose level is not disabled (no
 // database). Selection errors (unknown module) and loading errors are returned as
 // errors; rule findings are in the report.
-func (e *Engine) Validate(_ context.Context, opts ...RunOption) (*ValidationReport, error) {
+func (e *Engine) Lint(_ context.Context, opts ...RunOption) (*ValidationReport, error) {
 	p, err := e.Load()
 	if err != nil {
 		return nil, err
@@ -79,7 +79,7 @@ func (e *Engine) Validate(_ context.Context, opts ...RunOption) (*ValidationRepo
 	return e.validate(p, newRunOptions(opts), withRules)
 }
 
-// ruleSet is what validate runs besides the project errors.
+// ruleSet is what validate runs besides the project errors (Lint, begin).
 type ruleSet bool
 
 const (
@@ -136,8 +136,11 @@ func (e *Engine) rulesContext(p *Project) *rules.Context {
 }
 
 // RuleEnabled reports whether the level of the rule is not disabled; the
-// database-level rule layer_dependencies is run by modtest.
+// database-level rule module_dependencies is run by modtest.
 func (e *Engine) RuleEnabled(name string) bool { return e.level(name) != LevelDisabled }
+
+// RuleLevel returns the level of a rule: set by the project, else the default.
+func (e *Engine) RuleLevel(name string) RuleLevel { return e.level(name) }
 
 // level is the level of a rule: set by the project, else the default.
 func (e *Engine) level(name string) RuleLevel {

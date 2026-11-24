@@ -53,7 +53,7 @@ func TestInstallRunsNoRules(t *testing.T) {
 	if err := bad.InstallScratch(ctx); err != nil {
 		t.Fatalf("a head against naming: %v", err)
 	}
-	rep, err := bad.Validate(ctx)
+	rep, err := bad.Lint(ctx)
 	if err != nil || !slices.ContainsFunc(rep.Violations, func(v engine.Violation) bool { return v.Rule == "naming" }) {
 		t.Fatalf("lint of a head against naming: %+v %v", rep, err)
 	}

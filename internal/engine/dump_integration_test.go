@@ -52,7 +52,7 @@ func withDump(fsys fstest.MapFS, d *engine.Dump) fstest.MapFS {
 }
 
 // restorePasswords writes the placeholder of the password where a dump of a live
-// database has the server's '[HIDDEN]': the step of the author (rule hidden_password).
+// database has the server's '[HIDDEN]': the step of the author (rule hidden_secret).
 func restorePasswords(d *engine.Dump) {
 	for i, f := range d.Files {
 		d.Files[i].Content = bytes.ReplaceAll(f.Content, []byte("PASSWORD '[HIDDEN]'"), []byte("PASSWORD '${CH_PASSWORD}'"))
@@ -141,7 +141,7 @@ func TestDumpReproducesSchema(t *testing.T) {
 	}
 
 	// A live database has no history: the password is the server's '[HIDDEN]', which
-	// the author replaces (rule hidden_password). Then the dump installs into another
+	// the author replaces (rule hidden_secret). Then the dump installs into another
 	// database with the same DDL, and the lock computed there is the same.
 	if dict := string(d.Files[slices.IndexFunc(d.Files, func(f engine.DumpFile) bool {
 		return f.Object == "orders_dict"

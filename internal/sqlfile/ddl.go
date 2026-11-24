@@ -391,7 +391,7 @@ func nameAt(s Statement, i int) (string, bool) {
 // Source is what the source of a CREATE statement tells about the object: its kind
 // (table, view, mv, rmv, dict, as docs/DESIGN.md "Kinds and policies" names them) and
 // its engine as system.tables would show it. The server tells both after install;
-// before it (validate, the order of a scratch install) the source is all there is.
+// before it (lint, the order of a scratch install) the source is all there is.
 func Source(c Create, text string) (string, string) {
 	switch c.Kind {
 	case View:

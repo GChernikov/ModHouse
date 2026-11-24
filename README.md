@@ -78,7 +78,7 @@ modules/
 ```bash
 git add -A && git commit -m "core: events"     # schema refresh compares with a git ref
 modhouse schema refresh --base-ref HEAD         # writes schema.lock, proven on a scratch database
-modhouse validate                  # static rules, no database
+modhouse lint                  # static rules, no database
 modhouse plan --explain            # what install would do, and why in this order
 modhouse install                   # fresh install in the order of schema.lock, then verify
 git add -A && git commit -m "core: schema.lock"

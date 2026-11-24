@@ -210,7 +210,7 @@ func All() []Rule {
 		migrationOrder{},
 		onCluster{},
 		idempotentDDL{},
-		hiddenPassword{},
+		hiddenSecret{},
 		alterOfTemplatedObject{},
 		renameOfViewSource{},
 		materializeAfterAdd{},
@@ -219,11 +219,8 @@ func All() []Rule {
 		layerOrder{},
 		aggregateTarget{},
 		streamConsumed{},
-		rawSingleWriter{},
 		singleWriter{},
-		forbiddenNames{},
 		unreadObjects{},
-		rawRetention{},
 		streamErrors{},
 		publicDocumented{},
 		publicTested{},
@@ -233,17 +230,17 @@ func All() []Rule {
 
 // defaultLevels are the levels of the rules a project does not set: an error for what
 // breaks a deploy or another module, a warning for what is often right, disabled for
-// the data model, which a project turns on. layer_dependencies is run by modhouse test.
+// the data model, which a project turns on. module_dependencies is run by modhouse test.
 var defaultLevels = map[string]Level{
-	"migration_order":             LevelError,
-	project.RuleOnCluster:         LevelError,
-	"idempotent_ddl":              LevelError,
-	"hidden_password":             LevelError,
-	"alter_of_templated_object":   LevelError,
-	"rename_of_view_source":       LevelError,
-	project.RuleLayerDependencies: LevelError,
-	"materialize_after_add":       LevelWarning,
-	"one_view_per_stream":         LevelWarning,
+	"migration_order":              LevelError,
+	project.RuleOnCluster:          LevelError,
+	"idempotent_ddl":               LevelError,
+	"hidden_secret":                LevelError,
+	"alter_of_templated_object":    LevelError,
+	"rename_of_view_source":        LevelError,
+	project.RuleModuleDependencies: LevelError,
+	"materialize_after_add":        LevelWarning,
+	"one_view_per_stream":          LevelWarning,
 }
 
 // DefaultLevel returns the level of a rule a project does not set.

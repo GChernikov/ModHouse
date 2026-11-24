@@ -104,18 +104,47 @@ func (r streamConsumed) Check(c *Context) []Violation {
 	return out
 }
 
-// rawSingleWriter: a raw table (the target of a materialized view over a stream) is
-// written only by its views over streams: another writer mixes landing data with derived
-// rows.
-type rawSingleWriter struct{}
+// singleWriter: a table is the target of at most one materialized view; a table that
+// several views write into on purpose (a union) is exempted by policy. With scope raw
+// only a raw table is checked (the target of a view over a stream): it is written only
+// by its views over streams, as another writer mixes landing data with derived rows.
+type singleWriter struct{}
 
-func (rawSingleWriter) Name() string { return "raw_single_writer" }
+func (singleWriter) Name() string { return "single_writer" }
 
-func (r rawSingleWriter) Check(c *Context) []Violation {
+func (singleWriter) Params() map[string]ParamKind { return map[string]ParamKind{"scope": ParamString} }
+
+func (singleWriter) Choices() map[string][]string {
+	return map[string][]string{"scope": {scopeAll, scopeRaw}}
+}
+
+// Scopes of single_writer.
+const (
+	scopeAll = "all"
+	scopeRaw = "raw"
+)
+
+func (r singleWriter) Check(c *Context) []Violation {
+	m := c.Model()
+	if c.str(r.Name(), "scope", scopeAll) == scopeRaw {
+		return r.raw(c, m)
+	}
+	var out []Violation
+	for _, n := range m.sorted() {
+		if ws := m.writers[n.name]; len(ws) > 1 && n.role == "" {
+			out = append(out, n.violation(fmt.Sprintf("%s is written by %d views (%s): if it is a union on purpose, "+
+				"exempt it from single_writer by a policy", n.name, len(ws), strings.Join(ws, ", "))))
+		}
+	}
+
+	return out
+}
+
+// raw is scope raw: a table written by a view over a stream and by another view.
+func (r singleWriter) raw(c *Context, m *model) []Violation {
 	if c.Streaming == nil {
 		return nil
 	}
-	m := c.Model()
 	overStream := func(view string) bool {
 		v := m.nodes[view]
 		if v == nil {
@@ -131,9 +160,8 @@ func (r rawSingleWriter) Check(c *Context) []Violation {
 	}
 	var out []Violation
 	for _, n := range m.sorted() {
-		ws := m.writers[n.name]
 		var stream, other []string
-		for _, w := range ws {
+		for _, w := range m.writers[n.name] {
 			if overStream(w) {
 				stream = append(stream, w)
 			} else {
@@ -146,64 +174,6 @@ func (r rawSingleWriter) Check(c *Context) []Violation {
 		out = append(out, n.violation(fmt.Sprintf("raw table %s is written by %s over a stream and also by %s: "+
 			"keep a raw table to what its stream delivers and write derived rows into another table",
 			n.name, strings.Join(stream, ", "), strings.Join(other, ", "))))
-	}
-
-	return out
-}
-
-// singleWriter: a table is the target of at most one materialized view; a table that
-// several views write into on purpose (a union) is exempted by policy.
-type singleWriter struct{}
-
-func (singleWriter) Name() string { return "single_writer" }
-
-func (r singleWriter) Check(c *Context) []Violation {
-	m := c.Model()
-	var out []Violation
-	for _, n := range m.sorted() {
-		if ws := m.writers[n.name]; len(ws) > 1 && n.role == "" {
-			out = append(out, n.violation(fmt.Sprintf("%s is written by %d views (%s): if it is a union on purpose, "+
-				"exempt it from single_writer by a policy", n.name, len(ws), strings.Join(ws, ", "))))
-		}
-	}
-
-	return out
-}
-
-// forbiddenNames: no object name starts or ends with a marker of a leftover (tmp_,
-// _old, …). The final schema only: a migration may use such names on the way.
-type forbiddenNames struct{}
-
-func (forbiddenNames) Name() string { return "forbidden_names" }
-
-func (forbiddenNames) Params() map[string]ParamKind {
-	return map[string]ParamKind{"prefixes": ParamList, "suffixes": ParamList}
-}
-
-func (r forbiddenNames) Check(c *Context) []Violation {
-	prefixes := c.list(r.Name(), "prefixes", []string{"tmp_", "bak_", "test_"})
-	suffixes := c.list(r.Name(), "suffixes", []string{"_old", "_copy", "_bak", "_tmp"})
-	var out []Violation
-	for _, sf := range c.SchemaFiles() {
-		for _, obj := range objectNames(c, sf.File) {
-			name := strings.TrimPrefix(obj.name, sf.Module.Prefix)
-			for _, p := range prefixes {
-				if strings.HasPrefix(name, p) {
-					out = append(out, Violation{
-						Module: sf.Module.Name, Path: sf.File.Path, Line: obj.line,
-						Message: fmt.Sprintf("%s starts with %q, a mark of a leftover object", obj.name, p),
-					})
-				}
-			}
-			for _, s := range suffixes {
-				if strings.HasSuffix(name, s) {
-					out = append(out, Violation{
-						Module: sf.Module.Name, Path: sf.File.Path, Line: obj.line,
-						Message: fmt.Sprintf("%s ends with %q, a mark of a leftover object", obj.name, s),
-					})
-				}
-			}
-		}
 	}
 
 	return out
@@ -269,54 +239,6 @@ func (r unreadObjects) Check(c *Context) []Violation {
 	}
 
 	return out
-}
-
-// rawRetention: a raw table has a TTL; landing data otherwise grows without bound. The
-// raw tables are those of the layers in layers (default raw) and the targets of views
-// over streams.
-type rawRetention struct{}
-
-func (rawRetention) Name() string { return "raw_retention" }
-
-func (rawRetention) Params() map[string]ParamKind {
-	return map[string]ParamKind{"min": ParamString, "layers": ParamList}
-}
-
-func (r rawRetention) Check(c *Context) []Violation {
-	layers := c.list(r.Name(), "layers", []string{"raw"})
-	minimum, hasMin := parseInterval(c.str(r.Name(), "min", ""))
-	m := c.Model()
-	var out []Violation
-	for _, n := range m.sorted() {
-		if n.kind != kind.Table || n.role != "" || !slices.Contains(layers, n.layer) && !c.isRaw(m, n) {
-			continue
-		}
-		has, seconds := ttl(n.lock.DDL)
-		switch {
-		case !has:
-			out = append(out, n.violation(fmt.Sprintf("raw table %s has no TTL: landing data grows without bound",
-				n.name)))
-		case hasMin && seconds > 0 && seconds < minimum:
-			out = append(out, n.violation(fmt.Sprintf("raw table %s keeps its rows for less than %s",
-				n.name, c.str(r.Name(), "min", ""))))
-		}
-	}
-
-	return out
-}
-
-// isRaw reports whether a table is the target of a view over a stream (a confirmed to).
-func (c *Context) isRaw(m *model, n *node) bool {
-	for _, w := range m.writers[n.name] {
-		for to, ref := range m.nodes[w].lock.After {
-			if t := m.nodes[to]; ref == refFiresOn && t != nil && t.role == roleSource && c.Streaming != nil &&
-				c.Streaming(t.engine) {
-				return true
-			}
-		}
-	}
-
-	return false
 }
 
 // streamErrors: a stream that is a source handles bad messages (its engine's error mode

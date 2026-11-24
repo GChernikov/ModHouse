@@ -39,7 +39,7 @@ func validate(t *testing.T, fsys fstest.MapFS, opts []engine.Option, run ...engi
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := eng.Validate(context.Background(), run...)
+	rep, err := eng.Lint(context.Background(), run...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestValidateSelection(t *testing.T) {
 	}
 
 	eng, _ := engine.New(nil, project())
-	_, err := eng.Validate(t.Context(), engine.Modules("nope"))
+	_, err := eng.Lint(t.Context(), engine.Modules("nope"))
 	var unknown *engine.UnknownModuleError
 	if !errors.As(err, &unknown) || unknown.Name != "nope" {
 		t.Fatalf("got %v", err)
@@ -151,7 +151,7 @@ func TestInstallOrder(t *testing.T) {
 func TestSingleModuleName(t *testing.T) {
 	eng, _ := engine.New(nil, fstest.MapFS{"migrations/20260101000000_a.sql": file("SELECT 1")},
 		engine.WithRootModuleName("shop"))
-	rep, err := eng.Validate(t.Context())
+	rep, err := eng.Lint(t.Context())
 	if err != nil || !reflect.DeepEqual(rep.Modules, []string{"shop"}) {
 		t.Fatalf("got %+v %v", rep, err)
 	}
