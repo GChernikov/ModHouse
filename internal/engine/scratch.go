@@ -102,3 +102,62 @@ func (o overrideVar) LookupVar(name string) (string, bool) {
 
 	return o.VarSource.LookupVar(name)
 }
+
+// DownUp runs, in a scratch database InstallScratch filled, the Down sections of the
+// migrations of each module from its version (rollback --from; modules in reverse
+// install order), calls afterDown, then installs again so that those migrations run
+// once more (check consistency, rule down_roundtrip). A failed Down or Up is returned
+// as a *RoundtripError.
+func (e *Engine) DownUp(ctx context.Context, from map[string]int64, afterDown func(context.Context) error,
+	opts ...RunOption,
+) error {
+	head, err := e.ForScratch(ctx)
+	if err != nil {
+		return err
+	}
+	head.opts.allowRollback = true
+	p, err := head.Load()
+	if err != nil {
+		return err
+	}
+	_, order, err := selectModules(p, nil)
+	if err != nil {
+		return err
+	}
+	for _, m := range slices.Backward(order) {
+		v, ok := from[m]
+		if !ok {
+			continue
+		}
+		if _, err := head.Rollback(ctx, v, append(slices.Clone(opts), Modules(m), NoLock())...); err != nil {
+			return &RoundtripError{Step: "Down", Module: m, Err: err}
+		}
+	}
+	if err := afterDown(ctx); err != nil {
+		return err
+	}
+	scratchOpts := append(slices.Clone(opts), BaseFS(nil), NoVerify(), NoLock(), sourceOrder())
+	if _, err := head.Install(ctx, scratchOpts...); err != nil {
+		return &RoundtripError{Step: "Up", Err: err}
+	}
+
+	return nil
+}
+
+// RoundtripError is a Down or the Up after it that failed in DownUp: a finding of rule
+// down_roundtrip, not a failure of the run.
+type RoundtripError struct {
+	Step   string // Down or Up
+	Module string // the module rolled back (Down)
+	Err    error
+}
+
+func (e *RoundtripError) Error() string {
+	if e.Module != "" {
+		return fmt.Sprintf("%s of module %s: %v", e.Step, e.Module, e.Err)
+	}
+
+	return fmt.Sprintf("%s again: %v", e.Step, e.Err)
+}
+
+func (e *RoundtripError) Unwrap() error { return e.Err }

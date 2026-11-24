@@ -91,11 +91,16 @@ type ModuleConsistency struct {
 	// the base: it does not create what the migrations give, so it was edited without
 	// a migration (engine.EditHint).
 	Edited map[string]string `json:"edited,omitempty"`
+	// Roundtrip lists what the Up → Down → Up of the new migrations did not return
+	// (rule down_roundtrip); RoundtripWarnings the same when its level is warning: reported,
+	// the module stays consistent.
+	Roundtrip         []string `json:"roundtrip,omitempty"`
+	RoundtripWarnings []string `json:"roundtrip_warnings,omitempty"`
 }
 
 // OK reports whether the module is consistent.
 func (m *ModuleConsistency) OK() bool {
-	return m.Diff.OK() && len(m.SchemaLock) == 0 && len(m.Contract) == 0
+	return m.Diff.OK() && len(m.SchemaLock) == 0 && len(m.Contract) == 0 && len(m.Roundtrip) == 0
 }
 
 // Problems describes every difference of the module, one per item.
@@ -130,15 +135,21 @@ func (m *ModuleConsistency) Problems() []string {
 	for _, p := range m.Contract {
 		out = append(out, "public contract: "+p)
 	}
+	for _, p := range m.Roundtrip {
+		out = append(out, "down roundtrip: "+p)
+	}
 
 	return out
 }
 
 // Warnings describes the findings of the module that do not fail it, one per item.
 func (m *ModuleConsistency) Warnings() []string {
-	out := make([]string, 0, len(m.ContractWarnings))
+	out := make([]string, 0, len(m.ContractWarnings)+len(m.RoundtripWarnings))
 	for _, p := range m.ContractWarnings {
 		out = append(out, "warning: public contract: "+p)
+	}
+	for _, p := range m.RoundtripWarnings {
+		out = append(out, "warning: down roundtrip: "+p)
 	}
 
 	return out
@@ -331,7 +342,46 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 		}
 	}
 
+	owners := []map[string]string{freshOwners, upgradeOwners}
+	if err := c.downRoundtrip(ctx, head, inv, eng, upgrade, fresh, opts, owners, rep.of, drops); err != nil {
+		return nil, fmt.Errorf("down roundtrip: %w", err)
+	}
+
 	return rep.list, nil
+}
+
+// downRoundtrip runs rule down_roundtrip (unless disabled, or without a base) on the
+// databases of compare; owners are the owners of the objects of the fresh and the
+// upgraded install.
+func (c *Consistency) downRoundtrip(ctx context.Context, head *engine.Engine, inv *engine.Inventory,
+	eng *engine.Engine, upgrade, fresh *sql.DB, opts []engine.RunOption, owners []map[string]string,
+	of func(string) *ModuleConsistency, drops *[]func() error,
+) error {
+	if c.Base == nil || !head.RuleEnabled(ruleRoundtrip) {
+		return nil
+	}
+	installed := make([]string, 0, len(inv.Modules))
+	for _, m := range inv.Modules {
+		installed = append(installed, m.Name)
+	}
+	from, err := roundtripFrom(head, c.Base, c.Options, installed)
+	if err != nil || len(from) == 0 {
+		return err
+	}
+	warning := head.RuleLevel(ruleRoundtrip) == engine.LevelWarning
+
+	return c.roundtrip(ctx, roundtrip{
+		from: from, upgrade: upgrade, fresh: fresh, eng: eng, opts: opts,
+		owner: func(o string) string { return cmp.Or(inv.Owners[o], owners[0][o], owners[1][o]) },
+		findings: func(module, problem string) {
+			m := of(module)
+			if warning {
+				m.RoundtripWarnings = append(m.RoundtripWarnings, problem)
+			} else {
+				m.Roundtrip = append(m.Roundtrip, problem)
+			}
+		},
+	}, drops)
 }
 
 // dropAll drops the scratch databases at the same time.

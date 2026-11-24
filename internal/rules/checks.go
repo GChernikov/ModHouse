@@ -394,3 +394,13 @@ func (c *Context) PublicObjects() map[string]string {
 
 	return out
 }
+
+// downRoundtrip: the migrations added since the base that all have Down return the
+// schema to the base when rolled back and to HEAD when run again (Up → Down → Up in a
+// scratch database). It runs in check consistency; as a static rule it checks nothing.
+// A module with a new migration without Down is not checked: Down is not required.
+type downRoundtrip struct{}
+
+func (downRoundtrip) Name() string { return "down_roundtrip" }
+
+func (downRoundtrip) Check(*Context) []Violation { return nil }

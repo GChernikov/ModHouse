@@ -275,6 +275,15 @@ Details:
   database B is compared with `schema.lock` exactly as `adopt` does; a module with
   `schema/` but without `schema.lock` is a failure ("run `modhouse schema refresh`").
   Migration-only modules need no `schema.lock`.
+- **Down roundtrip** (rule `down_roundtrip`, default level warning): for a module of
+  the base whose migrations added since the base ref **all** have a Down section, their
+  Down sections run in database A as `rollback --from` the oldest of them would (newest
+  first, modules in reverse install order). The objects of such modules must then equal
+  `schema/` of the base ref installed into a third database; then the migrations run
+  again and must equal database B. A difference, or a Down or Up that fails, is a
+  finding: a warning (`warning: down roundtrip: …`, JSON `roundtrip_warnings`), or with
+  level `error` a failure (`roundtrip`). Down is not required: a module with a new
+  migration without Down, or new at HEAD, is not checked. The schema only, no data.
 
 ## JUnit mapping (`--junit FILE`)
 

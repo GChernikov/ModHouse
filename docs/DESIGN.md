@@ -161,7 +161,9 @@ rule never stops a deploy.
 Model checks (static from `schema.lock`, disabled by default, turned on in `rules:`; CONFIG.md
 "Rules"): `aggregate_target`, `stream_consumed`, `single_writer` (`scope: all | raw`),
 `unread_objects`, `stream_errors`,
-`public_documented`, `public_tested`; `public_contract` runs in `check consistency`
+`public_documented`, `public_tested`; `public_contract` and `down_roundtrip` (default
+level warning: the new migrations that all have Down go back to the base and forward to
+HEAD, TESTS_FORMAT.md) run in `check consistency`
 (columns of public objects at the base and now, from `system.columns`). None reads SQL to
 find a reference: what they use of an object is what the server told `schema refresh`
 (kind, engine, confirmed references, `aggregates`, `table_functions`) or a clause of its

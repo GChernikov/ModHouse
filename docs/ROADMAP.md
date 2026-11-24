@@ -628,6 +628,13 @@ which makes the levels and codes of the rules a public contract.
     a hint). `module_dependencies` fails a read of an object of another module that
     its list does not name; `module_visibility` refuses a listed name the module does
     not declare and a `depends_on` of a module with `public: []`.
+  - **Done 2026-11-24 (`down_roundtrip`):** in `check consistency`, for a module whose
+    new migrations all have Down (decided 2026-11-24: Down stays optional, a module with
+    a new migration without one is not checked, with no warning; the newest-run suffix
+    of rollback would need a reference of base plus the older new migrations). Down in
+    database A, compared with the base installed into a third database over the objects
+    of those modules, then Up again compared with the fresh install; a failed Down or Up
+    is a finding. The third install costs a base install only when a module qualifies.
 
 ### v0.1 integration — modhouse called by programs (before the v0.1.0 release)
 

@@ -243,6 +243,7 @@ func All() []Rule {
 		publicDocumented{},
 		publicTested{},
 		publicContract{},
+		downRoundtrip{},
 	}
 }
 
@@ -269,6 +270,7 @@ var defaultLevels = map[string]Level{
 	"empty_migration":              LevelWarning,
 	"duplicate_stream_group":       LevelWarning,
 	"dict_query_qualified":         LevelWarning,
+	"down_roundtrip":               LevelWarning,
 }
 
 // DefaultLevel returns the level of a rule a project does not set.

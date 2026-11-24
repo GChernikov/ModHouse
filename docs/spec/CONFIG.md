@@ -258,7 +258,7 @@ Two kinds of checks (docs/DESIGN.md, "Validation rules"):
 | Default level | Rules |
 |---|---|
 | `error` | `migration_order`, `schema_lock_current`, `destructive_change`, `module_visibility`, `no_foreign_writes`, `on_cluster`, `idempotent_ddl`, `hidden_secret`, `alter_of_templated_object`, `rename_of_view_source`, `mv_on_replace_rmv`, `module_dependencies` |
-| `warning` | `non_idempotent_statement`, `materialize_after_add`, `one_view_per_stream`, `file_encoding`, `empty_migration`, `duplicate_stream_group`, `dict_query_qualified` |
+| `warning` | `non_idempotent_statement`, `materialize_after_add`, `one_view_per_stream`, `file_encoding`, `empty_migration`, `duplicate_stream_group`, `dict_query_qualified`, `down_roundtrip` |
 | `disabled` | the data model, turned on by a project: `naming`, `layer_order` and the model checks (below) |
 
 `on_cluster` is active only in cluster topology. `migration_order`,
@@ -270,8 +270,8 @@ matches a pattern of a leftover (path.Match; default `tmp_*`, `bak_*`, `*_old`,
 way). `one_view_per_stream` reads the `fires_on` edges of `schema.lock`
 (nothing for a module without one). `module_dependencies` is run by `modhouse test`;
 `disabled` drops its cases, `warning` reports them as `WARN` without failing.
-`public_contract` of level `warning` lists its findings as warnings of `check
-consistency`, and the module stays consistent. `destructive_change` runs only with
+`public_contract` and `down_roundtrip` of level `warning` list their findings as
+warnings of `check consistency`, and the module stays consistent. `destructive_change` runs only with
 `lint --base-ref` (and `modhouse check`). A rule name that is not built in,
 a level other than the three and a key other than `level` and the rule's parameters are
 config errors; `enabled` is refused with the hint to use `level`. A rule is not

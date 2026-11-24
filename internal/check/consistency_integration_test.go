@@ -211,6 +211,39 @@ func TestConsistency(t *testing.T) {
 		}
 	})
 
+	// Rule down_roundtrip (warning by default): the new migrations that all have Down
+	// return the schema to the base and to HEAD again. A Down that leaves the column, or
+	// that fails, is a warning; a new migration without Down is not checked.
+	t.Run("down roundtrip", func(t *testing.T) {
+		t.Parallel()
+		up := "ALTER TABLE users@on ADD COLUMN IF NOT EXISTS score UInt32\n-- +modhouse down\n"
+		for name, tc := range map[string]struct{ down, want string }{
+			"reverts":  {"ALTER TABLE users@on DROP COLUMN IF EXISTS score", ""},
+			"leaves":   {"SELECT 1", "after Down, object users differs from the schema of the base"},
+			"fails":    {"ALTER TABLE nope@on DROP COLUMN x", "Down of module core:"},
+			"optional": {"", ""},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				mig := up + tc.down
+				if tc.down == "" {
+					mig = "ALTER TABLE users@on ADD COLUMN IF NOT EXISTS score UInt32"
+				}
+				h := head(t, map[string]string{"core/migrations/20260103000000_score.sql": mig})
+				c.refresh(t, h, base)
+				rep := c.check(t, base, h)
+				var warnings []string
+				for _, m := range rep.Modules {
+					warnings = append(warnings, m.Warnings()...)
+				}
+				got := strings.Join(warnings, "\n")
+				if !rep.OK() || tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+					t.Fatalf("ok %v, problems %v, warnings %q, want %q", rep.OK(), problems(rep), got, tc.want)
+				}
+			})
+		}
+	})
+
 	// schema/ and the migration agree, but schema.lock is the old one.
 	t.Run("stale schema.lock", func(t *testing.T) {
 		t.Parallel()
