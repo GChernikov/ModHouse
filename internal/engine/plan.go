@@ -76,6 +76,7 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 			}
 			edited = append(edited, ed...)
 			outOfOrder = append(outOfOrder, ooo...)
+			mp.AppliedWithoutFile = withoutFile(m, ms)
 		} else {
 			var err error
 			if mp, err = r.planNew(ctx, snap, m, ms, mp); err != nil {

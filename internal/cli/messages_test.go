@@ -61,6 +61,12 @@ func TestReportMessages(t *testing.T) {
 			"error/on_cluster/core//core/schema/t.sql:3", "warning/naming/core//:0", "info/note///:0",
 			"error/sql_failed/core//m.sql:2",
 		}},
+		"plan": {&engine.Plan{Modules: []*engine.ModulePlan{{Name: "core", AppliedWithoutFile: []engine.WithoutFile{
+			{Version: 2, File: "2_b.sql"}, {Version: 5, File: "5_e.sql", NewerThanFiles: true},
+		}}}}, []string{"warning/applied_file_missing/core//2_b.sql:0", "warning/applied_newer_than_files/core//5_e.sql:0"}},
+		"status": {&engine.Status{Modules: []*engine.ModuleStatus{{Name: "core", Applied: []*engine.AppliedMigration{
+			{Version: 1}, {Version: 5, File: "5_e.sql", MissingFile: true, NewerThanFiles: true},
+		}}}}, []string{"warning/applied_newer_than_files/core//5_e.sql:0"}},
 		"no findings": {&engine.Status{}, []string{}},
 	} {
 		if got := short(reportMessages(tc.result)); fmt.Sprint(got) != fmt.Sprint(tc.want) {

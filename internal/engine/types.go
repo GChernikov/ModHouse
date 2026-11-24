@@ -3,6 +3,7 @@ package engine
 import (
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/rules"
+	"github.com/gchernikov/modhouse/internal/state"
 )
 
 // Project model, read from the modules fs.FS (docs/spec/MODULE_FORMAT.md).
@@ -160,11 +161,42 @@ type ModulePlan struct {
 	// Objects explain the schema objects of a bootstrapped module (Explain), in name
 	// order; nil without schema.lock.
 	Objects []*ObjectPlan `json:"objects,omitempty"`
+	// AppliedWithoutFile are the applied versions of an installed module that have no file: a
+	// warning, never a refusal (rolling an application back to its previous release).
+	AppliedWithoutFile []WithoutFile `json:"applied_without_file,omitempty"`
 
 	hasSchema bool // a bootstrapped module with schema files: recorded after the tail
 	// checkAfter: an adopted module with migrations to execute, compared with
 	// schema.lock after them and recorded installed only then.
 	checkAfter bool
+}
+
+// WithoutFile is an applied version without its migration file: newer than every file
+// of the module (an older release over a newer database), or missing from the middle of
+// its history (a lost file).
+type WithoutFile struct {
+	Version        int64  `json:"version"`
+	File           string `json:"file"`
+	NewerThanFiles bool   `json:"newer_than_files,omitempty"`
+}
+
+// withoutFile returns the applied versions of m that have no file, ascending (version 0,
+// the bootstrap marker, is not a migration).
+func withoutFile(m *Module, ms *state.ModuleState) []WithoutFile {
+	files := make(map[int64]bool, len(m.Migrations))
+	var newest int64
+	for _, mig := range m.Migrations {
+		files[mig.Version] = true
+		newest = max(newest, mig.Version)
+	}
+	var out []WithoutFile
+	for _, v := range ms.AppliedVersions() {
+		if !files[v] {
+			out = append(out, WithoutFile{Version: v, File: ms.Latest[v].File, NewerThanFiles: v > newest})
+		}
+	}
+
+	return out
 }
 
 // ObjectPlan explains an object of schema.lock: its order class and why, where it is

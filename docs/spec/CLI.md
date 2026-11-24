@@ -74,7 +74,9 @@ without a command) and shell completion print text of their own.
   violation: the level and name of its rule; a note of `lint`: `info`, `note`; a failed
   test: `tests_failed`, a warning of `module_dependencies`; a problem of `check
   consistency`: `inconsistent`, a warning of `public_contract` or `down_roundtrip`;
-  `verify_failed`; `databases_differ`; the steps of `check`, each with its `error`), then
+  `verify_failed`; `databases_differ`; an applied version without a file of `plan`,
+  `install` and `status`: `applied_newer_than_files`, `applied_file_missing`, both
+  `warning`; the steps of `check`, each with its `error`), then
   the project errors the final error carries and the final error itself, the last
   message. A fact is in `result` or in the log, never in both: `messages` is its one flat
   list, for the reports that annotate files.
@@ -225,7 +227,14 @@ migrations, each with the statements of its Up that destroy data (`destructive, 
 DROP TABLE t drops its data`; JSON `destructive: [{line, what}]`; rule
 `destructive_change`, which `install` does not apply); then the tail and its objects (MODULE_FORMAT.md, "Order of a fresh
 install"); with
-`--adopt`: the rows that would be recorded. Adopt preconditions are evaluated: a failed
+`--adopt`: the rows that would be recorded. Applied versions of an installed module
+without a file are a warning of `plan`, `install` and `status`, never a refusal (rolling
+an application back to its previous release must stay possible), named apart: newer
+than every file of the module (`applied_newer_than_files`: an older release over a newer
+database) or missing from the middle of its history (`applied_file_missing`: a lost
+file); text `<module>: warning: applied <version> (<file>) has no file …`, JSON
+`applied_without_file: [{version, file, newer_than_files}]` per module, and in
+`messages`. Adopt preconditions are evaluated: a failed
 one is an error (exit 2), passed ones are logged. `--explain`: for every module the plan
 bootstraps, every object of its `schema.lock` with its order class and why (e.g.
 `initiator, fires on kafka_orders (streaming engine Kafka)`, `passive, engine
@@ -435,7 +444,8 @@ file checksum changed, migrations recorded in the database but missing in files.
 `--format json` is meant for tools, e.g. an admin API listing migrations. Read-only; works on a database without state tables (`mode: fresh`).
 
 JSON: `{mode, modules: [{name, installed, applied: [{version, file, event: {action,
-event_at, applied_by, tool_version, error}, edited, missing_file}], pending: [{version,
+event_at, applied_by, tool_version, error}, edited, missing_file, newer_than_files}],
+pending: [{version,
 path, event}]}]}`. Version 0
 (the bootstrap marker) is not listed in `applied`; `installed` reflects it.
 

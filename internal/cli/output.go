@@ -72,6 +72,11 @@ func printPlan(w io.Writer, p *engine.Plan, sql shownSQL) {
 		mode += ", adopt"
 	}
 	fprintf(w, "mode: %s\n", mode)
+	for _, m := range p.Modules {
+		for _, wf := range m.AppliedWithoutFile {
+			fprintf(w, "%s: warning: %s\n", m.Name, withoutFileText(wf))
+		}
+	}
 	if p.Empty() {
 		fprintf(w, "nothing to do\n")
 
@@ -103,6 +108,16 @@ func printPlan(w io.Writer, p *engine.Plan, sql shownSQL) {
 		fprintf(w, "tail: %s\n", countFiles(t.Objects))
 		printFiles(w, t.Objects, sql, true)
 	}
+}
+
+// withoutFileText describes an applied version without its file.
+func withoutFileText(wf engine.WithoutFile) string {
+	if wf.NewerThanFiles {
+		return fmt.Sprintf("applied %d (%s) has no file and is newer than every file: an older release "+
+			"over a newer database?", wf.Version, wf.File)
+	}
+
+	return fmt.Sprintf("applied %d (%s) has no file: missing from the history of the module", wf.Version, wf.File)
 }
 
 // countFiles is "<n> object(s)" with the number skipped by tag.
@@ -184,6 +199,8 @@ func printStatus(w io.Writer, st *engine.Status) {
 		for _, mig := range m.Applied {
 			note := ""
 			switch {
+			case mig.MissingFile && mig.NewerThanFiles:
+				note = " [file missing: newer than every file]"
 			case mig.MissingFile:
 				note = " [file missing]"
 			case mig.Edited:

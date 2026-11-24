@@ -41,26 +41,59 @@ func reportMessages(result any) []message {
 		return out
 	case *engine.DiffReport:
 		return diffMessages(r)
+	case *engine.Plan, *engine.Status:
+		return withoutFileMessages(r)
 	case *check.ProjectReport:
-		var out []message
-		for _, s := range r.Checks {
-			switch {
-			case s.Lint != nil:
-				out = append(out, reportMessages(s.Lint)...)
-			case s.Tests != nil:
-				out = append(out, reportMessages(s.Tests)...)
-			case s.Consistency != nil:
-				out = append(out, reportMessages(s.Consistency)...)
-			}
-			if s.Error != nil {
-				out = append(out, errorMessage(s.Error))
-			}
-		}
-
-		return out
+		return checkMessages(r)
 	}
 
 	return nil
+}
+
+// withoutFileMessages are the warnings of the applied versions without a file of a plan
+// or a status.
+func withoutFileMessages(result any) []message {
+	var out []message
+	switch r := result.(type) {
+	case *engine.Plan:
+		for _, m := range r.Modules {
+			for _, wf := range m.AppliedWithoutFile {
+				out = append(out, withoutFileMessage(m.Name, wf))
+			}
+		}
+	case *engine.Status:
+		for _, m := range r.Modules {
+			for _, a := range m.Applied {
+				if a.MissingFile {
+					out = append(out, withoutFileMessage(m.Name, engine.WithoutFile{
+						Version: a.Version, File: a.File, NewerThanFiles: a.NewerThanFiles,
+					}))
+				}
+			}
+		}
+	}
+
+	return out
+}
+
+// checkMessages are the messages of the steps of modhouse check, each with its error.
+func checkMessages(r *check.ProjectReport) []message {
+	var out []message
+	for _, s := range r.Checks {
+		switch {
+		case s.Lint != nil:
+			out = append(out, reportMessages(s.Lint)...)
+		case s.Tests != nil:
+			out = append(out, reportMessages(s.Tests)...)
+		case s.Consistency != nil:
+			out = append(out, reportMessages(s.Consistency)...)
+		}
+		if s.Error != nil {
+			out = append(out, errorMessage(s.Error))
+		}
+	}
+
+	return out
 }
 
 // errMessages are the messages of the error that stopped the run: the project errors it
@@ -131,6 +164,20 @@ func consistencyMessages(r *check.ConsistencyReport) []message {
 	}
 
 	return out
+}
+
+// withoutFileMessage is the warning of an applied version without its file: two codes,
+// newer than every file or missing from the history.
+func withoutFileMessage(module string, wf engine.WithoutFile) message {
+	code := "applied_file_missing"
+	if wf.NewerThanFiles {
+		code = "applied_newer_than_files"
+	}
+
+	return message{
+		Level: levelWarning, Code: code, Message: withoutFileText(wf),
+		Place: errcode.Place{Module: module, Version: wf.Version, File: wf.File},
+	}
 }
 
 func moduleMessage(level, code, module, text string) message {

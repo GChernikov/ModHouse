@@ -40,8 +40,10 @@ type AppliedMigration struct {
 	Event   JournalEvent `json:"event"`
 	// Edited: the file changed after it was applied.
 	Edited bool `json:"edited,omitempty"`
-	// MissingFile: the version is recorded but the module has no file for it.
-	MissingFile bool `json:"missing_file,omitempty"`
+	// MissingFile: the version is recorded but the module has no file for it; Newer: the
+	// version is newer than every file of the module (WithoutFile).
+	MissingFile    bool `json:"missing_file,omitempty"`
+	NewerThanFiles bool `json:"newer_than_files,omitempty"`
 }
 
 // PendingMigration is a migration file that is not applied, with the latest failed or
@@ -90,16 +92,20 @@ func (r *run) moduleStatus(ctx context.Context, m *Module, snap *snapshot) (*Mod
 		}
 		st.Pending = append(st.Pending, pm)
 	}
+	missing := make(map[int64]WithoutFile)
+	for _, w := range withoutFile(m, ms) {
+		missing[w.Version] = w
+	}
 	for _, v := range ms.AppliedVersions() {
 		e := ms.Latest[v]
 		am := &AppliedMigration{Version: v, File: e.File, Event: *event(e)}
-		if mig, ok := files[v]; ok {
+		if w, ok := missing[v]; ok {
+			am.MissingFile, am.NewerThanFiles = true, w.NewerThanFiles
+		} else {
 			var err error
-			if am.Edited, err = r.edited(ctx, m.Name, e, mig); err != nil {
+			if am.Edited, err = r.edited(ctx, m.Name, e, files[v]); err != nil {
 				return nil, err
 			}
-		} else {
-			am.MissingFile = true
 		}
 		st.Applied = append(st.Applied, am)
 	}

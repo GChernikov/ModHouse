@@ -33,6 +33,9 @@ type contractDoc struct {
 		File           string `json:"file"`
 		Statement      int    `json:"statement"`
 	} `json:"error"`
+	Messages []struct {
+		Code string `json:"code"`
+	} `json:"messages"`
 	Steps []struct {
 		Version int64  `json:"version"`
 		Action  string `json:"action"`
@@ -179,6 +182,18 @@ func TestContract(t *testing.T) {
 	}
 	c.expect(0, "", dsn, "install")
 
+	// Applied migrations without a file: a warning of two names, never a refusal.
+	c.remove(slow)
+	if d := c.expect(0, "", dsn, "install"); !hasMessage(d, "applied_newer_than_files") {
+		t.Fatalf("messages %+v", d.Messages)
+	}
+	c.write(slow, "SELECT sleep(3);\n")
+	c.remove(first)
+	if d := c.expect(0, "", dsn, "status"); !hasMessage(d, "applied_file_missing") {
+		t.Fatalf("messages %+v", d.Messages)
+	}
+	c.write(first, c.env.SQL("CREATE TABLE IF NOT EXISTS t @on (id UInt64) ENGINE = @replicated(t) ORDER BY id;\n"))
+
 	// The lock held by another run (Keeper: cluster topology only).
 	if !c.env.IsCluster() {
 		return
@@ -194,6 +209,16 @@ func TestContract(t *testing.T) {
 	if d := <-held; !d.OK {
 		t.Fatalf("the run that held the lock: %+v", d.Error)
 	}
+}
+
+func hasMessage(d contractDoc, code string) bool {
+	for _, m := range d.Messages {
+		if m.Code == code {
+			return true
+		}
+	}
+
+	return false
 }
 
 // proxy forwards TCP connections to the server of a DSN and cuts the live ones on demand,
