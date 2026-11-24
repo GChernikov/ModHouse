@@ -1,0 +1,8 @@
+version: 6
+objects:
+  src: {kind: table, file: src.sql, class: passive, ddl: x}
+  src2: {kind: table, file: src2.sql, class: passive, ddl: x}
+  d_bare: {kind: dict, file: d_bare.sql, class: passive, ddl: "CREATE DICTIONARY d_bare (`id` UInt64, `name` String) PRIMARY KEY id SOURCE(CLICKHOUSE(QUERY 'SELECT id, name FROM src')) LIFETIME(MIN 0 MAX 0) LAYOUT(HASHED())"}
+  d_bare_db: {kind: dict, file: d_bare_db.sql, class: passive, ddl: "CREATE DICTIONARY d_bare_db (`id` UInt64, `name` String) PRIMARY KEY id SOURCE(CLICKHOUSE(DB 'shop' QUERY 'SELECT id, name FROM src s JOIN src2 USING id')) LIFETIME(MIN 0 MAX 0) LAYOUT(HASHED())"}
+  d_qualified: {kind: dict, file: d_qualified.sql, class: passive, ddl: "CREATE DICTIONARY d_qualified (`id` UInt64, `name` String) PRIMARY KEY id SOURCE(CLICKHOUSE(QUERY 'SELECT id, name FROM `shop`.src')) LIFETIME(MIN 0 MAX 0) LAYOUT(HASHED())"}
+  d_table: {kind: dict, file: d_table.sql, class: passive, ddl: "CREATE DICTIONARY d_table (`id` UInt64, `name` String) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'src')) LIFETIME(MIN 0 MAX 0) LAYOUT(HASHED())"}

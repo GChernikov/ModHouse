@@ -613,6 +613,14 @@ which makes the levels and codes of the rules a public contract.
     missing Down is not reported, it stops a rollback). Facts: SERVER_FACTS addendum
     2026-11-24 (the rules of M0b). No new finding: `lint` of `examples/shop`, and the 298 SQL
     files of the corpus are valid UTF-8 and none is without a statement.
+  - **Done 2026-11-24:** `mv_on_replace_rmv`, `duplicate_stream_group` (Kafka; the
+    broker list is part of the key, so one group on two clusters is not reported; a
+    named collection is not read) and `dict_query_qualified` (the fact is stronger than
+    written above: `DB` of the source does not help, only a qualified name or the
+    default database of its user). `dict_query_qualified` reads the schema files: the
+    canonical DDL of the lock drops the own database, and on it the rule reported the
+    qualified query of `examples/shop`. No new finding in `examples/shop` and the corpus
+    (no dictionary with `QUERY`, no refreshable view, one Kafka table).
 
 ### v0.1 integration — modhouse called by programs (before the v0.1.0 release)
 

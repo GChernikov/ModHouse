@@ -20,6 +20,8 @@ export/schema/exp__kafka_maybe.sql:1: [public_tested] table exp__kafka_maybe of 
 export/schema/exp__kafka_out.sql:1: [public_documented] table exp__kafka_out of public layer export has no COMMENT
 export/schema/exp__kafka_out.sql:1: [public_documented] table exp__kafka_out of public layer export: 1 column(s) without COMMENT (id)
 export/schema/exp__kafka_out.sql:1: [public_tested] table exp__kafka_out of public layer export has no contract (tests/contracts/*.yaml with table: exp__kafka_out)
+export/schema/exp__mv_maybe.sql:1: [mv_on_replace_rmv] materialized view exp__mv_maybe fires on exp__snap, which the refreshable view exp__rmv_snap replaces on every refresh (no APPEND): the rows reach a new table exchanged with exp__snap, so exp__mv_maybe receives nothing; read the source of exp__rmv_snap, or refresh it with APPEND
+export/schema/exp__mv_out.sql:1: [mv_on_replace_rmv] materialized view exp__mv_out fires on exp__snap, which the refreshable view exp__rmv_snap replaces on every refresh (no APPEND): the rows reach a new table exchanged with exp__snap, so exp__mv_out receives nothing; read the source of exp__rmv_snap, or refresh it with APPEND
 export/schema/exp__snap.sql:1: [public_documented] table exp__snap of public layer export: 1 column(s) without COMMENT (id)
 export/schema/exp__snap.sql:1: [public_tested] table exp__snap of public layer export has no contract (tests/contracts/*.yaml with table: exp__snap)
 reports/schema/fields.sql:1: [public_documented] table fields of public layer mart has no COMMENT

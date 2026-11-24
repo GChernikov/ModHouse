@@ -1,0 +1,7 @@
+version: 6
+objects:
+  k_orders: {kind: table, file: k_orders.sql, class: passive, ddl: "CREATE TABLE k_orders (`a` String) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = 'orders, payments', kafka_group_name = 'g', kafka_format = 'JSONEachRow'"}
+  k_orders_v2: {kind: table, file: k_orders_v2.sql, class: passive, ddl: "CREATE TABLE k_orders_v2 (`a` String) ENGINE = Kafka('kafka:9092', 'payments', 'g', 'JSONEachRow')"}
+  k_own_group: {kind: table, file: k_own_group.sql, class: passive, ddl: "CREATE TABLE k_own_group (`a` String) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = 'orders', kafka_group_name = 'g2', kafka_format = 'JSONEachRow'"}
+  k_other_broker: {kind: table, file: k_other_broker.sql, class: passive, ddl: "CREATE TABLE k_other_broker (`a` String) ENGINE = Kafka SETTINGS kafka_broker_list = 'other:9092', kafka_topic_list = 'orders', kafka_group_name = 'g', kafka_format = 'JSONEachRow'"}
+  k_collection: {kind: table, file: k_collection.sql, class: passive, ddl: "CREATE TABLE k_collection (`a` String) ENGINE = Kafka(kafka_orders)"}

@@ -50,6 +50,10 @@ type Scan struct {
 	// Engine is the ENGINE of the statement header ("" without one; the engine of the
 	// inner table of a materialized view without TO).
 	Engine string
+	// QueryRefs are the references of the QUERY of a dictionary source, also in Refs:
+	// a table there without a database is looked up in the default database of the
+	// user of the source, whatever its DB (rule dict_query_qualified).
+	QueryRefs []Ref
 }
 
 const (
@@ -508,6 +512,7 @@ func (s *scanner) query(sql string, line int) {
 		}
 		r.Line = line
 		s.out.Refs = append(s.out.Refs, r)
+		s.out.QueryRefs = append(s.out.QueryRefs, r)
 	}
 	for _, r := range inner.Refusals {
 		r.Line = line

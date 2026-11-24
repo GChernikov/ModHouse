@@ -1,0 +1,1 @@
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_app ON CLUSTER '{cluster}' TO down_app AS SELECT n FROM app;

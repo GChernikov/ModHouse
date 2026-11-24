@@ -1,0 +1,1 @@
+rep/schema/mv_snap.sql:1: [mv_on_replace_rmv] materialized view mv_snap fires on snap, which the refreshable view rmv_snap replaces on every refresh (no APPEND): the rows reach a new table exchanged with snap, so mv_snap receives nothing; read the source of rmv_snap, or refresh it with APPEND

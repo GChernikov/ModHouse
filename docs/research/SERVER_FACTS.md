@@ -837,3 +837,19 @@ Asked on 26.10 (single); the test runs on every release of the matrix.
   is a warning, not a project error (`TestMigrationsTheFileRulesWarnOf`).
 - **A migration with no statement in its Up section is journaled as executed**, like any
   other (modhouse, not the server; rule `empty_migration`, same test).
+- **A materialized view on the target of a refreshable view without `APPEND` receives
+  nothing**: the refresh writes a new table and exchanges it with the target. After the
+  first refresh of `REFRESH EVERY 1 HOUR TO snap` the target has the rows and the
+  target of a view on `snap` is empty; with `APPEND` both have them (rule
+  `mv_on_replace_rmv`, `TestReplacingRefreshFiresNoView`).
+- **A table without a database in the `QUERY` of a ClickHouse source of a dictionary is
+  looked up in the default database of the user of the source**, whatever the current
+  database of the session that loads it and also when the source has `DB`: the load
+  fails with `UNKNOWN_TABLE` (code 60, "Maybe you meant db.src?"), and
+  `loading_dependencies_database` says `default`. It loads for a user whose default
+  database holds the table. `TABLE 'src'` without `DB` is the dictionary's database
+  (rule `dict_query_qualified`, `TestDictionaryQueryDatabase`).
+- **A Kafka table is created without a broker** and its DDL keeps the broker list, the
+  topics and the group as written, in `SETTINGS` or as the arguments of the engine (rule
+  `duplicate_stream_group`, `TestKafkaSourceAsPrinted`). That two tables of one group
+  share the messages is Kafka's behaviour; the CI has no broker.

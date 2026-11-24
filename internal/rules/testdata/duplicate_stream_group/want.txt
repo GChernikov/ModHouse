@@ -1,0 +1,11 @@
+ingest/schema/k_collection.sql:1: [stream_consumed] stream k_collection (engine Kafka) is read by no materialized view and written by none: nothing consumes it
+ingest/schema/k_collection.sql:1: [stream_errors] stream k_collection (engine Kafka) does not set kafka_handle_error_mode: one message it cannot parse stops its consumer; set it to 'stream' and keep the errors with a view over _error
+ingest/schema/k_orders.sql:1: [stream_consumed] stream k_orders (engine Kafka) is read by no materialized view and written by none: nothing consumes it
+ingest/schema/k_orders.sql:1: [stream_errors] stream k_orders (engine Kafka) does not set kafka_handle_error_mode: one message it cannot parse stops its consumer; set it to 'stream' and keep the errors with a view over _error
+ingest/schema/k_orders_v2.sql:1: [duplicate_stream_group] Kafka table k_orders_v2 reads topic payments in consumer group g like k_orders: Kafka gives each message of a group to one consumer, so the tables silently share the messages; give each table its own kafka_group_name, unless a move to a new table is under way
+ingest/schema/k_orders_v2.sql:1: [stream_consumed] stream k_orders_v2 (engine Kafka) is read by no materialized view and written by none: nothing consumes it
+ingest/schema/k_orders_v2.sql:1: [stream_errors] stream k_orders_v2 (engine Kafka) does not set kafka_handle_error_mode: one message it cannot parse stops its consumer; set it to 'stream' and keep the errors with a view over _error
+ingest/schema/k_other_broker.sql:1: [stream_consumed] stream k_other_broker (engine Kafka) is read by no materialized view and written by none: nothing consumes it
+ingest/schema/k_other_broker.sql:1: [stream_errors] stream k_other_broker (engine Kafka) does not set kafka_handle_error_mode: one message it cannot parse stops its consumer; set it to 'stream' and keep the errors with a view over _error
+ingest/schema/k_own_group.sql:1: [stream_consumed] stream k_own_group (engine Kafka) is read by no materialized view and written by none: nothing consumes it
+ingest/schema/k_own_group.sql:1: [stream_errors] stream k_own_group (engine Kafka) does not set kafka_handle_error_mode: one message it cannot parse stops its consumer; set it to 'stream' and keep the errors with a view over _error

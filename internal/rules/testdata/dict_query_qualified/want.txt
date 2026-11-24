@@ -1,0 +1,2 @@
+dicts/schema/d_bare.sql:1: [dict_query_qualified] the QUERY of dictionary d_bare reads src without a database: the server looks such a table up in the default database of the user of the source, whatever its DB; write the database (db.src)
+dicts/schema/d_bare_db.sql:1: [dict_query_qualified] the QUERY of dictionary d_bare_db reads src, src2 without a database: the server looks such a table up in the default database of the user of the source, whatever its DB; write the database (db.src)

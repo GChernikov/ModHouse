@@ -1,0 +1,1 @@
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_snap ON CLUSTER '{cluster}' TO down_snap AS SELECT n FROM snap;

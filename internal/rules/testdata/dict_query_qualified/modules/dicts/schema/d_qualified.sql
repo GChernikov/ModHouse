@@ -1,0 +1,1 @@
+CREATE DICTIONARY IF NOT EXISTS d_qualified ON CLUSTER '{cluster}' (id UInt64, name String) PRIMARY KEY id SOURCE(CLICKHOUSE(QUERY 'SELECT id, name FROM `shop`.src')) LIFETIME(0) LAYOUT(HASHED());

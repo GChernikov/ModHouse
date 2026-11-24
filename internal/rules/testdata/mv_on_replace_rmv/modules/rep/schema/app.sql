@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS app ON CLUSTER '{cluster}' (n UInt64) ENGINE = MergeTree ORDER BY n;

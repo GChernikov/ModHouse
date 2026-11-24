@@ -1,0 +1,11 @@
+version: 6
+objects:
+  src: {kind: table, file: src.sql, class: passive, ddl: "CREATE TABLE src (`n` UInt64) ENGINE = MergeTree ORDER BY n"}
+  snap: {kind: table, file: snap.sql, class: passive, ddl: "CREATE TABLE snap (`n` UInt64) ENGINE = MergeTree ORDER BY n"}
+  app: {kind: table, file: app.sql, class: passive, ddl: "CREATE TABLE app (`n` UInt64) ENGINE = MergeTree ORDER BY n"}
+  down_snap: {kind: table, file: down_snap.sql, class: passive, ddl: "CREATE TABLE down_snap (`n` UInt64) ENGINE = MergeTree ORDER BY n"}
+  down_app: {kind: table, file: down_app.sql, class: passive, ddl: "CREATE TABLE down_app (`n` UInt64) ENGINE = MergeTree ORDER BY n"}
+  rmv_snap: {kind: rmv, file: rmv_snap.sql, class: initiator, after: {src: ref, snap: to}, ddl: "CREATE MATERIALIZED VIEW rmv_snap REFRESH EVERY 1 HOUR TO snap (`n` UInt64) DEFINER = default SQL SECURITY DEFINER AS SELECT n FROM src"}
+  rmv_app: {kind: rmv, file: rmv_app.sql, class: initiator, after: {src: ref, app: to}, ddl: "CREATE MATERIALIZED VIEW rmv_app REFRESH EVERY 1 HOUR APPEND TO app (`n` UInt64) DEFINER = default SQL SECURITY DEFINER AS SELECT n FROM src"}
+  mv_snap: {kind: mv, file: mv_snap.sql, class: trigger, after: {snap: fires_on, down_snap: to}, ddl: "CREATE MATERIALIZED VIEW mv_snap TO down_snap (`n` UInt64) AS SELECT n FROM snap"}
+  mv_app: {kind: mv, file: mv_app.sql, class: trigger, after: {app: fires_on, down_app: to}, ddl: "CREATE MATERIALIZED VIEW mv_app TO down_app (`n` UInt64) AS SELECT n FROM app"}

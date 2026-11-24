@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS k_orders ON CLUSTER '{cluster}' (a String) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = 'orders, payments', kafka_group_name = 'g', kafka_format = 'JSONEachRow';

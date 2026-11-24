@@ -230,6 +230,9 @@ func All() []Rule {
 		renameOfViewSource{},
 		materializeAfterAdd{},
 		oneViewPerStream{},
+		mvOnReplaceRMV{},
+		duplicateStreamGroup{},
+		dictQueryQualified{},
 		naming{},
 		layerOrder{},
 		aggregateTarget{},
@@ -257,12 +260,15 @@ var defaultLevels = map[string]Level{
 	"hidden_secret":                LevelError,
 	"alter_of_templated_object":    LevelError,
 	"rename_of_view_source":        LevelError,
+	"mv_on_replace_rmv":            LevelError,
 	project.RuleModuleDependencies: LevelError,
 	"non_idempotent_statement":     LevelWarning,
 	"materialize_after_add":        LevelWarning,
 	"one_view_per_stream":          LevelWarning,
 	"file_encoding":                LevelWarning,
 	"empty_migration":              LevelWarning,
+	"duplicate_stream_group":       LevelWarning,
+	"dict_query_qualified":         LevelWarning,
 }
 
 // DefaultLevel returns the level of a rule a project does not set.

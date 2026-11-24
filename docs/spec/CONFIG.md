@@ -257,8 +257,8 @@ Two kinds of checks (docs/DESIGN.md, "Validation rules"):
 
 | Default level | Rules |
 |---|---|
-| `error` | `migration_order`, `schema_lock_current`, `destructive_change`, `module_visibility`, `no_foreign_writes`, `on_cluster`, `idempotent_ddl`, `hidden_secret`, `alter_of_templated_object`, `rename_of_view_source`, `module_dependencies` |
-| `warning` | `non_idempotent_statement`, `materialize_after_add`, `one_view_per_stream`, `file_encoding`, `empty_migration` |
+| `error` | `migration_order`, `schema_lock_current`, `destructive_change`, `module_visibility`, `no_foreign_writes`, `on_cluster`, `idempotent_ddl`, `hidden_secret`, `alter_of_templated_object`, `rename_of_view_source`, `mv_on_replace_rmv`, `module_dependencies` |
+| `warning` | `non_idempotent_statement`, `materialize_after_add`, `one_view_per_stream`, `file_encoding`, `empty_migration`, `duplicate_stream_group`, `dict_query_qualified` |
 | `disabled` | the data model, turned on by a project: `naming`, `layer_order` and the model checks (below) |
 
 `on_cluster` is active only in cluster topology. `migration_order`,
