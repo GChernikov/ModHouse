@@ -315,14 +315,15 @@ dump:
   replicated_args: omit           # leave out Keeper arguments equal to the server's defaults
 ```
 
-- An object with placeholders (a Kafka table, a dictionary with credentials) can be
-  changed by `ALTER … MODIFY SETTING`, `MODIFY QUERY`, `ADD` / `MODIFY COLUMN`, `MODIFY
-  TTL` or `MODIFY COMMENT`, with placeholders too: refresh writes the DDL of the server
-  with each placeholder where its statement wrote it last. Other `ALTER` commands with a
-  placeholder are refused (`lint --base-ref` reports them, rule
-  `alter_of_templated_object`): define the object again with a full `CREATE` in a
-  migration (after `DROP`, or under another name and `RENAME`). Values that differ
-  between environments are best kept in named collections, which the schema only
+- An object with placeholders that the server can `ALTER` (a MergeTree table with a
+  `DEFAULT '${…}'`, a materialized view) can be changed by `ALTER`: refresh writes the
+  DDL of the server with each placeholder where its statement wrote it last, also one
+  written by `MODIFY SETTING`, `MODIFY QUERY`, `ADD` / `MODIFY COLUMN`, `MODIFY TTL` or
+  `MODIFY COMMENT`. A placeholder in another `ALTER` command is refused (`lint
+  --base-ref` reports it, rule `alter_of_templated_object`). A Kafka table and a
+  dictionary have no `ALTER` (the server refuses it): define them again with a full
+  `CREATE` in a migration (after `DROP`, or under another name and `RENAME`). Values that
+  differ between environments are best kept in named collections, which the schema only
   names.
 - The variables of the test server may have any values, empty or equal to each other:
   refresh finds where a placeholder goes in `schema.lock` by its position in the

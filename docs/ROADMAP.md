@@ -554,6 +554,35 @@ which makes the levels and codes of the rules a public contract.
     the migrated database; a hand edit of a schema file fails refresh and fails `check`
     in `consistency`, before `test`. The corpus and `examples/shop` pass; spec CLI and
     MODULE_FORMAT, DESIGN ("Schema refresh") and the playbook updated; ci-local green.
+  - **Done 2026-11-24:** `schema.lock` version 6 records `migration`; rule
+    `schema_lock_current`; `BaseRefError` for a base ref that leaves out its own
+    migration or has one HEAD lacks. One proof after every refresh, the `Diff` of `check
+    consistency` over every object of the refreshed modules, also when nothing changed;
+    a file kept verbatim that does not reproduce the history fails with the advice of a
+    hand edit (decided 2026-11-24: refresh and `check consistency` name the edited file;
+    a hand edit of an object a migration changes too is rewritten, `schema/` is not
+    edited by hand, POLICY; no header in the files, which would be wrong for a module
+    installed nowhere yet). `modhouse check` runs lint, consistency, install, test.
+    `sqlfile.History` reads `DROP` of several names, `DETACH`, `REPLACE TABLE` and
+    `ATTACH` (the object then comes from the server); a dropped object's file goes, a
+    renamed one moves to its new name in the folder of the old one, a file with no object
+    and no migration is refused with that reason. `EMPTY` and the settings of a query of
+    a `CREATE TABLE` come from the definition. `UnmodeledError`: `CREATE FUNCTION` in a
+    migration (the corpus schema Laminar creates its functions in its own tool only),
+    and with `--module` a new migration or a change of a module not refreshed. The wait
+    for a first refresh watches `system.view_refreshes` (one minute, a warning naming
+    the view); scratch databases are named by their UTC time and those older than an
+    hour are reported. `ALTER` of an object with placeholders: `ddl.TemplateAll` over
+    the definition and the `ALTER`s, `alter_of_templated_object` narrowed to what it
+    cannot place. Server facts: SERVER_FACTS addendum 2026-11-24 (what refresh keeps).
+    **Time** (measured on `examples/shop`, CLI
+    on ClickHouse 26.10, three runs each): with a new migration 6.3 s before and after
+    (both installed twice); with nothing changed 3.9 s before, 6.0 s after (the proof
+    always installs twice now). A review of the size of the stage (about 920 lines of
+    code) kept every part: each fixes a result that was wrong without a word, or an
+    object that could only be created again (losing its rows) to pass refresh (a table
+    with a placeholder changed by any `ALTER`, a table that needs a setting of a query).
+    **Stage M0a done 2026-11-24:** `ci-full` green on the 16 environments.
 - **M0b. New rules and checks** (decided 2026-11-23, after a review of the rules of other
   ClickHouse tools, dbt and SQLMesh). Each catches a concrete breakage; its fact comes
   from the server or the lock and is tested on the matrix before the rule is written.
@@ -1448,7 +1477,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | P2 | Publication cleanup (before the release) ✅ | prepare the source tree for public sharing | initial source-tree check done 2026-11-17 |
 | C0 | Groups of the CI (before the release) ✅ | `commit`, `full`; `-race` in one environment; the commit rule changed ([C0](#v01-ci-groups-first-of-the-remaining-stages)) | each group runs by name, the workflows read the same groups, the times measured, a full run green |
 | M0 ✅ | Rules review (before the release) | a malformed section marker is a project error, `-- +modhouse up` / `down` the format (`+goose` still read); repeatable migrations removed from the code, a leftover directory is a project error; a DSN over HTTP refused; a cosmetic edit of an applied migration passes and `reapply` refuses it; `install` does not bootstrap over objects that differ from `schema.lock`; `Distributed` not hindered (probes stay in the scratch database, sharding does not fail a valid schema), a compose of 2 × 2 for 26.10 cluster, RMV placement (`one`, `one_per_shard`), synchronous state writes, project errors, one `level` for every rule (`error`, `warning`, `disabled`), exceptions, fixes of the rules, `module_visibility`, `no_foreign_writes`, `destructive_change`, `validate` renamed `lint`, `dump` renamed `schema dump`, `rollback --from`, `new migration` and `migration rebase` removed ([v0.1 rules](#v01-rules--what-a-rule-is-before-the-v010-release)) | each finding of the review is a test; no rule stops `install`; a project error cannot be configured; examples, corpus and adoption rehearsal pass or list new findings; specs updated; no spelling of a marker runs Down in `install`; no code path, flag, setting or state table of repeatables remains; an HTTP DSN stops every command before any statement; a comment added to an applied migration loses no data; ci-local green |
-| M0a | `schema refresh` hardening (before the release) | written files always proven, the last migration in `schema.lock`, `DROP` / `RENAME`, `EMPTY` and query settings kept, refusals of what it cannot model, bounded waits and cleanup, `ALTER` of objects with placeholders ([M0a](#v01-rules--what-a-rule-is-before-the-v010-release)) | each case of the review is a test; after a successful refresh a fresh install equals the migrated database; corpus, examples and adoption rehearsal pass; specs updated; refresh always ends with the proof of `check consistency`, a hand edit fails it, `check` runs that proof before the tests; ci-local green |
+| M0a | `schema refresh` hardening (before the release) ✅ | written files always proven, the last migration in `schema.lock`, `DROP` / `RENAME`, `EMPTY` and query settings kept, refusals of what it cannot model, bounded waits and cleanup, `ALTER` of objects with placeholders ([M0a](#v01-rules--what-a-rule-is-before-the-v010-release)) | each case of the review is a test; after a successful refresh a fresh install equals the migrated database; corpus, examples and adoption rehearsal pass; specs updated; refresh always ends with the proof of `check consistency`, a hand edit fails it, `check` runs that proof before the tests; ci-local green |
 | M0b | New rules and checks (before the release) | `file_encoding`, `empty_migration`, `name_case_collision`, public objects of a module, `duplicate_stream_group`, `mv_on_replace_rmv`, `dict_query_qualified`, `down_roundtrip` ([M0b](#v01-rules--what-a-rule-is-before-the-v010-release)) | golden cases and a test of the server fact per rule; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
 | M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `--report json`, steps with an unknown outcome, a warning of applied migrations without a file ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
 | T | Tests as files (before the release) | contracts, scenarios and tests of a migration as folders of SQL, CSV and JSONL compared as the server's text (over `http_url` with `wait_end_of_query`), `test --update`, `check consistency --update`, e2e of the binary on `testscript` ([T](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | `examples/shop` in the new format, with a tested backfill; a typo in a fixture, a wrong row, an unstable query and a wrong backfill fail clearly; the same results on every release of the matrix; specs updated; ci-local green |

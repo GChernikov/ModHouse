@@ -823,3 +823,7 @@ Asked of 25.5 and 26.10 (clickhouse-local, `formatQuery`):
   settings of the table (`index_granularity`); the same `CREATE` from that DDL fails with
   code 455. A dump from the server keeps both from the definition
   (`TestRefreshKeepsWhatTheServerDoesNot`).
+- **A Kafka table takes no `ALTER`**: `MODIFY SETTING` and `ADD COLUMN` are
+  `NOT_IMPLEMENTED` (code 48); a dictionary has no `ALTER` either. The placeholders put
+  back after an `ALTER` (M0a) concern MergeTree tables and views; a Kafka table or a
+  dictionary is defined again by a full `CREATE`.
