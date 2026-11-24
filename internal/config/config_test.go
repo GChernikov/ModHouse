@@ -128,8 +128,8 @@ func TestParseErrors(t *testing.T) {
 func TestLoadPathsAndEnv(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "modhouse.yaml")
-	if err := os.WriteFile(path, []byte("modules_dir: dwh\nrules: {idempotent_ddl: {enabled: false}, "+
-		"hidden_password: {enabled: false}, single_consumer: {enabled: false}}\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("modules_dir: dwh\nrules: {idempotent_ddl: disabled, "+
+		"hidden_password: {level: warning}, module_visibility: disabled}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := config.Load(path, false, env(nil))
@@ -142,32 +142,43 @@ func TestLoadPathsAndEnv(t *testing.T) {
 	if err := c.CheckRules(); err != nil {
 		t.Fatal(err)
 	}
-	on := true
-	c.Rules["single_consumer"] = config.Rule{Enabled: &on}
+	if c.Rules["idempotent_ddl"].Level != "disabled" || c.Rules["hidden_password"].Level != "warning" {
+		t.Fatalf("levels %+v", c.Rules)
+	}
+	c.Rules["module_visibility"] = config.Rule{Level: "error"}
 	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "not implemented yet") {
 		t.Fatalf("planned rule turned on: %v", err)
 	}
-	delete(c.Rules, "single_consumer")
+	delete(c.Rules, "module_visibility")
+	// Not off: YAML 1.1 tools read it as false.
+	c.Rules["idempotent_ddl"] = config.Rule{Level: "off"}
+	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), `idempotent_ddl.level "off"`) {
+		t.Fatalf("level off accepted: %v", err)
+	}
+	c.Rules["idempotent_ddl"] = config.Rule{Params: map[string]any{"enabled": false}}
+	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "replaced by level") {
+		t.Fatalf("enabled accepted: %v", err)
+	}
+	delete(c.Rules, "idempotent_ddl")
 	c.Rules["mine"] = config.Rule{}
 	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "mine") {
 		t.Fatalf("unknown rule accepted: %v", err)
 	}
 	delete(c.Rules, "mine")
 	// A project error has no settings: turning it off is refused.
-	off := false
-	c.Rules["section_markers"] = config.Rule{Enabled: &off}
+	c.Rules["section_markers"] = config.Rule{Level: "disabled"}
 	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "a project error") {
 		t.Fatalf("project error turned off: %v", err)
 	}
 	delete(c.Rules, "section_markers")
-	// A key other than enabled under a built-in rule: a typo would leave it on.
+	// A key other than level under a built-in rule: a typo would leave it on.
 	c.Rules["idempotent_ddl"] = config.Rule{Params: map[string]any{"enable": false}}
 	if err := c.CheckRules(); err == nil || !strings.Contains(err.Error(), "idempotent_ddl.enable") {
 		t.Fatalf("unknown key under a built-in rule accepted: %v", err)
 	}
 	c.Rules["idempotent_ddl"] = config.Rule{}
 	// Parameters of a model check: known and typed.
-	c.Rules["forbidden_names"] = config.Rule{Enabled: &on, Params: map[string]any{"prefixes": []any{"tmp_"}}}
+	c.Rules["forbidden_names"] = config.Rule{Level: "error", Params: map[string]any{"prefixes": []any{"tmp_"}}}
 	if err := c.CheckRules(); err != nil {
 		t.Fatal(err)
 	}

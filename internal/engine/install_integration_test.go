@@ -99,7 +99,7 @@ func (f *fixture) engineOn(t *testing.T, db *sql.DB, fsys fstest.MapFS, opts ...
 		base = append(base, engine.WithTopology(engine.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
 	}
 	if f.noSchemaLock {
-		base = append(base, engine.DisableRules("schema_lock"))
+		base = append(base, engine.SkipProjectErrors("schema_lock"))
 	}
 	eng, err := engine.New(db, fsys, append(base, opts...)...)
 	if err != nil {

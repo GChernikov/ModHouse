@@ -263,11 +263,24 @@ func (l Layers) check() []error {
 	return errs
 }
 
-// Rule turns a rule on or off and sets its parameters; CheckRules refuses a parameter
-// the rule does not have (Params).
+// Rule sets the level of a rule and its parameters: `name: warning` (the level only) or
+// a mapping with level next to the parameters. CheckRules refuses a level or a
+// parameter the rule does not have.
 type Rule struct {
-	Enabled *bool          `yaml:"enabled"`
-	Params  map[string]any `yaml:",inline"`
+	Level  string         `yaml:"level"` // "" keeps the default level
+	Params map[string]any `yaml:",inline"`
+}
+
+// UnmarshalYAML reads the short form (a scalar: the level) and the full form.
+func (r *Rule) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		r.Level = n.Value
+
+		return nil
+	}
+	type plain Rule
+
+	return n.Decode((*plain)(r))
 }
 
 // Install is the install section.
@@ -555,53 +568,62 @@ func (c *Config) checkPolicies() []error {
 	return errs
 }
 
-// BuiltinRules are the names of the built-in rules: the static rules (those on by
-// default and the model checks turned on in rules:), the database-level
-// layer_dependencies (run by `modhouse test`) and the rules of v0.2.
+// BuiltinRules are the names of the rules a project may set: the static rules, the
+// database-level layer_dependencies (run by `modhouse test`) and the rules of v0.2.
 var BuiltinRules = builtinRules()
 
 func builtinRules() []string {
 	var out []string
-	for _, r := range append(rules.Builtin(), rules.Optional()...) {
+	for _, r := range rules.All() {
 		out = append(out, r.Name())
 	}
 
 	return append(append(out, project.RuleLayerDependencies), PlannedRules...)
 }
 
-// PlannedRules are the built-in rules of v0.2: they may be turned off, but turning one
-// on is an error until it is implemented.
-var PlannedRules = []string{"no_foreign_writes", "module_visibility", "external_engines_tagged", "single_consumer"}
+// PlannedRules are the built-in rules not implemented yet: they may be disabled, any
+// other level is an error until they are.
+var PlannedRules = []string{"no_foreign_writes", "module_visibility"}
 
-// CheckRules reports rules in the config that are not built in, parameters a rule does
-// not have or of the wrong type (a typo such as `enable: false` would leave the rule
-// on), and planned rules turned on.
+// CheckRules reports project errors named in rules:, rules that are not built in,
+// levels and parameters a rule does not have or of the wrong type (a typo such as
+// `enable: false` would leave the rule on), and planned rules turned on.
 func (c *Config) CheckRules() error {
 	params := make(map[string]map[string]rules.ParamKind)
-	for _, r := range rules.Optional() {
+	for _, r := range rules.All() {
 		if p, ok := r.(rules.Parametrised); ok {
 			params[r.Name()] = p.Params()
 		}
 	}
 	var fixed, unknown, bad, planned []string
 	for _, name := range slices.Sorted(maps.Keys(c.Rules)) {
+		r := c.Rules[name]
 		switch {
-		case slices.ContainsFunc(rules.ProjectErrors(), func(r rules.Rule) bool { return r.Name() == name }):
+		case rules.IsProjectError(name):
 			fixed = append(fixed, name)
+
+			continue
 		case !slices.Contains(BuiltinRules, name):
 			unknown = append(unknown, name)
-		case len(c.Rules[name].Params) > 0:
-			for _, k := range slices.Sorted(maps.Keys(c.Rules[name].Params)) {
-				kind, ok := params[name][k]
-				switch {
-				case !ok:
-					bad = append(bad, name+"."+k+" (unknown)")
-				case !kind.Accepts(c.Rules[name].Params[k]):
-					bad = append(bad, fmt.Sprintf("%s.%s (want %s)", name, k, kind))
-				}
-			}
-		case slices.Contains(PlannedRules, name) && c.Rules[name].Enabled != nil && *c.Rules[name].Enabled:
+
+			continue
+		}
+		if r.Level != "" && !slices.Contains(rules.Levels, rules.Level(r.Level)) {
+			bad = append(bad, fmt.Sprintf("%s.level %q (want error, warning or disabled)", name, r.Level))
+		}
+		if slices.Contains(PlannedRules, name) && r.Level != "" && r.Level != string(rules.LevelDisabled) {
 			planned = append(planned, name)
+		}
+		for _, k := range slices.Sorted(maps.Keys(r.Params)) {
+			kind, ok := params[name][k]
+			switch {
+			case k == "enabled":
+				bad = append(bad, name+".enabled (replaced by level: error, warning or disabled)")
+			case !ok:
+				bad = append(bad, name+"."+k+" (unknown)")
+			case !kind.Accepts(r.Params[k]):
+				bad = append(bad, fmt.Sprintf("%s.%s (want %s)", name, k, kind))
+			}
 		}
 	}
 	var errs []error
@@ -613,10 +635,10 @@ func (c *Config) CheckRules() error {
 		errs = append(errs, fmt.Errorf("%w: unknown rules: %s", ErrInvalid, strings.Join(unknown, ", ")))
 	}
 	if len(bad) > 0 {
-		errs = append(errs, fmt.Errorf("%w: parameters of rules: %s", ErrInvalid, strings.Join(bad, ", ")))
+		errs = append(errs, fmt.Errorf("%w: rules: %s", ErrInvalid, strings.Join(bad, ", ")))
 	}
 	if len(planned) > 0 {
-		errs = append(errs, fmt.Errorf("%w: rules not implemented yet (v0.2): %s", ErrInvalid,
+		errs = append(errs, fmt.Errorf("%w: rules not implemented yet: %s", ErrInvalid,
 			strings.Join(planned, ", ")))
 	}
 

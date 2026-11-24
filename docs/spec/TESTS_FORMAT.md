@@ -5,14 +5,14 @@ Status: specification for v0.1.
 ---
 
 Release: v0.1 — smoke, contracts, scenarios, layer dependencies, `verify` (missing,
-replicas), consistency, `diff`. v0.2 — `single_consumer`, `verify` extra / `--ddl`, JUnit.
+replicas), consistency, `diff`. v0.2 — `verify` extra / `--ddl`, JUnit.
 
 ## What `modhouse test` runs
 
 For the selected modules, in install order, against a database where they are installed
 (`modhouse install` runs first in CI, but any other way of creating the schema works:
 `test` reads no modhouse state tables). Scenarios are destructive and require
-`test_environment: true` (CONFIG.md); `--no-scenarios` runs checks 1, 2, 4, 5 only:
+`test_environment: true` (CONFIG.md); `--no-scenarios` runs checks 1, 2, 4 only:
 
 | # | Check | Source |
 |---|---|---|
@@ -20,7 +20,6 @@ For the selected modules, in install order, against a database where they are in
 | 2 | contracts | `tests/contracts/*.yaml` |
 | 3 | scenarios | other `*.yaml` / `*.yml` under `tests/` |
 | 4 | layer dependencies | module graph + `system.tables` |
-| 5 | single_consumer (if enabled) | config + `system.tables` |
 
 Objects skipped by `--skip-tag` (and what references them) are skipped consistently
 (smoke does not expect them).
@@ -196,14 +195,6 @@ every version. `schema refresh` proves the same graph against the server
   addition to the static `module_visibility` rule, v0.2).
 - One test case per object of the module that has dependencies: `layer/<object>`.
 
-## single_consumer (opt-in, v0.2)
-
-For every source table matching `rules.single_consumer.sources` (name globs and/or tags): the number of MVs and RMVs reading from it must be ≤ 1.
-
-- MV consumers: `MaterializedView` entries in the source table's `dependencies_table`.
-- RMV consumers: refreshable MVs do not appear in `dependencies_table`; they are found
-  by the references of the object graph, as in "Layer dependencies".
-
 ## verify
 
 Runs on demand (`modhouse verify`) and automatically after `install` / `adopt`.
@@ -286,6 +277,6 @@ Details:
 | JUnit | modhouse |
 |---|---|
 | `testsuite` | module |
-| `testcase` | `smoke/<object>`, `contract/<table>/<check>`, `scenario/<scenario>/<check>`, `layer/<object>`, `single_consumer/<table>` |
+| `testcase` | `smoke/<object>`, `contract/<table>/<check>`, `scenario/<scenario>/<check>`, `layer/<object>` |
 | `failure` | failure message (diff for row comparisons) |
 | `skipped` | checks skipped by `--skip-tag` or missing prerequisites |

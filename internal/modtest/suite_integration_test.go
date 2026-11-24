@@ -265,8 +265,8 @@ func TestSuiteSelectionAndSafety(t *testing.T) {
 		t.Fatalf("read-only run: %v", got)
 	}
 
-	// rules.layer_dependencies.enabled: false drops the layer cases.
-	s.Options = append(s.Options, engine.DisableRules("layer_dependencies"))
+	// rules.layer_dependencies: disabled drops the layer cases.
+	s.Options = append(s.Options, engine.WithRuleLevel("layer_dependencies", engine.LevelDisabled))
 	if rep, err = s.Execute(t.Context()); err != nil {
 		t.Fatal(err)
 	}

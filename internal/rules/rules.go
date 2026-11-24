@@ -16,14 +16,19 @@ import (
 // Violation is one finding of a rule.
 type Violation struct {
 	Rule    string `json:"rule"`
+	Level   Level  `json:"level"`
 	Module  string `json:"module,omitempty"`
 	Path    string `json:"path,omitempty"`
 	Line    int    `json:"line,omitempty"`
 	Message string `json:"message"`
 }
 
-// String is the violation as the CLI prints it: where, what, [rule].
+// String is the violation as the CLI prints it: where, what, [rule]; a warning says so
+// before what.
 func (v Violation) String() string {
+	if v.Level == LevelWarning {
+		v.Message = "warning: " + v.Message
+	}
 	switch {
 	case v.Path != "" && v.Line > 0:
 		return fmt.Sprintf("%s:%d: %s [%s]", v.Path, v.Line, v.Message, v.Rule)
@@ -78,6 +83,8 @@ type Context struct {
 	Layers project.Layers
 	// Params are the parameters of the rules, by rule (modhouse.yaml rules.<name>).
 	Params map[string]map[string]any
+	// Levels are the levels the project sets, by rule; the others have DefaultLevel.
+	Levels map[string]Level
 
 	stmts map[string][]sqlfile.Statement
 	model *model
@@ -157,42 +164,59 @@ func (c *Context) Effect(sf SchemaFile) project.Effect {
 	return project.Apply(c.Policies, k, engine)
 }
 
-// ProjectErrors returns the checks of what is certain to fail or to give a wrong result
-// (docs/DESIGN.md, "Validation rules"): they always run and have no settings.
-func ProjectErrors() []Rule {
-	return []Rule{sectionMarkers{}}
-}
+// Level is what a violation of a rule does (docs/DESIGN.md, "Validation rules"): an
+// error fails lint and check, a warning is reported only, a disabled rule does not run.
+// A project error is always an error.
+type Level string
 
-// Builtin returns the built-in static rules of v0.1 in a fixed order.
-func Builtin() []Rule {
+const (
+	LevelError    Level = "error"
+	LevelWarning  Level = "warning"
+	LevelDisabled Level = "disabled"
+)
+
+// Levels are the levels a rule may have.
+var Levels = []Level{LevelError, LevelWarning, LevelDisabled}
+
+// ProjectErrors returns the checks of what is certain to fail or to give a wrong result
+// (docs/DESIGN.md, "Validation rules"): they always run, before any change, and have no
+// settings.
+func ProjectErrors() []Rule {
 	return []Rule{
+		sectionMarkers{},
+		unclosedQuoteOrComment{},
 		moduleGraph{},
 		schemaLock{},
 		migrationNames{},
 		uniqueVersions{},
 		migrationAliases{},
-		migrationOrder{},
 		fileObjectName{},
 		modulePrefix{},
-		onCluster{},
-		idempotentDDL{},
 		variables{},
 		uniqueObjectNames{},
 		noSet{},
-		naming{},
-		hiddenPassword{},
-		alterOfTemplatedObject{},
-		oneViewPerStream{},
-		renameOfViewSource{},
-		materializeAfterAdd{},
-		layerOrder{},
 	}
 }
 
-// Optional returns the built-in rules that are off by default and turned on in
-// modhouse.yaml (the model checks, docs/research/DWH_LAYERS.md), in a fixed order.
-func Optional() []Rule {
+// IsProjectError reports whether name is a project error.
+func IsProjectError(name string) bool {
+	return slices.ContainsFunc(ProjectErrors(), func(r Rule) bool { return r.Name() == name })
+}
+
+// All returns the rules with a level (everything but the project errors) in a fixed
+// order; lint runs those whose level is not disabled.
+func All() []Rule {
 	return []Rule{
+		migrationOrder{},
+		onCluster{},
+		idempotentDDL{},
+		hiddenPassword{},
+		alterOfTemplatedObject{},
+		renameOfViewSource{},
+		materializeAfterAdd{},
+		oneViewPerStream{},
+		naming{},
+		layerOrder{},
 		aggregateTarget{},
 		streamConsumed{},
 		rawSingleWriter{},
@@ -207,8 +231,33 @@ func Optional() []Rule {
 	}
 }
 
+// defaultLevels are the levels of the rules a project does not set: an error for what
+// breaks a deploy or another module, a warning for what is often right, disabled for
+// the data model, which a project turns on. layer_dependencies is run by modhouse test.
+var defaultLevels = map[string]Level{
+	"migration_order":             LevelError,
+	project.RuleOnCluster:         LevelError,
+	"idempotent_ddl":              LevelError,
+	"hidden_password":             LevelError,
+	"alter_of_templated_object":   LevelError,
+	"rename_of_view_source":       LevelError,
+	project.RuleLayerDependencies: LevelError,
+	"materialize_after_add":       LevelWarning,
+	"one_view_per_stream":         LevelWarning,
+}
+
+// DefaultLevel returns the level of a rule a project does not set.
+func DefaultLevel(name string) Level {
+	if l, ok := defaultLevels[name]; ok {
+		return l
+	}
+
+	return LevelDisabled
+}
+
 // Run executes the rules, drops violations of unselected modules and of files whose
-// object is exempt from the rule, and sorts the rest by path, line, rule and message.
+// object is exempt from the rule, gives the rest the level of their rule (Context.Level)
+// and sorts them by path, line, rule and message.
 func Run(c *Context, rules []Rule) []Violation {
 	exempt := c.exemptions()
 	var out []Violation
@@ -217,6 +266,7 @@ func Run(c *Context, rules []Rule) []Violation {
 			if v.Rule == "" {
 				v.Rule = r.Name()
 			}
+			v.Level = c.level(v.Rule)
 			if c.Selected != nil && v.Module != "" && !c.Selected[v.Module] {
 				continue
 			}
@@ -236,6 +286,19 @@ func Run(c *Context, rules []Rule) []Violation {
 	})
 
 	return slices.Compact(out)
+}
+
+// level is the level of a violation of the rule: error for a project error, else the
+// level of the project (Context.Level), else the default.
+func (c *Context) level(rule string) Level {
+	if IsProjectError(rule) {
+		return LevelError
+	}
+	if l := c.Levels[rule]; l != "" {
+		return l
+	}
+
+	return DefaultLevel(rule)
 }
 
 // exemptions maps the path of every schema file to the effect of the policies.

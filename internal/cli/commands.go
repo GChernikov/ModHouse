@@ -41,7 +41,7 @@ func (a *app) validateCommand() *cobra.Command {
 				return err
 			}
 			if !rep.OK() {
-				return findings(fmt.Errorf("%w: %d violation(s)", errValidation, len(rep.Violations)))
+				return findings(fmt.Errorf("%w: %d error(s)", errValidation, rep.Errors()))
 			}
 
 			return nil

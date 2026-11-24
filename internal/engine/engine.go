@@ -67,18 +67,30 @@ func (e *Engine) Load() (*Project, error) {
 	return loader.Load(e.fsys, loader.Options{RootName: e.opts.rootName})
 }
 
-// Validate runs the enabled static rules (no database). Selection errors (unknown
-// module) and loading errors are returned as errors; rule findings are in the report.
+// Validate runs the project errors and the rules whose level is not disabled (lint, no
+// database). Selection errors (unknown module) and loading errors are returned as
+// errors; rule findings are in the report.
 func (e *Engine) Validate(_ context.Context, opts ...RunOption) (*ValidationReport, error) {
 	p, err := e.Load()
 	if err != nil {
 		return nil, err
 	}
 
-	return e.validate(p, newRunOptions(opts))
+	return e.validate(p, newRunOptions(opts), withRules)
 }
 
-func (e *Engine) validate(p *Project, ro runOptions) (*ValidationReport, error) {
+// ruleSet is what validate runs besides the project errors.
+type ruleSet bool
+
+const (
+	// withRules: the rules whose level is not disabled too (lint, check).
+	withRules ruleSet = true
+	// projectErrorsOnly: only the project errors (install and every command that
+	// changes the database: rules never stop a deploy).
+	projectErrorsOnly ruleSet = false
+)
+
+func (e *Engine) validate(p *Project, ro runOptions, set ruleSet) (*ValidationReport, error) {
 	selected, order, err := selectModules(p, ro.modules)
 	if err != nil {
 		return nil, err
@@ -95,7 +107,7 @@ func (e *Engine) validate(p *Project, ro runOptions) (*ValidationReport, error) 
 		}
 	}
 
-	rs := e.rules()
+	rs := e.rules(set)
 	if ro.sourceOrder {
 		rs = slices.DeleteFunc(rs, func(r rules.Rule) bool { return r.Name() == project.RuleSchemaLock })
 	}
@@ -115,6 +127,7 @@ func (e *Engine) rulesContext(p *Project) *rules.Context {
 		Naming:      e.opts.naming,
 		Layers:      e.opts.layers,
 		Params:      e.opts.ruleParams,
+		Levels:      e.opts.levels,
 		DatabaseVar: e.opts.dump.DatabaseVar,
 		Streaming:   e.opts.classes.Streaming,
 		StreamingEngines: slices.DeleteFunc(append(DefaultStreamingEngines(), e.opts.graph.StreamingEngines...),
@@ -122,20 +135,17 @@ func (e *Engine) rulesContext(p *Project) *rules.Context {
 	}
 }
 
-// RuleEnabled reports whether the rule name is not turned off with DisableRules; the
-// database-level rules (layer_dependencies) are run by modtest.
-// A model check (rules.Optional) is enabled only when turned on.
-func (e *Engine) RuleEnabled(name string) bool {
-	if e.opts.disabled[name] {
-		return false
-	}
-	for _, r := range rules.Optional() {
-		if r.Name() == name {
-			return e.opts.enabled[name]
-		}
+// RuleEnabled reports whether the level of the rule is not disabled; the
+// database-level rule layer_dependencies is run by modtest.
+func (e *Engine) RuleEnabled(name string) bool { return e.level(name) != LevelDisabled }
+
+// level is the level of a rule: set by the project, else the default.
+func (e *Engine) level(name string) RuleLevel {
+	if l, ok := e.opts.levels[name]; ok {
+		return l
 	}
 
-	return true
+	return rules.DefaultLevel(name)
 }
 
 // RuleParams returns the parameters of a rule (modhouse.yaml rules.<name>).
@@ -152,18 +162,20 @@ func (e *Engine) PublicObjects() (map[string]string, error) {
 	return e.rulesContext(p).PublicObjects(), nil
 }
 
-// rules returns the project errors, the enabled built-in rules (those on by default and
-// not turned off) and the model checks turned on.
-func (e *Engine) rules() []rules.Rule {
-	out := rules.ProjectErrors()
-	for _, r := range rules.Builtin() {
-		if !e.opts.disabled[r.Name()] {
+// rules returns the project errors and, withRules, the rules whose level is not
+// disabled.
+func (e *Engine) rules(set ruleSet) []rules.Rule {
+	var out []rules.Rule
+	for _, r := range rules.ProjectErrors() {
+		if !e.opts.skip[r.Name()] {
 			out = append(out, r)
 		}
 	}
-	for _, r := range rules.Optional() {
-		if e.opts.enabled[r.Name()] && !e.opts.disabled[r.Name()] {
-			out = append(out, r)
+	if set == withRules {
+		for _, r := range rules.All() {
+			if e.level(r.Name()) != LevelDisabled {
+				out = append(out, r)
+			}
 		}
 	}
 

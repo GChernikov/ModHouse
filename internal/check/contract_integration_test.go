@@ -20,7 +20,7 @@ func TestPublicContract(t *testing.T) {
 	c := newConsistencyEnv(t)
 	c.opts = append(c.opts,
 		engine.WithLayers(engine.Layers{Order: []string{"core", "mart"}, Public: []string{"mart"}}),
-		engine.EnableRules("public_contract"))
+		engine.WithRuleLevel("public_contract", engine.LevelError))
 	table := "CREATE TABLE IF NOT EXISTS t@on (id UInt64, name String, amount UInt32) ENGINE = MergeTree ORDER BY id"
 	base := t.TempDir()
 	c.write(t, base, map[string]string{

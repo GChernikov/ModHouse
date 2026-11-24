@@ -50,7 +50,7 @@ var shop = map[string]string{
 func TestValidate(t *testing.T) {
 	cfg := project(t, shop)
 	code, out, errOut := run(t, "--config", cfg, "validate")
-	if code != cli.ExitCodeOK || !strings.Contains(out, "0 violation(s) in 2 module(s)") {
+	if code != cli.ExitCodeOK || !strings.Contains(out, "0 error(s), 0 warning(s) in 2 module(s)") {
 		t.Fatalf("exit %d\n%s%s", code, out, errOut)
 	}
 

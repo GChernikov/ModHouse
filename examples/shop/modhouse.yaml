@@ -49,12 +49,15 @@ naming:
 layers:
   standard: recommended
 
-# Model checks, off by default: those this example passes. Others are listed in
-# docs/spec/CONFIG.md (raw_retention, stream_errors, public_documented, …).
+# The rules of the data model are disabled by default: this example turns on those it
+# passes, naming and layer_order for the patterns and layers above. The others are
+# listed in docs/spec/CONFIG.md (stream_errors, public_documented, …).
 rules:
-  aggregate_target: {enabled: true}
-  stream_consumed: {enabled: true}
-  raw_single_writer: {enabled: true}
-  single_writer: {enabled: true}
-  forbidden_names: {enabled: true}
-  unread_objects: {enabled: true}
+  naming: error
+  layer_order: error
+  aggregate_target: error
+  stream_consumed: error
+  raw_single_writer: error
+  single_writer: error
+  forbidden_names: error
+  unread_objects: error

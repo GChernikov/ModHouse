@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -58,11 +59,10 @@ func TestGolden(t *testing.T) {
 					"RabbitMQ": "rmq_*", "Distributed": "dist_*",
 				}}
 			}
-			rules := Builtin()
-			if name != "schema_lock" {
-				rules = withoutLock()
+			rules := withoutLock()
+			if name == "schema_lock" {
+				rules = append(ProjectErrors(), All()...)
 			}
-			rules = append(ProjectErrors(), rules...)
 			if name == "layers" {
 				// Layers with raw by prefix and the others by the layer of the module,
 				// mart refusing raw, the naming standard (the layer is read after the
@@ -75,7 +75,6 @@ func TestGolden(t *testing.T) {
 				}
 				c.Naming = project.NamingStandards["recommended"]
 				c.Params = map[string]map[string]any{"raw_retention": {"min": "7 DAY"}}
-				rules = append(rules, Optional()...)
 			}
 			got := format(Run(c, rules)) + formatNotes(c.Notes())
 
@@ -114,10 +113,10 @@ func formatNotes(notes []string) string {
 	return b.String()
 }
 
-// withoutLock are the built-in rules except schema_lock.
+// withoutLock are the project errors and the rules except schema_lock, every level.
 func withoutLock() []Rule {
 	var out []Rule
-	for _, r := range Builtin() {
+	for _, r := range append(ProjectErrors(), All()...) {
 		if r.Name() != "schema_lock" {
 			out = append(out, r)
 		}
@@ -180,7 +179,7 @@ func TestSelection(t *testing.T) {
 		"c/migrations/20260101000001_z.sql": file("SELECT '${C}'"),
 	})
 	c := &Context{Project: p, Policies: project.DefaultPolicies(), Selected: map[string]bool{"a": true}}
-	vs := Run(c, Builtin())
+	vs := Run(c, withoutLock())
 	got := make([]string, 0, len(vs))
 	for _, v := range vs {
 		got = append(got, v.Rule+" "+v.Path)
@@ -283,14 +282,67 @@ func TestAlterOfTemplatedObject(t *testing.T) {
 
 func TestBuiltinNamesUnique(t *testing.T) {
 	seen := make(map[string]bool)
-	for _, r := range append(Builtin(), Optional()...) {
+	for _, r := range append(ProjectErrors(), All()...) {
 		if seen[r.Name()] {
 			t.Fatalf("duplicate rule %s", r.Name())
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 31 {
+	if len(seen) != 33 {
 		t.Fatalf("got %d rules", len(seen))
+	}
+	for name := range defaultLevels {
+		if !seen[name] && name != project.RuleLayerDependencies {
+			t.Errorf("default level of an unknown rule %s", name)
+		}
+	}
+}
+
+// A violation has the level of its rule: always error for a project error, the level
+// of the project, else the default; a warning says so when printed.
+func TestLevels(t *testing.T) {
+	p := load(t, fstest.MapFS{
+		"m/migrations/20260101000000_x.sql": file("SELECT '${A}'"),
+		"m/schema/t.sql":                    file("CREATE TABLE t (id UInt8) ENGINE = Memory"),
+	})
+	c := &Context{Project: p, Levels: map[string]Level{"idempotent_ddl": LevelWarning}}
+	got := map[string]Level{}
+	for _, v := range Run(c, withoutLock()) {
+		got[v.Rule] = v.Level
+		if v.Rule == "idempotent_ddl" && !strings.Contains(v.String(), ": warning: ") {
+			t.Errorf("printed %q", v)
+		}
+	}
+	want := map[string]Level{"variables": LevelError, "idempotent_ddl": LevelWarning}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// TestUnclosed: a quote, a quoted identifier, a heredoc or a block comment cut by the
+// end of the file is a project error; closed ones, nested comments and a line comment
+// at the end are not.
+func TestUnclosed(t *testing.T) {
+	p := load(t, fstest.MapFS{
+		"m/migrations/20260101000000_q.sql":  file("SELECT 1;\nSELECT 'it''s"),
+		"m/migrations/20260101000001_i.sql":  file("SELECT `x"),
+		"m/migrations/20260101000002_h.sql":  file("SELECT $a$x$"),
+		"m/migrations/20260101000003_c.sql":  file("SELECT 1 /* a /* b */"),
+		"m/migrations/20260101000004_ok.sql": file("SELECT 'a\\'' , `b`, $a$x$a$, \"c\" /* a /* b */ */ -- end"),
+	})
+	vs := Run(&Context{Project: p}, []Rule{unclosedQuoteOrComment{}})
+	got := make([]string, 0, len(vs))
+	for _, v := range vs {
+		got = append(got, fmt.Sprintf("%s:%d %s", path.Base(v.Path), v.Line, v.Message))
+	}
+	want := []string{
+		"20260101000000_q.sql:2 unclosed quote: 'it''s runs to the end of the file",
+		"20260101000001_i.sql:1 unclosed quote: `x runs to the end of the file",
+		"20260101000002_h.sql:1 unclosed quote: $a$x$ runs to the end of the file",
+		"20260101000003_c.sql:1 unclosed comment: /* a /* b */ runs to the end of the file",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
 	}
 }
 

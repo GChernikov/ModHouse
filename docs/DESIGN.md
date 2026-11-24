@@ -27,7 +27,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Migration order | linear per module: out-of-order pending migration → `install` fails (`--allow-out-of-order` for dev); `migration_order` rule in CI; `migration rebase` to fix (as Atlas) |
 | Section markers | `-- +modhouse up` / `down`, optional (a file without them is all Up); `+goose` still read, not mixed in one file; a malformed marker is a project error (MODULE_FORMAT, "SQL file processing") |
 | Views, dictionaries, reference data | `schema/` plus a migration with `CREATE OR REPLACE`; small reference data a view over `VALUES` in `schema/` |
-| Validation rules | built-in, toggled in config; a project's own rules as configuration in v0.2 (ROADMAP, "Own rules"), not Go code |
+| Validation rules | built-in: project errors always checked, rules with one level each (error, warning, disabled) in config; a project's own rules as configuration in v0.2 (ROADMAP, "Own rules"), not Go code |
 | Company conventions | not in the library; configuration in the consuming repo, recipes in examples |
 | Down migrations | optional `Down` sections; `rollback` / `reapply` only where `allow_rollback: true` (set per environment by the consuming project; default false) — v0.1 |
 | Auto-generated migrations | not supported |
@@ -103,37 +103,51 @@ Guards:
 
 ### Validation rules
 
-Static (no database). The first row is a **project error**: always checked, no
-settings (naming one under `rules:` is a config error); the rest are rules, configurable.
+Static (no database), of two kinds ([spec/CONFIG.md](spec/CONFIG.md), "Rules").
 
-| Rule | Checks |
+A **project error** is what is certain to fail or to give a wrong result: always
+checked, no settings (naming one under `rules:` is a config error). `validate`, `check`,
+`plan`, `install`, `adopt` and `reapply` stop on one before any change; only the
+selected modules and their dependencies are checked, so a broken optional module does
+not stop the deploy of another. "Certain" is strict: what the server can execute is a
+rule.
+
+| Project error | Checks |
 |---|---|
-| `section_markers` (project error) | the section markers of every SQL file are well formed: a mistyped `-- +goose Down` would run Down as Up (MODULE_FORMAT, "SQL file processing") |
+| `section_markers` | the section markers of every SQL file are well formed: a mistyped `-- +goose Down` would run Down as Up (MODULE_FORMAT, "SQL file processing") |
+| `unclosed_quote_or_comment` | no string, quoted identifier, heredoc or block comment of an SQL file runs to its end: the server would fail the statement in the middle of a deploy (code 62) |
 | `module_graph` | unknown dependencies, cycles, duplicate module names |
-| `module_visibility` | nobody depends on a `private` module |
 | `schema_lock` | `schema.lock` of a module lists every object of its schema files and nothing else (run `schema refresh`) |
 | `migration_names` | migration file naming |
 | `unique_versions` | migration versions globally unique |
 | `migration_aliases` | an alias of a migration is one word, written once, unique in the project (MODULE_FORMAT.md, "Aliases") |
-| `migration_order` | with `--base-ref`: migrations added since the ref are newer than the module's latest migration at the ref |
 | `file_object_name` | schema file contains `CREATE ...` (any kind) of the object named by the file; the name can be a file name everywhere |
-| `unique_object_names` | an object name is declared once: one module, one file, no case-only twin, not a state table |
-| `naming` | names match the pattern of `naming` in the config for their engine, else role (stream, raw), else kind, after the module prefix; a name with the pattern of something the object is not is refused; the built-in standard (`recommended`) or own patterns (nothing without patterns; not applied to the base of a scratch install) |
-| `hidden_password` | no `PASSWORD '[HIDDEN]'` in SQL files: what the server shows instead of a password, written by the dump of a live database |
-| `alter_of_templated_object` | with `--base-ref`: an object the new migrations change, with a placeholder in its history, is defined by one full `CREATE` (renamed at most) that `schema refresh` can write as its file ([Schema refresh](#schema-refresh)) |
-| `one_view_per_stream` | a lazy streaming source (Kafka, FileLog, S3Queue, …: `graph.streaming_engines`) is read by at most one materialized view, by the `fires_on` edges of `schema.lock`: the source reads as soon as one view is ready, so the views created later miss a backlog on a fresh install, and a view dropped and re-created by a migration misses what the others consume meanwhile ([Order](#order); read it with one view into a table, attach the others to that table). Not `single_consumer`: built in and on by default, about the timing of streams, not about layers |
-| `rename_of_view_source` | with `--base-ref`: the migrations added since the ref do not `RENAME TABLE` a table that materialized views fire on (`fires_on` of `schema.lock` at the ref or now): up to 26.3 the views stay with the name, on 26.10 neither table fires them and the inserts are lost with no error (SERVER_FACTS addendum 2026-11-10); `EXCHANGE TABLES` / `CREATE OR REPLACE TABLE` keep the views at the name. A view created on a table and the table renamed within the new migrations is not seen (the lock knows the names of now) |
-| `materialize_after_add` | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table whose schema file a policy exempts from the rule is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
-| `no_set` | no `SET` statement in SQL files: statements go one by one through a connection pool, a session setting would not reliably reach the next statement and could leak into later queries (ROADMAP, "Hardening follow-ups") |
 | `module_prefix` | objects of a prefixed module start with the prefix |
-| `no_foreign_writes` | migrations do not `ALTER` / `DROP` / `TRUNCATE` / `RENAME` / `INSERT INTO` / `CREATE ... TO` objects of other modules |
-| `on_cluster` | statements of schema files whose verb accepts `ON CLUSTER` have it (cluster topology; exemptions by policy; verbs pinned by a test against the server, clause found by the lexer) |
-| `idempotent_ddl` | `CREATE` / `DROP` of tables, MVs, dictionaries and `ALTER ... ADD/DROP COLUMN, INDEX, PROJECTION` use `IF [NOT] EXISTS` |
-| `external_engines_tagged` | objects with external engines are tagged `external` (by a policy or a group) |
 | `variables` | every `${VAR}` well-formed and defined |
-| `layer_order` | with `layers` in the config: an object reads only the layers its own may read (its own and earlier ones, or `reads`), by the references of `schema.lock` the server confirmed; the layer from the role (source, sink, pass-through: from the engine and the confirmed writes), the confirmed target of a view, the layer prefix after the kind prefix, or the module (`layer:`); unconfirmed references skipped with a note (docs/research/DWH_LAYERS.md) |
+| `unique_object_names` | an object name is declared once: one module, one file, no case-only twin, not a state table |
+| `no_set` | no `SET` statement in SQL files: statements go one by one through a connection pool, a session setting would not reliably reach the next statement and could leak into later queries (ROADMAP, "Hardening follow-ups") |
 
-Model checks (static from `schema.lock`, off by default, turned on in `rules:`; CONFIG.md
+A **rule** is everything else. It has one setting, its `level`: `error` fails
+`validate` and `check`, `warning` is reported and does not fail them, `disabled` turns
+it off. Rules never run in `install` or another command that changes the database, so a
+rule never stops a deploy.
+
+| Rule | Default level | Checks |
+|---|---|---|
+| `migration_order` | error | with `--base-ref`: migrations added since the ref are newer than the module's latest migration at the ref |
+| `on_cluster` | error | statements of schema files whose verb accepts `ON CLUSTER` have it (cluster topology; exemptions by policy; verbs pinned by a test against the server, clause found by the lexer) |
+| `idempotent_ddl` | error | `CREATE` / `DROP` of tables, MVs, dictionaries and `ALTER ... ADD/DROP COLUMN, INDEX, PROJECTION` use `IF [NOT] EXISTS` |
+| `hidden_password` | error | no `PASSWORD '[HIDDEN]'` in SQL files: what the server shows instead of a password, written by the dump of a live database |
+| `alter_of_templated_object` | error | with `--base-ref`: an object the new migrations change, with a placeholder in its history, is defined by one full `CREATE` (renamed at most) that `schema refresh` can write as its file ([Schema refresh](#schema-refresh)) |
+| `rename_of_view_source` | error | with `--base-ref`: the migrations added since the ref do not `RENAME TABLE` a table that materialized views fire on (`fires_on` of `schema.lock` at the ref or now): up to 26.3 the views stay with the name, on 26.10 neither table fires them and the inserts are lost with no error (SERVER_FACTS addendum 2026-11-10); `EXCHANGE TABLES` / `CREATE OR REPLACE TABLE` keep the views at the name. A view created on a table and the table renamed within the new migrations is not seen (the lock knows the names of now) |
+| `materialize_after_add` | warning | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table whose schema file a policy exempts from the rule is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
+| `one_view_per_stream` | warning | a lazy streaming source (Kafka, FileLog, S3Queue, …: `graph.streaming_engines`) is read by at most one materialized view, by the `fires_on` edges of `schema.lock`: the source reads as soon as one view is ready, so the views created later miss a backlog on a fresh install, and a view dropped and re-created by a migration misses what the others consume meanwhile ([Order](#order); read it with one view into a table, attach the others to that table) |
+| `naming` | disabled | names match the pattern of `naming` in the config for their engine, else role (stream, raw), else kind, after the module prefix; a name with the pattern of something the object is not is refused; the built-in standard (`recommended`) or own patterns (nothing without patterns; not applied to the base of a scratch install) |
+| `layer_order` | disabled | with `layers` in the config: an object reads only the layers its own may read (its own and earlier ones, or `reads`), by the references of `schema.lock` the server confirmed; the layer from the role (source, sink, pass-through: from the engine and the confirmed writes), the confirmed target of a view, the layer prefix after the kind prefix, or the module (`layer:`); unconfirmed references skipped with a note (docs/research/DWH_LAYERS.md) |
+| `module_visibility` | v0.2 | nobody depends on a `private` module |
+| `no_foreign_writes` | v0.2 | migrations do not `ALTER` / `DROP` / `TRUNCATE` / `RENAME` / `INSERT INTO` / `CREATE ... TO` objects of other modules |
+
+Model checks (static from `schema.lock`, disabled by default, turned on in `rules:`; CONFIG.md
 "Rules"): `aggregate_target`, `stream_consumed`, `raw_single_writer`, `single_writer`,
 `forbidden_names`, `unread_objects`, `raw_retention`, `stream_errors`,
 `public_documented`, `public_tested`; `public_contract` runs in `check consistency`
@@ -142,12 +156,8 @@ find a reference: what they use of an object is what the server told `schema ref
 (kind, engine, confirmed references, `aggregates`, `table_functions`) or a clause of its
 canonical DDL (TTL, engine settings, COMMENT).
 
-Database-level (run by `modhouse test` after install):
-
-| Rule | Checks |
-|---|---|
-| `layer_dependencies` | objects read only from own module and declared dependencies |
-| `single_consumer` (opt-in, parameterised) | a source table matching a pattern / tag feeds at most one MV or RMV |
+Database-level (run by `modhouse test` after install): `layer_dependencies` (default
+level error), objects read only from own module and declared dependencies.
 
 Validation is deterministic (topological order, name tie-breaker), collects all
 violations, honours `--module`. Rule names are the identifiers used in `modhouse.yaml`
@@ -692,8 +702,8 @@ Checks are of two kinds, and the boundaries follow them:
   (`internal/project`: modules, files; SQL parsed by `sqlfile`) only; no database, no
   migrator, not even the loader — the model is owned by `project`, not by whoever reads
   it from disk.
-- **Database-level** (`modtest`: smoke, contracts, scenarios, layer dependencies,
-  `single_consumer`; `check`: consistency; `verify`): read the **live ClickHouse catalog** through
+- **Database-level** (`modtest`: smoke, contracts, scenarios, layer dependencies;
+  `check`: consistency; `verify`): read the **live ClickHouse catalog** through
   `internal/ddl` — e.g. layer dependencies are the object graph of the installed
   database (a scan of the DDL the server prints; TESTS_FORMAT.md), not of the project's
   SQL files — and compare it with the project model

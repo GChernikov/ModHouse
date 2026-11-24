@@ -3,7 +3,7 @@
 package engine_test
 
 import (
-	"strings"
+	"slices"
 	"testing"
 	"testing/fstest"
 
@@ -11,10 +11,10 @@ import (
 	"github.com/gchernikov/modhouse/internal/engine"
 )
 
-// TestScratchBaseIgnoresNaming: the scratch install of check consistency installs the
-// base without rule naming, which was turned on after the base named its objects (the
-// view orders_view, renamed v_orders by a migration since); the head is checked by it.
-func TestScratchBaseIgnoresNaming(t *testing.T) {
+// TestInstallRunsNoRules: rules never stop an install, a scratch one included: the base
+// named its view before rule naming was turned on (orders_view, renamed v_orders by a
+// migration since), and a head against naming installs too; lint reports it.
+func TestInstallRunsNoRules(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
 	ctx := t.Context()
@@ -30,29 +30,31 @@ func TestScratchBaseIgnoresNaming(t *testing.T) {
 		"m/migrations/20260101000000_init.sql":   file("SELECT 1"),
 		"m/migrations/20260102000000_rename.sql": file(env.SQL("RENAME TABLE orders_view TO v_orders@on")),
 	}
-	install := func(fsys fstest.MapFS) error {
+	newEngine := func(fsys fstest.MapFS) *engine.Engine {
 		opts := []engine.Option{
 			engine.WithAppliedBy("test"),
 			engine.WithNaming(engine.Naming{Kinds: map[string]string{"view": "v_*"}}),
+			engine.WithRuleLevel("naming", engine.LevelError),
 		}
 		if env.IsCluster() {
 			opts = append(opts, engine.WithTopology(engine.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
 		}
-		eng, err := engine.New(chtest.Database(t, env), fsys, opts...) //nolint:contextcheck // lives as long as the test
+		eng, err := engine.New(chtest.Database(t, env), fsys, opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		return eng.InstallScratch(ctx, engine.BaseFS(base))
+		return eng
 	}
-	if err := install(head); err != nil {
+	if err := newEngine(head).InstallScratch(ctx, engine.BaseFS(base)); err != nil {
 		t.Fatalf("a base named before naming: %v", err)
 	}
-	bad := fstest.MapFS{
-		"m/schema/orders_view.sql":             view("orders_view"),
-		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
-	}
-	if err := install(bad); err == nil || !strings.Contains(err.Error(), "install HEAD") {
+	bad := newEngine(base)
+	if err := bad.InstallScratch(ctx); err != nil {
 		t.Fatalf("a head against naming: %v", err)
+	}
+	rep, err := bad.Validate(ctx)
+	if err != nil || !slices.ContainsFunc(rep.Violations, func(v engine.Violation) bool { return v.Rule == "naming" }) {
+		t.Fatalf("lint of a head against naming: %+v %v", rep, err)
 	}
 }

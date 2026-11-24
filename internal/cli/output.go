@@ -40,7 +40,8 @@ func printValidation(w io.Writer, rep *engine.ValidationReport) {
 	for _, n := range rep.Notes {
 		fprintf(w, "note: %s\n", n)
 	}
-	fprintf(w, "%d violation(s) in %d module(s)\n", len(rep.Violations), len(rep.Modules))
+	errs := rep.Errors()
+	fprintf(w, "%d error(s), %d warning(s) in %d module(s)\n", errs, len(rep.Violations)-errs, len(rep.Modules))
 }
 
 // printObjects prints the explained objects of a module (plan --explain).

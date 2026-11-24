@@ -127,19 +127,15 @@ layers:                  # optional; rule layer_order and the model checks (noth
   external:              # objects of other databases (path.Match on db.name) → layer;
     <pattern>: string    # default: the first layer
 
-rules:                   # optional; per rule: enabled + params
-  <rule_name>:
-    enabled: bool
+rules:                   # optional; per rule: its level, and its parameters if it has some
+  <rule_name>: error|warning|disabled   # short form: only the level
+  <rule_name>:                          # full form: the level next to the parameters
+    level: error|warning|disabled       # default: the default level of the rule
     # rule-specific params: only the model checks have some (below); any other key is an
     # error; e.g.:
   raw_retention:
-    enabled: true
+    level: error
     min: "7 DAY"
-  single_consumer:       # v0.2
-    enabled: true
-    sources:             # name patterns (glob) and/or tags
-      names: ["raw_*"]
-      tags: []
 
 module_sets:             # v0.2; an error when set in v0.1 (--module list, may be built from env)
   <set_name>: [module]
@@ -244,24 +240,36 @@ project tables that a migration may recreate, `{uuid}` is the safer path
 
 ### Rules
 
-Built-in rule names (see MODULE_FORMAT.md and TESTS_FORMAT.md): `module_graph`,
-`schema_lock`, `migration_names`, `unique_versions`, `migration_aliases`, `migration_order`, `file_object_name`,
-`module_prefix`, `on_cluster`, `idempotent_ddl`, `variables`, `unique_object_names`, `no_set`, `naming`, `hidden_password`,
-`alter_of_templated_object`, `one_view_per_stream`, `rename_of_view_source`, `materialize_after_add`,
-`layer_order`, the model checks (below), `no_foreign_writes`,
-`module_visibility`, `external_engines_tagged`, `layer_dependencies`, `single_consumer`.
+Two kinds of checks (docs/DESIGN.md, "Validation rules"):
 
-All are enabled by default except `single_consumer` (needs parameters). `on_cluster` is
-active only in cluster topology. `migration_order`, `alter_of_templated_object`,
-`rename_of_view_source` and `materialize_after_add` run only with `validate --base-ref` (and `modhouse check`).
-`naming` checks nothing without `naming` patterns, and not the base revision of a scratch
-install (`check consistency`, `schema refresh`). `one_view_per_stream` reads the
-`fires_on` edges of `schema.lock` (nothing for a module without one).
-`layer_dependencies` is run by `modhouse test`; `enabled: false` drops its cases. A rule
-name that is not built in is a config error, and so is `enabled: true` for a v0.2 rule (they may be turned off already) and a
-key other than `enabled` under a built-in rule.
-`schema_lock` off lets `install` order a module without `schema.lock` by the references
-of its schema files (as the scratch install of `schema refresh` does), unproven.
+- **Project errors**: what is certain to fail or to give a wrong result. They have no
+  settings: `validate`, `check`, `plan`, `install`, `adopt` and `reapply` stop on one
+  before any change, and naming one under `rules:` is a config error. Only the selected
+  modules and their dependencies are checked. They are `section_markers`,
+  `unclosed_quote_or_comment`, `module_graph`, `schema_lock`, `migration_names`,
+  `unique_versions`, `migration_aliases`, `file_object_name`, `module_prefix`,
+  `variables`, `unique_object_names` and `no_set` (MODULE_FORMAT.md).
+- **Rules**: everything else. Each has one setting, its `level`: `error` fails
+  `validate` and `check` (exit 2), `warning` is reported and does not fail them,
+  `disabled` turns it off (not `off`: YAML 1.1 tools read it as `false`). Rules never
+  run in `install` or another command that changes the database, so they never stop a
+  deploy.
+
+| Default level | Rules |
+|---|---|
+| `error` | `migration_order`, `on_cluster`, `idempotent_ddl`, `hidden_password`, `alter_of_templated_object`, `rename_of_view_source`, `layer_dependencies` |
+| `warning` | `materialize_after_add`, `one_view_per_stream` |
+| `disabled` | the data model, turned on by a project: `naming`, `layer_order` and the model checks (below) |
+
+`on_cluster` is active only in cluster topology. `migration_order`,
+`alter_of_templated_object`, `rename_of_view_source` and `materialize_after_add` run only
+with `validate --base-ref` (and `modhouse check`). `naming` checks nothing without
+`naming` patterns. `one_view_per_stream` reads the `fires_on` edges of `schema.lock`
+(nothing for a module without one). `layer_dependencies` is run by `modhouse test`;
+`disabled` drops its cases. `no_foreign_writes` and `module_visibility` are not
+implemented yet: only `disabled` is accepted for them. A rule name that is not built in,
+a level other than the three and a key other than `level` and the rule's parameters are
+config errors; `enabled` is refused with the hint to use `level`.
 
 **Layers** (`layers`, docs/research/DWH_LAYERS.md). The layer of an object comes from
 what the server told `schema refresh` (`schema.lock`) and from its name:
@@ -282,7 +290,7 @@ what the server told `schema refresh` (`schema.lock`) and from its name:
    literal prefix of its kind's naming pattern (`v_stg_orders` → `stg_`, `mv_raw_orders`
    → `raw_`), else the layer of its module (`module.yaml` `layer`), else none.
 
-`layer_order` (on by default, nothing without `layers`): an object reads only the layers
+`layer_order` (disabled by default, nothing without `layers`): an object reads only the layers
 `reads` allows its own — by default its own and every earlier one in `order`. Its reads
 are the references of `schema.lock` the server confirmed of kind `ref`, `fires_on`,
 `dict`, `join_get`, `source`, `depends_on`, a table function (`table_functions`; the
@@ -291,8 +299,8 @@ target is not a read (an incremental view reads what it wrote). References the s
 did not confirm are skipped and named in a note of `validate`. An object without a layer
 is not checked, or a violation with `require: true`.
 
-**Model checks** — built in, off by default, each turned on with `enabled: true` (a
-value may come from env: `enabled: "${MODHOUSE_MODEL_CHECKS}"`). They read `schema.lock`
+**Model checks** — built in, disabled by default, each turned on with a level (a value
+may come from env: `aggregate_target: "${MODHOUSE_MODEL_CHECKS}"`). They read `schema.lock`
 (modules without one are not checked) and the configuration:
 
 | Rule | Checks | Parameters (default) |
@@ -308,16 +316,6 @@ value may come from env: `enabled: "${MODHOUSE_MODEL_CHECKS}"`). They read `sche
 | `public_documented` | a table, view or dictionary of a public layer has a `COMMENT`, and each of its columns too | `columns` (`true`) |
 | `public_tested` | a table, view or dictionary of a public layer has a contract (`tests/contracts/*.yaml`, `table:`) | — |
 | `public_contract` | `modhouse check` (`check consistency`): a public object keeps its columns — none dropped or renamed, no type changed except to `Nullable(T)`, to or from `LowCardinality(T)` or a change in `allow` — and is not dropped, unless a migration added since the base marks it: `-- +modhouse breaking <object>[, <object>…]: <reason>`; read from `system.columns` of the base, installed before the migrations, and of the fresh install | `allow`: `"<from> -> <to>"` type patterns (path.Match), e.g. `"UInt32 -> UInt64"` |
-
-Release: v0.1 — `module_graph`, `schema_lock`, `migration_names`, `unique_versions`,
-`migration_aliases`, `migration_order`, `file_object_name`, `module_prefix`, `on_cluster`, `idempotent_ddl`,
-`variables`, `unique_object_names`, `no_set`, `naming`, `hidden_password`, `alter_of_templated_object`,
-`one_view_per_stream`, `rename_of_view_source`, `materialize_after_add`, `layer_order`, the model checks
-(`aggregate_target`, `stream_consumed`, `raw_single_writer`, `single_writer`, `forbidden_names`,
-`unread_objects`, `raw_retention`, `stream_errors`, `public_documented`, `public_tested`,
-`public_contract`), `layer_dependencies` (database-level, run by `test`).
-v0.2 — `no_foreign_writes`, `module_visibility`, `external_engines_tagged`,
-`single_consumer`.
 
 ### Module selection
 

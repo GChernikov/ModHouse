@@ -46,6 +46,16 @@ func DefaultPolicies() []Policy { return project.DefaultPolicies() }
 // Violation is a finding of a validation rule.
 type Violation = rules.Violation
 
+// RuleLevel is what a violation of a rule does (rules.Level).
+type RuleLevel = rules.Level
+
+// The levels of a rule.
+const (
+	LevelError    = rules.LevelError
+	LevelWarning  = rules.LevelWarning
+	LevelDisabled = rules.LevelDisabled
+)
+
 // ValidationReport is the result of Validate.
 type ValidationReport struct {
 	// Modules are the checked modules in install order.
@@ -56,8 +66,20 @@ type ValidationReport struct {
 	Notes []string `json:"notes,omitempty"`
 }
 
-// OK reports whether there are no violations.
-func (r *ValidationReport) OK() bool { return len(r.Violations) == 0 }
+// OK reports whether no violation is an error (warnings do not fail).
+func (r *ValidationReport) OK() bool { return r.Errors() == 0 }
+
+// Errors returns the number of violations that are errors.
+func (r *ValidationReport) Errors() int {
+	n := 0
+	for _, v := range r.Violations {
+		if v.Level != LevelWarning {
+			n++
+		}
+	}
+
+	return n
+}
 
 // Mode is the state of the database found by Plan / Install.
 type Mode string

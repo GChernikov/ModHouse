@@ -407,6 +407,10 @@ Applied to every `.sql` file (schema, migrations) before execution:
    `statement begin` without its `end` (or the reverse, or a section marker inside a
    block). Read as text, each of these would run the statements of Down as Up. Ordinary
    comments that merely contain the words are left alone.
+
+   **An unclosed quote or comment is a project error** too (`unclosed_quote_or_comment`):
+   a string, a quoted identifier, a heredoc (`$tag$…$tag$`) or a block comment that runs
+   to the end of the file would fail in the middle of a deploy (code 62).
 3. **Statement terminator.** The last statement of a section needs no `;`.
 
 Statements are split as the server reads them (`;` outside literals and comments —

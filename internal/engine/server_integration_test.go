@@ -82,7 +82,7 @@ func TestPreflightMissingGrant(t *testing.T) {
 	if f.env.IsCluster() {
 		topo.Cluster = "{cluster}"
 	}
-	eng, err := engine.New(conn, f.fs, engine.WithTopology(topo), engine.DisableRules("schema_lock"))
+	eng, err := engine.New(conn, f.fs, engine.WithTopology(topo), engine.SkipProjectErrors("schema_lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestUnknownCluster(t *testing.T) {
 	f := newFixture(t)
 	f.fs = fstest.MapFS{"m/migrations/20260101000000_x.sql": file("SELECT 1")}
 	eng, err := engine.New(f.db, f.fs, engine.WithTopology(engine.Topology{Cluster: "no_such_cluster"}),
-		engine.DisableRules("schema_lock"))
+		engine.SkipProjectErrors("schema_lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestUnknownCluster(t *testing.T) {
 	}
 	// A cluster built from macros is expanded first; an undefined macro is named.
 	eng, err = engine.New(f.db, f.fs, engine.WithTopology(engine.Topology{Cluster: "{no_such_macro}_x"}),
-		engine.DisableRules("schema_lock"))
+		engine.SkipProjectErrors("schema_lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestPreflightReplicatedDatabase(t *testing.T) {
 	u.Path = "/" + db
 	conn := chtest.Open(t, chtest.Env{DSN: u.String()})
 	eng, err := engine.New(conn, f.fs, engine.WithTopology(engine.Topology{Cluster: "{cluster}"}),
-		engine.DisableRules("schema_lock"))
+		engine.SkipProjectErrors("schema_lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestSetRefused(t *testing.T) {
 	if _, err := f.engine(t).Install(t.Context()); !errors.As(err, &ve) || ve.Violations[0].Rule != "no_set" {
 		t.Fatalf("want a no_set violation, got %v", err)
 	}
-	_, err := f.engine(t, engine.DisableRules("no_set")).Install(t.Context())
+	_, err := f.engine(t, engine.SkipProjectErrors("no_set")).Install(t.Context())
 	if !errors.Is(err, engine.ErrSet) || !strings.Contains(err.Error(), "a/schema/01_table/lc.sql: line 1") {
 		t.Fatalf("want the SET refused, got %v", err)
 	}
@@ -201,7 +201,7 @@ func TestDumpIndependentOfProfile(t *testing.T) {
 	if f.env.IsCluster() {
 		topo.Cluster = "{cluster}"
 	}
-	eng, err := engine.New(conn, f.fs, engine.WithTopology(topo), engine.DisableRules("schema_lock"))
+	eng, err := engine.New(conn, f.fs, engine.WithTopology(topo), engine.SkipProjectErrors("schema_lock"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -28,6 +28,42 @@ func (sectionMarkers) Check(c *Context) []Violation {
 	return out
 }
 
+// unclosedQuoteOrComment: no string, quoted identifier or block comment of an SQL file
+// runs to its end, where the server would fail it in the middle of a deploy (code 62).
+type unclosedQuoteOrComment struct{}
+
+func (unclosedQuoteOrComment) Name() string { return "unclosed_quote_or_comment" }
+
+func (unclosedQuoteOrComment) Check(c *Context) []Violation {
+	var out []Violation
+	for _, m := range c.Project.Modules {
+		for _, f := range m.SQLFiles() {
+			t, ok := sqlfile.Unclosed(string(f.Content))
+			if !ok {
+				continue
+			}
+			what := "quote"
+			if t.Kind == sqlfile.Comment {
+				what = "comment"
+			}
+			out = append(out, Violation{Module: m.Name, Path: f.Path, Line: t.Line, Message: fmt.Sprintf(
+				"unclosed %s: %s runs to the end of the file", what, firstLine(t.Text))})
+		}
+	}
+
+	return out
+}
+
+// firstLine returns the first line of s, cut to 40 characters.
+func firstLine(s string) string {
+	s, _, _ = strings.Cut(s, "\n")
+	if r := []rune(s); len(r) > 40 {
+		s = string(r[:40]) + "…"
+	}
+
+	return s
+}
+
 // onCluster: in cluster topology every statement of a schema file whose verb accepts
 // ON CLUSTER has it.
 type onCluster struct{}

@@ -68,14 +68,14 @@ func IsFinding(err error) bool {
 	return errors.As(err, &f)
 }
 
-// ValidationError is returned by operations that validate first when there are
-// violations.
+// ValidationError is returned by the operations that change the database when the
+// project has project errors (the rules never stop them).
 type ValidationError struct {
 	Violations []Violation
 }
 
 func (e *ValidationError) Error() string {
-	return fmt.Sprintf("validation failed: %d violation(s)", len(e.Violations))
+	return fmt.Sprintf("%d project error(s), nothing was changed", len(e.Violations))
 }
 
 func (*ValidationError) finding() {}

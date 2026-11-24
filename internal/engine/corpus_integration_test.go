@@ -276,7 +276,7 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 
 	// The history of the schema was written without the policy of modhouse: its
 	// migrations are not idempotent (a team taking it over keeps them).
-	opts := append([]engine.Option{engine.DisableRules("idempotent_ddl")}, s.options...)
+	opts := append([]engine.Option{engine.WithRuleLevel("idempotent_ddl", engine.LevelDisabled)}, s.options...)
 	install := func(t *testing.T, db *sql.DB, fsys fstest.MapFS) *engine.Engine {
 		t.Helper()
 

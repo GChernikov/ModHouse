@@ -54,7 +54,7 @@ func (e *Engine) begin(ctx context.Context, opts []RunOption, validate validatio
 	if err != nil {
 		return nil, err
 	}
-	rep, err := e.validate(p, ro)
+	rep, err := e.validate(p, ro, projectErrorsOnly)
 	if err != nil {
 		return nil, err
 	}

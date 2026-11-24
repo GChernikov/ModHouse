@@ -89,10 +89,22 @@ func TestValidateSelection(t *testing.T) {
 	}
 }
 
-func TestDisabledRules(t *testing.T) {
-	rep := validate(t, project(), []engine.Option{engine.DisableRules("variables")})
-	if len(rep.Violations) != 0 {
-		t.Fatalf("violations %v", rulesOf(rep))
+// An error fails the validation, a warning is reported and does not, a disabled rule
+// does not run.
+func TestRuleLevels(t *testing.T) {
+	fsys := fstest.MapFS{"m/schema/t.sql": file("CREATE TABLE t (id UInt8) ENGINE = Memory")}
+	skip := engine.SkipProjectErrors("schema_lock")
+	for level, want := range map[engine.RuleLevel]struct {
+		n  int
+		ok bool
+	}{"": {1, false}, engine.LevelWarning: {1, true}, engine.LevelDisabled: {0, true}} {
+		rep := validate(t, fsys, []engine.Option{skip, engine.WithRuleLevel("idempotent_ddl", level)})
+		if level == "" {
+			rep = validate(t, fsys, []engine.Option{skip})
+		}
+		if len(rep.Violations) != want.n || rep.OK() != want.ok {
+			t.Errorf("level %q: violations %v, OK %v", level, rulesOf(rep), rep.OK())
+		}
 	}
 }
 

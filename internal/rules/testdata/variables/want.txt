@@ -1,4 +1,5 @@
 m/migrations/20260101000000_x.sql:1: [variables] variable ${UNDEFINED} is not defined in vars
 m/migrations/20260101000000_x.sql:2: [variables] malformed placeholder "${A:-default}": use ${NAME} with NAME matching ^[A-Z][A-Z0-9_]*$
 m/migrations/20260101000000_x.sql:2: [variables] malformed placeholder "${lower}": use ${NAME} with NAME matching ^[A-Z][A-Z0-9_]*$
+m/migrations/20260101000000_x.sql:3: [unclosed_quote_or_comment] unclosed quote: '${UNTERMINATED runs to the end of the file
 m/migrations/20260101000000_x.sql:3: [variables] malformed placeholder "${UNTERMINATED": use ${NAME} with NAME matching ^[A-Z][A-Z0-9_]*$

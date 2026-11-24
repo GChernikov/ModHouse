@@ -108,7 +108,7 @@ and views that turn the analyzer off are checked like any other, on every versio
 Tables computed at query time (`merge()`, `remote()`, a dictionary name built by an
 expression) cannot be seen: `schema refresh` refuses them unless the object is declared
 opaque (`graph.opaque`), and the layer case of such an object is reported as `SKIP`
-with the reason. Turn the check off with `rules.layer_dependencies.enabled: false`.
+with the reason. Turn the check off with `rules: {layer_dependencies: disabled}`.
 
 ## Consistency and schema.lock
 

@@ -5,7 +5,7 @@ Status: specification. Each command is marked with the release that introduces i
 | Release | Commands / features |
 |---|---|
 | v0.1 | `validate` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default in cluster topology, `--no-lock`) + `unlock`, `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, layer dependencies), `check consistency`, `dump`, `diff`, `schema refresh`, `new migration`, `migration rebase`, `version`; formats `text`, `json` |
-| v0.2 | drift gate (`--allow-drift`), `verify` extra objects and `--ddl`, `test` `single_consumer` / `--junit` / `--affected`, `affected`, `--module-set`, `init`, `doctor`, formats `markdown` (plan), `gitlab-codequality`, `github` (validate); library hooks and executor middleware |
+| v0.2 | drift gate (`--allow-drift`), `verify` extra objects and `--ddl`, `test` `--junit` / `--affected`, `affected`, `--module-set`, `init`, `doctor`, formats `markdown` (plan), `gitlab-codequality`, `github` (validate); library hooks and executor middleware |
 
 ---
 
@@ -54,7 +54,7 @@ always run.
 |---|---|
 | 0 | success |
 | 1 | error: bad config, connection failure, SQL execution failure, internal error |
-| 2 | findings: validation violations, test failures, `verify` differences, consistency differences, drift-gate refusal (v0.2), destructive-change refusal (v0.2), failed adopt precondition |
+| 2 | findings: project errors and rules of level `error`, test failures, `verify` differences, consistency differences, drift-gate refusal (v0.2), destructive-change refusal (v0.2), failed adopt precondition |
 
 ---
 
@@ -69,7 +69,11 @@ modhouse validate [--module ...] [--base-ref REF] [--format text|json]
 - `--base-ref REF`: also runs rule `migration_order` against REF (migrations added since
   REF must be newer than every migration of the same module at REF).
 
-- Runs all enabled static rules (MODULE_FORMAT.md, CONFIG.md `rules`).
+- Runs the project errors and the rules whose level is not `disabled` (MODULE_FORMAT.md,
+  CONFIG.md "Rules"). A violation of level `warning` is printed with `warning:` before
+  its message and does not fail: exit 2 only for an `error`. The last line counts both:
+  `1 error(s), 2 warning(s) in 3 module(s)`. In JSON every violation has `level`
+  (`error` or `warning`).
 - With `--module`, checks the selected modules and their dependencies only.
 - Deterministic: modules in install order (name as tie-breaker), all violations
   collected, output sorted by file and line.
@@ -112,7 +116,9 @@ Risk annotations per statement are v0.2+ (future ideas).
 modhouse install [selection] [--skip-tag T] [--dry-run [--show-values]] [--no-verify] [--allow-out-of-order] [--no-lock] [--format text|json]
 ```
 
-1. Static validation (as `validate`); violations → exit 2.
+1. The project errors (CONFIG.md, "Rules") of the selected modules; one → exit 2 before
+   any change. The rules do not run: they never stop a deploy. `plan`, `adopt` and
+   `reapply` check the same.
 2. Variables of the selected modules are checked against `vars`.
 3. Mode detection. No state tables but `schema/` objects exist:
    - with `adopt.auto: true` (CONFIG.md) → **auto-adopt**: preconditions, then as
@@ -309,8 +315,7 @@ modhouse test [selection] [--skip-tag T] [--no-scenarios] [--timeout D] [--forma
 modhouse test --affected --base-ref REF [...]          # v0.2, as --junit FILE
 ```
 
-v0.1: smoke, contracts, scenarios, layer dependencies. v0.2: `single_consumer`, `--junit`,
-`--affected`. Runs against the connected database (modules must be installed).
+v0.1: smoke, contracts, scenarios, layer dependencies. v0.2: `--junit`, `--affected`. Runs against the connected database (modules must be installed).
 `--timeout`: per module, default 10m. Smoke and contracts run for every selected module,
 with or without scenarios. `test` reads no modhouse state: the schema may have been
 installed by `modhouse install` or by any other means.

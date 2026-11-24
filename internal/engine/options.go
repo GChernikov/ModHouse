@@ -45,8 +45,8 @@ type options struct {
 	groups        []Group
 	naming        project.Naming
 	layers        project.Layers
-	disabled      map[string]bool
-	enabled       map[string]bool           // model checks turned on
+	levels        map[string]RuleLevel      // levels set by the project, by rule
+	skip          map[string]bool           // project errors not run (tests only, export_test.go)
 	ruleParams    map[string]map[string]any // parameters of rules, by rule
 	vars          VarSource
 	logger        *slog.Logger
@@ -70,8 +70,8 @@ func defaultOptions() options {
 
 	return options{
 		policies:  DefaultPolicies(),
-		disabled:  make(map[string]bool),
-		enabled:   make(map[string]bool),
+		levels:    make(map[string]RuleLevel),
+		skip:      make(map[string]bool),
 		logger:    slog.New(slog.DiscardHandler),
 		tables:    DefaultStateTables(),
 		lock:      DefaultLockConfig(),
@@ -184,13 +184,10 @@ func WithNaming(n Naming) Option {
 // those check nothing that needs a layer.
 func WithLayers(l Layers) Option { return func(o *options) { o.layers = l } }
 
-// EnableRules turns on rules that are off by default (the model checks).
-func EnableRules(names ...string) Option {
-	return func(o *options) {
-		for _, n := range names {
-			o.enabled[n] = true
-		}
-	}
+// WithRuleLevel sets the level of a rule (modhouse.yaml rules.<name>); the rules a
+// project does not set have their default level (rules.DefaultLevel).
+func WithRuleLevel(rule string, level RuleLevel) Option {
+	return func(o *options) { o.levels[rule] = level }
 }
 
 // WithRuleParams sets the parameters of a rule (modhouse.yaml rules.<name>).
@@ -200,15 +197,6 @@ func WithRuleParams(rule string, params map[string]any) Option {
 			o.ruleParams = make(map[string]map[string]any)
 		}
 		o.ruleParams[rule] = maps.Clone(params)
-	}
-}
-
-// DisableRules turns off rules by name.
-func DisableRules(names ...string) Option {
-	return func(o *options) {
-		for _, n := range names {
-			o.disabled[n] = true
-		}
 	}
 }
 

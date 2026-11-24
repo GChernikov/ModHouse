@@ -167,6 +167,14 @@ func commentLen(s string) int {
 
 // blockCommentLen returns the length of a (possibly nested) /* */ comment.
 func blockCommentLen(s string) int {
+	n, _ := blockComment(s)
+
+	return n
+}
+
+// blockComment returns the length of a (possibly nested) /* */ comment and whether it
+// is closed before the end of s.
+func blockComment(s string) (int, bool) {
 	depth := 0
 	for i := 0; i < len(s)-1; i++ {
 		switch {
@@ -177,17 +185,25 @@ func blockCommentLen(s string) int {
 			depth--
 			i++
 			if depth == 0 {
-				return i + 1
+				return i + 1, true
 			}
 		}
 	}
 
-	return len(s)
+	return len(s), false
 }
 
 // quotedLen returns the length of a literal opened by q, honoring backslash escapes
 // and doubled quotes.
 func quotedLen(s string, q byte) int {
+	n, _ := quoted(s, q)
+
+	return n
+}
+
+// quoted returns the length of a literal opened by q and whether it is closed before
+// the end of s.
+func quoted(s string, q byte) (int, bool) {
 	for i := 1; i < len(s); i++ {
 		switch s[i] {
 		case '\\':
@@ -199,11 +215,34 @@ func quotedLen(s string, q byte) int {
 				continue
 			}
 
-			return i + 1
+			return i + 1, true
 		}
 	}
 
-	return len(s)
+	return len(s), false
+}
+
+// Unclosed returns the token of src that the end of the input cuts (a string, a quoted
+// identifier, a heredoc or a block comment opened and never closed); false when there
+// is none. Only the last token can be one: an unclosed token runs to the end.
+func Unclosed(src string) (Token, bool) {
+	toks := Lex(src)
+	if len(toks) == 0 {
+		return Token{}, false
+	}
+	t := toks[len(toks)-1]
+	closed := true
+	switch {
+	case t.Kind == Comment && strings.HasPrefix(t.Text, "/*"):
+		_, closed = blockComment(t.Text)
+	case t.Kind == Ident || t.IsQuoted():
+		_, closed = quoted(t.Text, t.Text[0])
+	case t.Kind == String:
+		tag := t.Text[:strings.IndexByte(t.Text[1:], '$')+2]
+		closed = len(t.Text) >= 2*len(tag) && strings.HasSuffix(t.Text, tag)
+	}
+
+	return t, !closed
 }
 
 // heredocLen returns the length of a $tag$...$tag$ literal starting at s, or 0.

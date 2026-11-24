@@ -210,17 +210,28 @@ get the skipped objects from a later `install` without the flag.
 
 ## Rules
 
-Static rules are on by default. Turn one off for the whole project:
+Two kinds of checks run on the files. A **project error** is certain to fail or to give
+a wrong result (a malformed section marker, a version used twice, a cycle of modules):
+it has no settings, and `install` stops on one before any change. A **rule** has one
+setting, its level, set once for the project: `error` fails `validate` and `check`,
+`warning` is reported only, `disabled` turns it off. Rules never run in `install`, so
+none of them stops a deploy. The defaults are in [CONFIG.md](../spec/CONFIG.md#rules):
+the rules of the data model (`naming`, `layer_order`, the model checks) are disabled
+until a project turns them on.
 
 ```yaml
 rules:
-  idempotent_ddl: {enabled: false}
-  layer_dependencies: {enabled: false}   # the database-level check of `modhouse test`
+  naming: error                  # short form: only the level
+  idempotent_ddl: warning
+  layer_dependencies: disabled   # the database-level check of `modhouse test`
+  forbidden_names:               # full form: the level next to the parameters
+    level: error
+    prefixes: [tmp_, bak_]
 ```
 
 Exempt objects from a rule with `exempt` on a policy (as RMVs from `on_cluster`).
 
-Rule `naming` is on but checks nothing until the config gives patterns, matched
+Rule `naming`, once turned on, checks nothing until the config gives patterns, matched
 against the name after the module prefix (POLICY.md, "Naming"): a built-in standard,
 patterns by kind, role (`stream`, `raw`) and engine, or both:
 
@@ -229,9 +240,8 @@ naming:
   standard: recommended
   engines: {RabbitMQ: "rmq_*", Distributed: "dist_*"}
 ```
-The rules `no_foreign_writes`, `module_visibility`, `external_engines_tagged` and
-`single_consumer` arrive in v0.2. They may be turned off already; turning them on is an
-error. A project's own rules come in v0.2 as configuration: a query over the catalog of
+The rules `no_foreign_writes` and `module_visibility` are not implemented yet: only
+`disabled` is accepted for them. A project's own rules come in v0.2 as configuration: a query over the catalog of
 the scratch install, or a forbidden pattern of the SQL (ROADMAP, "Own rules").
 
 ## Settings per environment
