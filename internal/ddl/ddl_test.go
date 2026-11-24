@@ -11,6 +11,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/kind"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // SHOW CREATE output of ClickHouse 25.3 for database "probe".
@@ -787,5 +788,27 @@ func TestTemplateHistory(t *testing.T) {
 		"kafka_broker_list = '${B2}', kafka_topic_list = 'topic' COMMENT '${C}'"
 	if err != nil || got != want {
 		t.Fatalf("got %s, %v\nwant %s", got, err, want)
+	}
+}
+
+// TestAlterCommands: an ALTER as the server formats it (each command in parentheses,
+// 25.5 and 26.x) is aligned by its commands only.
+func TestAlterCommands(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{
+			"ALTER TABLE c ON CLUSTER x (ADD COLUMN `x` Decimal(10, 2) DEFAULT 1), (MODIFY COMMENT 'm')",
+			"ADD COLUMN `x` Decimal ( 10 , 2 ) DEFAULT 1 MODIFY COMMENT 'm'",
+		},
+		{"ALTER TABLE c MODIFY COMMENT 'm'", "MODIFY COMMENT 'm'"},
+		{"CREATE TABLE c (x UInt8) ENGINE = Log", "CREATE TABLE c ( x UInt8 ) ENGINE = Log"},
+	} {
+		toks := alterCommands(sqlfile.LexCode(c.src))
+		texts := make([]string, 0, len(toks))
+		for _, tok := range toks {
+			texts = append(texts, tok.Text)
+		}
+		if got := strings.Join(texts, " "); got != c.want {
+			t.Errorf("%s: %s", c.src, got)
+		}
 	}
 }

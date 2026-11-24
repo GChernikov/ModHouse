@@ -317,10 +317,10 @@ dump:
 
 - An object with placeholders that the server can `ALTER` (a MergeTree table with a
   `DEFAULT '${…}'`, a materialized view) can be changed by `ALTER`: refresh writes the
-  DDL of the server with each placeholder where its statement wrote it last, also one
-  written by `MODIFY SETTING`, `MODIFY QUERY`, `ADD` / `MODIFY COLUMN`, `MODIFY TTL` or
-  `MODIFY COMMENT`. A placeholder in another `ALTER` command is refused (`lint
-  --base-ref` reports it, rule `alter_of_templated_object`). A Kafka table and a
+  DDL of the server with each placeholder where its statement wrote it last, the
+  `ALTER` included. A placeholder must be in a string literal or the value of a setting;
+  one written as code (`INTERVAL ${DAYS} DAY`) is refused once such an object is changed
+  (`lint --base-ref` reports it, rule `alter_of_templated_object`). A Kafka table and a
   dictionary have no `ALTER` (the server refuses it): define them again with a full
   `CREATE` in a migration (after `DROP`, or under another name and `RENAME`). Values that
   differ between environments are best kept in named collections, which the schema only

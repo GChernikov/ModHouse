@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/server"
@@ -74,10 +73,6 @@ type dumpFacts struct {
 	// defaults are default_replica_path and default_replica_name of the server
 	// (serverReplicaDefaults).
 	defaults server.ReplicaDefault
-	// querySettings are the settings of a query (system.settings): in the SETTINGS of a
-	// CREATE TABLE the server applies them and does not show them; the settings of the
-	// table it shows.
-	querySettings map[string]bool
 }
 
 func (e *Engine) dumpFacts(ctx context.Context) (*dumpFacts, error) {
@@ -103,9 +98,6 @@ func (e *Engine) dumpFacts(ctx context.Context) (*dumpFacts, error) {
 	}
 	if f.defaults, err = e.serverReplicaDefaults(ctx); err != nil {
 		return nil, err
-	}
-	if f.querySettings, err = chsql.Set(ctx, e.db, "SELECT name FROM system.settings"); err != nil {
-		return nil, fmt.Errorf("read system.settings: %w", err)
 	}
 
 	return f, nil
@@ -233,7 +225,7 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	}
 	o := e.transformOptions(name, k.DB, k.Objects, cluster, nil)
 	o.DefaultReplicaPath, o.DefaultReplicaName = facts.defaults.Path, facts.defaults.Name
-	content, err = pv.serverFile(ctx, k, module, name, raw, o, facts)
+	content, err = pv.serverFile(ctx, k, module, name, raw, o)
 
 	return content, entry, err
 }

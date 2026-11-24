@@ -356,11 +356,11 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 // transformed by o): the Keeper arguments as its definition wrote them, what the server
 // does not keep (kept) and the placeholders of its history put back (placeFile).
 func (pv *provenance) serverFile(ctx context.Context, k *ddl.Canonicalizer, module, name, raw string,
-	o ddl.TransformOptions, facts *dumpFacts,
+	o ddl.TransformOptions,
 ) (string, error) {
 	o.Defined = pv.defined(name)
 
-	return pv.placeFile(ctx, k, module, name, pv.kept(name, ddl.Transform(raw, o), facts.querySettings))
+	return pv.placeFile(ctx, k, module, name, pv.kept(name, ddl.Transform(raw, o)))
 }
 
 // placeFile puts the placeholders of the history of an object back into its file dumped
@@ -390,11 +390,11 @@ func (pv *provenance) placeFile(ctx context.Context, k *ddl.Canonicalizer, modul
 
 // kept returns the DDL dumped from the server for an object with what its definition
 // says and the server does not keep (docs/DESIGN.md, "Schema refresh"): EMPTY of a
-// materialized view, and the settings of a query (querySettings) in the SETTINGS of a
-// CREATE TABLE that the dump does not show (a setting of the table it shows), such as
-// allow_suspicious_low_cardinality_types, without which the table cannot be created
-// again.
-func (pv *provenance) kept(name, dumped string, querySettings map[string]bool) string {
+// materialized view, and the settings in the SETTINGS of a CREATE TABLE that the dump
+// does not show: the server shows the settings of the table, not those of the query,
+// such as allow_suspicious_low_cardinality_types, without which the table cannot be
+// created again.
+func (pv *provenance) kept(name, dumped string) string {
 	o := pv.origins[name]
 	if o == nil {
 		return dumped
@@ -411,7 +411,7 @@ func (pv *provenance) kept(name, dumped string, querySettings map[string]bool) s
 	}
 	var add []sqlfile.Setting
 	for _, s := range sqlfile.TableSettings(def) {
-		if querySettings[s.Name] && !shown[s.Name] {
+		if !shown[s.Name] {
 			add = append(add, s)
 		}
 	}

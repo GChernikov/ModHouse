@@ -131,7 +131,7 @@ func shows(mk mark, b []sqlfile.Token, j int) bool {
 // for a value (a literal, a number) the statement writes as it is; matched records
 // every token of b matched.
 func (m Marked) claims(canonical string, b []sqlfile.Token, matched []bool) map[int]mark {
-	a := sqlfile.LexCode(canonical)
+	a := alterCommands(sqlfile.LexCode(canonical))
 	match := align(len(a), len(b), func(i, j int) bool {
 		if mk, ok := m.marks[a[i].Text]; ok {
 			return shows(mk, b, j)
@@ -248,6 +248,46 @@ func markedLiteral(toks []sqlfile.Token, i int, lookup envsub.Lookup, isVar func
 	}
 
 	return LockDDL(sqlfile.Unquote(n), nil), phs[j].Name, nil
+}
+
+// alterCommands returns the tokens of the commands of an ALTER TABLE, without its header
+// (ALTER TABLE name [ON CLUSTER c]), the parentheses the server puts around each command
+// and the commas between them (ALTER TABLE t (ADD COLUMN …), (MODIFY COMMENT 'x')): only
+// the commands are written in the DDL of the table, and a parenthesis aligned with one
+// of the DDL would weigh as much as a placeholder. Other statements are returned as
+// they are.
+func alterCommands(a []sqlfile.Token) []sqlfile.Token {
+	if len(a) < 3 || !a[0].Is("ALTER") || !a[1].Is("TABLE") {
+		return a
+	}
+	i := 3 // after ALTER TABLE name
+	if i+2 < len(a) && a[i].Is("ON") && a[i+1].Is("CLUSTER") {
+		i += 3
+	}
+	if i >= len(a) || !a[i].Is("(") {
+		return a[i:] // the commands written without parentheses
+	}
+	out := make([]sqlfile.Token, 0, len(a)-i)
+	depth := 0
+	for _, t := range a[i:] {
+		switch {
+		case t.Is("("):
+			depth++
+			if depth == 1 {
+				continue
+			}
+		case t.Is(")"):
+			depth--
+			if depth == 0 {
+				continue
+			}
+		case depth == 0:
+			continue // the commas between the commands
+		}
+		out = append(out, t)
+	}
+
+	return out
 }
 
 // align returns for every element of a sequence of n the index of the element of a

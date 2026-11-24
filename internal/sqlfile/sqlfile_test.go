@@ -558,3 +558,21 @@ func TestKeep(t *testing.T) {
 		}
 	}
 }
+
+// TestUnplaceable: a placeholder in a string literal or as the value of a setting can be
+// put back by position; one in code or an identifier cannot.
+func TestUnplaceable(t *testing.T) {
+	isVar := func(ph envsub.Placeholder) bool { return ph.Name != "DB" }
+	for src, want := range map[string]string{
+		"CREATE TABLE t (s String DEFAULT '${P}x') ENGINE = Memory COMMENT '${C}'":        "",
+		"ALTER TABLE ${DB}.t MODIFY SETTING kafka_num_consumers = ${N}":                   "",
+		"ALTER TABLE t MODIFY TTL d + INTERVAL ${DAYS} DAY":                               "DAYS",
+		"CREATE TABLE t (x Decimal(${P}, 2)) ENGINE = Memory":                             "P",
+		"CREATE VIEW v AS SELECT * FROM `${T}_t`":                                         "T",
+		"CREATE TABLE t (x UInt8) ENGINE = MergeTree ORDER BY x SETTINGS s = ${S}, z = 1": "",
+	} {
+		if got := Unplaceable(Statements(src)[0], isVar); got != want {
+			t.Errorf("%s: %q, want %q", src, got, want)
+		}
+	}
+}

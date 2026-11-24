@@ -555,13 +555,15 @@ file:
   markers (an `ALTER` as the server formats an `ALTER`) and aligned with the DDL; a slot
   two statements write gets the placeholder, or the plain value, of the later one. The
   semantics of `ALTER` are not recomputed: a slot is where the server shows its value,
-  at the place the statement writes it. Placed are the placeholders of a full
-  `CREATE` and of `MODIFY SETTING`, `MODIFY QUERY`, `ADD COLUMN`, `MODIFY COLUMN`,
-  `MODIFY TTL` and `MODIFY COMMENT`; one in a `CREATE … AS`, `REPLACE TABLE`, `ATTACH`
-  or another `ALTER` command, or a value the server shows where no statement writes
-  it, fails the refresh (exit 2, `ProvenanceError` with the object and the file and
-  line of the statement): "redefine the object with a full CREATE in a migration". Rule
-  `alter_of_templated_object` of `lint --base-ref` finds the first kinds before.
+  at the place the statement writes it (the commands of an `ALTER`, without its header
+  and the parentheses the server prints around each). Placed is a placeholder in a
+  string literal or as the value of a setting (`name = ${N}`), in any command; one in a
+  `CREATE … AS`, `REPLACE TABLE` or `ATTACH`, one the server shows as code
+  (`INTERVAL ${N} DAY`, `Decimal(${P}, 2)`, an identifier), or a value the server shows
+  where no statement writes it fails the refresh (exit 2, `ProvenanceError` with the
+  object and the file and line of the statement): "redefine the object with a full
+  CREATE in a migration". Rule `alter_of_templated_object` of `lint --base-ref` finds the
+  first two kinds before.
 
 **The proof**, after every refresh, also when no file changed: the written `schema/` and
 `schema.lock` of the modules are installed into a second scratch database with the same

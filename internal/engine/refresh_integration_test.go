@@ -187,36 +187,40 @@ func TestRefreshFromHistory(t *testing.T) {
 
 	// 4. ALTERs of an object whose definition has a placeholder: the file is the DDL of
 	// the server, each placeholder put back where its statement wrote it last (the
-	// default of s from the CREATE, the comment from MODIFY COMMENT), in the file and in
-	// the lock entry.
+	// default of s from the CREATE, the comments from MODIFY COMMENT and COMMENT COLUMN),
+	// in the file and in the lock entry.
 	refreshed := withDump(head, third)
 	altered := maps.Clone(refreshed)
 	altered["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64, " +
 		"s String DEFAULT '${TOPIC_PREFIX}d') ENGINE = MergeTree ORDER BY id COMMENT '${TOPIC_PREFIX}c';\n" +
-		"ALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8;\nALTER TABLE c@on MODIFY COMMENT '${GROUP_PREFIX}note'")
+		"ALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8;\nALTER TABLE c@on MODIFY COMMENT '${GROUP_PREFIX}note';\n" +
+		"ALTER TABLE c@on COMMENT COLUMN id '${GROUP_PREFIX}key'")
 	fourth, err := one(newEngine(chtest.Database(t, env), altered, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
 		engine.Modules("m")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cFile := content(fourth, "c.sql")
-	for _, want := range []string{"DEFAULT '${TOPIC_PREFIX}d'", "COMMENT '${GROUP_PREFIX}note'", "`v` UInt8"} {
+	for _, want := range []string{
+		"DEFAULT '${TOPIC_PREFIX}d'", "COMMENT '${GROUP_PREFIX}note'", "COMMENT '${GROUP_PREFIX}key'", "`v` UInt8",
+	} {
 		if !strings.Contains(cFile, want) || !strings.Contains(fourth.Lock.Objects["c"].DDL, want) {
 			t.Errorf("c without %s:\n%s\n%s", want, cFile, fourth.Lock.Objects["c"].DDL)
 		}
 	}
 
-	// 5. A placeholder in an ALTER command refresh does not put back (COMMENT COLUMN):
-	// refused, nothing written, at that statement; lint finds it first.
+	// 5. A placeholder outside a literal (INTERVAL ${N} DAY) in an object changed by
+	// ALTER: the server's DDL shows its value as code, which refresh cannot tell from
+	// another value. Refused, nothing written, at the statement; lint finds it first.
 	unplaced := maps.Clone(refreshed)
-	unplaced["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64) " +
-		"ENGINE = MergeTree ORDER BY id;\nALTER TABLE c@on COMMENT COLUMN id '${TOPIC_PREFIX}c'")
+	unplaced["m/migrations/20260106000000_c.sql"] = f("SELECT 1;\nCREATE TABLE IF NOT EXISTS c@on (id UInt64, " +
+		"d Date) ENGINE = MergeTree ORDER BY id TTL d + INTERVAL ${N} DAY;\nALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8")
 	_, err = one(newEngine(chtest.Database(t, env), unplaced, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
 		engine.Modules("m")))
 	var pe *engine.ProvenanceError
 	if !errors.As(err, &pe) || len(pe.Problems) != 1 || pe.Problems[0].Object != "c" || pe.Problems[0].Line != 2 ||
 		pe.Problems[0].Path != "m/migrations/20260106000000_c.sql" ||
-		!strings.Contains(pe.Problems[0].Reason, "COMMENT COLUMN") {
+		!strings.Contains(pe.Problems[0].Reason, "${N} is neither in a string literal") {
 		t.Fatalf("want a ProvenanceError of c, got %v", err)
 	}
 	if !engine.IsFinding(err) {
