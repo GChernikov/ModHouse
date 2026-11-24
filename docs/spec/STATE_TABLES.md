@@ -37,7 +37,7 @@ All state tables live in the connection database. Names are configurable
   `modhouse_versions` is an event journal; rollback and reapply are new events, and the
   current state is derived from the latest event per key (below).
 - State tables are excluded from `verify` extras, `diff`, `schema dump`, consistency DDL
-  comparison and from fixture truncation in tests.
+  comparison and from the truncation of the scenarios in tests.
 
 State schema evolution: additive only — new columns via
 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, new tables via `CREATE TABLE IF NOT EXISTS`,

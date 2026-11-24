@@ -444,7 +444,7 @@ path, event}]}]}`. Version 0
 ## test — v0.1
 
 ```
-modhouse test [selection] [--skip-tag T] [--no-scenarios] [--timeout D] [--format text|json]
+modhouse test [selection] [--skip-tag T] [--no-scenarios] [--update] [--timeout D] [--format text|json]
 modhouse test --affected --base-ref REF [...]          # v0.2, as --junit FILE
 ```
 
@@ -453,19 +453,24 @@ v0.1: smoke, contracts, scenarios, layer dependencies. v0.2: `--junit`, `--affec
 with or without scenarios. `test` reads no modhouse state: the schema may have been
 installed by `modhouse install` or by any other means.
 
-**Safety:** scenarios truncate module tables and load fixtures. Unless
+**Safety:** scenarios truncate module tables and load data. Unless
 `test_environment: true` (CONFIG.md), `test` refuses before touching anything (exit 1)
 when a selected module has scenarios; `--no-scenarios` runs only the read-only checks
 (smoke, contracts, layer dependencies) and is safe on any database, e.g. after a
-production deploy.
+production deploy. Scenarios run over `connection.http_url`; without it `test` refuses
+the same way (`config_invalid`).
+
+`--update` writes the result of each query of `expect/` without an `.error` into its
+`.csv`, each run twice and an unstable result refused (TESTS_FORMAT.md, "modhouse test
+--update"); text output lists `wrote <path>` for each file written.
 Failures → exit 2. `--affected`: only
 modules changed since `REF` plus their transitive dependants.
 
 Output: text prints every failed case (`FAIL <module>/<case>` and the failure) and
 every skipped case (`SKIP <module>/<case>` and the reason),
 `<module>: N passed, M failed[, K skipped]` per module and a total; json is the report
-`{"modules": [{"name", "cases": [{"name", "failure", "skipped"}]}]}` (`failure` and
-`skipped` omitted when empty). Skipped cases do not fail the run. Bad test files, no connection and the scenario guard are errors
+`{"modules": [{"name", "cases": [{"name", "failure", "skipped"}]}], "updated": [path]}`
+(`failure`, `skipped` and `updated` omitted when empty). Skipped cases do not fail the run. Bad test files, no connection and the scenario guard are errors
 (exit 1); the report printed up to that point is kept.
 
 ## check — v0.1

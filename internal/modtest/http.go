@@ -2,19 +2,20 @@ package modtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
-
-	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
-// HTTP is the ClickHouse HTTP interface of the tests (connection.http_url in
+// HTTP is the ClickHouse HTTP interface of the scenarios (connection.http_url in
 // modhouse.yaml; basic auth with the connection user and password): over the native
-// protocol the driver does not return the text of a format.
+// protocol the driver does not return the text of a format, and data files go as the
+// body of a request.
 type HTTP struct {
 	URL      string
 	User     string
@@ -25,10 +26,13 @@ type HTTP struct {
 	Client *http.Client
 }
 
-// outputSettings fix the text of a result, which a profile or a release changes
-// otherwise (docs/spec/TESTS_FORMAT.md, "Output"): with them every type prints the same
-// on every release of the matrix (TestOutputText).
-var outputSettings = map[string]string{
+// settings go with every request (docs/spec/TESTS_FORMAT.md, "Output"): they fix the
+// text of a result, which a profile or a release changes otherwise, and the reading of
+// data files, which must not drop a column it does not know (the server's default). With
+// them every type prints the same on every release of the matrix (TestOutputText).
+var settings = map[string]string{
+	"wait_end_of_query":                                       "1",
+	"input_format_skip_unknown_fields":                        "0",
 	"format_csv_delimiter":                                    ",",
 	"format_csv_null_representation":                          `\N`,
 	"output_format_csv_crlf_end_of_line":                      "0",
@@ -46,14 +50,21 @@ var outputSettings = map[string]string{
 // httpTimeout bounds one request.
 const httpTimeout = 5 * time.Minute
 
-// ErrHTTP is a response of the HTTP interface other than 200.
-var ErrHTTP = errcode.New("tests_failed", "clickhouse HTTP interface")
+// serverError is a request the server refused: the code of the header
+// X-ClickHouse-Exception-Code (0 when the response has none) and the body.
+type serverError struct {
+	Number  int
+	Message string
+}
 
-// text runs query in database and returns its result as CSVWithNames, printed with
-// outputSettings.
+func (e *serverError) Error() string { return e.Message }
+
+// Code is the code of the error for a program (docs/spec/CLI.md, "Error codes").
+func (e *serverError) Code() string { return "sql_failed" }
+
+// text runs query in database and returns its result as CSVWithNames.
 func (h *HTTP) text(ctx context.Context, database, query string) (string, error) {
-	body := strings.TrimRight(strings.TrimSpace(query), ";") + "\nFORMAT CSVWithNames"
-	out, err := h.post(ctx, database, outputSettings, body)
+	out, err := h.post(ctx, database, "", strings.TrimRight(strings.TrimSpace(query), ";")+"\nFORMAT CSVWithNames")
 	if err != nil {
 		return "", err
 	}
@@ -61,19 +72,27 @@ func (h *HTTP) text(ctx context.Context, database, query string) (string, error)
 	return string(out), nil
 }
 
-// post sends body to database with settings and wait_end_of_query = 1 (without it a
-// query failing in the middle of its result can answer 200 with the error in the body)
-// and returns the body of the response.
-func (h *HTTP) post(ctx context.Context, database string, settings map[string]string, body string) ([]byte, error) {
+// errorName returns the name of the error with code n (errorCodeToName).
+func (h *HTTP) errorName(ctx context.Context, database string, n int) (string, error) {
+	out, err := h.post(ctx, database, "", "SELECT errorCodeToName("+strconv.Itoa(n)+") FORMAT TSVRaw")
+
+	return strings.TrimSpace(string(out)), err
+}
+
+// post sends body to database with settings (and query in the URL when not empty: body
+// is then its data) and returns the body of a response of status 200.
+func (h *HTTP) post(ctx context.Context, database, query, body string) ([]byte, error) {
 	u, err := url.Parse(h.URL)
 	if err != nil {
 		return nil, fmt.Errorf("http_url: %w", err)
 	}
 	params := u.Query()
 	params.Set("database", database)
-	params.Set("wait_end_of_query", "1")
 	for k, v := range settings {
 		params.Set(k, v)
+	}
+	if query != "" {
+		params.Set("query", query)
 	}
 	u.RawQuery = params.Encode()
 	ctx, cancel := context.WithTimeout(ctx, httpTimeout)
@@ -99,8 +118,24 @@ func (h *HTTP) post(ctx context.Context, database string, settings map[string]st
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: HTTP %d: %s", ErrHTTP, resp.StatusCode, strings.TrimSpace(string(out)))
+		n, _ := strconv.Atoi(resp.Header.Get("X-Clickhouse-Exception-Code"))
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = "HTTP " + resp.Status
+		}
+
+		return nil, &serverError{Number: n, Message: msg}
 	}
 
 	return out, nil
+}
+
+// errorNumber returns the code of a refusal of the server, 0 for another error.
+func errorNumber(err error) int {
+	var se *serverError
+	if errors.As(err, &se) {
+		return se.Number
+	}
+
+	return 0
 }

@@ -35,8 +35,8 @@ type Project struct {
 	// NewDatabase creates the scratch databases: one for the install and the tests, two
 	// for Consistency.
 	NewDatabase NewDatabase
-	// HTTP is the HTTP interface of the server for expected_json_file checks; its
-	// Database is the scratch database.
+	// HTTP is the HTTP interface of the server for the scenarios; its Database is the
+	// scratch database.
 	HTTP *modtest.HTTP
 	// Timeout limits the tests of one module; zero means modtest.DefaultTimeout.
 	Timeout time.Duration

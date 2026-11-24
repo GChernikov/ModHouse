@@ -54,32 +54,41 @@ func newProject(t *testing.T) *project {
 		"core/tests/contracts/users_p32.sql": "SELECT * FROM users_p32(from = 0);\n",
 		"bad/tests/contracts/users.csv":      "name,type\nscore,\"Decimal(10,2)\"\nnope,String\n",
 		"bad/tests/contracts/report_p.csv":   "name,type\n",
-		"core/tests/scenarios/basic/scenario.yaml": `name: basic
-setup: ["INSERT INTO users VALUES (99, 'stale', 0)", "TRUNCATE TABLE users"]
-fixtures:
-  - {name: users, table: users, file: fixtures/users.jsonl}
-  - {name: none, table: users, file: fixtures/empty.jsonl}
-after_fixtures: ["SYSTEM RELOAD DICTIONARY users_dict"]
-checks:
-  - {name: count, query: "SELECT count() FROM users", expected: "2"}
-  - {name: rows, query: "SELECT id, name FROM users ORDER BY id", expected_rows: [["1", "a"], ["2", "b"]]}
-  - {name: rows file, query_file: assertions/names.sql, expected_rows_file: expected/names.json}
-  - {name: json, query: "SELECT id, score FROM users ORDER BY id", expected_json_file: expected/scores.json}
-  - {name: dict, query: "SELECT dictGet('users_dict', 'name', toUInt64(2))", expected: b}
-`,
-		"core/tests/scenarios/basic/fixtures/users.jsonl": `{"id":1,"name":"a","score":1.5}` + "\n" +
-			`{"id":2,"name":"b","score":2}`,
-		"core/tests/scenarios/basic/fixtures/empty.jsonl": " \n",
-		"core/tests/scenarios/basic/assertions/names.sql": "SELECT name FROM users_v ORDER BY id",
-		"core/tests/scenarios/basic/expected/names.json":  `[["a"], ["b"]]`,
-		"core/tests/scenarios/basic/expected/scores.json": `[{"id": 1, "score": 1.5}, {"id": 2, "score": 2}]`,
-		"core/tests/scenarios/failing.yml":                "checks:\n  - {name: wrong, query: SELECT 1, expected: \"2\"}\n",
-		"secret/module.yaml":                              "public: [secret_pub]\n",
-		"secret/schema/01_table/secret_t.sql":             "CREATE TABLE IF NOT EXISTS secret_t@on (id UInt64) ENGINE = MergeTree ORDER BY id",
-		"secret/schema/01_table/secret_pub.sql":           "CREATE TABLE IF NOT EXISTS secret_pub@on (id UInt64) ENGINE = MergeTree ORDER BY id",
-		"reports/module.yaml":                             "depends_on: [core, secret]\n",
-		"reports/schema/01_table/daily.sql":               "CREATE TABLE IF NOT EXISTS daily@on (id UInt64, name String) ENGINE = MergeTree ORDER BY id",
-		"reports/schema/03_view/report_p.sql":             "CREATE OR REPLACE VIEW report_p@on AS SELECT id FROM users_v WHERE id > {min:UInt64}",
+		// Two statements in one file; a JSONEachRow and a CSVWithNames file.
+		"core/tests/scenarios/basic/given/01_stale.sql":   "INSERT INTO users VALUES (99, 'stale', 0);\nTRUNCATE TABLE users;\n",
+		"core/tests/scenarios/basic/given/02_users.jsonl": `{"id":1,"name":"a","score":1.5}` + "\n" + `{"id":2,"name":"b","score":2}` + "\n",
+		"core/tests/scenarios/basic/given/03_users.csv":   "id,name,score\n3,c,0.25\n",
+		"core/tests/scenarios/basic/given/04_reload.sql":  "SYSTEM RELOAD DICTIONARY users_dict",
+		"core/tests/scenarios/basic/expect/count.sql":     "SELECT count() FROM users",
+		"core/tests/scenarios/basic/expect/count.csv":     "\"count()\"\n3\n",
+		"core/tests/scenarios/basic/expect/rows.sql":      "SELECT id, name, score FROM users ORDER BY id;\n",
+		"core/tests/scenarios/basic/expect/rows.csv":      "\"id\",\"name\",\"score\"\n1,\"a\",1.5\n2,\"b\",2\n3,\"c\",0.25\n",
+		"core/tests/scenarios/basic/expect/dict.sql":      "SELECT dictGet('users_dict', 'name', toUInt64(2)) AS name",
+		"core/tests/scenarios/basic/expect/dict.csv":      "\"name\"\n\"b\"\n",
+		"core/tests/scenarios/basic/expect/missing.sql":   "SELECT * FROM no_such_table",
+		"core/tests/scenarios/basic/expect/missing.error": "UNKNOWN_TABLE\n",
+		"core/tests/scenarios/basic/teardown.sql":         "SELECT 1",
+		// Results that differ.
+		"core/tests/scenarios/failing/expect/wrong.sql":   "SELECT 1 AS x",
+		"core/tests/scenarios/failing/expect/wrong.csv":   "\"x\"\n2\n",
+		"core/tests/scenarios/failing/expect/crlf.sql":    "SELECT 1 AS x",
+		"core/tests/scenarios/failing/expect/crlf.csv":    "\"x\"\r\n1\r\n",
+		"core/tests/scenarios/failing/expect/error.sql":   "SELECT 1",
+		"core/tests/scenarios/failing/expect/error.error": "UNKNOWN_TABLE",
+		"core/tests/scenarios/failing/expect/other.sql":   "SELECT * FROM no_such_table",
+		"core/tests/scenarios/failing/expect/other.error": "UNKNOWN_DATABASE",
+		"core/tests/scenarios/failing/expect/nothing.sql": "SELECT 1",
+		// A column with a typo in a data file, a SET: the given/ step fails.
+		"core/tests/scenarios/typo/given/01_users.csv":   "id,nane\n1,a\n",
+		"core/tests/scenarios/typo/expect/count.sql":     "SELECT count() FROM users",
+		"core/tests/scenarios/typo/expect/count.csv":     "\"count()\"\n1\n",
+		"core/tests/scenarios/with_set/given/01_set.sql": "SELECT 1;\nSET max_threads = 1;\n",
+		"secret/module.yaml":                             "public: [secret_pub]\n",
+		"secret/schema/01_table/secret_t.sql":            "CREATE TABLE IF NOT EXISTS secret_t@on (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"secret/schema/01_table/secret_pub.sql":          "CREATE TABLE IF NOT EXISTS secret_pub@on (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"reports/module.yaml":                            "depends_on: [core, secret]\n",
+		"reports/schema/01_table/daily.sql":              "CREATE TABLE IF NOT EXISTS daily@on (id UInt64, name String) ENGINE = MergeTree ORDER BY id",
+		"reports/schema/03_view/report_p.sql":            "CREATE OR REPLACE VIEW report_p@on AS SELECT id FROM users_v WHERE id > {min:UInt64}",
 		// With from = 0 the argument of users_p32 is negative: explained with now().
 		"reports/schema/03_view/report_nested.sql": "CREATE OR REPLACE VIEW report_nested@on AS " +
 			"SELECT id FROM users_p32(from = {from:UInt64} - 100)",
@@ -183,8 +192,8 @@ func TestSuite(t *testing.T) {
 	pass := []string{
 		"core/smoke/users", "core/smoke/users_dict", "core/smoke/users_v",
 		"core/contract/users_v", "core/contract/users_p32",
-		"core/scenario/basic/count", "core/scenario/basic/rows", "core/scenario/basic/rows file",
-		"core/scenario/basic/json", "core/scenario/basic/dict",
+		"core/scenario/basic/count", "core/scenario/basic/rows", "core/scenario/basic/dict",
+		"core/scenario/basic/missing",
 		"core/layer/users_dict", "core/layer/users_v",
 		"reports/layer/daily_mv", "reports/layer/report_p", "reports/layer/report_pub", "reports/layer/report_nested", "bad/smoke/bad_v",
 	}
@@ -198,16 +207,22 @@ func TestSuite(t *testing.T) {
 		}
 	}
 	fail := map[string]string{
-		"core/scenario/failing.yml/wrong": `got="1" expected="2"`,
-		"bad/contract/users":              "column score is Decimal(10, 2), the contract says Decimal(10,2)\ncolumn nope not found",
-		"bad/contract/report_p":           "DESCRIBE", // a parameterised view without its query
-		"bad/smoke/missing_v":             "not found",
-		"bad/layer/bad_v":                 "depends on users owned by core",
-		"bad/layer/bad_p":                 "depends on users_v owned by core",
-		"bad/layer/bad_dict":              "depends on users_dict owned by core",
-		"bad/layer/bad_mv":                "depends on users owned by core",
-		"bad/layer/bad_old_mv":            "depends on users owned by core",
-		"reports/layer/report_secret":     "not in the public list of secret",
+		"core/scenario/failing/wrong":   "core/tests/scenarios/failing/expect/wrong.csv; - expected, + actual:\n  \"x\"\n- 2\n+ 1",
+		"core/scenario/failing/crlf":    "differs only by CRLF line ends",
+		"core/scenario/failing/error":   "the query succeeded; error.error expects UNKNOWN_TABLE",
+		"core/scenario/failing/other":   "error UNKNOWN_TABLE (code 60), other.error expects UNKNOWN_DATABASE",
+		"core/scenario/failing/nothing": "no expected result: write nothing.csv or nothing.error, or run modhouse test --update",
+		"core/scenario/typo":            "core/tests/scenarios/typo/given/01_users.csv: Code: ",
+		"core/scenario/with_set":        "core/tests/scenarios/with_set/given/01_set.sql, statement 2 (line 2): SET acts on its own request only",
+		"bad/contract/users":            "column score is Decimal(10, 2), the contract says Decimal(10,2)\ncolumn nope not found",
+		"bad/contract/report_p":         "DESCRIBE", // a parameterised view without its query
+		"bad/smoke/missing_v":           "not found",
+		"bad/layer/bad_v":               "depends on users owned by core",
+		"bad/layer/bad_p":               "depends on users_v owned by core",
+		"bad/layer/bad_dict":            "depends on users_dict owned by core",
+		"bad/layer/bad_mv":              "depends on users owned by core",
+		"bad/layer/bad_old_mv":          "depends on users owned by core",
+		"reports/layer/report_secret":   "not in the public list of secret",
 	}
 	if !p.oldAnalyzer {
 		delete(fail, "bad/layer/bad_old_mv")
@@ -305,4 +320,41 @@ func warnings(rep *modtest.Report) map[string]string {
 	}
 
 	return out
+}
+
+// TestUpdate: Update writes the result of a query without one and of a changed one,
+// leaves an equal result alone, and refuses a result that differs between two runs.
+func TestUpdate(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	s := p.suite(t)
+	if s.HTTP == nil {
+		t.Skip("MODHOUSE_TEST_HTTP_URL is not set")
+	}
+	dir := "core/tests/scenarios/basic/expect/"
+	delete(p.fs, dir+"count.csv")
+	p.fs[dir+"dict.csv"] = &fstest.MapFile{Data: []byte("\"name\"\n\"old\"\n")}
+	p.fs[dir+"unstable.sql"] = &fstest.MapFile{Data: []byte("SELECT rand() AS r")}
+	written := map[string]string{}
+	s.Modules, s.Update = []string{"core"}, true
+	s.Write = func(path string, data []byte) error {
+		written[path] = string(data)
+
+		return nil
+	}
+	rep, err := s.Execute(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The results of scenario failing are written too: rows.csv, equal, is not.
+	failing := "core/tests/scenarios/failing/expect/"
+	if len(written) != 5 || written[dir+"count.csv"] != "\"count()\"\n3\n" || written[dir+"dict.csv"] != "\"name\"\n\"b\"\n" ||
+		written[failing+"nothing.csv"] != "\"1\"\n1\n" || !slices.Equal(rep.Updated, []string{
+		dir + "count.csv", dir + "dict.csv", failing + "crlf.csv", failing + "nothing.csv", failing + "wrong.csv",
+	}) {
+		t.Fatalf("written %q, updated %v", written, rep.Updated)
+	}
+	if f := cases(rep)["core/scenario/basic/unstable"]; !strings.Contains(f, "the result differs between two runs") {
+		t.Fatalf("unstable: %q", f)
+	}
 }

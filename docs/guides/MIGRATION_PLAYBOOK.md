@@ -382,7 +382,8 @@ RMV that reads local tables of a sharded cluster needs one copy per shard: a pol
   on the connected server. An `APPEND` RMV loses no data that way.
 - **After a backfill of its sources**, the RMV catches up at its next scheduled refresh.
   To refresh now, run `SYSTEM REFRESH VIEW <rmv>` and `SYSTEM WAIT VIEW <rmv>` on its
-  server. In tests, put both in `after_fixtures` ([TESTING.md](TESTING.md)).
+  server. In a scenario, put both in a `.sql` file of `given/` after the data
+  ([TESTING.md](TESTING.md)).
 - **Restoring a cluster bypasses this placement.** A schema dump of one replica misses
   an RMV that lives on another; a dump applied to every replica creates the RMV on each,
   and each refreshes. After a restore, `modhouse verify` checks the placement (exactly one

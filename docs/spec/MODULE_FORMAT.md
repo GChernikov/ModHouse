@@ -39,7 +39,7 @@ No module found (neither layout matches, e.g. an empty `modules_dir`) → error
     YYYYMMDDHHMMSS_<description>.sql       # versioned (<version>: up to 14 digits)
   tests/                                   # optional; see TESTS_FORMAT.md
     contracts/<object>.csv, <object>.sql
-    scenarios/<name>/scenario.yaml
+    scenarios/<name>/given/, expect/, teardown.sql
 ```
 
 Only `.sql` files are read from `schema/` and `migrations/`. Other files are ignored.

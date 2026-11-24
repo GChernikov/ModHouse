@@ -25,10 +25,15 @@ const DefaultTimeout = 10 * time.Minute
 // cleanupTimeout bounds a scenario's teardown, also after a failure or a timeout.
 const cleanupTimeout = 2 * time.Minute
 
+// ErrNoHTTP is returned before anything runs when a selected module has scenarios and
+// no HTTP interface is configured.
+var ErrNoHTTP = errcode.New("config_invalid",
+	"scenarios run over the HTTP interface: set connection.http_url (or use --no-scenarios)")
+
 // ErrScenariosNotAllowed is returned before anything runs when a selected module has
 // scenarios and the database is not a test environment.
 var ErrScenariosNotAllowed = errcode.New("config_invalid",
-	"scenarios truncate tables and load fixtures: they run only with "+
+	"scenarios truncate tables and load data: they run only with "+
 		"test_environment: true (use --no-scenarios for the read-only checks)")
 
 // Suite is a test run.
@@ -48,8 +53,13 @@ type Suite struct {
 	NoScenarios bool
 	// TestEnvironment allows scenarios.
 	TestEnvironment bool
-	// HTTP is the HTTP interface used by expected_json_file checks.
+	// HTTP is the HTTP interface of the scenarios; required when they run.
 	HTTP *HTTP
+	// Update writes the result of each query of expect/ that has no .error, run twice
+	// and refused when the two differ, into its .csv with Write (modhouse test --update).
+	Update bool
+	// Write writes a file of FS by its path; required with Update.
+	Write func(path string, data []byte) error
 	// Timeout limits the tests of one module; zero means DefaultTimeout.
 	Timeout time.Duration
 }
@@ -57,6 +67,8 @@ type Suite struct {
 // Report is the result of a Suite.
 type Report struct {
 	Modules []ModuleReport `json:"modules"`
+	// Updated are the .csv files Update wrote.
+	Updated []string `json:"updated,omitempty"`
 }
 
 // ModuleReport lists the test cases of a module.
@@ -66,7 +78,7 @@ type ModuleReport struct {
 }
 
 // Case is a test case: smoke/<object>, contract/<object>,
-// scenario/<scenario>/<check> or layer/<object>.
+// scenario/<scenario>/<query> or layer/<object>.
 type Case struct {
 	Name string `json:"name"`
 	// Failure is empty for a passed case.
@@ -125,13 +137,21 @@ func (s *Suite) Execute(ctx context.Context) (*Report, error) {
 		return nil, err
 	}
 	tests := make(map[string]*moduleTests, len(inv.Modules))
+	scenarios := false
 	for _, m := range inv.Modules {
 		if tests[m.Name], err = loadTests(s.FS, m.Dir); err != nil {
 			return nil, fmt.Errorf("module %s: %w", m.Name, err)
 		}
-		if len(tests[m.Name].scenarios) > 0 && !s.NoScenarios && !s.TestEnvironment {
-			return nil, fmt.Errorf("module %s: %w", m.Name, ErrScenariosNotAllowed)
+		if len(tests[m.Name].scenarios) == 0 || s.NoScenarios {
+			continue
 		}
+		switch {
+		case !s.TestEnvironment:
+			return nil, fmt.Errorf("module %s: %w", m.Name, ErrScenariosNotAllowed)
+		case s.HTTP == nil || s.HTTP.URL == "":
+			return nil, fmt.Errorf("module %s: %w", m.Name, ErrNoHTTP)
+		}
+		scenarios = true
 	}
 	tables, err := ddl.Tables(ctx, s.DB)
 	if err != nil {
@@ -149,11 +169,19 @@ func (s *Suite) Execute(ctx context.Context) (*Report, error) {
 	}
 
 	r := &runner{s: s, inv: inv, depsWarn: eng.RuleLevel(project.RuleModuleDependencies) == engine.LevelWarning}
+	if scenarios {
+		if r.database = s.HTTP.Database; r.database == "" {
+			if r.database, err = ddl.CurrentDatabase(ctx, s.DB); err != nil {
+				return nil, err
+			}
+		}
+	}
 	rep := &Report{}
 	for _, m := range inv.Modules {
 		mr := ModuleReport{Name: m.Name, Cases: []Case{}}
 		err := r.module(ctx, &mr, m, tests[m.Name], existing, deps)
 		rep.Modules = append(rep.Modules, mr)
+		rep.Updated = r.updated
 		if err != nil {
 			return rep, err
 		}
@@ -168,6 +196,10 @@ type runner struct {
 	inv *engine.Inventory
 	// depsWarn: the level of module_dependencies is warning, its findings do not fail.
 	depsWarn bool
+	// database is the database of the scenarios over HTTP.
+	database string
+	// updated are the files Update wrote.
+	updated []string
 }
 
 func (r *runner) module(ctx context.Context, mr *ModuleReport, m engine.InventoryModule, t *moduleTests,

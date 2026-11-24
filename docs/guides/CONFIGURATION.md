@@ -81,9 +81,8 @@ another host, so a failed migration could be recorded as executed.
 `settings` adds ClickHouse settings to the session, e.g.
 `max_execution_time`. `dial_timeout` (default 5s) bounds connecting.
 
-`http_url` is the HTTP endpoint used by scenario checks with `expected_json_file`. It
-logs in with the same user and password. It is needed only when such checks exist
-([TESTING.md](TESTING.md)).
+`http_url` is the HTTP endpoint the scenarios run over. It logs in with the same user and
+password. It is needed only by a project with scenarios ([TESTING.md](TESTING.md)).
 
 ## Topology
 
@@ -262,7 +261,7 @@ the scratch install, or a forbidden pattern of the SQL (ROADMAP, "Own rules").
 | `adopt.auto` | — | — | when taking over (see [MIGRATING.md](MIGRATING.md)) | when taking over |
 | `lock.enabled` | auto | auto | auto | auto |
 
-- `test_environment: true` allows the destructive operations: scenario fixtures
+- `test_environment: true` allows the destructive operations: scenario data
   (truncate + insert), and scratch databases for `check consistency` and
   `schema refresh`. Without it, `test` refuses when a module has scenarios, and
   `test --no-scenarios` runs only the read-only checks.

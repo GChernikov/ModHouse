@@ -60,7 +60,7 @@ connection:              # required (or --dsn / MODHOUSE_DSN)
   tls_skip_verify: bool  # default false
   settings: {string: string}   # ClickHouse settings for the session
   dial_timeout: duration # default 5s; connect + ping
-  http_url: string       # optional; HTTP endpoint for JSON checks in tests (TESTS_FORMAT.md);
+  http_url: string       # optional; HTTP endpoint of the scenarios (TESTS_FORMAT.md);
                          # uses the same user / password (basic auth) and database as above
 
 topology:
@@ -146,7 +146,7 @@ allow_rollback: bool     # default false; enables `rollback` / `reapply` (v0.1).
                          # the consuming project decides per environment.
 
 test_environment: bool   # default false; marks a disposable environment where modhouse may
-                         # truncate module tables, load fixtures (`test` scenarios) and
+                         # truncate module tables, load data (`test` scenarios) and
                          # create scratch databases (`check consistency`,
                          # `schema refresh`, `verify --ddl` in v0.2).
                          # Typically "${MODHOUSE_TEST_ENVIRONMENT}": true in CI / local only.
@@ -221,11 +221,13 @@ x-<anything>: any        # ignored by modhouse
 
 Unknown top-level keys that do not start with `x-` → error.
 
-`connection.http_url`: `expected_json_file` checks query ClickHouse over HTTP (JSON output
-keeps ClickHouse's own typing); it is required only when such checks exist. It
-authenticates with the user and password of the connection (basic auth) and queries the
-database the tests run in; the tool sets `output_format_json_quote_64bit_integers=0` on
-these queries.
+`connection.http_url`: the scenarios run over the HTTP interface (the server prints the
+text of a result, and a data file is the body of a request); it is required only when
+selected modules have scenarios and `--no-scenarios` is not given, and `modhouse test`
+and `check` stop before any test without it (`config_invalid`). It authenticates with
+the user and password of the connection (basic auth) and queries the database the tests
+run in, with the settings of TESTS_FORMAT.md ("Output"). `install` and the deploy never
+use it.
 
 ### Defaults for `topology.state_engine`
 

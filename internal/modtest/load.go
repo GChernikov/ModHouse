@@ -10,12 +10,11 @@ import (
 	"slices"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/gchernikov/modhouse/internal/errcode"
+	"github.com/gchernikov/modhouse/internal/project"
 )
 
-// ErrInvalidTest is returned for a contract or scenario file that cannot be used.
+// ErrInvalidTest is returned for a test file that cannot be used.
 var ErrInvalidTest = errcode.New("project_invalid", "invalid test file")
 
 // contract is tests/contracts/<object>.csv with its optional query
@@ -32,48 +31,37 @@ type column struct {
 	Type string
 }
 
-// scenario is a scenario file (docs/spec/TESTS_FORMAT.md, "Scenarios").
+// scenario is a folder tests/scenarios/<name> (docs/spec/TESTS_FORMAT.md, "Scenarios").
 type scenario struct {
-	Name          string    `yaml:"name"`
-	Setup         []string  `yaml:"setup"`
-	Fixtures      []fixture `yaml:"fixtures"`
-	AfterFixtures []string  `yaml:"after_fixtures"`
-	Checks        []check   `yaml:"checks"`
-	Teardown      []string  `yaml:"teardown"`
-
-	dir string // directory of the file in the fs.FS
+	Name string
+	Dir  string
+	// Given are the files of given/ in the order of their names.
+	Given []string
+	// Expect are the queries of expect/ in the order of their names.
+	Expect []expectation
+	// Teardown is teardown.sql, "" for none.
+	Teardown string
 }
 
-type fixture struct {
-	Name  string `yaml:"name"`
-	Table string `yaml:"table"`
-	File  string `yaml:"file"`
+// expectation is expect/<name>.sql with its result: <name>.csv or <name>.error.
+type expectation struct {
+	Name  string
+	Path  string // of the .sql
+	Query string
+	// CSV is the expected result, when HasCSV.
+	CSV    string
+	HasCSV bool
+	// Error is the name of the expected error (<name>.error), "" for none.
+	Error string
 }
 
-type check struct {
-	Name             string     `yaml:"name"`
-	Query            string     `yaml:"query"`
-	QueryFile        string     `yaml:"query_file"`
-	Expected         string     `yaml:"expected"`
-	ExpectedRows     [][]string `yaml:"expected_rows"`
-	ExpectedRowsFile string     `yaml:"expected_rows_file"`
-	ExpectedJSONFile string     `yaml:"expected_json_file"`
-}
-
-func (c *check) validate() error {
-	switch {
-	case strings.TrimSpace(c.Name) == "":
-		return fmt.Errorf("%w: check name is required", ErrInvalidTest)
-	case strings.TrimSpace(c.Query) == "" && strings.TrimSpace(c.QueryFile) == "":
-		return fmt.Errorf("%w: check %q: query or query_file is required", ErrInvalidTest, c.Name)
-	case strings.TrimSpace(c.ExpectedJSONFile) != "" &&
-		(len(c.ExpectedRows) > 0 || strings.TrimSpace(c.ExpectedRowsFile) != ""):
-		return fmt.Errorf("%w: check %q: expected_json_file and expected_rows / expected_rows_file are "+
-			"mutually exclusive", ErrInvalidTest, c.Name)
-	}
-
-	return nil
-}
+// The extensions of the files of a test.
+const (
+	extCSV   = ".csv"
+	extJSONL = ".jsonl"
+	extSQL   = ".sql"
+	extError = ".error"
+)
 
 // moduleTests are the tests of a module.
 type moduleTests struct {
@@ -81,16 +69,15 @@ type moduleTests struct {
 	scenarios []scenario
 }
 
-// loadTests reads tests/ of a module: contracts from tests/contracts (not recursive),
-// scenarios from every other *.yaml / *.yml under tests/, in sorted path order. A
-// missing directory means no tests.
+// loadTests reads tests/ of a module. Files outside the layout are left to rule
+// test_layout. A missing directory means no tests.
 func loadTests(fsys fs.FS, moduleDir string) (*moduleTests, error) {
-	dir := path.Join(moduleDir, "tests")
-	scenarios, err := loadScenarios(fsys, dir)
+	dir := path.Join(moduleDir, project.TestsDir)
+	contracts, err := loadContracts(fsys, path.Join(dir, project.ContractsDir))
 	if err != nil {
 		return nil, err
 	}
-	contracts, err := loadContracts(fsys, path.Join(dir, "contracts"))
+	scenarios, err := loadScenarios(fsys, path.Join(dir, project.ScenariosDir))
 	if err != nil {
 		return nil, err
 	}
@@ -98,62 +85,10 @@ func loadTests(fsys fs.FS, moduleDir string) (*moduleTests, error) {
 	return &moduleTests{contracts: contracts, scenarios: scenarios}, nil
 }
 
-func loadScenarios(fsys fs.FS, dir string) ([]scenario, error) {
-	var paths []string
-	err := fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return err
-		case d.IsDir() && p == path.Join(dir, "contracts"):
-			return fs.SkipDir
-		case !d.IsDir() && isYAML(p):
-			paths = append(paths, p)
-		}
-
-		return nil
-	})
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	slices.Sort(paths)
-	out := make([]scenario, 0, len(paths))
-	for _, p := range paths {
-		var s scenario
-		if err := decode(fsys, p, &s); err != nil {
-			return nil, err
-		}
-		if s.Name == "" {
-			s.Name = path.Base(p)
-		}
-		s.dir = path.Dir(p)
-		if err := s.validate(); err != nil {
-			return nil, fmt.Errorf("scenario %q (%s): %w", s.Name, p, err)
-		}
-		out = append(out, s)
-	}
-
-	return out, nil
-}
-
-func (s *scenario) validate() error {
-	for i := range s.Checks {
-		if err := s.Checks[i].validate(); err != nil {
-			return err
-		}
-	}
-	for _, f := range s.Fixtures {
-		if strings.TrimSpace(f.Table) == "" || strings.TrimSpace(f.File) == "" {
-			return fmt.Errorf("%w: fixture %q: table and file are required", ErrInvalidTest, f.Name)
-		}
-	}
-
-	return nil
-}
-
 // loadContracts reads tests/contracts/<object>.csv (CSVWithNames: the header name,type,
-// then a column per row) and <object>.sql. Other files are left to rule test_layout.
+// then a column per row) and <object>.sql.
 func loadContracts(fsys fs.FS, dir string) ([]contract, error) {
-	paths, err := fs.Glob(fsys, path.Join(dir, "*.csv"))
+	paths, err := fs.Glob(fsys, path.Join(dir, "*"+extCSV))
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +105,7 @@ func loadContracts(fsys fs.FS, dir string) ([]contract, error) {
 }
 
 func loadContract(fsys fs.FS, p string) (contract, error) {
-	c := contract{Object: strings.TrimSuffix(path.Base(p), ".csv")}
+	c := contract{Object: strings.TrimSuffix(path.Base(p), extCSV)}
 	data, err := fs.ReadFile(fsys, p)
 	if err != nil {
 		return c, err
@@ -187,42 +122,132 @@ func loadContract(fsys fs.FS, p string) (contract, error) {
 	for _, row := range rows[1:] {
 		c.Columns = append(c.Columns, column{Name: row[0], Type: row[1]})
 	}
-	q, err := fs.ReadFile(fsys, strings.TrimSuffix(p, ".csv")+".sql")
-	switch {
-	case err == nil:
-		c.Query = strings.TrimRight(strings.TrimSpace(string(q)), ";")
-	case !errors.Is(err, fs.ErrNotExist):
+	if c.Query, err = readOptional(fsys, strings.TrimSuffix(p, extCSV)+extSQL); err != nil {
 		return c, err
 	}
+	c.Query = strings.TrimRight(strings.TrimSpace(c.Query), ";")
 
 	return c, nil
 }
 
-func isYAML(p string) bool {
-	ext := strings.ToLower(path.Ext(p))
+// loadScenarios reads every folder of tests/scenarios, in the order of their names.
+func loadScenarios(fsys fs.FS, dir string) ([]scenario, error) {
+	entries, err := fs.ReadDir(fsys, dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var out []scenario
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		s, err := loadScenario(fsys, path.Join(dir, e.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("scenario %s: %w", e.Name(), err)
+		}
+		out = append(out, s)
+	}
 
-	return ext == ".yaml" || ext == ".yml"
+	return out, nil
 }
 
-func decode(fsys fs.FS, p string, v any) error {
-	data, err := fs.ReadFile(fsys, p)
+// loadScenario reads given/ (its .csv, .jsonl and .sql files), expect/ (its queries with
+// their results) and teardown.sql of the scenario in dir.
+func loadScenario(fsys fs.FS, dir string) (scenario, error) {
+	s := scenario{Name: path.Base(dir), Dir: dir}
+	given, err := files(fsys, path.Join(dir, "given"))
 	if err != nil {
-		return err
+		return s, err
 	}
-	if err := yaml.Unmarshal(data, v); err != nil {
-		return fmt.Errorf("%w: parse %s: %w", ErrInvalidTest, p, err)
+	for _, name := range given {
+		if ext := path.Ext(name); ext == extCSV || ext == extJSONL || ext == extSQL {
+			s.Given = append(s.Given, path.Join(dir, "given", name))
+		}
+	}
+	expect, err := files(fsys, path.Join(dir, "expect"))
+	if err != nil {
+		return s, err
+	}
+	for _, name := range expect {
+		if path.Ext(name) != extSQL {
+			continue
+		}
+		e, err := loadExpectation(fsys, path.Join(dir, "expect", strings.TrimSuffix(name, extSQL)))
+		if err != nil {
+			return s, err
+		}
+		s.Expect = append(s.Expect, e)
+	}
+	if _, err := fs.Stat(fsys, path.Join(dir, "teardown.sql")); err == nil {
+		s.Teardown = path.Join(dir, "teardown.sql")
 	}
 
-	return nil
+	return s, nil
 }
 
-// readRelative reads a file referenced by a scenario, relative to its directory, and
-// checks its extension.
-func readRelative(fsys fs.FS, dir, file, ext string) ([]byte, error) {
-	p := path.Join(dir, file)
-	if ext != "" && !strings.EqualFold(path.Ext(p), ext) {
-		return nil, fmt.Errorf("%w: only %s is supported, got %s", ErrInvalidTest, ext, p)
+// loadExpectation reads <base>.sql and its result, <base>.csv or <base>.error.
+func loadExpectation(fsys fs.FS, base string) (expectation, error) {
+	e := expectation{Name: path.Base(base), Path: base + extSQL}
+	var err error
+	if e.Query, err = readOptional(fsys, e.Path); err != nil {
+		return e, err
+	}
+	if e.Error, err = readOptional(fsys, base+extError); err != nil {
+		return e, err
+	}
+	e.Error = strings.TrimSpace(e.Error)
+	data, err := fs.ReadFile(fsys, base+extCSV)
+	switch {
+	case err == nil:
+		e.CSV, e.HasCSV = string(data), true
+	case !errors.Is(err, fs.ErrNotExist):
+		return e, err
+	}
+	if e.HasCSV && e.Error != "" {
+		return e, fmt.Errorf("%w: %s has both a .csv and an .error", ErrInvalidTest, e.Path)
 	}
 
-	return fs.ReadFile(fsys, p)
+	return e, nil
+}
+
+// files returns the names of the files of dir, sorted; none when it does not exist.
+func files(fsys fs.FS, dir string) ([]string, error) {
+	entries, err := fs.ReadDir(fsys, dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			out = append(out, e.Name())
+		}
+	}
+	slices.Sort(out)
+
+	return out, nil
+}
+
+// readOptional returns the content of the file p, "" when it does not exist.
+func readOptional(fsys fs.FS, p string) (string, error) {
+	data, err := fs.ReadFile(fsys, p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+
+	return string(data), err
+}
+
+// givenTable returns the table a data file of given/ is loaded into: its name after the
+// number, without the extension (01_customers.csv: customers).
+func givenTable(p string) string {
+	name := strings.TrimSuffix(path.Base(p), path.Ext(p))
+	if _, rest, ok := strings.Cut(name, "_"); ok {
+		return rest
+	}
+
+	return name
 }

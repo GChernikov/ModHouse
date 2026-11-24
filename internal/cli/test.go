@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -20,6 +22,7 @@ func (a *app) testCommand() *cobra.Command {
 	var (
 		sel         selection
 		noScenarios bool
+		update      bool
 		timeout     time.Duration
 	)
 	cmd := &cobra.Command{
@@ -47,6 +50,11 @@ func (a *app) testCommand() *cobra.Command {
 			s := &modtest.Suite{
 				DB: db, FS: fsys, Options: a.engineOptions(c), Modules: sel.modules, SkipTags: sel.skipTags,
 				NoScenarios: noScenarios, TestEnvironment: c.TestEnvironment, Timeout: timeout, HTTP: h,
+				Update: update, Write: func(p string, data []byte) error {
+					path := filepath.Join(c.ModulesPath(), filepath.FromSlash(p))
+
+					return os.WriteFile(path, data, 0o644) //nolint:gosec // a file of the project, read by people
+				},
 			}
 			rep, err := s.Execute(cmd.Context())
 			if rep != nil {
@@ -65,13 +73,15 @@ func (a *app) testCommand() *cobra.Command {
 	sel.add(cmd, true)
 	cmd.Flags().BoolVar(&noScenarios, "no-scenarios", false,
 		"run only the read-only checks (smoke, contracts, layer dependencies); safe on any database")
+	cmd.Flags().BoolVar(&update, "update", false,
+		"write the result of each query of expect/ into its .csv (each run twice, an unstable result refused)")
 	cmd.Flags().DurationVar(&timeout, "timeout", modtest.DefaultTimeout, "time limit per module")
 
 	return cmd
 }
 
-// httpInterface returns the HTTP interface of the connection for expected_json_file
-// checks (nil without connection.http_url).
+// httpInterface returns the HTTP interface of the connection for the scenarios (nil
+// without connection.http_url).
 func httpInterface(c *config.Config) (*modtest.HTTP, error) {
 	conn := c.Connection
 	if conn.HTTPURL == "" {

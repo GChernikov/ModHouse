@@ -18,7 +18,7 @@ For the selected modules, in install order, against a database where they are in
 |---|---|---|
 | 1 | smoke | `schema/` of the module |
 | 2 | contracts | `tests/contracts/<object>.csv` |
-| 3 | scenarios | other `*.yaml` / `*.yml` under `tests/` |
+| 3 | scenarios | `tests/scenarios/<name>/` |
 | 4 | layer dependencies | module graph + `system.tables` |
 
 Objects skipped by `--skip-tag` (and what references them) are skipped consistently
@@ -44,7 +44,11 @@ tests/
   contracts/
     <object>.csv     # name,type: the columns required
     <object>.sql     # optional: the query of a parameterised view
-  scenarios/         # see Scenarios
+  scenarios/
+    <name>/          # see Scenarios
+      given/NN_<table>.csv, NN_<table>.jsonl, NN_<any>.sql
+      expect/<query>.sql with <query>.csv or <query>.error
+      teardown.sql
 ```
 
 ## Contracts
@@ -74,106 +78,68 @@ amount,"Decimal(18, 2)"
 
 ## Scenarios
 
-Location: every `*.yaml` / `*.yml` file under `tests/` (recursive), except the
-`tests/contracts/` directory. Files are processed in sorted path order. Conventional
-layout: `tests/scenarios/<name>/scenario.yaml` with `fixtures/`, `assertions/`,
-`expected/` next to it. Paths in a scenario are relative to the scenario file's
-directory (the modules are an `fs.FS`; absolute paths are not supported).
+A scenario is a folder `tests/scenarios/<name>/` (any name; folders run in the order of
+their names) of ordinary files, run over the HTTP interface (`connection.http_url`; see
+"Output"):
 
-Load errors (exit 1 before anything runs): invalid YAML, a check without `name` or
-query, `expected_json_file` together with `expected_rows*`, a fixture without `table`
-or `file`, a contract without `table`.
-
-```yaml
-name: customer signup flow        # optional; default: file name
-setup:                            # optional; SQL statements
-  - "TRUNCATE TABLE raw_customers"
-fixtures:                         # optional
-  - name: customers               # used in error messages
-    table: raw_customers          # required
-    file: fixtures/customers.jsonl # required; .jsonl only
-after_fixtures:                   # optional; SQL statements, e.g. refresh RMVs / reload dictionaries
-  - "SYSTEM REFRESH VIEW rmv_customer_snapshots"
-  - "SYSTEM WAIT VIEW rmv_customer_snapshots"
-checks:
-  - name: customer count          # required
-    query: "SELECT count() FROM customers"
-    expected: "1"
-  - name: customer fields
-    query_file: assertions/customer_fields.sql
-    expected_rows_file: expected/customer_fields.json
-  - name: payments
-    query_file: assertions/payments.sql
-    expected_json_file: expected/payments.json
-teardown:                         # optional; SQL statements
-  - "TRUNCATE TABLE raw_customers"
+```text
+tests/scenarios/enrichment/
+  given/                       # run in the order of the names
+    01_customers.csv           # data: the name after the number is the table
+    02_reload_dictionary.sql   # statements
+    03_raw_orders.jsonl        # data
+  expect/
+    enriched_rows.sql          # a query
+    enriched_rows.csv          # its expected result
+    no_negative.sql
+    no_negative.csv            # only a header: no rows expected
+    missing.sql
+    missing.error              # the name of the expected error: UNKNOWN_TABLE
+  teardown.sql                 # optional
 ```
+
+- **`given/`**: `NN_<table>.csv` (`CSVWithNames`) and `NN_<table>.jsonl`
+  (`JSONEachRow`) are the body of `INSERT INTO <table> FORMAT …`, into the real tables,
+  so materialized views fire and nothing is mocked; `NN_<any>.sql` is executed. Data is
+  read with `input_format_skip_unknown_fields = 0`: a column with a typo fails the load
+  instead of being dropped silently (the server's default).
+- **`.sql` files** (`given/`, `teardown.sql`) are split into statements as migrations
+  are, one request each; a failure names the file, the statement and its line. `SET` is
+  refused: over HTTP without a session it acts on its own request only (put the setting
+  into `SETTINGS` of the statement).
+- **`expect/<query>.sql`** is one query. The server prints its result as
+  `CSVWithNames` with the settings of "Output", and the text is compared **as is** with
+  `<query>.csv`: row count and order count, so a query needs `ORDER BY`. A failure shows
+  a line diff (`-` expected, `+` actual); when only CRLF line ends, a byte order mark or
+  the line end after the last row differ, it says so (nothing is normalised).
+- **`<query>.error`** holds the name of the error the query must fail with
+  (`errorCodeToName` of the code in `X-ClickHouse-Exception-Code`); a trailing line end
+  is ignored. A query that succeeds, or fails with another error, fails the case.
+- A query with no `.csv` or `.error` fails its case (rule `test_layout` reports it in
+  lint too), except under `--update`.
 
 ### Lifecycle (per scenario)
 
-1. Pre-clean: `TRUNCATE TABLE IF EXISTS` every table **declared in `schema/` of a module
+1. Truncate: `TRUNCATE TABLE IF EXISTS` every table **declared in `schema/` of a module
    of the project** with `total_rows > 0` and an engine matching `%MergeTree%`. Other
    tables (state tables, the table of a previous migration tool, anything undeclared)
    are never touched.
-2. Run `setup` statements.
-3. Register cleanup: run `teardown`, then truncate again (step 1) — always executed,
-   also when the scenario fails.
-4. Load `fixtures` in order.
-5. Run `after_fixtures` statements.
-6. Run `checks` in order; each check is one test case: `scenario/<name>/<check>`.
+2. Run `given/` in order.
+3. Run each query of `expect/`: the case `scenario/<name>/<query>`.
+4. Run `teardown.sql`, then truncate again (step 1): always, also after a failure.
 
-A failure outside the checks (pre-clean, setup, fixtures, `after_fixtures`, teardown,
-post-clean) is reported as the case `scenario/<name>`; a failure before the checks skips
-them.
+A failure outside `expect/` (truncation, `given/`, teardown) is the case
+`scenario/<name>`; a failure in `given/` skips `expect/`. Every step goes to the address
+of `http_url`, so a scenario reads from the node it wrote to.
 
-Statements: empty items are skipped; each item is executed as one statement; an error
-fails the step (error message shows the first 80 characters of the statement).
+### `modhouse test --update`
 
-### Fixtures
-
-- Only `.jsonl` files (one JSON object per line). Other extensions → error.
-- An empty (whitespace-only) file is skipped.
-- Loaded with `INSERT INTO <table> FORMAT JSONEachRow` followed by the file content.
-
-### Checks
-
-Validation at load time:
-
-- `name` required.
-- `query` or `query_file` required. If `query_file` is set, its content replaces `query`.
-- `expected_json_file` is mutually exclusive with `expected_rows` / `expected_rows_file`.
-
-Comparison mode is chosen by the first populated field:
-
-| Priority | Field(s) | Query path | Comparison |
-|---|---|---|---|
-| 1 | `expected_json_file` | HTTP interface (`connection.http_url`, basic auth with the connection user / password; the database the tests run in), `FORMAT JSONEachRow`, with the settings of "Output"; numbers decoded as JSON numbers (exact textual value) | see JSON rules |
-| 2 | `expected_rows` (inline) or `expected_rows_file` | native driver; every value converted to string with Go `fmt.Sprint` | see string-rows rules |
-| 3 | `expected` | native driver; first column of the first row, `fmt.Sprint` | exact string equality |
-
-- If both `expected_rows` and `expected_rows_file` are set, inline `expected_rows` wins.
-- In mode 3, a check without `expected` compares with the empty string; a query returning
-  no rows is a failure.
-
-JSON rules (`expected_json_file`: a JSON array of objects):
-
-- Row count must be equal; rows are compared **by position** (order matters — use
-  `ORDER BY`).
-- Only fields present in the expected object are compared; extra fields in the result
-  are ignored.
-- A field missing in the result → failure.
-- Values must be deeply equal including JSON type: number vs string differ, and numbers
-  compare by their textual form (`1` ≠ `1.0`).
-
-String-rows rules (`expected_rows` / `expected_rows_file`: a JSON array of arrays of
-strings):
-
-- Row count and row width must be equal; comparison by position, exact string match.
-- Values are rendered by the Go driver (`fmt.Sprint`), so the textual form of dates,
-  decimals and `Nullable` values follows the driver, not ClickHouse text output.
-
-File references (`expected_rows_file`, `expected_json_file`) must have the `.json`
-extension.
+Runs each query of `expect/` that has no `.error` twice: a result that differs between
+the two runs fails its case (a missing `ORDER BY`, `now()`, `rand()`); a stable result is
+written into `<query>.csv` when it differs or is missing, and the written files are
+listed (`updated` in the JSON result). An `.error` is written by hand, so a typo in a
+query never becomes an expected error. `modhouse check` has no such flag: CI writes no
+files.
 
 ### Output
 
@@ -331,6 +297,6 @@ Details:
 | JUnit | modhouse |
 |---|---|
 | `testsuite` | module |
-| `testcase` | `smoke/<object>`, `contract/<table>/<check>`, `scenario/<scenario>/<check>`, `layer/<object>` |
+| `testcase` | `smoke/<object>`, `contract/<object>`, `scenario/<scenario>/<query>`, `layer/<object>` |
 | `failure` | failure message (diff for row comparisons) |
 | `skipped` | checks skipped by `--skip-tag` or missing prerequisites |

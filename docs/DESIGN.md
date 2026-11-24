@@ -32,7 +32,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Down migrations | optional `Down` sections; `rollback` / `reapply` only where `allow_rollback: true` (set per environment by the consuming project; default false) — v0.1 |
 | Auto-generated migrations | not supported |
 | Concurrency | Keeper lock in v0.1, on by default in cluster topology (`lock.enabled: auto`), because v0.1 deploys via the container entrypoint and every instance runs `install`; `--no-lock` per run |
-| Test safety | scenarios (truncate + fixtures) and scratch databases only where `test_environment: true`; read-only checks (`test --no-scenarios`, `verify`) anywhere |
+| Test safety | scenarios (truncate + data) and scratch databases only where `test_environment: true`; read-only checks (`test --no-scenarios`, `verify`) anywhere |
 | Drift gate | v0.2; against the last recorded schema fingerprint; refuses by default, `--allow-drift` overrides |
 | Auto-adopt | `adopt.auto: true` lets `install` take over a database on first run (deploy via container entrypoint) — v0.1 |
 | Logging | `--log-level` (default info) / `--log-format` (text \| json), stderr; results on stdout; progress lines per module / object / migration / tail |

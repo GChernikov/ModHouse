@@ -1,5 +1,12 @@
 shop/tests/README.md:0: [test_layout] not a file of the tests: tests/ holds contracts/ and scenarios/
-shop/tests/contracts/lonely.sql:0: [test_layout] a query of a contract without its columns: add tests/contracts/lonely.csv
+shop/tests/contracts/lonely.sql:0: [test_layout] a query of a contract without its columns: add lonely.csv
 shop/tests/contracts/nested/x.csv:0: [test_layout] not a file of a contract: a contract is tests/contracts/<object>.csv (name,type) with an optional <object>.sql, the query of a parameterised view
 shop/tests/contracts/orders.yaml:0: [test_layout] not a file of a contract: a contract is tests/contracts/<object>.csv (name,type) with an optional <object>.sql, the query of a parameterised view
 shop/tests/migrations/20260101000000.csv:0: [test_layout] not a file of the tests: tests/ holds contracts/ and scenarios/
+shop/tests/scenarios/s/expect/b.sql:0: [test_layout] a query without its result: run modhouse test --update, or write b.error
+shop/tests/scenarios/s/expect/c.csv:0: [test_layout] a result without its query: add c.sql
+shop/tests/scenarios/s/expect/d.sql:0: [test_layout] a query with both a .csv and an .error: keep one
+shop/tests/scenarios/s/expect/e.json:0: [test_layout] not a file of a scenario: a scenario is given/NN_<table>.csv, .jsonl or .sql, expect/<query>.sql with <query>.csv or <query>.error, and teardown.sql
+shop/tests/scenarios/s/extra/f.sql:0: [test_layout] not a file of a scenario: a scenario is given/NN_<table>.csv, .jsonl or .sql, expect/<query>.sql with <query>.csv or <query>.error, and teardown.sql
+shop/tests/scenarios/s/given/orders.jsonl:0: [test_layout] not a file of a scenario: a scenario is given/NN_<table>.csv, .jsonl or .sql, expect/<query>.sql with <query>.csv or <query>.error, and teardown.sql
+shop/tests/scenarios/s/scenario.yaml:0: [test_layout] not a file of a scenario: a scenario is given/NN_<table>.csv, .jsonl or .sql, expect/<query>.sql with <query>.csv or <query>.error, and teardown.sql

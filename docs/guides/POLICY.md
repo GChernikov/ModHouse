@@ -226,7 +226,7 @@ ALTER TABLE …
   migration right away. `verify` reports objects that are missing or misplaced.
 - `rollback` / `reapply` only where `allow_rollback: true`. A project usually turns
   this on per environment, through an env variable.
-- Scenarios truncate tables and load fixtures. `test_environment: true` belongs only to
+- Scenarios truncate tables and load data. `test_environment: true` belongs only to
   disposable databases (CI, local). Use `modhouse test --no-scenarios` on shared
   environments.
 - `install` verifies the result. On a cluster, keep the lock on (the default) when

@@ -3,7 +3,7 @@
 # dsn: "${CLICKHOUSE_DSN}". MODHOUSE_DSN overrides connection.dsn.
 connection:
   dsn: clickhouse://default:shop@localhost:19000/shop
-  http_url: http://localhost:18123   # JSON checks of the scenarios
+  http_url: http://localhost:18123   # the scenarios run over HTTP
 
 topology:
   mode: cluster

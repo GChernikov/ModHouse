@@ -1,7 +1,6 @@
 package modtest
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -19,15 +18,23 @@ func mapFS(files map[string]string) fstest.MapFS {
 
 func TestLoadTests(t *testing.T) {
 	fsys := mapFS(map[string]string{
-		"m/tests/contracts/a.csv":          "name,type\nid,UInt64\nt,\"Tuple(a UInt8, b String)\"\n",
-		"m/tests/contracts/b.csv":          "name,type\n",
-		"m/tests/contracts/b.sql":          "SELECT * FROM b(x = 1);\n",
-		"m/tests/contracts/notes.txt":      "ignored",
-		"m/tests/contracts/nested/x.csv":   "not loaded",
-		"m/tests/scenarios/z/scenario.yml": "checks: [{name: c, query: SELECT 1}]\n",
-		"m/tests/scenarios/a/scenario.yaml": "name: first\nfixtures: [{table: t, file: f.jsonl}]\n" +
-			"checks: [{name: c, query_file: q.sql, expected_rows_file: r.json}]\n",
-		"m/tests/README.md": "ignored",
+		"m/tests/contracts/a.csv":                    "name,type\nid,UInt64\nt,\"Tuple(a UInt8, b String)\"\n",
+		"m/tests/contracts/b.csv":                    "name,type\n",
+		"m/tests/contracts/b.sql":                    "SELECT * FROM b(x = 1);\n",
+		"m/tests/contracts/notes.txt":                "ignored",
+		"m/tests/contracts/nested/x.csv":             "not loaded",
+		"m/tests/scenarios/z/given/02_orders.jsonl":  "{}\n",
+		"m/tests/scenarios/z/given/01_customers.csv": "id\n1\n",
+		"m/tests/scenarios/z/given/03_reload.sql":    "SYSTEM RELOAD DICTIONARY d",
+		"m/tests/scenarios/z/given/notes.txt":        "ignored",
+		"m/tests/scenarios/z/expect/rows.sql":        "SELECT 1",
+		"m/tests/scenarios/z/expect/rows.csv":        "\"1\"\n1\n",
+		"m/tests/scenarios/z/expect/missing.sql":     "SELECT * FROM t",
+		"m/tests/scenarios/z/expect/missing.error":   "UNKNOWN_TABLE\n",
+		"m/tests/scenarios/z/expect/new.sql":         "SELECT 2",
+		"m/tests/scenarios/z/teardown.sql":           "SELECT 1",
+		"m/tests/scenarios/a/expect/q.sql":           "SELECT 1",
+		"m/tests/README.md":                          "ignored",
 	})
 	got, err := loadTests(fsys, "m")
 	if err != nil {
@@ -38,71 +45,52 @@ func TestLoadTests(t *testing.T) {
 		len(got.contracts[1].Columns) != 0 || got.contracts[1].Query != "SELECT * FROM b(x = 1)" {
 		t.Fatalf("contracts %+v", got.contracts)
 	}
-	if len(got.scenarios) != 2 || got.scenarios[0].Name != "first" || got.scenarios[0].dir != "m/tests/scenarios/a" ||
-		got.scenarios[1].Name != "scenario.yml" {
+	if len(got.scenarios) != 2 || got.scenarios[0].Name != "a" || got.scenarios[0].Teardown != "" {
 		t.Fatalf("scenarios %+v", got.scenarios)
+	}
+	z := got.scenarios[1]
+	given := "m/tests/scenarios/z/given/01_customers.csv m/tests/scenarios/z/given/02_orders.jsonl " +
+		"m/tests/scenarios/z/given/03_reload.sql"
+	if strings.Join(z.Given, " ") != given || z.Teardown != "m/tests/scenarios/z/teardown.sql" {
+		t.Fatalf("scenario z %+v", z)
+	}
+	if len(z.Expect) != 3 || z.Expect[0].Name != "missing" || z.Expect[0].Error != "UNKNOWN_TABLE" ||
+		z.Expect[1].Name != "new" || z.Expect[1].HasCSV || z.Expect[2].CSV != "\"1\"\n1\n" ||
+		z.Expect[2].Path != "m/tests/scenarios/z/expect/rows.sql" {
+		t.Fatalf("expect %+v", z.Expect)
 	}
 	if none, err := loadTests(fsys, "other"); err != nil || len(none.contracts)+len(none.scenarios) != 0 {
 		t.Fatalf("module without tests/: %+v, %v", none, err)
+	}
+	if g := givenTable("m/tests/scenarios/z/given/01_raw_orders.csv"); g != "raw_orders" {
+		t.Errorf("table %q", g)
 	}
 
 	for name, files := range map[string]map[string]string{
 		"contract without header": {"m/tests/contracts/a.csv": "id,UInt64\n"},
 		"contract empty":          {"m/tests/contracts/a.csv": ""},
 		"contract of 3 fields":    {"m/tests/contracts/a.csv": "name,type\nid,UInt64,x\n"},
-		"check without name":      {"m/tests/s.yaml": "checks: [{query: SELECT 1}]\n"},
-		"check without query":     {"m/tests/s.yaml": "checks: [{name: c}]\n"},
-		"json and rows": {"m/tests/s.yaml": "checks: [{name: c, query: SELECT 1, expected_json_file: a.json, " +
-			"expected_rows: [[\"1\"]]}]\n"},
-		"fixture without file": {"m/tests/s.yaml": "fixtures: [{name: f, table: t}]\n"},
-		"bad yaml":             {"m/tests/s.yaml": "checks: {\n"},
+		"csv and error": {
+			"m/tests/scenarios/s/expect/q.sql": "SELECT 1", "m/tests/scenarios/s/expect/q.csv": "x",
+			"m/tests/scenarios/s/expect/q.error": "X",
+		},
 	} {
 		if _, err := loadTests(mapFS(files), "m"); !errors.Is(err, ErrInvalidTest) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := readRelative(fsys, "m", "f.csv", ".jsonl"); !errors.Is(err, ErrInvalidTest) {
-		t.Errorf("fixture extension: %v", err)
-	}
 }
 
-func TestCompare(t *testing.T) {
-	var want []map[string]any
-	if err := decodeJSON([]byte(`[{"id": 1, "v": "x"}]`), &want); err != nil {
-		t.Fatal(err)
-	}
-	for row, ok := range map[string]bool{
-		`[{"id": 1, "v": "x", "extra": 2}]`: true,
-		`[{"id": 1.0, "v": "x"}]`:           false, // numbers compare by textual form
-		`[{"id": "1", "v": "x"}]`:           false, // number vs string
-		`[{"id": 1}]`:                       false, // field missing
-		`[]`:                                false,
+func TestCompareText(t *testing.T) {
+	for _, tc := range []struct{ want, got, failure string }{
+		{"\"x\"\n2\n", "\"x\"\n1\n", "f.csv; - expected, + actual:\n  \"x\"\n- 2\n+ 1"},
+		{"\"x\"\r\n1\r\n", "\"x\"\n1\n", "differs only by CRLF"},
+		{"\ufeff\"x\"\n1\n", "\"x\"\n1\n", "differs only by CRLF line ends, a byte order mark"},
+		{"\"x\"\n1", "\"x\"\n1\n", "the line end after the last row"},
 	} {
-		var got []map[string]any
-		if err := decodeJSON([]byte(row), &got); err != nil {
-			t.Fatal(err)
-		}
-		if err := compareJSONRows(got, want); (err == nil) != ok {
-			t.Errorf("%s: %v", row, err)
-		}
-	}
-
-	var rows [][]string
-	if err := json.Unmarshal([]byte(`[["1", "a"]]`), &rows); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		got  [][]string
-		want string
-	}{
-		{[][]string{{"1", "a"}}, ""},
-		{[][]string{{"1"}}, "width mismatch"},
-		{[][]string{{"1", "b"}}, `column 1 mismatch: got="b" expected="a"`},
-		{nil, "row count mismatch"},
-	} {
-		err := compareStringRows(tc.got, rows)
-		if (err == nil) != (tc.want == "") || (err != nil && !strings.Contains(err.Error(), tc.want)) {
-			t.Errorf("%v: %v, want %q", tc.got, err, tc.want)
+		err := compareText("f.csv", tc.want, tc.got)
+		if err == nil || !strings.Contains(err.Error(), tc.failure) {
+			t.Errorf("%q vs %q: %v", tc.want, tc.got, err)
 		}
 	}
 }

@@ -3,6 +3,7 @@ package rules
 import (
 	"bytes"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -95,8 +96,12 @@ func (testLayout) Check(c *Context) []Violation {
 	var out []Violation
 	for _, m := range c.Project.Modules {
 		tests := path.Join(m.Dir, project.TestsDir)
+		files := make(map[string]bool, len(m.Tests))
 		for _, p := range m.Tests {
-			if msg := testFileProblem(m, strings.TrimPrefix(p, tests+"/")); msg != "" {
+			files[strings.TrimPrefix(p, tests+"/")] = true
+		}
+		for _, p := range m.Tests {
+			if msg := testFileProblem(m, files, strings.TrimPrefix(p, tests+"/")); msg != "" {
 				out = append(out, Violation{Module: m.Name, Path: p, Message: msg})
 			}
 		}
@@ -105,25 +110,77 @@ func (testLayout) Check(c *Context) []Violation {
 	return out
 }
 
-// testFileProblem says why the file rel (relative to tests/) has no place in the
-// layout; "" when it has one.
-func testFileProblem(m *project.Module, rel string) string {
-	folder, name, _ := strings.Cut(rel, "/")
+// The extensions of the files of tests/.
+const (
+	extCSV = ".csv"
+	extSQL = ".sql"
+)
+
+// givenFile is the name of a file of given/: a number, _, a name (the table of a data
+// file).
+var givenFile = regexp.MustCompile(`^[0-9]+_[^/]+\.(csv|jsonl|sql)$`)
+
+// testFileProblem says why the file rel (relative to tests/, files holding them all)
+// has no place in the layout; "" when it has one.
+func testFileProblem(m *project.Module, files map[string]bool, rel string) string {
+	folder, rest, _ := strings.Cut(rel, "/")
+	ext := path.Ext(rest)
+	stem := strings.TrimSuffix(rel, ext)
 	switch folder {
 	case project.ContractsDir:
-		stem, ext := strings.TrimSuffix(name, path.Ext(name)), path.Ext(name)
 		switch {
-		case strings.Contains(name, "/"), ext != ".csv" && ext != ".sql":
+		case strings.Contains(rest, "/"), ext != extCSV && ext != extSQL:
 			return "not a file of a contract: a contract is tests/contracts/<object>.csv (name,type) " +
 				"with an optional <object>.sql, the query of a parameterised view"
-		case ext == ".sql" && !slices.Contains(m.Contracts, stem):
-			return "a query of a contract without its columns: add tests/contracts/" + stem + ".csv"
+		case ext == extSQL && !slices.Contains(m.Contracts, path.Base(stem)):
+			return "a query of a contract without its columns: add " + path.Base(stem) + extCSV
 		}
 
 		return ""
 	case project.ScenariosDir:
-		return ""
+		return scenarioFileProblem(files, rel)
 	}
 
 	return "not a file of the tests: tests/ holds contracts/ and scenarios/"
+}
+
+// scenarioFileProblem: a file of tests/scenarios/<name>/ is given/NN_<name>.csv, .jsonl
+// or .sql, expect/<query>.sql with its <query>.csv or <query>.error, or teardown.sql.
+func scenarioFileProblem(files map[string]bool, rel string) string {
+	parts := strings.Split(rel, "/")
+	const hint = "not a file of a scenario: a scenario is given/NN_<table>.csv, .jsonl or .sql, " +
+		"expect/<query>.sql with <query>.csv or <query>.error, and teardown.sql"
+	switch {
+	case len(parts) == 3 && parts[2] == "teardown.sql":
+		return ""
+	case len(parts) != 4:
+		return hint
+	case parts[2] == "given":
+		if !givenFile.MatchString(parts[3]) {
+			return hint
+		}
+
+		return ""
+	case parts[2] != "expect":
+		return hint
+	}
+	ext := path.Ext(rel)
+	stem := strings.TrimSuffix(rel, ext)
+	switch ext {
+	case extSQL:
+		switch {
+		case files[stem+extCSV] && files[stem+".error"]:
+			return "a query with both a .csv and an .error: keep one"
+		case !files[stem+extCSV] && !files[stem+".error"]:
+			return "a query without its result: run modhouse test --update, or write " + path.Base(stem) + ".error"
+		}
+	case extCSV, ".error":
+		if !files[stem+extSQL] {
+			return "a result without its query: add " + path.Base(stem) + ".sql"
+		}
+	default:
+		return hint
+	}
+
+	return ""
 }

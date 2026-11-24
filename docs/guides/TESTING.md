@@ -51,46 +51,63 @@ services.
 
 ## Scenarios
 
-A scenario loads fixtures into the module's tables and checks query results:
+A scenario is a folder of ordinary files: data to load, queries, and the results they
+must give. There is no format to learn.
 
-```yaml
-# modules/shop/tests/scenarios/enrichment/scenario.yaml
-name: enrichment
-fixtures:
-  - {name: customers, table: customers, file: fixtures/customers.jsonl}
-  - {name: orders, table: orders, file: fixtures/orders.jsonl}
-after_fixtures:
-  - SYSTEM RELOAD DICTIONARY dict_customers
-checks:
-  - name: count
-    query: SELECT count() FROM v_orders_enriched
-    expected: "3"
-  - name: enriched rows
-    query: SELECT id, customer_name, country, status FROM v_orders_enriched ORDER BY id
-    expected_rows_file: expected/enriched.json
+```text
+modules/shop/tests/scenarios/enrichment/
+  given/
+    01_customers.jsonl          # rows of table customers
+    02_raw_orders.jsonl         # rows of table raw_orders
+    03_reload_dictionary.sql    # SYSTEM RELOAD DICTIONARY dict_customers
+  expect/
+    enriched_rows.sql           # SELECT id, customer_name, country, status
+                                #   FROM v_orders_enriched ORDER BY id
+    enriched_rows.csv           # the result it must give
 ```
 
+`given/` runs in the order of the numbers. A `.csv` (with a header) or `.jsonl` file is
+inserted into the table named after the number, so materialized views fire as in
+production. A `.sql` file is executed, statement by statement. A column the table does
+not have fails the load: a typo never silently drops data.
+
+Each query of `expect/` is a case. The server prints its result as CSV with a header,
+and modhouse compares the text with the `.csv` next to it:
+
+```csv
+"id","customer_name","country","status"
+10,"Ada","UK","new"
+11,"Grace Hopper","US","paid"
+12,"","","new"
+```
+
+You do not have to type the results. Write the query and run `modhouse test --update`:
+it runs each query twice and writes its `.csv`. Read the file before committing it: it
+is what the test will hold. If the two runs differ, it refuses and tells you: add an
+`ORDER BY`, or remove `now()` or `rand()` from the query. A query that must fail gets an
+`.error` file with the name of the error instead, e.g. `UNKNOWN_TABLE`. You write it by
+hand, so a typo never becomes an expected error.
+
 Each scenario runs as follows: truncate the non-empty tables declared by the modules,
-run `setup`, load the fixtures (JSONL), run `after_fixtures`, run the checks, run
-`teardown`, truncate again. The cleanup runs also when a check fails. State tables and
-tables no module declares are never truncated.
-
-Three ways to compare:
-
-| Field | Compares | Use for |
-|---|---|---|
-| `expected` | the first value of the first row, as text | counts, single values |
-| `expected_rows` / `expected_rows_file` | all rows, every value as text (Go driver formatting) | small tables of strings and numbers |
-| `expected_json_file` | rows as JSON from the HTTP interface; only the fields listed, with JSON types | decimals, dates, nullable values, wide rows; needs `connection.http_url` |
+run `given/`, run the queries of `expect/`, run `teardown.sql`, truncate again. The
+cleanup runs also when a check fails. State tables and tables no module declares are
+never truncated. Scenarios run over the HTTP interface, so they need
+`connection.http_url`.
 
 Tips:
 
 - Always `ORDER BY`: rows are compared by position.
-- Materialized views run on insert. Load what they look up (dictionary sources) in
-  `setup`, before the fixtures that trigger them, and reload the dictionary there.
-- Refreshable MVs run on a schedule. Trigger them in `after_fixtures`:
-  `SYSTEM REFRESH VIEW <rmv>` and `SYSTEM WAIT VIEW <rmv>`.
+- The output is fixed by modhouse (TESTS_FORMAT.md, "Output"), so a result reads the
+  same on every ClickHouse release. What still differs between releases you settle in
+  the query: `-Merge` or `finalizeAggregation` for aggregate states, `round` for floats,
+  `hex` for binary strings, `arraySort` for `groupArray`.
+- Materialized views run on insert. Load what they look up (dictionary sources) first,
+  then reload the dictionary, then load the rows that trigger them.
+- Refreshable MVs run on a schedule. Trigger them in a `.sql` of `given/`:
+  `SYSTEM REFRESH VIEW <rmv>; SYSTEM WAIT VIEW <rmv>;`.
 - Dictionaries cache. `SYSTEM RELOAD DICTIONARY <dict>` after loading their source.
+- `SET` does not carry to the next statement: put a setting into `SETTINGS` of the
+  statement that needs it.
 - Scenarios must not drop or create schema objects. A second `test` run, and `verify`,
   would find them missing.
 

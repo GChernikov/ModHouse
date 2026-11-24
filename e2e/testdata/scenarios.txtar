@@ -1,0 +1,101 @@
+# Scenarios as files (docs/spec/TESTS_FORMAT.md, "Scenarios"): test --update writes a
+# result; a wrong expected row, an unstable query and a typo in a column of a data file
+# each fail with a clear message.
+
+shop modules/shop
+[cluster] cp cluster.yaml modhouse.yaml
+exec git init -q -b main
+exec git add .
+exec git commit -q -m base
+db a
+modhouse schema refresh --base-ref HEAD
+modhouse install
+
+# A new query without its result: lint reports it, test --update writes it, a second
+# --update writes nothing.
+cp by_id.sql modules/shop/tests/scenarios/totals/expect/by_id.sql
+! modhouse lint
+code 2
+stdout 'shop/tests/scenarios/totals/expect/by_id.sql: a query without its result: run modhouse test --update, or write by_id.error \[test_layout\]'
+! modhouse test
+code 2
+stdout 'FAIL shop/scenario/totals/by_id\n\s+unexpected result: no expected result: write by_id.csv or by_id.error, or run modhouse test --update'
+modhouse test --update
+stdout '^wrote shop/tests/scenarios/totals/expect/by_id.csv$'
+cmp modules/shop/tests/scenarios/totals/expect/by_id.csv by_id.csv
+modhouse test --update
+! stdout 'wrote'
+modhouse lint
+
+# A wrong expected row: the diff of the text.
+cp by_id_wrong.csv modules/shop/tests/scenarios/totals/expect/by_id.csv
+! modhouse test
+code 2
+cmp stdout wrong.txt
+
+# A query whose result differs between two runs is refused by --update.
+cp by_id.csv modules/shop/tests/scenarios/totals/expect/by_id.csv
+cp unstable.sql modules/shop/tests/scenarios/totals/expect/unstable.sql
+! modhouse test --update
+code 2
+stdout 'FAIL shop/scenario/totals/unstable\n\s+unexpected result: the result differs between two runs \(an ORDER BY missing, or now\(\), rand\(\)\?\)'
+! exists modules/shop/tests/scenarios/totals/expect/unstable.csv
+rm modules/shop/tests/scenarios/totals/expect/unstable.sql
+
+# A column with a typo in a data file fails the load, not silently dropped.
+cp typo.jsonl modules/shop/tests/scenarios/totals/given/01_orders.jsonl
+! modhouse test
+code 2
+stdout 'FAIL shop/scenario/totals\n\s+shop/tests/scenarios/totals/given/01_orders.jsonl: Code: \d+\. DB::Exception: .*amonut'
+
+-- modhouse.yaml --
+connection:
+  dsn: "${E2E_DSN}"
+  http_url: "${E2E_HTTP_URL}"
+topology: {mode: single}
+modules_dir: modules
+test_environment: true
+vars:
+  CH_DB: "${E2E_DB}"
+  CH_PASSWORD: modhouse
+  KAFKA_BROKERS: kafka:9092
+  TOPIC_PREFIX: "${E2E_TOPIC_PREFIX}"
+dump:
+  database_var: CH_DB
+-- cluster.yaml --
+connection:
+  dsn: "${E2E_DSN}"
+  http_url: "${E2E_HTTP_URL}"
+topology: {mode: cluster, cluster: '{cluster}', insert_quorum: 2}
+modules_dir: modules
+test_environment: true
+vars:
+  CH_DB: "${E2E_DB}"
+  CH_PASSWORD: modhouse
+  KAFKA_BROKERS: kafka:9092
+  TOPIC_PREFIX: "${E2E_TOPIC_PREFIX}"
+dump:
+  database_var: CH_DB
+-- by_id.sql --
+SELECT id, amount * 2 AS doubled FROM orders_v ORDER BY id
+-- by_id.csv --
+"id","doubled"
+1,3
+2,4
+-- by_id_wrong.csv --
+"id","doubled"
+1,3
+2,5
+-- wrong.txt --
+FAIL shop/scenario/totals/by_id
+    unexpected result: shop/tests/scenarios/totals/expect/by_id.csv; - expected, + actual:
+      "id","doubled"
+      1,3
+    - 2,5
+    + 2,4
+shop: 18 passed, 1 failed
+19 case(s), 1 failed
+-- unstable.sql --
+SELECT rand() AS r
+-- typo.jsonl --
+{"id":1,"amonut":1.5}

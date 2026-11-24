@@ -279,6 +279,9 @@ func printTests(w io.Writer, rep *modtest.Report) {
 		total += len(m.Cases)
 		fprintf(w, "%s: %d passed, %d failed%s\n", m.Name, len(m.Cases)-failed-skipped, failed, skippedSuffix(skipped))
 	}
+	for _, p := range rep.Updated {
+		fprintf(w, "wrote %s\n", p)
+	}
 	fprintf(w, "%d case(s), %d failed%s\n", total, rep.Failures(), skippedSuffix(rep.Skips()))
 }
 

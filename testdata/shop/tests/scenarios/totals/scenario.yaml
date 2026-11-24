@@ -1,5 +1,0 @@
-fixtures: [{table: orders, file: orders.jsonl}]
-checks:
-  - {name: total, query: 'SELECT sum(amount) FROM orders_total', expected: '3.5'}
-  - {name: rows, query: 'SELECT id FROM orders_v ORDER BY id', expected_rows: [['1'], ['2']]}
-  - {name: json, query: 'SELECT id, amount FROM orders_v ORDER BY id', expected_json_file: e.json}

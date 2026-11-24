@@ -26,8 +26,8 @@ in the declared state:
   `schema refresh` (canonical DDL, kind, order class, references proven against the
   server), checked in CI, replayed by every install; the server stays the authority,
   modhouse records what it does not keep.
-- **Data tests** next to the SQL: smoke, contracts, scenarios with JSONL fixtures, layer
-  dependencies.
+- **Data tests** next to the SQL: smoke, contracts, scenarios as folders of CSV, JSONL
+  and SQL, layer dependencies.
 - **A single binary** with JSON output; works in any CI.
 
 ## A fresh install that loses no data
@@ -63,7 +63,7 @@ A project is a `modhouse.yaml` and a directory of modules:
 # modhouse.yaml
 connection:
   dsn: "clickhouse://default:@localhost:9000/default"
-test_environment: true            # a disposable local database: fixtures, scratch databases
+test_environment: true            # a disposable local database: scenarios, scratch databases
 ```
 
 ```text

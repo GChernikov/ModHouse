@@ -64,7 +64,7 @@ modules/
     schema.lock                     kind, file, order class, references, canonical DDL (generated)
     migrations/                     changes after the module was installed
     tests/contracts/                columns of v_orders_enriched are a contract (CSV)
-    tests/scenarios/enrichment/     fixtures (JSONL), checks
+    tests/scenarios/enrichment/     given/ (JSONL, SQL), expect/ (queries and CSV results)
   reports/
     module.yaml                     depends_on: [shop], prefix: reports__, layer: mart
     …
