@@ -135,8 +135,8 @@ The server facts these decisions rest on are summarised in
 
   | Group | When | What |
   |---|---|---|
-  | `commit` | before a commit, on a pull request | lint, unit, 25.5 `odd` cluster, 25.5 single, 26.10 cluster, 26.10 `eager` single, the corpus on 26.10 on both topologies, examples, cross-version (3 min 46 s) |
-  | `full` | at the end of a stage, before a release, nightly | every environment (8 min) |
+  | `commit` | before a commit, on a pull request | lint, unit, 25.5 `odd` cluster, 25.5 single, 26.10 cluster, 26.10 `eager` single, the corpus on 26.10 on both topologies, examples, cross-version (4 min 40 s) |
+  | `full` | at the end of a stage, before a release, nightly | every environment (8 min 45 s) |
 
   - **The price:** a defect only on 26.3 or 26.8 is found at the end of the stage, not at
     the commit. The boundary releases, unusual server settings and shards are checked
@@ -162,6 +162,11 @@ The server facts these decisions rest on are summarised in
     (lint, unit, 26.10 single and cluster: 2 min 43 s) was removed the same day: one
     minute faster than `commit`, it was not worth a command; while debugging a group is
     narrowed (`CI_VERSIONS`, `CI_TOPOLOGIES`, …).
+  - **Times after the cluster of two shards** (M0, 2026-11-24; first measured 3 min 46 s
+    and 8 min): `commit` 4 min 40 s, `full` 8 min 45 s, one run each with 4 jobs. The
+    longest environment sets the time: 25.5 `odd` cluster (4 min); 26.10 cluster on two
+    shards takes 3 min 45 s against 2.5–3 min on one, its corpus 2.5 min against 2.
+    Runs vary by about a minute with the load of the machine.
 
 ### v0.1 rules — what a rule is (before the v0.1.0 release)
 
