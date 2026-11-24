@@ -1,0 +1,7 @@
+# Reference data as a view over VALUES (instead of a repeatable INSERT): its columns are
+# a contract like those of any view.
+table: v_order_statuses
+checks: [compile, columns]
+columns:
+  - {name: status, type: LowCardinality(String)}
+  - {name: title, type: String}

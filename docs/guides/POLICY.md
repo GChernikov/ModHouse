@@ -29,7 +29,6 @@ Templates for hard changes: [MIGRATION_PLAYBOOK.md](MIGRATION_PLAYBOOK.md).
 | `schema/**/<object>.sql`, `schema.lock` | the desired state, one object per file (any folders); the lock with the order | `modhouse schema refresh` once the module is installed somewhere; written by hand only for a module that is not installed anywhere yet |
 | `schema.lock` | canonical DDL of the objects of `schema/` | `schema refresh` / `dump`, never by hand |
 | `migrations/<version>_<name>.sql` | a change of an installed module, executed once | a new file per change (`modhouse new migration`) |
-| `migrations/repeatable/<name>.sql` | an object that is safe to recreate (view, dictionary), executed again when the file changes | editing the file |
 | `tests/` | contracts and scenarios ([TESTING.md](TESTING.md)) | by hand |
 
 A fresh database gets `schema/` and records the migrations as applied without running
@@ -65,14 +64,14 @@ that in CI, and the [workflow below](#changing-an-installed-module) keeps it tru
   that live on one replica (refreshable MVs, by the default policy). Rule `on_cluster` checks
   schema files only; in migrations, review catches a missing clause.
 
-## Repeatable migrations
+## Views, dictionaries and reference data
 
-- For objects that can be dropped and created again without losing data: views,
-  parameterised views, dictionaries. Use `CREATE OR REPLACE`.
-- They run after the versioned migrations of the module, in name order, whenever the
-  file changes. The checksum covers the raw file, so a new value of a `${VAR}` does not
-  re-run a repeatable.
-- They must not change data in tables.
+- A view or dictionary is its file in `schema/`; a change is a migration with
+  `CREATE OR REPLACE`, and `schema refresh` rewrites the file. modhouse has no repeatable
+  migrations: a second file of the same object could disagree with `schema/`.
+- Small reference data (statuses, codes) is a view over `VALUES` in `schema/`: it is in
+  a fresh install and cannot duplicate rows (`examples/shop`, `v_order_statuses`). A row
+  inserted by a migration is not in a fresh install, which runs no migration.
 
 ## Changes by risk
 
@@ -80,7 +79,7 @@ that in CI, and the [workflow below](#changing-an-installed-module) keeps it tru
 |---|---|
 | New table, view, dictionary, MV | a migration with `CREATE … IF NOT EXISTS` (or `CREATE OR REPLACE` for views) |
 | Add a column | `ADD COLUMN IF NOT EXISTS`; safe |
-| Change a view or dictionary | a repeatable, or a migration with `CREATE OR REPLACE` |
+| Change a view or dictionary | a migration with `CREATE OR REPLACE` |
 | Change the query of an MV | `ALTER TABLE … MODIFY QUERY` ([playbook](MIGRATION_PLAYBOOK.md#change-the-query-of-a-materialized-view)) |
 | Drop or rename a column | a migration of its own, after every reader has been changed; dependants are not updated by ClickHouse |
 | Change `ORDER BY`, `PARTITION BY`, the engine | recreate the table ([playbook](MIGRATION_PLAYBOOK.md#recreate-a-table)) |

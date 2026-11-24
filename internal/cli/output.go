@@ -77,7 +77,7 @@ func printPlan(w io.Writer, p *engine.Plan, sql shownSQL) {
 		return
 	}
 	for _, m := range p.Modules {
-		if m.Action == engine.ActionMigrate && len(m.Migrations) == 0 && len(m.Repeatables) == 0 {
+		if m.Action == engine.ActionMigrate && len(m.Migrations) == 0 {
 			fprintf(w, "%s: up to date\n", m.Name)
 
 			continue
@@ -94,22 +94,10 @@ func printPlan(w io.Writer, p *engine.Plan, sql shownSQL) {
 				printSQL(w, sql(mig.SQL, mig.Source))
 			}
 		}
-		for _, r := range m.Repeatables {
-			fprintf(w, "  repeatable %s (%s)\n", r.Path, r.Step)
-			if sql != nil && r.SQL != "" {
-				printSQL(w, sql(r.SQL, r.Source))
-			}
-		}
 	}
 	if t := p.Tail; t != nil {
-		fprintf(w, "tail: %s, %d repeatable(s)\n", countFiles(t.Objects), len(t.Repeatables))
+		fprintf(w, "tail: %s\n", countFiles(t.Objects))
 		printFiles(w, t.Objects, sql, true)
-		for _, r := range t.Repeatables {
-			fprintf(w, "  repeatable %s (%s)\n", r.Path, r.Step)
-			if sql != nil && r.SQL != "" {
-				printSQL(w, sql(r.SQL, r.Source))
-			}
-		}
 	}
 }
 
@@ -159,9 +147,6 @@ func printReapply(w io.Writer, p *engine.ReapplyPlan, sql shownSQL) {
 	fprintf(w, "apply %s\n", p.Up.Path)
 	if sql != nil {
 		printSQL(w, sql(p.Up.SQL, p.Up.Source))
-	}
-	for _, r := range p.Repeatables {
-		fprintf(w, "repeatable %s\n", r.Path)
 	}
 }
 
@@ -213,16 +198,6 @@ func printStatus(w io.Writer, st *engine.Status) {
 				fprintf(w, ")")
 			}
 			fprintf(w, "\n")
-		}
-		for _, r := range m.Repeatables {
-			switch {
-			case r.FileChecksum == "":
-				fprintf(w, "  repeatable %s: file removed\n", r.Name)
-			case r.RecordedChecksum == "":
-				fprintf(w, "  repeatable %s: not applied\n", r.Name)
-			case r.Changed():
-				fprintf(w, "  repeatable %s: changed\n", r.Name)
-			}
 		}
 	}
 }

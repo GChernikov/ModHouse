@@ -216,8 +216,7 @@ Built-in layer standard: `recommended` — `order: [source, raw, staging, core, 
 `unread_objects`. `prefixes`, `order`, `reads` and `public` override a standard as in
 `naming`.
 
-Writes outside the schema (an `INSERT … SELECT` of a migration or a writing repeatable
-across layers) are not in the lock and not checked in H15 (Later: the server's
+Writes outside the schema (an `INSERT … SELECT` of a migration across layers) are not in the lock and not checked in H15 (Later: the server's
 `query_log` of the scratch run).
 
 ### Model checks
@@ -279,8 +278,7 @@ need the role prefixes of a standard first (see Later).
   the tables the server logs for the checks of `modhouse test`.
 - **Superseded versions:** `X_vN` while `X_vN+1` exists and nothing reads `X_vN` (a raw
   table and its Kafka group left behind by a new topic version).
-- **Writes across layers outside the schema:** the `INSERT … SELECT` of migrations and
-  writing repeatables, from the server's `query_log` of the scratch run.
+- **Writes across layers outside the schema:** the `INSERT … SELECT` of migrations, from the server's `query_log` of the scratch run.
 - **Actual reads (zone 3, `verify`):** who reads each layer on a live server, from
   `system.query_log` — the application reading raw, objects nobody read for N days — to
   fill `external` of `unread_objects` with facts instead of a hand-written list.

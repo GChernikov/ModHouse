@@ -46,7 +46,7 @@ func TestGolden(t *testing.T) {
 				Policies:         project.DefaultPolicies(),
 				Cluster:          true,
 				Vars:             envsub.MapLookup(map[string]string{"KAFKA_BROKERS": "kafka:9092"}),
-				StateTables:      []string{"modhouse_versions", "modhouse_repeatables", "modhouse_lock"},
+				StateTables:      []string{"modhouse_versions", "modhouse_lock"},
 				Streaming:        func(engine string) bool { return slices.Contains(streaming, engine) },
 				StreamingEngines: streaming,
 			}

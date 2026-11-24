@@ -220,9 +220,8 @@ func (r *run) rollbackStep(ctx context.Context, a appliedVersion) (*RollbackStep
 }
 
 // Reapply runs the Down section of an applied version as applied, then the Up section
-// of its current file, and records a rollback and a reapply event; then the changed
-// repeatables of the module run (docs/spec/CLI.md, "reapply"). Newer versions stay
-// applied. Requires WithAllowRollback(true).
+// of its current file, and records a rollback and a reapply event (docs/spec/CLI.md,
+// "reapply"). Newer versions stay applied. Requires WithAllowRollback(true).
 func (e *Engine) Reapply(ctx context.Context, version int64, opts ...RunOption) (*ReapplyPlan, error) {
 	if !e.opts.allowRollback {
 		return nil, ErrRollbackNotAllowed
@@ -233,8 +232,7 @@ func (e *Engine) Reapply(ctx context.Context, version int64, opts ...RunOption) 
 	}
 	plan := func(ctx context.Context) (*ReapplyPlan, error) { return r.planReapply(ctx, version) }
 	scripts := func(plan *ReapplyPlan) []script {
-		return append([]script{{plan.Down.SQL, sqlfile.Down}, {plan.Up.SQL, sqlfile.Up}},
-			repeatableScripts(plan.Repeatables)...)
+		return []script{{plan.Down.SQL, sqlfile.Down}, {plan.Up.SQL, sqlfile.Up}}
 	}
 
 	return lockedRun(ctx, r, plan, scripts, func(ctx context.Context, plan *ReapplyPlan) error {
@@ -248,7 +246,7 @@ func (e *Engine) Reapply(ctx context.Context, version int64, opts ...RunOption) 
 		r.e.opts.logger.InfoContext(ctx, "migration", "module", plan.Down.Module, "file", plan.Up.Path,
 			"outcome", "reapplied")
 
-		return r.repeatables(ctx, rn, &ModulePlan{Name: plan.Down.Module, Repeatables: plan.Repeatables})
+		return nil
 	})
 }
 
@@ -283,16 +281,8 @@ func (r *run) planReapply(ctx context.Context, version int64) (*ReapplyPlan, err
 	if err != nil {
 		return nil, err
 	}
-	reps, err := r.st.Repeatables(ctx)
-	if err != nil {
-		return nil, err
-	}
-	rps, err := r.planRepeatables(m, reps, StepExecute)
-	if err != nil {
-		return nil, err
-	}
 
-	return &ReapplyPlan{Down: down, Up: up, Repeatables: rps}, nil
+	return &ReapplyPlan{Down: down, Up: up}, nil
 }
 
 // Unlock deletes the lock row unconditionally (after a crashed run) and returns the

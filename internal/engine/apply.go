@@ -16,7 +16,7 @@ import (
 
 // Install applies the selected modules (docs/spec/CLI.md, "install"): validation,
 // mode detection with the unmanaged-schema guard or auto-adopt, then per module
-// bootstrap or pending migrations, then changed repeatables. The plan is computed
+// bootstrap or pending migrations. The plan is computed
 // without the lock; when it is not empty the lock is taken and the plan recomputed,
 // so a run that waited for another one usually finds nothing left to do.
 //
@@ -32,8 +32,7 @@ func (e *Engine) Install(ctx context.Context, opts ...RunOption) (*Plan, error) 
 
 // Adopt takes over a database whose schema matches schema/ (docs/spec/CLI.md,
 // "adopt"): preconditions, existence of every schema object, then the migrations are
-// recorded and the repeatables recorded (or executed with ApplyRepeatables). Schema
-// objects are not touched.
+// recorded. Schema objects are not touched.
 func (e *Engine) Adopt(ctx context.Context, opts ...RunOption) (*Plan, error) {
 	r, err := e.begin(ctx, opts, validated)
 	if err != nil {
@@ -46,7 +45,7 @@ func (e *Engine) Adopt(ctx context.Context, opts ...RunOption) (*Plan, error) {
 			return nil, err
 		}
 
-		return r.planAdopt(ctx, snap, r.applyRepeatables())
+		return r.planAdopt(ctx, snap)
 	})
 }
 
@@ -129,9 +128,6 @@ func (r *run) apply(ctx context.Context, p *Plan) error {
 		if err != nil {
 			return err
 		}
-		if err := r.repeatables(ctx, rn, mp); err != nil {
-			return err
-		}
 		if r.ro.owners == nil {
 			continue
 		}
@@ -154,17 +150,11 @@ func (r *run) apply(ctx context.Context, p *Plan) error {
 func (r *run) tail(ctx context.Context, rn *runner.Runner, p *Plan) error {
 	if p.Tail != nil {
 		if len(p.Tail.Objects) > 0 {
-			r.e.opts.logger.InfoContext(ctx, "tail", "objects", len(p.Tail.Objects),
-				"repeatables", len(p.Tail.Repeatables))
+			r.e.opts.logger.InfoContext(ctx, "tail", "objects", len(p.Tail.Objects))
 		}
 		// One by one: flows start here, and a failure stops the next ones from starting.
 		if err := r.applyFiles(ctx, rn, p.Tail.Objects, 1); err != nil {
 			return err
-		}
-		for _, rp := range p.Tail.Repeatables {
-			if err := r.repeatable(ctx, rn, rp.Module, rp); err != nil {
-				return err
-			}
 		}
 	}
 	for _, mp := range p.Modules {
@@ -386,33 +376,6 @@ func (r *run) recordMigrations(ctx context.Context, mp *ModulePlan, action state
 	for _, m := range mp.Migrations {
 		r.e.opts.logger.InfoContext(ctx, "migration", "module", mp.Name, "file", m.Path, "outcome", "recorded")
 	}
-
-	return nil
-}
-
-func (r *run) repeatables(ctx context.Context, rn *runner.Runner, mp *ModulePlan) error {
-	for _, rp := range mp.Repeatables {
-		if err := r.repeatable(ctx, rn, mp.Name, rp); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func (r *run) repeatable(ctx context.Context, rn *runner.Runner, module string, rp *RepeatablePlan) error {
-	outcome := "recorded"
-	if rp.Step == StepExecute {
-		if err := rn.Exec(ctx, runner.Script{Name: rp.Path, SQL: rp.SQL, Source: rp.Source}); err != nil {
-			return err
-		}
-		r.ran(sqlfile.Script{Module: module, Path: rp.Path, Raw: rp.Source})
-		outcome = "applied"
-	}
-	if err := r.st.RecordRepeatable(ctx, module, rp.Name, rp.checksum); err != nil {
-		return err
-	}
-	r.e.opts.logger.InfoContext(ctx, "repeatable", "module", module, "file", rp.Path, "outcome", outcome)
 
 	return nil
 }

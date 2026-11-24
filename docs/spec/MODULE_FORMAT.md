@@ -37,8 +37,6 @@ No module found (neither layout matches, e.g. an empty `modules_dir`) → error
     <folder>/<object>.sql
   migrations/                              # optional
     YYYYMMDDHHMMSS_<description>.sql       # versioned (<version>: up to 14 digits)
-    repeatable/
-      <name>.sql                           # repeatable
   tests/                                   # optional; see TESTS_FORMAT.md
     contracts/*.yaml
     scenarios/<name>/scenario.yaml
@@ -150,7 +148,7 @@ define order.
   of the statement; keywords in comments and string literals and `ON cluster = …` of a
   join do not count.
 - `CREATE` / `DROP` of `TABLE`, `MATERIALIZED VIEW`, `DICTIONARY` use `IF [NOT] EXISTS`
-  or `CREATE OR REPLACE` (rule `idempotent_ddl`; it checks migrations and repeatables
+  or `CREATE OR REPLACE` (rule `idempotent_ddl`; it checks migrations
   too).
 
 ### schema.lock
@@ -243,9 +241,7 @@ window (`OVER`); a subquery or CTE that aggregates does not count.
 classes, never stored: modules one by one in `depends_on` order; inside a module its
 passive objects, then its triggers, each after everything it references (R1), ties by
 name; then **one tail for the whole run**: the initiators of every bootstrapped module
-and every object that references one, by module and reference order, then the
-repeatables that write data (`INSERT`, `POPULATE`, a refreshable view, `CREATE TABLE …
-AS SELECT`). A bootstrapped module is recorded installed (version 0) once the tail is
+and every object that references one, by module and reference order. A bootstrapped module is recorded installed (version 0) once the tail is
 done: a run that fails before leaves nothing flowing, and a re-run creates what is
 missing. References that form a cycle are an error.
 
@@ -330,19 +326,28 @@ ALTER TABLE ...
   records the alias in `alias` (STATE_TABLES.md).
 - Taking a database over from the previous migrator: CLI.md, "adopt".
 
-### Repeatable migrations
+### No repeatable migrations
 
-- Any `.sql` file in `migrations/repeatable/`, applied in lexicographic order after the
-  versioned migrations of the module.
-- Re-applied when the checksum changes. The checksum is SHA-256 of the **raw file
-  bytes**, before variable substitution and header processing; changing only a variable
-  value does not re-run a repeatable.
-- Intended for objects that can be recreated safely (`VIEW`, `DICTIONARY`); must not
-  change table data.
+modhouse has no repeatable migrations (removed before v0.1.0,
+[research/REPEATABLES.md](../research/REPEATABLES.md)): a second source of truth next to
+`schema/` duplicated rows and could silently replace an object of `schema/`. A directory
+`migrations/repeatable/` is a project error (`repeatable_dir`), so that its files are not
+silently ignored. Instead:
+
+- **A view or dictionary:** its file in `schema/`, changed by a migration with
+  `CREATE OR REPLACE`; `check consistency` proves that the two agree.
+- **Small reference data:** a view over `VALUES` in `schema/`. It is in `schema.lock` and
+  in a fresh install and cannot duplicate rows (`examples/shop`, `v_order_statuses`):
+
+  ```sql
+  CREATE OR REPLACE VIEW v_order_statuses ON CLUSTER '{cluster}' AS
+  SELECT * FROM VALUES('status LowCardinality(String), title String',
+      ('new', 'New'), ('paid', 'Paid'), ('shipped', 'Shipped'));
+  ```
 
 ## SQL file processing
 
-Applied to every `.sql` file (schema, migrations, repeatables) before execution:
+Applied to every `.sql` file (schema, migrations) before execution:
 
 1. **Variables.** `${NAME}` is replaced with the value of `NAME` from the configured
    variable source (`vars` in `modhouse.yaml`), everywhere in the file, including
@@ -428,7 +433,7 @@ clause of the statement or `topology.settings`.
 | Object source | Owner |
 |---|---|
 | `schema/` of module M | M |
-| created by a migration or repeatable of M | M |
+| created by a migration of M | M |
 | state tables | the tool |
 
 An object name is declared once in the project (rule `unique_object_names`): not by two

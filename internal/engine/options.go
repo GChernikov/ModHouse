@@ -83,7 +83,7 @@ func defaultOptions() options {
 // StateTables are the names of the state tables (docs/spec/STATE_TABLES.md).
 type StateTables = state.Tables
 
-// DefaultStateTables returns modhouse_versions, modhouse_repeatables, modhouse_lock.
+// DefaultStateTables returns modhouse_versions, modhouse_lock.
 func DefaultStateTables() StateTables { return state.DefaultTables() }
 
 // LockMode tells when the Keeper lock is used.
@@ -122,10 +122,8 @@ type Precondition struct {
 // AdoptConfig configures adopt and auto-adopt.
 type AdoptConfig struct {
 	// Auto lets Install adopt a database that has the schema but no state tables.
-	Auto bool
-	// ApplyRepeatables executes repeatables on adopt instead of only recording them.
-	ApplyRepeatables bool
-	Preconditions    []Precondition
+	Auto          bool
+	Preconditions []Precondition
 	// Previous is a query returning the names of the migrations a migrator used before
 	// modhouse applied, one column of strings (docs/spec/CLI.md, "adopt"): a migration
 	// whose alias is among them is recorded, the others are executed.
@@ -345,22 +343,21 @@ func matchEngine(patterns []string) func(string) bool {
 type RunOption func(*runOptions)
 
 type runOptions struct {
-	modules          []string
-	base             fs.FS
-	afterBase        func(context.Context) error
-	skipTags         []string
-	dryRun           bool
-	allowOutOfOrder  bool
-	noLock           bool
-	applyRepeatables *bool
-	acrossModules    bool
-	noVerify         bool
-	objects          []string
-	owners           map[string]string
-	explain          bool
-	sourceOrder      bool
-	oneByOne         bool
-	history          *[]sqlfile.Script
+	modules         []string
+	base            fs.FS
+	afterBase       func(context.Context) error
+	skipTags        []string
+	dryRun          bool
+	allowOutOfOrder bool
+	noLock          bool
+	acrossModules   bool
+	noVerify        bool
+	objects         []string
+	owners          map[string]string
+	explain         bool
+	sourceOrder     bool
+	oneByOne        bool
+	history         *[]sqlfile.Script
 }
 
 // Explain makes Plan / Install explain the objects of the modules they bootstrap: the
@@ -393,7 +390,7 @@ func AfterBase(f func(context.Context) error) RunOption {
 
 // SkipTags skips the schema objects with any of the tags (from policies and groups) and
 // every object that references a skipped one (bootstrap, verify, adopt checks).
-// Migrations and repeatables always run.
+// Migrations always run.
 func SkipTags(tags ...string) RunOption {
 	return func(o *runOptions) { o.skipTags = append(o.skipTags, tags...) }
 }
@@ -409,11 +406,6 @@ func AllowOutOfOrder() RunOption { return func(o *runOptions) { o.allowOutOfOrde
 // NoLock skips the Keeper lock for this run.
 func NoLock() RunOption { return func(o *runOptions) { o.noLock = true } }
 
-// ApplyRepeatables overrides AdoptConfig.ApplyRepeatables for an explicit Adopt.
-func ApplyRepeatables(apply bool) RunOption {
-	return func(o *runOptions) { o.applyRepeatables = &apply }
-}
-
 // AcrossModules makes Rollback with a version roll back every applied version at or
 // above it in all modules.
 func AcrossModules() RunOption { return func(o *runOptions) { o.acrossModules = true } }
@@ -422,9 +414,9 @@ func AcrossModules() RunOption { return func(o *runOptions) { o.acrossModules = 
 func NoVerify() RunOption { return func(o *runOptions) { o.noVerify = true } }
 
 // Owners maps object names to modules. Install (and InstallScratch) records in it every
-// object that appeared during the part of a module (its schema, migrations and
-// repeatables), unless the object is already in the map; Dump leaves out an object the
-// map gives to another module, unless the dumped module declares it. So objects created
+// object that appeared during the part of a module (its schema and migrations), unless
+// the object is already in the map; Dump leaves out an object the map gives to another
+// module, unless the dumped module declares it. So objects created
 // by migrations but not yet in schema/ are attributed to the module that created them
 // when several modules share a scratch database (schema refresh, check consistency).
 func Owners(m map[string]string) RunOption { return func(o *runOptions) { o.owners = m } }

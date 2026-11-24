@@ -80,8 +80,8 @@ modhouse adopt
 ```
 
 `adopt` refuses unless every object of `schema/` exists and matches `schema.lock`. It
-creates the state tables, records all migration versions as applied, records the
-repeatables (`--apply-repeatables` executes them) and runs `verify`. The schema itself is
+creates the state tables, records all migration versions as applied and runs
+`verify`. The schema itself is
 not touched. A module without `schema/` but with migrations cannot be adopted: there
 is nothing to compare with. An empty module (e.g. an integration without objects yet)
 is adopted along.

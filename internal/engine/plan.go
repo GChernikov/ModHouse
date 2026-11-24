@@ -31,20 +31,11 @@ func (e *Engine) PlanAdopt(ctx context.Context, opts ...RunOption) (*Plan, error
 		return nil, err
 	}
 
-	return r.planAdopt(ctx, snap, r.applyRepeatables())
-}
-
-func (r *run) applyRepeatables() bool {
-	if r.ro.applyRepeatables != nil {
-		return *r.ro.applyRepeatables
-	}
-
-	return r.e.opts.adopt.ApplyRepeatables
+	return r.planAdopt(ctx, snap)
 }
 
 // planInstall plans Install (CLI.md, "install"): mode detection, unmanaged-schema
-// guard or auto-adopt, then per module bootstrap or pending migrations, then changed
-// repeatables.
+// guard or auto-adopt, then per module bootstrap or pending migrations.
 func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 	snap, err := r.snapshot(ctx)
 	if err != nil {
@@ -59,7 +50,7 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 			if r.e.opts.adopt.Auto {
 				r.e.opts.logger.InfoContext(ctx, "no modhouse state but the schema exists: auto-adopt")
 
-				return r.planAdopt(ctx, snap, r.e.opts.adopt.ApplyRepeatables)
+				return r.planAdopt(ctx, snap)
 			}
 
 			return nil, &UnmanagedSchemaError{Objects: flatten(r.order, existing)}
@@ -93,15 +84,12 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 				bootstrapped = append(bootstrapped, name)
 			}
 		}
-		if err := r.splitRepeatables(m, snap, mp, plan.Tail); err != nil {
-			return nil, err
-		}
 		plan.Modules = append(plan.Modules, mp)
 	}
 	if err := r.planObjects(plan, bootstrapped); err != nil {
 		return nil, err
 	}
-	if len(plan.Tail.Objects)+len(plan.Tail.Repeatables) == 0 {
+	if len(plan.Tail.Objects) == 0 {
 		plan.Tail = nil
 	}
 
@@ -196,25 +184,6 @@ func (r *run) migrationPlan(mig *Migration, step Step) (*MigrationPlan, error) {
 	return mp, nil
 }
 
-// splitRepeatables plans the changed repeatables of a module: those that write data go
-// to the tail.
-func (r *run) splitRepeatables(m *Module, snap *snapshot, mp *ModulePlan, tail *TailPlan) error {
-	rps, err := r.planRepeatables(m, snap.repeatables, StepExecute)
-	if err != nil {
-		return err
-	}
-	for _, rp := range rps {
-		if rp.writes {
-			rp.Module = m.Name
-			tail.Repeatables = append(tail.Repeatables, rp)
-		} else {
-			mp.Repeatables = append(mp.Repeatables, rp)
-		}
-	}
-
-	return nil
-}
-
 // planObjects plans the schema objects of the bootstrapped modules in order C
 // (bootstrapOrder): each module's part in its plan, the tail in the plan's tail.
 func (r *run) planObjects(plan *Plan, modules []string) error {
@@ -277,42 +246,13 @@ func (r *run) filePlans(objs []*object) ([]*FilePlan, error) {
 	return out, nil
 }
 
-// planRepeatables lists the repeatables whose checksum differs from the recorded one.
-func (r *run) planRepeatables(m *Module, recorded map[state.RepeatableKey]string, step Step,
-) ([]*RepeatablePlan, error) {
-	var out []*RepeatablePlan
-	for _, f := range m.Repeatables {
-		sum := sqlfile.Checksum(f.Content)
-		if recorded[state.RepeatableKey{Module: m.Name, Name: f.Name()}] == sum {
-			continue
-		}
-		rp := &RepeatablePlan{
-			Name: f.Name(), Path: f.Path, Step: step, Source: string(f.Content), checksum: sum, writes: writes(f),
-		}
-		if step == StepExecute {
-			var err error
-			if rp.SQL, err = r.prepare(f); err != nil {
-				return nil, err
-			}
-		}
-		out = append(out, rp)
-	}
-
-	return out, nil
-}
-
-// writes reports whether a repeatable writes data: it goes to the tail.
-func writes(f *File) bool {
-	return slices.ContainsFunc(sqlfile.Statements(string(f.Content)), sqlfile.Writes)
-}
-
 // planAdopt plans Adopt (CLI.md, "adopt"): selected modules must not be installed and
 // must have schema/ (an empty module is adopted with nothing to compare) and
 // preconditions must hold. A module whose migrations are all done (applied by the
 // previous migrator, adopt.previous, or recorded by an interrupted adopt) has every
 // schema object and matches schema.lock now; one with migrations left to execute is
 // checked after they ran (adoptChecked).
-func (r *run) planAdopt(ctx context.Context, snap *snapshot, applyRepeatables bool) (*Plan, error) {
+func (r *run) planAdopt(ctx context.Context, snap *snapshot) (*Plan, error) {
 	var bad NotAdoptableError
 	for _, name := range r.order {
 		switch {
@@ -334,10 +274,6 @@ func (r *run) planAdopt(ctx context.Context, snap *snapshot, applyRepeatables bo
 		return nil, err
 	}
 
-	step := StepRecord
-	if applyRepeatables {
-		step = StepExecute
-	}
 	plan := &Plan{Mode: snap.mode, Adopt: true}
 	var now []string
 	for _, name := range r.order {
@@ -348,9 +284,6 @@ func (r *run) planAdopt(ctx context.Context, snap *snapshot, applyRepeatables bo
 		}
 		if !mp.checkAfter {
 			now = append(now, name)
-		}
-		if mp.Repeatables, err = r.planRepeatables(m, snap.repeatables, step); err != nil {
-			return nil, err
 		}
 		plan.Modules = append(plan.Modules, mp)
 	}

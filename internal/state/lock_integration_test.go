@@ -31,7 +31,7 @@ func TestStaleLockRace(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := state.Config{
-		Tables: state.Tables{Versions: "v", Repeatables: "r", Lock: "l"}, Database: name, Cluster: env.Cluster,
+		Tables: state.Tables{Versions: "v", Lock: "l"}, Database: name, Cluster: env.Cluster,
 	}
 	st := state.New(db, cfg)
 	if err := st.EnsureLockTable(ctx, "/modhouse"); err != nil {

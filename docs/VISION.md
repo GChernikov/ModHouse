@@ -77,7 +77,7 @@ Principles:
 
 | Level | User has | Gets |
 |---|---|---|
-| 0. Migrator | a directory of `.sql` migrations | cluster-aware state, repeatables, `${VAR}`, plan/status, dry-run |
+| 0. Migrator | a directory of `.sql` migrations | cluster-aware state, `${VAR}`, plan/status, dry-run |
 | 1. Desired state | + `schema/` | fresh installs from schema, `check consistency`, `verify`, `dump` |
 | 2. Modules | + several modules | dependencies, ownership rules, module sets per environment |
 | 3. Tests | + `tests/` | contracts, scenarios, layer checks, CI reports |
@@ -100,7 +100,7 @@ In scope:
 
 - Lifecycle of ClickHouse objects: tables, views, materialized and refreshable
   materialized views, dictionaries, external engine tables.
-- Desired state plus versioned and repeatable migrations, including SQL backfills.
+- Desired state plus versioned migrations, including SQL backfills.
 - Modules with dependencies, ownership, visibility, selective installation.
 - Static validation without a database.
 - Data-driven tests: smoke, contracts, scenarios, layer dependencies, consistency.

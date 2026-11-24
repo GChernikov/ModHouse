@@ -211,9 +211,11 @@ type Module struct {
 	HasSchema bool // schema/ exists
 	// Schema are the .sql files of schema/ and its subfolders, by path; folders never
 	// define order.
-	Schema      []*File
-	Migrations  []*Migration
-	Repeatables []*File
+	Schema     []*File
+	Migrations []*Migration
+	// RepeatableDir reports a leftover migrations/repeatable/: repeatable migrations
+	// were removed (docs/research/REPEATABLES.md), and it is a project error.
+	RepeatableDir bool
 	// Contracts are the objects the contracts of the module name (tests/contracts).
 	Contracts []string
 	HasLock   bool  // schema.lock exists
@@ -231,14 +233,14 @@ func (m *Module) SchemaPath(f *File) string {
 	return strings.TrimPrefix(f.Path, path.Join(m.Dir, SchemaDir)+"/")
 }
 
-// SQLFiles returns all SQL files of the module: schema, migrations, repeatables.
+// SQLFiles returns all SQL files of the module: schema and migrations.
 func (m *Module) SQLFiles() []*File {
 	out := m.SchemaFiles()
 	for _, mig := range m.Migrations {
 		out = append(out, &mig.File)
 	}
 
-	return append(out, m.Repeatables...)
+	return out
 }
 
 // File is an SQL file.
@@ -308,6 +310,6 @@ const (
 	ManifestFile  = "module.yaml"
 	SchemaDir     = "schema"
 	MigrationsDir = "migrations"
-	RepeatableDir = "repeatable"
+	RepeatableDir = "repeatable" // removed; a leftover directory is a project error
 	LockFile      = "schema.lock"
 )

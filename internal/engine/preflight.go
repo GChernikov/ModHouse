@@ -33,11 +33,9 @@ func (p *Plan) scripts() []script {
 				out = append(out, script{m.SQL, sqlfile.Up})
 			}
 		}
-		out = append(out, repeatableScripts(mp.Repeatables)...)
 	}
 	if p.Tail != nil {
 		out = append(out, fileScripts(p.Tail.Objects)...)
-		out = append(out, repeatableScripts(p.Tail.Repeatables)...)
 	}
 
 	return out
@@ -48,17 +46,6 @@ func fileScripts(fps []*FilePlan) []script {
 	for _, f := range fps {
 		if !f.Skipped {
 			out = append(out, script{f.SQL, sqlfile.Up})
-		}
-	}
-
-	return out
-}
-
-func repeatableScripts(rps []*RepeatablePlan) []script {
-	var out []script
-	for _, rp := range rps {
-		if rp.Step == StepExecute {
-			out = append(out, script{rp.SQL, sqlfile.Up})
 		}
 	}
 
@@ -122,10 +109,8 @@ func (r *run) requirements(scripts []script) server.Requirements {
 	if t.IsCluster() {
 		req.Macros = append(req.Macros, server.MacroNames(t.Engine())...)
 	}
-	for _, name := range []string{tables.Versions, tables.Repeatables} {
-		for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT"} {
-			req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: name})
-		}
+	for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT"} {
+		req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: tables.Versions})
 	}
 	if r.lockEnabled() {
 		for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT", "ALTER UPDATE", "ALTER DELETE"} {

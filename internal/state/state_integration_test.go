@@ -15,7 +15,7 @@ import (
 // config is the state configuration of the topology of env, tables v, r and l.
 func config(env chtest.Env) state.Config {
 	cfg := state.Config{
-		Tables: state.Tables{Versions: "v", Repeatables: "r", Lock: "l"}, Engine: "MergeTree", AppliedBy: "test",
+		Tables: state.Tables{Versions: "v", Lock: "l"}, Engine: "MergeTree", AppliedBy: "test",
 	}
 	if env.IsCluster() {
 		cfg.Cluster, cfg.InsertQuorum = env.Cluster, 2
@@ -25,10 +25,10 @@ func config(env chtest.Env) state.Config {
 	return cfg
 }
 
-// TestRepeatedEventsAreKept: the journal and the repeatables table get identical rows
-// again (executed → rollback → executed with the same duration; checksum A → B → A).
-// Replicated tables deduplicate an insert by the block as sent, before the
-// event_at / applied_at defaults, so the store must disable insert deduplication.
+// TestRepeatedEventsAreKept: the journal gets identical rows again (executed → rollback
+// → executed with the same duration). Replicated tables deduplicate an insert by the
+// block as sent, before the event_at default, so the store must disable insert
+// deduplication.
 func TestRepeatedEventsAreKept(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
@@ -53,18 +53,6 @@ func TestRepeatedEventsAreKept(t *testing.T) {
 	if len(j) != 3 || j[2].Action != state.Executed {
 		t.Fatalf("journal %+v", j)
 	}
-	for _, c := range []string{"A", "B", "A"} {
-		if err := st.RecordRepeatable(ctx, "shop", "v", c); err != nil {
-			t.Fatal(err)
-		}
-	}
-	r, err := st.Repeatables(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := r[state.RepeatableKey{Module: "shop", Name: "v"}]; got != "A" {
-		t.Fatalf("latest repeatable checksum %q, want A", got)
-	}
 }
 
 // The state tables are created the same under a profile that makes columns Nullable by
@@ -88,7 +76,7 @@ func TestEnsureUnderNullableProfile(t *testing.T) {
 	}
 }
 
-// TestEnsureAddsMissingColumns: state tables of an older release (columns missing) get
+// TestEnsureAddsMissingColumns: a journal of an older release (columns missing) get
 // the columns of this one, and events are recorded and read back with them.
 func TestEnsureAddsMissingColumns(t *testing.T) {
 	t.Parallel()
@@ -99,13 +87,9 @@ func TestEnsureAddsMissingColumns(t *testing.T) {
 	if err := st.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{
-		"ALTER TABLE v%s DROP COLUMN tool_version, DROP COLUMN duration_ms",
-		"ALTER TABLE r%s DROP COLUMN tool_version",
-	} {
-		if _, err := db.ExecContext(ctx, fmt.Sprintf(q, env.OnCluster())); err != nil {
-			t.Fatal(err)
-		}
+	q := fmt.Sprintf("ALTER TABLE v%s DROP COLUMN tool_version, DROP COLUMN duration_ms", env.OnCluster())
+	if _, err := db.ExecContext(ctx, q); err != nil {
+		t.Fatal(err)
 	}
 	if err := st.Ensure(ctx); err != nil {
 		t.Fatal(err)
@@ -121,8 +105,5 @@ func TestEnsureAddsMissingColumns(t *testing.T) {
 	if err := db.QueryRowContext(ctx, "SELECT duration_ms, tool_version FROM v").Scan(&ms, &tool); err != nil ||
 		ms != 1500 || tool != "t1" {
 		t.Fatalf("duration_ms %d, tool_version %q: %v", ms, tool, err)
-	}
-	if err := st.RecordRepeatable(ctx, "shop", "v", "c"); err != nil {
-		t.Fatal(err)
 	}
 }

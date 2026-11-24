@@ -19,14 +19,14 @@ in [ROADMAP.md](ROADMAP.md).
 | Migration engine | Own, in `internal/runner` (markers `-- +modhouse up/down`, goose's `-- +goose Up/Down` still read; not `pressly/goose`: research/GOOSE_REMOVAL.md): the statements of the lexer (`sqlfile.Statements`) of a section, one `ExecContext` each, in the order of modhouse's plan (linear order and out-of-order are decided by the plan); the journal event after the last statement (`executed` / `reapply` with the content, `rollback`); on failure a `failed` event whose error names the statement (`statement 2 of 3 (line 14): …`, `down: ` for Down); schema files and repeatables run the same way without an event; no transactions; `rollback` / `reapply` run the applied `content`; per-query ClickHouse settings (`distributed_ddl_output_mode`, `topology.settings`) and the `log_comment` marker in the context; every statement logged at debug level |
 | Logging | `log/slog`, logger injected by the caller |
 | Configuration | `modhouse.yaml` with `${VAR}` expansion; precedence flags > `MODHOUSE_*` env > file > defaults; the library itself reads no env or files |
-| State tables | own schema, default names `modhouse_versions`, `modhouse_repeatables`, `modhouse_lock`; no compatibility with earlier tools required |
+| State tables | own schema, default names `modhouse_versions`, `modhouse_lock`; no compatibility with earlier tools required |
 | Topology | `single` and `cluster` |
 | Layout | no phases: `schema/` flat or in any folders; kind from the server, behaviour by policies on kind / engine, tags by policies and folder groups, propagating along references; order of a fresh install from `schema.lock` ([Layout without phases](#layout-without-phases), [Order](#order)) |
 | Variables | `${NAME}` from `vars` in config only; substituted by modhouse before the statements are split; `$${` escapes; inside a string literal a value is escaped once per level of literals (H9: a password with a quote); goose ENVSUB is not used (it reads only the process env, blanks undefined variables and expands `$NAME` and `${X:-default}`) |
 | Migration versions | UTC timestamps (up to 14 digits; shorter numbers for ported migrations), globally unique |
 | Migration order | linear per module: out-of-order pending migration → `install` fails (`--allow-out-of-order` for dev); `migration_order` rule in CI; `migration rebase` to fix (as Atlas) |
 | Section markers | `-- +modhouse up` / `down`, optional (a file without them is all Up); `+goose` still read, not mixed in one file; a malformed marker is a project error (MODULE_FORMAT, "SQL file processing") |
-| Repeatable checksum | raw file, before substitution |
+| Repeatable migrations | none (removed before v0.1.0: research/REPEATABLES.md); a view or dictionary is `schema/` plus a migration with `CREATE OR REPLACE`, small reference data a view over `VALUES` |
 | Validation rules | built-in, toggled in config; a project's own rules as configuration in v0.2 (ROADMAP, "Own rules"), not Go code |
 | Company conventions | not in the library; configuration in the consuming repo, recipes in examples |
 | Down migrations | optional `Down` sections; `rollback` / `reapply` only where `allow_rollback: true` (set per environment by the consuming project; default false) — v0.1 |
@@ -35,7 +35,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Test safety | scenarios (truncate + fixtures) and scratch databases only where `test_environment: true`; read-only checks (`test --no-scenarios`, `verify`) anywhere |
 | Drift gate | v0.2; against the last recorded schema fingerprint; refuses by default, `--allow-drift` overrides |
 | Auto-adopt | `adopt.auto: true` lets `install` take over a database on first run (deploy via container entrypoint) — v0.1 |
-| Logging | `--log-level` (default info) / `--log-format` (text \| json), stderr; results on stdout; progress lines per module / object / migration / repeatable / tail |
+| Logging | `--log-level` (default info) / `--log-format` (text \| json), stderr; results on stdout; progress lines per module / object / migration / tail |
 | Timeouts | `connection.dial_timeout` 5s; `test --timeout` 10m per module; scratch cleanup 2m; no statement timeout by default |
 | `dump` | an object keeps its file, a new one goes to the root of `schema/`; `schema refresh`: a changed object is the statement that defined it, with its placeholders ([Schema refresh](#schema-refresh)); a live database: built-in transforms on the tokens, `dump.replace` rules optional (deprecated) |
 | `.inner*` tables | excluded from consistency, `diff`, `verify` extras |
@@ -65,7 +65,7 @@ in [ROADMAP.md](ROADMAP.md).
 - A project is a `modules_dir` with one or more modules. A directory without
   `module.yaml` and without sub-modules is one implicit module (level 0).
 - A module has `name`, `depends_on`, optional `prefix`, `visibility` (`public` |
-  `private`), `schema/`, `migrations/`, `migrations/repeatable/`, `tests/`.
+  `private`), `schema/`, `migrations/`, `tests/`.
 - Install order: topological sort of `depends_on` (DFS), name as tie-breaker.
 - Module sets (`module_sets` in config) select modules per environment; dependencies
   are added automatically.
@@ -74,9 +74,9 @@ in [ROADMAP.md](ROADMAP.md).
 
 | Mode | Detected when | Actions |
 |---|---|---|
-| fresh | no state tables | create state tables → apply `schema/` in order C (passive and triggers per module, one tail of initiators) → seed versions → apply repeatables (writing ones in the tail) |
-| managed | state tables exist | per module: bootstrap from `schema/` if not installed, otherwise apply new migrations → apply repeatables |
-| adopt | explicit `modhouse adopt` | check preconditions and that all `schema/` objects exist → create state tables → seed as a fresh install would; repeatables recorded without execution (`--apply-repeatables` to execute); schema untouched |
+| fresh | no state tables | create state tables → apply `schema/` in order C (passive and triggers per module, one tail of initiators) → seed versions |
+| managed | state tables exist | per module: bootstrap from `schema/` if not installed, otherwise apply new migrations |
+| adopt | explicit `modhouse adopt` | check preconditions and that all `schema/` objects exist → create state tables → seed as a fresh install would; schema untouched |
 
 Guards:
 
@@ -103,10 +103,13 @@ Guards:
 
 ### Validation rules
 
-Static (no database):
+Static (no database). The first rows are **project errors**: always checked, no
+settings (naming one under `rules:` is a config error); the rest are rules, configurable.
 
 | Rule | Checks |
 |---|---|
+| `section_markers` (project error) | the section markers of every SQL file are well formed: a mistyped `-- +goose Down` would run Down as Up (MODULE_FORMAT, "SQL file processing") |
+| `repeatable_dir` (project error) | no leftover `migrations/repeatable/`: repeatable migrations were removed, its files would silently never run |
 | `module_graph` | unknown dependencies, cycles, duplicate module names |
 | `module_visibility` | nobody depends on a `private` module |
 | `schema_lock` | `schema.lock` of a module lists every object of its schema files and nothing else (run `schema refresh`) |
@@ -120,11 +123,11 @@ Static (no database):
 | `hidden_password` | no `PASSWORD '[HIDDEN]'` in SQL files: what the server shows instead of a password, written by the dump of a live database |
 | `alter_of_templated_object` | with `--base-ref`: an object the new migrations change, with a placeholder in its history, is defined by one full `CREATE` (renamed at most) that `schema refresh` can write as its file ([Schema refresh](#schema-refresh)) |
 | `one_view_per_stream` | a lazy streaming source (Kafka, FileLog, S3Queue, …: `graph.streaming_engines`) is read by at most one materialized view, by the `fires_on` edges of `schema.lock`: the source reads as soon as one view is ready, so the views created later miss a backlog on a fresh install, and a view dropped and re-created by a migration misses what the others consume meanwhile ([Order](#order); read it with one view into a table, attach the others to that table). Not `single_consumer`: built in and on by default, about the timing of streams, not about layers |
-| `rename_of_view_source` | with `--base-ref`: the migrations and repeatables added since the ref do not `RENAME TABLE` a table that materialized views fire on (`fires_on` of `schema.lock` at the ref or now): up to 26.3 the views stay with the name, on 26.10 neither table fires them and the inserts are lost with no error (SERVER_FACTS addendum 2026-11-10); `EXCHANGE TABLES` / `CREATE OR REPLACE TABLE` keep the views at the name. A view created on a table and the table renamed within the new migrations is not seen (the lock knows the names of now) |
-| `materialize_after_add` | with `--base-ref`: an index or projection the migrations and repeatables added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table whose schema file a policy exempts from the rule is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
+| `rename_of_view_source` | with `--base-ref`: the migrations added since the ref do not `RENAME TABLE` a table that materialized views fire on (`fires_on` of `schema.lock` at the ref or now): up to 26.3 the views stay with the name, on 26.10 neither table fires them and the inserts are lost with no error (SERVER_FACTS addendum 2026-11-10); `EXCHANGE TABLES` / `CREATE OR REPLACE TABLE` keep the views at the name. A view created on a table and the table renamed within the new migrations is not seen (the lock knows the names of now) |
+| `materialize_after_add` | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table whose schema file a policy exempts from the rule is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
 | `no_set` | no `SET` statement in SQL files: statements go one by one through a connection pool, a session setting would not reliably reach the next statement and could leak into later queries (ROADMAP, "Hardening follow-ups") |
 | `module_prefix` | objects of a prefixed module start with the prefix |
-| `no_foreign_writes` | migrations / repeatables do not `ALTER` / `DROP` / `TRUNCATE` / `RENAME` / `INSERT INTO` / `CREATE ... TO` objects of other modules |
+| `no_foreign_writes` | migrations do not `ALTER` / `DROP` / `TRUNCATE` / `RENAME` / `INSERT INTO` / `CREATE ... TO` objects of other modules |
 | `on_cluster` | statements of schema files whose verb accepts `ON CLUSTER` have it (cluster topology; exemptions by policy; verbs pinned by a test against the server, clause found by the lexer) |
 | `idempotent_ddl` | `CREATE` / `DROP` of tables, MVs, dictionaries and `ALTER ... ADD/DROP COLUMN, INDEX, PROJECTION` use `IF [NOT] EXISTS` |
 | `external_engines_tagged` | objects with external engines are tagged `external` (by a policy or a group) |
@@ -287,7 +290,7 @@ only so that `CREATE` succeeds.
 **Initiators, defined without a list of them.** What writes data by itself is an open
 set: RMVs (refresh on creation unless `EMPTY`), MVs attached to streaming engines,
 self-filling engines (`MaterializedPostgreSQL`), one-shot writes at creation
-(`POPULATE`, `CREATE TABLE … AS SELECT`, `CLONE AS`), `INSERT` in repeatables, engines
+(`POPULATE`, `CREATE TABLE … AS SELECT`, `CLONE AS`), engines
 of future versions. What *reacts* to a write is closed: in ClickHouse only an MV fires
 on an insert, and only `Distributed` / `Buffer` forward an insert to another table
 (merges and mutations fire nothing) — a fact of ClickHouse semantics, guarded by a test
@@ -303,7 +306,7 @@ in the version matrix. Hence: **passive is known, everything else is active.**
 - **triggers**: MVs whose source is passive and not a lazy streaming engine;
 - **initiators**: everything else — RMVs (known to the server, `system.view_refreshes`),
   MVs attached to a lazy streaming engine, tables with an engine not known to be
-  passive, statements writing at creation, repeatables containing `INSERT`.
+  passive, statements writing at creation.
 
 Misclassification is asymmetric: a passive object taken for an initiator is only
 created later (harmless, nothing flows yet); an initiator taken for passive could lose
@@ -316,7 +319,7 @@ they follow it by R1.
 module, in reference order (R1: an object after everything it references), passive
 objects, then triggers; then **one tail for the whole run**: the initiators of every
 module, plus anything that references an initiator by R1 (a view over an RMV without
-`TO`), in module and reference order, then the repeatables that write data. Explained
+`TO`), in module and reference order. Explained
 in one sentence: *modules are installed one by one; flows start at the very end, when
 everything is built.* Ties are broken by name.
 
@@ -384,7 +387,7 @@ back (produced to Kafka, consumed by another service, inserted back); external
 writers (applications inserting during a fresh install must start after `install`);
 an RMV whose watermark is time-based must tolerate an empty first refresh; rows a
 migration inserts (reference data, a backfill) are not in a fresh install, which runs no
-migration — reference data belongs in a repeatable (found by the data step of the
+migration — reference data belongs in `schema/` as a view over `VALUES` (found by the data step of the
 corpus, H13b: Plausible's journal of its own migrator); databases
 with a replicating engine (`MaterializedPostgreSQL`, `MaterializedMySQL`) — modhouse
 does not create the database; **upgrades**: order C holds for a fresh install (and for
@@ -639,7 +642,7 @@ internal/
   envsub/               placeholders, substitution, escaping
   sqlfile/              lexer, statements, substitution, normalisation, object names,
                         the history of objects through the scripts an install ran (refresh)
-  state/                state store (versions, repeatables, adopt seeding, lock)
+  state/                state store (versions, adopt seeding, lock)
   runner/               executes the statements of a file, records migration events
   ddl/                  ClickHouse catalog introspection (system.tables: objects,
                         dependencies, replicas), SHOW CREATE collection, canonical DDL

@@ -202,7 +202,7 @@ func TestIsFinding(t *testing.T) {
 	if !engine.IsFinding(fmt.Errorf("wrapped: %w", &engine.EditedMigrationError{})) {
 		t.Fatal("edited migration is a finding")
 	}
-	if engine.IsFinding(engine.ErrNoDatabase) || engine.IsFinding(&engine.InconsistentStateError{}) {
+	if engine.IsFinding(engine.ErrNoDatabase) || engine.IsFinding(&engine.UnknownModuleError{}) {
 		t.Fatal("errors are not findings")
 	}
 }

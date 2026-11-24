@@ -24,9 +24,7 @@ const DefaultDialTimeout = 5 * time.Second
 
 // StateTables returns the names of the state tables of the config (state.*_table).
 func (c *Config) StateTables() engine.StateTables {
-	return engine.StateTables{
-		Versions: c.State.VersionsTable, Repeatables: c.State.RepeatableTable, Lock: c.State.LockTable,
-	}
+	return engine.StateTables{Versions: c.State.VersionsTable, Lock: c.State.LockTable}
 }
 
 // Options returns the engine options of the config: topology, state tables, policies, groups,
@@ -96,7 +94,7 @@ func (c *Config) topology() engine.Topology {
 
 func (c *Config) adopt() engine.AdoptConfig {
 	a := engine.AdoptConfig{
-		Auto: c.Adopt.Auto, ApplyRepeatables: c.Adopt.ApplyRepeatables, Previous: c.Adopt.Previous,
+		Auto: c.Adopt.Auto, Previous: c.Adopt.Previous,
 	}
 	for _, p := range c.Adopt.Preconditions {
 		a.Preconditions = append(a.Preconditions, engine.Precondition{Name: p.Name, Query: p.Query})

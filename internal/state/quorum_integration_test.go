@@ -17,7 +17,7 @@ func TestInsertQuorumDefault(t *testing.T) {
 		t.Skip("needs cluster topology")
 	}
 	st := New(chtest.Database(t, env), Config{
-		Tables:  Tables{Versions: "v", Repeatables: "r", Lock: "l"},
+		Tables:  Tables{Versions: "v", Lock: "l"},
 		Cluster: env.Cluster,
 		Engine:  "ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/{table}', '{replica}')",
 	})

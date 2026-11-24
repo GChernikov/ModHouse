@@ -83,8 +83,8 @@ func TestStatementsSentToTheServer(t *testing.T) {
 		{"SELECT 1", "1"},
 		{"SELECT 'in; a block'", "1"},
 	})
-	// Schema files and repeatables too.
-	for _, p := range []string{"core/schema/01_table/users.sql", "core/migrations/repeatable/users_v.sql"} {
+	// Schema files too.
+	for _, p := range []string{"core/schema/01_table/users.sql"} {
 		if got := f.sent(t, p); len(got) != 1 || got[0][1] != "1" {
 			t.Errorf("%s: %v", p, got)
 		}

@@ -143,26 +143,20 @@ func (r *run) runner() *runner.Runner {
 
 // snapshot is the state read from the database.
 type snapshot struct {
-	mode        Mode
-	journal     state.Journal
-	repeatables map[state.RepeatableKey]string
+	mode    Mode
+	journal state.Journal
 }
 
 func (r *run) snapshot(ctx context.Context) (*snapshot, error) {
-	versions, repeatables, err := r.st.Exists(ctx)
+	versions, err := r.st.Exists(ctx)
 	switch {
 	case err != nil:
 		return nil, err
-	case !versions && !repeatables:
-		return &snapshot{mode: ModeFresh, repeatables: map[state.RepeatableKey]string{}}, nil
-	case !versions || !repeatables:
-		return nil, &InconsistentStateError{Versions: versions, Repeatables: repeatables}
+	case !versions:
+		return &snapshot{mode: ModeFresh}, nil
 	}
 	s := &snapshot{mode: ModeManaged}
 	if s.journal, err = r.st.Journal(ctx); err != nil {
-		return nil, err
-	}
-	if s.repeatables, err = r.st.Repeatables(ctx); err != nil {
 		return nil, err
 	}
 

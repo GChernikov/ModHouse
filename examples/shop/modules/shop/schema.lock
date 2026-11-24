@@ -82,6 +82,13 @@ objects:
       PARTITION BY toYYYYMM(created_at)
       ORDER BY (created_at, id)
       SETTINGS index_granularity = 8192
+  v_order_statuses:
+    kind: view
+    file: v_order_statuses.sql
+    class: passive
+    table_functions: [VALUES]
+    ddl: |-
+      CREATE VIEW v_order_statuses (`status` LowCardinality(String), `title` String) AS SELECT * FROM `VALUES`('status LowCardinality(String), title String', ('new', 'New'), ('paid', 'Paid'), ('shipped', 'Shipped'))
   v_orders_enriched:
     kind: view
     file: v_orders_enriched.sql

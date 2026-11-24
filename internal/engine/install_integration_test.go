@@ -21,8 +21,8 @@ import (
 	"github.com/gchernikov/modhouse/internal/engine"
 )
 
-// fixture builds modules for the topology under test: core (schema + migrations +
-// repeatable) and reports (migration-only, depends on core).
+// fixture builds modules for the topology under test: core (schema + migrations) and
+// reports (migration-only, depends on core).
 type fixture struct {
 	env          chtest.Env
 	db           *sql.DB
@@ -49,8 +49,7 @@ func newFixture(t *testing.T) *fixture {
 			"ENGINE = MergeTree ORDER BY id"),
 		"core/migrations/20260102000000_name.sql": f.sql("ALTER TABLE users%s ADD COLUMN IF NOT EXISTS name String\n" +
 			"-- +goose Down\nALTER TABLE users%[1]s DROP COLUMN IF EXISTS name"),
-		"core/migrations/repeatable/users_v.sql": f.sql("CREATE OR REPLACE VIEW users_v%s AS SELECT id FROM users"),
-		"reports/module.yaml":                    file("depends_on: [core]\n"),
+		"reports/module.yaml": file("depends_on: [core]\n"),
 		"reports/migrations/20260103000000_daily.sql": f.sql("CREATE TABLE IF NOT EXISTS daily%s (d Date) " +
 			"ENGINE = MergeTree ORDER BY d\n-- +goose Down\nDROP TABLE IF EXISTS daily%[1]s SYNC"),
 	}
@@ -391,12 +390,6 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 	want(t, "events", f.events(t), []string{
 		"core/20260101000000 adopt", "core/20260102000000 adopt", "core/0 adopt", "empty/0 adopt",
 	})
-	var reps uint64
-	if err := f.db.QueryRowContext(t.Context(), "SELECT count() FROM modhouse_repeatables SETTINGS select_sequential_consistency = 1").
-		Scan(&reps); err != nil {
-		t.Fatal(err)
-	}
-	want(t, "recorded repeatables", reps, uint64(1))
 
 	// reports is bootstrapped normally now that the database is managed.
 	install(t, f.engine(t))

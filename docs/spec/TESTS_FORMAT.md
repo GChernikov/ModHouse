@@ -253,7 +253,7 @@ diff of the two canonical texts formatted for a person (`formatQuery`, multi-lin
 ## check consistency
 
 For the selected modules (and their dependencies): database A gets `schema/` from the base ref, then
-migrations and repeatables from HEAD; database B gets a fresh install from HEAD. All
+migrations from HEAD; database B gets a fresh install from HEAD. All
 objects except state tables and `.inner*` tables (UUID-dependent names; the MV DDL itself
 is compared) are compared as canonical DDL; an object present on only
 one side, or with different DDL, is a failure. objects tagged `external` are included by default;

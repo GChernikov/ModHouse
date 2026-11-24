@@ -78,9 +78,8 @@ type Topology struct {
 
 // State names the state tables.
 type State struct {
-	VersionsTable   string `yaml:"versions_table"`
-	RepeatableTable string `yaml:"repeatable_table"`
-	LockTable       string `yaml:"lock_table"`
+	VersionsTable string `yaml:"versions_table"`
+	LockTable     string `yaml:"lock_table"`
 }
 
 // Policy applies to the objects its match selects (added to the default policies).
@@ -280,9 +279,8 @@ type Install struct {
 
 // Adopt is the adopt section.
 type Adopt struct {
-	Auto             bool           `yaml:"auto"`
-	ApplyRepeatables bool           `yaml:"apply_repeatables"`
-	Preconditions    []Precondition `yaml:"preconditions"`
+	Auto          bool           `yaml:"auto"`
+	Preconditions []Precondition `yaml:"preconditions"`
 	// Previous is a query returning the names of the migrations a migrator used before
 	// modhouse applied (one column of strings), matched with the aliases of migrations.
 	Previous string `yaml:"previous"`

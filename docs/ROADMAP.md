@@ -224,6 +224,10 @@ which makes the levels and codes of the rules a public contract.
       or state table of repeatables remains, a leftover directory stops `lint`, `plan`
       and `install` before any change, the lines removed are counted in the commit, and
       ci-local is green.
+    - **Done 2026-11-24:** production code 434 lines out, 128 in (the project error
+      `repeatable_dir` among them); `examples/shop` gets `v_order_statuses`, a view over
+      `VALUES` with a migration and a contract, through `check` on every pull request.
+      The key is `state.repeatable_table` (not `tables.`), refused now as unknown.
   - **Then: a DSN over HTTP is refused** (decided 2026-11-23, reproduced on 2 shards × 2
     replicas of 26.8, the driver alone on 25.5 and 26.10). With `http://` a migration that
     failed on one host of four ended with exit 0 and `executed` in the journal: the driver

@@ -1,10 +1,7 @@
 package engine
 
 import (
-	"cmp"
 	"context"
-	"maps"
-	"slices"
 	"time"
 
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -25,8 +22,7 @@ type ModuleStatus struct {
 	// not listed), ascending.
 	Applied []*AppliedMigration `json:"applied"`
 	// Pending are the migration files not applied, ascending.
-	Pending     []*PendingMigration `json:"pending"`
-	Repeatables []*RepeatableStatus `json:"repeatables"`
+	Pending []*PendingMigration `json:"pending"`
 }
 
 // JournalEvent is the latest journal event of a version.
@@ -55,18 +51,6 @@ type PendingMigration struct {
 	Version int64         `json:"version"`
 	Path    string        `json:"path"`
 	Event   *JournalEvent `json:"event,omitempty"`
-}
-
-// RepeatableStatus compares the recorded checksum of a repeatable with its file.
-type RepeatableStatus struct {
-	Name             string `json:"name"`
-	RecordedChecksum string `json:"recorded_checksum,omitempty"`
-	FileChecksum     string `json:"file_checksum,omitempty"` // empty: the file no longer exists
-}
-
-// Changed reports whether Install would run the repeatable.
-func (r *RepeatableStatus) Changed() bool {
-	return r.FileChecksum != "" && r.FileChecksum != r.RecordedChecksum
 }
 
 // Status reads the state of the selected modules. It is read-only, validates nothing
@@ -113,24 +97,6 @@ func moduleStatus(m *Module, snap *snapshot) *ModuleStatus {
 		}
 		st.Applied = append(st.Applied, am)
 	}
-
-	reps := make(map[string]*RepeatableStatus)
-	for k, sum := range snap.repeatables {
-		if k.Module == m.Name {
-			reps[k.Name] = &RepeatableStatus{Name: k.Name, RecordedChecksum: sum}
-		}
-	}
-	for _, f := range m.Repeatables {
-		rs := reps[f.Name()]
-		if rs == nil {
-			rs = &RepeatableStatus{Name: f.Name()}
-			reps[f.Name()] = rs
-		}
-		rs.FileChecksum = sqlfile.Checksum(f.Content)
-	}
-	st.Repeatables = slices.SortedFunc(maps.Values(reps), func(a, b *RepeatableStatus) int {
-		return cmp.Compare(a.Name, b.Name)
-	})
 
 	return st
 }

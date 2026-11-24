@@ -99,7 +99,7 @@ func (a *app) installCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Install modules and apply pending migrations and repeatables",
+		Short: "Install modules and apply pending migrations",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *engine.Engine) error {
 			opts := sel.options()
@@ -145,8 +145,8 @@ func shown(dryRun, showValues bool) shownSQL {
 
 func (a *app) adoptCommand() *cobra.Command {
 	var (
-		sel                                selection
-		applyRepeatables, noVerify, noLock bool
+		sel              selection
+		noVerify, noLock bool
 	)
 	cmd := &cobra.Command{
 		Use:   "adopt",
@@ -154,9 +154,6 @@ func (a *app) adoptCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *engine.Engine) error {
 			opts := sel.options()
-			if cmd.Flags().Changed("apply-repeatables") {
-				opts = append(opts, engine.ApplyRepeatables(applyRepeatables))
-			}
 			opts = appendIf(opts, noVerify, engine.NoVerify())
 			opts = appendIf(opts, noLock, engine.NoLock())
 			p, err := eng.Adopt(cmd.Context(), opts...)
@@ -166,8 +163,6 @@ func (a *app) adoptCommand() *cobra.Command {
 	}
 	sel.add(cmd, true)
 	f := cmd.Flags()
-	f.BoolVar(&applyRepeatables, "apply-repeatables", false,
-		"execute repeatables instead of only recording them (overrides adopt.apply_repeatables)")
 	f.BoolVar(&noVerify, "no-verify", false, "skip the verification after adopting")
 	f.BoolVar(&noLock, "no-lock", false, "do not take the Keeper lock")
 
@@ -297,7 +292,7 @@ func (a *app) statusCommand() *cobra.Command {
 	var sel selection
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show installed modules, applied and pending migrations, repeatables",
+		Short: "Show installed modules, applied and pending migrations",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(true, withJSON, func(cmd *cobra.Command, eng *engine.Engine) error {
 			st, err := eng.Status(cmd.Context(), sel.options()...)

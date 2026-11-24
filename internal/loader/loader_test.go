@@ -77,10 +77,10 @@ func TestLoadMultiModule(t *testing.T) {
 	if !m1.Valid || m1.Description != "a.b" || bad.Valid {
 		t.Fatalf("m1 %+v bad %+v", m1, bad)
 	}
-	if len(rep.Repeatables) != 2 || rep.Repeatables[0].Stem() != "a" {
-		t.Fatalf("repeatables %+v", rep.Repeatables)
+	if !rep.RepeatableDir {
+		t.Fatal("leftover migrations/repeatable/ not reported")
 	}
-	if len(rep.SQLFiles()) != 5 {
+	if len(rep.SQLFiles()) != 3 {
 		t.Fatalf("SQLFiles: %d", len(rep.SQLFiles()))
 	}
 }

@@ -26,13 +26,12 @@ All state tables live in the connection database. Names are configurable
   `system.query_log` and in the queue of distributed DDL (below). `topology.settings`
   may not set `log_comment`.
 - Every write carries a unique `insert_deduplication_token`. Replicated tables
-  deduplicate an insert by the block as sent, before the `event_at` / `applied_at`
-  defaults, so an event identical to an earlier one (executed → rollback → executed
-  with the same duration; a repeatable checksum A → B → A) would otherwise be dropped
-  silently. `insert_deduplicate = 0` is not enough: in 26.x `deduplicate_insert`
+  deduplicate an insert by the block as sent, before the `event_at` default, so an
+  event identical to an earlier one (executed → rollback → executed with the same
+  duration) would otherwise be dropped silently. `insert_deduplicate = 0` is not enough: in 26.x `deduplicate_insert`
   supersedes it.
 - Rows are **append-only**: the tool never updates or deletes rows of `modhouse_versions`
-  and `modhouse_repeatables` (no mutations, no lightweight deletes on replicated tables).
+  (no mutations, no lightweight deletes on replicated tables).
   `modhouse_versions` is an event journal; rollback and reapply are new events, and the
   current state is derived from the latest event per key (below).
 - State tables are excluded from `verify` extras, `diff`, `dump`, consistency DDL
@@ -53,11 +52,14 @@ not drift, while manual changes are. Exact DDL defined in v0.2.
 
 ## Cluster mode detection
 
-| `modhouse_versions` | `modhouse_repeatables` | Mode |
-|---|---|---|
-| absent | absent | fresh (or unmanaged — see guard) |
-| present | present | managed |
-| one of them | | error: inconsistent state |
+| `modhouse_versions` | Mode |
+|---|---|
+| absent | fresh (or unmanaged — see guard) |
+| present | managed |
+
+A table `modhouse_repeatables` left by an earlier development release is neither read
+nor dropped: repeatable migrations were removed before v0.1.0
+([research/REPEATABLES.md](../research/REPEATABLES.md)).
 
 Unmanaged-schema guard: in "fresh" mode, if any object declared in `schema/` of the
 selected modules already exists in the database, `install` refuses and suggests `adopt`.
@@ -183,36 +185,6 @@ Derived state (what all commands use):
   on the next run (schema files are idempotent by `idempotent_ddl`). A migration-only
   module writes version 0 first; its migrations are then recorded one by one as they
   succeed, and an interrupted run continues with the pending ones.
-- Repeatables: a row is written only after successful execution; a failed repeatable is
-  executed again on the next run.
-
-## modhouse_repeatables
-
-Append-only history of repeatable executions.
-
-```sql
-CREATE TABLE IF NOT EXISTS modhouse_repeatables ON CLUSTER '{cluster}'
-(
-    module       String,
-    name         String,                     -- file name in migrations/repeatable/
-    checksum     String,                     -- SHA-256 hex of the raw file
-    applied_at   DateTime64(6) DEFAULT now64(6),
-    applied_by   String,
-    tool_version String
-)
-ENGINE = ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/modhouse_repeatables', '{replica}')  -- single: MergeTree
-ORDER BY (module, name, applied_at)
-```
-
-Semantics:
-
-- Current checksum of `(module, name)` = `checksum` of the row with the latest
-  `applied_at`.
-- A repeatable is executed when its file checksum differs from the current checksum (or
-  no row exists); a row is written after successful execution.
-- **Adopt** writes a row per repeatable with the current checksum **without executing**
-  it, unless `--apply-repeatables` is given.
-- Bootstrap executes repeatables (fresh-install behaviour).
 
 ## modhouse_lock
 

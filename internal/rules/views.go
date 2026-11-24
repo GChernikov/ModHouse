@@ -90,7 +90,7 @@ func firedViews(ps ...*project.Project) map[string][]string {
 	return out
 }
 
-// renameOfViewSource: the migrations and repeatables added since the base ref do not
+// renameOfViewSource: the migrations added since the base ref do not
 // RENAME a table that materialized views fire on (by schema.lock at the base ref or
 // now). Up to ClickHouse 26.3 the views stay with the name and fire on the next table
 // that takes it; on 26.10 their edge moves to the renamed table while their query still

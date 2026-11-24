@@ -1,7 +1,7 @@
 // Package state reads and writes the state tables (docs/spec/STATE_TABLES.md): the
-// event journal of migration versions, the history of repeatables and the Keeper lock.
+// event journal of migration versions and the Keeper lock.
 //
-// Rows of the journal and of the repeatable history are only ever inserted.
+// Rows of the journal are only ever inserted.
 package state
 
 import (
@@ -25,14 +25,13 @@ import (
 
 // Tables are the names of the state tables (docs/spec/STATE_TABLES.md).
 type Tables struct {
-	Versions    string
-	Repeatables string
-	Lock        string
+	Versions string
+	Lock     string
 }
 
-// DefaultTables returns modhouse_versions, modhouse_repeatables, modhouse_lock.
+// DefaultTables returns modhouse_versions, modhouse_lock.
 func DefaultTables() Tables {
-	return Tables{Versions: "modhouse_versions", Repeatables: "modhouse_repeatables", Lock: "modhouse_lock"}
+	return Tables{Versions: "modhouse_versions", Lock: "modhouse_lock"}
 }
 
 // WithDefaults returns t with its empty names set to the defaults.
@@ -40,14 +39,13 @@ func (t Tables) WithDefaults() Tables {
 	d := DefaultTables()
 
 	return Tables{
-		Versions:    cmp.Or(t.Versions, d.Versions),
-		Repeatables: cmp.Or(t.Repeatables, d.Repeatables),
-		Lock:        cmp.Or(t.Lock, d.Lock),
+		Versions: cmp.Or(t.Versions, d.Versions),
+		Lock:     cmp.Or(t.Lock, d.Lock),
 	}
 }
 
 // Names returns the names of the tables.
-func (t Tables) Names() []string { return []string{t.Versions, t.Repeatables, t.Lock} }
+func (t Tables) Names() []string { return []string{t.Versions, t.Lock} }
 
 // Has reports whether name is one of the tables.
 func (t Tables) Has(name string) bool { return slices.Contains(t.Names(), name) }
@@ -233,7 +231,7 @@ func (s *Store) insertQuorum(ctx context.Context) (int, error) {
 
 // writeContext carries the settings of state writes. Every insert is a new event:
 // replicated tables would otherwise drop a row identical to an earlier one (e.g.
-// executed → rollback → executed, or a repeatable checksum A → B → A), because insert
+// executed → rollback → executed), because insert
 // deduplication hashes the block as sent, before the event_at / applied_at defaults.
 // A unique insert_deduplication_token disables that on every version (in 26.x
 // insert_deduplicate = 0 alone no longer does: deduplicate_insert supersedes it).
@@ -285,23 +283,14 @@ var versionColumns = []column{
 	{"alias", "Nullable(String)"},
 }
 
-var repeatableColumns = []column{
-	{"module", "String"},
-	{"name", "String"},
-	{"checksum", "String"},
-	{"applied_at", "DateTime64(6) DEFAULT now64(6)"},
-	{"applied_by", "String"},
-	{"tool_version", "String"},
-}
-
-// Exists reports which of the versions and repeatables tables exist.
-func (s *Store) Exists(ctx context.Context) (bool, bool, error) {
-	found, err := ExistingTables(ctx, s.db, []string{s.cfg.Tables.Versions, s.cfg.Tables.Repeatables})
+// Exists reports whether the versions table exists.
+func (s *Store) Exists(ctx context.Context) (bool, error) {
+	found, err := ExistingTables(ctx, s.db, []string{s.cfg.Tables.Versions})
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 
-	return found[s.cfg.Tables.Versions], found[s.cfg.Tables.Repeatables], nil
+	return found[s.cfg.Tables.Versions], nil
 }
 
 // ExistingTables returns which of the names exist in the connection database.
@@ -319,14 +308,9 @@ func ExistingTables(ctx context.Context, db Conn, names []string) (map[string]bo
 	return out, nil
 }
 
-// Ensure creates the versions and repeatables tables and adds missing columns
-// (additive evolution).
+// Ensure creates the versions table and adds missing columns (additive evolution).
 func (s *Store) Ensure(ctx context.Context) error {
-	if err := s.ensureTable(ctx, s.cfg.Tables.Versions, versionColumns, "module, version, event_at"); err != nil {
-		return err
-	}
-
-	return s.ensureTable(ctx, s.cfg.Tables.Repeatables, repeatableColumns, "module, name, applied_at")
+	return s.ensureTable(ctx, s.cfg.Tables.Versions, versionColumns, "module, version, event_at")
 }
 
 func (s *Store) ensureTable(ctx context.Context, table string, cols []column, orderBy string) error {

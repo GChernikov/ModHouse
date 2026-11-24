@@ -280,8 +280,8 @@ group name starts at the group's initial offset.
 
 ## Views and dictionaries
 
-Recreate them with `CREATE OR REPLACE`, usually as a repeatable migration
-(`migrations/repeatable/<name>.sql`). It runs again whenever the file changes:
+Recreate them with `CREATE OR REPLACE` in a migration; `schema refresh` then rewrites
+the file of the object in `schema/`:
 
 ```sql
 CREATE OR REPLACE DICTIONARY dict_customers ON CLUSTER '{cluster}' ( … )

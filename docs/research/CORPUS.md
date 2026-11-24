@@ -122,7 +122,7 @@ it instead.
 - **Data (H13b), 26.3:** no difference of data between the database of a schema's own
   tool and modhouse's fresh install but one: Plausible's `schema_migrations`, the journal
   of its own migrator, which the dump inserts — a fresh install runs no `INSERT` of a
-  migration (reference data belongs in a repeatable). Roots filled / objects compared
+  migration (reference data belongs in `schema/`, as a view over `VALUES`). Roots filled / objects compared
   with rows: Highlight 13 / 31, Langfuse 9 / 10 (two topic tables refuse random rows by
   a `CHECK`), Umami 6 / 9, Plausible 15 / 15, Trench 3 / 3; the control differs on every
   schema that has a view on a root (Plausible and Trench have none). Consistency from

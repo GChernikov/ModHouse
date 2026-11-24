@@ -4,7 +4,7 @@
 // the corpus, fault and cross tags). Which fixture to start from:
 //
 //   - newFixture (install_integration_test.go): core and reports, migrations,
-//     repeatables, schema.lock; install, adopt, rollback, the lock;
+//     schema.lock; install, adopt, rollback, the lock;
 //   - shopFS (testdata/shop, also the e2e tests): every dump kind; dump, schema
 //     refresh;
 //   - graphFS, zooFS, flowFS: the object graph, many engines, a data flow through

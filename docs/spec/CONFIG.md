@@ -78,7 +78,6 @@ topology:
 
 state:
   versions_table: string     # default modhouse_versions
-  repeatable_table: string   # default modhouse_repeatables
   lock_table: string         # default modhouse_lock
 
 modules_dir: string      # default "modules"
@@ -163,7 +162,6 @@ install:
 adopt:
   auto: bool             # default false; `install` adopts automatically when state tables
                          # are missing but the schema exists (v0.1)
-  apply_repeatables: bool  # default false; execute repeatables on adopt (CLI flag overrides)
   preconditions:
     - name: string
       query: string      # must return a single true/1 value, otherwise adopt fails

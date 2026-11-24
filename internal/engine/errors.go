@@ -80,17 +80,6 @@ func (e *ValidationError) Error() string {
 
 func (*ValidationError) finding() {}
 
-// InconsistentStateError is returned when only one of the versions and repeatables
-// tables exists.
-type InconsistentStateError struct {
-	Versions, Repeatables bool
-}
-
-func (e *InconsistentStateError) Error() string {
-	return fmt.Sprintf("inconsistent state: versions table exists=%t, repeatables table exists=%t",
-		e.Versions, e.Repeatables)
-}
-
 // UnmanagedSchemaError is returned by Install when there are no state tables but
 // objects of schema/ exist and auto-adopt is off.
 type UnmanagedSchemaError struct {

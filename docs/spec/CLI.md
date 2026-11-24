@@ -22,7 +22,7 @@ Status: specification. Each command is marked with the release that introduces i
 Precedence: flags > `MODHOUSE_*` env > file > defaults (CONFIG.md).
 
 Logs go to stderr; command results to stdout. At `info` level the tool prints progress
-lines per module, schema object, migration, repeatable and the tail with the outcome
+lines per module, schema object, migration and the tail with the outcome
 (`applied`, `skipped`, `recorded`). `debug` adds every executed statement.
 
 Connection: `connection.dial_timeout` (CONFIG.md, default 5s) bounds connect + ping;
@@ -46,7 +46,7 @@ are mutually exclusive.
 come from policies by kind / engine and from folder groups, CONFIG.md) and every object
 that references a skipped one, in `plan`, `install`, `adopt`, `verify`, `test`, `check
 consistency`. It affects **schema objects only** (bootstrap, verify, smoke); migrations
-and repeatables always run.
+always run.
 
 ## Exit codes
 
@@ -89,8 +89,8 @@ modhouse plan [selection] [--skip-tag T] [--adopt] [--explain] [--format text|js
 
 Output: cluster mode (fresh / managed), module order, per module: install state, the
 number of schema objects before the tail (bootstrap; skipped ones counted), pending
-migrations, changed repeatables; then the tail: its objects and the repeatables that
-write data (MODULE_FORMAT.md, "Order of a fresh install"); with
+migrations; then the tail and its objects (MODULE_FORMAT.md, "Order of a fresh
+install"); with
 `--adopt`: the rows that would be recorded. Adopt preconditions are evaluated: a failed
 one is an error (exit 2), passed ones are logged. `--explain`: for every module the plan
 bootstraps, every object of its `schema.lock` with its order class and why (e.g.
@@ -154,9 +154,8 @@ modhouse install [selection] [--skip-tag T] [--dry-run [--show-values]] [--no-ve
 6. Per module in order: bootstrap (not installed): its passive objects and triggers in
    the order of `schema.lock` (by levels of the graph, `install.parallel` at a time:
    DESIGN.md, "Order"), its migrations recorded; or apply pending migrations
-   (installed); then its changed repeatables that do not write data. Then **the tail**
-   of the run: the initiators of the bootstrapped modules and what references them,
-   then the changed repeatables that write data; then the bootstrapped modules are
+   (installed). Then **the tail** of the run: the initiators of the bootstrapped modules
+   and what references them; then the bootstrapped modules are
    recorded installed (MODULE_FORMAT.md, "Order of a fresh install"). A run that fails
    before leaves them not installed, and a re-run completes them. A pending migration older than the
    latest applied one of the same module → exit 2, unless `--allow-out-of-order`
@@ -183,11 +182,8 @@ The drift gate (v0.2) refuses by default; `--allow-drift` (v0.2) overrides it.
 Take over a database whose schema matches `schema/`.
 
 ```
-modhouse adopt [selection] [--skip-tag T] [--apply-repeatables] [--no-verify] [--no-lock] [--format text|json]
+modhouse adopt [selection] [--skip-tag T] [--no-verify] [--no-lock] [--format text|json]
 ```
-
-`--apply-repeatables` overrides `adopt.apply_repeatables` (CONFIG.md, default false);
-auto-adopt uses the config value.
 
 1. Refuse if a selected module is already installed (exit 1).
 2. Preconditions: each `adopt.preconditions[].query` must return true; failure → exit 2
@@ -195,11 +191,10 @@ auto-adopt uses the config value.
 3. Every object from `schema/` of the selected modules must exist (missing → exit 2 with
    the list) **and match `schema.lock`** of its module (canonical DDL, MODULE_FORMAT.md;
    mismatch → exit 2 with a diff per object). Modules without `schema/` cannot be adopted (nothing to compare
-   with) → exit 1. An empty module (no schema, migrations or repeatables) is adopted
+   with) → exit 1. An empty module (no schema or migrations) is adopted
    along: it has nothing to compare and needs no `schema.lock`.
 4. Create state tables; write `adopt` events for all migration versions, then version 0
-   last; record repeatable checksums without execution (execute them with
-   `--apply-repeatables`).
+   last.
 5. Schema objects are not touched. Auto-verify unless `--no-verify`.
 
 `modhouse plan --adopt` shows the same without changes. `install` performs the same steps
@@ -264,7 +259,6 @@ modhouse reapply VERSION [--module M] [--dry-run [--show-values]] [--no-lock] [-
 `reapply` event with the new checksum and content. Only VERSION is affected (newer
 versions stay applied — the author is responsible for compatibility). For fixing a
 migration on a stand after merge. Allowed only when `allow_rollback: true`.
-Repeatables are re-applied if changed.
 
 ## verify — v0.1
 
@@ -286,13 +280,13 @@ modhouse status [selection] [--format text|json]
 
 Per module: installed or not, applied versions with their latest event (`action`,
 `event_at`, `applied_by`, `tool_version`), pending migrations with the last `failed` /
-`rollback` event, repeatables with current vs file checksum, applied migrations whose
+`rollback` event, applied migrations whose
 file checksum changed, migrations recorded in the database but missing in files.
 `--format json` is meant for tools, e.g. an admin API listing migrations. Read-only; works on a database without state tables (`mode: fresh`).
 
 JSON: `{mode, modules: [{name, installed, applied: [{version, file, event: {action,
 event_at, applied_by, tool_version, error}, edited, missing_file}], pending: [{version,
-path, event}], repeatables: [{name, recorded_checksum, file_checksum}]}]}`. Version 0
+path, event}]}]}`. Version 0
 (the bootstrap marker) is not listed in `applied`; `installed` reflects it.
 
 ## test — v0.1
@@ -483,7 +477,7 @@ modhouse schema refresh [--module M]... --base-ref REF [--format text|json]
 
 `--module` is repeatable (or comma-separated); without it every module with `schema/` is
 refreshed. One scratch install serves all of them: install `schema/` of `REF` into a scratch database (requires `test_environment: true`;
-usually a local ClickHouse), apply HEAD migrations and repeatables, `dump` the result into `schema/` of HEAD and regenerate `schema.lock`.
+usually a local ClickHouse), apply HEAD migrations, `dump` the result into `schema/` of HEAD and regenerate `schema.lock`.
 The engineer writes only the migration and commits the refreshed `schema/` +
 `schema.lock`. Every object is installed (including `external` ones) so that the dump is
 complete, in order C by the references of the schema files (the locks of `REF` and HEAD

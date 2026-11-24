@@ -81,7 +81,7 @@ const (
 	ActionAdopt ModuleAction = "adopt"
 )
 
-// Step tells whether a migration or repeatable is executed or only recorded.
+// Step tells whether a migration is executed or only recorded.
 type Step string
 
 const (
@@ -96,22 +96,18 @@ type Plan struct {
 	Adopt   bool          `json:"adopt,omitempty"`
 	Modules []*ModulePlan `json:"modules"`
 	// Tail runs after every module (docs/DESIGN.md, "Order"): the initiators of the
-	// bootstrapped modules and what references them, then the repeatables that write
-	// data. A bootstrapped module is recorded installed once the tail is done.
+	// bootstrapped modules and what references them. A bootstrapped module is recorded
+	// installed once the tail is done.
 	Tail *TailPlan `json:"tail,omitempty"`
 }
 
 // TailPlan is the tail of a plan.
 type TailPlan struct {
-	Objects     []*FilePlan       `json:"objects,omitempty"`
-	Repeatables []*RepeatablePlan `json:"repeatables,omitempty"`
+	Objects []*FilePlan `json:"objects,omitempty"`
 }
 
 // Empty reports whether the plan changes nothing.
 func (p *Plan) Empty() bool {
-	if p.Tail != nil && len(p.Tail.Repeatables) > 0 {
-		return false
-	}
 	for _, m := range p.Modules {
 		if !m.noop() {
 			return false
@@ -123,7 +119,7 @@ func (p *Plan) Empty() bool {
 
 // noop reports whether the module plan runs and records nothing.
 func (m *ModulePlan) noop() bool {
-	return m.Action == ActionMigrate && len(m.Migrations) == 0 && len(m.Repeatables) == 0
+	return m.Action == ActionMigrate && len(m.Migrations) == 0
 }
 
 // ModulePlan is the plan of one module.
@@ -133,9 +129,8 @@ type ModulePlan struct {
 	Action    ModuleAction `json:"action"`
 	// Schema are the schema objects of a bootstrapped module before the tail, in
 	// order: passive objects and triggers.
-	Schema      []*FilePlan       `json:"schema,omitempty"`
-	Migrations  []*MigrationPlan  `json:"migrations,omitempty"`
-	Repeatables []*RepeatablePlan `json:"repeatables,omitempty"`
+	Schema     []*FilePlan      `json:"schema,omitempty"`
+	Migrations []*MigrationPlan `json:"migrations,omitempty"`
 	// Objects explain the schema objects of a bootstrapped module (Explain), in name
 	// order; nil without schema.lock.
 	Objects []*ObjectPlan `json:"objects,omitempty"`
@@ -192,20 +187,6 @@ type MigrationPlan struct {
 	checksum string
 }
 
-// RepeatablePlan is a changed repeatable executed or recorded. SQL is set for executed
-// ones; Source is the text of the file, placeholders as written.
-type RepeatablePlan struct {
-	Module string `json:"module,omitempty"` // set in the tail
-	Name   string `json:"name"`
-	Path   string `json:"path"`
-	Step   Step   `json:"step"`
-	SQL    string `json:"-"`
-	Source string `json:"-"`
-
-	checksum string
-	writes   bool // writes data: runs in the tail
-}
-
 // RollbackPlan lists the versions Rollback rolls back, newest first.
 type RollbackPlan struct {
 	Steps []*RollbackStep `json:"steps"`
@@ -224,9 +205,8 @@ type RollbackStep struct {
 }
 
 // ReapplyPlan is what Reapply does: Down of the version as applied, Up of the current
-// file, then the changed repeatables of the module.
+// file.
 type ReapplyPlan struct {
-	Down        *RollbackStep     `json:"down"`
-	Up          *MigrationPlan    `json:"up"`
-	Repeatables []*RepeatablePlan `json:"repeatables,omitempty"`
+	Down *RollbackStep  `json:"down"`
+	Up   *MigrationPlan `json:"up"`
 }

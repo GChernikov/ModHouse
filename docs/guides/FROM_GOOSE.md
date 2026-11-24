@@ -94,8 +94,8 @@ in `vars`.
 
 - goose keeps `goose_db_version` (`version_id`, `is_applied`, `tstamp`). modhouse keeps a
   journal, `modhouse_versions`: one event per change (executed, bootstrap, rollback,
-  reapply, failed) with the module, file, checksum, content, error, duration and author;
-  `modhouse_repeatables` for repeatable files (docs/spec/STATE_TABLES.md).
+  reapply, failed) with the module, file, checksum, content, error, duration and author
+  (docs/spec/STATE_TABLES.md).
 - modhouse does not read `goose_db_version`. A database goose manages is taken over with
   `modhouse adopt` (MIGRATING.md); after that goose must not run on it.
 - An applied migration whose file changed is an error (`install` reports it as
@@ -109,7 +109,7 @@ in `vars`.
 
 | goose | modhouse |
 |---|---|
-| `goose up` | `modhouse install` (also schema objects, repeatables, the tail; `modhouse plan` shows it first) |
+| `goose up` | `modhouse install` (also schema objects and the tail; `modhouse plan` shows it first) |
 | `goose up-by-one`, `up-to VERSION` | none: `install` applies everything pending |
 | `goose down` | `modhouse rollback` (the latest applied migration; `--module M`) |
 | `goose down-to VERSION` | `modhouse rollback VERSION` (VERSION and newer of its module; `--across-modules` for every module) |
@@ -131,7 +131,6 @@ for development and staging, not production).
 - **`schema/` and `schema.lock`**: the current schema as files; a fresh database is
   installed from them, not by replaying every migration; `modhouse check consistency`
   proves that `schema(base) + migrations == schema(HEAD)`.
-- **Repeatables** (`repeatable/`): files re-run when they change.
 - **Cluster awareness**: `ON CLUSTER` checks, macros, `verify` of objects on every
   replica, a Keeper lock so that parallel deploys do not race.
 - **Tests** of modules (`modhouse test`) and one CI command (`modhouse check`).

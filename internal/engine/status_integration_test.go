@@ -3,16 +3,16 @@
 package engine_test
 
 import (
-	"errors"
-	"fmt"
+	"slices"
 	"testing"
 
+	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/engine"
 )
 
 // TestStatus: every migration pending on a fresh database; after install an edited and a
-// deleted migration file, a changed and a new repeatable are reported; a database with
-// one of the two state tables is refused.
+// deleted migration file are reported. A table modhouse_repeatables left by an earlier
+// release is neither read nor dropped.
 func TestStatus(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -34,8 +34,6 @@ func TestStatus(t *testing.T) {
 	install(t, f.engine(t))
 	const daily = "reports/migrations/20260103000000_daily.sql"
 	f.fs[daily] = file(string(f.fs[daily].Data) + "\n-- edited\n")
-	f.fs["core/migrations/repeatable/users_v.sql"] = f.sql("CREATE OR REPLACE VIEW users_v%s AS SELECT id, name FROM users")
-	f.fs["core/migrations/repeatable/names_v.sql"] = f.sql("CREATE OR REPLACE VIEW names_v%s AS SELECT name FROM users")
 	st = status()
 	if st.Mode != engine.ModeManaged || !st.Modules[0].Installed {
 		t.Fatalf("installed: %+v", st)
@@ -43,23 +41,17 @@ func TestStatus(t *testing.T) {
 	if a := st.Modules[1].Applied; len(a) != 1 || !a[0].Edited || a[0].MissingFile {
 		t.Fatalf("edited: %+v", a)
 	}
-	reps := make([]string, 0, len(st.Modules[0].Repeatables))
-	for _, r := range st.Modules[0].Repeatables {
-		reps = append(reps, fmt.Sprintf("%s changed=%t recorded=%t", r.Name, r.Changed(), r.RecordedChecksum != ""))
-	}
-	want(t, "repeatables", reps, []string{
-		"names_v.sql changed=true recorded=false", "users_v.sql changed=true recorded=true",
-	})
-
 	delete(f.fs, daily)
 	if a := status().Modules[1].Applied; len(a) != 1 || a[0].Edited || !a[0].MissingFile {
 		t.Fatalf("deleted: %+v", a)
 	}
 
-	f.exec(t, "DROP TABLE modhouse_repeatables"+f.env.OnCluster()+" SYNC")
-	_, err := f.engine(t).Status(t.Context())
-	var inconsistent *engine.InconsistentStateError
-	if !errors.As(err, &inconsistent) || !inconsistent.Versions || inconsistent.Repeatables {
-		t.Fatalf("one state table: want InconsistentStateError, got %v", err)
+	f.exec(t, "CREATE TABLE modhouse_repeatables"+f.env.OnCluster()+" (module String) ENGINE = Memory")
+	if st := status(); st.Mode != engine.ModeManaged {
+		t.Fatalf("with a leftover modhouse_repeatables: %+v", st)
+	}
+	if !slices.Contains(chtest.Strings(t, f.db, "SELECT name FROM system.tables WHERE database = currentDatabase()"),
+		"modhouse_repeatables") {
+		t.Fatal("modhouse_repeatables dropped")
 	}
 }

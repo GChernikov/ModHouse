@@ -1,10 +1,10 @@
 package rules
 
 import (
-	"bytes"
 	"cmp"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
@@ -12,6 +12,29 @@ import (
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
+
+// repeatableDir: a leftover migrations/repeatable/ is a project error. Repeatable
+// migrations were removed before v0.1.0 (docs/research/REPEATABLES.md); without the
+// error its files would silently never run.
+type repeatableDir struct{}
+
+func (repeatableDir) Name() string { return "repeatable_dir" }
+
+func (repeatableDir) Check(c *Context) []Violation {
+	var out []Violation
+	for _, m := range c.Project.Modules {
+		if m.RepeatableDir {
+			out = append(out, Violation{
+				Module: m.Name, Path: path.Join(m.Dir, project.MigrationsDir, project.RepeatableDir),
+				Message: "repeatable migrations are not supported: declare a view or dictionary in schema/ and " +
+					"change it with a migration (CREATE OR REPLACE); small reference data is a view over VALUES " +
+					"in schema/ (docs/spec/MODULE_FORMAT.md)",
+			})
+		}
+	}
+
+	return out
+}
 
 // migrationNames: files directly in migrations/ are named <version>_<description>.sql,
 // the version up to 14 digits (YYYYMMDDHHMMSS for the migrations modhouse creates).
@@ -174,7 +197,7 @@ func (migrationOrder) Check(c *Context) []Violation {
 // alterOfTemplatedObject: an object the new migrations change, with a placeholder in its
 // history, is defined by one statement that schema refresh can write as its file: a full
 // CREATE, renamed at most (docs/DESIGN.md, "Schema refresh"). The history is the schema
-// of the base ref and the migrations and repeatables added since, per module.
+// of the base ref and the migrations added since, per module.
 type alterOfTemplatedObject struct{}
 
 func (alterOfTemplatedObject) Name() string { return "alter_of_templated_object" }
@@ -219,8 +242,7 @@ func (alterOfTemplatedObject) Check(c *Context) []Violation {
 }
 
 // refreshScripts are the scripts a schema refresh of module m from base runs: the
-// schema files of base (the first before), the migrations added since by version, the
-// repeatables added or changed.
+// schema files of base (the first before) and the migrations added since by version.
 func refreshScripts(base, m *project.Module) ([]sqlfile.Script, int) {
 	var scripts []sqlfile.Script
 	for _, f := range base.Schema {
@@ -238,27 +260,11 @@ func refreshScripts(base, m *project.Module) ([]sqlfile.Script, int) {
 			scripts = append(scripts, sqlfile.Script{Module: m.Name, Path: mig.Path, Raw: string(mig.Content)})
 		}
 	}
-	for _, f := range m.Repeatables {
-		if old := baseFile(base.Repeatables, f.Name()); old == nil || !bytes.Equal(old.Content, f.Content) {
-			scripts = append(scripts, sqlfile.Script{Module: m.Name, Path: f.Path, Raw: string(f.Content)})
-		}
-	}
-
 	return scripts, before
 }
 
-func baseFile(files []*project.File, name string) *project.File {
-	for _, f := range files {
-		if f.Name() == name {
-			return f
-		}
-	}
-
-	return nil
-}
-
-// materializeAfterAdd: an index or a projection added to a table by the migrations and
-// repeatables added since the base ref is also materialized by them. The server accepts
+// materializeAfterAdd: an index or a projection added to a table by the migrations added
+// since the base ref is also materialized by them. The server accepts
 // ADD INDEX / ADD PROJECTION alone, but the new item covers only the parts written after
 // it: queries over the existing data do not use it until the parts happen to merge.
 // MATERIALIZE INDEX / PROJECTION is a mutation that rewrites the parts. A table whose

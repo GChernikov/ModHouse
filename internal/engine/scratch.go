@@ -13,7 +13,7 @@ import (
 // InstallScratch installs the selected modules (with their dependencies) into the
 // Engine's database, which must be an empty scratch database: first from BaseFS, the
 // modules at an earlier revision (none or without the modules: skipped), then the
-// Engine's modules on top, so that new migrations and changed repeatables run. Every
+// Engine's modules on top, so that new migrations run. Every
 // object is installed unless SkipTags is given, in order C by the references of the
 // schema files (schema.lock is what schema refresh writes). With DumpConfig.DatabaseVar, that
 // variable is set to the scratch database. No verify, no lock. Used by schema refresh
