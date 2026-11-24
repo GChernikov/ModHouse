@@ -653,10 +653,10 @@ changes before the release, while no released version has to stay compatible.
   - **Three channels:** stdout is the result only, stderr the logs and diagnostics, the
     exit code the outcome (0 success, 1 could not run, 2 findings). The final error is in
     both the document and stderr. With `--log-format json` every line of stderr is JSON,
-    the final `error` and `hint` included (they are plain text today).
+    the final `error` and `hint` included (they were plain text before M1).
   - **Exactly four levels** everywhere (`--log-level`, logs, JSON): `error`, `warning`,
-    `info`, `debug`. Done for `--log-level`: it takes `warning`, keeps `warn` as its
-    synonym and refuses offsets such as `info+2`; the logs and JSON still print `WARN`.
+    `info`, `debug`. Done (2026-11-24): `--log-level` takes `warning`, keeps `warn` as
+    its synonym and refuses offsets such as `info+2`; the log and JSON print the four names.
   - `messages`: every `error` and `warning` of the run and the `info` notes of the checks,
     each with a code and its place. `--log-level` filters stderr only, so the document
     does not depend on it (warnings exist only in the log today).
@@ -713,6 +713,34 @@ changes before the release, while no released version has to stay compatible.
       same retry can resend them.
     - For M5: JUnit lists passed cases, which `messages` does not hold; settle there
       whether they become `info` messages or JUnit reads the result of the tests.
+  - **Done 2026-11-24** (commits `0d4cf63` … `d88f8bc`):
+    - The DSN without its password in errors; the statements of a file on a connection of
+      their own (no resend by `database/sql`).
+    - One document from `Execute` for every outcome and command (`version`, `unlock` and
+      the errors of cobra included); `--format` read from the arguments before cobra, so
+      an error of usage is a document too; `MODHOUSE_FORMAT`; `--report json=PATH`;
+      `run_id` per run, the last part of the owner of the lock.
+    - Package `errcode`: a registry of error codes, each a finding (exit 2) or not (exit
+      1); `server.Describe` gives `code`, `message`, `hint`, `clickhouse_code` and the
+      place (`runner.StatementError`); the finding marker and `ExitError` are gone; the
+      steps of `modhouse check` are `checks` with the same `error`. No `stage` field yet:
+      no error knows its stage.
+    - The four level names in the log; `errcode.Warning` with a code of the registry of
+      warnings (forbidigo refuses a direct `Warn`); `--log-format json` writes the final
+      error as a record.
+    - `messages`: the warnings of the log, the projection of the result, the final error
+      last. `TestErrorCodes` checks both registries against the code and the tables of
+      CLI.md.
+    - `steps` from the journal events of the Engine of the command; the journal action
+      `unknown`, error code `outcome_unknown`.
+    - Applied versions without a file: `applied_newer_than_files`, `applied_file_missing`.
+    - `modhouse check` never had `--only` / `--skip`: nothing to drop.
+    - Accepted by `TestContract` (e2e, every environment): the codes of a bad config, an
+      unavailable database, an SQL failure with its place, edited and out-of-order
+      migrations, databases that differ, the connection cut by a proxy in the middle of a
+      migration (`outcome_unknown`, journal `unknown`, the re-run completes), and on a
+      cluster the lock held by another run.
+  - **Stage M1 done 2026-11-24:** `ci-full` green on the 16 environments.
 - **T. Tests as files** (decided 2026-11-23, right after M1: the fixtures of the e2e pin
   its output, and M2 onwards get them). The primary users work in SQL and CSV, so a test
   is a folder of ordinary files, with no format to learn. No format is copied one to one
@@ -1531,7 +1559,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M0 ✅ | Rules review (before the release) | a malformed section marker is a project error, `-- +modhouse up` / `down` the format (`+goose` still read); repeatable migrations removed from the code, a leftover directory is a project error; a DSN over HTTP refused; a cosmetic edit of an applied migration passes and `reapply` refuses it; `install` does not bootstrap over objects that differ from `schema.lock`; `Distributed` not hindered (probes stay in the scratch database, sharding does not fail a valid schema), a compose of 2 × 2 for 26.10 cluster, RMV placement (`one`, `one_per_shard`), synchronous state writes, project errors, one `level` for every rule (`error`, `warning`, `disabled`), exceptions, fixes of the rules, `module_visibility`, `no_foreign_writes`, `destructive_change`, `validate` renamed `lint`, `dump` renamed `schema dump`, `rollback --from`, `new migration` and `migration rebase` removed ([v0.1 rules](#v01-rules--what-a-rule-is-before-the-v010-release)) | each finding of the review is a test; no rule stops `install`; a project error cannot be configured; examples, corpus and adoption rehearsal pass or list new findings; specs updated; no spelling of a marker runs Down in `install`; no code path, flag, setting or state table of repeatables remains; an HTTP DSN stops every command before any statement; a comment added to an applied migration loses no data; ci-local green |
 | M0a | `schema refresh` hardening (before the release) ✅ | written files always proven, the last migration in `schema.lock`, `DROP` / `RENAME`, `EMPTY` and query settings kept, refusals of what it cannot model, bounded waits and cleanup, `ALTER` of objects with placeholders ([M0a](#v01-rules--what-a-rule-is-before-the-v010-release)) | each case of the review is a test; after a successful refresh a fresh install equals the migrated database; corpus, examples and adoption rehearsal pass; specs updated; refresh always ends with the proof of `check consistency`, a hand edit fails it, `check` runs that proof before the tests; ci-local green |
 | M0b | New rules and checks (before the release) ✅ | `file_encoding`, `empty_migration`, public objects of a module, `duplicate_stream_group`, `mv_on_replace_rmv`, `dict_query_qualified`, `down_roundtrip` ([M0b](#v01-rules--what-a-rule-is-before-the-v010-release)) | golden cases and a test of the server fact per rule; examples, corpus and adoption rehearsal pass or list new findings; specs updated; ci-local green |
-| M1 | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `--report json`, steps with an unknown outcome, a warning of applied migrations without a file ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
+| M1 ✅ | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `--report json`, steps with an unknown outcome, a warning of applied migrations without a file ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
 | T | Tests as files (before the release) | contracts, scenarios and tests of a migration as folders of SQL, CSV and JSONL compared as the server's text (over `http_url` with `wait_end_of_query`), `test --update`, `check consistency --update`, e2e of the binary on `testscript` ([T](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | `examples/shop` in the new format, with a tested backfill; a typo in a fixture, a wrong row, an unstable query and a wrong backfill fail clearly; the same results on every release of the matrix; specs updated; ci-local green |
 | M2 | Runs as units (before the release) | `run_id`, `rollback --last-run` / `--run`, a trace of the statements of a migration read from the server | a repeated rollback continues a partial one and never reverts an earlier deploy; the trace is right with a host down, a killed client and `log_queries = 0`, and never changes the outcome; ci-local green |
 | M3 | `install --to` (before the release) | an installed module up to a version | `plan` and the run agree; later migrations do not run; bad states refused before any change; ci-local green |
