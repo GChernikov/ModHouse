@@ -50,7 +50,8 @@ func (e *Engine) InstallScratch(ctx context.Context, opts ...RunOption) error {
 				}
 			}
 			if len(present) > 0 || len(ro.modules) == 0 {
-				if _, err := baseEng.Install(ctx, append(scratchOpts, Modules(present...))...); err != nil {
+				baseOpts := append(slices.Clone(scratchOpts), Modules(present...), AroundMigration(nil))
+				if _, err := baseEng.Install(ctx, baseOpts...); err != nil {
 					return fmt.Errorf("install base: %w", err)
 				}
 			}

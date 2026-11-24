@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -139,12 +140,23 @@ func testFileProblem(m *project.Module, files map[string]bool, rel string) strin
 		return ""
 	case project.ScenariosDir:
 		return scenarioFileProblem(files, rel)
+	case project.MigrationsDir:
+		version, _, _ := strings.Cut(rest, "/")
+		if !slices.ContainsFunc(m.Migrations, func(mig *project.Migration) bool {
+			return mig.Valid && strconv.FormatInt(mig.Version, 10) == version
+		}) {
+			return "a test of migration " + version + ", which the module does not have: a migration " +
+				"renamed by hand loses its test; rename tests/migrations/" + version + " too"
+		}
+
+		return scenarioFileProblem(files, rel)
 	}
 
-	return "not a file of the tests: tests/ holds contracts/ and scenarios/"
+	return "not a file of the tests: tests/ holds contracts/, scenarios/ and migrations/"
 }
 
-// scenarioFileProblem: a file of tests/scenarios/<name>/ is given/NN_<name>.csv, .jsonl
+// scenarioFileProblem: a file of tests/scenarios/<name>/ (or tests/migrations/<version>/)
+// is given/NN_<name>.csv, .jsonl
 // or .sql, expect/<query>.sql with its <query>.csv or <query>.error, or teardown.sql.
 func scenarioFileProblem(files map[string]bool, rel string) string {
 	parts := strings.Split(rel, "/")

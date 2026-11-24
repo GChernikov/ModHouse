@@ -34,6 +34,9 @@ type column struct {
 // scenario is a folder tests/scenarios/<name> (docs/spec/TESTS_FORMAT.md, "Scenarios").
 type scenario struct {
 	Name string
+	// Case is the name of its case: scenario/<name>, or migration/<version> for the test
+	// of a migration (tests/migrations/<version>).
+	Case string
 	Dir  string
 	// Given are the files of given/ in the order of their names.
 	Given []string
@@ -147,6 +150,7 @@ func loadScenarios(fsys fs.FS, dir string) ([]scenario, error) {
 		if err != nil {
 			return nil, fmt.Errorf("scenario %s: %w", e.Name(), err)
 		}
+		s.Case = "scenario/" + s.Name
 		out = append(out, s)
 	}
 

@@ -508,7 +508,7 @@ its command prints it in json; empty fields omitted).
 ## check consistency — v0.1
 
 ```
-modhouse check consistency --base-ref REF [selection] [--skip-tag T] [--isolated [--parallel N]] [--format text|json]
+modhouse check consistency --base-ref REF [selection] [--skip-tag T] [--isolated [--parallel N]] [--update] [--format text|json]
 ```
 
 `schema(REF) + migrations(HEAD) == schema(HEAD)`, reported per module (TESTS_FORMAT.md):
@@ -523,9 +523,15 @@ An object that differs whose schema file changed since `REF` gets one more probl
 the file does not create what the migrations give, so it was edited without a
 migration (`schema/` is written by `schema refresh`: change the object with a
 migration and run `schema refresh`, or revert the edit; json `edited`, object → file).
-Differences → exit 2. Text output: `<module>: consistent (N object(s))` or the list of
-problems per module; json: `{"unchanged", "modules": [{"name", "diff", "schema_lock"}]}`
-(`diff` as in `diff --format json`, upgrade path = source, fresh install = target).
+The tests of the new migrations (`tests/migrations/<version>/`, TESTS_FORMAT.md) run on
+the upgrade path; they need `connection.http_url`, and `--update` writes their results
+as `test --update` does (`modhouse check` has no such flag).
+Differences → exit 2 (`inconsistent`); otherwise a failed test of a migration → exit 2
+(`tests_failed`). Text output: `<module>: consistent (N object(s)[, M case(s) of tests
+of migrations passed])` or the list of problems per module, `wrote <path>` per file of
+`--update`; json: `{"unchanged", "modules": [{"name", "diff", "schema_lock", "tests"}],
+"updated"}` (`diff` as in `diff --format json`, upgrade path = source, fresh install =
+target; `tests` as the cases of `test`).
 
 ## schema dump — v0.1
 

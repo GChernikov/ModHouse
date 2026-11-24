@@ -363,6 +363,7 @@ type runOptions struct {
 	modules         []string
 	base            fs.FS
 	afterBase       func(context.Context) error
+	aroundMigration AroundMigrationFunc
 	skipTags        []string
 	dryRun          bool
 	allowOutOfOrder bool
@@ -403,6 +404,18 @@ func BaseFS(fsys fs.FS) RunOption { return func(o *runOptions) { o.base = fsys }
 // its columns).
 func AfterBase(f func(context.Context) error) RunOption {
 	return func(o *runOptions) { o.afterBase = f }
+}
+
+// AroundMigrationFunc runs apply, the execution of the migration version of module, with
+// what must happen before and after it.
+type AroundMigrationFunc func(ctx context.Context, module string, version int64,
+	apply func(context.Context) error) error
+
+// AroundMigration runs every migration an install executes through f: the tests of a
+// migration load their data before it and check after (check consistency, on its upgrade
+// path; InstallScratch passes it to the head only). nil runs the migrations directly.
+func AroundMigration(f AroundMigrationFunc) RunOption {
+	return func(o *runOptions) { o.aroundMigration = f }
 }
 
 // SkipTags skips the schema objects with any of the tags (from policies and groups) and

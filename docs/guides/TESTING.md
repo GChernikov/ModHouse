@@ -141,6 +141,24 @@ It needs the git history of the base ref (`fetch-depth: 0` on GitHub) and permis
 to create databases. When nothing under `modules_dir` changed since the base ref, it
 succeeds without installing anything.
 
+### Tests of a migration
+
+A migration that changes data deserves a test of the data: a wrong backfill expression
+or a cast that fails on real values passes every schema check. Put a scenario next to it
+in `tests/migrations/<version>/`, with rows in the schema of before the migration:
+
+```text
+modules/shop/tests/migrations/20260115100000/
+  given/01_raw_orders.csv     # id,customer_id,amount,created_at: no status yet
+  expect/statuses.sql         # SELECT id, status FROM raw_orders ORDER BY id
+  expect/statuses.csv         # every old order is "new"
+```
+
+`check consistency` loads `given/` before the migration on its upgrade path, runs the
+migration, waits for the mutations it started, and compares `expect/`.
+`check consistency --update` writes the results. The test runs while the migration is
+new in the branch; after the merge it stays as documentation.
+
 ## CI pipeline
 
 Run `modhouse check` on every pull request, against a disposable ClickHouse with the

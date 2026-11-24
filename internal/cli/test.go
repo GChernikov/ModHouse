@@ -50,11 +50,7 @@ func (a *app) testCommand() *cobra.Command {
 			s := &modtest.Suite{
 				DB: db, FS: fsys, Options: a.engineOptions(c), Modules: sel.modules, SkipTags: sel.skipTags,
 				NoScenarios: noScenarios, TestEnvironment: c.TestEnvironment, Timeout: timeout, HTTP: h,
-				Update: update, Write: func(p string, data []byte) error {
-					path := filepath.Join(c.ModulesPath(), filepath.FromSlash(p))
-
-					return os.WriteFile(path, data, 0o644) //nolint:gosec // a file of the project, read by people
-				},
+				Update: update, Write: projectWriter(c),
 			}
 			rep, err := s.Execute(cmd.Context())
 			if rep != nil {
@@ -78,6 +74,16 @@ func (a *app) testCommand() *cobra.Command {
 	cmd.Flags().DurationVar(&timeout, "timeout", modtest.DefaultTimeout, "time limit per module")
 
 	return cmd
+}
+
+// projectWriter writes a file of the modules by its path under modules_dir (the results
+// of --update).
+func projectWriter(c *config.Config) func(string, []byte) error {
+	return func(p string, data []byte) error {
+		path := filepath.Join(c.ModulesPath(), filepath.FromSlash(p))
+
+		return os.WriteFile(path, data, 0o644) //nolint:gosec // a file of the project, read by people
+	}
 }
 
 // httpInterface returns the HTTP interface of the connection for the scenarios (nil
@@ -176,6 +182,7 @@ func (a *app) consistencyCommand() *cobra.Command {
 		baseRef  string
 		isolated bool
 		parallel int
+		update   bool
 	)
 	cmd := &cobra.Command{
 		Use:   "consistency --base-ref REF",
@@ -187,20 +194,22 @@ func (a *app) consistencyCommand() *cobra.Command {
 				return err
 			}
 			defer func() { err = errors.Join(err, closeAdmin()) }()
+			h, err := httpInterface(env.cfg)
+			if err != nil {
+				return err
+			}
 			cons := &check.Consistency{
 				Base: env.base, Head: env.head, Options: a.engineOptions(env.cfg), Modules: sel.modules,
 				SkipTags: sel.skipTags, Isolated: isolated, Parallel: parallel, NewDatabase: env.newDatabase,
+				HTTP: h, Update: update, Write: projectWriter(env.cfg),
 			}
 			rep, err := cons.Check(cmd.Context())
 			if err != nil {
 				return err
 			}
 			a.output(rep, func(w io.Writer) { printConsistency(w, rep) })
-			if !rep.OK() {
-				return check.ErrInconsistent
-			}
 
-			return nil
+			return rep.Err()
 		},
 	}
 	sel.add(cmd, true)
@@ -209,6 +218,8 @@ func (a *app) consistencyCommand() *cobra.Command {
 		"with only its dependencies (slower; catches a dependency on a module not in depends_on)")
 	cmd.Flags().IntVar(&parallel, "parallel", check.DefaultParallel,
 		"modules checked at the same time with --isolated")
+	cmd.Flags().BoolVar(&update, "update", false, "write the result of each query of the tests of migrations "+
+		"into its .csv (each run twice, an unstable result refused)")
 	_ = cmd.MarkFlagRequired("base-ref")
 
 	return cmd

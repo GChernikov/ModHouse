@@ -300,24 +300,44 @@ func printConsistency(w io.Writer, rep *check.ConsistencyReport) {
 
 		return
 	}
-	failed := 0
+	failed, testsFailed := 0, 0
 	for _, m := range rep.Modules {
 		problems := m.Problems()
 		if len(problems) == 0 {
-			fprintf(w, "%s: consistent (%d object(s))\n", m.Name, m.Diff.Matching)
+			fprintf(w, "%s: consistent (%d object(s))%s\n", m.Name, m.Diff.Matching, testsSuffix(len(m.Tests)))
 			for _, p := range m.Warnings() {
 				fprintf(w, "  %s\n", strings.ReplaceAll(p, "\n", "\n  "))
 			}
 
 			continue
 		}
-		failed++
+		if m.Consistent() {
+			testsFailed++
+		} else {
+			failed++
+		}
 		fprintf(w, "%s: %d problem(s)\n", m.Name, len(problems))
 		for _, p := range append(problems, m.Warnings()...) {
 			fprintf(w, "  %s\n", strings.ReplaceAll(p, "\n", "\n  "))
 		}
 	}
-	fprintf(w, "%d module(s), %d inconsistent\n", len(rep.Modules), failed)
+	for _, p := range rep.Updated {
+		fprintf(w, "wrote %s\n", p)
+	}
+	suffix := ""
+	if testsFailed > 0 {
+		suffix = fmt.Sprintf(", %d with failed tests of migrations", testsFailed)
+	}
+	fprintf(w, "%d module(s), %d inconsistent%s\n", len(rep.Modules), failed, suffix)
+}
+
+// testsSuffix is ", N case(s) of tests of migrations passed" for N > 0.
+func testsSuffix(n int) string {
+	if n == 0 {
+		return ""
+	}
+
+	return fmt.Sprintf(", %d case(s) of tests of migrations passed", n)
 }
 
 // printProject prints the steps of modhouse check, each with the output of its command.

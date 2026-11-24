@@ -16,6 +16,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/engine"
 	"github.com/gchernikov/modhouse/internal/errcode"
+	"github.com/gchernikov/modhouse/internal/modtest"
 )
 
 // DefaultParallel is the default number of modules checked at the same time.
@@ -53,6 +54,22 @@ type Consistency struct {
 	// Parallel is the number of modules checked at the same time with Isolated; zero
 	// means DefaultParallel.
 	Parallel int
+	// HTTP is the HTTP interface of the tests of migrations (tests/migrations), which
+	// run on the upgrade path; required by a project that has them.
+	HTTP *modtest.HTTP
+	// Update and Write are those of modtest.Suite, for the tests of migrations
+	// (check consistency --update).
+	Update bool
+	Write  func(path string, data []byte) error
+
+	mu      sync.Mutex
+	updated []string // the files Update wrote, of every pair of databases (Isolated: at once)
+}
+
+func (c *Consistency) addUpdated(paths []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.updated = append(c.updated, paths...)
 }
 
 // ConsistencyReport is the result of Consistency.
@@ -60,6 +77,25 @@ type ConsistencyReport struct {
 	// Unchanged is true when Base and Head hold the same files: nothing was checked.
 	Unchanged bool                `json:"unchanged,omitempty"`
 	Modules   []ModuleConsistency `json:"modules"`
+	// Updated are the .csv files of the tests of migrations Update wrote.
+	Updated []string `json:"updated,omitempty"`
+}
+
+// Err is the verdict of the report: ErrInconsistent for a difference, else
+// ErrTestsFailed for a failed test of a migration, else nil.
+func (r *ConsistencyReport) Err() error {
+	failed := false
+	for _, m := range r.Modules {
+		if !m.Consistent() {
+			return ErrInconsistent
+		}
+		failed = failed || len(m.TestFailures()) > 0
+	}
+	if failed {
+		return ErrTestsFailed
+	}
+
+	return nil
 }
 
 // OK reports whether every module is consistent.
@@ -97,11 +133,31 @@ type ModuleConsistency struct {
 	// the module stays consistent.
 	Roundtrip         []string `json:"roundtrip,omitempty"`
 	RoundtripWarnings []string `json:"roundtrip_warnings,omitempty"`
+	// Tests are the cases of the tests of its new migrations (tests/migrations), run on
+	// the upgrade path: migration/<version>/<query>.
+	Tests []modtest.Case `json:"tests,omitempty"`
 }
 
-// OK reports whether the module is consistent.
+// OK reports whether the module is consistent and the tests of its migrations passed.
 func (m *ModuleConsistency) OK() bool {
+	return m.Consistent() && len(m.TestFailures()) == 0
+}
+
+// Consistent reports whether the module has no difference (Problems but the tests).
+func (m *ModuleConsistency) Consistent() bool {
 	return m.Diff.OK() && len(m.SchemaLock) == 0 && len(m.Contract) == 0 && len(m.Roundtrip) == 0
+}
+
+// TestFailures describes the failed cases of the tests of its migrations, one per item.
+func (m *ModuleConsistency) TestFailures() []string {
+	var out []string
+	for _, c := range m.Tests {
+		if c.Failure != "" {
+			out = append(out, c.Name+": "+c.Failure)
+		}
+	}
+
+	return out
 }
 
 // Problems describes every difference of the module, one per item: the differences of
@@ -113,6 +169,9 @@ func (m *ModuleConsistency) Problems() []string {
 	}
 	for _, p := range m.Roundtrip {
 		out = append(out, "down roundtrip: "+p)
+	}
+	for _, p := range m.TestFailures() {
+		out = append(out, "test of a migration "+p)
 	}
 
 	return out
@@ -214,7 +273,7 @@ func (c *Consistency) Check(ctx context.Context) (*ConsistencyReport, error) {
 			return nil, err
 		}
 
-		return &ConsistencyReport{Modules: results}, nil
+		return &ConsistencyReport{Modules: results, Updated: c.updated}, nil
 	}
 	parallel := c.Parallel
 	if parallel <= 0 {
@@ -239,7 +298,7 @@ func (c *Consistency) Check(ctx context.Context) (*ConsistencyReport, error) {
 		return nil, err
 	}
 
-	return &ConsistencyReport{Modules: results}, nil
+	return &ConsistencyReport{Modules: results, Updated: c.updated}, nil
 }
 
 // module checks one module (Isolated); the scratch databases are dropped also after an
@@ -274,7 +333,10 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	if err != nil {
 		return nil, err
 	}
-	var mu sync.Mutex
+	var (
+		mu sync.Mutex
+		mt *modtest.MigrationTests // of the upgrade path
+	)
 	// install creates a scratch database and installs base (nil: none), then Head,
 	// recording which module created each object; with base and public objects, the
 	// columns of the base are read before Head.
@@ -291,6 +353,12 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 			return nil, nil, err
 		}
 		iopts := append(slices.Clone(opts), engine.BaseFS(base), engine.Owners(owners))
+		if base != nil {
+			if mt, err = c.migrationTests(ctx, db); err != nil {
+				return nil, nil, err
+			}
+			iopts = append(iopts, engine.AroundMigration(mt.Around))
+		}
 		if base != nil && ct != nil {
 			iopts = append(iopts, engine.AfterBase(func(ctx context.Context) error {
 				cols, err := columns(ctx, db)
@@ -325,6 +393,7 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	}
 
 	rep := newReports(inv, into)
+	c.addUpdated(rep.addTests(mt))
 	owner := func(object string) *ModuleConsistency {
 		return rep.of(cmp.Or(inv.Owners[object], freshOwners[object], upgradeOwners[object]))
 	}
@@ -337,19 +406,8 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	if err := rep.addLock(freshEng.CheckSchemaLock(ctx, opts...)); err != nil {
 		return nil, err
 	}
-	if ct != nil {
-		cols, err := columns(ctx, fresh)
-		if err != nil {
-			return nil, err
-		}
-		for module, ps := range ct.problems(cols) {
-			m := rep.of(module)
-			if ct.warning {
-				m.ContractWarnings = append(m.ContractWarnings, ps...)
-			} else {
-				m.Contract = append(m.Contract, ps...)
-			}
-		}
+	if err := rep.addContract(ctx, ct, fresh); err != nil {
+		return nil, err
 	}
 
 	owners := []map[string]string{freshOwners, upgradeOwners}
@@ -358,6 +416,17 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	}
 
 	return rep.list, nil
+}
+
+// migrationTests loads the tests of the migrations for the upgrade path into db; with
+// none, its Around runs the migrations alone.
+func (c *Consistency) migrationTests(ctx context.Context, db *sql.DB) (*modtest.MigrationTests, error) {
+	mt, err := modtest.NewMigrationTests(ctx, db, c.Head, c.Options, c.HTTP, c.Update, c.Write)
+	if mt == nil && err == nil {
+		mt = &modtest.MigrationTests{}
+	}
+
+	return mt, err
 }
 
 // downRoundtrip runs rule down_roundtrip (unless disabled, or without a base) on the
@@ -404,6 +473,42 @@ func dropAll(drops []func() error) error {
 	wg.Wait()
 
 	return errors.Join(errs...)
+}
+
+// addContract adds the findings of rule public_contract (ct nil: not run) against the
+// columns of the fresh install.
+func (r *reports) addContract(ctx context.Context, ct *contract, fresh *sql.DB) error {
+	if ct == nil {
+		return nil
+	}
+	cols, err := columns(ctx, fresh)
+	if err != nil {
+		return err
+	}
+	for module, ps := range ct.problems(cols) {
+		m := r.of(module)
+		if ct.warning {
+			m.ContractWarnings = append(m.ContractWarnings, ps...)
+		} else {
+			m.Contract = append(m.Contract, ps...)
+		}
+	}
+
+	return nil
+}
+
+// addTests adds the cases of the tests of migrations to their modules and returns the
+// files their Update wrote.
+func (r *reports) addTests(mt *modtest.MigrationTests) []string {
+	if mt == nil {
+		return nil
+	}
+	for module, cases := range mt.Cases {
+		m := r.of(module)
+		m.Tests = append(m.Tests, cases...)
+	}
+
+	return mt.Updated()
 }
 
 // reports holds the results of compare, one per module.

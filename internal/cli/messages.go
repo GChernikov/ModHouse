@@ -162,6 +162,11 @@ func consistencyMessages(r *check.ConsistencyReport) []message {
 		for _, p := range m.Roundtrip {
 			out = append(out, moduleMessage(levelError, "down_roundtrip", m.Name, p))
 		}
+		for _, c := range m.Tests {
+			if c.Failure != "" {
+				out = append(out, objectMessage("tests_failed", m.Name, c.Name, c.Failure))
+			}
+		}
 		for _, w := range m.ContractWarnings {
 			out = append(out, moduleMessage(levelWarning, "public_contract", m.Name, w))
 		}

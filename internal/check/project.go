@@ -241,7 +241,7 @@ func (p *Project) test(ctx context.Context, s *Step, db *sql.DB) {
 func (p *Project) consistency(ctx context.Context, s *Step) {
 	c := &Consistency{
 		Base: p.Base, Head: p.Head, Options: p.Options, Modules: p.Modules, SkipTags: p.SkipTags,
-		NewDatabase: p.NewDatabase,
+		NewDatabase: p.NewDatabase, HTTP: p.HTTP,
 	}
 	rep, err := c.Check(ctx)
 	if err != nil {
@@ -250,8 +250,8 @@ func (p *Project) consistency(ctx context.Context, s *Step) {
 		return
 	}
 	s.Consistency, s.Status = rep, StatusOK
-	if !rep.OK() {
-		s.fail(ErrInconsistent)
+	if err := rep.Err(); err != nil {
+		s.fail(err)
 	}
 }
 

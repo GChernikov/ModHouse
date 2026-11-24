@@ -1,0 +1,95 @@
+# Tests of a migration (docs/spec/TESTS_FORMAT.md, "Tests of a migration"): check
+# consistency runs a backfill between the data of before and the expected result, on its
+# upgrade path; a wrong expression fails with the diff, --update writes the result, a
+# folder of a migration the module does not have fails lint.
+
+shop modules/shop
+[cluster] cp cluster.yaml modhouse.yaml
+db a
+exec git init -q -b main
+exec git add .
+exec git commit -q -m files
+modhouse schema refresh --base-ref HEAD
+exec git add .
+exec git commit -q -m base
+exec git tag base
+
+# A migration with a backfill, its test, and the schema refreshed.
+cp backfill.sql modules/shop/migrations/20260201000000_amount_cents.sql
+mkdir modules/shop/tests/migrations/20260201000000/given modules/shop/tests/migrations/20260201000000/expect
+cp orders.jsonl modules/shop/tests/migrations/20260201000000/given/01_orders.jsonl
+cp cents.sql modules/shop/tests/migrations/20260201000000/expect/cents.sql
+modhouse schema refresh --base-ref base
+modhouse check consistency --base-ref base --update
+stdout '^wrote shop/tests/migrations/20260201000000/expect/cents.csv$'
+cmp modules/shop/tests/migrations/20260201000000/expect/cents.csv cents.csv
+modhouse check consistency --base-ref base
+stdout 'shop: consistent \(\d+ object\(s\)\), 1 case\(s\) of tests of migrations passed'
+modhouse lint
+
+# A wrong expression of the backfill: the test fails with the diff, a verdict.
+cp backfill_wrong.sql modules/shop/migrations/20260201000000_amount_cents.sql
+! modhouse check consistency --base-ref base
+code 2
+cmp stdout wrong.txt
+cp backfill.sql modules/shop/migrations/20260201000000_amount_cents.sql
+
+# A test of a migration the module does not have: renamed by hand, it would be lost.
+mkdir modules/shop/tests/migrations/20260202000000/given
+cp orders.jsonl modules/shop/tests/migrations/20260202000000/given/01_orders.jsonl
+! modhouse lint
+code 2
+stdout 'shop/tests/migrations/20260202000000/given/01_orders.jsonl: a test of migration 20260202000000, which the module does not have: a migration renamed by hand loses its test; rename tests/migrations/20260202000000 too \[test_layout\]'
+
+-- modhouse.yaml --
+connection:
+  dsn: "${E2E_DSN}"
+  http_url: "${E2E_HTTP_URL}"
+topology: {mode: single}
+modules_dir: modules
+test_environment: true
+vars:
+  CH_DB: "${E2E_DB}"
+  CH_PASSWORD: modhouse
+  KAFKA_BROKERS: kafka:9092
+  TOPIC_PREFIX: "${E2E_TOPIC_PREFIX}"
+dump:
+  database_var: CH_DB
+-- cluster.yaml --
+connection:
+  dsn: "${E2E_DSN}"
+  http_url: "${E2E_HTTP_URL}"
+topology: {mode: cluster, cluster: '{cluster}', insert_quorum: 2}
+modules_dir: modules
+test_environment: true
+vars:
+  CH_DB: "${E2E_DB}"
+  CH_PASSWORD: modhouse
+  KAFKA_BROKERS: kafka:9092
+  TOPIC_PREFIX: "${E2E_TOPIC_PREFIX}"
+dump:
+  database_var: CH_DB
+-- backfill.sql --
+ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS amount_cents UInt64;
+ALTER TABLE orders@on UPDATE amount_cents = toUInt64(amount * 100) WHERE amount_cents = 0;
+-- backfill_wrong.sql --
+ALTER TABLE orders@on ADD COLUMN IF NOT EXISTS amount_cents UInt64;
+ALTER TABLE orders@on UPDATE amount_cents = toUInt64(amount * 10) WHERE amount_cents = 0;
+-- orders.jsonl --
+{"id": 1, "amount": 1.5}
+{"id": 2, "amount": 20}
+-- cents.sql --
+SELECT id, amount, amount_cents FROM orders ORDER BY id
+-- cents.csv --
+"id","amount","amount_cents"
+1,1.5,150
+2,20,2000
+-- wrong.txt --
+shop: 1 problem(s)
+  test of a migration migration/20260201000000/cents: unexpected result: shop/tests/migrations/20260201000000/expect/cents.csv; - expected, + actual:
+    "id","amount","amount_cents"
+  - 1,1.5,150
+  - 2,20,2000
+  + 1,1.5,15
+  + 2,20,200
+1 module(s), 0 inconsistent, 1 with failed tests of migrations

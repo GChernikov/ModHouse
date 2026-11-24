@@ -65,6 +65,7 @@ modules/
     migrations/                     changes after the module was installed
     tests/contracts/                columns of v_orders_enriched are a contract (CSV)
     tests/scenarios/enrichment/     given/ (JSONL, SQL), expect/ (queries and CSV results)
+    tests/migrations/20260115100000/  a test of the migration: old orders get status new
   reports/
     module.yaml                     depends_on: [shop], prefix: reports__, layer: mart
     …

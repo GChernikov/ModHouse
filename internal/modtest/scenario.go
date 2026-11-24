@@ -19,19 +19,21 @@ var errSet = errcode.New("project_invalid",
 
 // scenario runs a scenario over HTTP (docs/spec/TESTS_FORMAT.md, "Scenarios"): the
 // declared tables truncated, given/, expect/, teardown.sql, the tables truncated again.
-// A query of expect/ is the case scenario/<name>/<query>; a failure outside expect/ is
-// the case scenario/<name>.
-func (r *runner) scenario(ctx context.Context, s scenario) []Case {
-	fail := func(err error) Case { return Case{Name: "scenario/" + s.Name, Failure: err.Error()} }
+// A query of expect/ is the case <s.Case>/<query>; a failure outside expect/ is the case
+// s.Case. between, when not nil, runs after given/ (the migration of the test of a
+// migration): its error stops the scenario and is returned, after the cleanup.
+func (r *runner) scenario(ctx context.Context, s scenario, between func(context.Context) error) ([]Case, error) {
+	fail := func(err error) Case { return Case{Name: s.Case, Failure: err.Error()} }
 	var out []Case
 	if err := r.truncate(ctx); err != nil {
-		return []Case{fail(fmt.Errorf("truncate: %w", err))}
+		return []Case{fail(fmt.Errorf("truncate: %w", err))}, nil
 	}
+	var stop error
 	if err := r.given(ctx, s); err != nil {
 		out = append(out, fail(err))
-	} else {
+	} else if stop = r.between(ctx, between); stop == nil {
 		for _, e := range s.Expect {
-			k := Case{Name: "scenario/" + s.Name + "/" + e.Name}
+			k := Case{Name: s.Case + "/" + e.Name}
 			if err := r.expect(ctx, e); err != nil {
 				k.Failure = err.Error()
 			}
@@ -50,7 +52,7 @@ func (r *runner) scenario(ctx context.Context, s scenario) []Case {
 		out = append(out, fail(fmt.Errorf("truncate: %w", err)))
 	}
 
-	return out
+	return out, stop
 }
 
 // given runs given/ in order: a .csv (CSVWithNames) or .jsonl (JSONEachRow) is the body

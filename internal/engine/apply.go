@@ -309,7 +309,12 @@ func (r *run) bootstrap(ctx context.Context, rn *runner.Runner, mp *ModulePlan) 
 
 func (r *run) migrate(ctx context.Context, rn *runner.Runner, mp *ModulePlan) error {
 	for _, m := range mp.Migrations {
-		if err := rn.Up(ctx, m.toRun(mp.Name), state.Executed); err != nil {
+		apply := func(ctx context.Context) error { return rn.Up(ctx, m.toRun(mp.Name), state.Executed) }
+		if around := r.ro.aroundMigration; around != nil {
+			if err := around(ctx, mp.Name, m.Version, apply); err != nil {
+				return err
+			}
+		} else if err := apply(ctx); err != nil {
 			return err
 		}
 		r.ran(sqlfile.Script{Module: mp.Name, Path: m.Path, Raw: m.Source})

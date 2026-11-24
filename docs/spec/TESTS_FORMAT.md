@@ -44,6 +44,8 @@ tests/
   contracts/
     <object>.csv     # name,type: the columns required
     <object>.sql     # optional: the query of a parameterised view
+  migrations/
+    <version>/       # see Tests of a migration: given/, expect/, teardown.sql
   scenarios/
     <name>/          # see Scenarios
       given/NN_<table>.csv, NN_<table>.jsonl, NN_<any>.sql
@@ -291,6 +293,39 @@ Details:
   finding: a warning (`warning: down roundtrip: …`, JSON `roundtrip_warnings`), or with
   level `error` a failure (`roundtrip`). Down is not required: a module with a new
   migration without Down, or new at HEAD, is not checked. The schema only, no data.
+- **Tests of a migration** run on the upgrade path (below).
+
+## Tests of a migration
+
+`tests/migrations/<version>/` of a module is a scenario around the migration `<version>`
+of the module: the same `given/`, `expect/` and `teardown.sql` as a scenario, with the
+migration between `given/` and `expect/`. It catches a wrong backfill, lost rows, a
+cast that fails on real values, for the data its author put into `given/`.
+
+```text
+tests/migrations/20260201000000/
+  given/01_orders.csv        # rows in the schema of before the migration
+  expect/backfilled.sql
+  expect/backfilled.csv
+```
+
+- `check consistency` runs it on its upgrade path, in one pass over the new migrations
+  in order: before a migration with a test the declared tables are truncated, as before a
+  scenario, and `given/` runs; then the migration; then `modhouse` waits until the
+  database has applied it (no unfinished mutation of the database: `alter_sync = 2`
+  does not wait for the mutations a migration starts; `SYSTEM SYNC REPLICA` of each
+  Replicated table); then `expect/`, `teardown.sql` and the truncation. Its cases are
+  `migration/<version>/<query>`, in the `tests` of the module.
+- A test runs while its migration is new relative to the base ref and executed on the
+  upgrade path (a module new at HEAD is bootstrapped from `schema/`: its migrations are
+  recorded, not executed, and their tests do not run). After the merge the folder stays
+  as documentation: `given/` fits the schema of its time.
+- A folder whose version is not a migration of the module fails rule `test_layout`: a
+  migration renamed by hand must not silently lose its test.
+- A failed case is a finding of `check consistency` (`tests_failed` when the schema is
+  consistent); a migration that fails stops the check as on any upgrade path.
+- `check consistency --update` writes their results as `test --update` does.
+
 
 ## JUnit mapping (`--junit FILE`)
 

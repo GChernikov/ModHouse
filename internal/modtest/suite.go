@@ -224,7 +224,8 @@ func (r *runner) module(ctx context.Context, mr *ModuleReport, m engine.Inventor
 	}
 	if !r.s.NoScenarios {
 		for _, sc := range t.scenarios {
-			mr.Cases = append(mr.Cases, r.scenario(ctx, sc)...)
+			cases, _ := r.scenario(ctx, sc, nil) // no step between: no error
+			mr.Cases = append(mr.Cases, cases...)
 		}
 	}
 	if deps != nil {
