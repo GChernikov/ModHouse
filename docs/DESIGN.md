@@ -45,7 +45,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Edited applied migration | error (checksum mismatch); `install` refuses |
 | Version history | append-only event journal (`action`: bootstrap, adopt, executed, failed, rollback, reapply); state derived from the latest event; applied content stored for Down |
 | Adopt safety | live objects compared with committed `schema.lock` (canonical DDL, [Comparison](#comparison)); a mismatch is shown as a diff |
-| Partial failure | `failed` event; re-run from the first statement; statements must be idempotent (`idempotent_ddl` extended to ALTER ADD/DROP); on a cluster a statement is done only when all hosts executed it (`distributed_ddl_output_mode = 'throw'`, timeout = failure) |
+| Partial failure | `failed` event; re-run from the first statement; statements must be idempotent (`idempotent_ddl` extended to ALTER ADD/DROP); on a cluster a statement is done only when all hosts executed it (`distributed_ddl_output_mode = 'throw'`, timeout = failure); no rollback of a run: a failed deploy goes forward, read back from the server by the `run_id` in the marker of every statement (guides/MIGRATION_PLAYBOOK.md, "If a deploy fails"), not by a report or a table of statements of modhouse |
 | Migration-only module | fresh install executes all migrations |
 | Implementation | clean implementation from the spec; no code copied from the previous migrator |
 | JSON checks in tests | over the ClickHouse HTTP interface (`connection.http_url`) |

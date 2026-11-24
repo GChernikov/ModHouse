@@ -226,6 +226,9 @@ ALTER TABLE …
   migration right away. `verify` reports objects that are missing or misplaced.
 - `rollback` / `reapply` only where `allow_rollback: true`. A project usually turns
   this on per environment, through an env variable.
+- A failed deploy goes forward, not back: read what ran by the `run_id` of the error,
+  fix the migration if needed, run `install` again and check the result
+  ([playbook](MIGRATION_PLAYBOOK.md#if-a-deploy-fails)).
 - Scenarios truncate tables and load data. `test_environment: true` belongs only to
   disposable databases (CI, local). Use `modhouse test --no-scenarios` on shared
   environments.

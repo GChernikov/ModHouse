@@ -926,6 +926,12 @@ changes before the release, while no released version has to stay compatible.
   - Accepted when the queries of the guide, given the `run_id` of a failed `install`,
     find the failed statement and its outcome per host on both topologies of the matrix;
     ci-local green.
+  - **Done 2026-11-25:** the marker of every statement (M2.1; `ci-full` green, SERVER_FACTS
+    addendum of M2: the marker reaches every host and the queue entries; without the
+    analyzer `currentDatabase()` in `clusterAllReplicas` is the remote default
+    database), `run_id` in the journal, `status` and the error (M2.2), the guide and
+    `TestDeployFailureGuide`, which runs its SQL on a failed migration with a failing
+    mutation (M2.3).
   - **Not taken (decided 2026-11-25):**
     - `rollback --last-run` / `--run`. ClickHouse has no transactional DDL: a run that
       failed midway leaves a state Down was not written for, Down of an `ADD COLUMN`

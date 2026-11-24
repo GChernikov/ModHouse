@@ -407,6 +407,116 @@ object (`RENAME TABLE a TO b`) moves to `b.sql` in the folder of `a.sql`. A Down
 section that recreates a dropped table cannot bring its data back. Leave Down out
 rather than promise a rollback that loses data.
 
+## If a deploy fails
+
+A failed `install` leaves its migration pending with a `failed` event, or `unknown`
+when the answer of the server was lost: a timeout, a dropped connection, a killed
+client. ClickHouse DDL is not transactional. The statements before the failed one stay
+applied, on a cluster perhaps on some hosts only, and after a timeout the server may
+still finish the statement. Do not roll the schema back: a Down was written for a
+whole migration, not half of one, and the Down of an `ADD COLUMN` drops what the new
+release wrote. Go forward: read what ran, fix the migration if needed, run `install`
+again, check the result. The application can go back to its previous release while
+the schema stays: a column is dropped or renamed only after its readers changed
+([POLICY.md](POLICY.md#changes-by-risk)), so the previous release still reads it.
+
+**1. Find the run.** The error prints `run: <run_id>`, and `modhouse status` names it
+next to the failed event (`run_id` in `modhouse_versions`). Every statement modhouse
+sends carries it in its `log_comment`:
+`{"tool":"modhouse","database":"…","run":"…","file":"…","section":"up","statement":3}`.
+A run killed before it recorded anything has no event: on a cluster the next `install`
+logs the owner of the stale lock it takes over (`host:pid:run_id`); on a single server
+search the logs below by `file` instead of `run`.
+
+**2. Read what ran.** The queries take parameters: `clickhouse-client
+--param_run=<run_id> --param_database=<database> --param_cluster=<cluster>` (`default`
+on a single server). The logs are flushed every 7.5 seconds: wait, or run
+`SYSTEM FLUSH LOGS ON CLUSTER '<cluster>'`.
+
+```sql
+-- journal: the events of the run
+SELECT module, version, action, file, error, event_at
+FROM modhouse_versions
+WHERE run_id = {run:String}
+ORDER BY event_at
+```
+
+```sql
+-- queue: a statement ON CLUSTER, per host
+SELECT JSONExtractString(settings['log_comment'], 'file') AS file,
+       JSONExtractUInt(settings['log_comment'], 'statement') AS statement,
+       host, status, exception_code, exception_text
+FROM system.distributed_ddl_queue
+WHERE JSONExtractString(settings['log_comment'], 'database') = {database:String}
+  AND JSONExtractString(settings['log_comment'], 'run') = {run:String}
+ORDER BY file, statement, host
+```
+
+`Finished` with `exception_code` 0 is applied on that host, another code failed there;
+`Active` still runs; `Inactive` was not taken (the host is down or busy). This is the
+most exact source of a statement `ON CLUSTER`; a single server has no queue (the table
+answers "There is no Zookeeper configuration"). Its entries expire
+(`distributed_ddl.task_max_lifetime`, a week by default). Up to 25.x the table can fail
+with `No node` on a busy cluster while the server removes old tasks: run it again.
+
+```sql
+-- logs: every statement, on every host that ran it
+SELECT JSONExtractString(log_comment, 'file') AS file,
+       JSONExtractString(log_comment, 'section') AS section,
+       JSONExtractUInt(log_comment, 'statement') AS statement,
+       hostName() AS host, is_initial_query, query_kind, type, exception_code
+FROM clusterAllReplicas({cluster:String}, system.query_log)
+WHERE event_date >= yesterday()
+  AND JSONExtractString(log_comment, 'database') = {database:String}
+  AND JSONExtractString(log_comment, 'run') = {run:String}
+ORDER BY file, section, statement, event_time_microseconds
+```
+
+- `QueryFinish` ran on that host, `ExceptionWhileProcessing` or `ExceptionBeforeStart`
+  failed there. `QueryStart` alone still runs, or the server stopped: the outcome is
+  unknown.
+- A statement with no row was not run, unless the log has no data: a profile with
+  `log_queries = 0` (modhouse does not force it), no grant on `system.query_log`, a
+  host that does not answer, rows older than the TTL of the log.
+- An `ALTER` of a replicated table `ON CLUSTER` is run by one replica of each shard,
+  a different one from run to run. The other replicas have no row and still get the
+  change: a missing row there proves nothing. The queue above tells per host.
+- An `INSERT` logs two rows since 26.8 (`Insert`, `AsyncInsertFlush`).
+- The database is named, not `currentDatabase()`: without the analyzer that is the
+  default database of each remote host, and the rows of the other hosts are dropped.
+- The query leaves out the columns `query` and `exception`: they hold the values of the
+  variables (passwords). Read statement N in the file: the statements of a section
+  count from 1, as `modhouse install --dry-run` prints them. `exception_text` of the
+  queue can repeat a statement too.
+
+```sql
+-- mutations: a backfill that has not finished
+SELECT hostName() AS host, table, mutation_id, create_time, parts_to_do, latest_fail_reason
+FROM clusterAllReplicas({cluster:String}, system.mutations)
+WHERE database = {database:String} AND NOT is_done
+ORDER BY create_time, host
+```
+
+The `QueryFinish` of an `ALTER … UPDATE` or `DELETE` only queued the mutation; it
+runs in the background. A mutation that fails retries forever: `latest_fail_reason`
+says why, `KILL MUTATION WHERE database = '…' AND mutation_id = '…'` stops it.
+
+**3. Decide.** `install` runs the migration again from its first statement; after an
+`unknown` event it first waits for the distributed DDL of the database to finish.
+When every statement that ran is idempotent ([POLICY.md](POLICY.md#versioned-migrations)),
+run it. When a statement without an idempotent form already ran (`INSERT … SELECT`,
+`RENAME`, `EXCHANGE`, a backfill without a guard in its `WHERE`), fix the migration
+first: a pending migration may be edited, its checksum counts once it is applied.
+Remove the statements that ran, or guard them.
+
+**4. Run `install` again.**
+
+**5. Check the result, do not trust it.** `IF NOT EXISTS` makes a repeat safe, and it
+also skips an object that exists with another definition. `install` verifies that the
+objects exist. To compare their definitions, install the same commit into another
+database and run `modhouse diff --source <database> --target <that database>` (v0.2:
+`verify --ddl`).
+
 ## Before merging
 
 - The migration ran locally twice: `modhouse rollback` (or a failure halfway) and
