@@ -13,7 +13,7 @@ SELECT
 FROM raw_orders
 GROUP BY day, country;
 
--- +goose Down
+-- +modhouse down
 ALTER TABLE reports__mv_daily_revenue ON CLUSTER '{cluster}' MODIFY QUERY
 SELECT
     toDate(created_at) AS day,

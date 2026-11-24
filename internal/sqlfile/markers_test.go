@@ -85,3 +85,26 @@ func TestStatementsModhouseSections(t *testing.T) {
 		t.Fatal("no Down")
 	}
 }
+
+func TestSameStatements(t *testing.T) {
+	const base = "-- +goose Up\nALTER TABLE t ADD COLUMN IF NOT EXISTS x UInt8;\n-- +goose Down\nALTER TABLE t DROP COLUMN IF EXISTS x;\n"
+	for _, tc := range []struct {
+		name, other string
+		same        bool
+	}{
+		{"identical", base, true},
+		{"a comment", "-- why\n" + base + "-- end\n", true},
+		{"whitespace", "-- +goose Up\nALTER  TABLE t\n  ADD COLUMN IF NOT EXISTS x UInt8\n-- +goose Down\nALTER TABLE t DROP COLUMN IF EXISTS x", true},
+		{"the markers of modhouse", "-- +modhouse up\nALTER TABLE t ADD COLUMN IF NOT EXISTS x UInt8;\n-- +modhouse down\nALTER TABLE t DROP COLUMN IF EXISTS x;\n", true},
+		{"one token", "-- +goose Up\nALTER TABLE t ADD COLUMN IF NOT EXISTS x UInt16;\n-- +goose Down\nALTER TABLE t DROP COLUMN IF EXISTS x;\n", false},
+		{"the case of a keyword", "-- +goose Up\nalter TABLE t ADD COLUMN IF NOT EXISTS x UInt8;\n-- +goose Down\nALTER TABLE t DROP COLUMN IF EXISTS x;\n", false},
+		{"a statement moved to Down", "ALTER TABLE t ADD COLUMN IF NOT EXISTS x UInt8;\n-- +goose Down\n-- +goose Up\nALTER TABLE t DROP COLUMN IF EXISTS x;\n", false},
+		{"Down removed", "ALTER TABLE t ADD COLUMN IF NOT EXISTS x UInt8;\n", false},
+		{"an alias added", "-- +modhouse alias 001_x.sql\n" + base, false},
+		{"a string literal", strings.Replace(base, "UInt8", "UInt8 DEFAULT 'a b'", 1), false},
+	} {
+		if got := SameStatements(base, tc.other); got != tc.same {
+			t.Errorf("%s: SameStatements = %v", tc.name, got)
+		}
+	}
+}

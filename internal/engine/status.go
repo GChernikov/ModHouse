@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
 
@@ -66,13 +65,17 @@ func (e *Engine) Status(ctx context.Context, opts ...RunOption) (*Status, error)
 	}
 	out := &Status{Mode: snap.mode}
 	for _, name := range r.order {
-		out.Modules = append(out.Modules, moduleStatus(r.p.Module(name), snap))
+		ms, err := r.moduleStatus(ctx, r.p.Module(name), snap)
+		if err != nil {
+			return nil, err
+		}
+		out.Modules = append(out.Modules, ms)
 	}
 
 	return out, nil
 }
 
-func moduleStatus(m *Module, snap *snapshot) *ModuleStatus {
+func (r *run) moduleStatus(ctx context.Context, m *Module, snap *snapshot) (*ModuleStatus, error) {
 	ms := snap.journal.Module(m.Name)
 	st := &ModuleStatus{Name: m.Name, Installed: ms.Installed()}
 	files := make(map[int64]*Migration, len(m.Migrations))
@@ -91,14 +94,17 @@ func moduleStatus(m *Module, snap *snapshot) *ModuleStatus {
 		e := ms.Latest[v]
 		am := &AppliedMigration{Version: v, File: e.File, Event: *event(e)}
 		if mig, ok := files[v]; ok {
-			am.Edited = e.Checksum != "" && e.Checksum != sqlfile.Checksum(mig.Content)
+			var err error
+			if am.Edited, err = r.edited(ctx, m.Name, e, mig); err != nil {
+				return nil, err
+			}
 		} else {
 			am.MissingFile = true
 		}
 		st.Applied = append(st.Applied, am)
 	}
 
-	return st
+	return st, nil
 }
 
 func event(e state.Event) *JournalEvent {

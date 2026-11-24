@@ -206,6 +206,19 @@ func (e *NotAdoptableError) Error() string {
 	return "cannot adopt modules (" + strings.Join(parts, "; ") + ")"
 }
 
+// UnchangedMigrationError is returned by Reapply for a migration whose statements did
+// not change since it was applied: running its Down could lose data for nothing.
+type UnchangedMigrationError struct {
+	Path string
+}
+
+func (e *UnchangedMigrationError) Error() string {
+	return "reapply " + e.Path + ": its statements did not change since it was applied (only comments, " +
+		"whitespace or the markers): nothing to reapply, install accepts the file as it is"
+}
+
+func (*UnchangedMigrationError) finding() {}
+
 // NotAppliedError is returned by Rollback and Reapply for a version that is not
 // applied.
 type NotAppliedError struct {

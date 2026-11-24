@@ -159,8 +159,9 @@ modhouse install [selection] [--skip-tag T] [--dry-run [--show-values]] [--no-ve
    recorded installed (MODULE_FORMAT.md, "Order of a fresh install"). A run that fails
    before leaves them not installed, and a re-run completes them. A pending migration older than the
    latest applied one of the same module → exit 2, unless `--allow-out-of-order`
-   (dev databases only). An applied migration whose file changed → exit 2 (fix with
-   `reapply` where rollback is allowed, otherwise with a new migration).
+   (dev databases only). An applied migration whose statements changed → exit 2 (fix
+   with `reapply` where rollback is allowed, otherwise with a new migration); a cosmetic
+   edit (comments, whitespace, the markers) is not a change.
 7. **Auto-verify** after applying, unless `--no-verify`: also after a run that had
    nothing to apply (it is one catalog query and catches objects dropped by hand);
    a failure is exit 2 after the plan was applied. In cluster topology it reads
@@ -258,7 +259,10 @@ modhouse reapply VERSION [--module M] [--dry-run [--show-values]] [--no-lock] [-
 `Down` of VERSION as applied (`content`), then `Up` of the current file; writes a
 `reapply` event with the new checksum and content. Only VERSION is affected (newer
 versions stay applied — the author is responsible for compatibility). For fixing a
-migration on a stand after merge. Allowed only when `allow_rollback: true`.
+migration on a stand after merge. Allowed only when `allow_rollback: true`. A
+migration whose statements did not change (only comments, whitespace or the markers;
+MODULE_FORMAT.md, "Versioned migrations") is refused before any statement, exit 2: its
+Down would run for nothing.
 
 ## verify — v0.1
 

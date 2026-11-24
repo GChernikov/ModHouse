@@ -4,6 +4,7 @@ package engine_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
@@ -33,7 +34,7 @@ func TestStatus(t *testing.T) {
 
 	install(t, f.engine(t))
 	const daily = "reports/migrations/20260103000000_daily.sql"
-	f.fs[daily] = file(string(f.fs[daily].Data) + "\n-- edited\n")
+	f.fs[daily] = file(strings.Replace(string(f.fs[daily].Data), "(d Date)", "(d Date32)", 1))
 	st = status()
 	if st.Mode != engine.ModeManaged || !st.Modules[0].Installed {
 		t.Fatalf("installed: %+v", st)

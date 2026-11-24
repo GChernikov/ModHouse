@@ -69,7 +69,7 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 		mp := &ModulePlan{Name: name, Installed: ms.Installed()}
 		if mp.Installed {
 			mp.Action = ActionMigrate
-			ed, ooo, err := r.pending(m, ms, mp)
+			ed, ooo, err := r.pending(ctx, m, ms, mp)
 			if err != nil {
 				return nil, err
 			}
@@ -142,7 +142,8 @@ func (r *run) planBootstrap(m *Module, ms *state.ModuleState, mp *ModulePlan) er
 
 // pending plans the pending migrations of an installed module and reports edited and
 // out-of-order migrations.
-func (r *run) pending(m *Module, ms *state.ModuleState, mp *ModulePlan) ([]string, []OutOfOrderMigration, error) {
+func (r *run) pending(ctx context.Context, m *Module, ms *state.ModuleState, mp *ModulePlan,
+) ([]string, []OutOfOrderMigration, error) {
 	var (
 		edited     []string
 		outOfOrder []OutOfOrderMigration
@@ -150,7 +151,11 @@ func (r *run) pending(m *Module, ms *state.ModuleState, mp *ModulePlan) ([]strin
 	latest := ms.MaxApplied()
 	for _, mig := range m.Migrations {
 		if e, ok := ms.Applied(mig.Version); ok {
-			if e.Checksum != "" && e.Checksum != sqlfile.Checksum(mig.Content) {
+			ed, err := r.edited(ctx, m.Name, e, mig)
+			if err != nil {
+				return nil, nil, err
+			}
+			if ed {
 				edited = append(edited, mig.Path)
 			}
 
@@ -167,6 +172,25 @@ func (r *run) pending(m *Module, ms *state.ModuleState, mp *ModulePlan) ([]strin
 	}
 
 	return edited, outOfOrder, nil
+}
+
+// edited reports whether the file of an applied migration changed since it was applied
+// (event e). A cosmetic edit is not a change: when the checksum differs, the statements
+// of Up and Down are compared token by token with the content of the journal, and the
+// annotations (sqlfile.SameStatements). Without content to compare, any change counts.
+func (r *run) edited(ctx context.Context, module string, e state.Event, mig *Migration) (bool, error) {
+	if e.Checksum == "" || e.Checksum == sqlfile.Checksum(mig.Content) {
+		return false, nil
+	}
+	content, err := r.st.Content(ctx, module, e.Version)
+	switch {
+	case errors.Is(err, state.ErrNoContent):
+		return true, nil
+	case err != nil:
+		return false, err
+	}
+
+	return !sqlfile.SameStatements(content, string(mig.Content)), nil
 }
 
 func (r *run) migrationPlan(mig *Migration, step Step) (*MigrationPlan, error) {

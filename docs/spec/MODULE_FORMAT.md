@@ -289,10 +289,16 @@ diff of the two canonical texts (`-` schema.lock, `+` live).
   rule `migration_order` (`validate --base-ref REF`): a migration added since REF must
   have a version greater than every migration of that module at REF. Fix:
   `modhouse migration rebase`.
-- After being applied, a migration must not change: the applied file's checksum is
-  stored (STATE_TABLES.md). A changed applied migration is an **error**: reported by
-  `status`, and `install` refuses to run until it is reverted (fixes go into a new
-  migration, or `reapply` where rollback is allowed).
+- After being applied, the statements of a migration must not change: the applied
+  file's checksum and content are stored (STATE_TABLES.md). When the checksum differs, the
+  statements of Up and of Down are compared token by token with the stored content: a
+  **cosmetic edit** (comments, whitespace, `-- +goose` markers rewritten as
+  `-- +modhouse`) passes, `status` does not report it and `install` goes on. A change of
+  any token, of the section of a statement, or of an annotation (`-- +modhouse alias`,
+  `breaking`, `allow`) is an **error**: reported by `status`, and `install` refuses to run
+  until it is reverted (fixes go into a new migration, or `reapply` where rollback is
+  allowed). `reapply` refuses a migration whose statements did not change, before any
+  statement: its Down would run for nothing and could drop data.
 - Every statement must be safe to re-run: after a partial failure the migration is
   executed again from its first statement (STATE_TABLES.md). Rule `idempotent_ddl`
   requires `IF [NOT] EXISTS` (or `OR REPLACE`) for `CREATE` / `DROP` of tables,

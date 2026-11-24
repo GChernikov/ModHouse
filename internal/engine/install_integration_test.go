@@ -280,7 +280,7 @@ func TestManagedUpgradeEditedAndOutOfOrder(t *testing.T) {
 	}
 
 	f.fs["core/migrations/20260104000000_email.sql"] = f.sql(
-		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS email String -- edited")
+		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS email LowCardinality(String)")
 	_, err = f.engine(t).Install(t.Context())
 	var edited *engine.EditedMigrationError
 	if !errors.As(err, &edited) {
@@ -455,6 +455,47 @@ func TestRollbackAndReapply(t *testing.T) {
 	})
 	if p := install(t, f.engine(t)); !p.Empty() {
 		t.Fatalf("install after reapply is not a no-op: %+v", p)
+	}
+}
+
+// TestCosmeticEdit: comments, whitespace and the family of the markers of an applied
+// migration may change: install goes on, status does not report it, and reapply refuses
+// it (its Down would drop the table and its rows for nothing). A change of one token is
+// still an edit.
+func TestCosmeticEdit(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	install(t, f.engine(t))
+	ctx := t.Context()
+	f.exec(t, "INSERT INTO daily VALUES ('2026-01-01')")
+	const daily = "reports/migrations/20260103000000_daily.sql"
+	f.fs[daily] = f.sql("-- The daily table.\n-- +modhouse up\nCREATE TABLE IF NOT EXISTS daily%s   (d Date)\n" +
+		"    ENGINE = MergeTree ORDER BY d;\n\n-- +modhouse down\nDROP TABLE IF EXISTS daily%[1]s SYNC -- gone\n")
+	if p := install(t, f.engine(t)); !p.Empty() {
+		t.Fatalf("install after a cosmetic edit: %+v", p)
+	}
+	st, err := f.engine(t).Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := st.Modules[1].Applied; len(a) != 1 || a[0].Edited {
+		t.Fatalf("status reports a cosmetic edit: %+v", a)
+	}
+	_, err = f.engine(t).Reapply(ctx, 20260103000000)
+	var unchanged *engine.UnchangedMigrationError
+	if !errors.As(err, &unchanged) || unchanged.Path != daily {
+		t.Fatalf("want UnchangedMigrationError, got %v", err)
+	}
+	if n := chtest.Strings(t, f.db, "SELECT toString(count()) FROM daily"); len(n) != 1 || n[0] != "1" {
+		t.Fatalf("rows of daily after the refused reapply: %v", n)
+	}
+
+	f.fs[daily] = f.sql("CREATE TABLE IF NOT EXISTS daily%s (d Date32) ENGINE = MergeTree ORDER BY d\n" +
+		"-- +goose Down\nDROP TABLE IF EXISTS daily%[1]s SYNC")
+	_, err = f.engine(t).Install(ctx)
+	var edited *engine.EditedMigrationError
+	if !errors.As(err, &edited) {
+		t.Fatalf("one token changed: want EditedMigrationError, got %v", err)
 	}
 }
 

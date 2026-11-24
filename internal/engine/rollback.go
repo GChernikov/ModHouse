@@ -277,6 +277,9 @@ func (r *run) planReapply(ctx context.Context, version int64) (*ReapplyPlan, err
 	if i < 0 {
 		return nil, &MissingFileError{Module: a.module, Version: version}
 	}
+	if sqlfile.SameStatements(down.Source, string(m.Migrations[i].Content)) {
+		return nil, &UnchangedMigrationError{Path: m.Migrations[i].Path}
+	}
 	up, err := r.migrationPlan(m.Migrations[i], StepExecute)
 	if err != nil {
 		return nil, err

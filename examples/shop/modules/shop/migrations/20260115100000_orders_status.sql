@@ -13,7 +13,7 @@ SELECT
     dictGet('dict_customers', 'country', o.customer_id) AS country
 FROM raw_orders AS o;
 
--- +goose Down
+-- +modhouse down
 CREATE OR REPLACE VIEW v_orders_enriched ON CLUSTER '{cluster}' AS
 SELECT
     o.id AS id,

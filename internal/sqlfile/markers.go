@@ -2,6 +2,7 @@ package sqlfile
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -225,4 +226,47 @@ func isSectionWord(w string) bool {
 	}
 
 	return false
+}
+
+// SameStatements reports whether two versions of a migration differ only cosmetically:
+// the statements of Up and of Down are equal token by token (comments, whitespace and
+// the family of the section markers aside) and no annotation such as `-- +modhouse
+// alias` changed (docs/spec/MODULE_FORMAT.md, "Versioned migrations").
+func SameStatements(a, b string) bool {
+	sa, sb := Statements(a), Statements(b)
+	if len(sa) != len(sb) || !slices.Equal(annotations(a), annotations(b)) {
+		return false
+	}
+	for i := range sa {
+		if sa[i].Section != sb[i].Section || len(sa[i].Tokens) != len(sb[i].Tokens) {
+			return false
+		}
+		for j, t := range sa[i].Tokens {
+			if t.Text != sb[i].Tokens[j].Text {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+// annotations are the `-- +modhouse` comments that are not section markers (alias,
+// breaking, allow), with their words normalized.
+func annotations(src string) []string {
+	var out []string
+	for _, t := range Lex(src) {
+		if t.Kind != Comment {
+			continue
+		}
+		if a, _ := parseMarker(t.Text); a != "" {
+			continue
+		}
+		body, line := commentBody(t.Text)
+		if fields := strings.Fields(body); line && len(fields) > 0 && fields[0] == familyModhouse {
+			out = append(out, strings.Join(fields, " "))
+		}
+	}
+
+	return out
 }

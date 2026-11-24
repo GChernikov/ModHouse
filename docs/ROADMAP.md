@@ -251,6 +251,10 @@ which makes the levels and codes of the rules a public contract.
       statement, and the error of an edited migration no longer advises `reapply` for it.
     - Accepted when a change of comments or whitespace passes `install`, keeps the data
       and is refused by `reapply`, and a change of one token is still an edit.
+    - **Done 2026-11-24:** `-- +goose` markers rewritten as `-- +modhouse` count as
+      cosmetic too, so the two migrations of `examples/shop` moved to `+modhouse` and
+      pass `check consistency` from the base ref. Without content in the journal any
+      change of the checksum is still an edit.
   - **`install` does not bootstrap over objects that differ from `schema.lock`** (from the
     review of Flyway and Liquibase, decided 2026-11-23, reproduced). A module renamed
     (`reports` → `reports2`) with a new migration in one release counts as new: `install`

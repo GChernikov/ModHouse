@@ -126,8 +126,8 @@ func (s *Store) Journal(ctx context.Context) (Journal, error) {
 	return out, nil
 }
 
-// errNoContent is returned by Content when the version has no applying event.
-var errNoContent = errors.New("no applying event")
+// ErrNoContent is returned by Content when the version has no applying event.
+var ErrNoContent = errors.New("no applying event")
 
 // Content returns the content of the latest applying event of a version: the file as
 // it was applied, whose Down section rollback and reapply run.
@@ -145,7 +145,7 @@ func (s *Store) Content(ctx context.Context, module string, version int64) (stri
 	}
 	err = s.db.QueryRowContext(rctx, q, module, version, actions).Scan(&content)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("%s/%d: %w", module, version, errNoContent)
+		return "", fmt.Errorf("%s/%d: %w", module, version, ErrNoContent)
 	}
 	if err != nil {
 		return "", fmt.Errorf("read content of %s/%d: %w", module, version, err)
