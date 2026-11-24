@@ -49,11 +49,12 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	proven, err := head.proveGraph(ctx)
+	trace := sqlfile.History(scripts)
+	proven, err := head.proveGraph(ctx, scripts, trace)
 	if err != nil {
 		return nil, err
 	}
-	pv := &provenance{e: head, scripts: scripts, origins: sqlfile.History(scripts)}
+	pv := &provenance{e: head, scripts: scripts, origins: trace.Origins}
 	p, err := head.Load()
 	if err != nil {
 		return nil, err
@@ -210,6 +211,9 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 	}
 	if l, ok := o.Templated(pv.scripts, pv.e.isVar); ok {
 		why := "it is defined by CREATE … AS"
+		if k := o.Definition.Keyword(0); k != "CREATE" {
+			why = "it is defined by " + k + ", whose definition comes from the server"
+		}
 		if len(o.Altered) > 0 {
 			a := o.Altered[0]
 			why = fmt.Sprintf("it is changed by ALTER (%s:%d) after its definition", pv.scripts[a.Script].Path, a.Line)
@@ -219,6 +223,20 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 	}
 
 	return "", entry, nil
+}
+
+// renamedFrom returns the schema file of m of the name a renamed object had at its
+// definition; nil without a history, a rename or such a file.
+func (pv *provenance) renamedFrom(m *Module, name string) *File {
+	if pv == nil {
+		return nil
+	}
+	o := pv.origins[name]
+	if o == nil || !o.Renamed || o.Create.Name == "" || o.Create.Name == name {
+		return nil
+	}
+
+	return schemaFile(m, o.Create.Name)
 }
 
 // defined returns the Keeper arguments of the replicated engine as the definition of

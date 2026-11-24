@@ -300,3 +300,69 @@ func TestRefreshReplicatedArgs(t *testing.T) {
 		}
 	}
 }
+
+// TestRefreshDropRenameReplace (docs/DESIGN.md, "Schema refresh"): a migration that
+// drops tables (two in one DROP) removes their files, a RENAME moves a file to the new
+// name in the folder of the old one, and a table created again by REPLACE TABLE is taken
+// from the server, not from the schema file the base installed. A schema file whose
+// object neither the base nor a migration creates is refused with that reason.
+func TestRefreshDropRenameReplace(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	ctx := t.Context()
+	on := env.OnCluster()
+	table := func(name, columns string) *fstest.MapFile {
+		return file("CREATE TABLE IF NOT EXISTS " + name + on + " (" + columns + ") ENGINE = MergeTree ORDER BY id\n")
+	}
+	fsys := fstest.MapFS{
+		"m/schema/tables/a.sql":                table("a", "id UInt64"),
+		"m/schema/tables/b.sql":                table("b", "id UInt64"),
+		"m/schema/c.sql":                       table("c", "id UInt64"),
+		"m/schema/x.sql":                       table("x", "id UInt64"),
+		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
+	}
+	refresh := func(fsys, base fstest.MapFS) (*engine.Dump, error) {
+		eng := testEngine(t, env, chtest.Database(t, env), fsys) //nolint:contextcheck // lives as long as the test
+		var opts []engine.RunOption
+		if base != nil {
+			opts = append(opts, engine.BaseFS(base))
+		}
+
+		return one(eng.RefreshSchemas(ctx, append(opts, engine.Modules("m"))...))
+	}
+	first, err := refresh(fsys, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := withDump(fsys, first)
+
+	head := maps.Clone(locked)
+	head["m/migrations/20260102000000_change.sql"] = file("DROP TABLE IF EXISTS a, x" + on + " SYNC;\n" +
+		"RENAME TABLE b TO b2" + on + ";\n" +
+		"REPLACE TABLE c" + on + " (id UInt64, extra String) ENGINE = MergeTree ORDER BY id;\n")
+	d, err := refresh(head, locked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := make([]string, 0, len(d.Files))
+	for _, f := range d.Files {
+		paths = append(paths, f.Path)
+		if f.Path == "c.sql" && !strings.Contains(string(f.Content), "extra") {
+			t.Errorf("c.sql is not the replaced table:\n%s", f.Content)
+		}
+	}
+	if !slices.Equal(paths, []string{"c.sql", "tables/b2.sql"}) {
+		t.Errorf("files %v", paths)
+	}
+	if got := slices.Sorted(maps.Keys(d.Lock.Objects)); !slices.Equal(got, []string{"b2", "c"}) {
+		t.Errorf("lock %v", got)
+	}
+
+	orphan := maps.Clone(locked)
+	orphan["m/schema/n.sql"] = table("n", "id UInt64")
+	_, err = refresh(orphan, locked)
+	var ge *engine.GraphError
+	if !errors.As(err, &ge) || !strings.Contains(err.Error(), "no migration does") {
+		t.Fatalf("a file without an object: %v", err)
+	}
+}

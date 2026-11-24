@@ -514,9 +514,13 @@ server: equal → the object did not change, **its file (placeholders, comments,
 formatting) and its lock entry are kept verbatim** (text output: "N unchanged kept
 verbatim"; json `verbatim`). Any other object (new, changed by a migration, edited by
 hand, no lock yet) is written from **the statement that defined it last** in the
-scripts the install ran (a lexical pass: `CREATE`, `DROP`, `RENAME`, `EXCHANGE`,
-`ALTER`; a `CREATE … IF NOT EXISTS` of an existing object and an `ALTER` that is a
-mutation or a partition operation change nothing):
+scripts the install ran (a lexical pass: `CREATE`, `DROP` of one name or several,
+`RENAME`, `EXCHANGE`, `ALTER`, `DETACH`; a `CREATE … IF NOT EXISTS` of an existing object
+and an `ALTER` that is a mutation or a partition operation change nothing; `REPLACE
+TABLE` and `ATTACH` give an object whose definition is taken from the server, never from
+a definition before them). The file of an object a migration dropped is removed; an
+object a migration renamed moves to a file of its new name in the folder of its old
+file:
 
 - **a full `CREATE` changed by nothing but its name**: the file is that statement — a
   schema file of the base byte for byte, a migration statement with the final name
@@ -559,9 +563,12 @@ creates it like the first); without it refresh fails with `ErrNoScratch`.
 **The object graph is proven before the dump** (DESIGN.md, "Order"); every problem is
 listed and refresh fails (exit 2) before writing anything:
 
-- **an object the database does not list:** a schema file whose `CREATE` leaves nothing
-  in `system.tables` (a function, a global object) — modhouse manages the objects of the
-  database;
+- **an object the database does not list:** a schema file whose `CREATE` ran and left
+  nothing in `system.tables` (a function, a global object) — modhouse manages the
+  objects of the database;
+- **a schema file with no object behind it:** neither the schema of `REF` nor a migration
+  creates it (a new object of an installed module needs a migration that creates it;
+  refresh then writes its file);
 - **references the graph cannot see** are refused at their line of the schema file: a
   dictionary or Join table named by an expression (`dictGet(concat('d_', 'a'), …)`,
   `currentDatabase() || '.d'`), a `Merge` engine or `merge()`, `remote()`,

@@ -393,13 +393,16 @@ RMV that reads local tables of a sharded cluster needs one copy per shard: a pol
 ## Drop an object
 
 ```sql
+-- +modhouse up
 DROP VIEW IF EXISTS v_orders_enriched_old ON CLUSTER '{cluster}';
+-- +modhouse allow destructive_change: the archive is exported, nobody reads it
 DROP TABLE IF EXISTS orders_archive ON CLUSTER '{cluster}' SYNC;
 ```
 
 Remove the readers first. Drop a materialized view before its target: while a view has
 no target, every insert into its source fails ("Table … doesn't exist"), and a stream
-it reads stops consuming. `schema refresh` removes the file from `schema/`. A Down
+it reads stops consuming. `schema refresh` removes the file from `schema/`; a renamed
+object (`RENAME TABLE a TO b`) moves to `b.sql` in the folder of `a.sql`. A Down
 section that recreates a dropped table cannot bring its data back. Leave Down out
 rather than promise a rollback that loses data.
 

@@ -16,29 +16,14 @@ type Name struct {
 func Changes(st Statement) []Name {
 	switch st.Keyword(0) {
 	case kwCreate:
-		cr, ok := ParseCreate(st)
-		if !ok {
-			return nil
-		}
-		out := []Name{{cr.Database, cr.Name}}
-		if cr.Kind != MaterializedView {
-			return out
-		}
-		for i, t := range topLevel(st.Tokens) {
-			if t.Is("AS") {
-				break
-			}
-			if t.Is("TO") {
-				if db, name, _, ok := objectNameAt(st, i+1); ok {
-					out = append(out, Name{db, name})
-				}
-
-				break
-			}
+		return createChanges(st)
+	case kwDrop:
+		if d, ok := ParseDrop(st); ok {
+			return d.Names
 		}
 
-		return out
-	case kwDrop, "ATTACH", "DETACH":
+		return nameAfter(st, 1, "TEMPORARY", kwTable, kwView, kwDict, kwIf, kwExists, "MATERIALIZED")
+	case kwAttach, kwDetach:
 		return nameAfter(st, 1, "TEMPORARY", kwTable, kwView, kwDict, kwIf, kwNot, kwExists, "MATERIALIZED")
 	case kwAlter:
 		if st.Keyword(1) != kwTable {
@@ -62,13 +47,39 @@ func Changes(st Statement) []Name {
 		return nameAfter(st, 2)
 	case "UPDATE":
 		return nameAfter(st, 1)
-	case "REPLACE":
+	case kwReplace:
 		return nameAfter(st, 1, kwTable)
 	case kwRename, kwExchange:
 		return namePairs(st)
 	}
 
 	return nil
+}
+
+// createChanges returns the object of a CREATE and the TO target of a materialized view.
+func createChanges(st Statement) []Name {
+	cr, ok := ParseCreate(st)
+	if !ok {
+		return nil
+	}
+	out := []Name{{cr.Database, cr.Name}}
+	if cr.Kind != MaterializedView {
+		return out
+	}
+	for i, t := range topLevel(st.Tokens) {
+		if t.Is("AS") {
+			break
+		}
+		if t.Is("TO") {
+			if db, name, _, ok := objectNameAt(st, i+1); ok {
+				out = append(out, Name{db, name})
+			}
+
+			break
+		}
+	}
+
+	return out
 }
 
 // nameAfter returns the object name at token i, after any of the words skip.

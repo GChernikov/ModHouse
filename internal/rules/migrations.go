@@ -191,7 +191,7 @@ func (alterOfTemplatedObject) Check(c *Context) []Violation {
 			continue
 		}
 		scripts, before := refreshScripts(base, m)
-		h := sqlfile.History(scripts)
+		h := sqlfile.History(scripts).Origins
 		for _, name := range slices.Sorted(maps.Keys(h)) {
 			o := h[name]
 			if o.Verbatim() || (o.Definition.Script < before && !slices.ContainsFunc(o.Changes,
@@ -203,6 +203,9 @@ func (alterOfTemplatedObject) Check(c *Context) []Violation {
 				continue
 			}
 			why := "is created by CREATE … AS"
+			if k := o.Definition.Keyword(0); k != keywordCreate {
+				why = "is created by " + k + ", whose definition comes from the server"
+			}
 			if len(o.Altered) > 0 {
 				a := o.Altered[0]
 				why = fmt.Sprintf("is changed by ALTER at %s:%d after its definition", scripts[a.Script].Path, a.Line)

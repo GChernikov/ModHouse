@@ -21,6 +21,9 @@ const (
 	kwInsert   = "INSERT"
 	kwExchange = "EXCHANGE"
 	kwRename   = "RENAME"
+	kwReplace  = "REPLACE"
+	kwAttach   = "ATTACH"
+	kwDetach   = "DETACH"
 )
 
 // ObjectKind is the kind of a schema object.
@@ -147,11 +150,13 @@ func ParseCreateOf(s Statement, name string) (Create, bool) {
 	return Create{}, false
 }
 
-// Drop describes `DROP TABLE | VIEW | DICTIONARY [IF EXISTS] [db.]name`.
+// Drop describes `DROP TABLE | VIEW | DICTIONARY [IF EXISTS] [db.]name[, …]`.
 type Drop struct {
 	Kind     string // TABLE, VIEW or DICTIONARY
-	Database string
-	Name     string
+	Database string // of the first name
+	Name     string // the first name
+	// Names are all the names, the first one included (DROP TABLE a, b drops both).
+	Names    []Name
 	IfExists bool
 	Line     int
 }
@@ -176,11 +181,21 @@ func ParseDrop(s Statement) (Drop, bool) {
 		d.IfExists = true
 		i += 2
 	}
-	db, name, ok := objectName(s, i)
-	if !ok {
+	for {
+		db, name, last, ok := objectNameAt(s, i)
+		if !ok {
+			break
+		}
+		d.Names = append(d.Names, Name{db, name})
+		if last+1 >= len(s.Tokens) || !s.Tokens[last+1].Is(",") {
+			break
+		}
+		i = last + 2
+	}
+	if len(d.Names) == 0 {
 		return Drop{}, false
 	}
-	d.Database, d.Name = db, name
+	d.Database, d.Name = d.Names[0].Database, d.Names[0].Name
 
 	return d, true
 }

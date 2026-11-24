@@ -172,9 +172,7 @@ func Destructive(p *project.Project, f *project.File) []Destruction {
 func destroys(s sqlfile.Statement, views map[string]bool) string {
 	switch s.Keyword(0) {
 	case "DROP":
-		if d, ok := sqlfile.ParseDrop(s); ok && d.Kind == "TABLE" && !views[d.Name] {
-			return "DROP TABLE " + d.Name + " drops its data"
-		}
+		return dropDestroys(s, views)
 	case "TRUNCATE":
 		if n := sqlfile.Changes(s); len(n) == 1 {
 			return "TRUNCATE " + n[0].Name + " deletes its rows"
@@ -183,7 +181,7 @@ func destroys(s sqlfile.Statement, views map[string]bool) string {
 		if n := sqlfile.Changes(s); len(n) == 1 {
 			return "REPLACE TABLE " + n[0].Name + " creates the table again without its rows"
 		}
-	case "CREATE":
+	case keywordCreate:
 		if cr, ok := sqlfile.ParseCreate(s); ok && cr.OrReplace && cr.Kind == sqlfile.Table {
 			return "CREATE OR REPLACE TABLE " + cr.Name + " creates the table again without its rows"
 		}
@@ -205,6 +203,29 @@ func destroys(s sqlfile.Statement, views map[string]bool) string {
 
 	return ""
 }
+
+// dropDestroys says which tables a DROP TABLE drops with their data (a view written
+// DROP TABLE holds none).
+func dropDestroys(s sqlfile.Statement, views map[string]bool) string {
+	d, ok := sqlfile.ParseDrop(s)
+	if !ok || d.Kind != "TABLE" {
+		return ""
+	}
+	var tables []string
+	for _, n := range d.Names {
+		if !views[n.Name] {
+			tables = append(tables, n.Name)
+		}
+	}
+	if len(tables) == 0 {
+		return ""
+	}
+
+	return "DROP TABLE " + strings.Join(tables, ", ") + " drops its data"
+}
+
+// keywordCreate is the first word of a CREATE statement.
+const keywordCreate = "CREATE"
 
 // noData are the kinds of objects that hold no data of their own.
 var noData = []string{kind.View, kind.MV, kind.RMV, kind.Dict}

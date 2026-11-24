@@ -68,13 +68,24 @@ func (l Located) Source(scripts []Script) string {
 	return scripts[l.Script].Raw[l.Tokens[0].Off:l.Tokens[len(l.Tokens)-1].End]
 }
 
+// Trace is what History follows through the scripts.
+type Trace struct {
+	// Origins are the origins of the objects that exist at the end, by name.
+	Origins map[string]*Origin
+	// Gone are the names a statement dropped, detached or renamed away and nothing
+	// created again, with that statement.
+	Gone map[string]Located
+}
+
 // History follows the objects through the statements of scripts in the order they ran
-// and returns the origin of every object that exists at the end, by name. It is
-// lexical: a CREATE … IF NOT EXISTS of an existing object is skipped, DROP removes,
-// RENAME and EXCHANGE move, ALTER TABLE records a change; statements it does not know
-// leave the objects alone. A database qualifier is ignored (one database per project).
-func History(scripts []Script) map[string]*Origin {
-	h := history{}
+// (Trace). It is lexical: a CREATE … IF NOT EXISTS of an existing object is skipped,
+// DROP (of one name or several) and DETACH remove, RENAME and EXCHANGE move, ALTER TABLE
+// records a change; REPLACE TABLE and ATTACH make an object whose definition the
+// statement does not tell (Origin.Full false: it comes from the server, never from a
+// definition before it); statements it does not know leave the objects alone. A
+// database qualifier is ignored (one database per project).
+func History(scripts []Script) *Trace {
+	h := &Trace{Origins: map[string]*Origin{}, Gone: map[string]Located{}}
 	for i, sc := range scripts {
 		for _, st := range Statements(sc.Raw) {
 			if st.Section == Up {
@@ -86,37 +97,50 @@ func History(scripts []Script) map[string]*Origin {
 	return h
 }
 
-type history map[string]*Origin
+// set makes name the object of origin o (nil: no object, l removed it).
+func (h *Trace) set(name string, o *Origin, l Located) {
+	if o == nil {
+		delete(h.Origins, name)
+		h.Gone[name] = l
 
-func (h history) statement(l Located) {
+		return
+	}
+	h.Origins[name] = o
+	delete(h.Gone, name)
+}
+
+func (h *Trace) statement(l Located) {
 	st := l.Statement
 	switch st.Keyword(0) {
 	case kwCreate:
-		if c, ok := ParseCreate(st); ok && (!c.IfNotExists || c.OrReplace || h[c.Name] == nil) {
-			h[c.Name] = &Origin{Definition: l, Create: c, Full: !createsAs(st, c)}
+		if c, ok := ParseCreate(st); ok && (!c.IfNotExists || c.OrReplace || h.Origins[c.Name] == nil) {
+			h.set(c.Name, &Origin{Definition: l, Create: c, Full: !createsAs(st, c)}, l)
+		}
+	case kwReplace, kwAttach:
+		for _, n := range Changes(st) {
+			h.set(n.Name, &Origin{Definition: l}, l)
 		}
 	case kwDrop:
 		if d, ok := ParseDrop(st); ok {
-			delete(h, d.Name)
-		}
-	case kwRename:
-		for _, p := range renames(st) {
-			if o := h[p[0]]; o != nil {
-				delete(h, p[0])
-				o.Renamed = true
-				o.Changes = append(o.Changes, l)
-				h[p[1]] = o
+			for _, n := range d.Names {
+				h.set(n.Name, nil, l)
 			}
 		}
+	case kwDetach:
+		for _, n := range Changes(st) {
+			h.set(n.Name, nil, l)
+		}
+	case kwRename:
+		h.rename(l)
 	case kwExchange:
 		if a, b, ok := exchange(st); ok {
-			h[a], h[b] = h[b], h[a]
-			h.moved(a, l)
-			h.moved(b, l)
+			oa, ob := h.Origins[a], h.Origins[b]
+			h.moved(a, ob, l)
+			h.moved(b, oa, l)
 		}
 	case kwAlter:
-		if name, defines, ok := alterOf(st); ok && h[name] != nil {
-			o := h[name]
+		if name, defines, ok := alterOf(st); ok && h.Origins[name] != nil {
+			o := h.Origins[name]
 			o.Changes = append(o.Changes, l)
 			if defines {
 				o.Altered = append(o.Altered, l)
@@ -125,16 +149,23 @@ func (h history) statement(l Located) {
 	}
 }
 
-// moved records that l gave an object its name (none: the name is free).
-func (h history) moved(name string, l Located) {
-	o := h[name]
-	if o == nil {
-		delete(h, name)
-
-		return
+// rename moves the objects of RENAME TABLE | DICTIONARY a TO b[, …].
+func (h *Trace) rename(l Located) {
+	for _, p := range renames(l.Statement) {
+		if o := h.Origins[p[0]]; o != nil {
+			h.set(p[0], nil, l)
+			h.moved(p[1], o, l)
+		}
 	}
-	o.Renamed = true
-	o.Changes = append(o.Changes, l)
+}
+
+// moved records that l gave the object o the name (nil: the name is free).
+func (h *Trace) moved(name string, o *Origin, l Located) {
+	h.set(name, o, l)
+	if o != nil {
+		o.Renamed = true
+		o.Changes = append(o.Changes, l)
+	}
 }
 
 // createsAs reports whether a CREATE takes its columns from elsewhere: AS at depth 0

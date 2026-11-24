@@ -614,6 +614,7 @@ func TestDestructiveChange(t *testing.T) {
 		"TRUNCATE TABLE t;\nCREATE OR REPLACE TABLE t (id UInt8) ENGINE = Memory;\n" +
 		"REPLACE TABLE t (id UInt8) ENGINE = Memory;\n" +
 		"-- +modhouse allow destructive_change: the table is empty\nDROP TABLE IF EXISTS u;\n" +
+		"DROP TABLE IF EXISTS mv, w SYNC;\n" +
 		"-- +modhouse down\nDROP TABLE IF EXISTS t2")
 	c := &Context{Project: load(t, head), Base: load(t, base)}
 	vs := Run(c, []Rule{destructiveChange{}})
@@ -623,6 +624,7 @@ func TestDestructiveChange(t *testing.T) {
 	}
 	want := []string{
 		"1 DROP TABLE t", "4 DROP COLUMN a", "5 TRUNCATE t deletes", "6 CREATE OR REPLACE", "7 REPLACE TABLE t",
+		"10 DROP TABLE w",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)

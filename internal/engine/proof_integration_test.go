@@ -51,7 +51,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pv := &provenance{e: head, scripts: scripts, origins: sqlfile.History(scripts)}
+		pv := &provenance{e: head, scripts: scripts, origins: sqlfile.History(scripts).Origins}
 		p, err := head.Load()
 		if err != nil {
 			t.Fatal(err)

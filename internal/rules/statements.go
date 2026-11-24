@@ -2,6 +2,7 @@ package rules
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
@@ -202,7 +203,7 @@ func exemptFromOnCluster(s sqlfile.Statement, exempt map[string]bool) bool {
 		return exempt[cr.Name]
 	}
 	if d, ok := sqlfile.ParseDrop(s); ok {
-		return exempt[d.Name]
+		return slices.ContainsFunc(d.Names, func(n sqlfile.Name) bool { return exempt[n.Name] })
 	}
 	if a, ok := sqlfile.ParseAlter(s); ok {
 		return exempt[a.Name]
@@ -349,7 +350,7 @@ func (hiddenSecret) Check(c *Context) []Violation {
 	for _, m := range c.Project.Modules {
 		for _, f := range m.SQLFiles() {
 			for _, s := range c.Statements(f) {
-				if k := s.Keyword(0); k != "CREATE" && k != "ALTER" {
+				if k := s.Keyword(0); k != keywordCreate && k != "ALTER" {
 					continue
 				}
 				for _, t := range s.Tokens {

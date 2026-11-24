@@ -464,9 +464,12 @@ placeholder):
 - **a changed object comes from its provenance** (H11): the scratch install runs with the
   real values and records every script it executes, as written; a pass of the lexer
   over them (`sqlfile.History`) follows each object through `CREATE` (an `IF NOT EXISTS`
-  of an existing object is skipped), `DROP`, `RENAME`, `EXCHANGE` and `ALTER` (a
-  mutation or a partition operation does not change the definition) to the statement
-  that defined it last:
+  of an existing object is skipped), `DROP` (of one name or several), `DETACH`,
+  `RENAME`, `EXCHANGE` and `ALTER` (a mutation or a partition operation does not change
+  the definition) to the statement that defined it last; after a `REPLACE TABLE` or an
+  `ATTACH` the object comes from the server, never from a definition before it. The
+  file of a dropped object goes, a renamed object moves to a file of its new name in the
+  folder of its old one:
   - a full `CREATE`, changed by nothing but its name: **the file is that statement** —
     a schema file of the base verbatim, a migration statement with the final name,
     unqualified, `IF NOT EXISTS` where `idempotent_ddl` needs it and `ON CLUSTER` where

@@ -18,8 +18,12 @@ import (
 // DESCRIBE of every view logs, the views an insert into every local table fires, the
 // load of every dictionary with a local source, the first refresh of every refreshable
 // view; plus the cycles order cannot fix. Warnings are logged. The graph is returned
-// with what the server confirmed of its references (schema.lock, "unconfirmed").
-func (e *Engine) proveGraph(ctx context.Context) (*ddl.Graph, error) {
+// with what the server confirmed of its references (schema.lock, "unconfirmed"). scripts
+// are those the install ran and trace what they did: the file of an object a migration
+// dropped or renamed is no problem (schema refresh removes it), a file the install did
+// not run creates nothing.
+func (e *Engine) proveGraph(ctx context.Context, scripts []sqlfile.Script, trace *sqlfile.Trace,
+) (*ddl.Graph, error) {
 	g, err := ddl.ReadGraph(ctx, e.db)
 	if err != nil {
 		return nil, err
@@ -37,7 +41,20 @@ func (e *Engine) proveGraph(ctx context.Context) (*ddl.Graph, error) {
 	cc := e.opts.classes
 	problems := g.Check(cc.Opaque)
 	for _, name := range slices.Sorted(maps.Keys(files)) {
-		if g.Objects[name] == nil {
+		_, gone := trace.Gone[name]
+		ran := slices.ContainsFunc(scripts, func(s sqlfile.Script) bool {
+			return s.Schema && s.Path == files[name].Path
+		})
+		switch {
+		case g.Objects[name] != nil, gone:
+		case !ran:
+			problems = append(problems, ddl.Problem{
+				Object: name,
+				Text:   "no object: the schema of the base ref does not create it and no migration does",
+				Advice: "a new object of an installed module needs a migration that creates it; schema refresh " +
+					"then writes its file (schema/ is not edited by hand)",
+			})
+		default:
 			problems = append(problems, ddl.Problem{
 				Object: name,
 				Text:   "created, but system.tables does not list it: not an object of the database",

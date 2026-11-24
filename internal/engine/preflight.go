@@ -139,9 +139,11 @@ func (r *run) requirements(scripts []script) server.Requirements {
 				})
 			}
 			if d, ok := sqlfile.ParseDrop(s); ok {
-				req.Grants = append(req.Grants, server.Grant{
-					Privilege: "DROP " + d.Kind, Database: on(d.Database), Table: d.Name,
-				})
+				for _, n := range d.Names {
+					req.Grants = append(req.Grants, server.Grant{
+						Privilege: "DROP " + d.Kind, Database: on(n.Database), Table: n.Name,
+					})
+				}
 			}
 			if ins, ok := sqlfile.ParseInsert(s); ok {
 				req.Grants = append(req.Grants, server.Grant{

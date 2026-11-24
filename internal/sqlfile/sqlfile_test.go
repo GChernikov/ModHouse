@@ -340,8 +340,9 @@ func TestParseCreateOf(t *testing.T) {
 	}
 }
 
-// TestHistory follows objects through CREATE, DROP, RENAME, EXCHANGE and ALTER in the
-// order the scripts ran.
+// TestHistory follows objects through CREATE, DROP (also of several names), RENAME,
+// EXCHANGE, ALTER, REPLACE TABLE, DETACH and ATTACH in the order the scripts ran, and
+// records the names dropped or renamed away.
 func TestHistory(t *testing.T) {
 	scripts := []Script{
 		{Path: "schema/a.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS a (x UInt8) ENGINE = Memory"},
@@ -357,10 +358,25 @@ func TestHistory(t *testing.T) {
 			"CREATE TABLE d1 (x UInt8) ENGINE = Memory;\nCREATE TABLE d2 (x UInt8) ENGINE = Memory;\n" +
 			"EXCHANGE TABLES d1 AND d2;\nDROP TABLE d2;\n" +
 			"-- +goose Down\nDROP TABLE b;\n"},
+		{Path: "schema/r.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS r (x UInt8) ENGINE = Memory"},
+		{Path: "schema/e.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS e (x UInt8) ENGINE = Memory"},
+		{Path: "m2.sql", Raw: "REPLACE TABLE r (x UInt8, y String) ENGINE = Memory;\n" +
+			"CREATE TABLE x1 (x UInt8) ENGINE = Memory;\nCREATE TABLE x2 (x UInt8) ENGINE = Memory;\n" +
+			"DROP TABLE IF EXISTS x1, `x2` SYNC;\nDETACH TABLE e;\nATTACH TABLE e;\n"},
 	}
-	h := History(scripts)
-	if got := slices.Sorted(maps.Keys(h)); !slices.Equal(got, []string{"a", "b", "c", "d1", "k"}) {
+	trace := History(scripts)
+	h := trace.Origins
+	if got := slices.Sorted(maps.Keys(h)); !slices.Equal(got, []string{"a", "b", "c", "d1", "e", "k", "r"}) {
 		t.Fatalf("objects %v", got)
+	}
+	if o := h["r"]; o.Full || o.Verbatim() || o.Definition.Script != 5 {
+		t.Errorf("r, replaced: %+v", o)
+	}
+	if o := h["e"]; o.Full || o.Definition.Script != 5 {
+		t.Errorf("e, attached: %+v", o)
+	}
+	if got := slices.Sorted(maps.Keys(trace.Gone)); !slices.Equal(got, []string{"b_tmp", "d2", "x1", "x2"}) {
+		t.Errorf("gone %v", got)
 	}
 	isVar := func(envsub.Placeholder) bool { return true }
 	if o := h["a"]; o.Definition.Script != 0 || len(o.Altered) != 1 || o.Verbatim() {
@@ -470,6 +486,7 @@ func TestChanges(t *testing.T) {
 		"CREATE MATERIALIZED VIEW IF NOT EXISTS mv TO ${DB}.dst AS SELECT 1 FROM src": "mv ${DB}.dst",
 		"ALTER TABLE IF EXISTS db.t ON CLUSTER c DROP COLUMN a":                       "db.t",
 		"DROP TABLE IF EXISTS t SYNC":                                                 "t",
+		"DROP TABLE IF EXISTS a, db.`b` ON CLUSTER c SYNC":                            "a db.b",
 		"DROP MATERIALIZED VIEW mv":                                                   "mv",
 		"CREATE MATERIALIZED VIEW r REFRESH EVERY 1 HOUR TO dst AS SELECT 1":          "r dst",
 		"CREATE MATERIALIZED VIEW m ENGINE = Memory AS SELECT 1 AS to":                "m",

@@ -167,10 +167,12 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			lo.Unconfirmed, lo.TableFunctions, lo.Aggregates = o.Unconfirmed(), o.TableFunctions, o.Aggregates
 		}
 		sf := schemaFile(m, t.Name)
+		f.Path = t.Name + ".sql"
 		if sf != nil {
 			f.Path = m.SchemaPath(sf)
-		} else {
-			f.Path = t.Name + ".sql"
+		} else if old := pv.renamedFrom(m, t.Name); old != nil {
+			// A renamed object moves to a file of its new name in the folder of its old one.
+			f.Path = path.Join(path.Dir(m.SchemaPath(old)), f.Path)
 		}
 		lo.File = f.Path
 		cluster := e.dumpCluster(f.Kind, t.Engine)
