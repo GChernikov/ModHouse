@@ -910,3 +910,22 @@ place of the `UPDATE`.
   database without the analyzer** (25.5 under the profile `odd`, `enable_analyzer = 0`):
   a filter on it drops the rows of the other hosts. With the analyzer (26.10) it is the
   initiator's. A query over the logs of all hosts names the database.
+
+## Addendum (2026-11-25): a paused and a detached stream (M6a)
+
+Asked on 26.8, two replicas, for the history of `examples/shop` and the playbook ("Pause
+a stream").
+
+- **`ATTACH TABLE IF NOT EXISTS t` of a table that never existed is refused** (code 390,
+  `CANNOT_GET_CREATE_TABLE_QUERY`), on every host of `ON CLUSTER`: `IF NOT EXISTS` skips
+  an attached table, it does not make the statement a no-op without metadata. A
+  migration that detaches and attaches the MV of a stream fails where the MV was never
+  created (an environment that skips the stream).
+- **`DETACH TABLE … PERMANENTLY` removes the object from `system.tables`**; `ATTACH TABLE
+  IF NOT EXISTS` brings it back. `schema/` and `schema.lock` describe what
+  `system.tables` lists, so a permanently detached object cannot be modelled: a stream
+  off for long is a dropped MV, created again to turn it on.
+- **The whole history of `examples/shop` runs down and up** on the cluster of one of 26.8
+  (`TestExampleShopHistory`): `EXCHANGE TABLES … ON CLUSTER` of two `ReplicatedMergeTree`
+  tables twice, a Kafka table and its MV dropped and created without a broker, `MODIFY
+  REFRESH` of an `APPEND` RMV in both directions; the result equals a fresh install.

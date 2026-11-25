@@ -1,5 +1,5 @@
 CREATE MATERIALIZED VIEW IF NOT EXISTS reports__rmv_customer_snapshots
-REFRESH EVERY 1 DAY APPEND TO reports__customer_snapshots
+REFRESH EVERY 1 HOUR APPEND TO reports__customer_snapshots
 (
     `snapshot_date` Date,
     `customer_id` UInt64,

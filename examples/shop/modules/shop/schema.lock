@@ -1,6 +1,6 @@
 version: 6
 server_version: "26.8.36.3"
-migration: 20260125100000
+migration: 20260415100000
 objects:
   customers:
     kind: table
@@ -23,30 +23,13 @@ objects:
     class: passive
     after: {customers: source}
     ddl: |-
-      CREATE DICTIONARY dict_customers
-      (
-          `id` UInt64,
-          `name` String,
-          `country` String
-      )
-      PRIMARY KEY id
-      SOURCE(CLICKHOUSE(USER 'default' PASSWORD '${CH_PASSWORD}' DB '<db>' QUERY 'SELECT id, name, country FROM customers FINAL'))
-      LIFETIME(MIN 60 MAX 300)
-      LAYOUT(HASHED())
+      CREATE DICTIONARY dict_customers (`id` UInt64, `name` String, `country` String) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' PASSWORD '[HIDDEN]' DB '<db>' QUERY 'SELECT id, name, country FROM customers FINAL')) LIFETIME(MIN 300 MAX 600) LAYOUT(HASHED())
   kafka_orders:
     kind: table
     file: kafka/kafka_orders.sql
     class: passive
     ddl: |-
-      CREATE TABLE kafka_orders
-      (
-          `id` UInt64,
-          `customer_id` UInt64,
-          `amount` Decimal(18, 2),
-          `created_at` DateTime
-      )
-      ENGINE = Kafka
-      SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow'
+      CREATE TABLE kafka_orders (`id` UInt64, `customer_id` UInt64, `amount` Decimal(18, 2), `created_at` DateTime) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow', kafka_skip_broken_messages = 10
   mv_raw_orders:
     kind: mv
     file: kafka/mv_raw_orders.sql
@@ -71,18 +54,7 @@ objects:
     file: raw_orders.sql
     class: passive
     ddl: |-
-      CREATE TABLE raw_orders
-      (
-          `id` UInt64,
-          `customer_id` UInt64,
-          `amount` Decimal(18, 2),
-          `status` LowCardinality(String) DEFAULT 'new',
-          `created_at` DateTime
-      )
-      ENGINE = ReplicatedMergeTree('<path>', '<replica>')
-      PARTITION BY toYYYYMM(created_at)
-      ORDER BY (created_at, id)
-      SETTINGS index_granularity = 8192
+      CREATE TABLE raw_orders (`id` UInt64, `customer_id` UInt64, `amount` Decimal(18, 2), `amount_cents` UInt64 DEFAULT toUInt64(amount * 100), `state` LowCardinality(String) DEFAULT 'new', `created_at` DateTime, INDEX idx_customer customer_id TYPE bloom_filter GRANULARITY 4) ENGINE = ReplicatedMergeTree('<path>', '<replica>') PARTITION BY toYYYYMM(created_at) ORDER BY (customer_id, created_at, id) SETTINGS index_granularity = 8192
   v_order_statuses:
     kind: view
     file: v_order_statuses.sql
@@ -97,22 +69,4 @@ objects:
     after: {dict_customers: dict, raw_orders: ref}
     unconfirmed: [dict_customers]
     ddl: |-
-      CREATE VIEW v_orders_enriched
-      (
-          `id` UInt64,
-          `created_at` DateTime,
-          `amount` Decimal(18, 2),
-          `status` LowCardinality(String),
-          `customer_id` UInt64,
-          `customer_name` String,
-          `country` String
-      )
-      AS SELECT
-          o.id AS id,
-          o.created_at AS created_at,
-          o.amount AS amount,
-          o.status AS status,
-          o.customer_id AS customer_id,
-          dictGet('dict_customers', 'name', o.customer_id) AS customer_name,
-          dictGet('dict_customers', 'country', o.customer_id) AS country
-      FROM raw_orders AS o
+      CREATE VIEW v_orders_enriched (`id` UInt64, `created_at` DateTime, `amount` Decimal(18, 2), `state` LowCardinality(String), `customer_id` UInt64, `customer_name` String, `country` String) AS SELECT o.id AS id, o.created_at AS created_at, o.amount AS amount, o.state AS state, o.customer_id AS customer_id, dictGet('dict_customers', 'name', o.customer_id) AS customer_name, dictGet('dict_customers', 'country', o.customer_id) AS country FROM raw_orders AS o

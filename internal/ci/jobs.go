@@ -123,7 +123,7 @@ func (r *Runner) shop(ctx context.Context, bin, version string, offset int, suff
 	}
 	if err := r.Run(ctx, []string{
 		fmt.Sprintf("MODHOUSE_TEST_DSN=clickhouse://default:shop@localhost:%d/shop", port),
-		"MODHOUSE_TEST_TOPOLOGY=cluster", "MODHOUSE_TEST_CLUSTER=shop",
+		"MODHOUSE_TEST_TOPOLOGY=cluster", "MODHOUSE_TEST_CLUSTER=shop", "MODHOUSE_EXAMPLES_HISTORY=1",
 		fmt.Sprintf("MODHOUSE_TEST_HTTP_URL=http://localhost:%d", httpPort), "MODHOUSE_BIN=" + bin,
 	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleShop", "./e2e/..."); err != nil {
 		errs = append(errs, err)

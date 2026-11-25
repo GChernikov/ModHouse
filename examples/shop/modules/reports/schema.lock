@@ -1,6 +1,6 @@
 version: 6
 server_version: "26.8.36.3"
-migration: 20260120100000
+migration: 20260320100000
 objects:
   reports__customer_snapshots:
     kind: table
@@ -64,23 +64,7 @@ objects:
     after: {dict_customers: dict, raw_orders: ref, reports__customer_snapshots: to}
     unconfirmed: [dict_customers]
     ddl: |-
-      CREATE MATERIALIZED VIEW reports__rmv_customer_snapshots
-      REFRESH EVERY 1 DAY APPEND TO reports__customer_snapshots
-      (
-          `snapshot_date` Date,
-          `customer_id` UInt64,
-          `name` String,
-          `revenue` Decimal(38, 2),
-          `refreshed_at` DateTime
-      )
-      AS SELECT
-          today() AS snapshot_date,
-          customer_id,
-          dictGet('dict_customers', 'name', customer_id) AS name,
-          sum(amount) AS revenue,
-          now() AS refreshed_at
-      FROM raw_orders
-      GROUP BY customer_id
+      CREATE MATERIALIZED VIEW reports__rmv_customer_snapshots REFRESH EVERY 1 HOUR APPEND TO reports__customer_snapshots (`snapshot_date` Date, `customer_id` UInt64, `name` String, `revenue` Decimal(38, 2), `refreshed_at` DateTime) AS SELECT today() AS snapshot_date, customer_id, dictGet('dict_customers', 'name', customer_id) AS name, sum(amount) AS revenue, now() AS refreshed_at FROM raw_orders GROUP BY customer_id
   reports__v_revenue_by_period:
     kind: view
     file: reports__v_revenue_by_period.sql

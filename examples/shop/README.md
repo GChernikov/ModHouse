@@ -35,7 +35,9 @@ docker compose down -v
 The Kafka objects are created without a broker; ClickHouse only logs connection errors.
 An environment without Kafka leaves them out with `--skip-tag external` on every
 command (`install`, `verify`, `test`): the tag selects objects per run, it is not
-remembered.
+remembered. Migrations always run: an upgrade through the migrations that pause the
+stream (`20260301100000` to `…100300`) fails there, `ATTACH` of an MV that was never
+created is refused (playbook, "Pause a stream"); a fresh install only records them.
 
 The order of a fresh install comes from `schema.lock`: each module's tables, the
 dictionary and the views, then the MV into `reports__daily_revenue`; the flows — the Kafka
@@ -90,11 +92,26 @@ modhouse check --base-ref HEAD                       # what CI runs: lint, a fre
 modhouse rollback                                    # the Down section (allow_rollback: true)
 ```
 
-The migrations in `modules/*/migrations/` were made this way. One lesson is in
-`reports/migrations/20260120100000_daily_revenue_orders.sql`: inside `ON CLUSTER` DDL,
-such as `ALTER TABLE … MODIFY QUERY`, the distributed DDL worker resolves a dictionary
-name in `dictGet` without the current database, so the migration qualifies it as
-`'${CH_DB}.dict_customers'`.
+The migrations in `modules/*/migrations/` were made this way. Together they are a
+history of the shop, each a template of the
+[migration playbook](../../docs/guides/MIGRATION_PLAYBOOK.md), which shows them as they
+are:
+
+| Migration | Template |
+|---|---|
+| `shop/…20260115100000_orders_status` | add a column, recreate the view that reads it |
+| `reports/…20260120100000_daily_revenue_orders` | change the query of an MV (`MODIFY QUERY`, the dictionary qualified inside `ON CLUSTER` DDL) |
+| `shop/…20260201100000_orders_amount_cents` | fill a new column (`MATERIALIZE COLUMN`), with a test of the migration |
+| `shop/…20260205100000_orders_customer_index` | add and materialize a skip index |
+| `shop/…20260210100000_v_orders_daily`, `…20260415100000_drop_v_orders_daily` | create a view, drop it |
+| `shop/…20260215100000_orders_status_to_state` | rename a column, recreate the view |
+| `shop/…20260301100000` to `…100300` | recreate `raw_orders` with another `ORDER BY`: pause the stream, copy, `EXCHANGE TABLES`, drop the old table, resume |
+| `shop/…20260315100000_kafka_orders_skip_broken` | change a Kafka table (recreate it and its MV) |
+| `reports/…20260320100000_customer_snapshots_hourly` | change the schedule of a refreshable view |
+| `shop/…20260401100000_dict_customers_lifetime` | change a dictionary (`CREATE OR REPLACE`) |
+
+Every one has Down: the CI of modhouse rolls the whole history back to the first
+migration, installs it again and compares the database with a fresh install.
 
 ## What is in `schema/`
 

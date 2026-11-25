@@ -187,9 +187,12 @@ func (r *run) rollbackTargets(j state.Journal, to int64) ([]appliedVersion, erro
 	in := func(module string) bool { return selected == nil || selected[module] }
 	all := slices.DeleteFunc(applied(j), func(a appliedVersion) bool { return !in(a.module) })
 	if to == 0 {
+		// The latest applied; a bootstrap records its migrations at one time, the
+		// highest version is the latest then.
 		var last *appliedVersion
 		for i, a := range all {
-			if last == nil || a.event.EventAt.After(last.event.EventAt) {
+			if last == nil || a.event.EventAt.After(last.event.EventAt) ||
+				a.event.EventAt.Equal(last.event.EventAt) && a.event.Version > last.event.Version {
 				last = &all[i]
 			}
 		}

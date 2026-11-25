@@ -1,4 +1,4 @@
-"id","customer_name","country","status"
+"id","customer_name","country","state"
 10,"Ada","UK","new"
 11,"Grace Hopper","US","paid"
 12,"","","new"

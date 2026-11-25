@@ -48,8 +48,8 @@ func TestExampleShop(t *testing.T) {
 	contains(t, d.ok("test"), "26 case(s), 0 failed")
 
 	// The Down sections of the migrations work.
-	contains(t, d.ok("rollback"), "rollback reports/20260120100000_daily_revenue_orders.sql")
-	contains(t, d.ok("plan"), "migration reports/migrations/20260120100000_daily_revenue_orders.sql (execute)")
+	contains(t, d.ok("rollback"), "rollback reports/20260320100000_customer_snapshots_hourly.sql")
+	contains(t, d.ok("plan"), "migration reports/migrations/20260320100000_customer_snapshots_hourly.sql (execute)")
 	d.ok("install")
 	d.ok("verify")
 
@@ -95,6 +95,49 @@ func TestExampleShop(t *testing.T) {
 	// The same and the other checks of a project's CI in one run (on the two-replica
 	// cluster of the matrix here; make test-examples runs it on the cluster of one).
 	contains(t, d.ok("check", "--base-ref", base), "== consistency: ok", "all checks passed")
+}
+
+// TestExampleShopHistory runs every migration of examples/shop down and up again: a
+// fresh install, a rollback to the earliest version, an install, then the database
+// compared with a fresh install. A fresh install only records the migrations and check
+// runs those of a pull request: without this test a merged migration never runs again.
+// The job project: examples sets MODHOUSE_EXAMPLES_HISTORY (the history is long for the
+// cluster environments of the matrix).
+func TestExampleShopHistory(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("MODHOUSE_EXAMPLES_HISTORY") == "" {
+		t.Skip("MODHOUSE_EXAMPLES_HISTORY is not set: run by the job project: examples")
+	}
+	env := chtest.LoadEnv(t)
+	if !env.IsCluster() {
+		t.Skip("examples/shop is written for a cluster")
+	}
+	dir, err := filepath.Abs(exampleDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrated := newTarget(t, env, dir)
+	fresh := newTarget(t, env, dir)
+
+	migrated.ok("install")
+	contains(t, migrated.ok("rollback", "--to", "20260115100000"),
+		"rollback shop/20260301100200_orders_exchange.sql",
+		"rollback shop/20260125100000_order_statuses.sql")
+	contains(t, migrated.ok("install"), "migration shop/migrations/20260415100000_drop_v_orders_daily.sql")
+	migrated.ok("verify")
+	fresh.ok("install")
+	contains(t, migrated.ok("diff", "--source", migrated.env.DSN, "--target", fresh.env.DSN),
+		"0 only in source, 0 only in target, 0 different, 0 firing differently")
+}
+
+// newTarget is a new database with the modhouse.yaml of the example at dir.
+func newTarget(t *testing.T, env chtest.Env, dir string) *target {
+	t.Helper()
+	dbEnv, _ := chtest.NewDatabase(t, env)
+	d := &target{t: t, bin: binary(t), dir: dir, env: dbEnv}
+	d.config = exampleConfig(t, dir, filepath.Join(dir, "modules"), d)
+
+	return d
 }
 
 // exampleFiles returns the schema files and schema.lock of the modules under dir.

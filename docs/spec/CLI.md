@@ -412,7 +412,8 @@ modhouse rollback [--to VERSION] [--module a,b] [--dry-run [--show-values]] [--n
   (`usage` otherwise); nothing newer applied is a no-op. It does not apply what is
   pending below VERSION: that is `install --to VERSION`.
 - Without `--to`: rolls back the most recently applied migration (latest applying
-  event), as `goose down`.
+  event; a bootstrap records its migrations at one time, the highest version among them
+  is the latest), as `goose down`.
 - Modules: every module of the journal; `--module a,b` selects these **and the modules
   that depend on them** (the reverse of `install`, which adds the dependencies): a
   dependent's newer migration may use what is rolled back.

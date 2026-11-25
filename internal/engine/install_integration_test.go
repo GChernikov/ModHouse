@@ -612,6 +612,22 @@ func TestRollbackTo(t *testing.T) {
 	}
 }
 
+// TestRollbackLatestAfterBootstrap: a bootstrap records the migrations of a module at
+// one time; the latest applied, the one rollback without --to takes, is the highest
+// version, not an older one under it.
+func TestRollbackLatestAfterBootstrap(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	install(t, f.engine(t), engine.Modules("core"))
+	p, err := f.engine(t).Rollback(t.Context(), 0, engine.DryRun())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Steps) != 1 || p.Steps[0].File != "20260102000000_name.sql" {
+		t.Fatalf("steps %+v", p.Steps)
+	}
+}
+
 // TestBootstrapOverChangedObjects: a module renamed with a new migration in one release
 // counts as new, and its bootstrap would record the migration without running it: the
 // run stops before any statement, names the objects that differ from schema.lock and the
