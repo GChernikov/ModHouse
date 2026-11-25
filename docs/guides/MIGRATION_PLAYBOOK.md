@@ -486,8 +486,8 @@ ORDER BY file, section, statement, event_time_microseconds
   default database of each remote host, and the rows of the other hosts are dropped.
 - The query leaves out the columns `query` and `exception`: they hold the values of the
   variables (passwords). Read statement N in the file: the statements of a section
-  count from 1, as `modhouse install --dry-run` prints them. `exception_text` of the
-  queue can repeat a statement too.
+  count from 1, separated by `;` (comments do not count); the error of the failed one
+  names its line too. `exception_text` of the queue can repeat a statement too.
 
 ```sql
 -- mutations: a backfill that has not finished
@@ -507,7 +507,9 @@ When every statement that ran is idempotent ([POLICY.md](POLICY.md#versioned-mig
 run it. When a statement without an idempotent form already ran (`INSERT … SELECT`,
 `RENAME`, `EXCHANGE`, a backfill without a guard in its `WHERE`), fix the migration
 first: a pending migration may be edited, its checksum counts once it is applied.
-Remove the statements that ran, or guard them.
+Remove the statements that ran, or guard them. Where the migration is already applied
+(a stand), `install` then refuses the edited file: `reapply` where rollback is allowed;
+accepting such an edit on purpose is planned for v0.2.
 
 **4. Run `install` again.**
 

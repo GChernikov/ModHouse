@@ -112,7 +112,8 @@ func deref(v any) any {
 // TestDeployFailureGuide: the queries of the playbook ("If a deploy fails"), given the
 // run of a failed install, find its failed event, every statement on the hosts that ran
 // it (the queue per host, on a cluster), the failed statement and its unfinished
-// mutation; a statement never sent has no row.
+// mutation; a statement never sent has no row. It is the test of the facts of the
+// marker in SERVER_FACTS.md (addendum of M2).
 func TestDeployFailureGuide(t *testing.T) {
 	t.Parallel()
 	queries := guideQueries(t)
@@ -147,18 +148,38 @@ func TestDeployFailureGuide(t *testing.T) {
 		t.Errorf("journal: %q", journal)
 	}
 
-	logs := strings.Join(rows(t, f.db, queries["logs"], params), "\n")
-	q := regexp.QuoteMeta
-	for _, w := range []string{
-		q(path + " | up | 1 | "), q(path + " | up | 3 | "),
-		q(path+" | up | 4 | ") + ".*" + q(" | ExceptionWhileProcessing | 395"),
+	// The marker reaches the query each host runs from the queue; the ALTER of a
+	// replicated table is run by one replica of each shard (SERVER_FACTS.md, addendum of
+	// M2).
+	all, shards := 1, 1
+	if f.env.IsCluster() {
+		all, shards = f.env.Replicas(), f.env.Shards
+	}
+	logs := rows(t, f.db, queries["logs"], params)
+	hosts := map[string]map[string]bool{} // by statement and type
+	for _, r := range logs {
+		c := strings.Split(r, " | ") // file, section, statement, host, initial, kind, type, code
+		if c[0] != path {
+			continue
+		}
+		key := c[2] + " " + c[6]
+		if hosts[key] == nil {
+			hosts[key] = map[string]bool{}
+		}
+		hosts[key][c[3]] = true
+	}
+	for key, least := range map[string]int{
+		"1 QueryFinish": all, "2 QueryFinish": 1, "3 QueryFinish": shards, "4 ExceptionWhileProcessing": 1,
 	} {
-		if !regexp.MustCompile(w).MatchString(logs) {
-			t.Errorf("logs: no %q in\n%s", w, logs)
+		if len(hosts[key]) < least {
+			t.Errorf("logs: %s on %d host(s), want at least %d:\n%s", key, len(hosts[key]), least,
+				strings.Join(logs, "\n"))
 		}
 	}
-	if strings.Contains(logs, path+" | up | 5 | ") {
-		t.Errorf("logs: statement 5, never sent, has a row:\n%s", logs)
+	for key := range hosts {
+		if strings.HasPrefix(key, "5 ") {
+			t.Errorf("logs: statement 5, never sent, has a row:\n%s", strings.Join(logs, "\n"))
+		}
 	}
 
 	if f.env.IsCluster() { // a single server has no queue

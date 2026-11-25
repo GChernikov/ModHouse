@@ -3,8 +3,6 @@
 package engine_test
 
 import (
-	"fmt"
-	"slices"
 	"strings"
 	"testing"
 
@@ -95,105 +93,6 @@ func TestStatementsSentToTheServer(t *testing.T) {
 			t.Errorf("%s: %v", p, got)
 		}
 	}
-}
-
-// TestMarkerOnEveryHost: the marker of a statement reaches what a failed run is read
-// back from (docs/research/SERVER_FACTS.md, addendum of M2): query_log of every
-// host that ran it, with a failure as ExceptionWhileProcessing and nothing of a statement
-// never sent, and the entries of the distributed DDL queue. An ALTER of a replicated
-// table ON CLUSTER is run by one replica of each shard: on the others its row may be
-// missing. The database is a parameter: without the analyzer (25.5 under the profile
-// odd) currentDatabase() in the query of clusterAllReplicas is the remote default one.
-func TestMarkerOnEveryHost(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	const path = "reports/migrations/20260104000000_marked.sql"
-	f.fs[path] = file(f.env.SQL("CREATE TABLE IF NOT EXISTS m1@on (a UInt8) ENGINE = @replicated(m1) ORDER BY a;\n" +
-		"ALTER TABLE m1@on ADD COLUMN IF NOT EXISTS b UInt8;\nINSERT INTO m1 (a) VALUES (1);\n" +
-		"SELECT throwIf(1, 'marked boom');\nSELECT 2\n"))
-	topology := engine.Topology{Settings: map[string]string{"log_queries": "1"}}
-	logs := "system.query_log"
-	if f.env.IsCluster() {
-		topology.Cluster, topology.InsertQuorum = "{cluster}", 2
-		logs = "clusterAllReplicas('" + f.env.Cluster + "', system.query_log)"
-	}
-	run := engine.NewRunID()
-	if _, err := f.engine(t, engine.WithTopology(topology), engine.WithRunID(run)).Install(t.Context()); err == nil ||
-		!strings.Contains(err.Error(), "marked boom") {
-		t.Fatalf("install: %v", err)
-	}
-	f.exec(t, "SYSTEM FLUSH LOGS"+f.env.OnCluster())
-	rows, err := f.db.QueryContext(t.Context(), "SELECT JSONExtractUInt(log_comment, 'statement'), toString(type), "+
-		"is_initial_query, hostName(), toString(query_kind) FROM "+logs+" WHERE event_date >= yesterday() "+
-		"AND JSONExtractString(log_comment, 'database') = ? "+
-		"AND JSONExtractString(log_comment, 'run') = ? AND JSONExtractString(log_comment, 'file') = ? "+
-		"AND type != 'QueryStart'", dbName(t, f.db), run, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	hosts := map[string][]string{} // by statement and type
-	var log []string
-	for rows.Next() {
-		var (
-			n               uint64
-			typ, host, kind string
-			initial         uint8
-		)
-		if err := rows.Scan(&n, &typ, &initial, &host, &kind); err != nil {
-			t.Fatal(err)
-		}
-		key := fmt.Sprintf("%d %s", n, typ)
-		if !slices.Contains(hosts[key], host) {
-			hosts[key] = append(hosts[key], host)
-		}
-		log = append(log, fmt.Sprintf("%s initial=%d %s %s", key, initial, host, kind))
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	slices.Sort(log)
-	t.Logf("query_log:\n%s", strings.Join(log, "\n"))
-	all, shards := 1, 1
-	if f.env.IsCluster() {
-		all, shards = f.env.Replicas(), f.env.Shards
-	}
-	for key, least := range map[string]int{
-		"1 QueryFinish": all, "2 QueryFinish": shards, "3 QueryFinish": 1, "4 ExceptionWhileProcessing": 1,
-	} {
-		if len(hosts[key]) < least {
-			t.Errorf("%s on %d host(s), want at least %d: %v", key, len(hosts[key]), least, hosts[key])
-		}
-	}
-	for key := range hosts {
-		if strings.HasPrefix(key, "5 ") {
-			t.Errorf("statement 5, never sent, logged: %s", key)
-		}
-	}
-	if !f.env.IsCluster() {
-		return
-	}
-	var queued []string
-	qrows, err := f.db.QueryContext(t.Context(), "SELECT value FROM system.zookeeper WHERE path = ? "+
-		"AND position(value, ?) > 0 ORDER BY name", engine.DefaultDDLQueuePath,
-		`"run":"`+run+`","file":"`+path+`"`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer qrows.Close()
-	for qrows.Next() {
-		var v string
-		if err := qrows.Scan(&v); err != nil {
-			t.Fatal(err)
-		}
-		_, after, _ := strings.Cut(v, `"statement":`)
-		n, _, _ := strings.Cut(after, "}")
-		queued = append(queued, n)
-	}
-	if err := qrows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	want(t, "statements in the DDL queue", queued, []string{"1", "2"})
 }
 
 // TestMigrationEvents: a migration without statements is recorded as executed; the

@@ -888,10 +888,11 @@ runs on every release of the matrix (`TestOutputText`, `internal/modtest/testdat
 
 ## Addendum (2026-11-25): the marker of a statement on every host (M2)
 
-Asked on a 2×2 cluster of 26.10; `TestMarkerOnEveryHost` runs on every release and
+Asked on a 2×2 cluster of 26.10; `TestDeployFailureGuide` runs on every release and
 topology of the matrix. A migration of five statements: `CREATE TABLE … ON CLUSTER` of a
-`ReplicatedMergeTree`, `ALTER TABLE … ON CLUSTER … ADD COLUMN`, an `INSERT`, a `SELECT
-throwIf(1)`, a statement after it.
+`ReplicatedMergeTree`, an `INSERT`, `ALTER TABLE … ON CLUSTER … UPDATE` (a mutation that
+fails), a `SELECT throwIf(1)`, a statement after it; the first probe had `ADD COLUMN` in
+place of the `UPDATE`.
 
 - **The `log_comment` of the initial query reaches every host**: the queue entry keeps
   it in its settings, and the query each host runs from the queue (`is_initial_query =
