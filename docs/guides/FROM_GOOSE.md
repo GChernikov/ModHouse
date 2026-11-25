@@ -114,7 +114,7 @@ in `vars`.
 | `goose up` | `modhouse install` (also schema objects and the tail; `modhouse plan` shows it first) |
 | `goose up-by-one`, `up-to VERSION` | none: `install` applies everything pending |
 | `goose down` | `modhouse rollback` (the latest applied migration; `--module M`) |
-| `goose down-to VERSION` | `modhouse rollback --from NEXT`, NEXT the first applied version after VERSION: goose keeps VERSION, `--from` rolls back NEXT and newer of its module (`--across-modules` for every module) |
+| `goose down-to VERSION` | `modhouse rollback --to VERSION` (VERSION stays applied; every module, `--module M` for M and the modules that depend on it) |
 | `goose redo` | `modhouse reapply VERSION` (Down of the content as applied, then Up of the current file) |
 | `goose reset` | none |
 | `goose status`, `goose version` | `modhouse status` |

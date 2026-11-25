@@ -125,8 +125,9 @@ The steps above hold. In addition:
    or console can call modhouse instead:
    - list → `modhouse status --format json`
    - up → `modhouse install`
-   - down → `modhouse rollback [VERSION]` (`--across-modules` for tools that roll back
-     every newer version of the project, not just of one module)
+   - down → `modhouse rollback` (the latest applied migration) or `modhouse rollback --to
+     VERSION` (every version newer than VERSION; an endpoint that takes the version to
+     revert passes the one applied before it, from `status --format json`)
 
    Rollback needs `allow_rollback: true` and migrations with a Down section. The old
    tool's migrations are not in modhouse, so they cannot be rolled back through it.

@@ -290,8 +290,8 @@ Details:
   Migration-only modules need no `schema.lock`.
 - **Down roundtrip** (rule `down_roundtrip`, default level warning): for a module of
   the base whose migrations added since the base ref **all** have a Down section, their
-  Down sections run in database A as `rollback --from` the oldest of them would (newest
-  first, modules in reverse install order). The objects of such modules must then equal
+  Down sections run in database A, the oldest of them included (newest first, modules in
+  reverse install order; the module alone, not the modules that depend on it). The objects of such modules must then equal
   `schema/` of the base ref installed into a third database; then the migrations run
   again and must equal database B. A difference, or a Down or Up that fails, is a
   finding: a warning (`warning: down roundtrip: …`, JSON `roundtrip_warnings`), or with

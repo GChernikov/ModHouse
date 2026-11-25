@@ -93,7 +93,7 @@ func TestAdoptPrevious(t *testing.T) {
 	want(t, "aliases", aliases, []string{"V1", "V2", "-"})
 
 	// The migration the previous migrator applied rolls back by its Down section.
-	if _, err := f.engine(t).Rollback(t.Context(), 20260102000000); err != nil {
+	if _, err := f.engine(t).Rollback(t.Context(), 20260101000000); err != nil {
 		t.Fatal(err)
 	}
 	want(t, "name after rollback", f.usersHas(t, "name"), false)

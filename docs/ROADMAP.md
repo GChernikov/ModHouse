@@ -418,6 +418,7 @@ which makes the levels and codes of the rules a public contract.
       today). `install --to V` keeps V applied, and the bare `rollback V` read as "back to
       V" while it reverts V too. The guide FROM_GOOSE maps `goose down-to V` to it by
       mistake: goose keeps V, so the equivalent is `--from` with the version after V.
+      Revised by M3a (2026-11-25): `rollback --to V` keeps V, as `goose down-to`.
     - **Not taken:** `adopt --dry-run` (`plan --adopt` already shows it, and a plain adopt
       runs no SQL); `unlock` refusing a live lock (with `lock.ttl` of 1 h it is needed
       right after a crash, while the lock still looks alive); `MODHOUSE_BASE_REF` (the ref
@@ -958,6 +959,26 @@ changes before the release, while no released version has to stay compatible.
   - The auto-verify of today expects the objects of HEAD and would report those of later
     migrations as missing, so a partial run states in its result what was not verified.
   - `plan --to` and `--dry-run` show exactly what the run executes.
+  - **Decided 2026-11-25:** VERSION cuts the history of every selected module by time
+    (versions are unique timestamps; `--module` narrows), not the module of VERSION only.
+    A database past it is an error, not a no-op: it can be relaxed later without breaking
+    a pipeline. A module not installed is refused, the error names the installed ones
+    for `--module` (a module without migrations cannot be dated, and a bootstrap installs
+    the last version). With migrations left, the verification checks placement only
+    (`partly_verified`; where an object should be is taken from its schema file, guess
+    K11), because a later migration may create a missing object.
+  - **M3 done 2026-11-25** (ddfba22): `install --to`, `plan --to`, `target_refused`,
+    "Deploy in stages" in the playbook, `TestInstallTo` on both topologies.
+- **M3a. `rollback --to VERSION`, symmetric with `install --to` and `goose down-to`**
+  (decided 2026-11-25, revises the `--from` of M0). Every applied version newer than
+  VERSION, newest first, in every module; VERSION stays applied. `--module a,b` selects
+  those and the modules that depend on them (the reverse of `install`): a dependent's
+  newer migration may use what is rolled back. Nothing newer is a no-op; a version no
+  selected module has is `usage`. `--from` and `--across-modules` are gone: one model,
+  "`--to V` is the history as of V", in both directions. The check of a Down roundtrip
+  keeps rolling back one module from a version on, inside the engine.
+  - Not solved by it: rolling a stand back from a branch to `main` when `main` got
+    migrations with later timestamps after the branch; such a stand is rebuilt.
 - **M4. Guide: from db-migrator.go.** No converter in the code: `.up.sql` / `.down.sql`
   pairs into modhouse files, the original names as aliases, `adopt.previous`, a rehearsal
   on a copy of the database with a partly applied history. Its history table is a
@@ -1623,7 +1644,8 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M1 ✅ | Machine contract (before the release) | one JSON document for every outcome and command, stable error codes, four levels, `messages`, `MODHOUSE_FORMAT`, `--report json`, steps with an unknown outcome, a warning of applied migrations without a file ([v0.1 integration](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | a wrapper tells the causes apart by `code`, also with the connection cut mid-migration; stdout and stderr parse as JSON in every outcome; spec CLI updated; ci-local green |
 | T | Tests as files (before the release) | contracts, scenarios and tests of a migration as folders of SQL, CSV and JSONL compared as the server's text (over `http_url` with `wait_end_of_query`), `test --update`, `check consistency --update`, e2e of the binary on `testscript` ([T](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | `examples/shop` in the new format, with a tested backfill; a typo in a fixture, a wrong row, an unstable query and a wrong backfill fail clearly; the same results on every release of the matrix; specs updated; ci-local green |
 | M2 ✅ | Runs (before the release) | `run_id` in the journal and in the marker of every statement, a guide that reads a failed run from the server; no rollback by run | the queries of the guide find the failed statement of a failed `install` and its outcome per host, on both topologies; ci-local green |
-| M3 | `install --to` (before the release) | an installed module up to a version | `plan` and the run agree; later migrations do not run; bad states refused before any change; ci-local green |
+| M3 ✅ | `install --to` (before the release) | an installed module up to a version | `plan` and the run agree; later migrations do not run; bad states refused before any change; ci-local green |
+| M3a | `rollback --to` (before the release) | rollback symmetric with `install --to` and `goose down-to` | the target kept, every module, dependents with `--module`, no-op when nothing is newer; ci-local green |
 | M4 | Guide from db-migrator.go (before the release) | conversion, aliases, `adopt.previous`, rehearsal | the procedure run on a copy with a partly applied history |
 | M5 | CI reports (before the release) | `--report junit` / `gitlab-codequality`, `--format github` over the messages of M1 | the reports of a failing `modhouse check` pass their schemas and name the same findings as the JSON document; spec CLI updated; ci-local green |
 | M6 | Example for another project (before the release) | `examples/shop` becomes the example and `project: shop` runs its files; ClickHouse in compose, own config, `install` and the tests of an application, `lint`, `check consistency` and `install && test` as parallel jobs, an init container | `project: shop` green on the files of the example; walked through by hand on the release candidate: an application container reads the database after `install` |

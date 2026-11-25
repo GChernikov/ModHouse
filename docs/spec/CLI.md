@@ -120,7 +120,7 @@ not pass, so its code names the cause as for any command.
 | `migration_unchanged` | 2 | `reapply` of a migration whose statements did not change |
 | `schema_differs` | 2 | live objects differ from schema.lock |
 | `adopt_refused` | 2 | `adopt` cannot run: a precondition, missing objects, the history of the previous migrator, a module installed or without schema/ |
-| `rollback_refused` | 1 | `rollback` or `reapply` cannot run: not allowed here (`allow_rollback`), no state tables, nothing applied, the version not applied, no file or content of it |
+| `rollback_refused` | 1 | `rollback` or `reapply` cannot run: not allowed here (`allow_rollback`), no state tables, nothing applied, the version to reapply not applied, no file or content of it |
 | `no_down` | 2 | an applied version to roll back has no Down |
 | `target_refused` | 1 | `install --to` cannot reach the target: a fresh database, a selected module not installed, the module of the target past it |
 | `graph_invalid` | 2 | the object graph cannot order a fresh install |
@@ -167,7 +167,8 @@ Used by `plan`, `install`, `adopt`, `verify`, `status`, `test`, `check consisten
 | (none) | all modules |
 
 Dependencies of the selected modules are always included. `--module` and `--module-set`
-are mutually exclusive.
+are mutually exclusive. `rollback` takes `--module` too, with the modules that depend
+on the selected ones instead of their dependencies ([rollback](#rollback--v01)).
 
 `--skip-tag T` (repeatable): skip the schema objects tagged `T` (e.g. `external`; tags
 come from policies by kind / engine and from folder groups, CONFIG.md) and every object
@@ -325,7 +326,7 @@ modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-va
   pending and are not out of order (staged rollouts from one release, bisecting a
   failure, rehearsals of a takeover). Versions are timestamps unique in the project, so
   this is the history of every module as of VERSION; `--module` narrows it. It only goes
-  forward: on a stand, `rollback --from` goes back. Refused before any change:
+  forward: on a stand, `rollback --to` goes back. Refused before any change:
   - VERSION is no migration of a selected module (`usage`);
   - `target_refused`: the database is not managed (a first install, and an adopt,
     install the last version of the schema), a selected module is not installed (the
@@ -399,18 +400,20 @@ them is *done* (some of the aliases of a squash but not all: exit 2 before any c
 ## rollback — v0.1
 
 ```
-modhouse rollback [--from VERSION] [--module M] [--across-modules] [--dry-run [--show-values]] [--no-lock] [--format text|json]
+modhouse rollback [--to VERSION] [--module a,b] [--dry-run [--show-values]] [--no-lock] [--format text|json]
 ```
 
-- With `--from VERSION`: rolls back VERSION **and every newer applied version of the
-  same module**, newest first: VERSION is not kept (unlike `install --to`, which keeps
-  it and goes forward only). The module
-  is inferred from VERSION (versions are globally unique); `--module` is only a
-  cross-check.
-- With `--from VERSION --across-modules`: rolls back every applied version ≥ VERSION in
-  **all** modules, newest first. VERSION itself must be applied (exit 1 otherwise).
-- Without `--from`: rolls back the most recently applied migration (latest applying
-  event), across all modules or within `--module`.
+- With `--to VERSION`: rolls back **every applied version newer than VERSION**, newest
+  first; VERSION stays applied, as with `goose down-to` and `install --to`. Versions are
+  timestamps unique in the project, so this is the history of every module as of
+  VERSION. VERSION must be a migration of the selected modules, applied or with a file
+  (`usage` otherwise); nothing newer applied is a no-op. It does not apply what is
+  pending below VERSION: that is `install --to VERSION`.
+- Without `--to`: rolls back the most recently applied migration (latest applying
+  event), as `goose down`.
+- Modules: every module of the journal; `--module a,b` selects these **and the modules
+  that depend on them** (the reverse of `install`, which adds the dependencies): a
+  dependent's newer migration may use what is rolled back.
 - Runs the `Down` section of each migration **as applied** (`content` in
   `modhouse_versions`), writes a `rollback` event per version (STATE_TABLES.md). Rows are
   never deleted.
@@ -419,9 +422,9 @@ modhouse rollback [--from VERSION] [--module M] [--across-modules] [--dry-run [-
   lists the versions.
 - After a rollback the versions are pending again; `install` re-applies them.
 - Allowed only when `allow_rollback: true` (CONFIG.md), otherwise exit 1.
-- The semantics (that version and newer; without a version, the last one) match the
-  "down" endpoints of common migration tools, so an admin API can call modhouse
-  ([MIGRATING.md](../guides/MIGRATING.md#from-another-migration-tool)).
+- An admin API whose "down" endpoint takes the version to revert passes the version
+  applied before it ([MIGRATING.md](../guides/MIGRATING.md#from-another-migration-tool);
+  `status --format json` lists the applied versions).
 
 ## reapply — v0.1
 

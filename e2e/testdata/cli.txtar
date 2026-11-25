@@ -71,9 +71,12 @@ modhouse reapply 20260601000000
 stdout 'apply shop/migrations/20260601000000_add_status.sql'
 sql 'SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ''orders'' AND name IN (''status'', ''note'') ORDER BY name'
 stdout '^note\nstatus$'
-modhouse rollback --from 20260102000000 --across-modules --dry-run
-stdout 'rollback shop/20260601000000_add_status.sql'
-stdout 'rollback reports/20260102000000_daily.sql'
+# --module shop selects reports too, which depends on it: 20260102000000 is its migration.
+modhouse rollback --module shop --to 20260102000000 --dry-run
+stdout '^rollback shop/20260601000000_add_status.sql$'
+! stdout daily
+modhouse rollback --to 20260601000000
+stdout 'nothing to roll back'
 
 # install --to: a migration after the target does not run, and the verification says
 # what it left out.

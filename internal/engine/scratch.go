@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/state"
 )
 
 // InstallScratch installs the selected modules (with their dependencies) into the
@@ -104,8 +105,25 @@ func (o overrideVar) LookupVar(name string) (string, bool) {
 	return o.VarSource.LookupVar(name)
 }
 
+// rollbackFrom rolls back the applied versions of module from version on, newest first,
+// whatever allow_rollback says: the versions of one module, not those of its dependents
+// (Rollback).
+func (e *Engine) rollbackFrom(ctx context.Context, module string, version int64, opts []RunOption) error {
+	r, err := e.begin(ctx, opts, unvalidated)
+	if err != nil {
+		return err
+	}
+	_, err = r.rollback(ctx, func(j state.Journal) ([]appliedVersion, error) {
+		return slices.DeleteFunc(applied(j), func(a appliedVersion) bool {
+			return a.module != module || a.event.Version < version
+		}), nil
+	})
+
+	return err
+}
+
 // DownUp runs, in a scratch database InstallScratch filled, the Down sections of the
-// migrations of each module from its version (rollback --from; modules in reverse
+// migrations of each module from its version, that version included (modules in reverse
 // install order), calls afterDown, then installs again so that those migrations run
 // once more (check consistency, rule down_roundtrip). A failed Down or Up is returned
 // as a *RoundtripError.
@@ -116,7 +134,6 @@ func (e *Engine) DownUp(ctx context.Context, from map[string]int64, afterDown fu
 	if err != nil {
 		return err
 	}
-	head.opts.allowRollback = true
 	p, err := head.Load()
 	if err != nil {
 		return err
@@ -130,7 +147,7 @@ func (e *Engine) DownUp(ctx context.Context, from map[string]int64, afterDown fu
 		if !ok {
 			continue
 		}
-		if _, err := head.Rollback(ctx, v, append(slices.Clone(opts), Modules(m), NoLock())...); err != nil {
+		if err := head.rollbackFrom(ctx, m, v, append(slices.Clone(opts), Modules(m), NoLock())); err != nil {
 			return &RoundtripError{Step: "Down", Module: m, Err: err}
 		}
 	}

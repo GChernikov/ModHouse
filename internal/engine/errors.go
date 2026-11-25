@@ -233,8 +233,7 @@ func (e *UnchangedMigrationError) Error() string {
 // Code is the code of the error (errcode).
 func (*UnchangedMigrationError) Code() string { return "migration_unchanged" }
 
-// NotAppliedError is returned by Rollback and Reapply for a version that is not
-// applied.
+// NotAppliedError is returned by Reapply for a version that is not applied.
 type NotAppliedError struct {
 	Version int64
 	Module  string // set when the version is applied in another module than requested
@@ -278,8 +277,8 @@ func (e *MissingFileError) Error() string {
 // Code is the code of the error (errcode).
 func (*MissingFileError) Code() string { return codeRollbackRefused }
 
-// UnknownTargetError is returned by Plan and Install with To for a version that is no
-// migration of the selected modules.
+// UnknownTargetError is returned by Plan and Install with To, and by Rollback, for a
+// version that is no migration of the selected modules.
 type UnknownTargetError struct {
 	Version int64
 }

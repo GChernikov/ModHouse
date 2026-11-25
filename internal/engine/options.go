@@ -369,7 +369,6 @@ type runOptions struct {
 	allowOutOfOrder bool
 	to              int64
 	noLock          bool
-	acrossModules   bool
 	noVerify        bool
 	objects         []string
 	owners          map[string]string
@@ -442,10 +441,6 @@ func To(version int64) RunOption { return func(o *runOptions) { o.to = version }
 
 // NoLock skips the Keeper lock for this run.
 func NoLock() RunOption { return func(o *runOptions) { o.noLock = true } }
-
-// AcrossModules makes Rollback with a version roll back every applied version at or
-// above it in all modules.
-func AcrossModules() RunOption { return func(o *runOptions) { o.acrossModules = true } }
 
 // NoVerify skips the verification after Install and Adopt.
 func NoVerify() RunOption { return func(o *runOptions) { o.noVerify = true } }

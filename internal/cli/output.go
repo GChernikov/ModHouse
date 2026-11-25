@@ -169,6 +169,9 @@ func printFiles(w io.Writer, files []*engine.FilePlan, sql shownSQL, always bool
 }
 
 func printRollback(w io.Writer, steps []*engine.RollbackStep, sql shownSQL) {
+	if len(steps) == 0 {
+		fprintf(w, "nothing to roll back\n")
+	}
 	for _, s := range steps {
 		fprintf(w, "rollback %s/%s\n", s.Module, s.File)
 		if sql != nil {

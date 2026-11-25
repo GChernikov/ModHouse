@@ -39,7 +39,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Timeouts | `connection.dial_timeout` 5s; `test --timeout` 10m per module; scratch cleanup 2m; no statement timeout by default |
 | `schema dump` | an object keeps its file, a new one goes to the root of `schema/`; `schema refresh`: a changed object is the statement that defined it, with its placeholders ([Schema refresh](#schema-refresh)); a live database: built-in transforms on the tokens, `dump.replace` rules optional (deprecated) |
 | `.inner*` tables | excluded from consistency, `diff`, `verify` extras |
-| Rollback scope | per module by default; `--across-modules` for one global order across modules |
+| Rollback scope | `rollback --to V`: every version newer than V in every module, newest first, V kept (as `goose down-to`, symmetric with `install --to`); `--module` adds the modules that depend on the selected ones |
 | Module selection | `--module` list, may be built from env (empty items ignored) — v0.1; `module_sets` — v0.2 |
 | First adoption | inside the repository of an existing service (`dwh/`), flow unchanged; modhouse makes no assumption about where modules live |
 | Edited applied migration | error (checksum mismatch); `install` refuses |

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/gchernikov/modhouse/internal/graph"
 	"github.com/gchernikov/modhouse/internal/runner"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -13,15 +14,16 @@ import (
 )
 
 // Rollback runs the Down sections of applied migrations as applied (the content in
-// the journal) and records rollback events (docs/spec/CLI.md, "rollback"):
+// the journal) and records rollback events (docs/spec/CLI.md, "rollback"), in the
+// modules of the journal or, with Modules, in those and the modules that depend on them:
 //
-//   - version > 0: that version and every newer applied version of its module (with
-//     AcrossModules: of all modules), newest first; Modules is only a cross-check;
-//   - version 0: the most recently applied migration (within Modules if given).
+//   - to > 0: every applied version newer than to, newest first; to is kept (it must be a
+//     migration of those modules, applied or with a file); nothing newer is a no-op;
+//   - to 0: the most recently applied migration.
 //
 // A version without Down stops the rollback before anything runs. Requires
 // WithAllowRollback(true).
-func (e *Engine) Rollback(ctx context.Context, version int64, opts ...RunOption) (*RollbackPlan, error) {
+func (e *Engine) Rollback(ctx context.Context, to int64, opts ...RunOption) (*RollbackPlan, error) {
 	if !e.opts.allowRollback {
 		return nil, ErrRollbackNotAllowed
 	}
@@ -29,7 +31,14 @@ func (e *Engine) Rollback(ctx context.Context, version int64, opts ...RunOption)
 	if err != nil {
 		return nil, err
 	}
-	plan := func(ctx context.Context) (*RollbackPlan, error) { return r.planRollback(ctx, version) }
+
+	return r.rollback(ctx, func(j state.Journal) ([]appliedVersion, error) { return r.rollbackTargets(j, to) })
+}
+
+// rollback rolls back the applied versions targets selects from the journal.
+func (r *run) rollback(ctx context.Context, targets func(state.Journal) ([]appliedVersion, error),
+) (*RollbackPlan, error) {
+	plan := func(ctx context.Context) (*RollbackPlan, error) { return r.planRollback(ctx, targets) }
 	scripts := func(plan *RollbackPlan) []script {
 		out := make([]script, 0, len(plan.Steps))
 		for _, s := range plan.Steps {
@@ -62,6 +71,9 @@ func lockedRun[P any](ctx context.Context, r *run, plan func(context.Context) (P
 	p, err := plan(ctx)
 	if err != nil || r.ro.dryRun {
 		return p, err
+	}
+	if e, ok := any(p).(interface{ Empty() bool }); ok && e.Empty() {
+		return p, nil
 	}
 	if err := r.preflight(ctx, scripts(p), nil); err != nil {
 		return zero, err
@@ -135,20 +147,19 @@ func (r *run) findApplied(all []appliedVersion, version int64) (appliedVersion, 
 	return all[i], nil
 }
 
-func (r *run) planRollback(ctx context.Context, version int64) (*RollbackPlan, error) {
+func (r *run) planRollback(ctx context.Context, selectTargets func(state.Journal) ([]appliedVersion, error),
+) (*RollbackPlan, error) {
 	j, err := r.managedJournal(ctx)
 	if err != nil {
 		return nil, err
 	}
-	all := applied(j)
-
-	targets, err := r.rollbackTargets(all, version)
+	targets, err := selectTargets(j)
 	if err != nil {
 		return nil, err
 	}
 	slices.SortFunc(targets, func(a, b appliedVersion) int { return cmp.Compare(b.event.Version, a.event.Version) })
 
-	plan := &RollbackPlan{}
+	plan := &RollbackPlan{Steps: []*RollbackStep{}}
 	var noDown []string
 	for _, t := range targets {
 		step, ok, err := r.rollbackStep(ctx, t)
@@ -168,35 +179,37 @@ func (r *run) planRollback(ctx context.Context, version int64) (*RollbackPlan, e
 }
 
 // rollbackTargets selects the versions to roll back (see Rollback).
-func (r *run) rollbackTargets(all []appliedVersion, version int64) ([]appliedVersion, error) {
-	if version > 0 {
-		found, err := r.findApplied(all, version)
-		if err != nil {
-			return nil, err
-		}
-		var out []appliedVersion
-		for _, a := range all {
-			if a.event.Version >= version && (r.ro.acrossModules || a.module == found.module) {
-				out = append(out, a)
+func (r *run) rollbackTargets(j state.Journal, to int64) ([]appliedVersion, error) {
+	var selected map[string]bool // nil: every module of the journal
+	if len(r.ro.modules) > 0 {
+		selected = graph.Modules(r.p).Dependents(r.ro.modules...)
+	}
+	in := func(module string) bool { return selected == nil || selected[module] }
+	all := slices.DeleteFunc(applied(j), func(a appliedVersion) bool { return !in(a.module) })
+	if to == 0 {
+		var last *appliedVersion
+		for i, a := range all {
+			if last == nil || a.event.EventAt.After(last.event.EventAt) {
+				last = &all[i]
 			}
 		}
-
-		return out, nil
-	}
-	var last *appliedVersion
-	for i, a := range all {
-		if len(r.ro.modules) > 0 && !slices.Contains(r.ro.modules, a.module) {
-			continue
+		if last == nil {
+			return nil, ErrNothingToRollBack
 		}
-		if last == nil || a.event.EventAt.After(last.event.EventAt) {
-			last = &all[i]
-		}
+
+		return []appliedVersion{*last}, nil
 	}
-	if last == nil {
-		return nil, ErrNothingToRollBack
+	known := slices.ContainsFunc(all, func(a appliedVersion) bool { return a.event.Version == to })
+	for _, m := range r.p.Modules {
+		known = known || in(m.Name) && slices.ContainsFunc(m.Migrations, func(mig *Migration) bool {
+			return mig.Version == to
+		})
+	}
+	if !known {
+		return nil, &UnknownTargetError{Version: to}
 	}
 
-	return []appliedVersion{*last}, nil
+	return slices.DeleteFunc(all, func(a appliedVersion) bool { return a.event.Version <= to }), nil
 }
 
 // rollbackStep loads the applied content of a version; ok is false without Down.

@@ -93,7 +93,7 @@ func TestErrors(t *testing.T) {
 		"no connection":  {[]string{"--config", cfg, "--dsn", "", "status"}, 1, "no connection"},
 		"bad log level":  {[]string{"--config", cfg, "--log-level", "loud", "lint"}, 1, "log-level"},
 		"level offset":   {[]string{"--config", cfg, "--log-level", "info+2", "lint"}, 1, "log-level"},
-		"bad version":    {[]string{"--config", cfg, "rollback", "--from", "abc"}, 1, "invalid version"},
+		"bad version":    {[]string{"--config", cfg, "rollback", "--to", "abc"}, 1, "invalid version"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("MODHOUSE_DSN", "")

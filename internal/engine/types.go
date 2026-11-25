@@ -283,6 +283,9 @@ type RollbackPlan struct {
 	Steps []*RollbackStep `json:"steps"`
 }
 
+// Empty reports whether nothing is rolled back.
+func (p *RollbackPlan) Empty() bool { return len(p.Steps) == 0 }
+
 // RollbackStep is one version to roll back. SQL is the prepared content as applied;
 // its Down section runs. Source is the content as applied, placeholders as written.
 type RollbackStep struct {

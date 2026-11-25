@@ -124,6 +124,24 @@ func (g Graph) Closure(nodes ...string) map[string]bool {
 	return seen
 }
 
+// Dependents returns the given nodes and all the nodes that depend on them,
+// transitively (unknown nodes are ignored), as a set.
+func (g Graph) Dependents(nodes ...string) map[string]bool {
+	reverse := make(Graph, len(g))
+	for n, deps := range g {
+		if _, ok := reverse[n]; !ok {
+			reverse[n] = nil
+		}
+		for _, d := range deps {
+			if _, ok := g[d]; ok {
+				reverse[d] = append(reverse[d], n)
+			}
+		}
+	}
+
+	return reverse.Closure(nodes...)
+}
+
 // cycles finds dependency cycles by DFS in name order; each cycle is reported once,
 // rotated to start at its smallest node.
 func (g Graph) cycles() [][]string {

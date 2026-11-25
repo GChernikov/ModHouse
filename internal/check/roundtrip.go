@@ -18,10 +18,10 @@ import (
 const ruleRoundtrip = "down_roundtrip"
 
 // roundtripFrom returns, for every installed module of the base whose migrations added
-// since the base all have Down, the oldest of them: rollback --from it returns the
-// module to the base. A module with a new migration without Down, or new in HEAD (it is
-// installed from its schema files, its migrations do not run), is left out: Down is
-// not required.
+// since the base all have Down, the oldest of them: rolling back from it, that one
+// included, returns the module to the base (engine.DownUp). A module with a new
+// migration without Down, or new in HEAD (it is installed from its schema files, its
+// migrations do not run), is left out: Down is not required.
 func roundtripFrom(head *engine.Engine, base fs.FS, opts []engine.Option, installed []string,
 ) (map[string]int64, error) {
 	hp, err := head.Load()

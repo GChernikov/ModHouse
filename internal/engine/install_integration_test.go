@@ -540,11 +540,17 @@ func TestRollbackAndReapply(t *testing.T) {
 		t.Fatal("daily not re-applied")
 	}
 
-	// Recorded by bootstrap, content without Down.
-	_, err = f.engine(t).Rollback(ctx, 20260101000000)
+	// A version without Down stops the rollback before anything runs.
+	f.fs["reports/migrations/20260104000000_kept.sql"] = f.sql("CREATE TABLE IF NOT EXISTS kept%s (d Date) " +
+		"ENGINE = MergeTree ORDER BY d")
+	install(t, f.engine(t))
+	_, err = f.engine(t).Rollback(ctx, 20260102000000)
 	var noDown *engine.NoDownError
-	if !errors.As(err, &noDown) {
+	if !errors.As(err, &noDown) || !slices.Equal(noDown.Versions, []string{"reports/20260104000000_kept.sql"}) {
 		t.Fatalf("want NoDownError, got %v", err)
+	}
+	if !slices.Contains(f.tables(t), "daily") {
+		t.Fatal("daily rolled back by a refused rollback")
 	}
 
 	f.fs["core/migrations/20260102000000_name.sql"] = f.sql(
@@ -562,6 +568,47 @@ func TestRollbackAndReapply(t *testing.T) {
 	})
 	if p := install(t, f.engine(t)); !p.Empty() {
 		t.Fatalf("install after reapply is not a no-op: %+v", p)
+	}
+}
+
+// rollback --to (docs/spec/CLI.md, "rollback"): every applied version newer than the
+// target, newest first, in every module; --module selects the module and the modules
+// that depend on it; the target stays applied; nothing newer is a no-op.
+func TestRollbackTo(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	install(t, f.engine(t))
+	f.fs["core/migrations/20260104000000_email.sql"] = f.sql("ALTER TABLE users%s ADD COLUMN IF NOT EXISTS email " +
+		"String\n-- +modhouse down\nALTER TABLE users%[1]s DROP COLUMN IF EXISTS email")
+	f.fs["reports/migrations/20260105000000_weekly.sql"] = f.sql("CREATE TABLE IF NOT EXISTS weekly%s (d Date) " +
+		"ENGINE = MergeTree ORDER BY d\n-- +modhouse down\nDROP TABLE IF EXISTS weekly%[1]s SYNC")
+	install(t, f.engine(t))
+	steps := func(t *testing.T, to int64, opts ...engine.RunOption) []string {
+		t.Helper()
+		p, err := f.engine(t).Rollback(t.Context(), to, opts...)
+		if err != nil {
+			t.Fatalf("rollback --to %d: %v", to, err)
+		}
+		out := make([]string, 0, len(p.Steps))
+		for _, s := range p.Steps {
+			out = append(out, s.Module+"/"+s.File)
+		}
+
+		return out
+	}
+
+	want(t, "every module", steps(t, 20260103000000, engine.DryRun()),
+		[]string{"reports/20260105000000_weekly.sql", "core/20260104000000_email.sql"})
+	want(t, "core and what depends on it", steps(t, 20260104000000, engine.Modules("core")),
+		[]string{"reports/20260105000000_weekly.sql"})
+	if slices.Contains(f.tables(t), "weekly") || !f.usersHas(t, "email") {
+		t.Fatalf("weekly not rolled back or email rolled back: %v", f.tables(t))
+	}
+	want(t, "nothing newer", steps(t, 20260105000000), []string{})
+	want(t, "reports only", steps(t, 20260103000000, engine.Modules("reports")), []string{})
+	want(t, "the rest", steps(t, 20260103000000), []string{"core/20260104000000_email.sql"})
+	if f.usersHas(t, "email") {
+		t.Fatal("email not rolled back")
 	}
 }
 
@@ -705,8 +752,8 @@ func TestRollbackWithoutVars(t *testing.T) {
 }
 
 // TestRollbackRefusals: rollback and reapply refuse, before anything runs, a database
-// without state, a version that is not applied or applied in a module not selected, a
-// module with nothing applied and a version whose file is gone (reapply).
+// without state, a version no selected module has, a module with nothing applied, a
+// version that is not applied and a version whose file is gone (reapply).
 func TestRollbackRefusals(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -725,11 +772,12 @@ func TestRollbackRefusals(t *testing.T) {
 
 	install(t, f.engine(t))
 	events := f.events(t)
-	var notApplied *engine.NotAppliedError
+	var unknown *engine.UnknownTargetError
 	_, err = f.engine(t).Rollback(ctx, 20990101000000)
-	refused("unknown version", err, &notApplied, "version 20990101000000 is not applied")
-	_, err = f.engine(t).Rollback(ctx, 20260103000000, engine.Modules("core"))
-	refused("another module", err, &notApplied, `applied in module "reports"`)
+	refused("unknown version", err, &unknown, "version 20990101000000 is no migration of the selected modules")
+	_, err = f.engine(t).Rollback(ctx, 20260101000000, engine.Modules("reports"))
+	refused("a version of a module not selected", err, &unknown, "version 20260101000000")
+	var notApplied *engine.NotAppliedError
 	_, err = f.engine(t).Reapply(ctx, 0)
 	refused("reapply without a version", err, &notApplied, "version 0 is not applied")
 	if _, err = f.engine(t).Rollback(ctx, 0, engine.Modules("extra")); !errors.Is(err, engine.ErrNothingToRollBack) {

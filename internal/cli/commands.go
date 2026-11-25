@@ -199,32 +199,29 @@ func (a *app) adoptCommand() *cobra.Command {
 
 func (a *app) rollbackCommand() *cobra.Command {
 	var (
-		module, from                       string
-		across, dryRun, noLock, showValues bool
+		sel                        selection
+		to                         string
+		dryRun, noLock, showValues bool
 	)
 	cmd := &cobra.Command{
-		Use:   "rollback [--from VERSION]",
-		Short: "Roll back VERSION and the newer versions of its module (default: the latest applied migration)",
+		Use:   "rollback [--to VERSION]",
+		Short: "Roll back the versions newer than VERSION (default: the latest applied migration)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var version int64
-			if from != "" {
-				v, err := parseVersion(from)
+			if to != "" {
+				v, err := parseVersion(to)
 				if err != nil {
 					return err
 				}
 				version = v
-			}
-			if across && version == 0 {
-				return fmt.Errorf("%w: --across-modules needs --from VERSION", errUsage)
 			}
 			eng, done, err := a.engine(cmd.Context(), true)
 			if err != nil {
 				return err
 			}
 			defer done()
-			opts := []engine.RunOption{engine.Modules(module)}
-			opts = appendIf(opts, across, engine.AcrossModules())
+			opts := []engine.RunOption{engine.Modules(sel.modules...)}
 			opts = appendIf(opts, dryRun, engine.DryRun())
 			opts = appendIf(opts, noLock, engine.NoLock())
 			p, err := eng.Rollback(cmd.Context(), version, opts...)
@@ -238,9 +235,9 @@ func (a *app) rollbackCommand() *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&from, "from", "", "roll back this version and the newer ones of its module (it is rolled back too)")
-	f.StringVar(&module, "module", "", "module of VERSION (cross-check) or of the latest migration")
-	f.BoolVar(&across, "across-modules", false, "roll back every applied version >= VERSION in all modules")
+	f.StringVar(&to, "to", "", "roll back every applied version newer than this one, which stays applied")
+	f.StringSliceVar(&sel.modules, "module", nil,
+		"these modules and the modules that depend on them (comma-separated); default all")
 	f.BoolVar(&dryRun, "dry-run", false, "print what would be rolled back")
 	f.BoolVar(&noLock, "no-lock", false, "do not take the Keeper lock")
 	addShowValues(cmd, &showValues)

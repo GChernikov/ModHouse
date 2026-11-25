@@ -68,4 +68,8 @@ func TestClosure(t *testing.T) {
 	if want := map[string]bool{"a": true, "b": true, "c": true}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
+	got = g.Dependents("b", "nope")
+	if want := map[string]bool{"b": true, "c": true}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("dependents: got %v, want %v", got, want)
+	}
 }
