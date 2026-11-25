@@ -1113,6 +1113,11 @@ changes before the release, while no released version has to stay compatible.
     the corpus on 26.3 replicated (26.8+ refuses the schema itself).
   - Not covered: streams (Kafka) in a `Replicated` database (no consumer, no schema of
     the corpus has one).
+  - **Stage M7 done 2026-11-25** (42831a7, 54e819f): `ci-full` green on all 19
+    environments at the first run; the replicated environments 110 s each, GitLab in the
+    corpus 279 s. Found on the way: an install with a replica down failed on the reads
+    of every replica (`clusterAllReplicas`), now skipping an unreachable one in this
+    mode (`TestReplicaDown`).
 
 ### v0.1 final passes — hardening and refactoring (before the v0.1.0 release)
 
@@ -1717,7 +1722,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M5 → v0.2 | CI reports (back to v0.2, 2026-11-25) | for v0.1 a `jq` recipe over the JSON document (TESTING.md); the formats of their own after the release | — |
 | M6 ✅ | `examples/starter` (before the release) | the smallest recommended project: two modules, tests, CI files for GitHub and GitLab, its README walkthrough run by the CI | the walkthrough green on every single-server environment and in `project: examples`; the CI files parsed by `go test .`; ci-local green |
 | M6a ✅ | History of the shop (before the release) | the templates of the playbook as migrations of `examples/shop`, the playbook showing the files, every migration down and up in `project: examples` | the whole history rolled back and installed again equals a fresh install; the marked blocks equal the files; ci-local green |
-| M7 | Databases with engine `Replicated` (before the release) | `topology.mode: replicated`, files without `ON CLUSTER`, one journal for all shards, a scratch database of the same engine, unfinished DDL from the log of the database, every object on every replica ([M7](#v01-replicated-databases-before-the-v010-release)) | the whole cycle on 2 × 2 from different shards, a replica down, concurrent runs; two new environments; specs updated; ci-local green |
+| M7 | Databases with engine `Replicated` ✅ | `topology.mode: replicated`, files without `ON CLUSTER`, one journal for all shards, a scratch database of the same engine, unfinished DDL from the log of the database, every object on every replica ([M7](#v01-replicated-databases-before-the-v010-release)) | the whole cycle on 2 × 2 from different shards, a replica down, concurrent runs; two new environments; specs updated; ci-local green |
 | H16 | Final hardening (before the release) | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M7 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
 | RF | Refactoring (before the release) | review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; adoption rehearsal and ci-local green |
 | S | Documentation site (before the release) | a landing page and pages of documentation, in English, built in CI from the Markdown of the repository: the flow, CI, features, audience, modules and layers, an example database, commands, rules, FAQ, the three ways to start, comparison, tested versions, cluster and non-cluster mode ([S](#v01-documentation-site-before-the-v010-release)) | every section present and matching the code of the release candidate; commands, rules and versions are generated from the code; no text kept in two places; deny-list check passes |
