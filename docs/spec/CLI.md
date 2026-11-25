@@ -69,7 +69,7 @@ without a command) and shell completion print text of their own.
   codes"), `message` (its text, the values of variables hidden), `hint` for an exception
   of the server with a known code, `clickhouse_code` of that exception, and where known
   `module`, `version`, `file`, `statement` (index from 1) and `line` (empty fields
-  omitted).
+  omitted). A `file`, here and in `messages`, is relative to `modules_dir`.
 - `messages`: every finding and warning of the run, each `{level, code, message}` with,
   where known, `module`, `object`, `file`, `line` and other attributes in `attrs`, in this
   order: the warnings of the run ("Warning codes"; listed whatever `--log-level`, which

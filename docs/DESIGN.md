@@ -897,8 +897,9 @@ zones 2 and 3 is exercised there. Run zone 2 on the ClickHouse release of produc
 and on the target release before an upgrade: newer releases refuse some `CREATE`s older
 ones accepted (SOURCE_INSIGHTS E; the corpus met it: umami on 26.8).
 
-Results in the consuming repository (ROADMAP, M5): JUnit (`--report junit=PATH`), GitLab
-Code Quality (`--report gitlab-codequality=PATH`), GitHub annotations (`--format github`);
-a markdown plan posted by the pipeline (v0.2). modhouse needs no CI tokens. Cluster-topology projects use a
+Results in the consuming repository: the JSON document is the one machine format; a
+pipeline turns its `messages` into GitLab Code Quality or GitHub annotations with `jq`
+(TESTING.md, "Findings in the merge request"). Formats of their own (JUnit, Code
+Quality, GitHub) and a markdown plan are v0.2 (ROADMAP, M5). modhouse needs no CI tokens. Cluster-topology projects use a
 "cluster of one" ClickHouse with macros and embedded Keeper in CI; `modhouse init` and
 the examples ship this config.

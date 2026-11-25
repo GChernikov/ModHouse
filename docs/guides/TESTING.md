@@ -209,6 +209,62 @@ jobs:
 GitLab CI is the same command in one job with a Docker service, and
 `BASE=$CI_MERGE_REQUEST_DIFF_BASE_SHA`.
 
+### Findings in the merge request
+
+modhouse writes text and its JSON document (CLI.md, "Output"); `--report json=PATH`
+writes the document on a failure too. Its `messages` carry the level, code, file and
+line of every finding, which `jq` turns into the formats a CI shows on the lines of a
+change. `$dir` is `modules_dir` from the root of the repository: the `file` of a
+message is relative to `modules_dir`.
+
+GitLab Code Quality, `codequality.jq`:
+
+```jq
+[.messages[] | select(.file) | {
+  description: .message, check_name: .code,
+  severity: ({error: "major", warning: "minor"}[.level] // "info"),
+  fingerprint: ([.code, .file, .line, .message] | map(tostring) | join("|") | @base64),
+  location: {path: ($dir + .file), lines: {begin: (.line // 1)}}
+}]
+```
+
+```yaml
+schema:
+  script:
+    - modhouse check --base-ref "$BASE" --report json=modhouse.json || rc=$?
+    - jq --arg dir modules/ -f codequality.jq modhouse.json > codequality.json
+    - exit ${rc:-0}
+  artifacts:
+    when: always
+    reports: {codequality: codequality.json}
+```
+
+GitHub annotations, `annotations.jq`:
+
+```jq
+def esc: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
+def prop: esc | gsub(":"; "%3A") | gsub(","; "%2C");
+.messages[] | select(.level != "info")
+| "::\(.level) " + ([if .file then "file=\($dir + .file | prop)" else empty end,
+                     if .line then "line=\(.line)" else empty end,
+                     "title=\(.code | prop)"] | join(",")) + "::" + (.message | esc)
+```
+
+```yaml
+      - run: modhouse check --base-ref "$BASE" --report json=modhouse.json
+      - if: always()
+        run: jq -r --arg dir modules/ -f annotations.jq modhouse.json
+```
+
+- A finding without a file (a difference of `check consistency`, of `verify`, the final
+  error) is no Code Quality entry and an annotation without a line; all of them stay
+  in the log and the document.
+- The fingerprint has the line: two equal findings in one file stay two, and a finding
+  whose line moved counts as new.
+- GitHub shows a limited number of annotations per step and job; the rest are in the
+  log.
+- Results of tests stay in the log and the document: there is no JUnit report.
+
 ## Before a deploy
 
 Against the target environment, read-only (no `test_environment` needed):
