@@ -42,7 +42,14 @@ func reportMessages(result any) []message {
 		return out
 	case *engine.DiffReport:
 		return diffMessages(r)
-	case *engine.Plan, *engine.Status:
+	case *engine.Plan:
+		out := withoutFileMessages(r)
+		if r.PartlyVerified {
+			out = append(out, message{Level: levelWarning, Code: "partly_verified", Message: partlyVerifiedText(r)})
+		}
+
+		return out
+	case *engine.Status:
 		return withoutFileMessages(r)
 	case *check.ProjectReport:
 		return checkMessages(r)

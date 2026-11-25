@@ -407,6 +407,32 @@ object (`RENAME TABLE a TO b`) moves to `b.sql` in the folder of `a.sql`. A Down
 section that recreates a dropped table cannot bring its data back. Leave Down out
 rather than promise a rollback that loses data.
 
+## Deploy in stages
+
+A release that replaces a column needs the application in between: add and fill the new
+column, deploy the application that reads it, then drop the old one. `install --to`
+runs the migrations of one release in steps:
+
+```sh
+modhouse plan --to 20260310120000      # what the first step runs
+modhouse install --to 20260310120000   # add and fill status_code
+# deploy the application that reads status_code
+modhouse install                       # the rest: drop status
+```
+
+The target is a version of a migration file. Every selected module goes as far as that
+version (the history of the project as of it); `--module` narrows the run. Each module
+must be installed: the error names the installed ones to select. The run only goes
+forward: a database past the target is refused. After a step with migrations left, the
+verification checks where the present objects are, not that every object exists, and
+says so. A mutation queued by a backfill runs after `install` returns: wait for it
+(`system.mutations`) before the step that drops what it reads.
+
+The same command walks a stand migration by migration to find the one that breaks a
+test. A migration that refers to an object a later migration of a module it depends on
+creates (the timestamps of two branches merged out of order) passes a full install,
+where the dependency goes first and whole, but fails at a target between the two.
+
 ## If a deploy fails
 
 A failed `install` leaves its migration pending with a `failed` event, or `unknown`

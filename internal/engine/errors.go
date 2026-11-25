@@ -278,6 +278,54 @@ func (e *MissingFileError) Error() string {
 // Code is the code of the error (errcode).
 func (*MissingFileError) Code() string { return codeRollbackRefused }
 
+// UnknownTargetError is returned by Plan and Install with To for a version that is no
+// migration of the selected modules.
+type UnknownTargetError struct {
+	Version int64
+}
+
+func (e *UnknownTargetError) Error() string {
+	return fmt.Sprintf("version %d is no migration of the selected modules", e.Version)
+}
+
+// Code is the code of the error (errcode).
+func (*UnknownTargetError) Code() string { return "usage" }
+
+// TargetError is returned by Plan and Install with To when the database cannot be
+// brought to the target before any change: it is fresh, a selected module is not
+// installed, or the module of the target is past it.
+type TargetError struct {
+	Version int64
+	Fresh   bool
+	// NotInstalled are the selected modules not installed; Installed the others.
+	NotInstalled, Installed []string
+	// Module is past the target: Latest, newer, is applied.
+	Module string
+	Latest int64
+}
+
+func (e *TargetError) Error() string {
+	switch {
+	case e.Fresh:
+		return fmt.Sprintf("cannot install up to %d: the database is not managed by modhouse, and a first "+
+			"install creates the last version of the schema", e.Version)
+	case len(e.NotInstalled) > 0:
+		msg := fmt.Sprintf("cannot install up to %d: modules not installed (%s), and installing a module "+
+			"creates its last version", e.Version, list(e.NotInstalled))
+		if len(e.Installed) > 0 {
+			msg += "; select the installed ones: --module " + strings.Join(e.Installed, ",")
+		}
+
+		return msg
+	}
+
+	return fmt.Sprintf("cannot install up to %d: module %s is past it, %d is applied", e.Version, e.Module,
+		e.Latest)
+}
+
+// Code is the code of the error (errcode).
+func (*TargetError) Code() string { return "target_refused" }
+
 func list(items []string) string { return strings.Join(items, ", ") }
 
 // VerifyError is returned by Install and Adopt when the verification after applying

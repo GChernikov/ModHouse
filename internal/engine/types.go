@@ -126,6 +126,22 @@ type Plan struct {
 	// bootstrapped modules and what references them. A bootstrapped module is recorded
 	// installed once the tail is done.
 	Tail *TailPlan `json:"tail,omitempty"`
+	// To is the target version of the run (To): later migrations stay pending.
+	To int64 `json:"to,omitempty"`
+	// PartlyVerified: migrations after To stay pending, so the verification after applying
+	// checked where the present objects are, not that every object exists (those
+	// migrations may create the missing ones).
+	PartlyVerified bool `json:"partly_verified,omitempty"`
+}
+
+// AfterTarget is the number of pending migrations later than To, left pending.
+func (p *Plan) AfterTarget() int {
+	n := 0
+	for _, m := range p.Modules {
+		n += m.AfterTarget
+	}
+
+	return n
 }
 
 // TailPlan is the tail of a plan.
@@ -164,6 +180,8 @@ type ModulePlan struct {
 	// AppliedWithoutFile are the applied versions of an installed module that have no file: a
 	// warning, never a refusal (rolling an application back to its previous release).
 	AppliedWithoutFile []WithoutFile `json:"applied_without_file,omitempty"`
+	// AfterTarget is the number of pending migrations later than Plan.To: not run.
+	AfterTarget int `json:"after_target,omitempty"`
 
 	hasSchema bool // a bootstrapped module with schema files: recorded after the tail
 	// checkAfter: an adopted module with migrations to execute, compared with

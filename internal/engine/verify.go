@@ -155,14 +155,20 @@ func expectedReplicas(r Replicas) Replicas {
 	return ReplicasAll
 }
 
-// autoVerify runs Verify after Install / Adopt unless NoVerify or DryRun.
-func (r *run) autoVerify(ctx context.Context) error {
+// autoVerify runs Verify after Install / Adopt unless NoVerify or DryRun; partly, it
+// leaves missing objects out (Plan.PartlyVerified).
+func (r *run) autoVerify(ctx context.Context, partly bool) error {
 	if r.ro.noVerify || r.ro.dryRun {
 		return nil
 	}
 	rep, err := r.verify(ctx)
 	if err != nil {
 		return err
+	}
+	if partly {
+		for i := range rep.Modules {
+			rep.Modules[i].Missing = nil
+		}
 	}
 	if !rep.OK() {
 		return &VerifyError{Report: rep}

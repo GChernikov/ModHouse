@@ -42,6 +42,7 @@ var codes = map[string]bool{
 	"adopt_refused":       true,
 	"rollback_refused":    false, // not allowed here, nothing applied, no file or content
 	"no_down":             true,
+	"target_refused":      false, // install --to: a fresh database, a module not installed or past it
 	"graph_invalid":       true,
 	"refresh_refused":     true,
 	// The verdict of a command.
@@ -69,6 +70,7 @@ var warnings = map[string]bool{
 	// Facts of a result, not of the log.
 	"applied_newer_than_files": true, // an applied version without a file, newer than every file
 	"applied_file_missing":     true, // an applied version without a file, older than one
+	"partly_verified":          true, // install --to left migrations: missing objects not checked
 }
 
 // Codes returns every code of an error, sorted.

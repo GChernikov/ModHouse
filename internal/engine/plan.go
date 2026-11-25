@@ -42,6 +42,9 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := r.checkTarget(snap); err != nil {
+		return nil, err
+	}
 	if snap.mode == ModeFresh {
 		existing, _, err := r.existingObjects(ctx, r.order)
 		if err != nil {
@@ -58,7 +61,7 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 		}
 	}
 
-	plan := &Plan{Mode: snap.mode, Tail: &TailPlan{}}
+	plan := &Plan{Mode: snap.mode, Tail: &TailPlan{}, To: r.ro.to}
 	var (
 		edited       []string
 		outOfOrder   []OutOfOrderMigration
@@ -107,6 +110,45 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 	}
 
 	return plan, errors.Join(errs...)
+}
+
+// checkTarget refuses a run with To that cannot bring the database to the target
+// (docs/spec/CLI.md, "install"): a version no selected module has, a fresh database or a
+// module not installed (a bootstrap or an adopt installs the last version, not the
+// target), a module already past it (the target and a newer version applied).
+func (r *run) checkTarget(snap *snapshot) error {
+	to := r.ro.to
+	if to == 0 {
+		return nil
+	}
+	var (
+		module              string
+		installed, notInstd []string
+	)
+	for _, name := range r.order {
+		if snap.journal.Module(name).Installed() {
+			installed = append(installed, name)
+		} else {
+			notInstd = append(notInstd, name)
+		}
+		if slices.ContainsFunc(r.p.Module(name).Migrations, func(m *Migration) bool { return m.Version == to }) {
+			module = name
+		}
+	}
+	switch {
+	case module == "":
+		return &UnknownTargetError{Version: to}
+	case snap.mode == ModeFresh:
+		return &TargetError{Version: to, Fresh: true}
+	case len(notInstd) > 0:
+		return &TargetError{Version: to, NotInstalled: notInstd, Installed: installed}
+	}
+	ms := snap.journal.Module(module)
+	if _, ok := ms.Applied(to); ok && ms.MaxApplied() > to {
+		return &TargetError{Version: to, Module: module, Latest: ms.MaxApplied()}
+	}
+
+	return nil
 }
 
 // checkBootstrap refuses, before any change, to bootstrap a module with schema files
@@ -189,7 +231,8 @@ func (r *run) planBootstrap(m *Module, ms *state.ModuleState, mp *ModulePlan) er
 }
 
 // pending plans the pending migrations of an installed module and reports edited and
-// out-of-order migrations.
+// out-of-order migrations. With To, the pending ones after it are only counted: they do
+// not run, so they are not out of order either.
 func (r *run) pending(ctx context.Context, m *Module, ms *state.ModuleState, mp *ModulePlan,
 ) ([]string, []OutOfOrderMigration, error) {
 	var (
@@ -206,6 +249,11 @@ func (r *run) pending(ctx context.Context, m *Module, ms *state.ModuleState, mp 
 			if ed {
 				edited = append(edited, mig.Path)
 			}
+
+			continue
+		}
+		if r.ro.to > 0 && mig.Version > r.ro.to {
+			mp.AfterTarget++
 
 			continue
 		}

@@ -50,14 +50,18 @@ func (e *Engine) Adopt(ctx context.Context, opts ...RunOption) (*Plan, error) {
 }
 
 // executeVerified is execute followed by the verification (docs/spec/CLI.md, install
-// step 7); on a verification failure the applied plan is returned with the error.
+// step 7); on a verification failure the applied plan is returned with the error. With
+// migrations left after the target, missing objects are not checked: those migrations
+// may create them.
 func (r *run) executeVerified(ctx context.Context, plan func(context.Context) (*Plan, error)) (*Plan, error) {
 	p, err := r.execute(ctx, plan)
 	if err != nil {
 		return nil, err
 	}
+	partly := p.AfterTarget() > 0
+	p.PartlyVerified = partly && !r.ro.noVerify && !r.ro.dryRun
 
-	return p, r.autoVerify(ctx)
+	return p, r.autoVerify(ctx, partly)
 }
 
 // execute plans without the lock, runs the preflight, then plans again and applies

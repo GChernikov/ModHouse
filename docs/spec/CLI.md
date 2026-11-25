@@ -122,6 +122,7 @@ not pass, so its code names the cause as for any command.
 | `adopt_refused` | 2 | `adopt` cannot run: a precondition, missing objects, the history of the previous migrator, a module installed or without schema/ |
 | `rollback_refused` | 1 | `rollback` or `reapply` cannot run: not allowed here (`allow_rollback`), no state tables, nothing applied, the version not applied, no file or content of it |
 | `no_down` | 2 | an applied version to roll back has no Down |
+| `target_refused` | 1 | `install --to` cannot reach the target: a fresh database, a selected module not installed, the module of the target past it |
 | `graph_invalid` | 2 | the object graph cannot order a fresh install |
 | `refresh_refused` | 2 | `schema refresh` cannot write the schema the history gives, or the base ref is no base for HEAD |
 | `lint_failed` | 2 | the verdict of `lint` |
@@ -150,6 +151,7 @@ result; both are listed in `messages`. It never changes the exit code.
 | `probe_refresh_unfinished` | the first refresh of a view did not finish: not proven |
 | `applied_newer_than_files` | an applied version without a file, newer than every file (a result of `plan`, `install`, `status`) |
 | `applied_file_missing` | an applied version without a file, missing from the history (a result of `plan`, `install`, `status`) |
+| `partly_verified` | `install --to` left migrations pending: the verification did not check that every object exists (a result of `install`) |
 
 `--report json=PATH` writes the same document to a file: a readable text log and a
 machine artifact from one run. A report that cannot be written is an error of the run.
@@ -213,8 +215,10 @@ modhouse lint [--module ...] [--base-ref REF] [--format text|json]
 What `install` (or `adopt`) would do. Read-only; never locks.
 
 ```
-modhouse plan [selection] [--skip-tag T] [--adopt] [--explain] [--format text|json]
+modhouse plan [selection] [--skip-tag T] [--to VERSION | --adopt] [--explain] [--format text|json]
 ```
+
+`--to VERSION` plans `install --to VERSION`, with its refusals.
 
 Output: cluster mode (fresh / managed), module order, per module: install state, the
 number of schema objects before the tail (bootstrap; skipped ones counted), pending
@@ -247,7 +251,7 @@ Risk annotations per statement are v0.2+ (future ideas).
 ## install — v0.1
 
 ```
-modhouse install [selection] [--skip-tag T] [--dry-run [--show-values]] [--no-verify] [--allow-out-of-order] [--no-lock] [--format text|json]
+modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-values]] [--no-verify] [--allow-out-of-order] [--no-lock] [--format text|json]
 ```
 
 1. The project errors (CONFIG.md, "Rules") of the selected modules; one → exit 2 before
@@ -316,6 +320,25 @@ modhouse install [selection] [--skip-tag T] [--dry-run [--show-values]] [--no-ve
    `clusterAllReplicas(<cluster>, system.tables)`, so the user needs the privileges for
    that table function and every replica must be reachable.
 
+- `--to VERSION`: the pending migrations of the selected modules (dependencies included)
+  with a version up to and including VERSION, in the usual order; the later ones stay
+  pending and are not out of order (staged rollouts from one release, bisecting a
+  failure, rehearsals of a takeover). Versions are timestamps unique in the project, so
+  this is the history of every module as of VERSION; `--module` narrows it. It only goes
+  forward: on a stand, `rollback --from` goes back. Refused before any change:
+  - VERSION is no migration of a selected module (`usage`);
+  - `target_refused`: the database is not managed (a first install, and an adopt,
+    install the last version of the schema), a selected module is not installed (the
+    error names the installed ones for `--module`), or VERSION and a newer version of
+    its module are applied (the database is past the target).
+
+  A target already reached is a no-op. When migrations after VERSION stay pending, the
+  verification checks where the present objects are but not that every object exists
+  (those migrations may create the missing ones; where an object should be is taken
+  from its schema file, as written for the last version: docs/research/GUESSES.md); the
+  result says so (`partly_verified`, JSON `partly_verified: true`). The plan has `to`
+  and, per module, `after_target`: the pending migrations left; the text says `after
+  VERSION: <n> migration(s) stay pending`.
 - `--dry-run`: print the statements that would be executed; nothing is executed or
   recorded. The values of variables are printed as their placeholders
   (MODULE_FORMAT.md, "SQL file processing"); `--show-values` prints the values. The same
@@ -380,7 +403,8 @@ modhouse rollback [--from VERSION] [--module M] [--across-modules] [--dry-run [-
 ```
 
 - With `--from VERSION`: rolls back VERSION **and every newer applied version of the
-  same module**, newest first: VERSION is not kept (unlike `install --to`). The module
+  same module**, newest first: VERSION is not kept (unlike `install --to`, which keeps
+  it and goes forward only). The module
   is inferred from VERSION (versions are globally unique); `--module` is only a
   cross-check.
 - With `--from VERSION --across-modules`: rolls back every applied version ≥ VERSION in

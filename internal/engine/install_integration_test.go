@@ -310,6 +310,92 @@ func TestManagedUpgradeEditedAndOutOfOrder(t *testing.T) {
 	want(t, "edited", edited.Paths, []string{"core/migrations/20260104000000_email.sql"})
 }
 
+// install --to (docs/spec/CLI.md, "install"): the pending migrations of the selected
+// modules up to the target run, the later ones stay pending and are not out of order; the
+// verification leaves out the objects a later migration creates; a target reached is a
+// no-op; the refusals come before any change.
+func TestInstallTo(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	refused := func(t *testing.T, to int64, code string) error {
+		t.Helper()
+		before := f.events(t)
+		_, err := f.engine(t).Install(t.Context(), engine.To(to))
+		if errcode.Code(err) != code {
+			t.Fatalf("install --to %d: want %s, got %v", to, code, err)
+		}
+		want(t, "events after a refusal", f.events(t), before)
+
+		return err
+	}
+	_, err := f.engine(t).Install(t.Context(), engine.To(20260101000000))
+	var target *engine.TargetError
+	if !errors.As(err, &target) || !target.Fresh {
+		t.Fatalf("fresh database: want TargetError, got %v", err)
+	}
+	want(t, "tables after the refusal", len(f.tables(t)), 0)
+
+	install(t, f.engine(t))
+	const later = "CREATE TABLE IF NOT EXISTS later%s (id UInt64) ENGINE = MergeTree ORDER BY id"
+	f.fs["core/schema/01_table/later.sql"] = f.sql(later)
+	f.fs["core/migrations/20260104000000_email.sql"] = f.sql(
+		"ALTER TABLE users%s ADD COLUMN IF NOT EXISTS email String")
+	f.fs["reports/migrations/20260105000000_weekly.sql"] = f.sql(
+		"CREATE TABLE IF NOT EXISTS weekly%s (d Date) ENGINE = MergeTree ORDER BY d")
+	f.fs["core/migrations/20260106000000_later.sql"] = f.sql(later)
+	f.lockWritten = false
+
+	_ = refused(t, 20260199000000, "usage")
+
+	plan, err := f.engine(t).Plan(t.Context(), engine.To(20260105000000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, "planned", fmt.Sprint(len(plan.Modules[0].Migrations), plan.Modules[0].AfterTarget,
+		len(plan.Modules[1].Migrations), plan.To), "1 1 1 20260105000000")
+
+	// later is missing until 20260106000000 runs: the verification does not report it.
+	plan = install(t, f.engine(t), engine.To(20260104000000))
+	want(t, "after target, partly verified", fmt.Sprint(plan.AfterTarget(), plan.PartlyVerified), "2 true")
+	want(t, "tables", f.tables(t), []string{"daily", "users", "users_sink", "users_v"})
+	if !f.usersHas(t, "email") {
+		t.Fatal("email column missing")
+	}
+	if again := install(t, f.engine(t), engine.To(20260104000000)); !again.Empty() {
+		t.Fatalf("a target reached is not a no-op: %+v", again)
+	}
+
+	install(t, f.engine(t), engine.To(20260105000000))
+	plan = install(t, f.engine(t), engine.To(20260106000000))
+	want(t, "the last target, fully verified", fmt.Sprint(plan.AfterTarget(), plan.PartlyVerified), "0 false")
+	want(t, "events", f.events(t)[5:], []string{
+		"core/20260104000000 executed", "reports/20260105000000 executed", "core/20260106000000 executed",
+	})
+
+	err = refused(t, 20260104000000, "target_refused")
+	if !errors.As(err, &target) || target.Module != "core" || target.Latest != 20260106000000 {
+		t.Fatalf("past the target: %v", err)
+	}
+
+	// A pending migration after the target, older than the latest applied one of its
+	// module, does not run and is not out of order.
+	f.fs["core/migrations/20260105500000_late.sql"] = f.sql("ALTER TABLE users%s ADD COLUMN IF NOT EXISTS late UInt8")
+	f.fs["reports/migrations/20260105200000_monthly.sql"] = f.sql(
+		"CREATE TABLE IF NOT EXISTS monthly%s (d Date) ENGINE = MergeTree ORDER BY d")
+	plan = install(t, f.engine(t), engine.To(20260105200000))
+	want(t, "after target", plan.Modules[0].AfterTarget, 1)
+	if f.usersHas(t, "late") || !slices.Contains(f.tables(t), "monthly") {
+		t.Fatalf("late ran or monthly did not: %v", f.tables(t))
+	}
+
+	f.fs["extra/migrations/20260107000000_x.sql"] = f.sql(
+		"CREATE TABLE IF NOT EXISTS x%s (id UInt64) ENGINE = MergeTree ORDER BY id")
+	err = refused(t, 20260107000000, "target_refused")
+	if !errors.As(err, &target) || fmt.Sprint(target.NotInstalled, target.Installed) != "[extra] [core reports]" {
+		t.Fatalf("a module not installed: %v", err)
+	}
+}
+
 func TestFailedMigrationIsRetried(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

@@ -79,9 +79,25 @@ func printPlan(w io.Writer, p *engine.Plan, sql shownSQL) {
 	}
 	if p.Empty() {
 		fprintf(w, "nothing to do\n")
-
-		return
+	} else {
+		printModules(w, p, sql)
 	}
+	if n := p.AfterTarget(); n > 0 {
+		fprintf(w, "after %d: %d migration(s) stay pending\n", p.To, n)
+	}
+	if p.PartlyVerified {
+		fprintf(w, "warning: %s\n", partlyVerifiedText(p))
+	}
+}
+
+// partlyVerifiedText says what the verification after install --to did not check.
+func partlyVerifiedText(p *engine.Plan) string {
+	return fmt.Sprintf("verified in part: missing objects are not checked, %d migration(s) after %d may "+
+		"create them", p.AfterTarget(), p.To)
+}
+
+// printModules prints what the plan does with each module, then its tail.
+func printModules(w io.Writer, p *engine.Plan, sql shownSQL) {
 	for _, m := range p.Modules {
 		if m.Action == engine.ActionMigrate && len(m.Migrations) == 0 {
 			fprintf(w, "%s: up to date\n", m.Name)

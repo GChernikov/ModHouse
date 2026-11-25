@@ -367,6 +367,7 @@ type runOptions struct {
 	skipTags        []string
 	dryRun          bool
 	allowOutOfOrder bool
+	to              int64
 	noLock          bool
 	acrossModules   bool
 	noVerify        bool
@@ -432,6 +433,12 @@ func DryRun() RunOption { return func(o *runOptions) { o.dryRun = true } }
 // AllowOutOfOrder lets Install execute a pending migration older than the latest
 // applied one of its module (development databases).
 func AllowOutOfOrder() RunOption { return func(o *runOptions) { o.allowOutOfOrder = true } }
+
+// To makes Plan / Install stop at a migration version of the selected modules: their
+// pending migrations up to and including it run, the later ones stay pending
+// (docs/spec/CLI.md, "install"). The database must be managed and every selected module
+// installed: a bootstrap installs the last version of a module, not an earlier one.
+func To(version int64) RunOption { return func(o *runOptions) { o.to = version } }
 
 // NoLock skips the Keeper lock for this run.
 func NoLock() RunOption { return func(o *runOptions) { o.noLock = true } }

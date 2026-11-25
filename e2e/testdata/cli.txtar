@@ -75,10 +75,18 @@ modhouse rollback --from 20260102000000 --across-modules --dry-run
 stdout 'rollback shop/20260601000000_add_status.sql'
 stdout 'rollback reports/20260102000000_daily.sql'
 
+# install --to: a migration after the target does not run, and the verification says
+# what it left out.
+cp failing.sql modules/shop/migrations/20260602000000_failing.sql
+modhouse install --to 20260601000000
+stdout 'nothing to do\nafter 20260601000000: 1 migration\(s\) stay pending\nwarning: verified in part'
+! modhouse install --to 20260699000000
+code 1
+stderr 'version 20260699000000 is no migration of the selected modules'
+
 # A failed statement: the error names the run, which its statements carry in their
 # marker (docs/guides/MIGRATION_PLAYBOOK.md, "If a deploy fails"), and status names it
 # next to the failed event.
-cp failing.sql modules/shop/migrations/20260602000000_failing.sql
 ! modhouse install
 stderr '^run: <run_id>$'
 modhouse status

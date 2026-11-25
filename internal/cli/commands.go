@@ -56,23 +56,30 @@ func (a *app) planCommand() *cobra.Command {
 	var (
 		sel            selection
 		adopt, explain bool
+		to             string
 	)
 	cmd := &cobra.Command{
 		Use:   "plan",
 		Short: "Show what install (or adopt) would do; read-only",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
+			opts, err := withTarget(appendIf(sel.options(), explain, engine.Explain()), to)
+			if err != nil {
+				return err
+			}
 			plan := eng.Plan
 			if adopt {
 				plan = eng.PlanAdopt
 			}
-			p, err := plan(cmd.Context(), appendIf(sel.options(), explain, engine.Explain())...)
+			p, err := plan(cmd.Context(), opts...)
 
 			return a.planResult(p, err, nil)
 		}),
 	}
 	sel.add(cmd, true)
+	addTo(cmd, &to)
 	cmd.Flags().BoolVar(&adopt, "adopt", false, "plan adopt instead of install")
+	cmd.MarkFlagsMutuallyExclusive("adopt", "to")
 	cmd.Flags().BoolVar(&explain, "explain", false,
 		"explain the objects of bootstrapped modules: order class and why, references (from schema.lock)")
 
@@ -93,13 +100,17 @@ func (a *app) installCommand() *cobra.Command {
 		sel                                  selection
 		dryRun, noVerify, outOfOrder, noLock bool
 		showValues                           bool
+		to                                   string
 	)
 	cmd := &cobra.Command{
 		Use:   "install",
 		Short: "Install modules and apply pending migrations",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
-			opts := sel.options()
+			opts, err := withTarget(sel.options(), to)
+			if err != nil {
+				return err
+			}
 			opts = appendIf(opts, dryRun, engine.DryRun())
 			opts = appendIf(opts, noVerify, engine.NoVerify())
 			opts = appendIf(opts, outOfOrder, engine.AllowOutOfOrder())
@@ -110,6 +121,7 @@ func (a *app) installCommand() *cobra.Command {
 		}),
 	}
 	sel.add(cmd, true)
+	addTo(cmd, &to)
 	f := cmd.Flags()
 	f.BoolVar(&dryRun, "dry-run", false, "print the statements that would run; execute and record nothing")
 	f.BoolVar(&noVerify, "no-verify", false, "skip the verification after applying")
@@ -119,6 +131,25 @@ func (a *app) installCommand() *cobra.Command {
 	addShowValues(cmd, &showValues)
 
 	return cmd
+}
+
+// addTo adds --to VERSION to install and plan.
+func addTo(cmd *cobra.Command, v *string) {
+	cmd.Flags().StringVar(v, "to", "",
+		"apply the pending migrations up to and including this version; the later ones stay pending")
+}
+
+// withTarget adds the target version of --to (none when empty) to opts.
+func withTarget(opts []engine.RunOption, to string) ([]engine.RunOption, error) {
+	if to == "" {
+		return opts, nil
+	}
+	v, err := parseVersion(to)
+	if err != nil {
+		return nil, err
+	}
+
+	return append(opts, engine.To(v)), nil
 }
 
 // addShowValues adds --show-values to a command with --dry-run.
