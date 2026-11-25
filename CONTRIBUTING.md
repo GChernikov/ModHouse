@@ -36,7 +36,7 @@ issue to discuss a change before sending a large pull request.
 5. Commit messages: imperative mood, short summary line.
 
 CI jobs are named by check zone (DESIGN.md, "Check zones"): `library: …` check modhouse
-against ClickHouse across schemas, `project: shop` runs a project's CI on the example.
+against ClickHouse across schemas, `project: examples` runs a project's CI on the examples.
 Every job of the library calls `go run ./internal/ci` (the environments, the suites,
 the matrix of releases; `go run ./internal/ci` lists its commands); the Makefile has
 shortcuts to it. A project never needs any of it: its CI is `modhouse check`.
@@ -48,7 +48,7 @@ shortcuts to it. A project never needs any of it: its CI is `modhouse check`.
 | `library: corpus (version, topology)` | the foreign schemas of the corpus (`make test-corpus`, docs/research/CORPUS.md): dump, refresh and consistency of each history, its fresh install against the database of its own tool — DDL and the tables each view fires on, then the same generated rows in both (H13b), and consistency from the middle of the history (a random cut in the nightly run, `MODHOUSE_CORPUS_RANDOM_CUT=1`); its own job since H13b | a pull request: 26.10, single node and cluster; nightly: every release, single node and cluster |
 | `library: integration (…, server config …)` | the suite on servers configured unlike the defaults (`SERVER_CONFIG=odd` on 25.5 cluster, `SERVER_CONFIG=eager` on 26.10 single: `docker/odd`, `docker/eager`, DESIGN.md "Support") | every pull request; nightly |
 | `library: cross-version schema.lock` | `schema.lock` written on every release of `CROSS_VERSIONS` and adopted on every other one (`make test-cross`, build tags `integration,cross`) | every pull request; nightly with the nightly releases |
-| `project: shop` | `modhouse check` on `examples/shop` exactly as a project's CI runs it (the cluster of one of its `compose.yml`), then the e2e test of the example (`make ci-project`, `make test-examples`) | every pull request; nightly |
+| `project: examples` | `modhouse check` on `examples/shop` and `examples/starter` exactly as a project's CI runs it (the ClickHouse of each `compose.yml`: a cluster of one, one server), then the e2e tests of the examples, the walkthrough of the starter's README among them (`make ci-project`, `make test-examples`) | every pull request; nightly |
 | `library: snapshot` | the release build (GoReleaser) | every pull request |
 
 After changing the example, regenerate `schema/` with `modhouse schema refresh` in

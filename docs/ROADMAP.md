@@ -996,9 +996,9 @@ changes before the release, while no released version has to stay compatible.
 - **M5. CI reports — back to v0.2 on 2026-11-25** (moved from v0.2 on 2026-11-23). They
   check nothing: they show a finding on the line of a merge request instead of in the
   log. Nobody has asked for them, the JSON document of M1 already carries every finding,
-  and a format added later breaks nothing. For v0.1: a `jq` recipe in TESTING.md
-  ("Findings in the merge request"), Code Quality and GitHub annotations from
-  `--report json`, tried on a failing `lint` of a copy of `examples/shop`; CLI.md now
+  and a format added later breaks nothing. For v0.1: `jq` files (TESTING.md, "Findings in the
+  merge request"; since M6 in `examples/starter/ci`), Code Quality and GitHub annotations
+  from `--report json`, tried on a failing `lint` of a copy of `examples/shop`; CLI.md now
   says that a `file` is relative to `modules_dir` (a gap of the contract the recipe
   found). When it is done, as decided in its reviews:
   - thin renderers of `messages` and `steps`: `--report FORMAT=PATH`, repeatable, next to
@@ -1015,26 +1015,36 @@ changes before the release, while no released version has to stay compatible.
   - written on a failure too; a report that cannot be written is an error of the run;
   - accepted when the reports of a failing `modhouse check` on `examples/shop` have the
     fields GitLab documents and name the same findings as the JSON document.
-- **M6. Example: modhouse in the CI of another project** (decided 2026-11-23; built on
-  `examples/shop` since 2026-11-24). What a consuming repository copies. **`examples/shop`
-  becomes this example,** not a second one beside it: the job `project: shop` of the CI of
-  modhouse runs the same files a user copies, so the example cannot go stale between
-  releases.
-  - The project gets: a compose file with ClickHouse (single, and a cluster of one with
-    macros and Keeper), its own config file (`--config`), jobs for GitHub and GitLab.
-  - **`project: shop` runs the workflow of the example,** at least its `lint` and
-    `install && test`, instead of a command of its own; the GitLab file is checked for
-    syntax only.
-  - **Its own tests on the installed database:** ClickHouse is healthy
-    (`docker compose up --wait`), `modhouse install` (`--skip-tag external` without a
-    broker), then the tests of the application (e.g. Behat) against that database. The
-    application loads and cleans its own data.
-  - `lint`, `check consistency` and `install && test` as parallel jobs next to them.
-  - Modules in the repository of the application, or in another one: an image `FROM`
-    the modhouse image with the modules copied in, run as an init container.
-  - Accepted when `project: shop` runs the files of the example and is green, and the
-    example is walked through by hand on the release candidate: a separate application
-    container reads the database after `install`.
+- **M6. `examples/starter`: the project to start from** (decided 2026-11-23, revised
+  2026-11-25 after five reviews). `examples/shop` stays the demo of what modhouse does (a
+  cluster, every kind of object) and the fixture of the CI; what was missing is the
+  smallest project laid out as recommended, which a user copies. It lives in this
+  repository, so a change of a format updates it in the same commit and `ci-commit`
+  proves it; neither a repository of a skeleton nor one of a demo now (before the
+  release there is nothing to install, between releases it would go stale, the demo
+  would copy `examples/shop`).
+  - Two modules by domain (`events` core, `analytics` mart with a prefix), layers by
+    `layers` and `layer:`, a contract, a scenario, a migration with Down; one server; the
+    configuration from the environment (`MODHOUSE_DSN`, `test_environment`, the HTTP
+    endpoint of the scenarios), the local values in `.env`; the CI of a pull request for
+    GitHub and GitLab with the `jq` files of M5.
+  - **The walkthrough of its README is run as it is:** `TestExampleStarter` runs the bash
+    block after `<!-- e2e -->` in a git repository holding a copy (on every single-server
+    environment of the matrix and on the ClickHouse of its compose in `project:
+    examples`); `go test .` parses its CI files, which no CI here runs.
+  - The quick start of the README keeps the picture of a project and points to it;
+    TESTING.md points to its CI files instead of copies.
+  - Moved to stage 10: an image `FROM` the modhouse image with the modules copied in, as
+    an init container; publishing the starter as a template repository or `modhouse
+    init` instead, decided there. Dropped: the tests of an application (Behat) in the
+    example (they test the application), a second compose file.
+  - **The starter found three defects, each fixed with a test:** `schema refresh --module
+    M` failed when another module depends on M (the objects of the dependent module,
+    not installed by the replay, were reported as created by nothing); `lint` and
+    `check` with a base ref without modules (the pull request that adds the first ones)
+    failed with "no modules found" (now an empty project); `schema refresh` panicked on a
+    `schema.lock` older than the files when an MV of it fired on a table no file creates
+    any more (the graph of the lock leaves such a table out).
 
 ### v0.1 Replicated databases (before the v0.1.0 release)
 
@@ -1669,12 +1679,12 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M3a ✅ | `rollback --to` (before the release) | rollback symmetric with `install --to` and `goose down-to` | the target kept, every module, dependents with `--module`, no-op when nothing is newer; ci-local green |
 | M4 ✗ | Guide from db-migrator.go (dropped 2026-11-25) | nobody moves from it; the fact of histories with a rollback flag is in MIGRATING.md | — |
 | M5 → v0.2 | CI reports (back to v0.2, 2026-11-25) | for v0.1 a `jq` recipe over the JSON document (TESTING.md); the formats of their own after the release | — |
-| M6 | Example for another project (before the release) | `examples/shop` becomes the example and `project: shop` runs its files; ClickHouse in compose, own config, `install` and the tests of an application, `lint`, `check consistency` and `install && test` as parallel jobs, an init container | `project: shop` green on the files of the example; walked through by hand on the release candidate: an application container reads the database after `install` |
+| M6 | `examples/starter` (before the release) | the smallest recommended project: two modules, tests, CI files for GitHub and GitLab, its README walkthrough run by the CI | the walkthrough green on every single-server environment and in `project: examples`; the CI files parsed by `go test .`; ci-local green |
 | M7 | Databases with engine `Replicated` (before the release) | `topology.mode: replicated` from 26.3, files with `ON CLUSTER` unchanged, one journal for all shards, a scratch database of the same engine, unfinished DDL from the log of the database, RMV placement ([M7](#v01-replicated-databases-before-the-v010-release)) | the whole cycle on 2 × 2 from different shards, a replica down, concurrent runs; two new environments; specs updated; ci-local green |
 | H16 | Final hardening (before the release) | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M7 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
 | RF | Refactoring (before the release) | review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; adoption rehearsal and ci-local green |
 | S | Documentation site (before the release) | a landing page and pages of documentation, in English, built in CI from the Markdown of the repository: the flow, CI, features, audience, modules and layers, an example database, commands, rules, FAQ, the three ways to start, comparison, tested versions, cluster and non-cluster mode ([S](#v01-documentation-site-before-the-v010-release)) | every section present and matching the code of the release candidate; commands, rules and versions are generated from the code; no text kept in two places; deny-list check passes |
-| 10 | Release | `v0.1.0` tag, binaries, image; packages by GoReleaser (deb / rpm / apk by nfpms, a Docker image to build `FROM` with the modules copied in); a Homebrew tap and a Helm chart (a Job as a `pre-upgrade` hook, the DSN from a Secret) only with the user's consent: they are repositories of their own (db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)); **Reproducible adoption rehearsal:** keep the test script with its schema or implement the scenario in `examples/` using synthetic data; the step `CROSS_VERSION=26.10` green or listed with its reason | release published; the adoption rehearsal that the criteria of H5 / H11 name runs from a commit |
+| 10 | Release | `v0.1.0` tag, binaries, image; packages by GoReleaser (deb / rpm / apk by nfpms, a Docker image to build `FROM` with the modules copied in); a Homebrew tap and a Helm chart (a Job as a `pre-upgrade` hook, the DSN from a Secret) only with the user's consent: they are repositories of their own (db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)); the init-container image of M6, and `examples/starter` published as a template repository (with consent, copied at each release) or `modhouse init`, decided then, the CI files of the starter run once on a real pull request; **Reproducible adoption rehearsal:** keep the test script with its schema or implement the scenario in `examples/` using synthetic data; the step `CROSS_VERSION=26.10` green or listed with its reason | release published; the adoption rehearsal that the criteria of H5 / H11 name runs from a commit |
 
 Stages 2–4 can run partly in parallel after stage 1. Hardening: H0 → H1 → H2 → H3 → H4; H5
 and H6 after H4; H9 last (its matrix grows with each stage). The remaining steps are

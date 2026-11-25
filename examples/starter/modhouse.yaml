@@ -1,0 +1,22 @@
+# modhouse configuration (docs/spec/CONFIG.md). Every value that differs between
+# environments comes from the environment, so this one file goes everywhere:
+#   MODHOUSE_DSN               the connection (no dsn here)
+#   CLICKHOUSE_HTTP_URL        the HTTP endpoint of the scenarios; empty in production
+#   MODHOUSE_TEST_ENVIRONMENT  true only where data may be loaded and scratch databases
+#                              created: locally and in CI, never in production
+# .env holds the values of the local ClickHouse of compose.yml.
+connection:
+  http_url: "${CLICKHOUSE_HTTP_URL}"
+
+test_environment: "${MODHOUSE_TEST_ENVIRONMENT}"
+
+# Names carry their kind and layer (docs/guides/POLICY.md): v_, mv_, raw_ … A name without
+# a layer prefix takes the layer of its module (module.yaml).
+naming:
+  standard: recommended
+layers:
+  standard: recommended
+
+rules:
+  naming: error
+  layer_order: error

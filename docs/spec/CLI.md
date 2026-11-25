@@ -195,7 +195,9 @@ modhouse lint [--module ...] [--base-ref REF] [--format text|json]
 ```
 
 - `--base-ref REF`: also runs rule `migration_order` against REF (migrations added since
-  REF must be newer than every migration of the same module at REF).
+  REF must be newer than every migration of the same module at REF). A REF without
+  modules (the change that adds the first ones) is an empty project: every module is
+  new.
 
 - Runs the project errors and the rules whose level is not `disabled` (MODULE_FORMAT.md,
   CONFIG.md "Rules"). A violation of level `warning` is printed with `warning:` before

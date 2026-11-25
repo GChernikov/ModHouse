@@ -282,8 +282,14 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
 	ctx := t.Context()
-	base := shopLocks(t, env, shopFS(t, env))
 	on := env.OnCluster()
+	// A module depending on shop: refreshing shop alone does not install it, and its
+	// objects are not expected in the scratch database.
+	fsys := shopFS(t, env)
+	fsys["reports/module.yaml"] = file("depends_on: [shop]")
+	fsys["reports/schema/orders_count.sql"] = file("CREATE VIEW IF NOT EXISTS orders_count" + on +
+		" AS SELECT count() AS n FROM orders")
+	base := shopLocks(t, env, fsys)
 	head := maps.Clone(base)
 	head["shop/migrations/20260102000000_status.sql"] = file("ALTER TABLE orders" + on +
 		" ADD COLUMN IF NOT EXISTS status LowCardinality(String) DEFAULT 'new'")
@@ -339,7 +345,7 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 		t.Parallel()
 		adoptable := chtest.Database(t, env)
 		// The schema files in the order of the lock, as a dry run plans them.
-		plan, err := testEngine(t, env, adoptable, refreshed).Install(t.Context(), engine.DryRun())
+		plan, err := testEngine(t, env, adoptable, refreshed).Install(t.Context(), engine.DryRun(), engine.Modules("shop"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -348,7 +354,7 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 				t.Fatalf("%s: %v", f.Path, err)
 			}
 		}
-		if _, err := testEngine(t, env, adoptable, refreshed).Adopt(t.Context()); err != nil {
+		if _, err := testEngine(t, env, adoptable, refreshed).Adopt(t.Context(), engine.Modules("shop")); err != nil {
 			t.Fatalf("adopt with the refreshed lock: %v", err)
 		}
 	})

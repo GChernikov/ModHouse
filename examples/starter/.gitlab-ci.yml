@@ -1,0 +1,28 @@
+# modhouse check on every merge request: lint, a fresh install, the tests and the
+# consistency of schema/ with the migrations, against a ClickHouse service. Findings are
+# shown in the merge request (Code Quality).
+schema:
+  image: golang:1.26
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  services:
+    - name: clickhouse/clickhouse-server:26.8
+      alias: clickhouse
+  variables:
+    GIT_DEPTH: "0"                         # the base of the merge request
+    CLICKHOUSE_DB: starter                 # the service reads these three
+    CLICKHOUSE_USER: default
+    CLICKHOUSE_PASSWORD: starter
+    MODHOUSE_DSN: clickhouse://default:starter@clickhouse:9000/starter
+    CLICKHOUSE_HTTP_URL: http://clickhouse:8123
+    MODHOUSE_TEST_ENVIRONMENT: "true"
+  script:
+    - apt-get update -qq && apt-get install -y -qq jq   # not in the image
+    - go install github.com/gchernikov/modhouse/cmd/modhouse@latest
+    - timeout 60 sh -c 'until curl -sf http://clickhouse:8123/ping; do sleep 1; done'   # modhouse does not wait
+    - modhouse check --base-ref "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --report json=modhouse.json || rc=$?
+    - jq --arg dir modules/ -f ci/codequality.jq modhouse.json > codequality.json
+    - exit ${rc:-0}
+  artifacts:
+    when: always
+    reports: {codequality: codequality.json}

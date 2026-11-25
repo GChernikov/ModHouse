@@ -185,76 +185,24 @@ modhouse test
 modhouse check consistency --base-ref "$BASE"
 ```
 
-GitHub Actions, with ClickHouse started from the project's compose file. The
-`modhouse.yaml` of this project reads `test_environment: "${MODHOUSE_TEST_ENVIRONMENT}"`
-and its connection points at the compose ClickHouse (or set `MODHOUSE_DSN`):
-
-```yaml
-jobs:
-  schema:
-    runs-on: ubuntu-latest
-    env:
-      MODHOUSE_TEST_ENVIRONMENT: "true"
-      BASE: ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
-    steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0}
-      - uses: actions/setup-go@v5
-        with: {go-version: "1.26"}
-      - run: go install github.com/gchernikov/modhouse/cmd/modhouse@latest
-      - run: docker compose up -d --wait
-      - run: modhouse check --base-ref "$BASE"
-```
-
-GitLab CI is the same command in one job with a Docker service, and
-`BASE=$CI_MERGE_REQUEST_DIFF_BASE_SHA`.
+The CI of a pull request for GitHub
+([`schema.yml`](../../examples/starter/.github/workflows/schema.yml): ClickHouse from the
+project's compose file) and GitLab
+([`.gitlab-ci.yml`](../../examples/starter/.gitlab-ci.yml): ClickHouse as a service) is in
+[`examples/starter`](../../examples/starter), whose walkthrough the CI of modhouse runs.
+Its `modhouse.yaml` takes everything that differs between environments from the
+environment: `MODHOUSE_DSN`, `test_environment: "${MODHOUSE_TEST_ENVIRONMENT}"`, the
+HTTP endpoint of the scenarios.
 
 ### Findings in the merge request
 
 modhouse writes text and its JSON document (CLI.md, "Output"); `--report json=PATH`
 writes the document on a failure too. Its `messages` carry the level, code, file and
 line of every finding, which `jq` turns into the formats a CI shows on the lines of a
-change. `$dir` is `modules_dir` from the root of the repository: the `file` of a
-message is relative to `modules_dir`.
-
-GitLab Code Quality, `codequality.jq`:
-
-```jq
-[.messages[] | select(.file) | {
-  description: .message, check_name: .code,
-  severity: ({error: "major", warning: "minor"}[.level] // "info"),
-  fingerprint: ([.code, .file, .line, .message] | map(tostring) | join("|") | @base64),
-  location: {path: ($dir + .file), lines: {begin: (.line // 1)}}
-}]
-```
-
-```yaml
-schema:
-  script:
-    - modhouse check --base-ref "$BASE" --report json=modhouse.json || rc=$?
-    - jq --arg dir modules/ -f codequality.jq modhouse.json > codequality.json
-    - exit ${rc:-0}
-  artifacts:
-    when: always
-    reports: {codequality: codequality.json}
-```
-
-GitHub annotations, `annotations.jq`:
-
-```jq
-def esc: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
-def prop: esc | gsub(":"; "%3A") | gsub(","; "%2C");
-.messages[] | select(.level != "info")
-| "::\(.level) " + ([if .file then "file=\($dir + .file | prop)" else empty end,
-                     if .line then "line=\(.line)" else empty end,
-                     "title=\(.code | prop)"] | join(",")) + "::" + (.message | esc)
-```
-
-```yaml
-      - run: modhouse check --base-ref "$BASE" --report json=modhouse.json
-      - if: always()
-        run: jq -r --arg dir modules/ -f annotations.jq modhouse.json
-```
+change: [`ci/codequality.jq`](../../examples/starter/ci/codequality.jq) (GitLab Code
+Quality) and [`ci/annotations.jq`](../../examples/starter/ci/annotations.jq) (GitHub
+annotations), used by the CI files of the starter. Their `$dir` is `modules_dir` from the
+root of the repository: the `file` of a message is relative to `modules_dir`.
 
 - A finding without a file (a difference of `check consistency`, of `verify`, the final
   error) is no Code Quality entry and an annotation without a line; all of them stay

@@ -59,41 +59,24 @@ go install github.com/gchernikov/modhouse/cmd/modhouse@latest   # Go 1.26+; or `
 
 A project is a `modhouse.yaml` and a directory of modules:
 
-```yaml
-# modhouse.yaml
-connection:
-  dsn: "clickhouse://default:@localhost:9000/default"
-test_environment: true            # a disposable local database: scenarios, scratch databases
-```
-
 ```text
+modhouse.yaml                     rules and layers; the connection from the environment
 modules/
-  core/
+  events/
     schema/events.sql             CREATE TABLE IF NOT EXISTS events (…) ENGINE = MergeTree ORDER BY …
     schema.lock                   generated: kinds, references, the order of an install
     migrations/                   changes after the first install
     tests/                        contracts and scenarios
+  analytics/
+    module.yaml                   depends_on: [events]
 ```
 
-```bash
-git add -A && git commit -m "core: events"     # schema refresh compares with a git ref
-modhouse schema refresh --base-ref HEAD         # writes schema.lock, proven on a scratch database
-modhouse lint                  # static rules, no database
-modhouse plan --explain            # what install would do, and why in this order
-modhouse install                   # fresh install in the order of schema.lock, then verify
-git add -A && git commit -m "core: schema.lock"
-
-f=modules/core/migrations/$(date -u +%Y%m%d%H%M%S)_add_country.sql
-# write the change into $f:
-#   ALTER TABLE events ADD COLUMN IF NOT EXISTS country String;
-modhouse install                   # applies the migration
-modhouse schema refresh --module core --base-ref main   # schema/ and schema.lock follow it
-modhouse test                      # smoke, contracts, scenarios, layer dependencies
-```
-
+Start from [`examples/starter`](examples/starter): copy it into your repository, start its
+ClickHouse (`docker compose up -d --wait`) and follow the walkthrough of its README —
+install, test, a migration, `schema refresh`, `check` — which the CI of modhouse runs as
+it is. It also has the CI of a pull request for GitHub and GitLab.
 [`examples/shop`](examples/shop) is a complete project for a ClickHouse cluster that runs
-locally on one container (`docker compose up -d --wait`; its README walks through the
-commands).
+locally on one container, with every kind of object.
 
 ## Documentation
 

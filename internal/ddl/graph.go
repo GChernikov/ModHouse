@@ -459,6 +459,8 @@ func GraphOf(db string, objects []Locked) *Graph {
 		g.Objects[l.Name] = o
 	}
 	for _, o := range g.Objects {
+		// A lock older than the files may name a table no file creates any more.
+		o.FiresOn = slices.DeleteFunc(slices.Clone(o.FiresOn), func(s string) bool { return g.Objects[s] == nil })
 		g.scan(o)
 	}
 

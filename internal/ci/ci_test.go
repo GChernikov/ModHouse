@@ -81,7 +81,7 @@ func TestLocalJobs(t *testing.T) {
 		"corpus, ClickHouse 26.3, cluster",
 		"ClickHouse 25.5, cluster, server config odd", "ClickHouse 26.10, single, server config eager",
 		"ClickHouse 25.5, cluster", "ClickHouse 25.5, single", "ClickHouse 26.10, cluster (2 shards)", "ClickHouse 26.10, single",
-		"examples/shop", "cross-version schema.lock",
+		"examples (shop, starter)", "cross-version schema.lock",
 	}
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("got  %v\nwant %v", names, want)

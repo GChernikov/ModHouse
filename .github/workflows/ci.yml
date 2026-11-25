@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  # check consistency of examples/shop: the changes of a pull request or of the push
+  # modhouse check of the examples: the changes of a pull request or of the push
   MODHOUSE_EXAMPLES_BASE_REF: ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
 
 concurrency:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   # Jobs are named by check zone (docs/DESIGN.md, "Check zones"): "library" checks modhouse
-  # against ClickHouse across schemas, "project" runs a project's CI on examples/shop.
+  # against ClickHouse across schemas, "project" runs a project's CI on the examples.
   # A pull request runs the group commit of internal/ci (matrix.go): the job matrix prints it.
   matrix:
     name: "library: matrix"
@@ -132,8 +132,9 @@ jobs:
       - run: go run ./internal/ci ${{ matrix.args }}
 
   examples:
-    # modhouse check on examples/shop as a project's CI runs it, then its e2e test.
-    name: "project: shop"
+    # modhouse check on examples/shop and examples/starter as a project's CI runs it, then
+    # their e2e tests (the walkthrough of the README of the starter).
+    name: "project: examples"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

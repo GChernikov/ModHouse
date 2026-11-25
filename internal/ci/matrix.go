@@ -120,7 +120,7 @@ func (j Job) Name() string {
 	case kindCorpus:
 		return "corpus, " + j.Env.Name()
 	case kindExamples:
-		return "examples/shop"
+		return "examples (shop, starter)"
 	case kindCross:
 		return "cross-version schema.lock"
 	default:
@@ -132,7 +132,7 @@ func (j Job) Name() string {
 func (j Job) log() string {
 	switch j.Kind {
 	case kindExamples:
-		return "examples-shop.log"
+		return "examples.log"
 	case kindCross:
 		return "cross-versions.log"
 	}

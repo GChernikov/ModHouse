@@ -102,7 +102,11 @@ func (e *Engine) validate(p *Project, ro runOptions, set ruleSet) (*ValidationRe
 		c.Vars = e.opts.vars.LookupVar
 	}
 	if ro.base != nil {
-		if c.Base, err = loader.Load(ro.base, loader.Options{RootName: e.opts.rootName}); err != nil {
+		c.Base, err = loader.Load(ro.base, loader.Options{RootName: e.opts.rootName})
+		switch {
+		case errors.Is(err, ErrNoModules):
+			c.Base = &Project{} // the change that adds the first modules: every one is new
+		case err != nil:
 			return nil, fmt.Errorf("load base ref: %w", err)
 		}
 	}

@@ -1,0 +1,17 @@
+version: 6
+server_version: "26.8.36.3"
+migration: 20260301100000
+objects:
+  events:
+    kind: table
+    file: events.sql
+    class: passive
+    ddl: |-
+      CREATE TABLE events (`event_time` DateTime, `user_id` UInt64, `country` LowCardinality(String) DEFAULT '', `name` LowCardinality(String)) ENGINE = MergeTree PARTITION BY toYYYYMM(event_time) ORDER BY (event_time, user_id) SETTINGS index_granularity = 8192
+  v_events:
+    kind: view
+    file: v_events.sql
+    class: passive
+    after: {events: ref}
+    ddl: |-
+      CREATE VIEW v_events (`event_time` DateTime, `user_id` UInt64, `country` LowCardinality(String), `name` LowCardinality(String)) AS SELECT event_time, user_id, country, name FROM events WHERE user_id != 0

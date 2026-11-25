@@ -53,16 +53,16 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	trace := sqlfile.History(scripts)
-	proven, err := head.proveGraph(ctx, scripts, trace)
-	if err != nil {
-		return nil, err
-	}
-	pv := &provenance{e: head, scripts: scripts, origins: trace.Origins, placed: map[string][]string{}}
 	p, err := head.Load()
 	if err != nil {
 		return nil, err
 	}
+	trace := sqlfile.History(scripts)
+	proven, err := head.proveGraph(ctx, scripts, trace, graph.Modules(p).Closure(modules...))
+	if err != nil {
+		return nil, err
+	}
+	pv := &provenance{e: head, scripts: scripts, origins: trace.Origins, placed: map[string][]string{}}
 	facts, err := head.dumpFacts(ctx)
 	if err != nil {
 		return nil, err

@@ -812,3 +812,23 @@ func TestAlterCommands(t *testing.T) {
 		}
 	}
 }
+
+// A lock older than the files: an MV still fires on a table no file creates. The graph
+// leaves the table out instead of failing on it.
+func TestGraphOfStaleLock(t *testing.T) {
+	locked := []Locked{{
+		Name: "mv", Kind: kind.MV, FiresOn: []string{"gone"},
+		DDL: "CREATE MATERIALIZED VIEW mv TO t AS SELECT 1 AS x FROM gone",
+	}, {Name: "t", Kind: kind.Table, DDL: "CREATE TABLE t (x UInt8) ENGINE = MergeTree ORDER BY x"}}
+	g := GraphOf("db", locked)
+	if fires := g.Objects["mv"].FiresOn; len(fires) != 0 {
+		t.Fatalf("fires on %v", fires)
+	}
+	cc := ClassConfig{Passive: func(string) bool { return true }, Streaming: func(string) bool { return false }}
+	if got := g.Classes(cc); got["mv"].Class != Initiator {
+		t.Fatalf("class %+v", got["mv"])
+	}
+	if !slices.Equal(locked[0].FiresOn, []string{"gone"}) {
+		t.Fatalf("the input changed: %v", locked[0].FiresOn)
+	}
+}

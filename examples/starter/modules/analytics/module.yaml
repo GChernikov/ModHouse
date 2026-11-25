@@ -1,0 +1,4 @@
+# Reports over the events: a mart; its objects are prefixed (rule module_prefix).
+depends_on: [events]
+prefix: analytics__
+layer: mart

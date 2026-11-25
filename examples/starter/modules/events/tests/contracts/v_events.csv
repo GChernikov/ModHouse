@@ -1,0 +1,5 @@
+name,type
+event_time,DateTime
+user_id,UInt64
+country,LowCardinality(String)
+name,LowCardinality(String)

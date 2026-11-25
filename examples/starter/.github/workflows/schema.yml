@@ -1,0 +1,20 @@
+# modhouse check on every pull request: lint, a fresh install, the tests and the
+# consistency of schema/ with the migrations, against the ClickHouse of compose.yml.
+# Findings are shown on the lines of the pull request.
+name: schema
+on: pull_request
+
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}   # the base of the pull request
+      - uses: actions/setup-go@v5
+        with: {go-version: "1.26"}
+      - run: go install github.com/gchernikov/modhouse/cmd/modhouse@latest
+      - run: cat .env >> "$GITHUB_ENV"
+      - run: docker compose up -d --wait
+      - run: modhouse check --base-ref "${{ github.event.pull_request.base.sha }}" --report json=modhouse.json
+      - if: always() && hashFiles('modhouse.json') != ''
+        run: jq -r --arg dir modules/ -f ci/annotations.jq modhouse.json

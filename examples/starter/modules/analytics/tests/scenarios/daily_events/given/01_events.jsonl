@@ -1,0 +1,4 @@
+{"event_time": "2026-03-02 10:00:00", "user_id": 1, "country": "US", "name": "signup"}
+{"event_time": "2026-03-02 11:00:00", "user_id": 2, "country": "UK", "name": "signup"}
+{"event_time": "2026-03-02 12:00:00", "user_id": 1, "country": "US", "name": "purchase"}
+{"event_time": "2026-03-03 09:00:00", "user_id": 2, "country": "UK", "name": "purchase"}

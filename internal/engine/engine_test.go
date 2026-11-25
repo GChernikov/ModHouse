@@ -124,6 +124,10 @@ func TestValidateBaseFS(t *testing.T) {
 	if want := []string{"migration_order:m"}; !reflect.DeepEqual(rulesOf(rep), want) {
 		t.Fatalf("violations %v", rulesOf(rep))
 	}
+	// The change that adds the first modules: a base without modules is an empty project.
+	if rep := validate(t, head, nil, engine.BaseFS(fstest.MapFS{})); !rep.OK() {
+		t.Fatalf("empty base: %v", rep.Violations)
+	}
 }
 
 func TestValidateCycleStillReports(t *testing.T) {

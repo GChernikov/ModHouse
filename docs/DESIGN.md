@@ -890,9 +890,10 @@ Kafka tables and `CLICKHOUSE` dictionaries, not `Replicated*` engines nor `ON
 CLUSTER`, and zone 2 needs a server for the install and the tests anyway.
 
 **The bridge:** the library CI runs zone 2 exactly as a user does — `modhouse check` on
-`examples/shop` (`make ci-project`, job `project: shop`: the binary with the example's
-`modhouse.yaml` on the cluster of one, then the e2e test of the example on the
-two-replica cluster of the matrix); every check of
+`examples/shop` (`make ci-project`, job `project: examples`: the binary with the
+example's `modhouse.yaml` on the cluster of one, then the e2e test of the example on the
+two-replica cluster of the matrix) and on `examples/starter` (one server; its e2e test
+runs the walkthrough of its README as it is); every check of
 zones 2 and 3 is exercised there. Run zone 2 on the ClickHouse release of production,
 and on the target release before an upgrade: newer releases refuse some `CREATE`s older
 ones accepted (SOURCE_INSIGHTS E; the corpus met it: umami on 26.8).

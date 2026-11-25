@@ -22,14 +22,16 @@ import (
 // with what the server confirmed of its references (schema.lock, "unconfirmed"). scripts
 // are those the install ran and trace what they did: the file of an object a migration
 // dropped or renamed is no problem (schema refresh removes it), a file the install did
-// not run creates nothing.
+// not run creates nothing. installed are the modules of the install: the files of
+// another one (a module depending on those refreshed) are not expected in it.
 func (e *Engine) proveGraph(ctx context.Context, scripts []sqlfile.Script, trace *sqlfile.Trace,
+	installed map[string]bool,
 ) (*ddl.Graph, error) {
 	g, err := ddl.ReadGraph(ctx, e.db)
 	if err != nil {
 		return nil, err
 	}
-	files, err := e.schemaFiles()
+	files, err := e.schemaFiles(installed)
 	if err != nil {
 		return nil, err
 	}
@@ -136,14 +138,18 @@ func (e *Engine) warnUnconfirmed(ctx context.Context, g *ddl.Graph) {
 	}
 }
 
-// schemaFiles returns the schema file of every object created by a schema file.
-func (e *Engine) schemaFiles() (map[string]*File, error) {
+// schemaFiles returns the schema file of every object created by a schema file of the
+// modules given.
+func (e *Engine) schemaFiles(modules map[string]bool) (map[string]*File, error) {
 	p, err := e.Load()
 	if err != nil {
 		return nil, err
 	}
 	out := make(map[string]*File)
 	for _, m := range p.Modules {
+		if !modules[m.Name] {
+			continue
+		}
 		for _, f := range m.Schema {
 			for _, st := range sqlfile.Statements(string(f.Content)) {
 				if c, ok := sqlfile.ParseCreateOf(st, f.Stem()); ok {

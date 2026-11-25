@@ -15,13 +15,20 @@ import (
 // LTS (CONTRIBUTING.md, "Releases").
 const examplesVersion = "26.8"
 
-// Examples runs the project zone on examples/shop (docs/DESIGN.md, "Check zones"): the
-// cluster of one of its compose.yml, `modhouse check` exactly as a project's CI runs it
-// (its modhouse.yaml with the ports of this compose project), then the e2e test of the
-// example. baseRef is the base of check consistency (MODHOUSE_EXAMPLES_BASE_REF in CI).
-func (r *Runner) Examples(ctx context.Context, bin, version string, offset int, suffix, base string) (err error) {
-	port, httpPort := 39000+offset, 38123+offset
-	project := "modhouse-shop"
+// Examples runs the project zone on the examples (docs/DESIGN.md, "Check zones"):
+// examples/shop and examples/starter, each on the ClickHouse of its compose.yml, with
+// `modhouse check` exactly as a project's CI runs it, then the e2e test of the example.
+// base is the base ref of check (MODHOUSE_EXAMPLES_BASE_REF in CI).
+func (r *Runner) Examples(ctx context.Context, bin, version string, offset int, suffix, base string) error {
+	return errors.Join(r.shop(ctx, bin, version, offset, suffix, base),
+		r.starter(ctx, bin, version, offset, suffix, base))
+}
+
+// exampleServer starts the ClickHouse of the compose.yml of examples/<name> on the ports
+// given and returns the function that stops it (with its logs after a failure).
+func (r *Runner) exampleServer(ctx context.Context, name, version string, port, httpPort int, suffix string,
+) (func(failed bool) error, error) {
+	project := "modhouse-" + name
 	if suffix != "" {
 		project += "-" + suffix
 	}
@@ -30,19 +37,66 @@ func (r *Runner) Examples(ctx context.Context, bin, version string, offset int, 
 	}
 	compose := func(ctx context.Context, args ...string) error {
 		return r.Run(ctx, composeEnv, "docker",
-			append([]string{"compose", "-f", "examples/shop/compose.yml", "-p", project}, args...)...)
+			append([]string{"compose", "-f", "examples/" + name + "/compose.yml", "-p", project}, args...)...)
 	}
-	defer func() {
-		if err != nil {
-			_ = compose(context.WithoutCancel(ctx), "logs", "--tail", "200")
+	stop := func(failed bool) error {
+		bg := context.WithoutCancel(ctx)
+		if failed {
+			_ = compose(bg, "logs", "--tail", "200")
 		}
-		err = errors.Join(err, compose(context.WithoutCancel(ctx), "down", "-v"))
-	}()
+
+		return compose(bg, "down", "-v")
+	}
 	if err := compose(ctx, "up", "-d", "--wait"); err != nil {
-		return err
+		return nil, errors.Join(err, stop(true))
 	}
 	if err := waitPing(ctx, httpPort); err != nil {
+		return nil, errors.Join(err, stop(true))
+	}
+
+	return stop, nil
+}
+
+// starter runs examples/starter: `modhouse check` with the environment of its .env on
+// the ports of this run, then its e2e test, which runs the walkthrough of its README.
+func (r *Runner) starter(ctx context.Context, bin, version string, offset int, suffix, base string) (err error) {
+	port, httpPort := 37000+offset, 36123+offset
+	stop, err := r.exampleServer(ctx, "starter", version, port, httpPort, suffix)
+	if err != nil {
 		return err
+	}
+	defer func() { err = errors.Join(err, stop(err != nil)) }()
+	dsn := fmt.Sprintf("clickhouse://default:starter@localhost:%d/starter", port)
+	httpURL := fmt.Sprintf("http://localhost:%d", httpPort)
+	var errs []error
+	check := &Runner{Root: filepath.Join(r.Root, "examples", "starter"), Out: r.Out}
+	if err := check.Run(ctx, []string{
+		"MODHOUSE_DSN=" + dsn, "CLICKHOUSE_HTTP_URL=" + httpURL, "MODHOUSE_TEST_ENVIRONMENT=true",
+	}, bin, "check", "--base-ref", base); err != nil {
+		errs = append(errs, err)
+	}
+	if err := r.Run(ctx, []string{
+		"MODHOUSE_TEST_DSN=" + dsn, "MODHOUSE_TEST_TOPOLOGY=single", "MODHOUSE_TEST_HTTP_URL=" + httpURL,
+		"MODHOUSE_BIN=" + bin,
+	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleStarter", "./e2e/..."); err != nil {
+		errs = append(errs, err)
+	}
+
+	return errors.Join(errs...)
+}
+
+// shop runs examples/shop: `modhouse check` with its modhouse.yaml moved to the ports of
+// this run, then its e2e test.
+func (r *Runner) shop(ctx context.Context, bin, version string, offset int, suffix, base string) (err error) {
+	port, httpPort := 39000+offset, 38123+offset
+	stop, err := r.exampleServer(ctx, "shop", version, port, httpPort, suffix)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, stop(err != nil)) }()
+	project := "modhouse-shop"
+	if suffix != "" {
+		project += "-" + suffix
 	}
 	shop := filepath.Join(r.Root, "examples", "shop")
 	cfg, err := os.ReadFile(filepath.Join(shop, "modhouse.yaml"))
