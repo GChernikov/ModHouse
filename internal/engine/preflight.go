@@ -2,8 +2,11 @@ package engine
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -57,8 +60,41 @@ func fileScripts(fps []*FilePlan) []script {
 func (r *run) preflight(ctx context.Context, scripts []script, externals map[string]string) error {
 	req := r.requirements(scripts)
 	req.Objects = externals
+	if err := server.Preflight(ctx, r.e.db, r.srv, req); err != nil {
+		return err
+	}
+	if !req.Replicated {
+		return nil
+	}
+	tables := replicatedTables(scripts)
+	unreplicated, err := server.UnreplicatedEngines(ctx, r.e.db, slices.Collect(maps.Keys(tables)))
+	if err != nil {
+		return err
+	}
+	for _, engine := range unreplicated {
+		errcode.Warning(ctx, r.e.opts.logger, "engine_not_replicated", "tables of an engine that does not "+
+			"replicate: in a Replicated database each replica keeps its own data", "engine", engine,
+			"tables", strings.Join(tables[engine], ", "))
+	}
 
-	return server.Preflight(ctx, r.e.db, r.srv, req)
+	return nil
+}
+
+// replicatedTables returns, per engine, the tables the scripts create (replicated
+// topology: the warning of preflight about engines that do not replicate).
+func replicatedTables(scripts []script) map[string][]string {
+	out := make(map[string][]string)
+	for _, sc := range scripts {
+		for _, s := range sqlfile.Statements(sc.sql) {
+			if c, ok := sqlfile.ParseCreate(s); ok && s.Section == sc.section && c.Kind == sqlfile.Table {
+				if engine := sqlfile.ScanRefs(s.Text()).Engine; engine != "" {
+					out[engine] = append(out[engine], c.Name)
+				}
+			}
+		}
+	}
+
+	return out
 }
 
 // externals are the objects of other databases referenced by the objects of the
@@ -125,35 +161,62 @@ func (r *run) requirements(scripts []script) server.Requirements {
 		return stmtDB
 	}
 	req.ReplicaDefaults = usesReplicaDefaults(scripts)
+	req.Replicated = t.Replicated
 	for _, sc := range scripts {
 		for _, s := range sqlfile.Statements(sc.sql) {
 			if s.Section != sc.section {
 				continue
 			}
+			if t.Replicated {
+				r.replicatedRequirements(&req, s)
+			}
 			for _, lit := range sqlfile.MacroStrings(s) {
 				req.Macros = append(req.Macros, server.MacroNames(lit)...)
 			}
-			if c, ok := sqlfile.ParseCreate(s); ok {
-				req.Grants = append(req.Grants, server.Grant{
-					Privilege: createPrivilege[c.Kind], Database: on(c.Database), Table: c.Name,
-				})
-			}
-			if d, ok := sqlfile.ParseDrop(s); ok {
-				for _, n := range d.Names {
-					req.Grants = append(req.Grants, server.Grant{
-						Privilege: "DROP " + d.Kind, Database: on(n.Database), Table: n.Name,
-					})
-				}
-			}
-			if ins, ok := sqlfile.ParseInsert(s); ok {
-				req.Grants = append(req.Grants, server.Grant{
-					Privilege: "INSERT", Database: on(ins.Database), Table: ins.Name,
-				})
-			}
+			req.Grants = append(req.Grants, statementGrants(s, on)...)
 		}
 	}
 
 	return req
+}
+
+// statementGrants are the grants a statement needs: of a CREATE, a DROP, an INSERT; on
+// maps the database of a name ("" unqualified) to the database of the grant.
+func statementGrants(s sqlfile.Statement, on func(string) string) []server.Grant {
+	var out []server.Grant
+	if c, ok := sqlfile.ParseCreate(s); ok {
+		out = append(out, server.Grant{Privilege: createPrivilege[c.Kind], Database: on(c.Database), Table: c.Name})
+	}
+	if d, ok := sqlfile.ParseDrop(s); ok {
+		for _, n := range d.Names {
+			out = append(out, server.Grant{Privilege: "DROP " + d.Kind, Database: on(n.Database), Table: n.Name})
+		}
+	}
+	if ins, ok := sqlfile.ParseInsert(s); ok {
+		out = append(out, server.Grant{Privilege: "INSERT", Database: on(ins.Database), Table: ins.Name})
+	}
+
+	return out
+}
+
+// replicatedRequirements adds what a Replicated database checks of a statement
+// (server.Requirements): a refreshable view (with APPEND or not), Keeper arguments of a
+// table unless topology.settings allow them.
+func (r *run) replicatedRequirements(req *server.Requirements, s sqlfile.Statement) {
+	c, ok := sqlfile.ParseCreate(s)
+	if !ok {
+		return
+	}
+	if scan := sqlfile.ScanRefs(s.Text()); scan.Refresh {
+		req.RMVs = append(req.RMVs, c.Name)
+		if !scan.Append {
+			req.ReplaceRMVs = append(req.ReplaceRMVs, c.Name)
+		}
+	}
+	_, allowed := r.e.opts.topology.Settings["database_replicated_allow_replicated_engine_arguments"]
+	if args, ok := sqlfile.ReplicatedArgs(s); ok && args != "" && !allowed {
+		req.ExplicitArgs = append(req.ExplicitArgs, c.Name)
+	}
 }
 
 // usesReplicaDefaults reports whether a CREATE of the scripts has a Replicated*MergeTree

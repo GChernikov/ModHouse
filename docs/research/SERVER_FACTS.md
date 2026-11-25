@@ -929,3 +929,67 @@ a stream").
   (`TestExampleShopHistory`): `EXCHANGE TABLES … ON CLUSTER` of two `ReplicatedMergeTree`
   tables twice, a Kafka table and its MV dropped and created without a broker, `MODIFY
   REFRESH` of an `APPEND` RMV in both directions; the result equals a fresh install.
+
+## Addendum (2026-11-25): a `Replicated` database on two shards (M7)
+
+Probed on 25.5.11, 26.3.62 and 26.8.36, `docker/shards` (two shards of two replicas,
+ClickHouse Keeper of the same release). `CREATE DATABASE r ON CLUSTER modhouse ENGINE =
+Replicated('/clickhouse/databases/r', '{shard}', '{replica}')`; the schema of GitLab
+(`db/click_house/main.sql`, MIT: 149 tables, 60 MVs of which 3 `APPEND` RMVs, 7
+dictionaries, no `ON CLUSTER`, no Keeper arguments, plain `*MergeTree` engines) applied
+on one replica.
+
+- **The database names a cluster of its own** in `system.clusters` (the name of the
+  database, every replica with `database_shard_name`, `database_replica_name`,
+  `is_active`, `replication_lag`, `recovery_time`; on 25.5 too), readable from any
+  replica for all of them. `system.database_replicas` has the local `log_ptr` /
+  `max_log_ptr`. `clusterAllReplicas('<database>', …)` fails with 516 unless the
+  database has `cluster_username` / `cluster_password` settings: a reader of every
+  replica keeps the cluster of `remote_servers`.
+- **A statement is applied by every replica from the log of the database, in its
+  order.** A replica stopped during three statements (a `CREATE`, an `ALTER` of it, a
+  second `CREATE`) shows `is_active = 0`, `replication_lag = 3`; started again, it runs
+  them in order and its lag is 0. A statement issued later does not overtake an earlier
+  one on a lagging replica, so a run need not wait for an inactive replica.
+- **Output modes:** with `throw` the initiator waits `distributed_ddl_task_timeout` for
+  a replica that has just stopped (its session not yet expired) and fails with 159 ("is
+  not finished on 1 of 4 hosts … going to execute the query in background"); with
+  `throw_only_active` it answers at once once the replica is inactive, the replica
+  listed `QUEUED` in the result. In both the statement stays in the log and is applied
+  later.
+- **`ON CLUSTER` inside the database is refused** (80, "It's not initial query. ON
+  CLUSTER is not allowed for Replicated database") unless
+  `ignore_on_cluster_for_replicated_database = 1` (missing on 25.5, present on 26.3).
+- **Explicit Keeper arguments of a `Replicated*MergeTree` are refused** (36) unless
+  `database_replicated_allow_replicated_engine_arguments = 1` (per query works). The
+  default path is `/clickhouse/tables/{uuid}/{shard}` (`default_replica_path`), one per
+  shard; `create_table_query` shows the arguments. A table with the path
+  `/clickhouse/tables/{cluster}/r/v` has one path for the four replicas: a row inserted
+  on shard 2 is read on both replicas of shard 1. A `KeeperMap` table is shared by the
+  four replicas the same way.
+- **Plain `*MergeTree` engines are created on every replica, each with its own data**
+  (`database_replicated_allow_only_replicated_engine = 0`, 1 on Cloud).
+  `system.table_engines.supports_replication` is 1 for the `Replicated*` engines, 0 for
+  the others (25.5 too).
+- **An `APPEND` RMV refreshes once per shard and slot**, the replicas of the shard in
+  turn (`last_refresh_replica`), on 26.3 and 26.8.
+- **A replace-mode RMV on more than one shard loses its data.** Each shard refreshes in
+  the same slot and swaps the target with its temporary table by `EXCHANGE TABLES`
+  through the log of the whole database: two exchanges per slot (log entries 305 and
+  306, 311 and 312, …) applied on every replica, so the target is empty on one shard or
+  both (26.3, 26.8). In a database of one shard (two replicas) the same RMV keeps the
+  refreshed rows.
+- **25.5: `CREATE MATERIALIZED VIEW … REFRESH` fails with 999 "Connection loss"** in a
+  `Replicated` database, as found on 2026-11-11; the GitLab schema stops at its first
+  RMV. The one Keeper feature flag needed is `create_if_not_exists`
+  (`check_not_exists` alone does not help). The server lists the flags of its session in
+  `system.zookeeper_connection.enabled_feature_flags` (25.5: `FILTERED_LIST`,
+  `MULTI_READ`; 26.8: twelve, `CREATE_IF_NOT_EXISTS` among them).
+- **26.8 refuses the GitLab schema as it is** (36: plain columns outside the sorting key
+  of an `AggregatingMergeTree`, MergeTree setting `allow_dimensions_outside_sorting_key`,
+  as Umami); 26.3 installs it in about 20 seconds on two shards.
+- **A scratch database:** `CREATE DATABASE s ON CLUSTER r ENGINE =
+  Replicated('/clickhouse/databases/s', …)` (the cluster of the database works for
+  `ON CLUSTER` of a database, unlike for `clusterAllReplicas`) creates it on the four
+  replicas; `DROP DATABASE s ON CLUSTER r SYNC` removes its Keeper path and those of its
+  tables.

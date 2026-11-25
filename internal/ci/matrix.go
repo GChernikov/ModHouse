@@ -37,6 +37,10 @@ var (
 		{Version: "26.10", Topology: topoCluster},
 		{Version: "26.10", Topology: topoSingle},
 	}
+	// replicatedEnvs are the environments of the replicated topology (a database with
+	// engine Replicated on two shards of two replicas): the latest stable and the LTS
+	// the corpus schema written for it installs on (GitLab: 26.8+ refuses it).
+	replicatedEnvs = []Env{{Version: "26.3", Topology: topoReplicated}, {Version: "26.10", Topology: topoReplicated}}
 	// nightlyCross are the sets of releases of the nightly cross-version test.
 	nightlyCross = [][]string{{"25.5", "25.8", "26.9"}, {"25.5", "26.10", "head"}}
 )
@@ -67,7 +71,7 @@ func GroupByName(name string) (Group, error) {
 	switch name {
 	case groupCommit:
 		return Group{
-			Matrix:  []Env{{Version: "25.5", Topology: topoSingle}, raceEnv},
+			Matrix:  []Env{{Version: "25.5", Topology: topoSingle}, raceEnv, replicatedEnvs[1]},
 			Configs: serverConfigs, Examples: true, Cross: true,
 			// Both topologies: most schemas of the corpus are written for a single server
 			// and are skipped on a cluster.
@@ -75,7 +79,8 @@ func GroupByName(name string) (Group, error) {
 		}, nil
 	case groupFull:
 		return Group{
-			Matrix: crossEnvs(prVersions, topologies), Configs: serverConfigs, Corpus: localCorpus,
+			Matrix: slices.Concat(crossEnvs(prVersions, topologies), replicatedEnvs), Configs: serverConfigs,
+			Corpus:   slices.Concat(localCorpus, replicatedEnvs[:1]),
 			Examples: true, Cross: true,
 		}, nil
 	}
@@ -332,7 +337,8 @@ func WorkflowMatrix(name string) (Matrix, error) {
 	cross := [][]string{prVersions}
 	if name == groupFull {
 		all := slices.Concat(prVersions, nightlyVersions)
-		g.Matrix, g.Corpus = crossEnvs(all, topologies), crossEnvs(all, topologies)
+		g.Matrix = slices.Concat(crossEnvs(all, topologies), replicatedEnvs)
+		g.Corpus = slices.Concat(crossEnvs(all, topologies), replicatedEnvs[:1])
 		cross = slices.Concat(cross, nightlyCross)
 	}
 	var m Matrix

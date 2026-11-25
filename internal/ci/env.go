@@ -15,7 +15,8 @@ import (
 )
 
 // Env is a ClickHouse of the test bed: a release, a topology (single: one server;
-// cluster: two replicas and Keeper, cluster "modhouse"), optionally a server
+// cluster: two replicas and Keeper, cluster "modhouse"; replicated: the cluster on two
+// shards of two replicas, database modhouse with engine Replicated), optionally a server
 // configuration that differs from the defaults (docker/<config>), and an offset of the
 // host ports, so that several environments run at once.
 type Env struct {
@@ -30,27 +31,30 @@ type Env struct {
 }
 
 const (
-	password    = "modhouse"
-	clusterName = "modhouse"
-	topoSingle  = "single"
-	topoCluster = "cluster"
-	configOdd   = "odd"
-	configEager = "eager"
+	password       = "modhouse"
+	clusterName    = "modhouse"
+	topoSingle     = "single"
+	topoCluster    = "cluster"
+	topoReplicated = "replicated"
+	configOdd      = "odd"
+	configEager    = "eager"
 )
 
-// IsCluster reports whether the environment is a cluster.
-func (e Env) IsCluster() bool { return e.Topology == topoCluster }
+// IsCluster reports whether the environment is a cluster (of the cluster or the
+// replicated topology).
+func (e Env) IsCluster() bool { return e.Topology == topoCluster || e.Topology == topoReplicated }
 
 // Sharded reports whether the cluster has two shards of two replicas (docker/shards):
-// the plain cluster of a release in shardedVersions.
+// the replicated topology, and the plain cluster of a release in shardedVersions.
 func (e Env) Sharded() bool {
-	return e.IsCluster() && e.Config == "" && slices.Contains(shardedVersions, e.Version)
+	return e.Topology == topoReplicated ||
+		e.Topology == topoCluster && e.Config == "" && slices.Contains(shardedVersions, e.Version)
 }
 
 // Name describes the environment for a person, e.g. "ClickHouse 26.8, cluster".
 func (e Env) Name() string {
 	s := "ClickHouse " + e.Version + ", " + e.Topology
-	if e.Sharded() {
+	if e.Sharded() && e.Topology == topoCluster {
 		s += " (2 shards)"
 	}
 	if e.Config != "" {
@@ -119,7 +123,10 @@ func (e Env) composeEnv() []string {
 
 // composeArgs are the arguments of docker compose before its subcommand.
 func (e Env) composeArgs(root string) []string {
-	args := []string{"compose", "-f", filepath.Join(root, "docker", e.Topology, "compose.yml")}
+	args := []string{"compose", "-f", filepath.Join(root, "docker", topoCluster, "compose.yml")}
+	if e.Topology == topoSingle {
+		args[2] = filepath.Join(root, "docker", topoSingle, "compose.yml")
+	}
 	if e.Config != "" {
 		args = append(args, "-f", filepath.Join(root, "docker", e.Config, "compose."+e.Topology+".yml"))
 	}
@@ -148,8 +155,14 @@ func (e Env) ComposeCommand(root string) string {
 
 // TestEnv are the variables the integration and e2e tests read (internal/chtest).
 func (e Env) TestEnv(root string) []string {
+	dsns := []string{e.dsn(0)}
+	for i := 1; i < e.replicas(); i++ {
+		dsns = append(dsns, e.dsn(i))
+	}
+
 	return []string{
-		fmt.Sprintf("MODHOUSE_TEST_DSN=clickhouse://default:%s@localhost:%d/modhouse", password, e.Port()),
+		"MODHOUSE_TEST_DSN=" + e.dsn(0),
+		"MODHOUSE_TEST_REPLICA_DSNS=" + strings.Join(dsns, " "),
 		"MODHOUSE_TEST_TOPOLOGY=" + e.Topology,
 		"MODHOUSE_TEST_CLUSTER=" + clusterName,
 		fmt.Sprintf("MODHOUSE_TEST_HTTP_URL=http://localhost:%d", e.HTTPPort()),
@@ -158,9 +171,25 @@ func (e Env) TestEnv(root string) []string {
 	}
 }
 
+// dsn is the DSN of database modhouse on replica i (ch1 is 0).
+func (e Env) dsn(i int) string {
+	return fmt.Sprintf("clickhouse://default:%s@localhost:%d/modhouse", password, e.Port()+i)
+}
+
+// replicas is the number of servers of the environment.
+func (e Env) replicas() int {
+	if !e.IsCluster() {
+		return 1
+	}
+
+	return 2 * e.shards()
+}
+
 // Up starts the environment and waits until every server answers on its published
 // HTTP port: the image's entrypoint answers the healthcheck from a temporary server
-// that listens only inside the container while it creates the database.
+// that listens only inside the container while it creates the database. In the
+// replicated topology database modhouse, which the entrypoint creates on every server,
+// is created again with engine Replicated.
 func (e Env) Up(ctx context.Context, r *Runner) error {
 	if e.Config == configOdd {
 		r.Logf("odd: default_compression_codec %s", e.Codec)
@@ -180,8 +209,14 @@ func (e Env) Up(ctx context.Context, r *Runner) error {
 			return err
 		}
 	}
+	if e.Topology != topoReplicated {
+		return nil
+	}
 
-	return nil
+	return r.Compose(ctx, e, "exec", "-T", "ch1", "clickhouse-client", "--password", password, "-n", "-q",
+		"DROP DATABASE modhouse ON CLUSTER "+clusterName+" SYNC; "+
+			"CREATE DATABASE modhouse ON CLUSTER "+clusterName+
+			" ENGINE = Replicated('/clickhouse/databases/modhouse', '{shard}', '{replica}')")
 }
 
 // Down stops the environment and removes its volumes.

@@ -40,11 +40,14 @@ func New(db *sql.DB, fsys fs.FS, opts ...Option) (*Engine, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	settings, err := state.DDLSettings(o.topology.IsCluster(), o.topology.Settings)
+	settings, err := state.DDLSettings(o.topology.IsCluster(), o.topology.Replicated, o.topology.Settings)
 	if err != nil {
 		return nil, err
 	}
 	o.ddlSettings = settings
+	if o.topology.Replicated {
+		o.policies = project.ReplicatedPolicies(o.policies)
+	}
 	for _, r := range o.dump.Replace {
 		rule, err := ddl.CompileRule(r.Pattern, r.Replacement)
 		if err != nil {
@@ -127,6 +130,7 @@ func (e *Engine) rulesContext(p *Project) *rules.Context {
 		Project:     p,
 		Policies:    e.opts.policies,
 		Cluster:     e.opts.topology.IsCluster(),
+		Replicated:  e.opts.topology.Replicated,
 		StateTables: e.opts.tables.Names(),
 		Naming:      e.opts.naming,
 		Layers:      e.opts.layers,

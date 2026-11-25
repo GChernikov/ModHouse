@@ -149,6 +149,8 @@ result; both are listed in `messages`. It never changes the exit code.
 | `probe_insert_failed` | the graph probe cannot insert into a table: not probed |
 | `probe_no_views_log` | the server keeps no `system.query_views_log` |
 | `probe_refresh_unfinished` | the first refresh of a view did not finish: not proven |
+| `replica_inactive` | an inactive replica of a `Replicated` database: the run does not wait for it, it applies the log of the database when it is back |
+| `engine_not_replicated` | the SQL of the run creates tables of an engine that does not replicate in a `Replicated` database: each replica keeps its own data |
 | `applied_newer_than_files` | an applied version without a file, newer than every file (a result of `plan`, `install`, `status`) |
 | `applied_file_missing` | an applied version without a file, missing from the history (a result of `plan`, `install`, `status`) |
 | `partly_verified` | `install --to` left migrations pending: the verification did not check that every object exists (a result of `install`) |
@@ -271,8 +273,18 @@ modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-va
    refuse with exit 2, unless `--allow-drift`.
 5. **Preflight** (v0.1), when the plan is not empty and not `--dry-run`, before the
    lock and anything else is applied; every problem is listed, exit 1:
-   - ClickHouse Cloud (`cloud_mode = 1`) and a database with engine `Replicated` are
-     refused;
+   - ClickHouse Cloud (`cloud_mode = 1`) is refused, and so are a database with engine
+     `Replicated` outside `topology.mode: replicated` and that mode on a database of
+     another engine;
+   - in replicated mode (CONFIG.md, "Replicated mode"): a refreshable view without
+     `APPEND` in a database of more than one shard (`system.clusters`, the cluster named
+     after the database), a refreshable view when Keeper lacks the feature flag
+     `create_if_not_exists` (`system.zookeeper_connection.enabled_feature_flags`), a
+     `Replicated*MergeTree` with Keeper arguments while
+     `database_replicated_allow_replicated_engine_arguments` is 0 (unless
+     `topology.settings` set it); tables of an engine that does not replicate
+     (`system.table_engines`: a sorting key, no replication) are the warning
+     `engine_not_replicated`; a read of every replica skips an unreachable one;
    - every macro the run needs exists on every replica (`clusterAllReplicas(<cluster>,
      system.macros)`; on the server in single topology): macros in string arguments of
      `ENGINE = …(…)` and in `ON CLUSTER` of the statements to run, and in the state

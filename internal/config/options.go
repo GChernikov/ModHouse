@@ -92,9 +92,10 @@ func (c *Config) topology() engine.Topology {
 	default:
 		t.InsertQuorum = *q
 	}
-	if c.Topology.Mode == ModeCluster {
+	if c.Topology.Mode == ModeCluster || c.Topology.Mode == ModeReplicated {
 		t.Cluster = c.Topology.Cluster
 	}
+	t.Replicated = c.Topology.Mode == ModeReplicated
 
 	return t
 }

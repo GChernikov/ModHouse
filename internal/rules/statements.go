@@ -134,12 +134,17 @@ func firstLine(s string) string {
 // onCluster: in cluster topology every statement of a schema file or a migration whose
 // verb accepts ON CLUSTER has it. A schema file exempt by its policy (an RMV, placed on
 // one replica) is left alone, and so is a statement of a migration about such an
-// object (of a schema file, or created by a migration).
+// object (of a schema file, or created by a migration). In replicated topology no
+// statement has it: a Replicated database refuses ON CLUSTER (its log applies DDL on
+// every replica).
 type onCluster struct{}
 
 func (onCluster) Name() string { return project.RuleOnCluster }
 
 func (onCluster) Check(c *Context) []Violation {
+	if c.Replicated {
+		return withOnCluster(c)
+	}
 	if !c.Cluster {
 		return nil
 	}
@@ -162,6 +167,24 @@ func (onCluster) Check(c *Context) []Violation {
 			for _, s := range c.Statements(&mig.File) {
 				if sqlfile.AcceptsOnCluster(s) && !sqlfile.HasOnCluster(s) && !exemptFromOnCluster(s, exempt) {
 					without(m, &mig.File, s)
+				}
+			}
+		}
+	}
+
+	return out
+}
+
+// withOnCluster reports the statements with ON CLUSTER (replicated topology).
+func withOnCluster(c *Context) []Violation {
+	var out []Violation
+	for _, m := range c.Project.Modules {
+		for _, f := range m.SQLFiles() {
+			for _, s := range c.Statements(f) {
+				if sqlfile.HasOnCluster(s) {
+					out = append(out, Violation{Module: m.Name, Path: f.Path, Line: s.Line, Message: s.Keyword(0) +
+						" statement with ON CLUSTER: a Replicated database refuses it; its log applies the statement " +
+						"on every replica"})
 				}
 			}
 		}

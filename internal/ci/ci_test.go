@@ -53,13 +53,16 @@ func TestSuites(t *testing.T) {
 	if got := defaultSuites(Env{Topology: topoSingle}); slices.Contains(got, SuiteFault) {
 		t.Fatalf("single runs fault: %v", got)
 	}
+	if got := defaultSuites(Env{Topology: topoReplicated}); slices.Contains(got, SuiteE2E) {
+		t.Fatalf("replicated runs e2e: %v", got)
+	}
 }
 
 // The jobs of local: the corpus, the server configs, the matrix, then examples and
 // cross; offsets from 10 in steps of 10, every compose project distinct.
 func TestLocalJobs(t *testing.T) {
 	jobs := LocalPlan{
-		Matrix: crossEnvs([]string{"25.5", "26.10"}, topologies), Configs: serverConfigs,
+		Matrix: append(crossEnvs([]string{"25.5", "26.10"}, topologies), replicatedEnvs[1]), Configs: serverConfigs,
 		Corpus: localCorpus[:1], Examples: true, Cross: true,
 	}.Jobs()
 	names := make([]string, len(jobs))
@@ -81,6 +84,7 @@ func TestLocalJobs(t *testing.T) {
 		"corpus, ClickHouse 26.3, cluster",
 		"ClickHouse 25.5, cluster, server config odd", "ClickHouse 26.10, single, server config eager",
 		"ClickHouse 25.5, cluster", "ClickHouse 25.5, single", "ClickHouse 26.10, cluster (2 shards)", "ClickHouse 26.10, single",
+		"ClickHouse 26.10, replicated",
 		"examples (shop, starter)", "cross-version schema.lock",
 	}
 	if !reflect.DeepEqual(names, want) {
@@ -93,7 +97,7 @@ func TestParseEnvs(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, serverConfigs) {
 		t.Fatalf("server configs: %v, %v", got, err)
 	}
-	if _, err := parseEnvs("26.3:replicated", false); err == nil {
+	if _, err := parseEnvs("26.3:sharded", false); err == nil {
 		t.Fatal("unknown topology accepted")
 	}
 	if got, _ := parseEnvs("", false); len(got) != 0 {
@@ -134,7 +138,7 @@ func TestGroups(t *testing.T) {
 			t.Errorf("%s: -race in %d environments", name, race)
 		}
 	}
-	if n := len(LocalPlan(full).Jobs()); n != 16 {
+	if n := len(LocalPlan(full).Jobs()); n != 19 {
 		t.Errorf("full: %d environments", n)
 	}
 	if _, err := GroupByName("weekly"); err == nil {
@@ -186,7 +190,7 @@ func TestWorkflowMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := (len(prVersions) + len(nightlyVersions)) * len(topologies)
-	if len(nightly.Integration.Include) != all || len(nightly.Corpus.Include) != all ||
+	if len(nightly.Integration.Include) != all+len(replicatedEnvs) || len(nightly.Corpus.Include) != all+1 ||
 		len(nightly.ServerConfig.Include) != len(serverConfigs) || len(nightly.Cross.Include) != 1+len(nightlyCross) {
 		t.Fatalf("full: %+v", nightly)
 	}
@@ -204,5 +208,23 @@ func TestWorkflowMatrix(t *testing.T) {
 	}
 	if _, err := WorkflowMatrix("weekly"); err == nil {
 		t.Fatal("unknown group accepted")
+	}
+}
+
+// The replicated topology runs on two shards of two replicas: the tests get the DSN of
+// every replica, ports in a row from ch1.
+func TestReplicatedTestEnv(t *testing.T) {
+	e := Env{Version: "26.10", Topology: topoReplicated, Offset: 10}
+	if !e.Sharded() || !e.IsCluster() || e.Name() != "ClickHouse 26.10, replicated" {
+		t.Fatalf("env: sharded %v, cluster %v, %s", e.Sharded(), e.IsCluster(), e.Name())
+	}
+	var dsns string
+	for _, kv := range e.TestEnv("/repo") {
+		if v, ok := strings.CutPrefix(kv, "MODHOUSE_TEST_REPLICA_DSNS="); ok {
+			dsns = v
+		}
+	}
+	if f := strings.Fields(dsns); len(f) != 4 || !strings.Contains(f[3], "localhost:29013/modhouse") {
+		t.Fatalf("replica DSNs: %q", dsns)
 	}
 }

@@ -12,13 +12,18 @@ All state tables live in the connection database. Names are configurable
 ## Common rules
 
 - Created by the tool with `CREATE TABLE IF NOT EXISTS`; in cluster topology with
-  `ON CLUSTER <topology.cluster>`.
+  `ON CLUSTER <topology.cluster>`; in replicated topology without (the log of the
+  database applies it on every replica), with
+  `database_replicated_allow_replicated_engine_arguments = 1`: the explicit Keeper path
+  of the state engine is one for every shard, the path the database would choose is one
+  per shard, and another shard would see no journal.
 - Engine: `topology.state_engine` (`MergeTree` for single, `ReplicatedMergeTree(...)` for
   cluster; see CONFIG.md). The lock table always uses `KeeperMap`.
 - Writes use `insert_quorum` in cluster topology, plus `topology.settings` (per-query
   settings). The quorum is `topology.insert_quorum` when set (`0` turns it off),
   otherwise the number of replicas of the versions table, read once per run from
-  `system.replicas.total_replicas` (0 for an engine that is not replicated). With a
+  `system.replicas.total_replicas` (0 for an engine that is not replicated), a majority
+  of them in replicated topology (a replica may be down there). With a
   quorum, reads use `select_sequential_consistency = 1`, so a run connected to another
   replica sees every quorum write.
 - Every statement modhouse sends (state writes and DDL, user SQL) carries
@@ -160,7 +165,12 @@ Derived state (what all commands use):
   host fails the migration. An error on any host or `distributed_ddl_task_timeout` = failure of that
   statement (`failed` event); the next statement (e.g. an MV after its target table)
   never starts against a host that has not caught up. The timeout may be raised via
-  `topology.settings`; overriding the output mode is rejected.
+  `topology.settings`; overriding the output mode is rejected. **Replicated topology:**
+  `'throw_only_active'`, a statement is done when every active replica has executed it;
+  an inactive replica applies the log of the database in its order when it is back
+  (SERVER_FACTS, "A Replicated database on two shards"). A replica that has just
+  stopped counts as active until its Keeper session expires: the statement then hits
+  the timeout, as on a cluster.
 - **Unknown outcome.** Two cases leave the result of a statement unknown:
   (1) the client dies, or the answer to a statement it sent is lost: the connection
   breaks, the run is canceled (a signal, a lost lock). A client that lives writes an
@@ -182,7 +192,12 @@ Derived state (what all commands use):
   `hosts` without a node under `finished` (Active: under `active` too). The queue has no
   database column, and its query text is formatted by the initiator, so neither
   identifies the database reliably; distributed DDL sent by other tools is not waited
-  for.
+  for. **Replicated topology:** user SQL has no `ON CLUSTER` and does not use the queue;
+  unfinished DDL is an active replica behind the log of the database (`system.clusters`,
+  the cluster ClickHouse names after the database: `is_active`, `replication_lag`),
+  waited for up to `lock.timeout`, then `ddl_pending` with the replicas and their lag.
+  An inactive replica is not waited for (the warning `replica_inactive`): a statement
+  sent later does not overtake an earlier one on it.
   The queue is read in Keeper through `system.zookeeper` at `topology.ddl_queue_path`
   (`distributed_ddl.path` of the server, default `/clickhouse/task_queue/ddl`; a path not
   in Keeper is an error), not through `system.distributed_ddl_queue`: up to 25.x that

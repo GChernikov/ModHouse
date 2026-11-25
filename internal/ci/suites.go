@@ -14,8 +14,8 @@ import (
 const (
 	// SuiteIntegration: every package that touches ClickHouse (build tag integration).
 	SuiteIntegration = "integration"
-	// SuiteFault: the partial ON CLUSTER test; it stops a replica, so it runs alone,
-	// after the others (cluster only).
+	// SuiteFault: the partial ON CLUSTER test (the replica down test in the replicated
+	// topology); it stops a replica, so it runs alone, after the others (cluster only).
 	SuiteFault = "fault"
 	// SuiteE2E: the modhouse binary (build tag e2e).
 	SuiteE2E = "e2e"
@@ -26,8 +26,13 @@ const (
 // suites are the suites in the order they run.
 var suites = []string{SuiteIntegration, SuiteFault, SuiteE2E, SuiteCorpus}
 
-// defaultSuites are the suites of an environment of the matrix.
+// defaultSuites are the suites of an environment of the matrix: the replicated topology
+// runs its own tests (TestReplicated…, the fault test of a replica down), not the
+// suites written for ON CLUSTER.
 func defaultSuites(e Env) []string {
+	if e.Topology == topoReplicated {
+		return []string{SuiteIntegration, SuiteFault}
+	}
 	if e.IsCluster() {
 		return []string{SuiteIntegration, SuiteFault, SuiteE2E}
 	}
@@ -83,16 +88,24 @@ func (r *Runner) RunSuite(ctx context.Context, e Env, suite string, t Tests) err
 	var args []string
 	switch suite {
 	case SuiteIntegration:
+		var only []string
+		if e.Topology == topoReplicated {
+			only = []string{"-run", "^TestReplicated"}
+		}
 		args = slices.Concat([]string{"test"}, race(), []string{"-tags", "integration", "-count=1"},
-			cover(e.Topology), []string{"./..."})
+			cover(e.Topology), only, []string{"./..."})
 	case SuiteFault:
 		if !e.IsCluster() {
 			r.Logf("suite fault: skipped on a single server")
 
 			return nil
 		}
+		test := "^TestPartialOnCluster$"
+		if e.Topology == topoReplicated {
+			test = "^TestReplicaDown$"
+		}
 		args = slices.Concat([]string{"test", "-tags", "integration,fault", "-count=1"}, cover("fault"),
-			[]string{"-run", "^TestPartialOnCluster$", "./internal/engine"})
+			[]string{"-run", test, "./internal/engine"})
 	case SuiteE2E:
 		if t.Bin == "" {
 			return fmt.Errorf("%w: suite e2e: no modhouse binary (Tests.Bin)", errUsage)

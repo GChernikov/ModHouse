@@ -126,7 +126,7 @@ func run(ctx context.Context, args []string) error {
 func envFlags(fs *flag.FlagSet) *Env {
 	e := &Env{}
 	fs.StringVar(&e.Version, "version", examplesVersion, "the release of ClickHouse (a tag of the image, or head)")
-	fs.StringVar(&e.Topology, "topology", topoSingle, "single or cluster")
+	fs.StringVar(&e.Topology, "topology", topoSingle, "single, cluster or replicated")
 	fs.StringVar(&e.Config, "config", "", "a server configuration of docker/: odd or eager")
 	fs.IntVar(&e.Offset, "offset", 0, "shift of the host ports")
 	fs.StringVar(&e.Suffix, "suffix", "", "suffix of the compose project")
@@ -135,8 +135,8 @@ func envFlags(fs *flag.FlagSet) *Env {
 }
 
 func (e Env) check() error {
-	if e.Topology != topoSingle && e.Topology != topoCluster {
-		return fmt.Errorf("%w: topology %q: want single or cluster", errUsage, e.Topology)
+	if e.Topology != topoSingle && e.Topology != topoCluster && e.Topology != topoReplicated {
+		return fmt.Errorf("%w: topology %q: want single, cluster or replicated", errUsage, e.Topology)
 	}
 	if e.Config != "" && e.Config != configOdd && e.Config != configEager {
 		return fmt.Errorf("%w: config %q: want odd or eager", errUsage, e.Config)

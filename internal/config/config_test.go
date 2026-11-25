@@ -93,7 +93,12 @@ func TestParseErrors(t *testing.T) {
 		"cluster without name": {
 			"topology: {mode: cluster}", "topology.cluster",
 		},
-		"bad mode":     {"topology: {mode: replicated}", "single or cluster"},
+		"bad mode":   {"topology: {mode: sharded}", "single, cluster or replicated"},
+		"no cluster": {"topology: {mode: replicated}", "topology.cluster is required in replicated mode"},
+		"placement": {
+			"topology: {mode: replicated, cluster: c}\npolicies: [{match: {kind: [rmv]}, replicas: one}]",
+			"every object of a Replicated database is on every replica",
+		},
 		"bad lock":     {"lock: {enabled: sometimes}", "auto, true or false"},
 		"bad duration": {"lock: {ttl: 5}", "invalid duration"},
 		"bad var":      {"vars: {lower: x}", "lower"},

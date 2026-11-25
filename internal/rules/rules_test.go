@@ -148,6 +148,25 @@ func TestOnClusterOnlyInClusterTopology(t *testing.T) {
 	}
 }
 
+// In replicated topology on_cluster reports every statement with ON CLUSTER, an exempt
+// one too (a Replicated database refuses it), and none without.
+func TestOnClusterReplicated(t *testing.T) {
+	p := load(t, fstest.MapFS{
+		"m/schema/t.sql": file("CREATE TABLE IF NOT EXISTS t (id UInt8) ENGINE = Memory"),
+		"m/schema/r.sql": file("CREATE MATERIALIZED VIEW IF NOT EXISTS r ON CLUSTER c REFRESH EVERY 1 HOUR " +
+			"APPEND TO t AS SELECT 1 AS id"),
+		"m/migrations/20260101000000_x.sql": file("ALTER TABLE t ON CLUSTER c ADD COLUMN IF NOT EXISTS a UInt8"),
+	})
+	c := &Context{
+		Project: p, Policies: project.ReplicatedPolicies(project.DefaultPolicies()), Cluster: true, Replicated: true,
+	}
+	got := Run(c, withoutLock())
+	if len(got) != 2 || got[0].Rule != "on_cluster" || got[1].Rule != "on_cluster" ||
+		!strings.Contains(got[0].Message, "a Replicated database refuses it") {
+		t.Fatalf("replicated topology: %v", got)
+	}
+}
+
 // Exemptions come from the policies matching the kind and engine of the object: from
 // schema.lock when it has the object, from the source otherwise.
 func TestPolicyExemption(t *testing.T) {

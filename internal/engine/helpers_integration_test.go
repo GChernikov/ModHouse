@@ -57,8 +57,11 @@ func testOptions(t *testing.T, env chtest.Env, database string) []engine.Option 
 		engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}),
 		scratchDatabases(t, env),
 	}
-	if env.IsCluster() {
+	switch {
+	case env.IsCluster():
 		opts = append(opts, engine.WithTopology(engine.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
+	case env.IsReplicated():
+		opts = append(opts, engine.WithTopology(engine.Topology{Cluster: "{cluster}", Replicated: true}))
 	}
 
 	return opts

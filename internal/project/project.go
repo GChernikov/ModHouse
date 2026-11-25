@@ -120,6 +120,22 @@ func DefaultPolicies() []Policy {
 	}
 }
 
+// ReplicatedPolicies returns the policies for a database with engine Replicated, where
+// every object is on every replica: no placement applies, and a policy that placed its
+// objects on one replica no longer allows on_cluster for them (the rule refuses ON
+// CLUSTER there).
+func ReplicatedPolicies(policies []Policy) []Policy {
+	out := slices.Clone(policies)
+	for i, p := range out {
+		if p.Replicas == ReplicasOne || p.Replicas == ReplicasOnePerShard {
+			out[i].Allow = slices.DeleteFunc(slices.Clone(p.Allow), func(r string) bool { return r == RuleOnCluster })
+		}
+		out[i].Replicas = ""
+	}
+
+	return out
+}
+
 // Effect is what the policies say about one object.
 type Effect struct {
 	Replicas Replicas

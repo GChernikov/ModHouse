@@ -64,17 +64,21 @@ connection:              # required (or --dsn / MODHOUSE_DSN)
                          # uses the same user / password (basic auth) and database as above
 
 topology:
-  mode: single | cluster # default: single
-  cluster: string        # required for cluster; usually "{cluster}"
+  mode: single | cluster | replicated # default: single; replicated: a database with
+                         # engine Replicated (below)
+  cluster: string        # required for cluster and replicated; usually "{cluster}"
   state_engine: string   # engine for state tables; defaults below
   insert_quorum: int     # for state writes (cluster); default: the replicas of the
-                         # versions table (system.replicas); 0 turns it off
+                         # versions table (system.replicas), a majority of them in
+                         # replicated mode; 0 turns it off
   ddl_queue_path: string # Keeper path of the distributed DDL queue (distributed_ddl.path
                          # of the server), read for unfinished DDL of the database
-                         # (STATE_TABLES.md); default /clickhouse/task_queue/ddl
+                         # (STATE_TABLES.md); default /clickhouse/task_queue/ddl; not
+                         # read in replicated mode
   settings: {string: string}   # per-query settings for state writes, state DDL and every
                                # statement of user SQL (e.g. distributed_ddl_task_timeout);
-                               # the output mode is fixed to 'throw' on a cluster
+                               # the output mode is fixed to 'throw' on a cluster,
+                               # 'throw_only_active' in replicated mode
                                # (STATE_TABLES.md, partial failure); alter_sync
                                # defaults to 2 on a cluster (every replica) and
                                # database_atomic_wait_for_drop_and_detach_synchronously
@@ -94,7 +98,8 @@ policies:                # optional; added after the defaults of MODULE_FORMAT.m
     tags: [string]       # for --skip-tag; propagate to what references the object
     allow: [string]      # rules not checked on the object's file (not project errors)
     replicas: all | one | one_per_shard  # where the object exists in cluster topology;
-                         # one: one copy in the cluster; last match wins
+                         # one: one copy in the cluster; last match wins; only all
+                         # in replicated mode
 
 groups:                  # optional; tags of the objects of a folder of schema/
   <path>:                # relative to schema/ of every module, subfolders included
@@ -370,6 +375,44 @@ vars:
 lock:
   enabled: auto
   ttl: 1h
+```
+
+## Replicated mode
+
+`mode: replicated` is for a database with engine `Replicated`: the log of the database
+applies every DDL statement on every replica, in its order, also on a replica that
+was down when it returns. Preflight refuses this mode on a database of another engine,
+and the other modes on a `Replicated` database.
+
+- **No `ON CLUSTER`.** The database refuses it (code 80): the rule `on_cluster` reports
+  every statement that has it, and modhouse sends none. A `Replicated*MergeTree` is
+  written without Keeper arguments, the database chooses the path; preflight refuses
+  arguments while `database_replicated_allow_replicated_engine_arguments` is 0.
+- **Every object on every replica.** No placement applies: the default policy of
+  refreshable views places nothing, and `replicas: one` or `one_per_shard` is a config
+  error. An `APPEND` refreshable view refreshes once per shard; one without `APPEND` is
+  refused by preflight in a database of more than one shard (every shard exchanges the
+  target through the log of the whole database, and the rows are lost).
+- **One journal for every shard.** The state tables keep the Keeper path of
+  `state_engine` (`database_replicated_allow_replicated_engine_arguments = 1` for their
+  DDL only): the path the database chooses is one per shard.
+- **An inactive replica is not waited for.** Distributed DDL runs with
+  `distributed_ddl_output_mode = 'throw_only_active'`; unfinished DDL is an active
+  replica behind the log of the database (`ddl_pending` after `lock.timeout`), an
+  inactive one is the warning `replica_inactive`; reads of every replica (`verify`,
+  preflight) skip an unreachable one.
+- `cluster` names the cluster of `remote_servers` over the replicas, read by `verify`
+  and used for `CREATE DATABASE` of the scratch databases (their engine copies the
+  database's, with a Keeper path next to its path).
+- Tables of an engine that does not replicate (`MergeTree`) are created on every
+  replica, each with its own data: the warning `engine_not_replicated`.
+- Refreshable views need the Keeper feature flag `create_if_not_exists` (not on by
+  default in the Keeper of 25.x): preflight refuses them without it.
+
+```yaml
+topology:
+  mode: replicated
+  cluster: "{cluster}"
 ```
 
 ## Example: Kafka ingestion on a cluster

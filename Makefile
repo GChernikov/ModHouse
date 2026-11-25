@@ -8,7 +8,7 @@ GORELEASER_VERSION ?= v2.12.0
 
 # The environments of the library CI (ClickHouse in Docker, the suites of go test against
 # it, the matrix of releases) are run by internal/ci: `go run ./internal/ci` lists its
-# commands. The targets below are its shortcuts; CH_VERSION, TOPOLOGY (single | cluster),
+# commands. The targets below are its shortcuts; CH_VERSION, TOPOLOGY (single | cluster | replicated),
 # SERVER_CONFIG (odd | eager) and PORT_OFFSET select the environment.
 CH_VERSION    ?= 26.8
 TOPOLOGY      ?= single

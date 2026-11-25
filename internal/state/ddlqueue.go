@@ -33,7 +33,7 @@ type PendingDDLError struct {
 
 func (e *PendingDDLError) Error() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d unfinished distributed DDL task(s) of the database:", len(e.Tasks))
+	fmt.Fprintf(&b, "%d unfinished DDL task(s) of the database:", len(e.Tasks))
 	for _, t := range e.Tasks {
 		fmt.Fprintf(&b, "\n  %s on %s (%s): %s", t.Entry, t.Host, t.Status, t.Query)
 	}
@@ -60,9 +60,17 @@ var ErrDDLQueue = errcode.New("server_setup", "the distributed DDL queue is not 
 // "No node" while ClickHouse removes old tasks (more than distributed_ddl.max_tasks_in_queue),
 // which on a busy cluster is minutes at a time; system.zookeeper skips a vanished node.
 // The entries of other tools and databases are not read past their text.
+//
+// In a Replicated database (Config.Replicated) they are the active replicas behind the
+// log of the database instead (Laggards).
 func (s *Store) UnfinishedDDL(ctx context.Context) ([]DDLTask, error) {
 	if !s.cluster() {
 		return nil, nil
+	}
+	if s.cfg.Replicated {
+		lagging, _, err := s.Laggards(ctx)
+
+		return lagging, err
 	}
 	var (
 		out []DDLTask
@@ -239,11 +247,61 @@ func sleep(ctx context.Context, d time.Duration) error {
 
 func isKeeperError(err error) bool { return chsql.Is(err, chsql.KeeperException) }
 
+// Laggards reads the replicas of the Replicated database of the connection from the
+// cluster ClickHouse names after it in system.clusters: the active ones behind the log
+// of the database (a DDLTask each, the lag in Query), and the inactive ones by host. An
+// inactive replica applies the log in its order when it is back, so a run does not
+// wait for it (docs/research/SERVER_FACTS.md, "A Replicated database on two shards").
+func (s *Store) Laggards(ctx context.Context) ([]DDLTask, []string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT host_name, toUInt8(ifNull(is_active, 0)),
+    toUInt64(ifNull(replication_lag, 0))
+FROM system.clusters WHERE cluster = currentDatabase() ORDER BY host_name`)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the replicas of the database: %w", err)
+	}
+	defer rows.Close()
+	var (
+		lagging  []DDLTask
+		inactive []string
+	)
+	for rows.Next() {
+		var (
+			host   string
+			active uint8
+			lag    uint64
+		)
+		if err := rows.Scan(&host, &active, &lag); err != nil {
+			return nil, nil, fmt.Errorf("read the replicas of the database: %w", err)
+		}
+		switch {
+		case active == 0:
+			inactive = append(inactive, host)
+		case lag > 0:
+			lagging = append(lagging, DDLTask{
+				Entry: "the log of the database", Host: host, Status: "Active",
+				Query: fmt.Sprintf("%d entries behind", lag),
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("read the replicas of the database: %w", err)
+	}
+
+	return lagging, inactive, nil
+}
+
 // AwaitDDL waits up to timeout until UnfinishedDDL is empty (STATE_TABLES.md, "Unknown
-// outcome"); otherwise it returns a *PendingDDLError.
+// outcome"); otherwise it returns a *PendingDDLError. In a Replicated database the
+// inactive replicas are logged as a warning, not waited for.
 func (s *Store) AwaitDDL(ctx context.Context, timeout, poll time.Duration, log *slog.Logger) error {
 	if poll <= 0 {
 		poll = time.Second
+	}
+	if s.cluster() && s.cfg.Replicated && log != nil {
+		if _, inactive, err := s.Laggards(ctx); err == nil && len(inactive) > 0 {
+			errcode.Warning(ctx, log, "replica_inactive", "inactive replicas of the Replicated database: not "+
+				"waited for, they apply its log when back", "replicas", strings.Join(inactive, ", "))
+		}
 	}
 	deadline := time.Now().Add(timeout)
 	for logged := false; ; logged = true {

@@ -64,6 +64,7 @@ every other rule applies.
 | [Trench](https://github.com/FrigadeHQ/trench) — event pipeline | MIT | `43add90` | `apps/trench/src/resources/migrations/v*.sql` (5), its `{kafka_*}` placeholders filled | single, every release |
 | [Laminar](https://github.com/lmnr-ai/lmnr) — LLM observability | Apache-2.0 | `dc5f238` | `frontend/lib/clickhouse/migrations/<n>_*.sql` 1–72 of 78 in the order of the number (clickhouse-migrations), `default.` replaced by the database; from 73 on the views read the database of the PostgreSQL engine the application creates at boot, directly or through dictionaries over it (another database). The five dictionaries the application creates at boot over its own tables (`frontend/instrumentation.ts`) added as statements of the migration where a view first needs them (45, 46, 66), with credentials and the tables of their `QUERY` qualified. The four `CREATE FUNCTION` of 66 run in its own tool only: `schema refresh` refuses a function in a migration (global, not an object of the database; M0a, 2026-11-24), so a team taking it over creates them outside the migrations of modhouse | single, 26.3+ (7 calls `dateTimeToUUIDv7`, not on 25.5) |
 | [Uptrace](https://github.com/uptrace/uptrace) — tracing, metrics, logs | AGPL-3.0 (fetched at test time, not distributed) | `060d1cf` | `pkg/bunapp/chmigrations/*.up.sql` (8; the one Go migration drops the span metric views of its config, none by default), rendered like its migrator (`cmd/uptrace/command/ch.go`, defaults of `config/uptrace.yml`): unclustered on single, `ON CLUSTER '{cluster}'` and `Replicated*` on cluster, `--migration:split` as `;`; `tracing_data` (`Merge` over a regex) declared opaque; `all_keys` dropped from the three service graph MVs (their target has no such column: refused by default) and those MVs dropped after the last migration, which drops the table they read | single and cluster, up to 26.3 (26.8+ refuses `datapoint_minutes`, as Umami) |
+| [GitLab](https://gitlab.com/gitlab-org/gitlab) — DevOps analytics | MIT (the dump is outside `ee/`) | `83dd573` | `db/click_house/main.sql`, a dump of the live schema (its migrations are Ruby: `db/click_house/migrate`), written for a `Replicated` database (no `ON CLUSTER`, no Keeper arguments, plain `*MergeTree` engines); the placeholders of its Rake task filled, one table of a dictionary `QUERY` qualified (rule `dict_query_qualified`); fetched from gitlab.com | replicated (two shards of two replicas), 26.3 (25.x: the refreshable views need the Keeper flag `create_if_not_exists`; 26.8+ refuses plain columns outside the sorting key of an `AggregatingMergeTree`, as Umami) |
 
 Considered and not taken (the research of 2026-11-08 checked 13 candidates; Laminar and
 Uptrace were taken on 2026-11-13):
@@ -86,6 +87,7 @@ it instead.
 |---|---|---|
 | MergeTree family: Replacing (with `is_deleted`), Aggregating, Summing, VersionedCollapsing | Langfuse, Highlight, Plausible, Umami | |
 | Replicated engines, `ON CLUSTER` | Langfuse, Uptrace (clustered) | the matrix, examples/shop |
+| a `Replicated` database on two shards: 149 tables, 60 MVs, 7 dictionaries | GitLab | `TestReplicatedCycle`, `TestReplicaDown` |
 | `Null` table feeding MVs | Langfuse (`traces_null`) | |
 | MV with `TO` | Langfuse, Highlight, Umami, Trench | |
 | MV without `TO` (`.inner` table, `POPULATE`) | Highlight | `TestInnerTableSkipped` |
@@ -97,7 +99,7 @@ it instead.
 | skip indexes (bloom_filter, minmax, ngram, tokenbf, text), `MATERIALIZE INDEX` | Langfuse, Highlight | |
 | TTL, codecs, Map / Nested / JSON types, `SAMPLE BY`, `ALIAS` columns | Langfuse, Highlight, Plausible | |
 | migration history: `ADD` / `DROP` / `MODIFY COLUMN`, `MODIFY QUERY`, `RENAME TABLE`, dropped objects | Langfuse, Highlight | |
-| refreshable view | — none of the candidates has one | the zoo (`TestCrossVersionLock`, `TestMutatedKeywordCase`), examples/shop, an adoption rehearsal |
+| refreshable view | GitLab (three `APPEND`, in a `Replicated` database) | the zoo (`TestCrossVersionLock`, `TestMutatedKeywordCase`), examples/shop, an adoption rehearsal |
 | `Distributed` / `Buffer` | — none in plain SQL | the zoo, `TestGraphEdgesAndClasses` |
 | parameterised view | Laminar | the zoo, `TestGraphBareParameterisedViewInRMV` |
 | `Merge` engine | Uptrace (declared opaque) | `TestGraphRefusesUnseenReferences` (refused unless opaque) |

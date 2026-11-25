@@ -118,8 +118,14 @@ func TestScanRefs(t *testing.T) {
 
 func TestScanRefsFlags(t *testing.T) {
 	s := ScanRefs("CREATE MATERIALIZED VIEW r REFRESH AFTER 1 SECOND TO dst EMPTY AS SELECT 1")
-	if !s.Refresh || !s.Empty {
-		t.Errorf("refresh %v, empty %v", s.Refresh, s.Empty)
+	if !s.Refresh || !s.Empty || s.Append {
+		t.Errorf("refresh %v, empty %v, append %v", s.Refresh, s.Empty, s.Append)
+	}
+	if s = ScanRefs("CREATE MATERIALIZED VIEW r REFRESH EVERY 1 HOUR APPEND TO dst AS SELECT 'APPEND'"); !s.Append {
+		t.Error("APPEND not seen")
+	}
+	if s = ScanRefs("CREATE MATERIALIZED VIEW m TO dst AS SELECT append FROM src"); s.Append {
+		t.Error("APPEND of a view without REFRESH")
 	}
 	s = ScanRefs("CREATE MATERIALIZED VIEW m TO dst AS SELECT a AS refresh FROM src")
 	if s.Refresh || s.Empty || s.Engine != "" {

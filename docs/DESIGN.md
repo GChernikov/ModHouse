@@ -89,15 +89,22 @@ Guards:
 
 ### Topology
 
-`Topology{OnCluster, StateEngine, InsertQuorum, Settings}`; constructors
+`Topology{Cluster, Replicated, StateEngine, InsertQuorum, Settings}`; constructors
 `SingleNode()`, `Cluster(name, engineTemplate)`.
 
 - `single`: `MergeTree` state tables, no `ON CLUSTER`, the `on_cluster` rule disabled.
 - `cluster`: `ON CLUSTER <name>` for service DDL, replicated engine from a template,
   `insert_quorum`; `verify` checks all replicas via `clusterAllReplicas`, with
   exceptions for single-replica objects by policy (e.g. RMV).
-- The `Replicated` database engine (DDL replicated by ClickHouse) is a topology mode of
-  stage M7 (ROADMAP); ClickHouse Cloud is in v0.2.
+- `replicated`: a database with engine `Replicated`, whose log applies DDL on every
+  replica in its order. No `ON CLUSTER` anywhere (the database refuses it; the
+  `on_cluster` rule reports it), every object on every replica, the state tables on one
+  explicit Keeper path for every shard, distributed DDL waiting for the active replicas
+  only (`throw_only_active`): an inactive replica catches up from the log, so a run
+  neither fails nor waits for it; scratch databases of the same engine (spec CONFIG.md,
+  "Replicated mode"; SERVER_FACTS, "A Replicated database on two shards"). The files of
+  a `cluster` project do not run unchanged here: a project is written for one of the
+  two. ClickHouse Cloud is in v0.2.
 - User SQL is never rewritten. A project is written for the topology of its production;
   development and CI of a cluster project use a ClickHouse "cluster of one" (one server,
   Keeper in-process, macros), so the same files run everywhere (`examples/shop`).
@@ -226,8 +233,8 @@ order of preference:
    version matrix, so that a change of ClickHouse breaks CI, not production.
 
 A guess that cannot be verified fails loudly instead of degrading silently: an
-unsupported environment (Replicated database, missing grants, unknown macro) is
-detected before anything is applied.
+unsupported environment (ClickHouse Cloud, a database engine other than the topology's,
+missing grants, unknown macro) is detected before anything is applied.
 
 ### Support
 

@@ -58,9 +58,13 @@ func sameData(t *testing.T, env chtest.Env, schema string, a, b, control *sql.DB
 	}
 	isRoot := func(name string) bool { return storesInserts(g.Objects[name].Engine) && !written[name] }
 	var detached []string
+	permanently := "" // a Replicated database refuses a plain DETACH (code 80)
+	if env.IsReplicated() {
+		permanently = " PERMANENTLY"
+	}
 	for _, name := range g.Names() {
 		if o := g.Objects[name]; o.IsMV() && slices.ContainsFunc(o.FiresOn, isRoot) {
-			execOK(t, control, "DETACH TABLE "+sqlfile.QuoteName(name))
+			execOK(t, control, "DETACH TABLE "+sqlfile.QuoteName(name)+permanently)
 			detached = append(detached, name)
 		}
 	}

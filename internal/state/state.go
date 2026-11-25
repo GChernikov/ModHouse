@@ -60,6 +60,10 @@ type Config struct {
 	// Cluster is the cluster of ON CLUSTER for state DDL and of the distributed DDL
 	// queue, with macros expanded; "" in single topology.
 	Cluster string
+	// Replicated (with Cluster) is a database with engine Replicated: state DDL without
+	// ON CLUSTER (its log applies it on every replica), with the explicit Keeper path of
+	// Engine allowed; unfinished DDL is the lag of an active replica behind that log.
+	Replicated bool
 	// DDLQueue is the Keeper path of the distributed DDL queue (distributed_ddl.path of
 	// the server); "" is DefaultDDLQueue.
 	DDLQueue string
@@ -101,10 +105,10 @@ type Store struct {
 // New returns a Store.
 func New(db *sql.DB, cfg Config) *Store {
 	cfg.Tables = cfg.Tables.WithDefaults()
-	ddl, err := DDLSettings(cfg.Cluster != "", cfg.Settings)
+	ddl, err := DDLSettings(cfg.Cluster != "", cfg.Replicated, cfg.Settings)
 	if err != nil {
 		// Rejected when the Engine is created; keep only the safe part here.
-		ddl = clickhouse.Settings{OutputModeSetting: outputModeThrow}
+		ddl = clickhouse.Settings{OutputModeSetting: outputMode(cfg.Replicated)}
 	}
 
 	return &Store{db: db, cfg: cfg, ddl: ddl}
@@ -113,13 +117,16 @@ func New(db *sql.DB, cfg Config) *Store {
 // Tables returns the state table names.
 func (s *Store) Tables() Tables { return s.cfg.Tables }
 
-// OutputModeSetting is the setting modhouse fixes to 'throw' on a cluster, so that an
-// ON CLUSTER statement is done only when every host has executed it.
+// OutputModeSetting is the setting modhouse fixes on a cluster: 'throw', so that an
+// ON CLUSTER statement is done only when every host has executed it; in a Replicated
+// database 'throw_only_active', so that it is done when every active replica has (an
+// inactive one applies the log of the database in its order when it is back).
 const OutputModeSetting = "distributed_ddl_output_mode"
 
 // ErrOutputModeOverride is returned when the settings try to change the DDL output mode.
 var ErrOutputModeOverride = errcode.New("config_invalid",
-	OutputModeSetting+" is fixed to 'throw' and cannot be overridden")
+	OutputModeSetting+" is fixed by the topology ('throw', 'throw_only_active' in a Replicated database) "+
+		"and cannot be overridden")
 
 // CommentSetting carries the Marker of every statement modhouse sends.
 const CommentSetting = "log_comment"
@@ -164,8 +171,8 @@ const (
 )
 
 // DDLSettings returns the per-query settings for DDL and user SQL: the configured
-// settings plus, on a cluster, distributed_ddl_output_mode = 'throw', and unless
-// configured:
+// settings plus, on a cluster, distributed_ddl_output_mode = 'throw' ('throw_only_active'
+// in a Replicated database), and unless configured:
 //
 //   - database_atomic_wait_for_drop_and_detach_synchronously = 1: every DROP is SYNC. An
 //     MV dropped without SYNC and created again under its name loses its source edge on
@@ -179,15 +186,16 @@ const (
 //     replica (a migration that needs its result sets mutations_sync itself).
 //
 // The output mode and log_comment cannot be overridden.
-func DDLSettings(cluster bool, settings map[string]string) (clickhouse.Settings, error) {
+func DDLSettings(cluster, replicated bool, settings map[string]string) (clickhouse.Settings, error) {
 	out := make(clickhouse.Settings, len(settings)+3)
 	out["database_atomic_wait_for_drop_and_detach_synchronously"] = 1
 	if cluster {
 		out["alter_sync"] = 2
 	}
+	mode := outputMode(replicated)
 	for k, v := range settings {
 		switch {
-		case k == OutputModeSetting && v != outputModeThrow:
+		case k == OutputModeSetting && v != mode:
 			return nil, ErrOutputModeOverride
 		case k == CommentSetting:
 			return nil, ErrCommentOverride
@@ -195,14 +203,22 @@ func DDLSettings(cluster bool, settings map[string]string) (clickhouse.Settings,
 		out[k] = v
 	}
 	if cluster {
-		out[OutputModeSetting] = outputModeThrow
+		out[OutputModeSetting] = mode
 	}
 
 	return out, nil
 }
 
-// outputModeThrow fails a distributed DDL statement unless every host executed it.
-const outputModeThrow = "throw"
+// outputMode is the fixed distributed_ddl_output_mode: 'throw' fails a distributed
+// DDL statement unless every host executed it, 'throw_only_active' unless every active
+// replica of the Replicated database did.
+func outputMode(replicated bool) string {
+	if replicated {
+		return "throw_only_active"
+	}
+
+	return "throw"
+}
 
 func (s *Store) cluster() bool { return s.cfg.Cluster != "" }
 
@@ -213,13 +229,19 @@ func (s *Store) ddlContext(ctx context.Context) context.Context {
 	// A profile with data_type_default_nullable makes every column Nullable, which
 	// LowCardinality and the sorting key refuse.
 	settings["data_type_default_nullable"] = 0
+	if s.cfg.Replicated {
+		// The state tables keep one Keeper path for every shard: the path the database
+		// chooses is one per shard, and another shard would see no journal.
+		settings["database_replicated_allow_replicated_engine_arguments"] = 1
+	}
 
 	return clickhouse.Context(ctx, clickhouse.WithSettings(settings))
 }
 
 // insertQuorum returns the insert_quorum of state writes (0: off). The default, the
-// number of replicas of the versions table, is read once from system.replicas: a
-// table that is not replicated (or does not exist yet) gives 0.
+// number of replicas of the versions table (a majority of them in a Replicated
+// database, which keeps working with a replica down), is read once from
+// system.replicas: a table that is not replicated (or does not exist yet) gives 0.
 func (s *Store) insertQuorum(ctx context.Context) (int, error) {
 	switch {
 	case !s.cluster() || s.cfg.InsertQuorum < 0:
@@ -242,6 +264,9 @@ func (s *Store) insertQuorum(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("read replicas of %s: %w", s.cfg.Tables.Versions, err)
 	}
 	s.quorum, s.resolved = int(n), true
+	if s.cfg.Replicated {
+		s.quorum = int(n)/2 + 1
+	}
 
 	return s.quorum, nil
 }
@@ -399,7 +424,7 @@ func (s *Store) columns(ctx context.Context, table string) (map[string]bool, err
 }
 
 func (s *Store) onCluster() string {
-	if !s.cluster() {
+	if !s.cluster() || s.cfg.Replicated {
 		return ""
 	}
 

@@ -55,8 +55,10 @@ type Rule interface {
 type Context struct {
 	Project  *project.Project
 	Policies []project.Policy // default and configured policies
-	Cluster  bool             // cluster topology
-	Vars     envsub.Lookup    // values for ${NAME}; nil means none are defined
+	Cluster  bool             // cluster topology (cluster or replicated)
+	// Replicated is the replicated topology (a database with engine Replicated).
+	Replicated bool
+	Vars       envsub.Lookup // values for ${NAME}; nil means none are defined
 	// Selected limits reported violations to these modules; nil means all.
 	Selected map[string]bool
 	// Base is the project at the base ref for migration_order,

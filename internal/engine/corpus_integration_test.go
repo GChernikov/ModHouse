@@ -54,9 +54,12 @@ type corpusSchema struct {
 	// prepare turns a migration into SQL for a database and a password of the server
 	// (the schema's own templating, statements a test server cannot run).
 	prepare func(sql string, v corpusVars) string
-	// cluster: the migrations are written for a cluster (ON CLUSTER), the schema runs on
-	// the cluster topology only; otherwise on the single topology only.
-	cluster bool
+	// topology the migrations are written for, the only one the schema runs on: ""
+	// (single), cluster (ON CLUSTER) or replicated (a database with engine Replicated).
+	topology string
+	// raw is the address of the files of the repository, to which the commit and the
+	// path are appended; "" is GitHub.
+	raw string
 	// options are engine options of the team taking the schema over (e.g. graph.opaque).
 	options []engine.Option
 	// after appends statements to a migration, by file name, before prepare: what the
@@ -102,8 +105,9 @@ func corpusCache(t *testing.T) string {
 func (s corpusSchema) fetch(t *testing.T, path string) string {
 	t.Helper()
 
-	return s.fetchURL(t, filepath.Join("files", filepath.FromSlash(path)),
-		"https://raw.githubusercontent.com/"+s.repo+"/"+s.commit+"/"+path)
+	raw := cmp.Or(s.raw, "https://raw.githubusercontent.com/"+s.repo+"/")
+
+	return s.fetchURL(t, filepath.Join("files", filepath.FromSlash(path)), raw+s.commit+"/"+path)
 }
 
 // fetchURL returns the body of url, kept in the cache under the commit as name.
@@ -261,8 +265,8 @@ func TestCorpus(t *testing.T) {
 	for _, s := range corpus {
 		t.Run(s.name, func(t *testing.T) {
 			t.Parallel()
-			if s.cluster != env.IsCluster() {
-				t.Skipf("written for the %s topology", map[bool]string{true: "cluster", false: "single"}[s.cluster])
+			if want := cmp.Or(s.topology, "single"); want != env.Topology {
+				t.Skipf("written for the %s topology", want)
 			}
 			runCorpus(t, env, s)
 		})
@@ -326,8 +330,11 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 		engine.WithVars(engine.Vars{"CH_DB": "unused", "CH_PASSWORD": "modhouse", "KAFKA_BROKERS": "kafka:9092"}),
 		engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}),
 	)
-	if env.IsCluster() {
+	switch {
+	case env.IsCluster():
 		copts = append(copts, engine.WithTopology(engine.Topology{Cluster: "{cluster}", InsertQuorum: 2}))
+	case env.IsReplicated():
+		copts = append(copts, engine.WithTopology(engine.Topology{Cluster: "{cluster}", Replicated: true}))
 	}
 	consistency := func(t *testing.T, base fstest.MapFS) {
 		t.Helper()
@@ -455,7 +462,7 @@ var corpus = []corpusSchema{
 	{
 		name: "langfuse clustered", repo: "langfuse/langfuse", commit: "b9529a9336d5854d5970b7b1c91b8d92a41db5dd",
 		match:   regexp.MustCompile(`^packages/shared/clickhouse/migrations/canonical/\d+_[^/]*\.up\.sql$`),
-		prepare: langfuse(true), cluster: true, since: "26.3", why: langfuseSince,
+		prepare: langfuse(true), topology: "cluster", since: "26.3", why: langfuseSince,
 	},
 	{
 		name: "highlight", repo: "highlight/highlight", commit: "3bf002113e555d1ba3d4df648ed44e3503a27e96",
@@ -530,7 +537,7 @@ var corpus = []corpusSchema{
 	},
 	{
 		name: "uptrace clustered", repo: "uptrace/uptrace", commit: "060d1cf0d50b5e6f98db7b20f75bb88133dc9572",
-		match: uptraceMatch, prepare: uptrace(true), cluster: true, options: []engine.Option{uptraceOpaque},
+		match: uptraceMatch, prepare: uptrace(true), topology: "cluster", options: []engine.Option{uptraceOpaque},
 		refusedFrom: "26.8", why: uptraceRefused, after: uptraceAfter,
 	},
 	{
@@ -539,6 +546,23 @@ var corpus = []corpusSchema{
 		prepare: func(sql string, _ corpusVars) string {
 			return strings.NewReplacer("{kafka_instance_id}", "main", "{kafka_brokers}", "kafka:9092",
 				"{kafka_topic}", "trench_events", "{kafka_partitions}", "1").Replace(sql)
+		},
+	},
+	{
+		// A dump of the live schema (its migrations are Ruby), for a Replicated database:
+		// no ON CLUSTER, no Keeper arguments (docs/research/SERVER_FACTS.md, "A Replicated
+		// database on two shards").
+		name: "gitlab", repo: "gitlab-org/gitlab", commit: "83dd5732fc0ba9826085081e01f33bf59917e550",
+		raw: "https://gitlab.com/gitlab-org/gitlab/-/raw/", files: []string{"db/click_house/main.sql"},
+		topology: "replicated", since: "26.3", refusedFrom: "26.8", why: "25.x: the refreshable views need " +
+			"the Keeper feature flag create_if_not_exists; 26.8+ refuses plain columns outside the sorting key " +
+			"of an AggregatingMergeTree (allow_dimensions_outside_sorting_key)",
+		prepare: func(sql string, v corpusVars) string {
+			// The placeholders of its Rake task; one table of a dictionary source qualified
+			// (rule dict_query_qualified), as a team taking it over would.
+			return strings.NewReplacer("$DICTIONARY_USER", "default", "$DICTIONARY_PASSWORD", v.password,
+				"$DICTIONARY_SECURE", "0", "$DICTIONARY_DATABASE", v.db,
+				"FROM siphon_organizations", "FROM "+v.db+".siphon_organizations").Replace(sql)
 		},
 	},
 }

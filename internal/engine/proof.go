@@ -180,8 +180,8 @@ func (e *Engine) proveOrder(ctx context.Context, dumps []*Dump) error {
 		drops = append(drops, ddl.Dropped{Name: o.name, Kind: o.kind})
 	}
 	on := ""
-	if e.opts.topology.IsCluster() {
-		on = " ON CLUSTER " + sqlfile.QuoteString(e.opts.topology.Cluster)
+	if c := e.opts.topology.OnCluster(); c != "" {
+		on = " ON CLUSTER " + sqlfile.QuoteString(c)
 	}
 	return ddl.DropInOrder(ctx, e.db, drops, on, e.opts.ddlSettings) //nolint:wrapcheck // names the object
 }

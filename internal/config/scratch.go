@@ -31,7 +31,10 @@ func (c *Config) ScratchDatabases(ctx context.Context, log *slog.Logger) (engine
 	if err != nil {
 		return nil, nil, err
 	}
-	env := &testenv.Env{Cluster: c.topology().Cluster, Admin: admin, Open: c.Connection.Open, Logger: log}
+	t := c.topology()
+	env := &testenv.Env{
+		Cluster: t.Cluster, Replicated: t.Replicated, Admin: admin, Open: c.Connection.Open, Logger: log,
+	}
 	if log != nil {
 		if left, err := env.Leftovers(ctx); err != nil {
 			log.DebugContext(ctx, "scratch databases left over not read", "error", err)

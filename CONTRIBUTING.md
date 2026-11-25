@@ -25,7 +25,10 @@ issue to discuss a change before sending a large pull request.
    environment: `go run ./internal/ci env -topology cluster -version 26.8` (up, the
    suites, down). The partial `ON CLUSTER` test stops a server of the cluster and runs
    alone (`make test-fault TOPOLOGY=cluster`, build tags `integration,fault`; `env`
-   runs it after the other integration tests).
+   runs it after the other integration tests). The replicated topology (a `Replicated`
+   database, CONFIG.md "Replicated mode") runs its own tests only: `TestReplicated…`
+   and the fault test `TestReplicaDown`
+   (`go run ./internal/ci env -topology replicated -version 26.10`).
 3. CLI behaviour has e2e tests in `e2e/` (build tag `e2e`): scripts in
    `e2e/testdata/*.txtar` (testscript: the commands, the files of the project and the
    expected output in one file; its own commands are listed in `script_e2e_test.go`);
@@ -44,8 +47,8 @@ shortcuts to it. A project never needs any of it: its CI is `modhouse check`.
 | Job | Guards | When |
 |---|---|---|
 | `library: lint`, `library: unit` | style, the unit tests (no ClickHouse) | every pull request |
-| `library: integration (version, topology)` | everything that touches ClickHouse (`make test-integration`; with it the flow tests of H13a: a backlog in a FileLog stream before a fresh install, its control and the facts of streams and their views, `flow_integration_test.go`), the partial `ON CLUSTER` test on the cluster (`make test-fault`), the CLI (`make test-e2e`, also `examples/shop` on the two-replica cluster: its committed `schema.lock` must match every release); mutation tests take a random seed, logged as `MODHOUSE_TEST_SEED=…` (set it to repeat a run) | a pull request: 25.5 single, 26.10 cluster; nightly: every release, single node and cluster |
-| `library: corpus (version, topology)` | the foreign schemas of the corpus (`make test-corpus`, docs/research/CORPUS.md): dump, refresh and consistency of each history, its fresh install against the database of its own tool — DDL and the tables each view fires on, then the same generated rows in both (H13b), and consistency from the middle of the history (a random cut in the nightly run, `MODHOUSE_CORPUS_RANDOM_CUT=1`); its own job since H13b | a pull request: 26.10, single node and cluster; nightly: every release, single node and cluster |
+| `library: integration (version, topology)` | everything that touches ClickHouse (`make test-integration`; with it the flow tests of H13a: a backlog in a FileLog stream before a fresh install, its control and the facts of streams and their views, `flow_integration_test.go`), the partial `ON CLUSTER` test on the cluster (`make test-fault`), the CLI (`make test-e2e`, also `examples/shop` on the two-replica cluster: its committed `schema.lock` must match every release); mutation tests take a random seed, logged as `MODHOUSE_TEST_SEED=…` (set it to repeat a run) | a pull request: 25.5 single, 26.10 cluster, 26.10 replicated; nightly: every release, single node and cluster, and replicated on 26.3 and 26.10 |
+| `library: corpus (version, topology)` | the foreign schemas of the corpus (`make test-corpus`, docs/research/CORPUS.md): dump, refresh and consistency of each history, its fresh install against the database of its own tool — DDL and the tables each view fires on, then the same generated rows in both (H13b), and consistency from the middle of the history (a random cut in the nightly run, `MODHOUSE_CORPUS_RANDOM_CUT=1`); its own job since H13b | a pull request: 26.10, single node and cluster; nightly: every release, single node and cluster, and GitLab on 26.3 replicated |
 | `library: integration (…, server config …)` | the suite on servers configured unlike the defaults (`SERVER_CONFIG=odd` on 25.5 cluster, `SERVER_CONFIG=eager` on 26.10 single: `docker/odd`, `docker/eager`, DESIGN.md "Support") | every pull request; nightly |
 | `library: cross-version schema.lock` | `schema.lock` written on every release of `CROSS_VERSIONS` and adopted on every other one (`make test-cross`, build tags `integration,cross`) | every pull request; nightly with the nightly releases |
 | `project: examples` | `modhouse check` on `examples/shop` and `examples/starter` exactly as a project's CI runs it (the ClickHouse of each `compose.yml`: a cluster of one, one server), then the e2e tests of the examples: the walkthrough of the starter's README, the whole history of the shop rolled back and installed again (`make ci-project`, `make test-examples`) | every pull request; nightly |
@@ -88,13 +91,16 @@ of two replicas (`docker/shards`, servers ch1–ch4, `MODHOUSE_TEST_SHARDS=2`), 
 `Distributed` tables and `replicas: one` / `one_per_shard` run where shards differ.
 `make up TOPOLOGY=cluster CH_VERSION=26.10` starts it too. Tests read the shape from
 `chtest.Env` (`Shards`, `Replicas()`); `@replicated(NAME)` keeps a table per shard.
+The replicated topology is always two shards of two replicas, database `modhouse`
+created again with engine `Replicated` once the servers answer; the DSNs of every
+replica are in `MODHOUSE_TEST_REPLICA_DSNS` (`chtest.Env.ReplicaDSN`).
 
 ### Groups of the CI
 
 | Group | When | What |
 |---|---|---|
-| `make ci-commit` | before a commit; the workflow of a pull request | lint, unit, 25.5 single, 26.10 cluster, the server configs (`odd` on 25.5 cluster, `eager` on 26.10 single), the corpus on 26.10 on both topologies, the example, cross-version |
-| `make ci-full` | at the end of a stage, before a release | every main release on both topologies, the server configs, the corpus on 26.3 and 26.10 on both topologies, the example, cross-version |
+| `make ci-commit` | before a commit; the workflow of a pull request | lint, unit, 25.5 single, 26.10 cluster, 26.10 replicated, the server configs (`odd` on 25.5 cluster, `eager` on 26.10 single), the corpus on 26.10 on both topologies, the example, cross-version |
+| `make ci-full` | at the end of a stage, before a release | every main release on both topologies, replicated on 26.3 and 26.10, the server configs, the corpus on 26.3 and 26.10 on both topologies and on 26.3 replicated, the example, cross-version |
 
 The nightly workflow runs `full` with the nightly releases and the corpus on every
 release. A change of documentation only needs `go test .`. The groups live in

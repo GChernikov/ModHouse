@@ -45,8 +45,9 @@ type Refusal struct {
 type Scan struct {
 	Refs     []Ref
 	Refusals []Refusal
-	// Refresh is set for a refreshable materialized view; Empty for CREATE … EMPTY.
-	Refresh, Empty bool
+	// Refresh is set for a refreshable materialized view, Append for one that refreshes
+	// with APPEND; Empty for CREATE … EMPTY.
+	Refresh, Append, Empty bool
 	// Engine is the ENGINE of the statement header ("" without one; the engine of the
 	// inner table of a materialized view without TO).
 	Engine string
@@ -128,6 +129,8 @@ func (s *scanner) header() {
 			return
 		case t.Is("REFRESH"):
 			s.out.Refresh = true
+		case t.Is("APPEND") && s.out.Refresh:
+			s.out.Append = true
 		case t.Is("EMPTY"):
 			s.out.Empty = true
 		case t.Is("DEPENDS") && s.at(i+1).Is("ON"):

@@ -37,6 +37,10 @@ type Opener func(ctx context.Context, database string) (*sql.DB, error)
 type Env struct {
 	// Cluster is the cluster for ON CLUSTER; empty in single-node topology.
 	Cluster string
+	// Replicated (with Cluster): the database of Admin has engine Replicated, and so
+	// does a scratch database, with a Keeper path next to its own and the same shard and
+	// replica arguments; its tables are dropped without ON CLUSTER (refused there).
+	Replicated bool
 	// Admin executes CREATE / DROP DATABASE.
 	Admin *sql.DB
 	// Open connects to a scratch database.
@@ -74,7 +78,14 @@ func (e *Env) Create(ctx context.Context) (*Scratch, error) {
 	}
 	name := Prefix + time.Now().UTC().Format(timeLayout) + "_" + hex.EncodeToString(b[:])
 	s := &Scratch{Name: name, env: e}
-	if _, err := e.Admin.ExecContext(ctx, "CREATE DATABASE "+s.Name+e.onCluster()); err != nil {
+	engine := ""
+	if e.Replicated {
+		var err error
+		if engine, err = e.replicatedEngine(ctx, name); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := e.Admin.ExecContext(ctx, "CREATE DATABASE "+s.Name+e.onCluster()+engine); err != nil {
 		return nil, fmt.Errorf("create scratch database: %w", err)
 	}
 	if e.Logger != nil {
@@ -88,6 +99,34 @@ func (e *Env) Create(ctx context.Context) (*Scratch, error) {
 
 	return s, nil
 }
+
+// replicatedEngine returns the ENGINE clause of the scratch database name: the engine
+// Replicated of the database of Admin, with its Keeper path's last part replaced by
+// name, and the same shard and replica arguments.
+func (e *Env) replicatedEngine(ctx context.Context, name string) (string, error) {
+	var full string
+	if err := e.Admin.QueryRowContext(ctx, "SELECT engine_full FROM system.databases WHERE name = currentDatabase()").
+		Scan(&full); err != nil {
+		return "", fmt.Errorf("read the engine of the database: %w", err)
+	}
+	var args []string
+	for _, t := range sqlfile.Lex(full) {
+		if t.Kind == sqlfile.String {
+			args = append(args, sqlfile.Unquote(t.Text))
+		}
+	}
+	if !strings.HasPrefix(full, "Replicated(") || len(args) < 3 || !strings.Contains(args[0], "/") {
+		return "", fmt.Errorf("%w: the database has engine %s, not Replicated with a Keeper path, shard and replica",
+			errNotReplicated, full)
+	}
+	dir := args[0][:strings.LastIndex(args[0], "/")]
+
+	return fmt.Sprintf(" ENGINE = Replicated(%s, %s, %s)", sqlfile.QuoteString(dir+"/"+name),
+		sqlfile.QuoteString(args[1]), sqlfile.QuoteString(args[2])), nil
+}
+
+// errNotReplicated is returned when the topology is replicated and the database is not.
+var errNotReplicated = errcode.New("config_invalid", "topology.mode is replicated")
 
 // Leftovers returns the scratch databases of the server created more than LeftoverAge
 // ago, by the time in their name (a name without one is of an older release): left over
@@ -159,7 +198,10 @@ func (s *Scratch) dropTables(ctx context.Context) {
 		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			q := "DROP TABLE IF EXISTS " + s.Name + "." + sqlfile.QuoteName(n) + s.env.onCluster()
+			q := "DROP TABLE IF EXISTS " + s.Name + "." + sqlfile.QuoteName(n)
+			if !s.env.Replicated {
+				q += s.env.onCluster()
+			}
 			_, _ = s.env.Admin.ExecContext(ctx, q)
 		})
 	}

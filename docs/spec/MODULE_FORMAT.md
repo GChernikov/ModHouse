@@ -112,7 +112,9 @@ single replica, so that they are not recomputed on every node; `verify` expects 
 RMV that reads local tables: one copy on every shard (the shard of a replica is the row of
 `system.clusters` it marks `is_local`), placed so by its own DDL (e.g. `ON CLUSTER` of a
 cluster of one replica per shard). Which of the two is the author's design: modhouse does
-not guess it.
+not guess it. In replicated topology (a `Replicated` database) every object is on every
+replica: no placement applies, and the RMV policy allows no `on_cluster` (CONFIG.md,
+"Replicated mode"); an `APPEND` RMV refreshes once per shard there.
 
 **Tags propagate along references:** `--skip-tag T` skips the objects tagged `T` (by a
 policy or a group) and every object that references a skipped one (`after` in

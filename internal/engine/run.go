@@ -67,6 +67,7 @@ func (e *Engine) begin(ctx context.Context, opts []RunOption, validate validatio
 	if err != nil {
 		return nil, err
 	}
+	srv.Replicated = e.opts.topology.Replicated
 	if p := srv.Unsupported(); p != "" {
 		return nil, &PreflightError{Problems: []server.Problem{p}}
 	}
@@ -93,6 +94,7 @@ func (e *Engine) stateConfig(srv *server.Info) state.Config {
 		Tables:       e.opts.tables,
 		Database:     srv.Database,
 		Cluster:      srv.Cluster,
+		Replicated:   t.Replicated,
 		DDLQueue:     t.DDLQueuePath,
 		Engine:       t.Engine(),
 		InsertQuorum: t.InsertQuorum,

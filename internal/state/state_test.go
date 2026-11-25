@@ -48,22 +48,31 @@ func TestModuleState(t *testing.T) {
 }
 
 func TestDDLSettings(t *testing.T) {
-	s, err := DDLSettings(true, map[string]string{"distributed_ddl_task_timeout": "300"})
+	s, err := DDLSettings(true, false, map[string]string{"distributed_ddl_task_timeout": "300"})
 	if err != nil || s[OutputModeSetting] != "throw" || s["distributed_ddl_task_timeout"] != "300" ||
 		s["alter_sync"] != 2 || s["database_atomic_wait_for_drop_and_detach_synchronously"] != 1 {
 		t.Fatalf("cluster: %v %v", s, err)
 	}
-	if s, _ := DDLSettings(true, map[string]string{"alter_sync": "3"}); s["alter_sync"] != "3" {
-		t.Fatalf("alter_sync configured: %v", s)
+	if c, _ := DDLSettings(true, false, map[string]string{"alter_sync": "3"}); c["alter_sync"] != "3" {
+		t.Fatalf("alter_sync configured: %v", c)
 	}
-	if s, _ := DDLSettings(false, nil); len(s) != 1 || s["database_atomic_wait_for_drop_and_detach_synchronously"] != 1 {
-		t.Fatalf("single: %v", s)
+	if one, _ := DDLSettings(false, false, nil); len(one) != 1 ||
+		one["database_atomic_wait_for_drop_and_detach_synchronously"] != 1 {
+		t.Fatalf("single: %v", one)
 	}
-	if _, err := DDLSettings(true, map[string]string{OutputModeSetting: "none"}); !errors.Is(err, ErrOutputModeOverride) {
+	if _, err := DDLSettings(true, false, map[string]string{OutputModeSetting: "none"}); !errors.Is(err, ErrOutputModeOverride) {
 		t.Fatalf("override: %v", err)
 	}
-	if _, err := DDLSettings(true, map[string]string{OutputModeSetting: "throw"}); err != nil {
+	if _, err := DDLSettings(true, false, map[string]string{OutputModeSetting: "throw"}); err != nil {
 		t.Fatalf("explicit throw: %v", err)
+	}
+	s, err = DDLSettings(true, true, nil)
+	if err != nil || s[OutputModeSetting] != "throw_only_active" || s["alter_sync"] != 2 {
+		t.Fatalf("replicated: %v %v", s, err)
+	}
+	if _, err := DDLSettings(true, true, map[string]string{OutputModeSetting: "throw"}); !errors.Is(err,
+		ErrOutputModeOverride) {
+		t.Fatalf("replicated, throw: %v", err)
 	}
 }
 

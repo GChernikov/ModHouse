@@ -1081,35 +1081,38 @@ changes before the release, while no released version has to stay compatible.
 
 ### v0.1 Replicated databases (before the v0.1.0 release)
 
-- **M7. Databases with engine `Replicated`** (decided 2026-11-23, moved from Later). A
-  throw-away build with the refusal of preflight removed and two server settings passed
-  `install`, `verify`, a migration, `rollback`, `test`, `check` and the return of a
-  failed replica, from different shards of a cluster 2 × 2 on 26.8. The size is about
-  600–1000 lines of code, plus tests.
-  - **`topology.mode: replicated`, from 26.3.** Every statement of user SQL runs with
-    `ignore_on_cluster_for_replicated_database = 1`, so files with `ON CLUSTER` run
-    unchanged, and SQL is still never rewritten (without the setting the server refuses
-    them, code 80). 25.5 and 25.8 do not have it: preflight refuses this mode there
-    and names the version. `on_cluster` does not apply in this mode.
-  - **One journal for all shards.** The state tables keep one explicit Keeper path, with
-    `database_replicated_allow_replicated_engine_arguments = 1` for their DDL only. A path
-    chosen by the database is per shard: another shard saw no journal and recorded a
-    migration as applied **without executing it**.
-  - **The scratch database has the engine of the real one**, with its own Keeper path,
-    removed with it. On `Atomic`, `schema refresh` refuses an RMV without `APPEND` that a
-    `Replicated` database accepts.
-  - **Unfinished DDL** is read from the log of the database, not from the distributed DDL
-    queue, which does not have it. A statement that timed out on a replica is applied
-    when the replica returns; a re-run must wait for it. The largest part, not yet
-    probed.
-  - **RMV:** on every replica here (`replicas: all` by default in this mode); its
-    coordination across shards is checked before the default is set.
-  - **Not covered yet, checked in this stage:** concurrent runs and streams (Kafka) in a
-    `Replicated` database.
-  - Accepted when the whole cycle passes on 2 shards × 2 replicas: the commands from
-    different shards, a replica down during a migration, concurrent runs; a refusal
-    below 26.3; two new environments of the matrix, on the 2 × 2 compose of M0 (26.10 in `commit`, 26.3
-    in `full`); spec CLI and CONFIG, DESIGN ("Topology") and CONFIGURATION updated; ci-local green.
+- **M7. Databases with engine `Replicated`** (decided 2026-11-23, moved from Later;
+  revised 2026-11-25 after a probe, SERVER_FACTS "A Replicated database on two shards").
+  No project of the first user has one; the open schema of GitLab, whose HA mode is a
+  `Replicated` database, is the example (CORPUS.md).
+  - **`topology.mode: replicated`, files written for it.** No `ON CLUSTER` (the database
+    refuses it; rule `on_cluster` reports every one there), `Replicated*` engines
+    without Keeper arguments (preflight refuses arguments while the server does).
+    Rejected: files with `ON CLUSTER` run with `ignore_on_cluster_for_replicated_database`
+    (a floor of 26.1, a setting in the code; GitLab writes none). A team that wants one
+    set of files for both modes sets that setting in `topology.settings` and turns the
+    rule off. The mode is explicit, preflight checks it against the engine of the
+    database both ways (`validate` runs without a server).
+  - **One journal for all shards:** the state tables keep their explicit Keeper path,
+    with `database_replicated_allow_replicated_engine_arguments = 1` for their DDL only;
+    the quorum of their writes is a majority of the replicas.
+  - **An inactive replica is not waited for:** `distributed_ddl_output_mode =
+    'throw_only_active'`; unfinished DDL is an active replica behind the log of the
+    database (`system.clusters`), `ddl_pending` after `lock.timeout`; an inactive one is
+    the warning `replica_inactive` and catches up in the order of the log; reads of
+    every replica skip an unreachable one (`skip_unavailable_shards`).
+  - **Every object on every replica:** no placement (`replicas: one` / `one_per_shard`
+    refused); a replace-mode RMV refused by preflight on more than one shard (its rows
+    are lost: two `EXCHANGE`s per slot through the log); an RMV refused when Keeper
+    lacks `create_if_not_exists` (25.x); tables of an engine that does not replicate
+    are the warning `engine_not_replicated` (`system.table_engines`).
+  - **Scratch databases of the same engine**, the Keeper path next to the database's.
+  - Two environments: 26.10 replicated in `commit`, 26.3 and 26.10 in `full`, on the 2 ×
+    2 compose; their suites are `TestReplicated…` (the cycle from different shards,
+    concurrent installs, the refusals) and the fault test `TestReplicaDown`; GitLab in
+    the corpus on 26.3 replicated (26.8+ refuses the schema itself).
+  - Not covered: streams (Kafka) in a `Replicated` database (no consumer, no schema of
+    the corpus has one).
 
 ### v0.1 final passes — hardening and refactoring (before the v0.1.0 release)
 
@@ -1714,7 +1717,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M5 → v0.2 | CI reports (back to v0.2, 2026-11-25) | for v0.1 a `jq` recipe over the JSON document (TESTING.md); the formats of their own after the release | — |
 | M6 ✅ | `examples/starter` (before the release) | the smallest recommended project: two modules, tests, CI files for GitHub and GitLab, its README walkthrough run by the CI | the walkthrough green on every single-server environment and in `project: examples`; the CI files parsed by `go test .`; ci-local green |
 | M6a ✅ | History of the shop (before the release) | the templates of the playbook as migrations of `examples/shop`, the playbook showing the files, every migration down and up in `project: examples` | the whole history rolled back and installed again equals a fresh install; the marked blocks equal the files; ci-local green |
-| M7 | Databases with engine `Replicated` (before the release) | `topology.mode: replicated` from 26.3, files with `ON CLUSTER` unchanged, one journal for all shards, a scratch database of the same engine, unfinished DDL from the log of the database, RMV placement ([M7](#v01-replicated-databases-before-the-v010-release)) | the whole cycle on 2 × 2 from different shards, a replica down, concurrent runs; two new environments; specs updated; ci-local green |
+| M7 | Databases with engine `Replicated` (before the release) | `topology.mode: replicated`, files without `ON CLUSTER`, one journal for all shards, a scratch database of the same engine, unfinished DDL from the log of the database, every object on every replica ([M7](#v01-replicated-databases-before-the-v010-release)) | the whole cycle on 2 × 2 from different shards, a replica down, concurrent runs; two new environments; specs updated; ci-local green |
 | H16 | Final hardening (before the release) | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M7 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
 | RF | Refactoring (before the release) | review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; adoption rehearsal and ci-local green |
 | S | Documentation site (before the release) | a landing page and pages of documentation, in English, built in CI from the Markdown of the repository: the flow, CI, features, audience, modules and layers, an example database, commands, rules, FAQ, the three ways to start, comparison, tested versions, cluster and non-cluster mode ([S](#v01-documentation-site-before-the-v010-release)) | every section present and matching the code of the release candidate; commands, rules and versions are generated from the code; no text kept in two places; deny-list check passes |

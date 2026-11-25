@@ -126,6 +126,31 @@ files and the migrations. The state
 tables follow `topology`: `ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/{table}', '{replica}')`
 unless `state_engine` says otherwise.
 
+### Replicated database
+
+For a database created with engine `Replicated` (its log applies every DDL statement on
+every replica, also on one that was down, when it returns):
+
+```yaml
+topology:
+  mode: replicated
+  cluster: "{cluster}"          # the cluster of remote_servers over the replicas
+```
+
+The project's SQL is written for it: no `ON CLUSTER` (the database refuses it, and rule
+`on_cluster` reports it) and `Replicated*` engines without arguments (the database
+chooses the path). Every object is on every replica, so no policy places an object on
+one replica. modhouse keeps one journal for all shards, waits for the active replicas
+only (an inactive one is a warning, and catches up from the log of the database), and
+creates the scratch databases of `check` and `schema refresh` with the same engine. A
+refreshable view on more than one shard needs `APPEND`, and on the Keeper of 25.x the
+feature flag `create_if_not_exists`; preflight says so before anything is applied.
+The details: [CONFIG.md, "Replicated mode"](../spec/CONFIG.md#replicated-mode).
+
+Development and CI need a `Replicated` database too, on Keeper: the cluster of one
+below, with the database created as
+`CREATE DATABASE <db> ENGINE = Replicated('/clickhouse/databases/<db>', '{shard}', '{replica}')`.
+
 ### Cluster of one
 
 A cluster project needs a cluster wherever it runs, including laptops and CI, because

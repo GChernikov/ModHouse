@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
+
 	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -37,6 +39,21 @@ type Info struct {
 	Macros map[string]string
 	// Cluster is the cluster name with macros expanded; "" in single topology.
 	Cluster string
+	// Replicated is set by the caller in the replicated topology: a read of every
+	// replica of Cluster skips an unreachable one (AllReplicas).
+	Replicated bool
+}
+
+// AllReplicas returns ctx for a read of every replica of the cluster
+// (clusterAllReplicas): in the replicated topology with skip_unavailable_shards, as an
+// inactive replica of a Replicated database applies its log when it is back and a run
+// does not wait for it; elsewhere ctx (an unreachable replica is an error).
+func (i *Info) AllReplicas(ctx context.Context) context.Context {
+	if !i.Replicated {
+		return ctx
+	}
+
+	return clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"skip_unavailable_shards": 1}))
 }
 
 // HasSetting reports whether the server knows the session setting.
@@ -316,10 +333,17 @@ type Requirements struct {
 	// its Keeper arguments: default_replica_path and default_replica_name must be equal
 	// on every replica, and their macros defined.
 	ReplicaDefaults bool
+	// Replicated is the replicated topology: the database must have engine Replicated
+	// (and only then), and the fields below are checked.
+	Replicated bool
+	// RMVs are the refreshable views the SQL creates, ReplaceRMVs those without APPEND,
+	// ExplicitArgs the tables with Keeper arguments (replicated topology).
+	RMVs, ReplaceRMVs, ExplicitArgs []string
 }
 
 // Preflight checks the environment and the requirements before anything is applied:
-// not ClickHouse Cloud, not a Replicated database, the same default_replica_path and
+// not ClickHouse Cloud, a Replicated database in the replicated topology only (and
+// there what it refuses, replicatedProblems), the same default_replica_path and
 // default_replica_name on every replica when the SQL relies on them, every macro on
 // every replica (on the connected server in single topology), every grant. All problems are returned
 // together in a *PreflightError; other errors are returned as they are.
@@ -328,13 +352,25 @@ func Preflight(ctx context.Context, c Conn, i *Info, req Requirements) error {
 	if i.Cloud {
 		problems = append(problems, "ClickHouse Cloud (cloud_mode = 1) is not supported")
 	}
-	if i.DatabaseEngine == "Replicated" {
+	switch replicated := i.DatabaseEngine == engineReplicated; {
+	case replicated && !req.Replicated:
 		problems = append(problems, Problem(fmt.Sprintf(
-			"database %s has engine Replicated, which is not supported: ON CLUSTER statements of the "+
-				"schema files would be refused or run twice", i.Database)))
+			"database %s has engine Replicated: set topology.mode: replicated (its log applies DDL on every "+
+				"replica; ON CLUSTER is refused there)", i.Database)))
+	case !replicated && req.Replicated:
+		problems = append(problems, Problem(fmt.Sprintf(
+			"topology.mode is replicated, but database %s has engine %s, not Replicated", i.Database,
+			i.DatabaseEngine)))
 	}
 	if len(problems) > 0 {
 		return &PreflightError{Problems: problems}
+	}
+	if req.Replicated {
+		ps, err := replicatedProblems(ctx, c, req)
+		if err != nil {
+			return err
+		}
+		problems = append(problems, ps...)
 	}
 
 	if req.ReplicaDefaults {
@@ -367,6 +403,69 @@ func Preflight(ctx context.Context, c Conn, i *Info, req Requirements) error {
 	return nil
 }
 
+// engineReplicated is the engine of a database whose log applies DDL on every replica.
+const engineReplicated = "Replicated"
+
+// replicatedProblems reports what a Replicated database refuses or breaks
+// (docs/research/SERVER_FACTS.md, "A Replicated database on two shards"):
+//
+//   - a refreshable view without APPEND in a database of more than one shard: each
+//     shard exchanges the target through the log of the whole database in the same
+//     slot, and the rows are lost;
+//   - a refreshable view when Keeper lacks the feature flag create_if_not_exists (its
+//     creation fails with "Connection loss");
+//   - Keeper arguments of a replicated table while
+//     database_replicated_allow_replicated_engine_arguments is 0.
+func replicatedProblems(ctx context.Context, c Conn, req Requirements) ([]Problem, error) {
+	var out []Problem
+	if len(req.ReplaceRMVs) > 0 {
+		var shards uint64
+		if err := c.QueryRowContext(ctx, "SELECT uniqExact(shard_num) FROM system.clusters "+
+			"WHERE cluster = currentDatabase()").Scan(&shards); err != nil {
+			return nil, fmt.Errorf("read the shards of the database: %w", err)
+		}
+		if shards > 1 {
+			out = append(out, Problem(fmt.Sprintf("refreshable view(s) without APPEND in a Replicated database "+
+				"of %d shards: %s; every shard exchanges the target through the log of the database, and the "+
+				"rows are lost; refresh with APPEND", shards, strings.Join(req.ReplaceRMVs, ", "))))
+		}
+	}
+	if len(req.RMVs) > 0 {
+		var flags []string
+		err := c.QueryRowContext(ctx, "SELECT enabled_feature_flags FROM system.zookeeper_connection LIMIT 1").
+			Scan(&flags)
+		if err == nil && !slices.Contains(flags, "CREATE_IF_NOT_EXISTS") {
+			out = append(out, Problem(fmt.Sprintf("refreshable view(s) %s in a Replicated database need the Keeper "+
+				"feature flag create_if_not_exists (keeper_server.feature_flags; enabled here: %s)",
+				strings.Join(req.RMVs, ", "), strings.Join(flags, ", "))))
+		}
+	}
+	if len(req.ExplicitArgs) > 0 && setting(ctx, c, "database_replicated_allow_replicated_engine_arguments") == "0" {
+		out = append(out, Problem(fmt.Sprintf("table(s) with Keeper arguments in a Replicated database: %s; it "+
+			"refuses them (database_replicated_allow_replicated_engine_arguments = 0): leave the arguments out, "+
+			"the database chooses the path", strings.Join(req.ExplicitArgs, ", "))))
+	}
+
+	return out, nil
+}
+
+// UnreplicatedEngines returns those of engines whose tables keep data on one replica
+// only: the engines with a sorting key (the MergeTree family) that system.table_engines
+// marks as not supporting replication. In a Replicated database such a table is
+// created on every replica, each with its own data.
+func UnreplicatedEngines(ctx context.Context, c Conn, engines []string) ([]string, error) {
+	if len(engines) == 0 {
+		return nil, nil
+	}
+	found, err := chsql.Set(ctx, c, "SELECT name FROM system.table_engines "+
+		"WHERE has(?, name) AND supports_sort_order AND NOT supports_replication", engines)
+	if err != nil {
+		return nil, fmt.Errorf("read system.table_engines: %w", err)
+	}
+
+	return slices.Sorted(maps.Keys(found)), nil
+}
+
 // checkObjects reports objects of other databases that do not exist.
 func checkObjects(ctx context.Context, c Conn, objects map[string]string) ([]Problem, error) {
 	if len(objects) == 0 {
@@ -392,7 +491,7 @@ WHERE has(?, concat(database, '.', name))`, names)
 // between the replicas: with ON CLUSTER every replica fills in its own, and the
 // replicas of one table would not replicate. It returns the macros of the defaults.
 func checkReplicaDefaults(ctx context.Context, c Conn, i *Info) ([]Problem, []string, error) {
-	hosts, err := ReplicaDefaults(ctx, c, i.Cluster)
+	hosts, err := ReplicaDefaults(i.AllReplicas(ctx), c, i.Cluster)
 	if ex, ok := chsql.Exception(err, chsql.AccessDenied); ok {
 		return []Problem{Problem("cannot read default_replica_path and default_replica_name: " + ex.Message)}, nil, nil
 	}
@@ -445,7 +544,7 @@ func checkMacros(ctx context.Context, c Conn, i *Info, names []string) ([]Proble
 		local, err = macros(ctx, c)
 		hosts = map[string][]string{"the server": slices.Collect(maps.Keys(local))}
 	} else {
-		hosts, err = replicaMacros(ctx, c, i.Cluster)
+		hosts, err = replicaMacros(i.AllReplicas(ctx), c, i.Cluster)
 	}
 	if ex, ok := chsql.Exception(err, chsql.AccessDenied); ok {
 		return []Problem{Problem("cannot read the macros the SQL uses: " + ex.Message)}, nil

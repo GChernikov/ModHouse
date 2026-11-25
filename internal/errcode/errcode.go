@@ -67,6 +67,8 @@ var warnings = map[string]bool{
 	"probe_insert_failed":      true, // a table the graph probe cannot insert into
 	"probe_no_views_log":       true, // the server keeps no system.query_views_log
 	"probe_refresh_unfinished": true, // a refreshable view the probe could not prove
+	"replica_inactive":         true, // an inactive replica of a Replicated database, not waited for
+	"engine_not_replicated":    true, // tables of an engine that does not replicate, in a Replicated database
 	// Facts of a result, not of the log.
 	"applied_newer_than_files": true, // an applied version without a file, newer than every file
 	"applied_file_missing":     true, // an applied version without a file, older than one

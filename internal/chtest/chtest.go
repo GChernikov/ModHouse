@@ -42,19 +42,42 @@ type Env struct {
 	HTTPURL  string
 	// Shards of the cluster (two replicas each): 2 on docker/shards.
 	Shards int
+	// ReplicaDSNs are the DSNs of every replica of the cluster (MODHOUSE_TEST_REPLICA_DSNS),
+	// the first one DSN's server; empty when not given.
+	ReplicaDSNs []string
 }
 
 // Replicas is the number of servers of the cluster (1 on a single server).
 func (e Env) Replicas() int {
-	if !e.IsCluster() {
+	if !e.IsCluster() && !e.IsReplicated() {
 		return 1
 	}
 
 	return 2 * e.Shards
 }
 
-// IsCluster reports whether the tests run against a cluster.
+// IsCluster reports whether the tests run against a cluster with ON CLUSTER (the
+// cluster topology).
 func (e Env) IsCluster() bool { return e.Topology == "cluster" }
+
+// IsReplicated reports whether the tests run against databases with engine Replicated
+// on a cluster (the replicated topology): no ON CLUSTER inside them.
+func (e Env) IsReplicated() bool { return e.Topology == "replicated" }
+
+// ReplicaDSN returns the DSN of database on replica i of ReplicaDSNs (0 is the server
+// of DSN); the test is skipped when there is no such replica.
+func (e Env) ReplicaDSN(tb testing.TB, i int, database string) string {
+	tb.Helper()
+	if i >= len(e.ReplicaDSNs) {
+		tb.Skipf("replica %d: MODHOUSE_TEST_REPLICA_DSNS has %d", i, len(e.ReplicaDSNs))
+	}
+	dsn, err := dsnOf(e.ReplicaDSNs[i], database)
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	return dsn
+}
 
 // OnCluster is " ON CLUSTER '{cluster}'" in cluster topology, "" otherwise.
 func (e Env) OnCluster() string {
@@ -71,12 +94,15 @@ var replicated = regexp.MustCompile(`@replicated\((\w+)\)`)
 // SQL fills the placeholders of test SQL for the topology under test: @on is
 // OnCluster, @cluster the cluster of a Distributed table ({cluster}, or default on a
 // single server), @replicated(NAME) a ReplicatedMergeTree with a path of NAME in the
-// shard (MergeTree on a single server).
+// shard (MergeTree on a single server, without arguments in a Replicated database).
 func (e Env) SQL(s string) string {
 	cluster, engine := "default", "MergeTree"
-	if e.IsCluster() {
+	switch {
+	case e.IsCluster():
 		cluster = "{cluster}"
 		engine = "ReplicatedMergeTree('/clickhouse/{cluster}/{shard}/{database}/$1-{uuid}', '{replica}')"
+	case e.IsReplicated():
+		cluster, engine = "{cluster}", "ReplicatedMergeTree"
 	}
 	s = replicated.ReplaceAllString(s, engine)
 
@@ -136,7 +162,8 @@ func LoadEnv(tb testing.TB) Env {
 
 	env := Env{
 		DSN: dsn, Topology: os.Getenv("MODHOUSE_TEST_TOPOLOGY"), Cluster: os.Getenv("MODHOUSE_TEST_CLUSTER"),
-		HTTPURL: os.Getenv("MODHOUSE_TEST_HTTP_URL"),
+		HTTPURL:     os.Getenv("MODHOUSE_TEST_HTTP_URL"),
+		ReplicaDSNs: strings.Fields(os.Getenv("MODHOUSE_TEST_REPLICA_DSNS")),
 	}
 	if env.Topology == "" {
 		env.Topology = "single"
@@ -212,20 +239,25 @@ func NamedDatabase(tb testing.TB, env Env, name string) (Env, *sql.DB) {
 	return dbEnv, Open(tb, dbEnv)
 }
 
-// CreateDatabase creates the database name with admin (ON CLUSTER in cluster topology),
-// dropped first if it exists, and returns its environment and the function that drops
-// it: for a caller without a testing.TB (the commands of a test script).
+// CreateDatabase creates the database name with admin (ON CLUSTER in cluster topology;
+// with engine Replicated on every replica in replicated topology), dropped first if it
+// exists, and returns its environment and the function that drops it: for a caller
+// without a testing.TB (the commands of a test script).
 func CreateDatabase(ctx context.Context, admin *sql.DB, env Env, name string) (Env, func() error, error) {
-	onCluster := ""
-	if env.IsCluster() {
+	onCluster, engine := "", ""
+	if env.IsCluster() || env.IsReplicated() {
 		onCluster = " ON CLUSTER '" + env.Cluster + "'"
+	}
+	if env.IsReplicated() {
+		engine = " ENGINE = Replicated(" + sqlfile.QuoteString("/clickhouse/databases/"+name) +
+			", '{shard}', '{replica}')"
 	}
 	quoted := sqlfile.QuoteName(name)
 	drop := "DROP DATABASE IF EXISTS " + quoted + onCluster + " SYNC"
 	if _, err := admin.ExecContext(ctx, drop); err != nil {
 		return env, nil, fmt.Errorf("drop database %s: %w", name, err)
 	}
-	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+quoted+onCluster); err != nil {
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+quoted+onCluster+engine); err != nil {
 		return env, nil, fmt.Errorf("create database %s: %w", name, err)
 	}
 	dbEnv := env
@@ -268,8 +300,8 @@ func (e Env) Database() string {
 // (engine.NewDatabase), made as config.ScratchDatabases makes them (testenv).
 func Scratch(tb testing.TB, env Env) func(context.Context) (*sql.DB, func() error, error) {
 	tb.Helper()
-	e := &testenv.Env{Admin: Open(tb, env), Open: Opener(env)}
-	if env.IsCluster() {
+	e := &testenv.Env{Admin: Open(tb, env), Open: Opener(env), Replicated: env.IsReplicated()}
+	if env.IsCluster() || env.IsReplicated() {
 		e.Cluster = env.Cluster
 	}
 

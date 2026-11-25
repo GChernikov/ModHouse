@@ -127,7 +127,7 @@ func placed(p *ddl.Placement, name string, replicas Replicas) bool {
 // replica of one shard).
 func (r *run) placement(ctx context.Context) (*ddl.Placement, error) {
 	if r.e.opts.topology.IsCluster() {
-		return ddl.ReplicaPlacement(ctx, r.e.db, r.srv.Cluster, r.srv.Database)
+		return ddl.ReplicaPlacement(r.srv.AllReplicas(ctx), r.e.db, r.srv.Cluster, r.srv.Database)
 	}
 	var all []string
 	for _, name := range r.order {

@@ -69,7 +69,7 @@ type Connection struct {
 
 // Topology is the topology section.
 type Topology struct {
-	Mode         string            `yaml:"mode"` // single | cluster
+	Mode         string            `yaml:"mode"` // single | cluster | replicated
 	Cluster      string            `yaml:"cluster"`
 	StateEngine  string            `yaml:"state_engine"`
 	InsertQuorum *int              `yaml:"insert_quorum"` // nil: replicas of the versions table; 0: off
@@ -347,8 +347,9 @@ type LockEnabled string
 
 // The values of topology.mode and lock.enabled.
 const (
-	ModeSingle  = "single"
-	ModeCluster = "cluster"
+	ModeSingle     = "single"
+	ModeCluster    = "cluster"
+	ModeReplicated = "replicated"
 
 	LockAuto  LockEnabled = "auto"
 	LockTrue  LockEnabled = "true"
@@ -502,12 +503,12 @@ func (c *Config) check() error {
 	var errs []error
 	switch c.Topology.Mode {
 	case ModeSingle:
-	case ModeCluster:
+	case ModeCluster, ModeReplicated:
 		if c.Topology.Cluster == "" {
-			errs = append(errs, fmt.Errorf("%w: topology.cluster is required in cluster mode", ErrInvalid))
+			errs = append(errs, fmt.Errorf("%w: topology.cluster is required in %s mode", ErrInvalid, c.Topology.Mode))
 		}
 	default:
-		errs = append(errs, fmt.Errorf("%w: topology.mode must be single or cluster, got %q", ErrInvalid,
+		errs = append(errs, fmt.Errorf("%w: topology.mode must be single, cluster or replicated, got %q", ErrInvalid,
 			c.Topology.Mode))
 	}
 	if c.Connection.DSN != "" && len(c.Connection.Hosts) > 0 {
@@ -553,6 +554,11 @@ func (c *Config) checkPolicies() []error {
 			r != project.ReplicasOnePerShard {
 			errs = append(errs, fmt.Errorf("%w: policies[%d]: replicas must be all, one or one_per_shard, got %q",
 				ErrInvalid, i, p.Replicas))
+		}
+		if r := project.Replicas(p.Replicas); c.Topology.Mode == ModeReplicated && (r == project.ReplicasOne ||
+			r == project.ReplicasOnePerShard) {
+			errs = append(errs, fmt.Errorf("%w: policies[%d]: replicas %s in replicated mode: every object of a "+
+				"Replicated database is on every replica", ErrInvalid, i, p.Replicas))
 		}
 		for _, k := range p.Match.Kind {
 			if !slices.Contains(project.Kinds, k) {
