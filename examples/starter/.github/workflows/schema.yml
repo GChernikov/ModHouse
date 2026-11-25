@@ -13,7 +13,7 @@ jobs:
       - uses: actions/setup-go@v5
         with: {go-version: "1.26"}
       - run: go install github.com/gchernikov/modhouse/cmd/modhouse@latest
-      - run: cat .env >> "$GITHUB_ENV"
+      - run: grep -v '^#' .env >> "$GITHUB_ENV"   # the local values; no comments in GITHUB_ENV
       - run: docker compose up -d --wait
       - run: modhouse check --base-ref "${{ github.event.pull_request.base.sha }}" --report json=modhouse.json
       - if: always() && hashFiles('modhouse.json') != ''

@@ -20,7 +20,8 @@ docker compose up -d --wait          # ClickHouse on localhost:9000 (HTTP 8123)
 
 ## Walkthrough
 
-In a git repository with this folder committed, from the folder:
+In a git repository with this folder committed, from the folder (`main` is the branch
+changes are merged into):
 
 <!-- e2e: the block below is run by the CI of modhouse -->
 ```bash
