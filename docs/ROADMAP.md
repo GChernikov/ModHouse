@@ -1045,6 +1045,9 @@ changes before the release, while no released version has to stay compatible.
     failed with "no modules found" (now an empty project); `schema refresh` panicked on a
     `schema.lock` older than the files when an MV of it fired on a table no file creates
     any more (the graph of the lock leaves such a table out).
+  - **Stage M6 done 2026-11-25** (72c150c, 68665c1): `ci-full` green on all 16
+    environments at the first run; the review kept the comments of `.env` out of
+    `GITHUB_ENV` in the GitHub workflow of the starter.
 
 ### v0.1 Replicated databases (before the v0.1.0 release)
 
@@ -1679,7 +1682,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M3a ✅ | `rollback --to` (before the release) | rollback symmetric with `install --to` and `goose down-to` | the target kept, every module, dependents with `--module`, no-op when nothing is newer; ci-local green |
 | M4 ✗ | Guide from db-migrator.go (dropped 2026-11-25) | nobody moves from it; the fact of histories with a rollback flag is in MIGRATING.md | — |
 | M5 → v0.2 | CI reports (back to v0.2, 2026-11-25) | for v0.1 a `jq` recipe over the JSON document (TESTING.md); the formats of their own after the release | — |
-| M6 | `examples/starter` (before the release) | the smallest recommended project: two modules, tests, CI files for GitHub and GitLab, its README walkthrough run by the CI | the walkthrough green on every single-server environment and in `project: examples`; the CI files parsed by `go test .`; ci-local green |
+| M6 ✅ | `examples/starter` (before the release) | the smallest recommended project: two modules, tests, CI files for GitHub and GitLab, its README walkthrough run by the CI | the walkthrough green on every single-server environment and in `project: examples`; the CI files parsed by `go test .`; ci-local green |
 | M7 | Databases with engine `Replicated` (before the release) | `topology.mode: replicated` from 26.3, files with `ON CLUSTER` unchanged, one journal for all shards, a scratch database of the same engine, unfinished DDL from the log of the database, RMV placement ([M7](#v01-replicated-databases-before-the-v010-release)) | the whole cycle on 2 × 2 from different shards, a replica down, concurrent runs; two new environments; specs updated; ci-local green |
 | H16 | Final hardening (before the release) | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M7 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
 | RF | Refactoring (before the release) | review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; adoption rehearsal and ci-local green |
