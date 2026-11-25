@@ -483,7 +483,9 @@ ORDER BY file, statement, host
 most exact source of a statement `ON CLUSTER`; a single server has no queue (the table
 answers "There is no Zookeeper configuration"). Its entries expire
 (`distributed_ddl.task_max_lifetime`, a week by default). Up to 25.x the table can fail
-with `No node` on a busy cluster while the server removes old tasks: run it again.
+with `No node` on a busy cluster while the server removes old tasks: run it again; on
+a queue past `distributed_ddl.max_tasks_in_queue` that can last minutes, then read the
+hosts from `query_log` below.
 
 ```sql
 -- logs: every statement, on every host that ran it

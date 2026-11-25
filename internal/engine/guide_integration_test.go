@@ -5,6 +5,7 @@ package engine_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/engine"
 )
 
@@ -44,9 +46,25 @@ func guideQueries(t *testing.T) map[string]string {
 }
 
 // rows runs q with the parameters of the guide and returns its rows, each as its
-// columns joined by " | ". It runs q again after "No node", as the guide says: up to
-// 25.x system.distributed_ddl_queue fails so while the server removes old tasks.
+// columns joined by " | ".
 func rows(t *testing.T, db *sql.DB, q string, params clickhouse.Parameters) []string {
+	t.Helper()
+	out, err := query(t, db, q, params)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, q)
+	}
+
+	return out
+}
+
+// errNoNode: system.distributed_ddl_queue failed with "No node" every time it was read.
+var errNoNode = errors.New("the queue failed with No node every time")
+
+// query is rows that returns errNoNode instead of failing. It runs q again after "No
+// node", as the guide says: up to 25.x system.distributed_ddl_queue fails so while the
+// server removes old tasks, for minutes on a busy queue (SERVER_FACTS.md, addendum of
+// 2026-11-11).
+func query(t *testing.T, db *sql.DB, q string, params clickhouse.Parameters) ([]string, error) {
 	t.Helper()
 	ctx := clickhouse.Context(t.Context(), clickhouse.WithParameters(params))
 	var (
@@ -59,8 +77,11 @@ func rows(t *testing.T, db *sql.DB, q string, params clickhouse.Parameters) []st
 		}
 		time.Sleep(time.Second)
 	}
-	if err != nil {
-		t.Fatalf("%v\n%s", err, q)
+	switch {
+	case err != nil && strings.Contains(err.Error(), "No node"):
+		return nil, fmt.Errorf("%w: %w", errNoNode, err)
+	case err != nil:
+		return nil, err
 	}
 	defer r.Close()
 	cols, err := r.Columns()
@@ -86,7 +107,7 @@ func rows(t *testing.T, db *sql.DB, q string, params clickhouse.Parameters) []st
 		t.Fatal(err)
 	}
 
-	return out
+	return out, nil
 }
 
 // deref prints a pointer of a Nullable column as its value, or NULL.
@@ -183,14 +204,20 @@ func TestDeployFailureGuide(t *testing.T) {
 	}
 
 	if f.env.IsCluster() { // a single server has no queue
-		queue := rows(t, f.db, queries["queue"], params)
+		queue, err := query(t, f.db, queries["queue"], params)
+		switch {
+		case errors.Is(err, errNoNode) && strings.HasPrefix(chtest.Scalar[string](t, f.db, "SELECT version()"), "25."):
+			t.Logf("the queue is not checked, the server removes old tasks: %v", err)
+		case err != nil:
+			t.Fatalf("%v\n%s", err, queries["queue"])
+		}
 		finished := 0
 		for _, r := range queue {
 			if strings.HasPrefix(r, path+" | 1 | ") && strings.Contains(r, " | Finished | 0 | ") {
 				finished++
 			}
 		}
-		if finished != f.env.Replicas() {
+		if err == nil && finished != f.env.Replicas() {
 			t.Errorf("queue: statement 1 finished on %d host(s), want %d:\n%s", finished, f.env.Replicas(),
 				strings.Join(queue, "\n"))
 		}

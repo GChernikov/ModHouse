@@ -979,6 +979,14 @@ changes before the release, while no released version has to stay compatible.
   keeps rolling back one module from a version on, inside the engine.
   - Not solved by it: rolling a stand back from a branch to `main` when `main` got
     migrations with later timestamps after the branch; such a stand is rebuilt.
+  - **M3a done 2026-11-25** (d4c6731): `TestRollbackTo`, the e2e script, FROM_GOOSE and
+    MIGRATING map `goose down-to` and a "down" endpoint to it.
+  - **Stage M3 done 2026-11-25:** `ci-full` green on 14 of the 16 environments; on both
+    25.5 clusters `TestDeployFailureGuide` (M2) read the DDL queue while the server was
+    removing old tasks, for longer than its retries (SERVER_FACTS, addendum of
+    2026-11-11: minutes on a busy queue). Its queue check is now skipped on 25.x after
+    the retries, the playbook points to `query_log` then; 25.5 cluster green again, the
+    odd config green in `ci-commit`.
 - **M4. Guide: from db-migrator.go.** No converter in the code: `.up.sql` / `.down.sql`
   pairs into modhouse files, the original names as aliases, `adopt.previous`, a rehearsal
   on a copy of the database with a partly applied history. Its history table is a
@@ -1645,7 +1653,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | T | Tests as files (before the release) | contracts, scenarios and tests of a migration as folders of SQL, CSV and JSONL compared as the server's text (over `http_url` with `wait_end_of_query`), `test --update`, `check consistency --update`, e2e of the binary on `testscript` ([T](#v01-integration--modhouse-called-by-programs-before-the-v010-release)) | `examples/shop` in the new format, with a tested backfill; a typo in a fixture, a wrong row, an unstable query and a wrong backfill fail clearly; the same results on every release of the matrix; specs updated; ci-local green |
 | M2 ✅ | Runs (before the release) | `run_id` in the journal and in the marker of every statement, a guide that reads a failed run from the server; no rollback by run | the queries of the guide find the failed statement of a failed `install` and its outcome per host, on both topologies; ci-local green |
 | M3 ✅ | `install --to` (before the release) | an installed module up to a version | `plan` and the run agree; later migrations do not run; bad states refused before any change; ci-local green |
-| M3a | `rollback --to` (before the release) | rollback symmetric with `install --to` and `goose down-to` | the target kept, every module, dependents with `--module`, no-op when nothing is newer; ci-local green |
+| M3a ✅ | `rollback --to` (before the release) | rollback symmetric with `install --to` and `goose down-to` | the target kept, every module, dependents with `--module`, no-op when nothing is newer; ci-local green |
 | M4 | Guide from db-migrator.go (before the release) | conversion, aliases, `adopt.previous`, rehearsal | the procedure run on a copy with a partly applied history |
 | M5 | CI reports (before the release) | `--report junit` / `gitlab-codequality`, `--format github` over the messages of M1 | the reports of a failing `modhouse check` pass their schemas and name the same findings as the JSON document; spec CLI updated; ci-local green |
 | M6 | Example for another project (before the release) | `examples/shop` becomes the example and `project: shop` runs its files; ClickHouse in compose, own config, `install` and the tests of an application, `lint`, `check consistency` and `install && test` as parallel jobs, an init container | `project: shop` green on the files of the example; walked through by hand on the release candidate: an application container reads the database after `install` |
