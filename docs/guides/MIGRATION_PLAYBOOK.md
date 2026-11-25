@@ -611,9 +611,13 @@ RMV that reads local tables of a sharded cluster needs one copy per shard: a pol
 - **Restoring a cluster bypasses this placement.** A schema dump of one replica misses
   an RMV that lives on another; a dump applied to every replica creates the RMV on each,
   and each refreshes. After a restore, `modhouse verify` checks the placement (exactly one
-  replica per shard). An RMV in a `Replicated` database of its own avoids the placement
-  altogether (probed in [SERVER_FACTS](../research/SERVER_FACTS.md), "RMVs in a separate
-  `Replicated` database"), but modhouse does not support it yet.
+  replica per shard). In a project whose database has engine `Replicated`
+  (`topology.mode: replicated`) there is no placement: the RMV is on every replica, its
+  refreshes are coordinated (once per shard), and a dump of any replica has it; there it
+  needs `APPEND` on more than one shard. An RMV in a `Replicated` database of its own
+  next to an `Atomic` one (probed in [SERVER_FACTS](../research/SERVER_FACTS.md), "RMVs
+  in a separate `Replicated` database") needs two databases per project, which modhouse
+  does not support yet.
 
 ## Drop an object
 

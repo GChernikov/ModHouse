@@ -19,7 +19,7 @@ issue to discuss a change before sending a large pull request.
 
 1. `make lint test` must pass.
 2. Code touching ClickHouse has integration tests (build tag `integration`); run them
-   against both topologies:
+   against the single and the cluster topology:
    `make up-single test-integration down-single` and
    `make up-cluster test-integration TOPOLOGY=cluster down-cluster`, or one command per
    environment: `go run ./internal/ci env -topology cluster -version 26.8` (up, the
