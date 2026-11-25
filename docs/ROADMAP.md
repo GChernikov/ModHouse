@@ -987,11 +987,12 @@ changes before the release, while no released version has to stay compatible.
     2026-11-11: minutes on a busy queue). Its queue check is now skipped on 25.x after
     the retries, the playbook points to `query_log` then; 25.5 cluster green again, the
     odd config green in `ci-commit`.
-- **M4. Guide: from db-migrator.go.** No converter in the code: `.up.sql` / `.down.sql`
-  pairs into modhouse files, the original names as aliases, `adopt.previous`, a rehearsal
-  on a copy of the database with a partly applied history. Its history table is a
-  `ReplacingMergeTree` with `is_deleted`: the query of `adopt.previous` must leave out
-  versions that were rolled back.
+- **M4. Guide: from db-migrator.go — dropped 2026-11-25.** db-migrator.go was studied
+  for comparison; nobody moves from it, and taking over from any tool is general
+  (`adopt.previous`, aliases, `adopt.auto`). What stays is a fact of such histories,
+  now in MIGRATING.md: a tool that records a rollback as a row with a flag needs the
+  latest row of each version in `adopt.previous`, its own rows left out, and on a
+  sharded cluster the `Distributed` table.
 - **M5. CI reports** (moved from v0.2, decided 2026-11-23): thin renderers of the
   `messages` and `steps` of M1, with no logic or checks of their own.
   - `--report FORMAT=PATH`, repeatable, next to `json`: `junit` (tests and checks) and
@@ -1654,7 +1655,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M2 ✅ | Runs (before the release) | `run_id` in the journal and in the marker of every statement, a guide that reads a failed run from the server; no rollback by run | the queries of the guide find the failed statement of a failed `install` and its outcome per host, on both topologies; ci-local green |
 | M3 ✅ | `install --to` (before the release) | an installed module up to a version | `plan` and the run agree; later migrations do not run; bad states refused before any change; ci-local green |
 | M3a ✅ | `rollback --to` (before the release) | rollback symmetric with `install --to` and `goose down-to` | the target kept, every module, dependents with `--module`, no-op when nothing is newer; ci-local green |
-| M4 | Guide from db-migrator.go (before the release) | conversion, aliases, `adopt.previous`, rehearsal | the procedure run on a copy with a partly applied history |
+| M4 ✗ | Guide from db-migrator.go (dropped 2026-11-25) | nobody moves from it; the fact of histories with a rollback flag is in MIGRATING.md | — |
 | M5 | CI reports (before the release) | `--report junit` / `gitlab-codequality`, `--format github` over the messages of M1 | the reports of a failing `modhouse check` pass their schemas and name the same findings as the JSON document; spec CLI updated; ci-local green |
 | M6 | Example for another project (before the release) | `examples/shop` becomes the example and `project: shop` runs its files; ClickHouse in compose, own config, `install` and the tests of an application, `lint`, `check consistency` and `install && test` as parallel jobs, an init container | `project: shop` green on the files of the example; walked through by hand on the release candidate: an application container reads the database after `install` |
 | M7 | Databases with engine `Replicated` (before the release) | `topology.mode: replicated` from 26.3, files with `ON CLUSTER` unchanged, one journal for all shards, a scratch database of the same engine, unfinished DDL from the log of the database, RMV placement ([M7](#v01-replicated-databases-before-the-v010-release)) | the whole cycle on 2 × 2 from different shards, a replica down, concurrent runs; two new environments; specs updated; ci-local green |

@@ -30,6 +30,15 @@ fixed in the code. A mode for databases with engine `Replicated` (no `ON CLUSTER
 | Databases with engine `Replicated` | `MIGRATION_REPLICATED` | `topology.mode: replicated`; refused by preflight today | v0.1 (M7) |
 | Distribution | Homebrew cask, nfpms packages, image, Helm chart with a Job as hook | GoReleaser nfpms and image; tap and chart with consent | stage 10 |
 
+Its history is a lesson for `adopt.previous` from any tool (MIGRATING.md, "Without a
+freeze"): `is_deleted` is a column, not a parameter of the engine, and the table is
+partitioned by month: its own read, `WHERE is_deleted = 0` after `OPTIMIZE … FINAL`,
+which merges within a partition only, keeps a version applied when it was rolled back
+in a later month; the history is
+sharded by version behind a `Distributed` table; it has a row of its own
+(`000000_000000_base`). A guide for moving from it was planned (M4) and dropped on
+2026-11-25: nobody moves from it.
+
 ## Not taken
 
 - Rolling a release back as a unit (`rollback` of the batch with the latest

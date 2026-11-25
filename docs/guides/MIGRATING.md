@@ -155,6 +155,23 @@ the environments are at different versions of it, mirror it instead of freezing 
      previous: "SELECT version FROM schema_migrations"
    ```
 
+   The query returns what is applied **now**. A tool that records a rollback as a row
+   with a flag, not by deleting the row, needs the latest row of each version, and its
+   own rows (a base record) left out, or a migration rolled back would be recorded as
+   applied. `WHERE is_deleted = 0` alone is not enough even on a `ReplacingMergeTree`:
+   merges run when they run and never across partitions, so both rows of a version may
+   stay. Take the latest row yourself:
+
+   ```yaml
+   previous: >
+     SELECT version FROM migration_history
+     WHERE version != 'base'
+     GROUP BY version HAVING argMax(is_deleted, applied_at) = 0
+   ```
+
+   On a cluster whose history is sharded, read the `Distributed` table: one host holds
+   only its part.
+
    On the first `install` of an environment modhouse records the migrations the old tool
    applied, executes the others and compares the result with `schema.lock` (CLI.md,
    "adopt"). It refuses before any change when the old tool applied a migration that has
