@@ -125,6 +125,11 @@ func newRoot(opts ...Option) (*cobra.Command, *app) {
 	return root, a
 }
 
+// versionResult is the result of version.
+type versionResult struct {
+	Version string `json:"version"`
+}
+
 // exitCode maps the outcome of a command to its exit code: a finding exits with
 // ExitCodeFindings, another error with ExitCodeError.
 func exitCode(err error) int {
@@ -149,9 +154,7 @@ func (a *app) versionCommand() *cobra.Command {
 		Short: "Print the modhouse version",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			v := struct {
-				Version string `json:"version"`
-			}{engine.Version}
+			v := versionResult{engine.Version}
 			a.output(v, func(w io.Writer) { fprintf(w, "%s\n", v.Version) })
 
 			return nil

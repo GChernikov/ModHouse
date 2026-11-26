@@ -95,7 +95,10 @@ func (a *app) printError(w io.Writer, err error) {
 		}
 	}
 	d := server.Describe(err)
-	args := []any{"code", d.Code, "hint", d.Hint}
+	args := []any{"code", d.Code}
+	if d.Hint != "" {
+		args = append(args, "hint", d.Hint)
+	}
 	if sent(err) {
 		args = append(args, "run", a.runID)
 	}

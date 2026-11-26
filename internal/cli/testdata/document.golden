@@ -1,0 +1,543 @@
+# The JSON document of every command (docs/spec/CLI.md, "Output"): a path, its JSON
+# type, omitempty when an empty value is left out; [] an item of an array, {} a value of
+# an object of any keys. From the Go types: go test ./internal/cli -run TestDocumentShape -update
+
+[document]
+.format_version number
+.command string
+.ok bool
+.run_id string
+.result any
+.error object
+.error.code string
+.error.message string
+.error.hint string, omitempty
+.error.clickhouse_code number, omitempty
+.error.module string, omitempty
+.error.version number, omitempty
+.error.file string, omitempty
+.error.statement number, omitempty
+.error.line number, omitempty
+.messages array
+.messages[] object
+.messages[].level string
+.messages[].code string
+.messages[].message string
+.messages[].module string, omitempty
+.messages[].version number, omitempty
+.messages[].file string, omitempty
+.messages[].statement number, omitempty
+.messages[].line number, omitempty
+.messages[].object string, omitempty
+.messages[].attrs object, omitempty
+.messages[].attrs{} any
+.steps array
+.steps[] object
+.steps[].module string
+.steps[].version number
+.steps[].file string, omitempty
+.steps[].action string
+.steps[].outcome string
+.steps[].error string, omitempty
+.steps[].duration_ms number
+
+[adopt]
+.result object
+.result.mode string
+.result.adopt bool, omitempty
+.result.modules array
+.result.modules[] object
+.result.modules[].name string
+.result.modules[].installed bool
+.result.modules[].action string
+.result.modules[].schema array, omitempty
+.result.modules[].schema[] object
+.result.modules[].schema[].module string
+.result.modules[].schema[].object string
+.result.modules[].schema[].path string
+.result.modules[].schema[].class string
+.result.modules[].schema[].skipped bool, omitempty
+.result.modules[].migrations array, omitempty
+.result.modules[].migrations[] object
+.result.modules[].migrations[].version number
+.result.modules[].migrations[].path string
+.result.modules[].migrations[].step string
+.result.modules[].migrations[].aliases array, omitempty
+.result.modules[].migrations[].aliases[] string
+.result.modules[].migrations[].destructive array, omitempty
+.result.modules[].migrations[].destructive[] object
+.result.modules[].migrations[].destructive[].line number
+.result.modules[].migrations[].destructive[].what string
+.result.modules[].objects array, omitempty
+.result.modules[].objects[] object
+.result.modules[].objects[].name string
+.result.modules[].objects[].class string
+.result.modules[].objects[].why string
+.result.modules[].objects[].position string
+.result.modules[].objects[].reason string
+.result.modules[].objects[].after object, omitempty
+.result.modules[].objects[].after{} string
+.result.modules[].applied_without_file array, omitempty
+.result.modules[].applied_without_file[] object
+.result.modules[].applied_without_file[].version number
+.result.modules[].applied_without_file[].file string
+.result.modules[].applied_without_file[].newer_than_files bool, omitempty
+.result.modules[].after_target number, omitempty
+.result.tail object, omitempty
+.result.tail.objects array, omitempty
+.result.tail.objects[] object
+.result.tail.objects[].module string
+.result.tail.objects[].object string
+.result.tail.objects[].path string
+.result.tail.objects[].class string
+.result.tail.objects[].skipped bool, omitempty
+.result.to number, omitempty
+.result.partly_verified bool, omitempty
+
+[check]
+.result object
+.result.checks array
+.result.checks[] object
+.result.checks[].name string
+.result.checks[].status string
+.result.checks[].error object, omitempty
+.result.checks[].error.code string
+.result.checks[].error.message string
+.result.checks[].error.hint string, omitempty
+.result.checks[].error.clickhouse_code number, omitempty
+.result.checks[].error.module string, omitempty
+.result.checks[].error.version number, omitempty
+.result.checks[].error.file string, omitempty
+.result.checks[].error.statement number, omitempty
+.result.checks[].error.line number, omitempty
+.result.checks[].lint object, omitempty
+.result.checks[].lint.modules array
+.result.checks[].lint.modules[] string
+.result.checks[].lint.violations array
+.result.checks[].lint.violations[] object
+.result.checks[].lint.violations[].rule string
+.result.checks[].lint.violations[].level string
+.result.checks[].lint.violations[].module string, omitempty
+.result.checks[].lint.violations[].path string, omitempty
+.result.checks[].lint.violations[].line number, omitempty
+.result.checks[].lint.violations[].message string
+.result.checks[].lint.notes array, omitempty
+.result.checks[].lint.notes[] string
+.result.checks[].install object, omitempty
+.result.checks[].install.plan object
+.result.checks[].install.plan.mode string
+.result.checks[].install.plan.adopt bool, omitempty
+.result.checks[].install.plan.modules array
+.result.checks[].install.plan.modules[] object
+.result.checks[].install.plan.modules[].name string
+.result.checks[].install.plan.modules[].installed bool
+.result.checks[].install.plan.modules[].action string
+.result.checks[].install.plan.modules[].schema array, omitempty
+.result.checks[].install.plan.modules[].schema[] object
+.result.checks[].install.plan.modules[].schema[].module string
+.result.checks[].install.plan.modules[].schema[].object string
+.result.checks[].install.plan.modules[].schema[].path string
+.result.checks[].install.plan.modules[].schema[].class string
+.result.checks[].install.plan.modules[].schema[].skipped bool, omitempty
+.result.checks[].install.plan.modules[].migrations array, omitempty
+.result.checks[].install.plan.modules[].migrations[] object
+.result.checks[].install.plan.modules[].migrations[].version number
+.result.checks[].install.plan.modules[].migrations[].path string
+.result.checks[].install.plan.modules[].migrations[].step string
+.result.checks[].install.plan.modules[].migrations[].aliases array, omitempty
+.result.checks[].install.plan.modules[].migrations[].aliases[] string
+.result.checks[].install.plan.modules[].migrations[].destructive array, omitempty
+.result.checks[].install.plan.modules[].migrations[].destructive[] object
+.result.checks[].install.plan.modules[].migrations[].destructive[].line number
+.result.checks[].install.plan.modules[].migrations[].destructive[].what string
+.result.checks[].install.plan.modules[].objects array, omitempty
+.result.checks[].install.plan.modules[].objects[] object
+.result.checks[].install.plan.modules[].objects[].name string
+.result.checks[].install.plan.modules[].objects[].class string
+.result.checks[].install.plan.modules[].objects[].why string
+.result.checks[].install.plan.modules[].objects[].position string
+.result.checks[].install.plan.modules[].objects[].reason string
+.result.checks[].install.plan.modules[].objects[].after object, omitempty
+.result.checks[].install.plan.modules[].objects[].after{} string
+.result.checks[].install.plan.modules[].applied_without_file array, omitempty
+.result.checks[].install.plan.modules[].applied_without_file[] object
+.result.checks[].install.plan.modules[].applied_without_file[].version number
+.result.checks[].install.plan.modules[].applied_without_file[].file string
+.result.checks[].install.plan.modules[].applied_without_file[].newer_than_files bool, omitempty
+.result.checks[].install.plan.modules[].after_target number, omitempty
+.result.checks[].install.plan.tail object, omitempty
+.result.checks[].install.plan.tail.objects array, omitempty
+.result.checks[].install.plan.tail.objects[] object
+.result.checks[].install.plan.tail.objects[].module string
+.result.checks[].install.plan.tail.objects[].object string
+.result.checks[].install.plan.tail.objects[].path string
+.result.checks[].install.plan.tail.objects[].class string
+.result.checks[].install.plan.tail.objects[].skipped bool, omitempty
+.result.checks[].install.plan.to number, omitempty
+.result.checks[].install.plan.partly_verified bool, omitempty
+.result.checks[].install.settings array, omitempty
+.result.checks[].install.settings[] string
+.result.checks[].tests object, omitempty
+.result.checks[].tests.modules array
+.result.checks[].tests.modules[] object
+.result.checks[].tests.modules[].name string
+.result.checks[].tests.modules[].cases array
+.result.checks[].tests.modules[].cases[] object
+.result.checks[].tests.modules[].cases[].name string
+.result.checks[].tests.modules[].cases[].failure string, omitempty
+.result.checks[].tests.modules[].cases[].skipped string, omitempty
+.result.checks[].tests.modules[].cases[].warning string, omitempty
+.result.checks[].tests.updated array, omitempty
+.result.checks[].tests.updated[] string
+.result.checks[].consistency object, omitempty
+.result.checks[].consistency.unchanged bool, omitempty
+.result.checks[].consistency.modules array
+.result.checks[].consistency.modules[] object
+.result.checks[].consistency.modules[].name string
+.result.checks[].consistency.modules[].diff object
+.result.checks[].consistency.modules[].diff.matching number
+.result.checks[].consistency.modules[].diff.only_source array
+.result.checks[].consistency.modules[].diff.only_source[] string
+.result.checks[].consistency.modules[].diff.only_target array
+.result.checks[].consistency.modules[].diff.only_target[] string
+.result.checks[].consistency.modules[].diff.different array
+.result.checks[].consistency.modules[].diff.different[] object
+.result.checks[].consistency.modules[].diff.different[].object string
+.result.checks[].consistency.modules[].diff.different[].source string
+.result.checks[].consistency.modules[].diff.different[].target string
+.result.checks[].consistency.modules[].diff.different[].diff string
+.result.checks[].consistency.modules[].diff.fires array
+.result.checks[].consistency.modules[].diff.fires[] object
+.result.checks[].consistency.modules[].diff.fires[].view string
+.result.checks[].consistency.modules[].diff.fires[].source array
+.result.checks[].consistency.modules[].diff.fires[].source[] string
+.result.checks[].consistency.modules[].diff.fires[].target array
+.result.checks[].consistency.modules[].diff.fires[].target[] string
+.result.checks[].consistency.modules[].schema_lock array, omitempty
+.result.checks[].consistency.modules[].schema_lock[] string
+.result.checks[].consistency.modules[].contract array, omitempty
+.result.checks[].consistency.modules[].contract[] string
+.result.checks[].consistency.modules[].contract_warnings array, omitempty
+.result.checks[].consistency.modules[].contract_warnings[] string
+.result.checks[].consistency.modules[].edited object, omitempty
+.result.checks[].consistency.modules[].edited{} string
+.result.checks[].consistency.modules[].roundtrip array, omitempty
+.result.checks[].consistency.modules[].roundtrip[] string
+.result.checks[].consistency.modules[].roundtrip_warnings array, omitempty
+.result.checks[].consistency.modules[].roundtrip_warnings[] string
+.result.checks[].consistency.modules[].tests array, omitempty
+.result.checks[].consistency.modules[].tests[] object
+.result.checks[].consistency.modules[].tests[].name string
+.result.checks[].consistency.modules[].tests[].failure string, omitempty
+.result.checks[].consistency.modules[].tests[].skipped string, omitempty
+.result.checks[].consistency.modules[].tests[].warning string, omitempty
+.result.checks[].consistency.updated array, omitempty
+.result.checks[].consistency.updated[] string
+
+[check consistency]
+.result object
+.result.unchanged bool, omitempty
+.result.modules array
+.result.modules[] object
+.result.modules[].name string
+.result.modules[].diff object
+.result.modules[].diff.matching number
+.result.modules[].diff.only_source array
+.result.modules[].diff.only_source[] string
+.result.modules[].diff.only_target array
+.result.modules[].diff.only_target[] string
+.result.modules[].diff.different array
+.result.modules[].diff.different[] object
+.result.modules[].diff.different[].object string
+.result.modules[].diff.different[].source string
+.result.modules[].diff.different[].target string
+.result.modules[].diff.different[].diff string
+.result.modules[].diff.fires array
+.result.modules[].diff.fires[] object
+.result.modules[].diff.fires[].view string
+.result.modules[].diff.fires[].source array
+.result.modules[].diff.fires[].source[] string
+.result.modules[].diff.fires[].target array
+.result.modules[].diff.fires[].target[] string
+.result.modules[].schema_lock array, omitempty
+.result.modules[].schema_lock[] string
+.result.modules[].contract array, omitempty
+.result.modules[].contract[] string
+.result.modules[].contract_warnings array, omitempty
+.result.modules[].contract_warnings[] string
+.result.modules[].edited object, omitempty
+.result.modules[].edited{} string
+.result.modules[].roundtrip array, omitempty
+.result.modules[].roundtrip[] string
+.result.modules[].roundtrip_warnings array, omitempty
+.result.modules[].roundtrip_warnings[] string
+.result.modules[].tests array, omitempty
+.result.modules[].tests[] object
+.result.modules[].tests[].name string
+.result.modules[].tests[].failure string, omitempty
+.result.modules[].tests[].skipped string, omitempty
+.result.modules[].tests[].warning string, omitempty
+.result.updated array, omitempty
+.result.updated[] string
+
+[diff]
+.result object
+.result.matching number
+.result.only_source array
+.result.only_source[] string
+.result.only_target array
+.result.only_target[] string
+.result.different array
+.result.different[] object
+.result.different[].object string
+.result.different[].source string
+.result.different[].target string
+.result.different[].diff string
+.result.fires array
+.result.fires[] object
+.result.fires[].view string
+.result.fires[].source array
+.result.fires[].source[] string
+.result.fires[].target array
+.result.fires[].target[] string
+
+[install]
+.result object
+.result.mode string
+.result.adopt bool, omitempty
+.result.modules array
+.result.modules[] object
+.result.modules[].name string
+.result.modules[].installed bool
+.result.modules[].action string
+.result.modules[].schema array, omitempty
+.result.modules[].schema[] object
+.result.modules[].schema[].module string
+.result.modules[].schema[].object string
+.result.modules[].schema[].path string
+.result.modules[].schema[].class string
+.result.modules[].schema[].skipped bool, omitempty
+.result.modules[].migrations array, omitempty
+.result.modules[].migrations[] object
+.result.modules[].migrations[].version number
+.result.modules[].migrations[].path string
+.result.modules[].migrations[].step string
+.result.modules[].migrations[].aliases array, omitempty
+.result.modules[].migrations[].aliases[] string
+.result.modules[].migrations[].destructive array, omitempty
+.result.modules[].migrations[].destructive[] object
+.result.modules[].migrations[].destructive[].line number
+.result.modules[].migrations[].destructive[].what string
+.result.modules[].objects array, omitempty
+.result.modules[].objects[] object
+.result.modules[].objects[].name string
+.result.modules[].objects[].class string
+.result.modules[].objects[].why string
+.result.modules[].objects[].position string
+.result.modules[].objects[].reason string
+.result.modules[].objects[].after object, omitempty
+.result.modules[].objects[].after{} string
+.result.modules[].applied_without_file array, omitempty
+.result.modules[].applied_without_file[] object
+.result.modules[].applied_without_file[].version number
+.result.modules[].applied_without_file[].file string
+.result.modules[].applied_without_file[].newer_than_files bool, omitempty
+.result.modules[].after_target number, omitempty
+.result.tail object, omitempty
+.result.tail.objects array, omitempty
+.result.tail.objects[] object
+.result.tail.objects[].module string
+.result.tail.objects[].object string
+.result.tail.objects[].path string
+.result.tail.objects[].class string
+.result.tail.objects[].skipped bool, omitempty
+.result.to number, omitempty
+.result.partly_verified bool, omitempty
+
+[lint]
+.result object
+.result.modules array
+.result.modules[] string
+.result.violations array
+.result.violations[] object
+.result.violations[].rule string
+.result.violations[].level string
+.result.violations[].module string, omitempty
+.result.violations[].path string, omitempty
+.result.violations[].line number, omitempty
+.result.violations[].message string
+.result.notes array, omitempty
+.result.notes[] string
+
+[plan]
+.result object
+.result.mode string
+.result.adopt bool, omitempty
+.result.modules array
+.result.modules[] object
+.result.modules[].name string
+.result.modules[].installed bool
+.result.modules[].action string
+.result.modules[].schema array, omitempty
+.result.modules[].schema[] object
+.result.modules[].schema[].module string
+.result.modules[].schema[].object string
+.result.modules[].schema[].path string
+.result.modules[].schema[].class string
+.result.modules[].schema[].skipped bool, omitempty
+.result.modules[].migrations array, omitempty
+.result.modules[].migrations[] object
+.result.modules[].migrations[].version number
+.result.modules[].migrations[].path string
+.result.modules[].migrations[].step string
+.result.modules[].migrations[].aliases array, omitempty
+.result.modules[].migrations[].aliases[] string
+.result.modules[].migrations[].destructive array, omitempty
+.result.modules[].migrations[].destructive[] object
+.result.modules[].migrations[].destructive[].line number
+.result.modules[].migrations[].destructive[].what string
+.result.modules[].objects array, omitempty
+.result.modules[].objects[] object
+.result.modules[].objects[].name string
+.result.modules[].objects[].class string
+.result.modules[].objects[].why string
+.result.modules[].objects[].position string
+.result.modules[].objects[].reason string
+.result.modules[].objects[].after object, omitempty
+.result.modules[].objects[].after{} string
+.result.modules[].applied_without_file array, omitempty
+.result.modules[].applied_without_file[] object
+.result.modules[].applied_without_file[].version number
+.result.modules[].applied_without_file[].file string
+.result.modules[].applied_without_file[].newer_than_files bool, omitempty
+.result.modules[].after_target number, omitempty
+.result.tail object, omitempty
+.result.tail.objects array, omitempty
+.result.tail.objects[] object
+.result.tail.objects[].module string
+.result.tail.objects[].object string
+.result.tail.objects[].path string
+.result.tail.objects[].class string
+.result.tail.objects[].skipped bool, omitempty
+.result.to number, omitempty
+.result.partly_verified bool, omitempty
+
+[reapply]
+.result object
+.result.down object
+.result.down.module string
+.result.down.version number
+.result.down.file string
+.result.up object
+.result.up.version number
+.result.up.path string
+.result.up.step string
+.result.up.aliases array, omitempty
+.result.up.aliases[] string
+.result.up.destructive array, omitempty
+.result.up.destructive[] object
+.result.up.destructive[].line number
+.result.up.destructive[].what string
+
+[rollback]
+.result object
+.result.steps array
+.result.steps[] object
+.result.steps[].module string
+.result.steps[].version number
+.result.steps[].file string
+
+[schema dump]
+.result object
+.result.module string
+.result.files array
+.result.files[] object
+.result.files[].path string
+.result.files[].object string
+.result.files[].kind string
+.result.files[].verbatim bool, omitempty
+.result.partial bool
+
+[schema refresh]
+.result array
+.result[] object
+.result[].module string
+.result[].files array
+.result[].files[] object
+.result[].files[].path string
+.result[].files[].object string
+.result[].files[].kind string
+.result[].files[].verbatim bool, omitempty
+.result[].partial bool
+
+[status]
+.result object
+.result.mode string
+.result.modules array
+.result.modules[] object
+.result.modules[].name string
+.result.modules[].installed bool
+.result.modules[].applied array
+.result.modules[].applied[] object
+.result.modules[].applied[].version number
+.result.modules[].applied[].file string
+.result.modules[].applied[].event object
+.result.modules[].applied[].event.action string
+.result.modules[].applied[].event.event_at string
+.result.modules[].applied[].event.applied_by string
+.result.modules[].applied[].event.tool_version string
+.result.modules[].applied[].event.run_id string
+.result.modules[].applied[].event.error string, omitempty
+.result.modules[].applied[].edited bool, omitempty
+.result.modules[].applied[].missing_file bool, omitempty
+.result.modules[].applied[].newer_than_files bool, omitempty
+.result.modules[].pending array
+.result.modules[].pending[] object
+.result.modules[].pending[].version number
+.result.modules[].pending[].path string
+.result.modules[].pending[].event object, omitempty
+.result.modules[].pending[].event.action string
+.result.modules[].pending[].event.event_at string
+.result.modules[].pending[].event.applied_by string
+.result.modules[].pending[].event.tool_version string
+.result.modules[].pending[].event.run_id string
+.result.modules[].pending[].event.error string, omitempty
+
+[test]
+.result object
+.result.modules array
+.result.modules[] object
+.result.modules[].name string
+.result.modules[].cases array
+.result.modules[].cases[] object
+.result.modules[].cases[].name string
+.result.modules[].cases[].failure string, omitempty
+.result.modules[].cases[].skipped string, omitempty
+.result.modules[].cases[].warning string, omitempty
+.result.updated array, omitempty
+.result.updated[] string
+
+[unlock]
+.result object
+.result.owner string
+
+[verify]
+.result object
+.result.modules array
+.result.modules[] object
+.result.modules[].name string
+.result.modules[].present array
+.result.modules[].present[] string
+.result.modules[].missing array, omitempty
+.result.modules[].missing[] string
+.result.modules[].misplaced array, omitempty
+.result.modules[].misplaced[] object
+.result.modules[].misplaced[].object string
+.result.modules[].misplaced[].expected string
+.result.modules[].misplaced[].hosts number
+.result.modules[].misplaced[].replicas number
+.result.modules[].misplaced[].shards number
+
+[version]
+.result object
+.result.version string

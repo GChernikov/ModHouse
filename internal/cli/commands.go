@@ -342,9 +342,7 @@ func (a *app) unlockCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res := struct {
-				Owner string `json:"owner"` // of the removed lock; empty: the lock was free
-			}{owner}
+			res := unlockResult{owner}
 			a.output(res, func(w io.Writer) {
 				if owner == "" {
 					fprintf(w, "the lock was free\n")
@@ -356,6 +354,11 @@ func (a *app) unlockCommand() *cobra.Command {
 			return nil
 		}),
 	}
+}
+
+// unlockResult is the result of unlock.
+type unlockResult struct {
+	Owner string `json:"owner"` // of the removed lock; empty: the lock was free
 }
 
 func parseVersion(s string) (int64, error) {

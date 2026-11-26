@@ -18,7 +18,7 @@ Status: specification. Each command is marked with the release that introduces i
 | `--format F` | `MODHOUSE_FORMAT` | `text` \| `json`, for every command; default `text`; anything else is a usage error (exit 1), printed as text |
 | `--report json=PATH` | | also write the JSON document ("Output") to PATH, with either format and on a failure too (repeatable) |
 | `--log-level L` | `MODHOUSE_LOG_LEVEL` | `debug` \| `info` \| `warning` \| `error` (`warn` is `warning`; any case); default `info`; anything else, `info+2` included, is a usage error. The log names the levels the same way |
-| `--log-format F` | `MODHOUSE_LOG_FORMAT` | `text` \| `json`; default `text`. With `json` every line of stderr is a JSON record, the final error (`code`, `hint`) and the project errors before it included |
+| `--log-format F` | `MODHOUSE_LOG_FORMAT` | `text` \| `json`; default `text`. With `json` every line of stderr is a JSON record, the final error (`code`, `hint` when known) and the project errors before it included |
 
 Precedence: flags > `MODHOUSE_*` env > file > defaults (CONFIG.md).
 
@@ -58,7 +58,9 @@ without a command) and shell completion print text of their own.
 }
 ```
 
-- `format_version`: incremented by a change that is not an addition.
+- `format_version`: incremented by a change that is not an addition. Every path of the
+  document of every command and its JSON type is listed in
+  `internal/cli/testdata/document.golden`.
 - `command`: the command path without `modhouse`; empty when no command was found.
 - `ok`: the exit code is 0.
 - `run_id`: 12 hex digits, one per run; the last part of the owner of the lock

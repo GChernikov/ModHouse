@@ -37,6 +37,11 @@ issue to discuss a change before sending a large pull request.
    expected output in one file; its own commands are listed in `script_e2e_test.go`);
    `go test -tags e2e ./e2e/ -run TestScripts -args -update` rewrites the expected
    output of `cmp`. Faults that need control of the server or the cluster stay Go tests.
+   The JSON document is a contract: `internal/cli/testdata/document.golden` lists its
+   paths and types from the Go types (`TestDocumentShape`; `go test ./internal/cli -run
+   TestDocumentShape -update` after a change, which is an addition or increments
+   `format_version`), and `TestCommands` runs every command with every outcome against
+   it; a new command is added to the tables of both.
 4. Unit tests build real module layouts with `t.TempDir()` or `fstest.MapFS`; no mock
    framework.
 5. Commit messages: imperative mood, short summary line.

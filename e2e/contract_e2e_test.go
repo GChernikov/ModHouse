@@ -127,15 +127,14 @@ func (c *contract) expect(exit int, code, dsn string, args ...string) contractDo
 	return d
 }
 
-// TestContract: a wrapper tells the main causes apart by the code of the JSON document
-// alone, on a real ClickHouse, the connection cut in the middle of a migration included
-// (docs/spec/CLI.md, "Error codes").
+// TestContract: the codes of the JSON document beyond the outcomes of TestCommands, on a
+// real ClickHouse: credentials the server refuses, the place of a failed statement, the
+// order of migrations, the connection cut in the middle of a migration, applied versions
+// without a file, the lock held by another run (docs/spec/CLI.md, "Error codes").
 func TestContract(t *testing.T) {
 	c := newContract(t)
 	dsn := c.env.DSN
 
-	c.expect(1, "config_invalid", dsn, "--config", "missing.yaml", "install")
-	c.expect(1, "database_unavailable", "clickhouse://127.0.0.1:1/x?dial_timeout=1s", "install")
 	wrong, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -158,19 +157,11 @@ func TestContract(t *testing.T) {
 	}
 	c.remove("modules/core/migrations/20260102000000_bad.sql")
 
-	// An applied migration edited, a pending one older than the latest applied: findings.
+	// A pending migration older than the latest applied: a finding.
 	first := "modules/core/migrations/20260101000000_t.sql"
-	c.write(first, c.env.SQL("CREATE TABLE IF NOT EXISTS t @on (id UInt64) ENGINE = @replicated(t) ORDER BY id;\n"+
-		"SELECT 1;\n"))
-	c.expect(2, "migration_edited", dsn, "install")
-	c.write(first, c.env.SQL("CREATE TABLE IF NOT EXISTS t @on (id UInt64) ENGINE = @replicated(t) ORDER BY id;\n"))
 	c.write("modules/core/migrations/20250101000000_old.sql", "SELECT 1;\n")
 	c.expect(2, "migration_order", dsn, "install")
 	c.remove("modules/core/migrations/20250101000000_old.sql")
-
-	// Two databases that differ.
-	other, _ := chtest.NewDatabase(t, chtest.LoadEnv(t))
-	c.expect(2, "databases_differ", dsn, "diff", "--source", dsn, "--target", other.DSN)
 
 	// The connection cut while a statement runs: the outcome is unknown, in the document
 	// and in the journal; a run with the connection back completes the work.
