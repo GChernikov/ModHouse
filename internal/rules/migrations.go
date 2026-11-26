@@ -103,7 +103,7 @@ func (migrationAliases) Check(c *Context) []Violation {
 				}
 				seen[a] = true
 			}
-			for _, a := range slices.Compact(slices.Sorted(maps.Keys(seen))) {
+			for _, a := range slices.Sorted(maps.Keys(seen)) {
 				byAlias[a] = append(byAlias[a], owner{m.Name, mig.Path})
 			}
 		}
@@ -113,13 +113,12 @@ func (migrationAliases) Check(c *Context) []Violation {
 		if a == "" || len(owners) < 2 {
 			continue
 		}
+		paths := make([]string, len(owners))
 		for i, o := range owners {
-			var others []string
-			for j, x := range owners {
-				if j != i {
-					others = append(others, x.path)
-				}
-			}
+			paths[i] = o.path
+		}
+		for i, o := range owners {
+			others := slices.Concat(paths[:i], paths[i+1:])
 			out = append(out, Violation{
 				Module: o.module, Path: o.path,
 				Message: fmt.Sprintf("alias %s is also used by %s", a, strings.Join(others, ", ")),

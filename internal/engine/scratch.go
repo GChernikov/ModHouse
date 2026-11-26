@@ -44,12 +44,7 @@ func (e *Engine) InstallScratch(ctx context.Context, opts ...RunOption) error {
 		case err != nil:
 			return fmt.Errorf("base: %w", err)
 		default:
-			var present []string
-			for _, m := range ro.modules {
-				if bp.Module(m) != nil {
-					present = append(present, m)
-				}
-			}
+			present := slices.DeleteFunc(slices.Clone(ro.modules), func(m string) bool { return bp.Module(m) == nil })
 			if len(present) > 0 || len(ro.modules) == 0 {
 				baseOpts := append(slices.Clone(scratchOpts), Modules(present...), AroundMigration(nil))
 				if _, err := baseEng.Install(ctx, baseOpts...); err != nil {

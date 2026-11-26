@@ -104,12 +104,9 @@ func (e *Engine) proveGraph(ctx context.Context, scripts []sqlfile.Script, trace
 		gp := GraphProblem{Object: p.Object, Text: p.Text, Advice: p.Advice}
 		if f, ok := files[p.Object]; ok {
 			gp.File = f.Path
-			for _, r := range sqlfile.ScanRefs(string(f.Content)).Refusals {
-				if r.What == p.Text {
-					gp.Line = r.Line
-
-					break
-				}
+			refusals := sqlfile.ScanRefs(string(f.Content)).Refusals
+			if i := slices.IndexFunc(refusals, func(r sqlfile.Refusal) bool { return r.What == p.Text }); i >= 0 {
+				gp.Line = refusals[i].Line
 			}
 		}
 		ge.Problems = append(ge.Problems, gp)

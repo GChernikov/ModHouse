@@ -507,13 +507,13 @@ func (c *Config) check() error {
 func (c *Config) checkPolicies() []error {
 	var errs []error
 	for i, p := range c.Policies {
-		if r := project.Replicas(p.Replicas); r != "" && r != project.ReplicasAll && r != project.ReplicasOne &&
-			r != project.ReplicasOnePerShard {
+		r := project.Replicas(p.Replicas)
+		perReplica := r == project.ReplicasOne || r == project.ReplicasOnePerShard
+		if r != "" && r != project.ReplicasAll && !perReplica {
 			errs = append(errs, fmt.Errorf("%w: policies[%d]: replicas must be all, one or one_per_shard, got %q",
 				ErrInvalid, i, p.Replicas))
 		}
-		if r := project.Replicas(p.Replicas); c.Topology.Mode == ModeReplicated && (r == project.ReplicasOne ||
-			r == project.ReplicasOnePerShard) {
+		if c.Topology.Mode == ModeReplicated && perReplica {
 			errs = append(errs, fmt.Errorf("%w: policies[%d]: replicas %s in replicated mode: every object of a "+
 				"Replicated database is on every replica", ErrInvalid, i, p.Replicas))
 		}

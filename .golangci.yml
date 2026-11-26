@@ -115,40 +115,39 @@ linters:
       - path: (.+)\.go$
         text: ST1000
       # The baseline of RF0 (2026-11-26): the functions whose cognitive complexity was
-      # above 20 when the threshold was set. RF reviews each: simplified and removed from
-      # this list, or kept with its reason. Nothing is added to it.
-      - {linters: [gocognit], path: '^internal/check/consistency\.go$', text: 'func `\(\*Consistency\)\.compare`'}
-      - {linters: [gocognit], path: '^internal/check/roundtrip\.go$', text: 'func `roundtripFrom`'}
-      - {linters: [gocognit], path: '^internal/ci/main\.go$', text: 'func `run`'}
-      - {linters: [gocognit], path: '^internal/cli/output\.go$', text: 'func `printStatus`'}
-      - {linters: [gocognit], path: '^internal/config/config\.go$', text: 'func `\(\*Config\)\.checkPolicies`'}
-      - {linters: [gocognit], path: '^internal/config/config\.go$', text: 'func `\(Naming\)\.check`'}
-      - {linters: [gocognit], path: '^internal/ddl/graph\.go$', text: 'func `\(\*Graph\)\.Check`'}
-      - {linters: [gocognit], path: '^internal/ddl/probe\.go$', text: 'func `\(\*Probes\)\.Flow`'}
-      - {linters: [gocognit], path: '^internal/engine/apply\.go$', text: 'func `\(\*run\)\.apply`'}
-      - {linters: [gocognit], path: '^internal/engine/dump\.go$', text: 'func `\(\*Engine\)\.dumpTables`'}
-      - {linters: [gocognit], path: '^internal/engine/graph\.go$', text: 'func `\(\*Engine\)\.proveGraph`'}
-      - {linters: [gocognit], path: '^internal/engine/graph\.go$', text: 'func `\(\*run\)\.explain`'}
-      - {linters: [gocognit], path: '^internal/engine/objects\.go$', text: 'func `\(\*run\)\.bootstrapOrder`'}
-      - {linters: [gocognit], path: '^internal/engine/objects\.go$', text: 'func `\(\*run\)\.objects`'}
-      - {linters: [gocognit], path: '^internal/engine/objects\.go$', text: 'func `topo`'}
-      - {linters: [gocognit], path: '^internal/engine/plan\.go$', text: 'func `\(\*run\)\.planInstall`'}
-      - {linters: [gocognit], path: '^internal/engine/proof\.go$', text: 'func `\(\*Engine\)\.proveWritten`'}
-      - {linters: [gocognit], path: '^internal/engine/schemalock\.go$', text: 'func `\(\*run\)\.checkLocks`'}
-      - {linters: [gocognit], path: '^internal/engine/scratch\.go$', text: 'func `\(\*Engine\)\.InstallScratch`'}
-      - {linters: [gocognit], path: '^internal/modtest/suite\.go$', text: 'func `\(\*Suite\)\.Execute`'}
-      - {linters: [gocognit], path: '^internal/project/lock\.go$', text: 'func `\(\*Lock\)\.Marshal`'}
-      - {linters: [gocognit], path: '^internal/rules/migrations\.go$', text: 'func `\(migrationAliases\)\.Check`'}
-      - {linters: [gocognit], path: '^internal/rules/migrations\.go$', text: 'func `addedItems`'}
-      - {linters: [gocognit], path: '^internal/rules/model\.go$', text: 'func `\(\*Context\)\.Model`'}
-      - {linters: [gocognit], path: '^internal/rules/naming\.go$', text: 'func `\(\*Context\)\.namePatterns`'}
-      - {linters: [gocognit], path: '^internal/rules/naming\.go$', text: 'func `\(naming\)\.Check`'}
-      - {linters: [gocognit], path: '^internal/rules/rules\.go$', text: 'func `\(\*Context\)\.allowed`'}
-      - {linters: [gocognit], path: '^internal/rules/statements\.go$', text: 'func `\(hiddenSecret\)\.Check`'}
-      - {linters: [gocognit], path: '^internal/rules/views\.go$', text: 'func `\(renameOfViewSource\)\.Check`'}
-      - {linters: [gocognit], path: '^internal/sqlfile/history\.go$', text: 'func `\(\*Trace\)\.statement`'}
-      - {linters: [gocognit], path: '^internal/sqlfile/markers\.go$', text: 'func `MarkerErrors`'}
-      - {linters: [gocognit], path: '^internal/state/lock\.go$', text: 'func `\(\*Store\)\.AcquireLock`'}
+      # above 20 when the threshold was set. Reviewed by RF: two simplified below it and
+      # removed; the rest kept, each with its reason (splitting them would give helpers
+      # of one caller). Nothing is added to it.
+      - {linters: [gocognit], path: '^internal/check/consistency\.go$', text: 'func `\(\*Consistency\)\.compare`'}  # two scratch installs in parallel, then the reports in order
+      - {linters: [gocognit], path: '^internal/check/roundtrip\.go$', text: 'func `roundtripFrom`'}  # per module: the first new migration and whether all have Down
+      - {linters: [gocognit], path: '^internal/ci/main\.go$', text: 'func `run`'}  # the dispatcher of the commands, one case with its flags each
+      - {linters: [gocognit], path: '^internal/cli/output\.go$', text: 'func `printStatus`'}  # the text of status: a line per module, migration and its notes
+      - {linters: [gocognit], path: '^internal/config/config\.go$', text: 'func `\(\*Config\)\.checkPolicies`'}  # one check per field of a policy
+      - {linters: [gocognit], path: '^internal/config/config\.go$', text: 'func `\(Naming\)\.check`'}  # one check per kind of key of naming
+      - {linters: [gocognit], path: '^internal/ddl/graph\.go$', text: 'func `\(\*Graph\)\.Check`'}  # one check per source of the server about an object
+      - {linters: [gocognit], path: '^internal/ddl/probe\.go$', text: 'func `\(\*Probes\)\.Flow`'}  # insert, read the views log, compare both ways
+      - {linters: [gocognit], path: '^internal/engine/apply\.go$', text: 'func `\(\*run\)\.apply`'}  # the actions of the modules, then the owners of new objects
+      - {linters: [gocognit], path: '^internal/engine/dump\.go$', text: 'func `\(\*Engine\)\.dumpTables`'}  # per table: file, lock entry, and one of three contents
+      - {linters: [gocognit], path: '^internal/engine/graph\.go$', text: 'func `\(\*run\)\.explain`'}  # the explanation of each position, own and tail
+      - {linters: [gocognit], path: '^internal/engine/objects\.go$', text: 'func `\(\*run\)\.bootstrapOrder`'}  # the tail closure, then a sort per module and one of the tail
+      - {linters: [gocognit], path: '^internal/engine/objects\.go$', text: 'func `\(\*run\)\.objects`'}  # the objects of the files, then their class and order
+      - {linters: [gocognit], path: '^internal/engine/objects\.go$', text: 'func `topo`'}  # a topological sort with a cycle report
+      - {linters: [gocognit], path: '^internal/engine/plan\.go$', text: 'func `\(\*run\)\.planInstall`'}  # the plan of a run: mode, each module, the checks after
+      - {linters: [gocognit], path: '^internal/engine/proof\.go$', text: 'func `\(\*Engine\)\.proveWritten`'}  # the install of the written files, then each changed entry
+      - {linters: [gocognit], path: '^internal/engine/schemalock\.go$', text: 'func `\(\*run\)\.checkLocks`'}  # modules × objects, each case a continue
+      - {linters: [gocognit], path: '^internal/modtest/suite\.go$', text: 'func `\(\*Suite\)\.Execute`'}  # the tests of each module, the environment they need, then the run
+      - {linters: [gocognit], path: '^internal/project/lock\.go$', text: 'func `\(\*Lock\)\.Marshal`'}  # one line per field of a lock entry (stable YAML by hand)
+      - {linters: [gocognit], path: '^internal/rules/migrations\.go$', text: 'func `\(migrationAliases\)\.Check`'}  # per migration: the aliases, then the collisions
+      - {linters: [gocognit], path: '^internal/rules/migrations\.go$', text: 'func `addedItems`'}  # the created tables, then the ALTERs of the others
+      - {linters: [gocognit], path: '^internal/rules/model\.go$', text: 'func `\(\*Context\)\.Model`'}  # nodes, writers, roles and layers of the data model
+      - {linters: [gocognit], path: '^internal/rules/naming\.go$', text: 'func `\(\*Context\)\.namePatterns`'}  # the own and other patterns by engine, role and kind
+      - {linters: [gocognit], path: '^internal/rules/naming\.go$', text: 'func `\(naming\)\.Check`'}  # the names with their roles, then the pattern of each
+      - {linters: [gocognit], path: '^internal/rules/rules\.go$', text: 'func `\(\*Context\)\.allowed`'}  # the allow markers of the statements, built once
+      - {linters: [gocognit], path: '^internal/rules/statements\.go$', text: 'func `\(hiddenSecret\)\.Check`'}  # modules × files × statements × tokens
+      - {linters: [gocognit], path: '^internal/rules/views\.go$', text: 'func `\(renameOfViewSource\)\.Check`'}  # modules × scripts × statements × renames
+      - {linters: [gocognit], path: '^internal/sqlfile/history\.go$', text: 'func `\(\*Trace\)\.statement`'}  # one case per verb of a statement
+      - {linters: [gocognit], path: '^internal/sqlfile/markers\.go$', text: 'func `MarkerErrors`'}  # the state machine of the markers
+      - {linters: [gocognit], path: '^internal/state/lock\.go$', text: 'func `\(\*Store\)\.AcquireLock`'}  # the loop of the lock: insert, read, take over or wait
     paths:
       - examples$
 issues:

@@ -2,6 +2,7 @@ package project
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -106,12 +107,7 @@ func (l *Lock) Marshal() []byte {
 		b.WriteString(" {}")
 	}
 	b.WriteString("\n")
-	names := make([]string, 0, len(l.Objects))
-	for n := range l.Objects {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	for _, n := range names {
+	for _, n := range slices.Sorted(maps.Keys(l.Objects)) {
 		o := l.Objects[n]
 		key := scalar(n)
 		fmt.Fprintf(&b, "  %s:\n    kind: %s\n", key, o.Kind)
