@@ -68,7 +68,7 @@ const (
 // Group is a named set of environments.
 type Group struct {
 	Matrix, Configs, Corpus []Env
-	Examples, Cross         bool
+	Examples, Cross, Fuzz   bool
 }
 
 // GroupByName returns a group of the CI.
@@ -86,7 +86,7 @@ func GroupByName(name string) (Group, error) {
 		return Group{
 			Matrix: slices.Concat(crossEnvs(prVersions, topologies), replicatedEnvs), Configs: serverConfigs,
 			Corpus:   slices.Concat(localCorpus, replicatedEnvs[:1]),
-			Examples: true, Cross: true,
+			Examples: true, Cross: true, Fuzz: true,
 		}, nil
 	}
 
@@ -114,6 +114,7 @@ const (
 	kindCorpus   = "corpus"
 	kindExamples = "examples"
 	kindCross    = "cross"
+	kindFuzz     = "fuzz"
 )
 
 // Job is one environment of `local`.
@@ -133,6 +134,8 @@ func (j Job) Name() string {
 		return "examples (shop, starter)"
 	case kindCross:
 		return "cross-version schema.lock"
+	case kindFuzz:
+		return "fuzz"
 	default:
 		return j.Env.Name()
 	}
@@ -145,6 +148,8 @@ func (j Job) log() string {
 		return "examples.log"
 	case kindCross:
 		return "cross-versions.log"
+	case kindFuzz:
+		return "fuzz.log"
 	}
 	name := j.Env.Version + "-" + j.Env.Topology
 	if j.Env.Config != "" {
@@ -160,7 +165,7 @@ func (j Job) log() string {
 // LocalPlan is what `local` runs.
 type LocalPlan struct {
 	Matrix, Configs, Corpus []Env
-	Examples, Cross         bool
+	Examples, Cross, Fuzz   bool
 }
 
 // Jobs lists the environments: the longest first, so that none is left running alone at
@@ -184,6 +189,9 @@ func (p LocalPlan) Jobs() []Job {
 	}
 	if p.Cross {
 		jobs = append(jobs, Job{Kind: kindCross, Versions: prVersions})
+	}
+	if p.Fuzz {
+		jobs = append(jobs, Job{Kind: kindFuzz})
 	}
 	for i := range jobs {
 		e := &jobs[i].Env
@@ -271,6 +279,8 @@ func (r *Runner) localJob(ctx context.Context, j Job, path, bin, codec string) e
 		runErr = jr.Examples(ctx, bin, examplesVersion, j.Env.Offset, j.Env.Suffix, baseRef())
 	case kindCross:
 		runErr = jr.Cross(ctx, j.Versions, j.Env.Offset, j.Env.Suffix)
+	case kindFuzz:
+		runErr = jr.Fuzz(ctx)
 	case kindCorpus:
 		runErr = jr.RunEnv(ctx, j.Env, []string{SuiteCorpus}, Tests{Bin: bin})
 	default:

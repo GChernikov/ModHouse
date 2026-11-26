@@ -61,6 +61,7 @@ shortcuts to it. A project never needs any of it: its CI is `modhouse check`.
 | `library: corpus (version, topology)` | the foreign schemas of the corpus (`make test-corpus`, docs/research/CORPUS.md): dump, refresh and consistency of each history, its fresh install against the database of its own tool — DDL and the tables each view fires on, then the same generated rows in both (H13b), and consistency from the middle of the history (a random cut in the nightly run, `MODHOUSE_CORPUS_RANDOM_CUT=1`); its own job since H13b | a pull request: 26.10, single node and cluster; nightly: every release, single node and cluster, and GitLab on 26.3 replicated |
 | `library: integration (…, server config …)` | the suite on servers configured unlike the defaults (`SERVER_CONFIG=odd` on 25.5 cluster, `SERVER_CONFIG=eager` on 26.10 single: `docker/odd`, `docker/eager`, DESIGN.md "Support") | every pull request; nightly |
 | `library: cross-version schema.lock` | `schema.lock` written on every release of `CROSS_VERSIONS` and adopted on every other one (`make test-cross`, build tags `integration,cross`) | every pull request; nightly with the nightly releases |
+| `library: fuzz` | the fuzz tests (`go run ./internal/ci fuzz`: each `Fuzz…` test 30 s with one worker; the lexer, the sections of a migration, the scan of references, the redaction of secrets, the config and the password of a DSN); `go test` runs their seeds and the inputs in `testdata/fuzz` everywhere, a failing input found here is committed there | the group full: nightly, `make ci-full` |
 | `project: examples` | `modhouse check` on `examples/shop` and `examples/starter` exactly as a project's CI runs it (the ClickHouse of each `compose.yml`: a cluster of one, one server), then the e2e tests of the examples: the walkthrough of the starter's README, the whole history of the shop rolled back and installed again (`make ci-project`, `make test-examples`) | every pull request; nightly |
 | `library: snapshot` | the release build (GoReleaser) | every pull request |
 
@@ -110,7 +111,7 @@ replica are in `MODHOUSE_TEST_REPLICA_DSNS` (`chtest.Env.ReplicaDSN`).
 | Group | When | What |
 |---|---|---|
 | `make ci-commit` | before a commit; the workflow of a pull request | lint, unit, 25.5 single, 26.10 cluster, 26.10 replicated, the server configs (`odd` on 25.5 cluster, `eager` on 26.10 single), the corpus on 26.10 on both topologies, the example, cross-version |
-| `make ci-full` | at the end of a stage, before a release | every main release on both topologies, replicated on 25.5, 26.3 and 26.10, the server configs, the corpus on 26.3 and 26.10 on both topologies and on 26.3 replicated, the example, cross-version |
+| `make ci-full` | at the end of a stage, before a release | every main release on both topologies, replicated on 25.5, 26.3 and 26.10, the server configs, the corpus on 26.3 and 26.10 on both topologies and on 26.3 replicated, the example, cross-version, fuzz |
 
 The nightly workflow runs `full` with the nightly releases and the corpus on every
 release. A change of documentation only needs `go test .`. The groups live in

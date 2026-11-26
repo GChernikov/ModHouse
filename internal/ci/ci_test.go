@@ -138,7 +138,7 @@ func TestGroups(t *testing.T) {
 			t.Errorf("%s: -race in %d environments", name, race)
 		}
 	}
-	if n := len(LocalPlan(full).Jobs()); n != 20 {
+	if n := len(LocalPlan(full).Jobs()); n != 21 {
 		t.Errorf("full: %d environments", n)
 	}
 	if _, err := GroupByName("weekly"); err == nil {

@@ -13,6 +13,7 @@
 //	matrix        -group commit|full             the matrix of a workflow, as JSON
 //	cover         [-version V]                   coverage of every test into coverage.out
 //	deadcode                                     fails on a function nothing calls, not even a test
+//	fuzz                                         every fuzz test for a while (part of the group full)
 //
 // Env flags: -version (default 26.8), -topology single|cluster (default single),
 // -config odd|eager, -offset N (host ports shifted by N), -suffix S (compose project).
@@ -53,7 +54,7 @@ func main() {
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("%w: go run ./internal/ci "+
-			"<up|down|test|env|examples|cross|local|matrix|cover|deadcode> [flags]", errUsage)
+			"<up|down|test|env|examples|cross|local|matrix|cover|deadcode|fuzz> [flags]", errUsage)
 	}
 	root, err := repoRoot()
 	if err != nil {
@@ -61,6 +62,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	r := &Runner{Root: root, Out: os.Stdout}
 	cmd, args := args[0], args[1:]
+	if f, ok := plainCommands[cmd]; ok {
+		return f(r, ctx)
+	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	switch cmd {
 	case "up", "down", "test", "env":
@@ -119,11 +123,15 @@ func run(ctx context.Context, args []string) error {
 		}
 
 		return r.Cover(ctx, *version)
-	case "deadcode":
-		return r.Deadcode(ctx)
 	default:
 		return fmt.Errorf("%w: unknown command %q", errUsage, cmd)
 	}
+}
+
+// plainCommands are the commands without flags.
+var plainCommands = map[string]func(*Runner, context.Context) error{
+	"deadcode": (*Runner).Deadcode,
+	"fuzz":     (*Runner).Fuzz,
 }
 
 func envFlags(fs *flag.FlagSet) *Env {
@@ -210,6 +218,7 @@ func localCommand(ctx context.Context, r *Runner, fs *flag.FlagSet, args []strin
 		Matrix: narrowMatrix(g.Matrix,
 			setting(fs, "versions", "CI_VERSIONS"), setting(fs, "topologies", "CI_TOPOLOGIES")),
 		Configs: g.Configs, Corpus: g.Corpus, Examples: g.Examples && *examples, Cross: g.Cross && *cross,
+		Fuzz: g.Fuzz,
 	}
 	if s := setting(fs, "configs", "CI_CONFIGS"); s != nil {
 		if p.Configs, err = parseEnvs(*s, true); err != nil {
