@@ -1265,11 +1265,28 @@ needed goes before them, or into v0.2.
       codes (TestErrorCodes) match; "layer dependencies" of `modhouse test` renamed
       "module dependencies" in seven documents; GUESSES K1 and K10 point at the code
       of today.
-    - **Left:** the deny-list check (the list is not in this public repository: the
-      user runs it); `make cover`; the mutants that move a boundary, and the inverted
-      conditions of `rules/model.go`, `ddlfacts.go`, `rules.go` and of `sqlfile`
-      (`refs.go`, `ddl.go`, `quote.go`, `keep.go`, `markers.go`); the adoption rehearsal.
-  - Each step is a commit after a green ci-local; the adoption rehearsal green at the end.
+    - The review by area of the code since the last one (2026-11-13; most of
+      `engine`, `cli`, `check`, `config`, `rules`, `modtest` was written or moved
+      since): `dupl` at a third of its threshold finds two pairs, merged; the names of
+      the state tables, fixed since H16, are no longer an option of `Engine` nor a
+      parameter of `engine.Diff`; no exported type, constant or variable is unused;
+      the CLI stays thin (flags, one call of `engine`). Only a finding that removes
+      lines or duplication was changed.
+    - The rest of the inverted conditions: tested (the layer of a source and a sink,
+      the engine of a schema object from the lock, hex escapes, a quoted call of a
+      parameterised view, `ALTER … ON CLUSTER` in the history, …) or equivalent
+      (`headerDone`, the quoted alias of `refs.go`, `keep.go`, two of `config`). The
+      mutants that move a boundary are not reviewed: most keep the behaviour.
+    - `make cover`: 86% of the statements by every test on 26.8 single and cluster.
+      Uncovered in `engine` and `state`: the code of the replicated topology (its own
+      environments test it) and the refusals no test reaches, now pinned by
+      `TestRefusals` (the code of each in the JSON contract) and `TestDumpWrite` (a
+      partial dump merged into the existing schema.lock).
+    - The adoption rehearsal moved to stage 10, as decided for H16: its schema is outside
+      this repository, stage 10 makes it reproducible.
+    - **Left:** the deny-list check (the list is not in this public repository: run
+      with its path, printing only file:line), then ci-full.
+  - Each step is a commit after a green ci-local; ci-full green at the end (the adoption rehearsal: stage 10).
 
 ### v0.1 documentation site (before the v0.1.0 release)
 
@@ -1837,7 +1854,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M6a ✅ | History of the shop (before the release) | the templates of the playbook as migrations of `examples/shop`, the playbook showing the files, every migration down and up in `project: examples` | the whole history rolled back and installed again equals a fresh install; the marked blocks equal the files; ci-local green |
 | M7 | Databases with engine `Replicated` ✅ | `topology.mode: replicated`, files without `ON CLUSTER`, one journal for all shards, a scratch database of the same engine, unfinished DDL from the log of the database, every object on every replica ([M7](#v01-replicated-databases-before-the-v010-release)) | the whole cycle on 2 × 2 from different shards, a replica down, concurrent runs; two new environments; specs updated; ci-local green |
 | H16 | Final hardening (before the release) | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M7 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
-| RF | Refactoring (before the release) | RF0: gates of dead code, cognitive complexity and fuzz tests; review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; adoption rehearsal and ci-local green |
+| RF | Refactoring (before the release) | RF0: gates of dead code, cognitive complexity and fuzz tests; review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; ci-local green (the adoption rehearsal: stage 10) |
 | S | Documentation site (before the release) | a landing page and pages of documentation, in English, built in CI from the Markdown of the repository: the flow, CI, features, audience, modules and layers, an example database, commands, rules, FAQ, the three ways to start, comparison, tested versions, cluster and non-cluster mode ([S](#v01-documentation-site-before-the-v010-release)) | every section present and matching the code of the release candidate; commands, rules and versions are generated from the code; no text kept in two places; deny-list check passes |
 | 10 | Release | `v0.1.0` tag, binaries, image; packages by GoReleaser (deb / rpm / apk by nfpms, a Docker image to build `FROM` with the modules copied in); a Homebrew tap and a Helm chart (a Job as a `pre-upgrade` hook, the DSN from a Secret) only with the user's consent: they are repositories of their own (db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)); the init-container image of M6, and `examples/starter` published as a template repository (with consent, copied at each release) or `modhouse init`, decided then, the CI files of the starter run once on a real pull request; **Reproducible adoption rehearsal:** keep the test script with its schema or implement the scenario in `examples/` using synthetic data; the step `CROSS_VERSION=26.10` green or listed with its reason; **a rehearsal of a takeover** with a partly applied history on the release candidate (moved from H16); `govulncheck` on the release candidate, no reachable vulnerability without a recorded reason (from RF0) | release published, the rehearsal passed; the adoption rehearsal that the criteria of H5 / H11 name runs from a commit |
 
