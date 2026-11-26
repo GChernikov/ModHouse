@@ -146,7 +146,7 @@ type DumpConfig struct {
 	DatabaseVar string
 }
 
-// WithTopology sets the topology; default SingleNode().
+// WithTopology sets the topology; default a single server (Topology{}).
 func WithTopology(t Topology) Option { return func(o *options) { o.topology = t } }
 
 // WithPolicies adds policies after DefaultPolicies (docs/DESIGN.md, "Kinds and
@@ -227,10 +227,6 @@ func WithParallel(n int) Option {
 
 // WithAllowRollback enables Rollback and Reapply (allow_rollback); default false.
 func WithAllowRollback(allow bool) Option { return func(o *options) { o.allowRollback = allow } }
-
-// WithAppliedBy sets the identifier recorded with every state row; default the host
-// name.
-func WithAppliedBy(id string) Option { return func(o *options) { o.appliedBy = id } }
 
 // WithRunID sets the identifier of the run, the last part of the owner of the lock
 // (host:pid:run_id); default NewRunID per Engine.

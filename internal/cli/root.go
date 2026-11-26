@@ -41,15 +41,6 @@ type settings struct {
 	stderr io.Writer
 }
 
-// WithOutput sets the writers for regular and error output (defaults: os.Stdout,
-// os.Stderr).
-func WithOutput(stdout, stderr io.Writer) Option {
-	return func(s *settings) {
-		s.stdout = stdout
-		s.stderr = stderr
-	}
-}
-
 // Execute runs the command of args, prints its outcome (docs/spec/CLI.md, "Output") and
 // returns the exit code, which follows from the code of the error (exitCode).
 func Execute(ctx context.Context, args []string, opts ...Option) int {

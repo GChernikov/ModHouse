@@ -96,8 +96,8 @@ Guards:
 
 ### Topology
 
-`Topology{Cluster, Replicated, StateEngine, InsertQuorum, Settings}`; constructors
-`SingleNode()`, `Cluster(name, engineTemplate)`.
+`Topology{Cluster, Replicated, StateEngine, InsertQuorum, Settings}`, built from the
+config (`config.Options`).
 
 - `single`: `MergeTree` state tables, no `ON CLUSTER`, the `on_cluster` rule disabled.
 - `cluster`: `ON CLUSTER <name>` for service DDL, replicated engine from a template,

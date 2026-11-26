@@ -93,7 +93,7 @@ func TestLocalJobs(t *testing.T) {
 }
 
 func TestParseEnvs(t *testing.T) {
-	got, err := parseEnvs(envList(serverConfigs, true), true)
+	got, err := parseEnvs("odd:25.5:cluster eager:26.10:single", true)
 	if err != nil || !reflect.DeepEqual(got, serverConfigs) {
 		t.Fatalf("server configs: %v, %v", got, err)
 	}

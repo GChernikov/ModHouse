@@ -282,20 +282,8 @@ func narrowMatrix(matrix []Env, versions, topos *string) []Env {
 	return crossEnvs(vs, ts)
 }
 
-// envList writes environments as config:version:topology or version:topology.
-func envList(envs []Env, config bool) string {
-	out := make([]string, len(envs))
-	for i, e := range envs {
-		out[i] = e.Version + ":" + e.Topology
-		if config {
-			out[i] = e.Config + ":" + out[i]
-		}
-	}
-
-	return strings.Join(out, " ")
-}
-
-// parseEnvs reads environments written by envList.
+// parseEnvs reads environments written as config:version:topology (config) or
+// version:topology, separated by spaces.
 func parseEnvs(s string, config bool) ([]Env, error) {
 	var out []Env
 	for f := range strings.FieldsSeq(s) {

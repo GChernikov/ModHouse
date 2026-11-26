@@ -139,7 +139,8 @@ func ExpandAt(src string, lookup func(name string, off int) (string, bool)) (str
 	return b.String(), errors.Join(errs...)
 }
 
-// MapLookup returns a Lookup backed by a map.
+// MapLookup returns a Lookup backed by a map: the variables of the tests of the packages
+// that substitute placeholders (envsub, sqlfile, ddl, rules).
 func MapLookup(m map[string]string) Lookup {
 	return func(name string) (string, bool) {
 		v, ok := m[name]

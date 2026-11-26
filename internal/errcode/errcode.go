@@ -78,10 +78,11 @@ var warnings = map[string]bool{
 	"partly_verified":          true, // install --to left migrations: missing objects not checked
 }
 
-// Codes returns every code of an error, sorted.
+// Codes returns every code of an error, sorted: the tests of completeness check every
+// error and message of the code against it.
 func Codes() []string { return slices.Sorted(maps.Keys(codes)) }
 
-// WarningCodes returns every code of a warning, sorted.
+// WarningCodes returns every code of a warning, sorted (for the tests of completeness).
 func WarningCodes() []string { return slices.Sorted(maps.Keys(warnings)) }
 
 // Warning logs a warning of the run with its code (one of WarningCodes): the document of

@@ -43,15 +43,6 @@ const (
 	DefaultClusterStateEngine = "ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/{table}', '{replica}')"
 )
 
-// SingleNode returns the topology of a single ClickHouse server.
-func SingleNode() Topology { return Topology{} }
-
-// Cluster returns a cluster topology; an empty engineTemplate selects the default
-// replicated engine.
-func Cluster(name, engineTemplate string) Topology {
-	return Topology{Cluster: name, StateEngine: engineTemplate}
-}
-
 // IsCluster reports whether the topology is a cluster (cluster or replicated): more
 // than one replica, read by verify.
 func (t Topology) IsCluster() bool { return t.Cluster != "" }

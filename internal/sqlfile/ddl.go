@@ -443,30 +443,3 @@ func Source(c Create, text string) (string, string) {
 		return kind.Table, ScanRefs(text).Engine
 	}
 }
-
-// Writes reports whether a statement writes data: an INSERT, or a CREATE that fills
-// its object (POPULATE, a refreshable view, CREATE TABLE … AS SELECT).
-func Writes(s Statement) bool {
-	switch s.Keyword(0) {
-	case kwInsert:
-		return true
-	case kwCreate:
-	default:
-		return false
-	}
-	c, ok := ParseCreate(s)
-	if !ok {
-		return false
-	}
-	for i, t := range topLevel(s.Tokens) {
-		switch {
-		case t.Is("POPULATE"), t.Is("REFRESH") && c.Kind == MaterializedView:
-			return true
-		case c.Kind == Table && t.Is("AS") && i+1 < len(s.Tokens) &&
-			(s.Tokens[i+1].Is("SELECT") || s.Tokens[i+1].Is("WITH")):
-			return true
-		}
-	}
-
-	return false
-}

@@ -307,12 +307,6 @@ func TestSourceAndWrites(t *testing.T) {
 		if kind, engine := Source(c, tc.sql); kind != tc.kind || engine != tc.engine {
 			t.Errorf("%q: %s %s, want %s %s", tc.sql, kind, engine, tc.kind, tc.engine)
 		}
-		if got := Writes(st); got != tc.writes {
-			t.Errorf("%q: writes %v", tc.sql, got)
-		}
-	}
-	if !Writes(Statements("INSERT INTO t SELECT 1")[0]) || Writes(Statements("ALTER TABLE t ADD COLUMN a UInt8")[0]) {
-		t.Error("INSERT / ALTER")
 	}
 }
 

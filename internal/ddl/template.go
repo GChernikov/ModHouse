@@ -72,12 +72,6 @@ func TemplateAll(ctx context.Context, k *Canonicalizer, target string, stmts []s
 	return place(target, marked, canonical)
 }
 
-// Place writes the placeholders of m into entry; canonical is the canonical DDL of m.SQL
-// (escaped as in LockDDL). TemplateAll of one statement.
-func (m Marked) Place(entry, canonical string) (string, error) {
-	return place(entry, []Marked{m}, []string{canonical})
-}
-
 // place writes the placeholders of the marked statements, in the order they ran, into
 // target; canonical[i] is the canonical DDL of marked[i].SQL (TemplateAll).
 func place(target string, marked []Marked, canonical []string) (string, error) {

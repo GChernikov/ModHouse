@@ -9,3 +9,16 @@ func SkipProjectErrors(names ...string) Option {
 		}
 	}
 }
+
+// WithAppliedBy sets the identifier recorded with every state row; default the host
+// name.
+func WithAppliedBy(id string) Option { return func(o *options) { o.appliedBy = id } }
+
+// SingleNode returns the topology of a single ClickHouse server.
+func SingleNode() Topology { return Topology{} }
+
+// Cluster returns a cluster topology; an empty engineTemplate selects the default
+// replicated engine.
+func Cluster(name, engineTemplate string) Topology {
+	return Topology{Cluster: name, StateEngine: engineTemplate}
+}
