@@ -18,6 +18,7 @@ func TestAggregates(t *testing.T) {
 		"SELECT COUNT() FROM src":                                                        yes,
 		"SELECT k, uniqStateIf(v, v > 0) FROM src GROUP BY k":                            yes,
 		"SELECT quantile(0.5)(v) FROM src":                                               yes,
+		"SELECT quantile(0.5)(v) OVER (PARTITION BY k) FROM src":                         no,
 		"SELECT k, v FROM src":                                                           no,
 		"SELECT k, sum(v) OVER (PARTITION BY k) FROM src":                                no,
 		"SELECT k FROM src WHERE k IN (SELECT k FROM t GROUP BY k)":                      no,

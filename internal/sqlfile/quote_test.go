@@ -18,7 +18,7 @@ func TestQuoteRoundTrip(t *testing.T) {
 		t.Errorf("QuoteName: %s", got)
 	}
 	for lit, want := range map[string]string{
-		`'a''b'`: "a'b", `'a\'b'`: "a'b", `'\x41\X4a\xZ'`: "AJxZ", `'\b\f\a\v\q'`: "\b\f\a\vq", "`a``b`": "a`b",
+		`'a''b'`: "a'b", `'a\'b'`: "a'b", `'\x41\X4a\xZ'`: "AJxZ", `'\x4A\x4G'`: "Jx4G", `'\b\f\a\v\q'`: "\b\f\a\vq", "`a``b`": "a`b",
 		`"a\"b"`: `a"b`, `'open`: "open",
 	} {
 		if got := Unquote(lit); got != want {
