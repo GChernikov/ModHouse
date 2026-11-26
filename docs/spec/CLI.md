@@ -4,7 +4,7 @@ Status: specification. Each command is marked with the release that introduces i
 
 | Release | Commands / features |
 |---|---|
-| v0.1 | `lint` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default in cluster topology, `--no-lock`), `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, layer dependencies), `check consistency`, `schema dump`, `diff`, `schema refresh`, `version`; formats `text`, `json` |
+| v0.1 | `lint` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default in cluster topology, `--no-lock`), `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, module dependencies), `check consistency`, `schema dump`, `diff`, `schema refresh`, `version`; formats `text`, `json` |
 | v0.2 | drift gate (`--allow-drift`), `verify` extra objects and `--ddl`, `test` `--junit` / `--affected`, `affected`, `--module-set`, `init`, `doctor`, formats `markdown` (plan), `gitlab-codequality`, `github` (lint); library hooks and executor middleware |
 
 ---
@@ -498,7 +498,7 @@ modhouse test [selection] [--skip-tag T] [--no-scenarios] [--update] [--timeout 
 modhouse test --affected --base-ref REF [...]          # v0.2, as --junit FILE
 ```
 
-v0.1: smoke, contracts, scenarios, layer dependencies. v0.2: `--junit`, `--affected`. Runs against the connected database (modules must be installed).
+v0.1: smoke, contracts, scenarios, module dependencies. v0.2: `--junit`, `--affected`. Runs against the connected database (modules must be installed).
 `--timeout`: per module, default 10m. Smoke and contracts run for every selected module,
 with or without scenarios. `test` reads no modhouse state: the schema may have been
 installed by `modhouse install` or by any other means.
@@ -506,7 +506,7 @@ installed by `modhouse install` or by any other means.
 **Safety:** scenarios truncate module tables and load data. Unless
 `test_environment: true` (CONFIG.md), `test` refuses before touching anything (exit 1)
 when a selected module has scenarios; `--no-scenarios` runs only the read-only checks
-(smoke, contracts, layer dependencies) and is safe on any database, e.g. after a
+(smoke, contracts, module dependencies) and is safe on any database, e.g. after a
 production deploy. Scenarios run over `connection.http_url`; without it `test` refuses
 the same way (`config_invalid`).
 

@@ -11,7 +11,7 @@ CI. The full format is in [spec/TESTS_FORMAT.md](../spec/TESTS_FORMAT.md).
 |---|---|---|
 | `modhouse lint [--base-ref REF]` | nothing | the module graph, `schema.lock` covering every schema file, file and object names, unique versions, linear migration order since REF, `ON CLUSTER` in schema files, idempotent DDL, defined variables, prefixes |
 | `modhouse install` | ClickHouse | the schema installs; then `verify`: every object of `schema/` exists, on every replica (a refreshable MV on exactly one) |
-| `modhouse test` | installed modules | smoke (objects exist), contracts, scenarios, layer dependencies |
+| `modhouse test` | installed modules | smoke (objects exist), contracts, scenarios, module dependencies |
 | `modhouse check consistency --base-ref REF` | ClickHouse, git history, `test_environment: true` | `schema/` at REF + the migrations of HEAD gives the same DDL as `schema/` of HEAD; `schema.lock` matches `schema/` |
 | `modhouse check --base-ref REF` | ClickHouse, git history, `test_environment: true` | all of the above in one run, on scratch databases: `lint`, `check consistency`, a fresh install, `test` |
 
@@ -222,7 +222,7 @@ Against the target environment, read-only (no `test_environment` needed):
 modhouse plan                 # what install will do; plan --adopt for a database modhouse does not manage yet
 modhouse install
 modhouse verify               # every object of schema/ is there, on every replica
-modhouse test --no-scenarios  # smoke, contracts, layer dependencies; no data touched
+modhouse test --no-scenarios  # smoke, contracts, module dependencies; no data touched
 ```
 
 `--format json` gives one machine-readable document for every command and outcome

@@ -105,7 +105,7 @@ run), November 2026.
 | Area | modhouse | Atlas |
 |---|---|---|
 | License / cost | Apache-2.0 incl. ClickHouse; no login | ClickHouse and safety features in paid Pro |
-| Ownership model | **module-based**: which module may write *and read* which objects (`no_foreign_writes`, layer dependencies, `depends_on`, private modules), unique names, prefixes; any CI | **author-based**: which GitHub user / team may change matching objects; writes only; GitHub only |
+| Ownership model | **module-based**: which module may write *and read* which objects (`no_foreign_writes`, module dependencies, `depends_on`, private modules), unique names, prefixes; any CI | **author-based**: which GitHub user / team may change matching objects; writes only; GitHub only |
 | Selective installation | module sets per environment | separate projects / environments, no dependency graph between parts |
 | Migrations | written by engineers, proven equivalent to `schema/` | generated from the desired schema (equivalent by construction) |
 | External engines | first-class schema files, `external` tag, skipped in CI without brokers | escape hatch, not a documented supported object |
@@ -193,7 +193,7 @@ Lost:
 
 - modules with dependencies and selection by environment;
 - `${VAR}` in migrations (topics, credentials per environment);
-- all test layers: smoke, contracts, scenarios, layer dependencies, consistency;
+- all test layers: smoke, contracts, scenarios, module dependencies, consistency;
 - down migrations;
 - RMVs on exactly one replica (chkit adds `ON CLUSTER`, housekeeper cannot parse RMVs);
 - backfills and data migrations (housekeeper);

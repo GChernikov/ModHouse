@@ -692,7 +692,7 @@ internal/
   engine/               Engine, New, options; Lint, Plan, Install, Adopt, Rollback,
                         Verify, Status, Dump, schema refresh, the proof of the order
   modtest/              the tests of the modules (`modhouse test`): smoke, contracts,
-                        scenarios, layer dependencies (Suite.Execute → Report)
+                        scenarios, module dependencies (Suite.Execute → Report)
   check/                `modhouse check`: Project (lint, consistency, install, tests in
                         order) and Consistency on two fs.FS with scratch databases
   project/              domain model: Project, Module, File, Migration, Lock, Policy, Group
@@ -755,9 +755,9 @@ Checks are of two kinds, and the boundaries follow them:
   (`internal/project`: modules, files; SQL parsed by `sqlfile`) only; no database, no
   migrator, not even the loader — the model is owned by `project`, not by whoever reads
   it from disk.
-- **Database-level** (`modtest`: smoke, contracts, scenarios, layer dependencies;
+- **Database-level** (`modtest`: smoke, contracts, scenarios, module dependencies;
   `check`: consistency; `verify`): read the **live ClickHouse catalog** through
-  `internal/ddl` — e.g. layer dependencies are the object graph of the installed
+  `internal/ddl` — e.g. module dependencies are the object graph of the installed
   database (a scan of the DDL the server prints; TESTS_FORMAT.md), not of the project's
   SQL files — and compare it with the project model
   (`Engine.Inventory`, no database needed). They need no state tables, so they work on

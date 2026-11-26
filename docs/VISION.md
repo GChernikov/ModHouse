@@ -103,7 +103,7 @@ In scope:
 - Desired state plus versioned migrations, including SQL backfills.
 - Modules with dependencies, ownership, public objects, selective installation.
 - Static validation without a database.
-- Data-driven tests: smoke, contracts, scenarios, layer dependencies, consistency.
+- Data-driven tests: smoke, contracts, scenarios, module dependencies, consistency.
 - Cluster awareness and verification on all replicas.
 - Taking over existing databases (`dump`, `adopt`).
 - CI integration through machine-readable output.

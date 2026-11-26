@@ -1242,6 +1242,33 @@ needed goes before them, or into v0.2.
       `defaultLevels`); which pure decisions of `engine` are tested only against
       ClickHouse (recorded; not moved out for a test alone).
     - The mutants that lived in the run of RF0.
+  - **Progress 2026-11-26** (commits `5bc3c05` … the docs):
+    - Functions only tests call: moved to `export_test.go` (`cli.WithOutput`,
+      `engine.WithAppliedBy`, `SingleNode`, `Cluster`, `ddl.Graph.Fires`,
+      `Marked.Place`) or deleted (`sqlfile.Writes`, `ci.envList`); kept with the reason
+      in their comment: `envsub.MapLookup`, `errcode.Codes` / `WarningCodes`.
+    - The `gocognit` baseline: `InstallScratch` and `proveGraph` simplified below 20,
+      three others simpler; 30 kept, each with its reason in `.golangci.yml`.
+    - Mutants: tests for the mode of the topology, `connection.settings` merged into
+      the DSN (a branch the driver never takes deleted), `one_per_shard` in replicated
+      mode, `{engine}` in `roles.stream` only, a dependency on a module without
+      `exposes`, a module of migrations only in the golden case `layers`, dictionaries
+      renamed and exchanged in the history; each checked against its mutant.
+    - The questions: the two lists of the rules stay (`TestBuiltinNamesUnique` checks
+      that every default level names a rule; a new rule is one or two lines of one
+      file); the pure decisions of `engine` (the plan, `meanwhile`) stay tested against
+      ClickHouse, not moved out for a unit test.
+    - The four largest files: many small functions each (the largest is in the
+      baseline); split into files they lose no line, kept.
+    - Docs against the code: the flags of every command (CLI.md), the keys of the
+      config (CONFIG.md, both ways), the rules, the columns of the state tables and the
+      codes (TestErrorCodes) match; "layer dependencies" of `modhouse test` renamed
+      "module dependencies" in seven documents; GUESSES K1 and K10 point at the code
+      of today.
+    - **Left:** the deny-list check (the list is not in this public repository: the
+      user runs it); `make cover`; the mutants that move a boundary, and the inverted
+      conditions of `rules/model.go`, `ddlfacts.go`, `rules.go` and of `sqlfile`
+      (`refs.go`, `ddl.go`, `quote.go`, `keep.go`, `markers.go`); the adoption rehearsal.
   - Each step is a commit after a green ci-local; the adoption rehearsal green at the end.
 
 ### v0.1 documentation site (before the v0.1.0 release)

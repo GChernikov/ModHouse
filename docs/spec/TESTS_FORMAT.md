@@ -4,7 +4,7 @@ Status: specification for v0.1.
 
 ---
 
-Release: v0.1 — smoke, contracts, scenarios, layer dependencies, `verify` (missing,
+Release: v0.1 — smoke, contracts, scenarios, module dependencies, `verify` (missing,
 replicas), consistency, `diff`. v0.2 — `verify` extra / `--ddl`, JUnit.
 
 ## What `modhouse test` runs
@@ -19,7 +19,7 @@ For the selected modules, in install order, against a database where they are in
 | 1 | smoke | `schema/` of the module |
 | 2 | contracts | `tests/contracts/<object>.csv` |
 | 3 | scenarios | `tests/scenarios/<name>/` |
-| 4 | layer dependencies | module graph + `system.tables` |
+| 4 | module dependencies | module graph + `system.tables` |
 
 Objects skipped by `--skip-tag` (and what references them) are skipped consistently
 (smoke does not expect them).
