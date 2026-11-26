@@ -46,7 +46,6 @@ var commands = map[string][]string{
 	"reapply":           {"reapply", "20260101000000"},
 	"verify":            {"verify"},
 	"status":            {"status"},
-	"unlock":            {"unlock"},
 	"diff":              {"diff"}, // --source and --target added
 	"schema dump":       {"schema", "dump", "--module", "core", "--out", "dump"},
 	"schema refresh":    {"schema", "refresh", "--base-ref", "base"},
@@ -105,7 +104,6 @@ func TestCommands(t *testing.T) {
 	r.check("verify", success, 0, "", a, false, "verify")
 	r.check("status", success, 0, "", a, false, "status")
 	r.check("test", success, 0, "", a, false, "test")
-	r.check("unlock", success, 0, "", a, false, "unlock")
 	r.check("diff", success, 0, "", a, false, r.args("diff", a)...)
 	r.check("schema dump", success, 0, "", a, false, r.args("schema dump", a)...)
 	r.check("check consistency", success, 0, "", a, false, r.args("check consistency", a)...)

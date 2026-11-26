@@ -517,10 +517,6 @@
 .result.updated array, omitempty
 .result.updated[] string
 
-[unlock]
-.result object
-.result.owner string
-
 [verify]
 .result object
 .result.modules array

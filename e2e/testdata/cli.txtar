@@ -1,6 +1,6 @@
 # Every v0.1 command of the binary on one project, the steps building on each other:
 # install, migrate, rollback / reapply, verify, status, dump, diff, schema refresh,
-# check, adopt, unlock and the file commands.
+# check, adopt and the file commands.
 
 shop modules/shop
 [cluster] cp cluster.yaml modhouse.yaml
@@ -266,10 +266,6 @@ stdout '9 unchanged kept verbatim'
 exec git status --porcelain
 ! stdout .
 env E2E_TOPIC_PREFIX=dev.
-
-db a
-modhouse unlock
-stdout 'the lock was free'
 
 -- modhouse.yaml --
 connection:

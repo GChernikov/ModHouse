@@ -416,7 +416,7 @@ graph of `schema refresh`; the integration tests of H3 run them on the whole mat
   server; `allow_experimental_materialized_postgresql_table = 1` needed): an MV over it
   can be tested only with a PostgreSQL server.
 - **The password of `remote()` is hidden** in `SHOW CREATE` (`'[HIDDEN]'`), so a view
-  over `remote()` with a password cannot be dumped without a `dump.replace` rule.
+  over `remote()` with a password is dumped with the placeholder written by hand.
 - **An RMV calling a parameterised view by its bare name fails every refresh on 25.5**
   (`Unknown table function pv`, code 46): at `CREATE` the server qualifies table names
   with the session database but leaves the table-function call unqualified, and the

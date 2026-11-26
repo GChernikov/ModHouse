@@ -286,10 +286,14 @@ PRIMARY KEY name
 6. **Release** in `defer`: delete the row `WHERE name = 'migrate' AND owner = <owner>`,
    again for up to 10 s (the server may be restarting), also after a signal. A lock
    not released then is the warning `lock_release_failed`, not a failure of the run: it
-   is taken over after `lock.ttl` (step 5) or freed by `modhouse unlock`. A first
+   is taken over after `lock.ttl` (step 5), or deleted by hand (step 7). A first
    signal (`SIGTERM`, `SIGINT`) stops the run this way; a second one ends the process at
    once, without its document.
-7. **`modhouse unlock`** deletes the row unconditionally (operator action after a crash).
+7. **By hand**, in an emergency (a lock the next run cannot take over: the clocks of the
+   servers apart, `lock.timeout` below `lock.ttl`): `ALTER TABLE modhouse_lock DELETE
+   WHERE name = 'migrate'` (the table of `state.lock_table`) deletes the row
+   unconditionally; a run that still holds it stops with `lock_lost`
+   (MIGRATION_PLAYBOOK.md, "A lock left behind").
 
 Statements (verified on 25.3, 25.8 and latest by the integration tests): the strict
 insert fails with `KEEPER_EXCEPTION` "Node exists"; the run then reads the row to tell a

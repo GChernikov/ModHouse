@@ -8,7 +8,6 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/graph"
 	"github.com/gchernikov/modhouse/internal/runner"
-	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
@@ -303,19 +302,4 @@ func (r *run) planReapply(ctx context.Context, version int64) (*ReapplyPlan, err
 	}
 
 	return &ReapplyPlan{Down: down, Up: up}, nil
-}
-
-// Unlock deletes the lock row unconditionally (after a crashed run) and returns the
-// removed owner, "" when the lock was free.
-func (e *Engine) Unlock(ctx context.Context) (string, error) {
-	if e.db == nil {
-		return "", ErrNoDatabase
-	}
-
-	srv, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
-	if err != nil {
-		return "", err
-	}
-
-	return state.New(e.db, e.stateConfig(srv)).Unlock(ctx)
 }

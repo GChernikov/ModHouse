@@ -115,7 +115,6 @@ func newRoot(opts ...Option) (*cobra.Command, *app) {
 		a.reapplyCommand(),
 		a.verifyCommand(),
 		a.statusCommand(),
-		a.unlockCommand(),
 		a.diffCommand(),
 		a.schemaCommand(),
 		a.testCommand(),

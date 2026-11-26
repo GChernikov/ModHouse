@@ -33,7 +33,6 @@ var results = map[string]any{
 	"reapply":           engine.ReapplyPlan{},
 	"verify":            engine.VerifyReport{},
 	"status":            engine.Status{},
-	"unlock":            unlockResult{},
 	"diff":              engine.DiffReport{},
 	"schema dump":       engine.Dump{},
 	"schema refresh":    []*engine.Dump{},

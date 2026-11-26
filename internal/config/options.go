@@ -112,14 +112,7 @@ func (c *Config) adopt() engine.AdoptConfig {
 }
 
 func (c *Config) dump() engine.DumpConfig {
-	d := engine.DumpConfig{
-		DatabaseVar: c.Dump.DatabaseVar, ReplicatedArgs: c.Dump.ReplicatedArgs,
-	}
-	for _, r := range c.Dump.Replace {
-		d.Replace = append(d.Replace, engine.ReplaceRule{Pattern: r.Pattern, Replacement: r.Replacement})
-	}
-
-	return d
+	return engine.DumpConfig{DatabaseVar: c.Dump.DatabaseVar, ReplicatedArgs: c.Dump.ReplicatedArgs}
 }
 
 func (c *Config) lock() engine.LockConfig {

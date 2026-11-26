@@ -345,22 +345,3 @@ func (l *Lock) Release(ctx context.Context) error {
 		}
 	}
 }
-
-// Unlock deletes the lock row unconditionally and returns the removed owner ("" when
-// the lock was free or the table does not exist).
-func (s *Store) Unlock(ctx context.Context) (string, error) {
-	exists, err := ExistingTables(ctx, s.db, []string{s.cfg.Tables.Lock})
-	if err != nil || !exists[s.cfg.Tables.Lock] {
-		return "", err
-	}
-	row, found, err := s.lockRow(ctx)
-	if err != nil || !found {
-		return "", err
-	}
-	q := "ALTER TABLE " + sqlfile.QuoteName(s.cfg.Tables.Lock) + " DELETE WHERE name = ?"
-	if _, err := s.db.ExecContext(ctx, q, lockName); err != nil {
-		return "", fmt.Errorf("unlock: %w", err)
-	}
-
-	return row.owner, nil
-}

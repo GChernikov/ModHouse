@@ -40,9 +40,6 @@ vars:
   PORT: "${PORT}"
 lock: {enabled: "${LOCK}", timeout: 10m}
 install: {parallel: "${PAR}"}
-dump:
-  replace:
-    - {pattern: "kafka_broker_list = '[^']*'", replacement: "kafka_broker_list = '${KAFKA_BROKERS}'"}
 policies:
   - {match: {kind: [table], engine: ["*MergeTree"]}, tags: [storage]}
 groups:
@@ -80,9 +77,6 @@ x-wrapper:
 		c.Groups["kafka"].Tags[0] != "external" {
 		t.Fatalf("policies %+v groups %+v", c.Policies, c.Groups)
 	}
-	if r := c.Dump.Replace[0].Replacement; r != "kafka_broker_list = '${KAFKA_BROKERS}'" {
-		t.Fatalf("dump.replace replacement expanded: %q", r)
-	}
 }
 
 func TestParseErrors(t *testing.T) {
@@ -102,9 +96,7 @@ func TestParseErrors(t *testing.T) {
 		"bad lock":     {"lock: {enabled: sometimes}", "auto, true or false"},
 		"bad duration": {"lock: {ttl: 5}", "invalid duration"},
 		"bad var":      {"vars: {lower: x}", "lower"},
-		"dump vars":    {"dump: {vars: [A]}", "dump.vars is removed"},
-		"module sets":  {"module_sets: {all: [a]}", "module_sets is not implemented"},
-		"verify":       {"verify: {ignore: [tmp_*]}", "verify.ignore is not implemented"},
+		"module sets":  {"module_sets: {all: [a]}", "module_sets"},
 		"parallel":     {"install: {parallel: -1}", "install.parallel"},
 		"dsn and hosts": {
 			"connection: {dsn: 'clickhouse://h', hosts: [h]}", "either dsn or hosts",

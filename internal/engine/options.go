@@ -59,7 +59,6 @@ type options struct {
 	runID         string
 	steps         func(RunStep)
 	dump          DumpConfig
-	dumpRules     []ddl.Rule          // compiled dump.Replace, set by New
 	classes       ddl.ClassConfig     // of graph, set by New
 	ddlSettings   clickhouse.Settings // state.DDLSettings of the topology, set by New; clone to change
 	graph         GraphConfig
@@ -136,12 +135,6 @@ type AdoptConfig struct {
 
 // DumpConfig configures Dump and the schema.lock hashes (dump in modhouse.yaml).
 type DumpConfig struct {
-	// Replace rules are applied in order after the built-in transforms of Dump (a live
-	// database, no history), to the files and the canonical DDL of schema.lock; comparing
-	// expands the placeholders with the values of the environment checked. Deprecated:
-	// a regular expression guesses which value is a variable; schema refresh takes the
-	// placeholders from the statements that defined the objects and ignores the rules.
-	Replace []ReplaceRule
 	// ReplicatedArgs replaces the path and replica arguments of replicated engines,
 	// e.g. "'/clickhouse/{cluster}/{shard}/{database}/{table}-{uuid}', '{replica}'".
 	// Empty keeps them as ClickHouse reports them, with the database name in the path
@@ -152,13 +145,6 @@ type DumpConfig struct {
 	// CLICKHOUSE_DB. Empty keeps the name (prefixes outside literals are always
 	// stripped).
 	DatabaseVar string
-}
-
-// ReplaceRule is a regular expression rewrite; in Replacement ${NAME} is a variable
-// placeholder and $1 / ${1} refer to groups.
-type ReplaceRule struct {
-	Pattern     string
-	Replacement string
 }
 
 // WithTopology sets the topology; default SingleNode().

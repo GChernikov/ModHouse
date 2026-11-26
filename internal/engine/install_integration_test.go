@@ -951,7 +951,10 @@ func TestOnClusterWaitsForAllHosts(t *testing.T) {
 	}
 }
 
-func TestLockTimeoutAndUnlock(t *testing.T) {
+// TestLockTimeout: a lock held by another run refuses after the timeout; deleted by the
+// SQL of the playbook (docs/guides/MIGRATION_PLAYBOOK.md, "A lock left behind"), the
+// install runs.
+func TestLockTimeout(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	if !f.env.IsCluster() {
@@ -967,10 +970,7 @@ func TestLockTimeoutAndUnlock(t *testing.T) {
 		t.Fatalf("want LockTimeoutError of other:1:x, got %v", err)
 	}
 
-	owner, err := eng.Unlock(ctx)
-	if err != nil || owner != "other:1:x" {
-		t.Fatalf("unlock: %q, %v", owner, err)
-	}
+	f.exec(t, "ALTER TABLE modhouse_lock DELETE WHERE name = 'migrate'")
 	install(t, eng)
 }
 
@@ -981,9 +981,6 @@ func TestStaleLockTakeover(t *testing.T) {
 		t.Skip("the Keeper lock needs cluster topology")
 	}
 	eng := f.engine(t, engine.WithLock(engine.LockConfig{TTL: 10 * time.Second, Timeout: 10 * time.Second}))
-	if _, err := eng.Unlock(t.Context()); err != nil { // creates nothing, lock table absent
-		t.Fatal(err)
-	}
 	f.createLockTable(t, "crashed:1:x", time.Minute)
 	install(t, eng)
 }

@@ -37,7 +37,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Auto-adopt | `adopt.auto: true` lets `install` take over a database on first run (deploy via container entrypoint) — v0.1 |
 | Logging | `--log-level` (default info) / `--log-format` (text \| json), stderr; results on stdout; progress lines per module / object / migration / tail |
 | Timeouts | `connection.dial_timeout` 5s; `test --timeout` 10m per module; scratch cleanup 2m; no statement timeout by default |
-| `schema dump` | an object keeps its file, a new one goes to the root of `schema/`; `schema refresh`: a changed object is the statement that defined it, with its placeholders ([Schema refresh](#schema-refresh)); a live database: built-in transforms on the tokens, `dump.replace` rules optional (deprecated) |
+| `schema dump` | an object keeps its file, a new one goes to the root of `schema/`; `schema refresh`: a changed object is the statement that defined it, with its placeholders ([Schema refresh](#schema-refresh)); a live database: built-in transforms on the tokens |
 | `.inner*` tables | excluded from consistency, `diff`, `verify` extras |
 | Rollback scope | `rollback --to V`: every version newer than V in every module, newest first, V kept (as `goose down-to`, symmetric with `install --to`); `--module` adds the modules that depend on the selected ones |
 | Module selection | `--module` list, may be built from env (empty items ignored) — v0.1; `module_sets` — v0.2 |
@@ -75,7 +75,7 @@ in [ROADMAP.md](ROADMAP.md).
   modules and the `visibility` of Bazel for modules, deptrac and import-linter for
   layers, the access groups and contracts of dbt for what is public.
 - Install order: topological sort of `depends_on` (DFS), name as tie-breaker.
-- Module sets (`module_sets` in config) select modules per environment; dependencies
+- Module sets (`module_sets` in config, v0.2) select modules per environment; dependencies
   are added automatically.
 
 ### Install modes
@@ -211,7 +211,8 @@ violations, honours `--module`. Rule names are the identifiers used in `modhouse
 
 `KeeperMap` table with strict-mode insert (CAS in Keeper); on by default in cluster
 topology; lock only when the plan is not empty; re-plan under the lock (later instances of
-one deploy wait, re-plan and exit 0); TTL + heartbeat; `unlock` command. Taken by
+one deploy wait, re-plan and exit 0); TTL + heartbeat, a lock left behind taken over
+by the next run (no command of its own: the SQL of the playbook in an emergency). Taken by
 `install` (incl. auto-adopt), `adopt`, `rollback`, `reapply`. Requires Keeper and
 `keeper_map_path_prefix`. Details in [spec/STATE_TABLES.md](spec/STATE_TABLES.md).
 
@@ -556,8 +557,7 @@ placeholder):
 - **the dump of a live database** (`schema dump`, an object without a definition in the
   history) has no history: the server's DDL by the built-in transforms on its tokens
   (the database of an object of the database stripped, as `Normalise` does), no
-  placeholder but the database variable; `dump.replace` (regular expressions) applies
-  there only, deprecated.
+  placeholder but the database variable.
 
 ### Unknown object kinds
 

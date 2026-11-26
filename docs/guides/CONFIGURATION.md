@@ -360,8 +360,8 @@ it): keep them synchronized (NTP). A long `ON CLUSTER` statement needs
 `distributed_ddl_task_timeout` above its duration (topology settings, above), or it
 ends as `outcome_unknown` while its task keeps running.
 
-`--no-lock` skips it for one run. `modhouse unlock` removes a lock left by a crashed
-run. A single node has no lock by default (`lock.enabled: true` turns it on; it needs
+`--no-lock` skips it for one run. The lock of a run that died is taken over by the next
+run after `ttl`; to free it at once, see the playbook ("A lock left behind"). A single node has no lock by default (`lock.enabled: true` turns it on; it needs
 Keeper).
 
 ## Parallel install
@@ -408,8 +408,8 @@ dump:
   refresh finds where a placeholder goes in `schema.lock` by its position in the
   statement, not by its value.
 - `schema dump` of a live database has no history: it writes the values and
-  `PASSWORD '[HIDDEN]'`, which `lint` refuses until you write the placeholder.
-  `dump.replace` (regular expressions over that dump) is deprecated.
+  `PASSWORD '[HIDDEN]'`, which `lint` refuses until you write the placeholder; turn the
+  other values that differ between environments into placeholders by hand, once.
 - Keeper arguments of replicated engines. `schema refresh` writes them as the
   statement that defined the object wrote them, also for an object changed by `ALTER`
   (whose file comes from the server): left out stays left out, an explicit path stays

@@ -790,6 +790,23 @@ objects exist. To compare their definitions, install the same commit into anothe
 database and run `modhouse diff --source <database> --target <that database>` (v0.2:
 `verify --ddl`).
 
+## A lock left behind
+
+A run that dies (killed, out of memory, its node lost) leaves its lock in Keeper. The
+next run takes it over once its heartbeat is older than `lock.ttl` (2 minutes by
+default), when `lock.timeout` is above `lock.ttl`, as by default: nothing to do. To free
+it at once, or when the next run cannot take it over (`lock.timeout` below `lock.ttl`,
+the clocks of the servers apart), look at it and delete it by hand — the table of
+`state.lock_table`, `modhouse_lock` by default:
+
+```sql
+SELECT owner, heartbeat_at FROM modhouse_lock;   -- host:pid:run_id of the holder
+ALTER TABLE modhouse_lock DELETE WHERE name = 'migrate';
+```
+
+Make sure the holder is gone first: a run that still holds the lock stops with
+`lock_lost` at its next statement, and a statement it already sent keeps running.
+
 ## Before merging
 
 - The migration ran locally twice: `modhouse rollback` (or a failure halfway) and

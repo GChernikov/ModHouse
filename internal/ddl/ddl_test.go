@@ -142,22 +142,10 @@ func TestKindOf(t *testing.T) {
 }
 
 func TestTransform(t *testing.T) {
-	broker, err := CompileRule(`kafka_broker_list = '[^']*'`, `kafka_broker_list = '${KAFKA_BROKER_LIST}'`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	topic, err := CompileRule(`kafka_topic_list = '[a-z]+_([^']*)'`, `kafka_topic_list = '${TOPIC_PREFIX}$1'`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pw, err := CompileRule(`PASSWORD '\[HIDDEN\]'`, `PASSWORD '${CH_PASSWORD}'`)
-	if err != nil {
-		t.Fatal(err)
-	}
 	objects := map[string]bool{"t": true, "t1": true, "t2": true, "k": true, "d": true, "pv": true}
 	cluster := func(name string) TransformOptions {
 		return TransformOptions{
-			DB: "probe", Name: name, Objects: objects, OnCluster: "{cluster}", Rules: []Rule{broker, topic, pw},
+			DB: "probe", Name: name, Objects: objects, OnCluster: "{cluster}",
 		}
 	}
 	written := "'/x/{shard}/{database}/{table}', '{replica}'"
@@ -209,7 +197,7 @@ func TestTransform(t *testing.T) {
 				"ORDER BY id\nSETTINGS index_granularity = 8192;\n",
 		},
 		{"kafka", showKafka, cluster("k"), "CREATE TABLE IF NOT EXISTS k ON CLUSTER '{cluster}'\n(\n    `id` UInt64\n)\nENGINE = Kafka\n" +
-			"SETTINGS kafka_broker_list = '${KAFKA_BROKER_LIST}', kafka_topic_list = '${TOPIC_PREFIX}topic', " +
+			"SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = 'pfx_topic', " +
 			"kafka_group_name = 'grp', kafka_format = 'JSONEachRow', kafka_num_consumers = 1;\n"},
 		{
 			"rmv without cluster", showRMV,
@@ -222,7 +210,7 @@ func TestTransform(t *testing.T) {
 		{"view", showView + " AND x = '${y}'", cluster("v"), "CREATE OR REPLACE VIEW v ON CLUSTER '{cluster}'\n(\n    `id` UInt64\n)\n" +
 			"AS SELECT id\nFROM t1\nWHERE id > 1 AND x = '$${y}';\n"},
 		{"dict", showDict, cluster("d"), "CREATE DICTIONARY IF NOT EXISTS d ON CLUSTER '{cluster}'\n(\n    `id` UInt64,\n    `v` UInt32\n)\n" +
-			"PRIMARY KEY id\nSOURCE(CLICKHOUSE(TABLE 't1' DB 'probe' USER 'default' PASSWORD '${CH_PASSWORD}' " +
+			"PRIMARY KEY id\nSOURCE(CLICKHOUSE(TABLE 't1' DB 'probe' USER 'default' PASSWORD '[HIDDEN]' " +
 			"QUERY 'SELECT id, v FROM probe.t1'))\nLIFETIME(MIN 0 MAX 300)\nLAYOUT(HASHED());\n"},
 		{
 			"dict with database var", "CREATE DICTIONARY probe.d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB 'probe' " +
@@ -281,17 +269,11 @@ func TestTransform(t *testing.T) {
 	}
 }
 
-// TestLockDDL: the project rules become placeholders; a literal ${ is escaped.
+// TestLockDDL: a literal ${ is escaped.
 func TestLockDDL(t *testing.T) {
-	broker, err := CompileRule(`kafka_broker_list = '[^']*'`, `kafka_broker_list = '${KAFKA_BROKER_LIST}'`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	in := "CREATE TABLE k\n(\n    `id` UInt64 DEFAULT '${x}'\n)\nENGINE = Kafka\n" +
-		"SETTINGS kafka_broker_list = 'kafka:9092'"
-	want := "CREATE TABLE k\n(\n    `id` UInt64 DEFAULT '$${x}'\n)\nENGINE = Kafka\n" +
-		"SETTINGS kafka_broker_list = '${KAFKA_BROKER_LIST}'"
-	if got := LockDDL(in, []Rule{broker}); got != want {
+	in := "CREATE TABLE k\n(\n    `id` UInt64 DEFAULT '${x}'\n)\nENGINE = Kafka"
+	want := "CREATE TABLE k\n(\n    `id` UInt64 DEFAULT '$${x}'\n)\nENGINE = Kafka"
+	if got := LockDDL(in); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }
@@ -313,7 +295,7 @@ func TestTemplate(t *testing.T) {
 		}
 		n, _ := Normalise(m.SQL, "scratch", objects)
 
-		return m.Place(entry, LockDDL(n, nil))
+		return m.Place(entry, LockDDL(n))
 	}
 	def := "CREATE TABLE IF NOT EXISTS ${DB}.k (id UInt64, s String DEFAULT 'kafka') ENGINE = Kafka\n" +
 		"SETTINGS kafka_broker_list = '${B}', kafka_topic_list = '${P}orders', kafka_group_name = '${P}g',\n" +
@@ -772,7 +754,7 @@ func TestTemplateHistory(t *testing.T) {
 				return "", err
 			}
 			n, _ := Normalise(m.SQL, "scratch", nil)
-			ms, cs = append(ms, m), append(cs, LockDDL(n, nil))
+			ms, cs = append(ms, m), append(cs, LockDDL(n))
 		}
 
 		return place(entry, ms, cs)

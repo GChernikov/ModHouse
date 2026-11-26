@@ -208,15 +208,6 @@ func TestOperationsNeedDatabase(t *testing.T) {
 	}
 }
 
-func TestNewRejectsBadDumpRule(t *testing.T) {
-	_, err := engine.New(nil, project(), engine.WithDump(engine.DumpConfig{
-		Replace: []engine.ReplaceRule{{Pattern: "(", Replacement: "x"}},
-	}))
-	if err == nil {
-		t.Fatal("invalid dump.replace pattern accepted")
-	}
-}
-
 func TestIsFinding(t *testing.T) {
 	if !errcode.IsFinding(errcode.Code(fmt.Errorf("wrapped: %w", &engine.EditedMigrationError{}))) {
 		t.Fatal("edited migration is a finding")

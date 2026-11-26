@@ -29,25 +29,23 @@ var ErrInvalid = errcode.New("config_invalid", "invalid config")
 
 // Config is the content of modhouse.yaml with defaults applied.
 type Config struct {
-	Connection      Connection          `yaml:"connection"`
-	Topology        Topology            `yaml:"topology"`
-	State           State               `yaml:"state"`
-	ModulesDir      string              `yaml:"modules_dir"`
-	Policies        []Policy            `yaml:"policies"`
-	Groups          map[string]Group    `yaml:"groups"`
-	Naming          Naming              `yaml:"naming"`
-	Layers          Layers              `yaml:"layers"`
-	Rules           map[string]Rule     `yaml:"rules"`
-	ModuleSets      map[string][]string `yaml:"module_sets"` // v0.2: refused when set
-	AllowRollback   bool                `yaml:"allow_rollback"`
-	TestEnvironment bool                `yaml:"test_environment"`
-	Vars            map[string]string   `yaml:"vars"`
-	Install         Install             `yaml:"install"`
-	Adopt           Adopt               `yaml:"adopt"`
-	Verify          Verify              `yaml:"verify"`
-	Dump            Dump                `yaml:"dump"`
-	Lock            Lock                `yaml:"lock"`
-	Graph           Graph               `yaml:"graph"`
+	Connection      Connection        `yaml:"connection"`
+	Topology        Topology          `yaml:"topology"`
+	State           State             `yaml:"state"`
+	ModulesDir      string            `yaml:"modules_dir"`
+	Policies        []Policy          `yaml:"policies"`
+	Groups          map[string]Group  `yaml:"groups"`
+	Naming          Naming            `yaml:"naming"`
+	Layers          Layers            `yaml:"layers"`
+	Rules           map[string]Rule   `yaml:"rules"`
+	AllowRollback   bool              `yaml:"allow_rollback"`
+	TestEnvironment bool              `yaml:"test_environment"`
+	Vars            map[string]string `yaml:"vars"`
+	Install         Install           `yaml:"install"`
+	Adopt           Adopt             `yaml:"adopt"`
+	Dump            Dump              `yaml:"dump"`
+	Lock            Lock              `yaml:"lock"`
+	Graph           Graph             `yaml:"graph"`
 
 	// Path is the file the config was read from, "" when there was none.
 	Path string `yaml:"-"`
@@ -307,24 +305,10 @@ type Precondition struct {
 	Query string `yaml:"query"`
 }
 
-// Verify is the verify section (v0.2: refused when set).
-type Verify struct {
-	Ignore []string `yaml:"ignore"`
-}
-
 // Dump is the dump section.
 type Dump struct {
-	Replace        []Replace `yaml:"replace"`
-	DatabaseVar    string    `yaml:"database_var"`
-	ReplicatedArgs string    `yaml:"replicated_args"`
-	// Vars is no longer supported; kept to explain the error.
-	Vars []string `yaml:"vars"`
-}
-
-// Replace is a dump.replace rule.
-type Replace struct {
-	Pattern     string `yaml:"pattern"`
-	Replacement string `yaml:"replacement"`
+	DatabaseVar    string `yaml:"database_var"`
+	ReplicatedArgs string `yaml:"replicated_args"`
 }
 
 // Graph is the graph section.
@@ -431,7 +415,7 @@ func Parse(data []byte, lookup Lookup) (*Config, error) {
 	if root.Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("%w: the top level must be a mapping", ErrInvalid)
 	}
-	if err := expand(root, "", envsub.Lookup(lookup)); err != nil {
+	if err := expand(root, envsub.Lookup(lookup)); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	var content []*yaml.Node // without the x-* keys, which modhouse ignores
@@ -459,16 +443,11 @@ func Parse(data []byte, lookup Lookup) (*Config, error) {
 	return c, nil
 }
 
-// expand substitutes ${VAR} in every scalar value (not in keys) except
-// dump.replace[].replacement, whose ${VAR} are SQL placeholders written by dump. A value
-// that became a boolean or a number loses its string tag, so that "${ALLOW}" fills a
-// bool field.
-func expand(n *yaml.Node, path string, lookup envsub.Lookup) error {
+// expand substitutes ${VAR} in every scalar value (not in keys). A value that became a
+// boolean or a number loses its string tag, so that "${ALLOW}" fills a bool field.
+func expand(n *yaml.Node, lookup envsub.Lookup) error {
 	switch n.Kind {
 	case yaml.ScalarNode:
-		if path == "dump.replace[].replacement" {
-			return nil
-		}
 		v, err := envsub.Expand(n.Value, lookup)
 		if err != nil {
 			return fmt.Errorf("line %d: %w", n.Line, err)
@@ -482,14 +461,14 @@ func expand(n *yaml.Node, path string, lookup envsub.Lookup) error {
 	case yaml.MappingNode:
 		var errs []error
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			errs = append(errs, expand(n.Content[i+1], strings.TrimPrefix(path+"."+n.Content[i].Value, "."), lookup))
+			errs = append(errs, expand(n.Content[i+1], lookup))
 		}
 
 		return errors.Join(errs...)
 	case yaml.SequenceNode, yaml.DocumentNode:
 		var errs []error
 		for _, c := range n.Content {
-			errs = append(errs, expand(c, path+"[]", lookup))
+			errs = append(errs, expand(c, lookup))
 		}
 
 		return errors.Join(errs...)
@@ -526,17 +505,6 @@ func (c *Config) check() error {
 	if c.Install.Parallel < 0 {
 		errs = append(errs, fmt.Errorf("%w: install.parallel: %d, want 1 or more (0: the default)", ErrInvalid,
 			c.Install.Parallel))
-	}
-	if len(c.ModuleSets) > 0 {
-		errs = append(errs, fmt.Errorf("%w: module_sets is not implemented yet (v0.2)", ErrInvalid))
-	}
-	if len(c.Verify.Ignore) > 0 {
-		errs = append(errs, fmt.Errorf("%w: verify.ignore is not implemented yet (v0.2)", ErrInvalid))
-	}
-	if c.Dump.Vars != nil {
-		errs = append(errs, fmt.Errorf("%w: dump.vars is removed: schema refresh keeps unchanged files verbatim "+
-			"and takes changed objects from the statements that defined them (docs/guides/CONFIGURATION.md)",
-			ErrInvalid))
 	}
 	for i, p := range c.Adopt.Preconditions {
 		if p.Name == "" || p.Query == "" {

@@ -171,8 +171,8 @@ reference — and the **canonical DDL** (TESTS_FORMAT.md, "Canonical DDL") of th
 as ClickHouse reports it after installing `schema/`, on one line (written before 0.1:
 multi-line; comparing formats it again). In the DDL, a literal `${` is written `$${` and
 variables are `${NAME}` placeholders where the statement that defined the object writes
-them (CLI.md "schema refresh"; `schema dump` of a live database: the project rules
-`dump.replace`, CONFIG.md): Kafka broker lists, topic and group prefixes and
+them (CLI.md "schema refresh"; `schema dump` of a live database writes the values, which
+the author turns into placeholders): Kafka broker lists, topic and group prefixes and
 dictionary credentials differ between the machine that generated the lock and
 production. Comparing expands them with the values of the environment checked. An
 entry is rewritten only when its object changed: `schema refresh` keeps the entry and

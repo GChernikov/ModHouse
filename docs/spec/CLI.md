@@ -4,7 +4,7 @@ Status: specification. Each command is marked with the release that introduces i
 
 | Release | Commands / features |
 |---|---|
-| v0.1 | `lint` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default in cluster topology, `--no-lock`) + `unlock`, `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, layer dependencies), `check consistency`, `schema dump`, `diff`, `schema refresh`, `version`; formats `text`, `json` |
+| v0.1 | `lint` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default in cluster topology, `--no-lock`), `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, layer dependencies), `check consistency`, `schema dump`, `diff`, `schema refresh`, `version`; formats `text`, `json` |
 | v0.2 | drift gate (`--allow-drift`), `verify` extra objects and `--ddl`, `test` `--junit` / `--affected`, `affected`, `--module-set`, `init`, `doctor`, formats `markdown` (plan), `gitlab-codequality`, `github` (lint); library hooks and executor middleware |
 
 ---
@@ -146,7 +146,7 @@ result; both are listed in `messages`. It never changes the exit code.
 | `lock_other_major` | schema.lock was written by another major version: its graph was proven there |
 | `lock_taken_over` | the stale lock of another run was taken over |
 | `lock_heartbeat_failed` | the heartbeat of the lock failed once |
-| `lock_release_failed` | the lock was not released within 10 s (Keeper out of reach): another run takes it over after `lock.ttl`, or `modhouse unlock` frees it |
+| `lock_release_failed` | the lock was not released within 10 s (Keeper out of reach): the next run takes it over after `lock.ttl` (MIGRATION_PLAYBOOK.md, "A lock left behind") |
 | `scratch_left_over` | scratch databases of a run that was killed |
 | `graph_workaround` | a reference of the object graph the order works around |
 | `reference_unconfirmed` | a reference the server does not confirm |
@@ -635,8 +635,6 @@ Built-in transforms, in order:
    (ClickHouse keeps macros such as `{uuid}`, `{shard}`, `{replica}` but expands
    `{database}`), with the database name in the path turned back into `{database}`.
    Other engine arguments are kept.
-8. Project rules `dump.replace` (CONFIG.md), applied in order — `schema dump` of a live
-   database only, deprecated (a regular expression guesses which value is a variable).
 
 A live database has no history: a password is written as the server shows it,
 `PASSWORD '[HIDDEN]'`, which rule `hidden_secret` refuses until the author writes the
@@ -735,8 +733,7 @@ file:
   where the statement does not write it fails the refresh (exit 2, `ProvenanceError`):
   the placeholder could be in either place. A password stays `'[HIDDEN]'` in the lock;
 - **`ALTER`ed after its definition, `CREATE … AS other`, `CREATE TABLE … AS SELECT`, or
-  without a definition in the history**: dumped (built-in transforms above, without
-  `dump.replace`; the Keeper arguments of a replicated engine as the definition wrote
+  without a definition in the history**: dumped (the built-in transforms above; the Keeper arguments of a replicated engine as the definition wrote
   them, transform 7; what the server does not keep comes from the definition: `EMPTY`
   of a materialized view, and the settings of a query in the `SETTINGS` of a `CREATE
   TABLE`, such as `allow_suspicious_low_cardinality_types`, without which the table
@@ -873,12 +870,3 @@ modhouse version
 
 Prints the version of the binary (`dev` for a build without release metadata); JSON
 `{version}`.
-
-## unlock — v0.1
-
-```
-modhouse unlock
-```
-
-Deletes the lock row unconditionally (after a crashed run). Prints the removed owner;
-JSON `{owner}`, empty when the lock was free.

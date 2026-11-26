@@ -35,8 +35,6 @@ environment when the file is loaded. Users choose their own env names.
 - Undefined env variable → error at load time.
 - Expansion happens once, on load; it is separate from SQL variable substitution
   (`vars`, below).
-- Exception: `dump.replace[].replacement` is not expanded; its `${VAR}` are the SQL
-  placeholders that `schema dump` writes.
 - A value that becomes `true` / `false` or a number after expansion fills boolean and
   numeric settings, e.g. `allow_rollback: "${MODHOUSE_ALLOW_ROLLBACK}"`.
 
@@ -143,9 +141,6 @@ rules:                   # optional; per rule: its level, and its parameters if 
     level: warning
     scope: raw
 
-module_sets:             # v0.2; an error when set in v0.1 (--module list, may be built from env)
-  <set_name>: [module]
-
 allow_rollback: bool     # default false; enables `rollback` / `reapply` (v0.1).
                          # Typically from env per environment, e.g. "${MODHOUSE_ALLOW_ROLLBACK}";
                          # the consuming project decides per environment.
@@ -177,22 +172,9 @@ adopt:
                          # the aliases of the migrations (MODULE_FORMAT.md, "Aliases";
                          # CLI.md, "adopt")
 
-verify:
-  ignore: [string]       # glob patterns of objects never reported as extra (v0.2; an
-                         # error when set in v0.1)
-
 dump:
-  replace:               # deprecated; project-specific rewrites of `schema dump` of a live
-                         # database, applied in order after built-ins and to the DDL of
-                         # schema.lock (MODULE_FORMAT.md); schema refresh ignores them:
-                         # placeholders come from the statements that defined the objects
-                         # (CLI.md, "schema refresh")
-    - pattern: string    # Go regular expression
-      replacement: string  # may contain ${VAR} and $1-style groups
   database_var: string   # optional, e.g. CLICKHOUSE_DB; replaces the database name inside
                          # string literals (dictionary DB '...', qualified names in queries)
-  # vars: removed (an error): schema refresh keeps unchanged files verbatim and takes
-  # changed objects from the statements that defined them, whatever the values are
   replicated_args: string  # optional; path and replica arguments of replicated engines
                            # in dump (schema refresh: as the defining statement wrote them):
                            # "omit" leaves out those equal to default_replica_path /

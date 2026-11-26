@@ -2,9 +2,7 @@ package ddl
 
 import (
 	"cmp"
-	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -15,40 +13,9 @@ import (
 // that leaves out the path and replica arguments equal to the server's defaults.
 const OmitReplicatedArgs = "omit"
 
-// Rule is a project rewrite rule (dump.replace in modhouse.yaml, deprecated).
-type Rule struct {
-	Pattern     *regexp.Regexp
-	Replacement string // ${NAME} is literal; $1 / ${1} are groups
-}
-
-var placeholderRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
-
-// CompileRule compiles a rewrite rule. In the replacement ${NAME} stays a variable
-// placeholder of the schema file instead of a regexp group reference.
-func CompileRule(pattern, replacement string) (Rule, error) {
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return Rule{}, fmt.Errorf("dump.replace %q: %w", pattern, err)
-	}
-
-	return Rule{Pattern: re, Replacement: placeholderRe.ReplaceAllString(replacement, "$$$${$1}")}, nil
-}
-
-// Replace applies the rules in order.
-func Replace(ddl string, rules []Rule) string {
-	for _, r := range rules {
-		ddl = r.Pattern.ReplaceAllString(ddl, r.Replacement)
-	}
-
-	return ddl
-}
-
-// LockDDL is the DDL of a schema.lock entry (docs/spec/MODULE_FORMAT.md,
-// "schema.lock"): canonical DDL with a literal ${ escaped as $${ and the project rules
-// applied (Dump only). Comparing expands the placeholders with the values of the
-// environment checked.
-func LockDDL(canonical string, rules []Rule) string {
-	return Replace(strings.ReplaceAll(canonical, "${", "$${"), rules)
+// LockDDL is the canonical DDL as an entry of schema.lock: a literal ${ escaped.
+func LockDDL(canonical string) string {
+	return strings.ReplaceAll(canonical, "${", "$${")
 }
 
 // TransformOptions configure Transform.
@@ -79,8 +46,7 @@ type TransformOptions struct {
 	// because a dictionary query does not resolve unqualified names in its DB.
 	DatabaseVar string
 	// Name is the name of the object (the header is found by it).
-	Name  string
-	Rules []Rule
+	Name string
 }
 
 // Transform turns SHOW CREATE output into the content of a schema file
@@ -92,7 +58,6 @@ func Transform(raw string, o TransformOptions) string {
 	ddl := strings.ReplaceAll(strings.TrimSpace(raw), "${", "$${")
 	ddl = transformTokens(ddl, o)
 	ddl = header(ddl, o.Name, o.OnCluster)
-	ddl = Replace(ddl, o.Rules)
 
 	return ddl + ";\n"
 }

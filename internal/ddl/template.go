@@ -66,7 +66,7 @@ func TemplateAll(ctx context.Context, k *Canonicalizer, target string, stmts []s
 		if err != nil {
 			return "", err
 		}
-		marked, canonical = append(marked, m), append(canonical, LockDDL(c, nil))
+		marked, canonical = append(marked, m), append(canonical, LockDDL(c))
 	}
 
 	return place(target, marked, canonical)
@@ -250,7 +250,7 @@ func markedLiteral(toks []sqlfile.Token, i int, lookup envsub.Lookup, isVar func
 		return "", "", nil // the entry keeps what the server shows
 	}
 
-	return LockDDL(sqlfile.Unquote(n), nil), phs[j].Name, nil
+	return LockDDL(sqlfile.Unquote(n)), phs[j].Name, nil
 }
 
 // alterCommands returns the tokens of the commands of an ALTER TABLE, without its header

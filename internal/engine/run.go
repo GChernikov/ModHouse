@@ -264,7 +264,7 @@ func (r *run) locked(ctx context.Context, fn func(ctx context.Context) error) er
 	defer cancel()
 	if rerr := l.Release(rctx); rerr != nil {
 		errcode.Warning(ctx, r.e.opts.logger, "lock_release_failed", "the lock was not released: "+
-			"another run takes it over after its TTL, or modhouse unlock", "ttl", cfg.TTL, "error", rerr)
+			"the next run takes it over after its TTL", "ttl", cfg.TTL, "error", rerr)
 	}
 
 	return err

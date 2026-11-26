@@ -332,35 +332,6 @@ func (a *app) statusCommand() *cobra.Command {
 	return cmd
 }
 
-func (a *app) unlockCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "unlock",
-		Short: "Delete the lock row unconditionally (after a crashed run)",
-		Args:  cobra.NoArgs,
-		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
-			owner, err := eng.Unlock(cmd.Context())
-			if err != nil {
-				return err
-			}
-			res := unlockResult{owner}
-			a.output(res, func(w io.Writer) {
-				if owner == "" {
-					fprintf(w, "the lock was free\n")
-				} else {
-					fprintf(w, "removed the lock of %s\n", owner)
-				}
-			})
-
-			return nil
-		}),
-	}
-}
-
-// unlockResult is the result of unlock.
-type unlockResult struct {
-	Owner string `json:"owner"` // of the removed lock; empty: the lock was free
-}
-
 func parseVersion(s string) (int64, error) {
 	v, err := strconv.ParseInt(s, 10, 64)
 	if err != nil || v <= 0 {

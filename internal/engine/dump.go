@@ -195,10 +195,10 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			}
 			f.Content, lo.DDL = []byte(content), entry
 		default:
-			o := e.transformOptions(t.Name, db, k.Objects, cluster, e.opts.dumpRules)
+			o := e.transformOptions(t.Name, db, k.Objects, cluster)
 			o.DefaultReplicaPath, o.DefaultReplicaName = defaults.Path, defaults.Name
 			content := ddl.Transform(raw[t.Name], o)
-			f.Content, lo.DDL = []byte(content), ddl.LockDDL(canonical, e.opts.dumpRules)
+			f.Content, lo.DDL = []byte(content), ddl.LockDDL(canonical)
 		}
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo
@@ -220,11 +220,11 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	cluster string,
 ) (string, string, error) {
 	k := facts.k
-	content, entry, err := pv.fromHistory(ctx, k, module, name, ddl.LockDDL(canonical, nil), cluster)
+	content, entry, err := pv.fromHistory(ctx, k, module, name, ddl.LockDDL(canonical), cluster)
 	if err != nil || content != "" {
 		return content, entry, err
 	}
-	o := e.transformOptions(name, k.DB, k.Objects, cluster, nil)
+	o := e.transformOptions(name, k.DB, k.Objects, cluster)
 	o.DefaultReplicaPath, o.DefaultReplicaName = facts.defaults.Path, facts.defaults.Name
 	content, err = pv.serverFile(ctx, k, module, name, raw, o)
 
@@ -257,13 +257,12 @@ func (e *Engine) dumpCluster(kind, engine string) string {
 	return ""
 }
 
-func (e *Engine) transformOptions(name, db string, objects map[string]bool, cluster string, rules []ddl.Rule,
-) ddl.TransformOptions {
+func (e *Engine) transformOptions(name, db string, objects map[string]bool, cluster string) ddl.TransformOptions {
 	dc := e.opts.dump
 
 	return ddl.TransformOptions{
 		DB: db, Objects: objects, Name: name, OnCluster: cluster, ReplicatedArgs: dc.ReplicatedArgs,
-		DatabaseVar: dc.DatabaseVar, Rules: rules,
+		DatabaseVar: dc.DatabaseVar,
 	}
 }
 

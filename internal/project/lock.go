@@ -55,7 +55,7 @@ type LockObject struct {
 	// state per key.
 	PicksRows bool `yaml:"picks_rows,omitempty"`
 	// DDL is the canonical DDL; variables (from sentinel values, the sources of the
-	// object) and dump.replace rules are ${NAME} placeholders, a literal ${ is written $${.
+	// object) are ${NAME} placeholders, a literal ${ is written $${.
 	DDL string `yaml:"ddl"`
 }
 

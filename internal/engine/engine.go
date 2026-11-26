@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/graph"
 	"github.com/gchernikov/modhouse/internal/loader"
 	"github.com/gchernikov/modhouse/internal/project"
@@ -47,13 +46,6 @@ func New(db *sql.DB, fsys fs.FS, opts ...Option) (*Engine, error) {
 	o.ddlSettings = settings
 	if o.topology.Replicated {
 		o.policies = project.ReplicatedPolicies(o.policies)
-	}
-	for _, r := range o.dump.Replace {
-		rule, err := ddl.CompileRule(r.Pattern, r.Replacement)
-		if err != nil {
-			return nil, err
-		}
-		o.dumpRules = append(o.dumpRules, rule)
 	}
 	for _, p := range append(slices.Clone(o.graph.PassiveEngines), o.graph.StreamingEngines...) {
 		if _, err := path.Match(p, ""); err != nil {
