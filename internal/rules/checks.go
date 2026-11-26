@@ -15,8 +15,10 @@ import (
 // (Context.Model): what the server told or confirmed when the lock was written.
 
 // aggregateTarget: a materialized view whose outer query aggregates writes into an
-// aggregating engine: a plain MergeTree keeps one partial row per insert block.
-// Refreshable views are not checked (a refresh reads the whole source).
+// aggregating engine: a plain MergeTree keeps one partial row per insert block. A view
+// that only picks rows (the latest state per key, deduplication) may write into a
+// ReplacingMergeTree, which keeps one row per key. Refreshable views are not checked (a
+// refresh reads the whole source).
 type aggregateTarget struct{}
 
 func (aggregateTarget) Name() string { return "aggregate_target" }
@@ -25,7 +27,11 @@ func (aggregateTarget) Params() map[string]ParamKind {
 	return map[string]ParamKind{"engines": ParamList}
 }
 
-var aggregatingEngines = []string{"*AggregatingMergeTree", "*SummingMergeTree"}
+var (
+	aggregatingEngines = []string{"*AggregatingMergeTree", "*SummingMergeTree"}
+	// replacing keeps one row per key: the target of a view that picks rows.
+	replacing = []string{"*ReplacingMergeTree"}
+)
 
 func (r aggregateTarget) Check(c *Context) []Violation {
 	engines := append(slices.Clone(aggregatingEngines), c.list(r.Name(), "engines", nil)...)
@@ -46,13 +52,19 @@ func (r aggregateTarget) Check(c *Context) []Violation {
 
 			continue
 		}
-		if t.role != "" || t.engine == "Distributed" || matchesAny(engines, t.engine) {
+		if t.role != "" || t.engine == "Distributed" || matchesAny(engines, t.engine) ||
+			n.lock.PicksRows && matchesAny(replacing, t.engine) {
 			continue // a sink or a pass-through, a Distributed table forwarding to the storage
 		}
+		effect := "each insert block becomes partial rows that nothing merges"
+		if matchesAny(replacing, t.engine) {
+			effect = "each insert block becomes partial rows, of which a merge keeps one per key (the view " +
+				"aggregates by more than argMax, max, any or anyLast)"
+		}
 		out = append(out, n.violation(fmt.Sprintf("materialized view %s aggregates (GROUP BY or an aggregate "+
-			"function in its outer query) but writes into %s (engine %s): each insert block becomes partial rows "+
-			"that nothing merges; write into an engine of %s (or add one to rules.aggregate_target.engines)",
-			n.name, t.name, t.engine, strings.Join(engines, ", "))))
+			"function in its outer query) but writes into %s (engine %s): %s; write into an engine of %s "+
+			"(or add one to rules.aggregate_target.engines)",
+			n.name, t.name, t.engine, effect, strings.Join(engines, ", "))))
 	}
 	noteSkipped(c, r.Name(), skipped)
 

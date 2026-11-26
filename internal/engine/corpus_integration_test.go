@@ -26,6 +26,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/check"
 	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/rules"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -409,6 +410,25 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 			t.Fatalf("install of the data control: %v", err)
 		}
 		sameData(t, env, s.name, a, b, control)
+	})
+
+	// 9. the rules: lint of the head against the empty base, every rule at warning but
+	// idempotent_ddl (off for the corpus, above).
+	step("9 lint", func(t *testing.T) {
+		t.Helper()
+		lopts := slices.Clone(copts)
+		for _, r := range rules.All() {
+			if r.Name() != "idempotent_ddl" {
+				lopts = append(lopts, engine.WithRuleLevel(r.Name(), engine.LevelWarning))
+			}
+		}
+		rep, err := testEngine(t, env, a, head, lopts...).Lint(context.Background(), engine.BaseFS(base))
+		if err != nil {
+			t.Fatalf("lint: %v", err)
+		}
+		for _, v := range rep.Violations {
+			t.Logf("FINDING %s %s:%d: %s", v.Rule, v.Path, v.Line, v.Message)
+		}
 	})
 
 	// 8. check consistency from the middle of the history: schema/ written from the first

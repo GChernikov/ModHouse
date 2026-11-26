@@ -52,8 +52,10 @@ type Object struct {
 	// TableFunctions are the table functions it logged.
 	Described      bool
 	TableFunctions []string
-	// Aggregates: a materialized view whose outer query aggregates (MarkAggregates).
-	Aggregates bool
+	// Aggregates: a materialized view whose outer query aggregates (MarkAggregates);
+	// PicksRows: each of its aggregate functions, if any, picks the value of a row
+	// (sqlfile.PicksRows).
+	Aggregates, PicksRows bool
 }
 
 // confirm records that the server confirmed the references to names.
@@ -209,9 +211,9 @@ ORDER BY name`)
 	return g, nil
 }
 
-// MarkAggregates sets Aggregates of every materialized view (not refreshable) whose
-// outer query aggregates, by the aggregate functions and combinators of the server
-// (sqlfile.Aggregates over as_select as the server prints it).
+// MarkAggregates sets Aggregates (and PicksRows) of every materialized view (not
+// refreshable) whose outer query aggregates, by the aggregate functions and combinators
+// of the server (sqlfile.Aggregates over as_select as the server prints it).
 func MarkAggregates(ctx context.Context, c Conn, g *Graph) error {
 	functions := make(map[string]bool)
 	var combinators []string
@@ -232,7 +234,11 @@ func MarkAggregates(ctx context.Context, c Conn, g *Graph) error {
 	}
 	is := sqlfile.AggregateFunctions(functions, combinators)
 	for _, o := range g.Objects {
-		o.Aggregates = o.IsMV() && sqlfile.Aggregates(o.Select, is)
+		a := sqlfile.NoAggregation
+		if o.IsMV() {
+			a = sqlfile.Aggregates(o.Select, is)
+		}
+		o.Aggregates, o.PicksRows = a != sqlfile.NoAggregation, a == sqlfile.PicksRows
 	}
 
 	return nil

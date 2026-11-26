@@ -45,7 +45,8 @@ func TestLockRoundTrip(t *testing.T) {
 		"b_table": {
 			Kind: "table", File: "tables/b_table.sql", Class: "passive", After: map[string]string{"x.y": "dict", "a-view.x": "ref", "c": "engine"},
 			Unconfirmed: []string{"x.y"}, TableFunctions: []string{"numbers", "s3"}, Aggregates: true,
-			DDL: "CREATE TABLE b_table\n(\n    `id` UInt64\n)\nENGINE = Log",
+			PicksRows: true,
+			DDL:       "CREATE TABLE b_table\n(\n    `id` UInt64\n)\nENGINE = Log",
 		},
 		"a-view.x": {Kind: "view", File: "a-view.x.sql", DDL: "CREATE VIEW `a-view.x` AS SELECT ' x '"},
 		"odd":      {Kind: "table", DDL: "CREATE TABLE odd (s String DEFAULT 'a\x01') ENGINE = Log "},
@@ -54,7 +55,7 @@ func TestLockRoundTrip(t *testing.T) {
 	want := "version: 6\nserver_version: \"25.3.1.1\"\nmigration: 20260101000000\nobjects:\n" +
 		"  \"a-view.x\":\n    kind: view\n    file: a-view.x.sql\n    ddl: |-\n      CREATE VIEW `a-view.x` AS SELECT ' x '\n" +
 		"  b_table:\n    kind: table\n    file: tables/b_table.sql\n    class: passive\n    after: {\"a-view.x\": ref, c: engine, \"x.y\": dict}\n" +
-		"    unconfirmed: [\"x.y\"]\n    table_functions: [numbers, s3]\n    aggregates: true\n    ddl: |-\n      CREATE TABLE b_table\n      (\n          `id` UInt64\n      )\n" +
+		"    unconfirmed: [\"x.y\"]\n    table_functions: [numbers, s3]\n    aggregates: true\n    picks_rows: true\n    ddl: |-\n      CREATE TABLE b_table\n      (\n          `id` UInt64\n      )\n" +
 		"      ENGINE = Log\n" +
 		"  odd:\n    kind: table\n    ddl: \"CREATE TABLE odd (s String DEFAULT 'a\\x01') ENGINE = Log \"\n"
 	if string(data) != want {

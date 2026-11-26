@@ -50,6 +50,10 @@ type LockObject struct {
 	// Aggregates is set for a materialized view whose outer query aggregates (a GROUP
 	// BY, or an aggregate function the server lists in system.functions).
 	Aggregates bool `yaml:"aggregates,omitempty"`
+	// PicksRows is set for such a view whose aggregate functions, if any, all pick the
+	// value of a row (argMax, max, any, anyLast): the rows deduplicated or the latest
+	// state per key.
+	PicksRows bool `yaml:"picks_rows,omitempty"`
 	// DDL is the canonical DDL; variables (from sentinel values, the sources of the
 	// object) and dump.replace rules are ${NAME} placeholders, a literal ${ is written $${.
 	DDL string `yaml:"ddl"`
@@ -132,6 +136,9 @@ func (l *Lock) Marshal() []byte {
 		}
 		if o.Aggregates {
 			b.WriteString("    aggregates: true\n")
+		}
+		if o.PicksRows {
+			b.WriteString("    picks_rows: true\n")
 		}
 		fmt.Fprintf(&b, "    ddl:%s\n", block(o.DDL, "      "))
 	}

@@ -250,7 +250,10 @@ reference; the layer rules and the model checks only the confirmed ones (CONFIG.
 parentheses in the query as the server prints it (`as_select`), or a call outside
 parentheses of a function the server lists as aggregate (`system.functions`,
 `is_aggregate`, with the combinators of `system.aggregate_function_combinators`), not a
-window (`OVER`); a subquery or CTE that aggregates does not count.
+window (`OVER`); a subquery or CTE that aggregates does not count. **`picks_rows: true`**
+besides, when every aggregate function of that outer query, if any, picks the value of a
+row (`argMax`, `max`, `any`, `anyLast`): the rows deduplicated or the latest state per
+key.
 
 **Order of a fresh install** ("C", DESIGN.md "Order"), computed from `after` and the
 classes, never stored: modules one by one in `depends_on` order; inside a module its

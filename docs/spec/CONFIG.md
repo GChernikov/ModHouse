@@ -321,7 +321,7 @@ may come from env: `aggregate_target: "${MODHOUSE_MODEL_CHECKS}"`). They read `s
 
 | Rule | Checks | Parameters (default) |
 |---|---|---|
-| `aggregate_target` | an MV whose outer query aggregates (`aggregates` of the lock) writes into an aggregating engine; RMVs, sinks, pass-throughs and Distributed targets are not checked | `engines`: added to `*AggregatingMergeTree`, `*SummingMergeTree` |
+| `aggregate_target` | an MV whose outer query aggregates (`aggregates` of the lock) writes into an aggregating engine, or into a `*ReplacingMergeTree` when it only picks rows (`picks_rows`: the latest state per key, deduplication); RMVs, sinks, pass-throughs and Distributed targets are not checked | `engines`: added to `*AggregatingMergeTree`, `*SummingMergeTree` |
 | `stream_consumed` | a stream that is a source is read by a materialized view | — |
 | `single_writer` | a table (not a sink or pass-through) is the target of at most one view; a deliberate union is allowed by a policy. With `scope: raw` only a raw table: written by a view over a stream, it is written by no other view | `scope`: `all` or `raw` (`all`) |
 | `unread_objects` | a table or dictionary of a layer before the last and not public, not a source, sink or pass-through, is read by something of the project (a confirmed reference; the destination of a `Distributed` or `Buffer` table is read through it); needs a lock in every module | `external`: name patterns read from outside (the application) |

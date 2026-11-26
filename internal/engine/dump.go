@@ -164,7 +164,8 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			Kind: f.Kind, Class: string(classes[t.Name].Class), After: lockAfter(g.Objects[t.Name]),
 		}
 		if o := g.Objects[t.Name]; o != nil {
-			lo.Unconfirmed, lo.TableFunctions, lo.Aggregates = o.Unconfirmed(), o.TableFunctions, o.Aggregates
+			lo.Unconfirmed, lo.TableFunctions = o.Unconfirmed(), o.TableFunctions
+			lo.Aggregates, lo.PicksRows = o.Aggregates, o.PicksRows
 		}
 		sf := schemaFile(m, t.Name)
 		f.Path = t.Name + ".sql"

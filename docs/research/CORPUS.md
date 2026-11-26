@@ -49,9 +49,31 @@ directory), never vendored; the file lists come from the tree of the commit.
    head. The nightly run takes a random cut (`MODHOUSE_CORPUS_RANDOM_CUT=1`, repeated with
    the logged `MODHOUSE_TEST_SEED`); a cut that fails there becomes a fixed one here.
 
+9. **Rules** (H16): `lint --base-ref` of the head against the empty base, every rule at
+   `warning` (the model checks included, without layers), the findings logged
+   (`FINDING <rule> <file>:<line>`) for review; the step fails only when lint cannot run.
+
 The history of a schema was written without the policy of modhouse: rule
-`idempotent_ddl` is off for the corpus (its migrations create without `IF NOT EXISTS`),
-every other rule applies.
+`idempotent_ddl` is off for the corpus (its migrations create without `IF NOT EXISTS`).
+
+### The findings of the rules (review of 2026-11-26, ClickHouse 26.3)
+
+Every finding was read against its SQL. One kind was false and is fixed; the others are
+true, as the rules mean them:
+
+| Rule | Schemas | Verdict |
+|---|---|---|
+| `destructive_change` | Highlight, Laminar, Langfuse, Uptrace | true: the histories drop tables and columns and create tables again (`CREATE OR REPLACE TABLE`) |
+| `non_idempotent_statement` | Highlight, Laminar, Plausible | true: `INSERT … SELECT`, `RENAME` and `EXCHANGE` of the rebuilds of tables, the `schema_migrations` rows of the Ecto dump |
+| `single_writer` | Highlight, GitLab, Langfuse | true by the rule: tables written by several views on purpose (the key-value indexes of Highlight); a project allows them by a policy |
+| `naming` | GitLab | true: two tables of the live dump are named `*_tmp` (`naming.forbidden`) |
+| `stream_errors` | Trench | true: its Kafka table does not set `kafka_handle_error_mode` |
+| `on_cluster` | Uptrace, cluster | true: five statements of its migrations have no `?ON_CLUSTER` (four `ALTER … ADD COLUMN`, the `Merge` table `tracing_data`): on a cluster of several shards the other shards miss them; the corpus cluster has one shard, where replication carries the `ALTER` |
+| `aggregate_target` | GitLab | **false, fixed**: three views keep the latest state per key (`GROUP BY` with `argMax`, `max`) in a `ReplacingMergeTree`, which keeps one row per key; the lock now records `picks_rows` and the rule accepts a `*ReplacingMergeTree` target for such a view |
+
+`examples/shop` and `examples/starter` with every rule at `warning`: `public_documented`
+and `public_tested` on their public objects, true (the examples turn on only the rules
+they pass).
 
 ## Schemas
 
