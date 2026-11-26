@@ -203,7 +203,7 @@ func (s *Store) AcquireLock(ctx context.Context, owner string, cfg LockConfig) (
 // strict runs a statement on the lock table in KeeperMap's strict mode: an insert fails
 // when the row exists, an ALTER UPDATE / DELETE when a row it read changed before its
 // write (a version check), so that a takeover, a heartbeat and a release never write
-// over the row of another holder (docs/research/SOURCE_INSIGHTS.md, A1).
+// over the row of another holder (docs/research/SERVER_FACTS.md, A1).
 func strict(ctx context.Context) context.Context {
 	return clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"keeper_map_strict_mode": 1}))
 }

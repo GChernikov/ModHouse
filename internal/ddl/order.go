@@ -42,10 +42,10 @@ type Dropped struct{ Name, Kind string }
 // check_referential_table_dependencies = 1 (and the settings): the server refuses to
 // drop an object while a view, a materialized view or a dictionary of the database
 // depends on it, so objects dropped in the reverse of an order of creation prove that
-// order (docs/research/SOURCE_INSIGHTS.md, "proof of order"). onCluster is " ON CLUSTER
-// '…'" or "". Not SYNC: the refusal comes without it, and nothing is created again
-// under the names; a SYNC drop of a view a stream fires waits until the stream's read
-// ends (14 s for a Kafka table without a broker).
+// order (docs/research/SERVER_FACTS.md, "What the source says about the catalog").
+// onCluster is " ON CLUSTER '…'" or "". Not SYNC: the refusal comes without it, and
+// nothing is created again under the names; a SYNC drop of a view a stream fires waits
+// until the stream's read ends (14 s for a Kafka table without a broker).
 func DropInOrder(ctx context.Context, c Execer, objects []Dropped, onCluster string,
 	settings clickhouse.Settings,
 ) error {

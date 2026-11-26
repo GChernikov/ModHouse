@@ -19,7 +19,7 @@ import (
 // one version of ClickHouse is compared by adopt (CheckSchemaLock, no scratch database)
 // on every other version: equal objects pass, a real difference (a column type) is a
 // diff. Objects with secrets, which one release shows and a later one hides (a Kafka
-// SASL password, credentials in a URL, s3 keys: docs/research/SOURCE_INSIGHTS.md, A4),
+// SASL password, credentials in a URL, s3 keys: docs/research/SERVER_FACTS.md, A4),
 // are equal across releases. MODHOUSE_TEST_CROSS_DSNS lists single servers of different
 // versions (`make test-cross`).
 func TestCrossVersionLock(t *testing.T) {

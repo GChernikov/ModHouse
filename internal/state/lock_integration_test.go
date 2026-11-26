@@ -17,7 +17,7 @@ import (
 // Contenders racing for a stale lock: one takes it over at a time — the delete of the
 // stale row, the heartbeat and the release run in KeeperMap's strict mode, so that a
 // contender that read the stale row never deletes the row of the run that took it
-// first (docs/research/SOURCE_INSIGHTS.md, A1).
+// first (docs/research/SERVER_FACTS.md, A1).
 func TestStaleLockRace(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)

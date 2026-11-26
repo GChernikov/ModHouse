@@ -651,7 +651,7 @@ Verified on 24.8 / 25.3 / 25.8 / 26.10 ([SERVER_FACTS.md](research/SERVER_FACTS.
   `system.replicas`.
 
 ---
-- The probes of H10 (2026-11-09, SERVER_FACTS "Addendum (2026-11-09)"): the server reads
+- The probes of H10 (2026-11-09, SERVER_FACTS "The probes of H10"): the server reads
   `//` as a comment on every release of the matrix, and goose cuts a statement at a
   line that ends with `;` in a comment or a multi-line literal — the runner executes
   the statements of the lexer, so validation and execution split alike.
@@ -892,9 +892,10 @@ lacks), also for every other command; the settings of the session that differ fr
 their defaults and are not of tier Production are listed with the install, the
 features the schema took from the profile of the test server. The subcommands stay
 for a pipeline that wants its own steps. `clickhouse-local` as a pre-step without a
-server was considered (SOURCE_INSIGHTS E) and not taken: it covers MergeTree, views,
-Kafka tables and `CLICKHOUSE` dictionaries, not `Replicated*` engines nor `ON
-CLUSTER`, and zone 2 needs a server for the install and the tests anyway.
+server was considered (SERVER_FACTS, "What the source says about releases and tests")
+and not taken: it covers MergeTree, views, Kafka tables and `CLICKHOUSE` dictionaries,
+not `Replicated*` engines nor `ON CLUSTER`, and zone 2 needs a server for the install
+and the tests anyway.
 
 **The bridge:** the library CI runs zone 2 exactly as a user does — `modhouse check` on
 `examples/shop` (`make ci-project`, job `project: examples`: the binary with the
@@ -903,7 +904,8 @@ two-replica cluster of the matrix) and on `examples/starter` (one server; its e2
 runs the walkthrough of its README as it is); every check of
 zones 2 and 3 is exercised there. Run zone 2 on the ClickHouse release of production,
 and on the target release before an upgrade: newer releases refuse some `CREATE`s older
-ones accepted (SOURCE_INSIGHTS E; the corpus met it: umami on 26.8).
+ones accepted (SERVER_FACTS, "What the source says about releases and tests"; the
+corpus met it: umami on 26.8).
 
 Results in the consuming repository: the JSON document is the one machine format; a
 pipeline turns its `messages` into GitLab Code Quality or GitHub annotations with `jq`

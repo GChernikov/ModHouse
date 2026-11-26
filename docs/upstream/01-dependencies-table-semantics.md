@@ -187,7 +187,7 @@ The issue must also cover:
 - **Grants.** On master the `dependencies_*` arrays are filtered by grants
   (`StorageSystemTables.cpp`, test `05055_…`). The new table should do the same, and
   document that a missing edge may be a missing grant.
-- **Not tracked today**, said explicitly (SOURCE_INSIGHTS of modhouse, from
+- **Not tracked today**, said explicitly (SERVER_FACTS of modhouse, from
   `DDLDependencyVisitor.cpp`):
   - `Merge` / `merge()`;
   - RMV `DEPENDS ON` in the referential graph;

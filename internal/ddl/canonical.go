@@ -19,8 +19,9 @@ func Format(ctx context.Context, c Conn, ddl string) (string, error) {
 
 // formatLine returns ddl as the server formats it on one line (formatQuerySingleLine)
 // with readSettings: the only form whose format → parse → format the server asserts
-// (docs/research/SOURCE_INSIGHTS.md, B). The formatter of one server gives the same text
-// for the same object whatever version printed it.
+// (docs/research/SERVER_FACTS.md, "What the source says about the text of DDL"). The
+// formatter of one server gives the same text for the same object whatever version
+// printed it.
 func formatLine(ctx context.Context, c Conn, ddl string) (string, error) {
 	return format(ctx, c, "formatQuerySingleLine", ddl)
 }

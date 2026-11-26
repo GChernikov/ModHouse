@@ -215,7 +215,7 @@ func TestInstallFreshThenNoop(t *testing.T) {
 
 // The statements run are those validation sees (the lexer): a ; at the end of a line in a
 // // or # comment, a /* */ comment or a multi-line literal does not end the statement,
-// and two statements on a line run as two (docs/research/SOURCE_INSIGHTS.md, A3).
+// and two statements on a line run as two (docs/research/SERVER_FACTS.md, A3).
 func TestStatementsAsTheLexerSplitsThem(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -879,7 +879,7 @@ func concurrentInstall(t *testing.T, opts []engine.Option, setup func(*fixture),
 
 // An ALTER ON CLUSTER of a Replicated table runs on one replica and reaches the other by
 // replication: modhouse waits for every replica (alter_sync = 2), so replica 2 has the
-// column when the migration is done (docs/research/SOURCE_INSIGHTS.md, A2).
+// column when the migration is done (docs/research/SERVER_FACTS.md, A2).
 func TestOnClusterAlterReachesEveryReplica(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

@@ -7,8 +7,8 @@ import (
 )
 
 // hints explain the errors of the server a check of a project meets on its test server
-// by their code (docs/research/SOURCE_INSIGHTS.md, E): what the server lacks, not what
-// the schema does wrong.
+// by their code (docs/research/SERVER_FACTS.md, "What the source says about releases
+// and tests"): what the server lacks, not what the schema does wrong.
 var hints = map[int32]string{
 	56: "the server has no such table engine: removed in a newer release (LIVE VIEW, WINDOW VIEW) or " +
 		"not built in; run the checks on the version of production",

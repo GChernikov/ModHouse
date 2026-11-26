@@ -85,7 +85,7 @@ func render(lines []line) string {
 	return strings.TrimSuffix(out.String(), "\n")
 }
 
-// NullableFact explains a difference of Nullable only (docs/research/SOURCE_INSIGHTS.md,
+// NullableFact explains a difference of Nullable only (docs/research/SERVER_FACTS.md,
 // A5).
 const NullableFact = "the columns differ in Nullable only: with data_type_default_nullable in the profile, " +
 	"CREATE makes a column without NULL / NOT NULL Nullable and ALTER ADD / MODIFY COLUMN does not before " +

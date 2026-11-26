@@ -181,7 +181,7 @@ const (
 //   - on a cluster, alter_sync = 2: an ALTER ON CLUSTER of a Replicated table runs on one
 //     replica of each shard and reaches the others by replication, so "finished on every
 //     host" means every replica has the change only when the initiator waits for all
-//     (docs/research/SOURCE_INSIGHTS.md, A2). Mutations stay asynchronous: a synchronous
+//     (docs/research/SERVER_FACTS.md, A2). Mutations stay asynchronous: a synchronous
 //     one would hold the distributed DDL queue of the cluster until it ends on every
 //     replica (a migration that needs its result sets mutations_sync itself).
 //

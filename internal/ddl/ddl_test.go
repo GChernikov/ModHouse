@@ -691,7 +691,7 @@ func TestFlowBehindDistributed(t *testing.T) {
 }
 
 // A literal with [HIDDEN] matches a literal equal to it with each [HIDDEN] as any text:
-// a secret one release shows and another hides (docs/research/SOURCE_INSIGHTS.md, A4).
+// a secret one release shows and another hides (docs/research/SERVER_FACTS.md, A4).
 func TestSameUnhides(t *testing.T) {
 	k := &Canonicalizer{}
 	kafka := func(pw string) string {

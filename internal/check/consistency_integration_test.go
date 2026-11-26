@@ -308,7 +308,7 @@ func TestRefreshSeveralModules(t *testing.T) {
 // With data_type_default_nullable in the profile, CREATE makes a column without NULL /
 // NOT NULL Nullable and ALTER ADD COLUMN does not before 26.10: the upgrade path and a
 // fresh install differ, the proof of schema refresh and the report of check consistency
-// name it a fact of the server (docs/research/SOURCE_INSIGHTS.md, A5).
+// name it a fact of the server (docs/research/SERVER_FACTS.md, A5).
 func TestConsistencyNullableProfile(t *testing.T) {
 	t.Parallel()
 	c := newConsistencyEnv(t)

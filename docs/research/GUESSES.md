@@ -112,7 +112,7 @@ the server-config matrix, the mutation tests and the corpus).
 
 ### Found by the ClickHouse source (2026-11-09)
 
-From [SOURCE_INSIGHTS.md](SOURCE_INSIGHTS.md), section A; code references to commit `5bb2f75`.
+From [SERVER_FACTS.md](SERVER_FACTS.md), section 7; code references to commit `5bb2f75`.
 #56 was found by the `odd` server config while H10 was tested.
 
 | # | Guess | Where | What breaks | Class | Stage | Status |

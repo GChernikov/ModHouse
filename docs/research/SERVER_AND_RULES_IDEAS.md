@@ -110,8 +110,8 @@ built in. To decide per item: built in / example of an own rule / not taken.
   and tests exactly the model.
 - **Round trip of `Down`.** `Up → Down` gives `schema(REF)`, `Down → Up` gives HEAD again.
 - **Metadata-only or rewrite.** Run each `ALTER` in the scratch install with
-  `allow_non_metadata_alters = 0` (SOURCE_INSIGHTS, D). `plan` and CI show which
-  statements rewrite data; a pair to "Size in `plan`".
+  `allow_non_metadata_alters = 0` (SERVER_FACTS, "What the source says about applying
+  DDL"). `plan` and CI show which statements rewrite data; a pair to "Size in `plan`".
 - **Server version of CI equals production:** a warning when CI runs a release other
   than the one configured for production.
 - **Breaking changes of public objects:** a column removed, renamed or retyped in a
@@ -153,7 +153,8 @@ Layers and the first model checks are decided for v0.1 (H15,
   name loads only in the default database of the source user: SERVER_FACTS).
 - **RMVs:**
   - chains through `DEPENDS ON`;
-  - no MV on the target of a non-`APPEND` RMV (it never fires: SOURCE_INSIGHTS, D);
+  - no MV on the target of a non-`APPEND` RMV (it never fires: SERVER_FACTS, "What the
+    source says about applying DDL");
   - refresh interval consistent with its source.
 - **Data catalog:** `public` objects have a `COMMENT` on the table and on columns.
 

@@ -292,6 +292,36 @@ the scratch install, or a forbidden pattern of the SQL (ROADMAP, "Own rules").
   `test --no-scenarios` runs only the read-only checks.
 - `allow_rollback: true` allows `rollback` and `reapply`.
 
+## Stands: one database each on a shared cluster
+
+A development cluster often holds one database per stand, each with the same schema. One
+project serves them all: a run manages the database of its connection, so a stand is a
+DSN (`MODHOUSE_DSN`, or `${…}` in `connection.dsn`) and its variables.
+
+Kept apart per database by modhouse:
+
+- the journal: the state tables live in the database (STATE_TABLES.md);
+- the lock: its KeeperMap path is `lock.keeper_path_prefix` plus the database, so stands
+  deploy at the same time;
+- the wait for unfinished `ON CLUSTER` DDL: only the entries modhouse sent for this
+  database count, though the queue of the cluster is one.
+
+Kept apart by the project, or the stands collide:
+
+- **The Keeper path of a replicated table.** Two stands that create `t` with the same
+  path fail ("Replica … already exists") or share data. Leave out the arguments
+  (`ReplicatedMergeTree`, with `dump.replicated_args: omit`) so that the server's
+  `default_replica_path` (`/clickhouse/tables/{uuid}/{shard}`) applies, or put
+  `{database}` in the path.
+- **Names of the database inside literals:** the `DB` of a dictionary source, a
+  `Distributed` table, a `QUERY`. Use `currentDatabase()` where the server accepts it,
+  else a variable per stand (`dump.database_var`).
+- **What lives outside the database:** Kafka topics and consumer groups, users, named
+  collections, files of a `FileLog`. A variable per stand (`TOPIC_PREFIX`).
+- **Scratch databases** of `check consistency` and `schema refresh` are created on the
+  same cluster, named `modhouse_scratch_*`, and need `test_environment: true`: run them
+  in CI, not against a stand.
+
 ## Lock
 
 In cluster topology `install`, `adopt`, `rollback` and `reapply` take a lock in
