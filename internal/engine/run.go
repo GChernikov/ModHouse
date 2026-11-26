@@ -139,7 +139,7 @@ func (r *run) prepare(f *File) (string, error) {
 func (r *run) redactor() *sqlfile.Redactor { return &r.e.redact }
 
 // applySettings are set on every statement of user SQL where the server knows them,
-// unless topology settings or a SET of the file say otherwise: an MV must not be
+// unless connection settings or a SET of the file say otherwise: an MV must not be
 // created over a missing TO target or with a SELECT that does not match it.
 var applySettings = map[string]string{"allow_materialized_view_with_bad_select": "0"}
 

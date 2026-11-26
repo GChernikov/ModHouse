@@ -2,7 +2,6 @@ package config
 
 import (
 	"context"
-	"crypto/tls"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -19,7 +18,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
-// ErrNoConnection is returned by Open when neither a DSN nor hosts are configured.
+// ErrNoConnection is returned by Open when no DSN is configured.
 var ErrNoConnection = errcode.New("config_invalid",
 	"no connection: set connection in modhouse.yaml, --dsn or MODHOUSE_DSN")
 
@@ -83,7 +82,7 @@ func (c *Config) Options() []engine.Option {
 
 func (c *Config) topology() engine.Topology {
 	t := engine.Topology{
-		StateEngine: c.Topology.StateEngine, Settings: c.Topology.Settings, DDLQueuePath: c.Topology.DDLQueuePath,
+		StateEngine: c.Topology.StateEngine, Settings: c.Connection.Settings, DDLQueuePath: c.Topology.DDLQueuePath,
 	}
 	switch q := c.Topology.InsertQuorum; {
 	case q == nil:
@@ -143,13 +142,10 @@ func (c *Connection) ClickHouseOptions(database string) (*clickhouse.Options, er
 		if o.Protocol == clickhouse.HTTP {
 			return nil, ErrHTTPDSN
 		}
-	case len(c.Hosts) > 0:
-		o = &clickhouse.Options{
-			Addr: c.Hosts,
-			Auth: clickhouse.Auth{Database: c.Database, Username: c.User, Password: c.Password},
-		}
-		if c.Secure {
-			o.TLS = &tls.Config{InsecureSkipVerify: c.TLSSkipVerify} //nolint:gosec // opt-in by config
+		if u, err := url.Parse(c.DSN); err == nil && c.Password != "" {
+			if _, set := u.User.Password(); !set {
+				o.Auth.Password = c.Password
+			}
 		}
 	default:
 		return nil, ErrNoConnection

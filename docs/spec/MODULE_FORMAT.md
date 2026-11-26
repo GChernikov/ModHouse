@@ -464,14 +464,14 @@ Statements are split as the server reads them (`;` outside literals and comments
 (goose's rule, a line whose last word ends with `;`, would cut a statement at a `;` in
 a comment or a multi-line literal). Each is sent as its text from the first to the last
 token (comments inside kept, those between statements and the `;` left out), one by
-one, each with `topology.settings`, `distributed_ddl_output_mode =
-'throw'` (cluster), unless `topology.settings` sets them `alter_sync = 2` on a cluster (an `ALTER` of a
+one, each with `connection.settings`, `distributed_ddl_output_mode =
+'throw'` (cluster), unless `connection.settings` sets them `alter_sync = 2` on a cluster (an `ALTER` of a
 `Replicated*` table runs on one replica and reaches the others by replication: the
 statement returns when every replica has it; mutations stay asynchronous — a statement
 that needs the result of one sets `mutations_sync` in its `SETTINGS`) and
 `database_atomic_wait_for_drop_and_detach_synchronously = 1` (every `DROP` is `SYNC`: an
 MV dropped and created again under its name keeps its source edge on 25.5), `allow_materialized_view_with_bad_select = 0` where the server
-knows the setting and `topology.settings` does not set it (an MV is not created over a
+knows the setting and `connection.settings` does not set it (an MV is not created over a
 missing `TO` target or with a `SELECT` that does not match it), and the `log_comment`
 marker with the file path (STATE_TABLES.md).
 
@@ -479,7 +479,7 @@ marker with the file path (STATE_TABLES.md).
 rule off, the file fails before anything runs): statements go through a connection
 pool, so a session setting would not reliably reach the following statements and
 would leak into later queries of whatever connection ran it. Use the `SETTINGS`
-clause of the statement or `topology.settings`.
+clause of the statement or `connection.settings`.
 
 ## Ownership summary
 

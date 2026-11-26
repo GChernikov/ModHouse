@@ -80,7 +80,7 @@ func (a *app) diffCommand() *cobra.Command {
 			}
 			open := func(dsn string) (*sql.DB, error) {
 				conn := c.Connection
-				conn.DSN, conn.Hosts = dsn, nil
+				conn.DSN, conn.Password = dsn, "" // the password of the connection is not theirs
 
 				return conn.Open(cmd.Context(), "")
 			}

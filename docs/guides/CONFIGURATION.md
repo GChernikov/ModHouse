@@ -56,30 +56,23 @@ Write `$${` for a literal `${`. Secrets belong in the environment, not in the fi
 
 ## Connection
 
-Give either a DSN or the parts of one:
+A DSN, and the password apart when it is easier than escaping it in a URL:
 
 ```yaml
 connection:
-  dsn: "clickhouse://user:password@ch-1:9000,ch-2:9000/dwh?secure=true"
-```
-
-```yaml
-connection:
-  hosts: ["ch-1:9440", "ch-2:9440"]
-  database: dwh
-  user: "${CH_USER}"
+  dsn: "clickhouse://${CH_USER}@ch-1:9440,ch-2:9440/dwh?secure=true"   # &skip_verify=true: a self-signed certificate
   password: "${CH_PASSWORD}"
-  secure: true                  # TLS; tls_skip_verify for self-signed certificates
 ```
 
 The DSN uses the native protocol, port 9000 (9440 with TLS). `http://` and `https://` are
 refused before connecting: over HTTP the driver does not see a failure of `ON CLUSTER` on
 another host, so a failed migration could be recorded as executed.
 
-`secure`, `tls_skip_verify`, `database`, `user` and `password` apply only together with
-`hosts`. With a `dsn` (also from `--dsn` or `MODHOUSE_DSN`), put them into the DSN.
-`settings` adds ClickHouse settings to the session, e.g.
-`max_execution_time`. `dial_timeout` (default 5s) bounds connecting.
+`password` fills in the password of a DSN that has none, wherever the DSN comes from
+(`--dsn`, `MODHOUSE_DSN` or the file); a DSN with a password keeps it. `settings` are set
+on every query of modhouse, the statements of your SQL included, e.g.
+`distributed_ddl_task_timeout` or `max_execution_time`. `dial_timeout` (default 5s) bounds
+connecting.
 
 `http_url` is the HTTP endpoint the scenarios run over. It logs in with the same user and
 password. It is needed only by a project with scenarios ([TESTING.md](TESTING.md)).
@@ -97,9 +90,10 @@ topology:
   mode: cluster
   cluster: "{cluster}"          # a macro, or the cluster name from remote_servers
   insert_quorum: 2              # replicas that confirm every state write
-  settings:
-    distributed_ddl_task_timeout: "600"
 ```
+
+with `connection.settings: {distributed_ddl_task_timeout: "600"}` for long `ON CLUSTER`
+statements.
 
 What modhouse expects from the cluster:
 
@@ -357,8 +351,15 @@ run waits, takes that lock over and goes on; below it, the next runs fail with
 `lock_conflict` until the lock is older than `ttl`. The age is measured by the clocks of
 the servers (`now64()` of the one that wrote the heartbeat and of the one that reads
 it): keep them synchronized (NTP). A long `ON CLUSTER` statement needs
-`distributed_ddl_task_timeout` above its duration (topology settings, above), or it
+`distributed_ddl_task_timeout` above its duration (`connection.settings`), or it
 ends as `outcome_unknown` while its task keeps running.
+
+Keep the bounds in step: `lock.timeout` above `lock.ttl` (the next run takes over the
+lock of a run that died), `distributed_ddl_task_timeout` above the longest `ON CLUSTER`
+statement and what other stands may queue before it, and the grace period of a pod
+(`terminationGracePeriodSeconds`) at 30 s or more, the time a stopped run takes to
+record its outcome and release the lock. The other bounds are fixed (STATE_TABLES.md,
+"Timeouts").
 
 `--no-lock` skips it for one run. The lock of a run that died is taken over by the next
 run after `ttl`; to free it at once, see the playbook ("A lock left behind"). A single node has no lock by default (`lock.enabled: true` turns it on; it needs

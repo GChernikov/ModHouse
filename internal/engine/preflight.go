@@ -201,7 +201,7 @@ func statementGrants(s sqlfile.Statement, on func(string) string) []server.Grant
 
 // replicatedRequirements adds what a Replicated database checks of a statement
 // (server.Requirements): a refreshable view (with APPEND or not), Keeper arguments of a
-// table unless topology.settings allow them.
+// table unless connection.settings allow them.
 func (r *run) replicatedRequirements(req *server.Requirements, s sqlfile.Statement) {
 	c, ok := sqlfile.ParseCreate(s)
 	if !ok {

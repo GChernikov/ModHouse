@@ -99,8 +99,8 @@ func TestSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.write("password.yaml", "connection:\n  hosts: ['"+server.Host+"']\n  database: '"+r.env.Database()+
-		"'\n  user: default\n  password: "+secret+"\n  dial_timeout: 1s\nmodules_dir: modules\n")
+	r.write("password.yaml", "connection:\n  dsn: 'clickhouse://default@"+server.Host+"/"+r.env.Database()+
+		"'\n  password: "+secret+"\n  dial_timeout: 1s\nmodules_dir: modules\n")
 	runs("config_invalid", a, "--config", "password.yaml", "install")
 
 	// A variable: in a dictionary (the server shows its password as [HIDDEN]) and in

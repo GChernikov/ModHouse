@@ -26,10 +26,10 @@ var (
 	// ErrNoDatabase is returned by operations that need a database when the Engine
 	// was created without one.
 	ErrNoDatabase = errcode.New("unexpected", "no database connection")
-	// ErrOutputModeOverride is returned by New when topology settings change
+	// ErrOutputModeOverride is returned by New when connection settings change
 	// distributed_ddl_output_mode.
 	ErrOutputModeOverride = state.ErrOutputModeOverride
-	// ErrCommentOverride is returned by New when topology settings set log_comment: it
+	// ErrCommentOverride is returned by New when connection settings set log_comment: it
 	// marks the statements of modhouse.
 	ErrCommentOverride = state.ErrCommentOverride
 	// ErrSet is returned for a file with a SET statement when rule no_set is off.

@@ -53,26 +53,24 @@ type Config struct {
 
 // Connection is the connection section.
 type Connection struct {
-	DSN           string            `yaml:"dsn"`
-	Hosts         []string          `yaml:"hosts"`
-	Database      string            `yaml:"database"`
-	User          string            `yaml:"user"`
-	Password      string            `yaml:"password"`
-	Secure        bool              `yaml:"secure"`
-	TLSSkipVerify bool              `yaml:"tls_skip_verify"`
-	Settings      map[string]string `yaml:"settings"`
-	DialTimeout   Duration          `yaml:"dial_timeout"`
-	HTTPURL       string            `yaml:"http_url"` //nolint:tagliatelle // spec name
+	DSN string `yaml:"dsn"`
+	// Password is the password of a DSN that has none (a password a URL would have to
+	// escape); a DSN with a password keeps it.
+	Password string `yaml:"password"`
+	// Settings are set on every query of modhouse: the session, its state writes and the
+	// statements of user SQL (engine Topology.Settings).
+	Settings    map[string]string `yaml:"settings"`
+	DialTimeout Duration          `yaml:"dial_timeout"`
+	HTTPURL     string            `yaml:"http_url"` //nolint:tagliatelle // spec name
 }
 
 // Topology is the topology section.
 type Topology struct {
-	Mode         string            `yaml:"mode"` // single | cluster | replicated
-	Cluster      string            `yaml:"cluster"`
-	StateEngine  string            `yaml:"state_engine"`
-	InsertQuorum *int              `yaml:"insert_quorum"` // nil: replicas of the versions table; 0: off
-	Settings     map[string]string `yaml:"settings"`
-	DDLQueuePath string            `yaml:"ddl_queue_path"`
+	Mode         string `yaml:"mode"` // single | cluster | replicated
+	Cluster      string `yaml:"cluster"`
+	StateEngine  string `yaml:"state_engine"`
+	InsertQuorum *int   `yaml:"insert_quorum"` // nil: replicas of the versions table; 0: off
+	DDLQueuePath string `yaml:"ddl_queue_path"`
 }
 
 // State names the state tables.
@@ -490,9 +488,6 @@ func (c *Config) check() error {
 		errs = append(errs, fmt.Errorf("%w: topology.mode must be single, cluster or replicated, got %q", ErrInvalid,
 			c.Topology.Mode))
 	}
-	if c.Connection.DSN != "" && len(c.Connection.Hosts) > 0 {
-		errs = append(errs, fmt.Errorf("%w: connection: use either dsn or hosts", ErrInvalid))
-	}
 	errs = append(errs, c.checkPolicies()...)
 	errs = append(errs, c.Naming.check()...)
 	errs = append(errs, c.Layers.check()...)
@@ -652,7 +647,7 @@ func (c *Config) ApplyEnv(lookup Lookup) {
 
 // SetDSN replaces the connection target by a DSN; other connection settings are kept.
 func (c *Config) SetDSN(dsn string) {
-	c.Connection.DSN, c.Connection.Hosts = dsn, nil
+	c.Connection.DSN = dsn
 }
 
 // SetModulesDir sets modules_dir given relative to the working directory.

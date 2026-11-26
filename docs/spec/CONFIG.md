@@ -48,15 +48,19 @@ connection:              # required (or --dsn / MODHOUSE_DSN)
                          # before connecting, for every command, --dsn and MODHOUSE_DSN
                          # too: over HTTP the driver reports no failure of ON CLUSTER on
                          # another host, and a canceled query keeps running. The error
-                         # of a DSN that is not a URL never repeats it (the password)
-  # or, instead of dsn (the keys below apply only with hosts):
-  hosts: [string]        # host:port
-  database: string
-  user: string
-  password: string
-  secure: bool           # TLS, default false
-  tls_skip_verify: bool  # default false
-  settings: {string: string}   # ClickHouse settings for the session
+                         # of a DSN that is not a URL never repeats it (the password);
+                         # TLS by ?secure=true, a self-signed certificate by &skip_verify=true
+  password: string       # the password of a DSN that has none (one a URL would have to
+                         # escape); a DSN with a password, an empty one too, keeps it
+  settings: {string: string}   # ClickHouse settings of every query of modhouse: the
+                               # session, state writes, state DDL and every statement of
+                               # user SQL (e.g. distributed_ddl_task_timeout); the output
+                               # mode is fixed to 'throw' on a cluster, 'throw_only_active'
+                               # in replicated mode (STATE_TABLES.md, partial failure);
+                               # alter_sync defaults to 2 on a cluster (every replica) and
+                               # database_atomic_wait_for_drop_and_detach_synchronously to 1
+                               # (MODULE_FORMAT.md); log_comment is reserved (it marks
+                               # modhouse's statements)
   dial_timeout: duration # default 5s; connect + ping
   http_url: string       # optional; HTTP endpoint of the scenarios (TESTS_FORMAT.md);
                          # uses the same user / password (basic auth) and database as above
@@ -73,15 +77,6 @@ topology:
                          # of the server), read for unfinished DDL of the database
                          # (STATE_TABLES.md); default /clickhouse/task_queue/ddl; not
                          # read in replicated mode
-  settings: {string: string}   # per-query settings for state writes, state DDL and every
-                               # statement of user SQL (e.g. distributed_ddl_task_timeout);
-                               # the output mode is fixed to 'throw' on a cluster,
-                               # 'throw_only_active' in replicated mode
-                               # (STATE_TABLES.md, partial failure); alter_sync
-                               # defaults to 2 on a cluster (every replica) and
-                               # database_atomic_wait_for_drop_and_detach_synchronously
-                               # to 1 (MODULE_FORMAT.md); log_comment
-                               # is reserved (it marks modhouse's statements)
 
 state:
   versions_table: string     # default modhouse_versions
@@ -341,11 +336,8 @@ vars:
 
 ```yaml
 connection:
-  hosts: ["ch-1:9000", "ch-2:9000"]
-  database: dwh
-  user: "${CH_USER}"
+  dsn: "clickhouse://${CH_USER}@ch-1:9440,ch-2:9440/dwh?secure=true"
   password: "${CH_PASSWORD}"
-  secure: true
   http_url: "https://ch-1:8443"
 
 topology:
@@ -406,9 +398,7 @@ A folder tag, environment-specific values as variables, and dump rules that keep
 
 ```yaml
 connection:
-  hosts: ["${CLICKHOUSE_HOST}:${CLICKHOUSE_PORT}"]
-  database: "${CLICKHOUSE_DB}"
-  user: "${CLICKHOUSE_USER}"
+  dsn: "clickhouse://${CLICKHOUSE_USER}@${CLICKHOUSE_HOST}:${CLICKHOUSE_PORT}/${CLICKHOUSE_DB}"
   password: "${CLICKHOUSE_PASSWORD}"
 
 topology:

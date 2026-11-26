@@ -600,7 +600,7 @@ RMV that reads local tables of a sharded cluster needs one copy per shard: a pol
   ```
 - These statements, and `SYSTEM REFRESH VIEW`, only work on the server that has the
   RMV. `SYSTEM REFRESH VIEW` has no `ON CLUSTER`. A migration reaches that server only
-  if modhouse connects to it, e.g. as the first host of `connection.hosts`. Otherwise
+  if modhouse connects to it, e.g. as the first host of `connection.dsn`. Otherwise
   recreate the RMV: `DROP TABLE IF EXISTS … ON CLUSTER '{cluster}'` removes it wherever
   it is, and `CREATE MATERIALIZED VIEW IF NOT EXISTS …` without `ON CLUSTER` creates it
   on the connected server. An `APPEND` RMV loses no data that way.

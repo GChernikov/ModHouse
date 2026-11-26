@@ -286,7 +286,7 @@ modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-va
      `create_if_not_exists` (`system.zookeeper_connection.enabled_feature_flags`), a
      `Replicated*MergeTree` with Keeper arguments while
      `database_replicated_allow_replicated_engine_arguments` is 0 (unless
-     `topology.settings` set it); tables of an engine that does not replicate
+     `connection.settings` set it); tables of an engine that does not replicate
      (`system.table_engines`: a sorting key, no replication) are the warning
      `engine_not_replicated`; a read of every replica skips an unreachable one;
    - every macro the run needs exists on every replica (`clusterAllReplicas(<cluster>,

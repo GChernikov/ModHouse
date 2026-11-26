@@ -19,7 +19,7 @@ All state tables live in the connection database. Names are configurable
   per shard, and another shard would see no journal.
 - Engine: `topology.state_engine` (`MergeTree` for single, `ReplicatedMergeTree(...)` for
   cluster; see CONFIG.md). The lock table always uses `KeeperMap`.
-- Writes use `insert_quorum` in cluster topology, plus `topology.settings` (per-query
+- Writes use `insert_quorum` in cluster topology, plus `connection.settings` (per-query
   settings). The quorum is `topology.insert_quorum` when set (`0` turns it off),
   otherwise the number of replicas of the versions table, read once per run from
   `system.replicas.total_replicas` (0 for an engine that is not replicated), a majority
@@ -32,7 +32,7 @@ All state tables live in the connection database. Names are configurable
   section of a migration (none for a schema file) and the number of the statement in
   it, from 1. It shows in `system.query_log` of every host that ran the statement and
   in the queue of distributed DDL (below), which is how a failed run is read back from
-  the server. `tool` stays first. `topology.settings` may not set `log_comment`.
+  the server. `tool` stays first. `connection.settings` may not set `log_comment`.
 - Every write is synchronous (`async_insert = 0`: 26.8 inserts asynchronously by default,
   and an asynchronous insert waited for a replica that did not fetch) and carries a
   unique `insert_deduplication_token`. Replicated tables
@@ -165,7 +165,7 @@ Derived state (what all commands use):
   host fails the migration. An error on any host or `distributed_ddl_task_timeout` = failure of that
   statement (`failed` event); the next statement (e.g. an MV after its target table)
   never starts against a host that has not caught up. The timeout may be raised via
-  `topology.settings`; overriding the output mode is rejected. **Replicated topology:**
+  `connection.settings`; overriding the output mode is rejected. **Replicated topology:**
   `'throw_only_active'`, a statement is done when every active replica has executed it;
   an inactive replica applies the log of the database in its order when it is back
   (SERVER_FACTS, "A Replicated database on two shards"). A replica that has just
@@ -317,3 +317,21 @@ A run that waited for the lock re-plans; if nothing is pending it exits 0 — th
 case for the second and further instances started by one deploy. Waiting longer than
 `lock.timeout` → exit 1 with the current owner; a consuming project that deploys via an
 entrypoint sets `lock.timeout` above its longest expected migration.
+
+## Timeouts
+
+What the configuration sets: `lock.ttl` (2m) and `lock.timeout` (5m),
+`connection.dial_timeout` (5s), `distributed_ddl_task_timeout` in `connection.settings`
+(the server's 180 s by default), `modhouse test --timeout` (10m). The bounds below are
+fixed: each follows from another bound or from the server, so no project has a reason to
+set it.
+
+| Bound | Value | Why |
+|---|---|---|
+| a write of the journal | 30 s | a quorum insert waits for Keeper as long as Keeper does not answer; an event not written in time leaves the outcome unknown ("Unknown outcome") |
+| the `failed` or `unknown` event after an error | 10 s, best effort | the journal may be out of reach too |
+| the release of the lock | 10 s, again every second | with the event above, within the 30 s a pod gets to stop; a lock not released is taken over after `lock.ttl` |
+| the heartbeat of the lock | every `lock.ttl` / 3 | three tries before the lock may be taken over |
+| errors of Keeper reading the queue of distributed DDL | retried for 1 minute | a node removed meanwhile, a Keeper briefly away |
+| the first refresh of a refreshable view in the probe of `schema refresh` | 1 minute | the scratch database is empty; later: `probe_refresh_unfinished` |
+| a scenario of `modhouse test`: the views settling, an HTTP request, the cleanup | 5 min, 5 min, 2 min | within `--timeout` |

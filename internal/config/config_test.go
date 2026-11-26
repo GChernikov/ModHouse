@@ -27,10 +27,9 @@ func env(m map[string]string) config.Lookup {
 func TestParseExpandsEnv(t *testing.T) {
 	data := `
 connection:
-  hosts: ["${CH_HOST}:9000"]
-  user: "${CH_USER}"
-  database: "${CH_USER_TRICKY}"
+  dsn: "clickhouse://${CH_USER}@${CH_HOST}:9000/db"
   password: "$${literal}"
+  settings: {max_execution_time: "${TRICKY}"}
   dial_timeout: 3s
 topology: {mode: cluster, cluster: "{cluster}", insert_quorum: 2}
 allow_rollback: "${ALLOW}"
@@ -49,13 +48,13 @@ x-wrapper:
 `
 	c, err := config.Parse([]byte(data), env(map[string]string{
 		"CH_HOST": "ch-1", "CH_USER": "u", "ALLOW": "true", "TEST_ENV": "false", "EMPTY": "", "PORT": "9000",
-		"LOCK": "false", "CH_USER_TRICKY": "a: b #c", "PAR": "2",
+		"LOCK": "false", "TRICKY": "a: b #c", "PAR": "2",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	switch {
-	case c.Connection.Hosts[0] != "ch-1:9000", c.Connection.User != "u", c.Connection.Password != "${literal}":
+	case c.Connection.DSN != "clickhouse://u@ch-1:9000/db", c.Connection.Password != "${literal}":
 		t.Fatalf("connection %+v", c.Connection)
 	case !c.AllowRollback, c.TestEnvironment:
 		t.Fatalf("allow_rollback %t test_environment %t", c.AllowRollback, c.TestEnvironment)
@@ -70,8 +69,8 @@ x-wrapper:
 	case c.ModulesDir != "modules":
 		t.Fatalf("modules_dir default %q", c.ModulesDir)
 	}
-	if c.Connection.Database != "a: b #c" {
-		t.Fatalf("value with YAML syntax: %q", c.Connection.Database)
+	if v := c.Connection.Settings["max_execution_time"]; v != "a: b #c" {
+		t.Fatalf("value with YAML syntax: %q", v)
 	}
 	if p := c.Policies[0]; p.Match.Engine[0] != "*MergeTree" || p.Tags[0] != "storage" ||
 		c.Groups["kafka"].Tags[0] != "external" {
@@ -93,14 +92,12 @@ func TestParseErrors(t *testing.T) {
 			"topology: {mode: replicated, cluster: c}\npolicies: [{match: {kind: [rmv]}, replicas: one}]",
 			"every object of a Replicated database is on every replica",
 		},
-		"bad lock":     {"lock: {enabled: sometimes}", "auto, true or false"},
-		"bad duration": {"lock: {ttl: 5}", "invalid duration"},
-		"bad var":      {"vars: {lower: x}", "lower"},
-		"module sets":  {"module_sets: {all: [a]}", "module_sets"},
-		"parallel":     {"install: {parallel: -1}", "install.parallel"},
-		"dsn and hosts": {
-			"connection: {dsn: 'clickhouse://h', hosts: [h]}", "either dsn or hosts",
-		},
+		"bad lock":        {"lock: {enabled: sometimes}", "auto, true or false"},
+		"bad duration":    {"lock: {ttl: 5}", "invalid duration"},
+		"bad var":         {"vars: {lower: x}", "lower"},
+		"module sets":     {"module_sets: {all: [a]}", "module_sets"},
+		"parallel":        {"install: {parallel: -1}", "install.parallel"},
+		"hosts":           {"connection: {hosts: [h]}", "hosts"},
 		"bad replicas":    {"policies: [{match: {kind: [rmv]}, replicas: two}]", "replicas"},
 		"bad kind":        {"policies: [{match: {kind: [source]}, tags: [x]}]", `unknown kind "source"`},
 		"bad engine":      {"policies: [{match: {engine: ['[']}, tags: [x]}]", "engine pattern"},
@@ -213,6 +210,23 @@ func TestLoadPathsAndEnv(t *testing.T) {
 
 // The error of a DSN that is not a URL is config_invalid and does not repeat it: url.Parse
 // quotes the whole URL, the password included.
+// connection.password is the password of a DSN without one; a DSN with a password, an
+// empty one included, keeps it (flags > environment > file).
+func TestPasswordOfDSN(t *testing.T) {
+	for dsn, want := range map[string]string{
+		"clickhouse://u@h:9000/db":       "file",
+		"clickhouse://h:9000/db":         "file",
+		"clickhouse://u:url@h:9000/db":   "url",
+		"clickhouse://u:@h:9000/db":      "",
+		"clickhouse://u:a%40b@h:9000/db": "a@b",
+	} {
+		o, err := (&config.Connection{DSN: dsn, Password: "file"}).ClickHouseOptions("")
+		if err != nil || o.Auth.Password != want {
+			t.Errorf("%s: password %q, %v; want %q", dsn, o.Auth.Password, err, want)
+		}
+	}
+}
+
 func TestDSNErrorHidesPassword(t *testing.T) {
 	for _, dsn := range []string{
 		"clickhouse://u:s3cret@h:bad/db",
