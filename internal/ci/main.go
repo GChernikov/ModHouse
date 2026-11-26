@@ -12,6 +12,7 @@
 //	local         [-group G] [-jobs N] [flags]   a group: commit (default) or full
 //	matrix        -group commit|full             the matrix of a workflow, as JSON
 //	cover         [-version V]                   coverage of every test into coverage.out
+//	deadcode                                     fails on a function nothing calls, not even a test
 //
 // Env flags: -version (default 26.8), -topology single|cluster (default single),
 // -config odd|eager, -offset N (host ports shifted by N), -suffix S (compose project).
@@ -51,8 +52,8 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: go run ./internal/ci <up|down|test|env|examples|cross|local|matrix|cover> [flags]",
-			errUsage)
+		return fmt.Errorf("%w: go run ./internal/ci "+
+			"<up|down|test|env|examples|cross|local|matrix|cover|deadcode> [flags]", errUsage)
 	}
 	root, err := repoRoot()
 	if err != nil {
@@ -118,6 +119,8 @@ func run(ctx context.Context, args []string) error {
 		}
 
 		return r.Cover(ctx, *version)
+	case "deadcode":
+		return r.Deadcode(ctx)
 	default:
 		return fmt.Errorf("%w: unknown command %q", errUsage, cmd)
 	}

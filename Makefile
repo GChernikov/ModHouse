@@ -29,6 +29,7 @@ deps:
 	$(V)go mod tidy
 lint:
 	$(V)golangci-lint run
+	$(V)$(CI) deadcode
 test:
 	$(V)go test -race ./...
 snapshot:

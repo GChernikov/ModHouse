@@ -51,6 +51,7 @@ jobs:
       - uses: golangci/golangci-lint-action@v8
         with:
           version: v2.11.3
+      - run: go run ./internal/ci deadcode
 
   unit:
     name: "library: unit"

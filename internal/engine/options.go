@@ -194,11 +194,6 @@ func WithLogger(l *slog.Logger) Option { return func(o *options) { o.logger = l 
 // has no name (an fs.FS root has no directory name). Default "main".
 func WithRootModuleName(name string) Option { return func(o *options) { o.rootName = name } }
 
-// WithStateTables sets the state table names; empty names keep the defaults.
-func WithStateTables(t StateTables) Option {
-	return func(o *options) { o.tables = t.WithDefaults() }
-}
-
 // WithLock configures the Keeper lock; zero durations and an empty prefix keep the
 // defaults.
 func WithLock(c LockConfig) Option {
