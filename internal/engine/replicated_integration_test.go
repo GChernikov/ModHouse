@@ -5,6 +5,7 @@ package engine_test
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,10 +29,21 @@ func replicatedEnv(t *testing.T) chtest.Env {
 	return env
 }
 
+// keeperCreatesIfNotExists reports whether the Keeper of the server has the feature flag
+// a refreshable view in a Replicated database needs (on by default from 26.x; SERVER_FACTS,
+// "A Replicated database on two shards").
+func keeperCreatesIfNotExists(t *testing.T, env chtest.Env) bool {
+	t.Helper()
+	flags := chtest.Strings(t, chtest.Open(t, env), "SELECT arrayJoin(enabled_feature_flags) FROM system.zookeeper_connection")
+
+	return slices.Contains(flags, "CREATE_IF_NOT_EXISTS")
+}
+
 // replicatedFS is module g: a table, a materialized view into a summing table, an
-// APPEND refreshable view and a view, without ON CLUSTER and Keeper arguments; with
-// country, also the migration that adds the column.
-func replicatedFS(env chtest.Env, country bool) fstest.MapFS {
+// APPEND refreshable view (when Keeper has the flag it needs) and a view, without ON
+// CLUSTER and Keeper arguments; with country, also the migration that adds the column.
+func replicatedFS(t *testing.T, env chtest.Env, country bool) fstest.MapFS {
+	t.Helper()
 	events := "CREATE TABLE IF NOT EXISTS events (id UInt64, at DateTime) ENGINE = @replicated(events) ORDER BY id"
 	if country {
 		events = "CREATE TABLE IF NOT EXISTS events (id UInt64, at DateTime, country String) " +
@@ -47,6 +59,9 @@ func replicatedFS(env chtest.Env, country bool) fstest.MapFS {
 			"TO snapshots AS SELECT count() AS n FROM events",
 		"v_events.sql": "CREATE VIEW IF NOT EXISTS v_events AS SELECT id FROM events",
 	})
+	if !keeperCreatesIfNotExists(t, env) {
+		delete(fsys, "g/schema/rmv_snapshots.sql")
+	}
 	fsys["g/migrations/20260101000000_init.sql"] = file("-- +goose Up\nSELECT 1;\n")
 	if country {
 		fsys["g/migrations/20260201000000_country.sql"] = file("-- +goose Up\n" +
@@ -97,8 +112,8 @@ func TestReplicatedCycle(t *testing.T) {
 	env := replicatedEnv(t)
 	dbEnv, db := chtest.NewDatabase(t, env)
 	name := dbEnv.Database()
-	v1 := shopLocks(t, env, replicatedFS(env, false))
-	v2 := shopLocks(t, env, replicatedFS(env, true))
+	v1 := shopLocks(t, env, replicatedFS(t, env, false))
+	v2 := shopLocks(t, env, replicatedFS(t, env, true))
 	replica := func(i int) *engine.Engine {
 		t.Helper()
 
@@ -177,6 +192,16 @@ func TestReplicatedRefusals(t *testing.T) {
 			"g/schema/rmv.sql": file("CREATE MATERIALIZED VIEW IF NOT EXISTS rmv REFRESH EVERY 1 HOUR TO snap " +
 				"AS SELECT 1 AS n"),
 		}, "without APPEND in a Replicated database of 2 shards")
+	})
+	t.Run("refreshable view without the Keeper flag", func(t *testing.T) {
+		if keeperCreatesIfNotExists(t, env) {
+			t.Skip("Keeper has the flag create_if_not_exists (26.x)")
+		}
+		preflight(t, chtest.Database(t, env), fstest.MapFS{
+			"g/schema/snap.sql": file("CREATE TABLE IF NOT EXISTS snap (n UInt64) ENGINE = ReplicatedMergeTree ORDER BY n"),
+			"g/schema/rmv.sql": file("CREATE MATERIALIZED VIEW IF NOT EXISTS rmv REFRESH EVERY 1 HOUR APPEND TO snap " +
+				"AS SELECT 1 AS n"),
+		}, "need the Keeper feature flag create_if_not_exists")
 	})
 	t.Run("Keeper arguments", func(t *testing.T) {
 		preflight(t, chtest.Database(t, env), fstest.MapFS{"g/schema/t.sql": file("CREATE TABLE IF NOT EXISTS t " +

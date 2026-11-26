@@ -1015,3 +1015,7 @@ answers nothing), `TestFaults` (`e2e/fault_e2e_test.go`).
   server restarts) and a lock left behind is taken over after `lock.ttl`.
 - **A canceled `SELECT sleep(3)`** stays in `system.processes` until its sleep ends: the
   cancel of the client does not interrupt it.
+- **The replicated topology on 25.5** (no Keeper flag `create_if_not_exists` by
+  default): the suites of the replicated topology run there too (group `full`), the
+  refreshable view left out of their schema and refused by preflight
+  (`TestReplicatedRefusals`, "refreshable view without the Keeper flag").

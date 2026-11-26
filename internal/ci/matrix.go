@@ -38,9 +38,14 @@ var (
 		{Version: "26.10", Topology: topoSingle},
 	}
 	// replicatedEnvs are the environments of the replicated topology (a database with
-	// engine Replicated on two shards of two replicas): the latest stable and the LTS
-	// the corpus schema written for it installs on (GitLab: 26.8+ refuses it).
-	replicatedEnvs = []Env{{Version: "26.3", Topology: topoReplicated}, {Version: "26.10", Topology: topoReplicated}}
+	// engine Replicated on two shards of two replicas): the LTS the corpus schema written
+	// for it installs on (GitLab: 26.8+ refuses it), the latest stable, and the oldest
+	// supported release, whose Keeper lacks the flag a refreshable view needs.
+	replicatedEnvs = []Env{
+		{Version: "26.3", Topology: topoReplicated},
+		{Version: "26.10", Topology: topoReplicated},
+		{Version: "25.5", Topology: topoReplicated},
+	}
 	// nightlyCross are the sets of releases of the nightly cross-version test.
 	nightlyCross = [][]string{{"25.5", "25.8", "26.9"}, {"25.5", "26.10", "head"}}
 )

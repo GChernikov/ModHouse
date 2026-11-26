@@ -24,8 +24,8 @@ func TestReplicaDown(t *testing.T) {
 	}
 	dbEnv, db := chtest.NewDatabase(t, env)
 	name := dbEnv.Database()
-	v1 := shopLocks(t, env, replicatedFS(env, false))
-	v2 := shopLocks(t, env, replicatedFS(env, true))
+	v1 := shopLocks(t, env, replicatedFS(t, env, false))
+	v2 := shopLocks(t, env, replicatedFS(t, env, true))
 	install(t, testEngine(t, env, db, v1))
 
 	run(t, compose+" stop -t 1 ch4")
