@@ -177,8 +177,9 @@ Derived state (what all commands use):
   (`QUERY_WAS_CANCELLED`, 394), the server lost Keeper while running it
   (`KEEPER_EXCEPTION`, 999) or could not reach another server it needed
   (`ALL_CONNECTION_TRIES_FAILED`, 279: a part may have reached the others), or the statements ran and the journal did not take their
-  event (a write of the journal waits at most 30 s: a quorum insert waits for Keeper as
-  long as Keeper does not answer). A client that lives writes an `unknown` event (best effort, at most 10 s: the
+  event (a write of the journal under the lock waits as long as the lock holds — a quorum
+  insert waits for the slowest replica, and for Keeper as long as Keeper does not answer
+  — and at most 30 s without a lock: "Timeouts"). A client that lives writes an `unknown` event (best effort, at most 10 s: the
   journal may be out of reach too), never `failed`, unless it lost the lock: a run that
   lost the lock writes nothing to the journal, which the run that took the lock over
   holds (the event is still a step of its report); the migration is still pending and
@@ -328,7 +329,7 @@ set it.
 
 | Bound | Value | Why |
 |---|---|---|
-| a write of the journal | 30 s | a quorum insert waits for Keeper as long as Keeper does not answer; an event not written in time leaves the outcome unknown ("Unknown outcome") |
+| a write of the journal | as long as the lock holds; 30 s without a lock | a quorum insert waits for the slowest replica, which may lag for minutes while Keeper answers (no reason to give up then), and for Keeper as long as it does not answer (the lock stops holding after `lock.ttl` without a heartbeat); an event not written leaves the outcome unknown ("Unknown outcome") |
 | the `failed` or `unknown` event after an error | 10 s, best effort | the journal may be out of reach too |
 | the release of the lock | 10 s, again every second | with the event above, within the 30 s a pod gets to stop; a lock not released is taken over after `lock.ttl` |
 | the heartbeat of the lock | every `lock.ttl` / 3 | three tries before the lock may be taken over |

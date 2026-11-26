@@ -175,3 +175,34 @@ func TestCheckLock(t *testing.T) {
 		t.Fatalf("lost: %v", err)
 	}
 }
+
+// TestRecordContext: a write of the journal under a lock lasts as long as the lock holds,
+// longer than its TTL while the heartbeat confirms it; without a lock, recordTimeout.
+func TestRecordContext(t *testing.T) {
+	ctx, cancel := recordContext(t.Context())
+	if d, ok := ctx.Deadline(); !ok || time.Until(d) > recordTimeout {
+		t.Fatalf("no lock: deadline %v, %v", d, ok)
+	}
+	cancel()
+
+	lctx, lcancel := context.WithCancelCause(t.Context())
+	defer lcancel(nil)
+	l := &Lock{ttl: 2 * time.Second, cancel: lcancel, confirmed: time.Now()}
+	lctx = context.WithValue(lctx, lockKey{}, l)
+	l.ctx = lctx
+	ctx, cancel = recordContext(lctx)
+	defer cancel()
+	for range 6 { // the heartbeat confirms the lock: the write goes on past the TTL
+		time.Sleep(500 * time.Millisecond)
+		l.confirm(time.Now())
+		if ctx.Err() != nil {
+			t.Fatal("canceled while the lock holds")
+		}
+	}
+	l.confirm(time.Now().Add(-3 * time.Second)) // no heartbeat for the TTL
+	select {
+	case <-ctx.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("not canceled when the lock stopped holding")
+	}
+}

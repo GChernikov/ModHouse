@@ -214,6 +214,31 @@ func TestFaults(t *testing.T) {
 		}
 	})
 
+	// The other replica of the shard paused when the journal is written, longer than the
+	// TTL: the quorum insert waits for it while Keeper answers and the lock holds, and the
+	// event is executed, not unknown (STATE_TABLES.md, "Timeouts").
+	t.Run("replica lagging when the journal is written", func(t *testing.T) {
+		c, command := faultProject(t, "5s")
+		c.expect(0, "", c.env.DSN, "install")
+		c.write("modules/core/migrations/20260102000000_slow.sql", "SELECT sleep(2);\n")
+		s := c.start("install")
+		waitRunning(t, c.db, "sleep(2)")
+		unpause := pause(t, command, "ch2") // the replica of ch1 in its shard
+		time.Sleep(12 * time.Second)
+		unpause()
+		select {
+		case <-s.done:
+		case <-time.After(60 * time.Second):
+			t.Fatal("the run did not end")
+		}
+		if s.code != 0 {
+			t.Fatalf("exit %d\n%s\n%s", s.code, s.stdout.String(), s.stderr.String())
+		}
+		if a := c.journal(); len(a) != 1 || a[0] != "executed" {
+			t.Fatalf("journal %v", a)
+		}
+	})
+
 	// A signal while Keeper is paused: the run ends within the grace period of a pod
 	// (30 s) although it cannot release the lock; a second signal ends it at once; the
 	// lock left behind is taken over after its TTL.
@@ -403,7 +428,7 @@ func TestFaults(t *testing.T) {
 	// the last step of the version says so, and the run after Keeper is back records it
 	// once.
 	t.Run("keeper paused before the journal", func(t *testing.T) {
-		c, command := faultProject(t, "1h")
+		c, command := faultProject(t, "10s") // the write of the journal waits while the lock holds
 		c.expect(0, "", c.env.DSN, "install")
 		c.write("modules/core/migrations/20260102000000_slow.sql", "SELECT sleep(3);\n")
 		s := c.start("install")

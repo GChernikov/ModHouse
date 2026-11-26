@@ -1180,7 +1180,8 @@ answers nothing), `TestFaults` (`e2e/fault_e2e_test.go`).
   `ALL_CONNECTION_TRIES_FAILED` (279) after about 25 s (three tries of 5 and 10 s):
   preflight reads every replica, so a run refuses before it applies anything: K15.
 - **A quorum insert into a replicated table while Keeper is paused** does not answer
-  within 90 s; a write of the journal is bounded by modhouse (30 s): K16.
+  within 90 s; a write of the journal is bounded by modhouse (as long as the lock holds,
+  revised 2026-11-26 from 30 s): K16.
 - **A strict `ALTER TABLE … DELETE` of a KeeperMap table while Keeper is paused** does
   not answer within 30 s: the release of the lock is bounded (10 s, repeated while the
   server restarts) and a lock left behind is taken over after `lock.ttl`.

@@ -90,7 +90,7 @@ func (s *Store) Record(ctx context.Context, events ...Event) error {
 	}
 	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES %s",
 		sqlfile.QuoteName(s.cfg.Tables.Versions), eventColumns, strings.Join(rows, ", "))
-	ctx, cancel := context.WithTimeout(ctx, recordTimeout)
+	ctx, cancel := recordContext(ctx)
 	defer cancel()
 	wctx, err := s.writeContext(ctx)
 	if err != nil {
@@ -103,10 +103,40 @@ func (s *Store) Record(ctx context.Context, events ...Event) error {
 	return nil
 }
 
-// recordTimeout bounds a write of the journal: a quorum insert into a replicated table
-// waits for Keeper as long as Keeper does not answer; an event not written in time leaves
-// the outcome unknown (runner).
-const recordTimeout = 30 * time.Second
+// recordContext bounds a write of the journal; an event not written in time leaves the
+// outcome unknown (runner). Under a lock, as long as the lock holds (CheckLock every
+// recordPoll): a quorum insert waits for the slowest replica, which may lag for minutes
+// while Keeper answers and the lock is safe; when Keeper does not answer, the lock stops
+// holding after its TTL. Without a lock (a single server, no quorum), recordTimeout.
+func recordContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if l, ok := ctx.Value(lockKey{}).(*Lock); !ok || l.ttl <= 0 {
+		return context.WithTimeout(ctx, recordTimeout)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		t := time.NewTicker(recordPoll)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if CheckLock(ctx) != nil {
+					cancel()
+
+					return
+				}
+			}
+		}
+	}()
+
+	return ctx, cancel
+}
+
+const (
+	recordTimeout = 30 * time.Second
+	recordPoll    = time.Second
+)
 
 // Journal is the versions journal, ordered by module, version and event time.
 type Journal []Event
