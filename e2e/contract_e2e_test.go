@@ -206,6 +206,51 @@ func TestContract(t *testing.T) {
 	if d := <-held; !d.OK {
 		t.Fatalf("the run that held the lock: %+v", d.Error)
 	}
+
+	// A run that waited for the lock of a run that failed runs nothing; a run after it
+	// runs the migration again (STATE_TABLES.md, "Failed meanwhile").
+	c.write("modhouse.yaml", "connection:\n  dsn: \"${CONTRACT_DSN}\"\ntopology: {mode: cluster, cluster: '{cluster}'}"+
+		"\nmodules_dir: modules\nlock: {timeout: 30s}\n")
+	c.write("modules/core/migrations/20260105000000_fails.sql", "SELECT sleep(3);\nSELECT throwIf(1, 'fails');\n")
+	failing := make(chan contractDoc)
+	go func() {
+		_, d := c.run(dsn, "install")
+		failing <- d
+	}()
+	waitRunning(t, c.db, "sleep(3)")
+	if d := c.expect(1, "failed_meanwhile", dsn, "install"); len(d.Steps) != 0 {
+		t.Fatalf("the waiting run ran %+v", d.Steps)
+	}
+	if d := <-failing; d.Error == nil || d.Error.Code != "sql_failed" {
+		t.Fatalf("the failing run: %+v", d.Error)
+	}
+	if a := chtest.Strings(t, c.db, "SELECT action FROM modhouse_versions WHERE version = 20260105000000"); len(a) != 1 ||
+		a[0] != "failed" {
+		t.Fatalf("journal %v", a)
+	}
+	c.expect(1, "sql_failed", dsn, "install")
+
+	// rollback: a Down that failed meanwhile leaves its version pending, and the waiting
+	// rollback does not take the version before it.
+	c.remove("modules/core/migrations/20260105000000_fails.sql")
+	c.write("modhouse.yaml", "connection:\n  dsn: \"${CONTRACT_DSN}\"\ntopology: {mode: cluster, cluster: '{cluster}'}"+
+		"\nmodules_dir: modules\nallow_rollback: true\nlock: {timeout: 30s}\n")
+	c.write("modules/core/migrations/20260106000000_down_fails.sql",
+		"SELECT 1;\n-- +modhouse down\nSELECT sleep(3);\nSELECT throwIf(1, 'down fails');\n")
+	c.expect(0, "", dsn, "install")
+	go func() {
+		_, d := c.run(dsn, "rollback")
+		failing <- d
+	}()
+	waitRunning(t, c.db, "sleep(3)")
+	c.expect(1, "failed_meanwhile", dsn, "rollback")
+	if d := <-failing; d.Error == nil || d.Error.Code != "sql_failed" {
+		t.Fatalf("the failing rollback: %+v", d.Error)
+	}
+	if a := chtest.Strings(t, c.db, "SELECT argMax(action, event_at) FROM modhouse_versions "+
+		"WHERE version = 20260104000000 GROUP BY version"); len(a) != 1 || a[0] != "executed" {
+		t.Fatalf("the version before: %v", a)
+	}
 }
 
 func hasMessage(d contractDoc, code string) bool {

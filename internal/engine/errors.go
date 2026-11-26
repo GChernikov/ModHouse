@@ -49,6 +49,10 @@ var (
 	// ErrNotFileName is returned by Dump for an object whose name cannot be the stem of a
 	// file on every file system (docs/DESIGN.md, "Naming and files").
 	ErrNotFileName = errcode.New("project_invalid", "object name cannot be a file name")
+	// ErrFailedMeanwhile is returned under the lock for a migration another run failed on
+	// while this run waited for the lock (run.meanwhile).
+	ErrFailedMeanwhile = errcode.New("failed_meanwhile", "another run failed on a migration while this run "+
+		"waited for the lock: not run again here; find out why it failed, then run again")
 	// ErrLockLost cancels an operation whose lock was taken over.
 	ErrLockLost = state.ErrLockLost
 )

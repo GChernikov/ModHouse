@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +33,9 @@ type run struct {
 
 	prev     map[string]bool // previous(), read once
 	prevRead bool
+
+	first     state.Journal // of the first snapshot of the run (meanwhile)
+	firstRead bool
 }
 
 // validation tells begin whether to validate the selection first.
@@ -160,14 +164,54 @@ func (r *run) snapshot(ctx context.Context) (*snapshot, error) {
 	case err != nil:
 		return nil, err
 	case !versions:
-		return &snapshot{mode: ModeFresh}, nil
+		return &snapshot{mode: ModeFresh}, r.meanwhile(nil)
 	}
 	s := &snapshot{mode: ModeManaged}
 	if s.journal, err = r.st.Journal(ctx); err != nil {
 		return nil, err
 	}
+	if err := r.meanwhile(s.journal); err != nil {
+		return nil, err
+	}
 
 	return s, nil
+}
+
+// meanwhile keeps the journal of the first snapshot of the run (the plan before the
+// lock) and refuses a later one (the plan under it) in which another run wrote a failed
+// or unknown event as the latest of a version of the modules of the run: this run waited
+// for the lock of a run that failed, and does not run the migration again
+// (docs/spec/STATE_TABLES.md, "Failed meanwhile"). Events are told apart by their run,
+// action and time in the journal, not by the clock of this process.
+func (r *run) meanwhile(j state.Journal) error {
+	if !r.firstRead {
+		r.first, r.firstRead = j, true
+
+		return nil
+	}
+	var failed []string
+	for _, name := range r.order {
+		before := r.first.Module(name)
+		for v, e := range j.Module(name).Latest {
+			if e.Action != state.Failed && e.Action != state.Unknown || e.RunID == r.e.opts.runID {
+				continue
+			}
+			if b, ok := before.Latest[v]; ok && sameEvent(b, e) {
+				continue
+			}
+			failed = append(failed, fmt.Sprintf("%s/%d: %s in run %s: %s", name, v, e.Action, e.RunID, e.Error))
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	slices.Sort(failed)
+
+	return fmt.Errorf("%w\n  %s", ErrFailedMeanwhile, strings.Join(failed, "\n  "))
+}
+
+func sameEvent(a, b state.Event) bool {
+	return a.RunID == b.RunID && a.Action == b.Action && a.EventAt.Equal(b.EventAt)
 }
 
 func (r *run) lockEnabled() bool {

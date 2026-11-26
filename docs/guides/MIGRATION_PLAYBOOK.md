@@ -682,6 +682,13 @@ again, check the result. The application can go back to its previous release whi
 the schema stays: a column is dropped or renamed only after its readers changed
 ([POLICY.md](POLICY.md#changes-by-risk)), so the previous release still reads it.
 
+Runs that waited for the lock of the failed one stop with `failed_meanwhile` and run
+nothing: one failure, not one per waiting container. A run started later runs the
+migration again, so containers that `install` on start retry with every restart: bound
+the restarts (`backoffLimit` of a Kubernetes Job, the restart policy of the
+orchestrator) and alert on a failed deploy rather than letting a migration that fails
+the same way run again and again.
+
 **1. Find the run.** The error prints `run: <run_id>`, and `modhouse status` names it
 next to the failed event (`run_id` in `modhouse_versions`). Every statement modhouse
 sends carries it in its `log_comment`:

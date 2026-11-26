@@ -214,6 +214,17 @@ Derived state (what all commands use):
   under DDL load 8 of 14 reads failed and a cleanup lasted minutes (H13b, 2026-11-11);
   `system.zookeeper` skips a vanished node. Other Keeper errors are retried for up to a
   minute.
+- **Failed meanwhile.** A run plans before it takes the lock and again under it. When
+  the plan under the lock finds, as the latest event of a version of the modules of the
+  run (the selection with its dependencies), a `failed` or `unknown` event of another
+  run that the plan before the lock did not have, that run failed while this one waited:
+  `install`, `adopt`, `rollback` and `reapply` stop before any statement with the code
+  `failed_meanwhile` (exit 1, the versions with the run and the error of their event)
+  instead of running the migration again — or, for `rollback`, the version before it,
+  which is now the latest applied. Events are told apart by run, action and `event_at`,
+  not by the clock of the client. A run started after the failure plans with its event
+  and runs the migration again, as after any failure. A run that died wrote no event:
+  the run that takes its lock over runs the migration again.
 - The file of a failed (not applied) migration may be edited before the re-run.
 - Bootstrap of a module with `schema/` and adopt write the version-0 event **last**, so a
   module interrupted during bootstrap is still "not installed" and is bootstrapped again

@@ -114,6 +114,7 @@ not pass, so its code names the cause as for any command.
 | `ddl_pending` | 1 | wait: unfinished distributed DDL of the database after `lock.timeout` |
 | `interrupted` | 1 | canceled by a signal or a deadline outside a statement |
 | `outcome_unknown` | 1 | find out first: the answer to a statement was lost (a broken connection, a cancel, a lost lock), the server keeps running it (`TIMEOUT_EXCEEDED`), it was killed (394), lost Keeper (999) or another server (279), or it ran and the journal did not take its event; it may have run (STATE_TABLES.md, "Unknown outcome") |
+| `failed_meanwhile` | 1 | find out first: another run failed on a migration of this run while it waited for the lock; nothing was run (STATE_TABLES.md, "Failed meanwhile") |
 | `server_setup` | 1 | the server or the cluster lacks what modhouse needs (Keeper, macros, access, logs, a release) |
 | `sql_failed` | 1 | the server refused a statement (`clickhouse_code`) |
 | `unmanaged_schema` | 2 | no state tables but objects of schema/ exist: take the database over with `adopt` |

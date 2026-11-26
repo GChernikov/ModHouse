@@ -30,6 +30,8 @@ var codes = map[string]bool{
 	"interrupted":          false, // a signal or a deadline
 	// Find out first: the statement may have run.
 	"outcome_unknown": false,
+	// Find out first: another run failed on a migration this run waited to run.
+	"failed_meanwhile": false,
 	// The server or its administrator.
 	"server_setup": false, // the server or the cluster lacks what modhouse needs
 	"sql_failed":   false, // the server refused a statement
