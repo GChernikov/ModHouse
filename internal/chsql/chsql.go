@@ -13,13 +13,22 @@ import (
 
 // ClickHouse error codes (src/Common/ErrorCodes.cpp).
 const (
-	UnknownDatabase      = 81
-	TimeoutExceeded      = 159
-	AccessDenied         = 497
-	AuthenticationFailed = 516
-	HaveDependentObjects = 630
-	KeeperException      = 999
+	UnknownDatabase          = 81
+	TimeoutExceeded          = 159
+	AllConnectionTriesFailed = 279
+	QueryWasCancelled        = 394
+	AccessDenied             = 497
+	AuthenticationFailed     = 516
+	HaveDependentObjects     = 630
+	KeeperException          = 999
 )
+
+// Unavailable reports whether err is an exception of the server about another server or
+// Keeper it could not reach (ALL_CONNECTION_TRIES_FAILED, KEEPER_EXCEPTION): worth a
+// retry, not a refusal of the statement.
+func Unavailable(err error) bool {
+	return Is(err, AllConnectionTriesFailed) || Is(err, KeeperException)
+}
 
 // Exception returns the server exception of err when its code is code.
 func Exception(err error, code int32) (*clickhouse.Exception, bool) {

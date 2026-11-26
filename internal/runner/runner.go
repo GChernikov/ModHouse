@@ -103,11 +103,15 @@ func (r *Runner) run(ctx context.Context, m Migration, section sqlfile.Section, 
 			ev.Content = m.Content
 		}
 		ev.Duration = time.Since(start)
-		if err := r.State.Record(ctx, ev); err != nil {
-			return fmt.Errorf("%s: %w", m.File, err)
+		rerr := r.State.Record(ctx, ev)
+		if rerr == nil {
+			return nil
 		}
-
-		return nil
+		// The statements ran and the journal did not take their event: the migration stays
+		// pending and runs again from its first statement, as after a lost answer.
+		ev.Content = ""
+		err = errcode.Wrap("outcome_unknown",
+			fmt.Errorf("the statements ran, their event is not in the journal: %w", rerr))
 	}
 	msg := err.Error()
 	if section == sqlfile.Down {
@@ -121,7 +125,7 @@ func (r *Runner) run(ctx context.Context, m Migration, section sqlfile.Section, 
 	if errcode.Code(err) == "outcome_unknown" {
 		ev.Action = state.Unknown
 	}
-	if rerr := r.State.Record(rctx, ev); rerr != nil {
+	if rerr := r.State.Record(rctx, ev); rerr != nil && !errors.Is(err, rerr) { // a lost lock: said once
 		return errors.Join(fmt.Errorf("%s: %w", m.File, err), rerr)
 	}
 
@@ -179,14 +183,18 @@ func (r *Runner) exec(ctx context.Context, name, src, source string, section sql
 // unknownOutcome reports whether the error of a statement sent to the server leaves its
 // outcome unknown (docs/spec/STATE_TABLES.md, "Unknown outcome"): no answer (a broken
 // connection, which clickhouse-go answers with driver.ErrBadConn; a cancel or a deadline,
-// a lost lock among them), or TIMEOUT_EXCEEDED, after which the server keeps running the
-// task (distributed DDL, a mutation). Any other exception of the server is a failure.
+// a lost lock among them), or an exception after which the server may keep running the
+// task (distributed DDL, a mutation) or may have run part of it: TIMEOUT_EXCEEDED, 394
+// (KILL QUERY of the statement), KEEPER_EXCEPTION (the queue of distributed DDL or a
+// replicated table lost Keeper). Any other exception of the server
+// is a failure.
 func unknownOutcome(err error) bool {
 	var nerr net.Error
 
 	return errors.Is(err, driver.ErrBadConn) || errors.Is(err, io.EOF) || errors.As(err, &nerr) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		chsql.Is(err, chsql.TimeoutExceeded)
+		chsql.Is(err, chsql.TimeoutExceeded) || chsql.Is(err, chsql.QueryWasCancelled) ||
+		chsql.Is(err, chsql.KeeperException)
 }
 
 // StatementError is the failure of a statement of a file: where it is and why.

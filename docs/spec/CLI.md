@@ -106,12 +106,12 @@ not pass, so its code names the cause as for any command.
 | `git_ref_unknown` | 1 | `--base-ref` names no ref: in CI, fetch the base branch |
 | `project_invalid` | 1 | fix the project: a file modhouse cannot read |
 | `project_errors` | 2 | project errors stop a change of the database: nothing was changed |
-| `database_unavailable` | 1 | wait and run again: no connection, or it broke outside a statement |
+| `database_unavailable` | 1 | wait and run again: no connection, or it broke outside a statement, or the server could not reach another server or Keeper outside a statement (`clickhouse_code` 279, 999) |
 | `lock_conflict` | 1 | wait: another run holds the lock after `lock.timeout` |
 | `lock_lost` | 1 | another run took the lock over |
 | `ddl_pending` | 1 | wait: unfinished distributed DDL of the database after `lock.timeout` |
 | `interrupted` | 1 | canceled by a signal or a deadline outside a statement |
-| `outcome_unknown` | 1 | find out first: the answer to a statement was lost (a broken connection, a cancel, a lost lock) or the server keeps running it (`TIMEOUT_EXCEEDED`); it may have run (STATE_TABLES.md, "Unknown outcome") |
+| `outcome_unknown` | 1 | find out first: the answer to a statement was lost (a broken connection, a cancel, a lost lock), the server keeps running it (`TIMEOUT_EXCEEDED`), it was killed (394) or lost Keeper (999), or it ran and the journal did not take its event; it may have run (STATE_TABLES.md, "Unknown outcome") |
 | `server_setup` | 1 | the server or the cluster lacks what modhouse needs (Keeper, macros, access, logs, a release) |
 | `sql_failed` | 1 | the server refused a statement (`clickhouse_code`) |
 | `unmanaged_schema` | 2 | no state tables but objects of schema/ exist: take the database over with `adopt` |
@@ -143,6 +143,7 @@ result; both are listed in `messages`. It never changes the exit code.
 | `lock_other_major` | schema.lock was written by another major version: its graph was proven there |
 | `lock_taken_over` | the stale lock of another run was taken over |
 | `lock_heartbeat_failed` | the heartbeat of the lock failed once |
+| `lock_release_failed` | the lock was not released within 10 s (Keeper out of reach): another run takes it over after `lock.ttl`, or `modhouse unlock` frees it |
 | `scratch_left_over` | scratch databases of a run that was killed |
 | `graph_workaround` | a reference of the object graph the order works around |
 | `reference_unconfirmed` | a reference the server does not confirm |

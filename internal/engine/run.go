@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/errcode"
@@ -202,12 +203,23 @@ func (r *run) locked(ctx context.Context, fn func(ctx context.Context) error) er
 	}
 	r.e.opts.logger.DebugContext(ctx, "lock acquired", "owner", owner)
 	err = fn(lctx)
-	if cause := context.Cause(lctx); errors.Is(cause, ErrLockLost) {
+	if cause := context.Cause(lctx); errors.Is(cause, ErrLockLost) && !errors.Is(err, ErrLockLost) {
 		err = errors.Join(err, cause)
 	}
+	// Bounded, also after a signal: the grace period of a pod is 30 s. A lock left behind
+	// is taken over after its TTL; the work of the run is done, so it is a warning.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
+	if rerr := l.Release(rctx); rerr != nil {
+		errcode.Warning(ctx, r.e.opts.logger, "lock_release_failed", "the lock was not released: "+
+			"another run takes it over after its TTL, or modhouse unlock", "ttl", cfg.TTL, "error", rerr)
+	}
 
-	return errors.Join(err, l.Release(context.WithoutCancel(ctx)))
+	return err
 }
+
+// releaseTimeout bounds the release of the lock.
+const releaseTimeout = 10 * time.Second
 
 // awaitDDL waits for unfinished distributed DDL of the database (cluster topology).
 func (r *run) awaitDDL(ctx context.Context) error {

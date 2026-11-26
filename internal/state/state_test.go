@@ -159,6 +159,7 @@ func TestCheckLock(t *testing.T) {
 	lctx, cancel := context.WithCancelCause(t.Context())
 	l := &Lock{ttl: time.Minute, cancel: cancel, confirmed: time.Now()}
 	ctx := context.WithValue(lctx, lockKey{}, l)
+	l.ctx = ctx
 	if err := CheckLock(ctx); err != nil || ctx.Err() != nil {
 		t.Fatalf("fresh: %v, %v", err, ctx.Err())
 	}
@@ -166,5 +167,11 @@ func TestCheckLock(t *testing.T) {
 	l.confirm(time.Now().Add(-time.Minute))
 	if err := CheckLock(ctx); !errors.Is(err, ErrLockLost) || !errors.Is(context.Cause(ctx), ErrLockExpired) {
 		t.Fatalf("expired: %v, cause %v", err, context.Cause(ctx))
+	}
+	// A lock lost before stays lost, also behind context.WithoutCancel (the context of the
+	// best-effort events): Record writes nothing.
+	l.confirm(time.Now())
+	if err := CheckLock(context.WithoutCancel(ctx)); !errors.Is(err, ErrLockExpired) {
+		t.Fatalf("lost: %v", err)
 	}
 }

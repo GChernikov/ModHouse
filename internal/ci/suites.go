@@ -14,8 +14,10 @@ import (
 const (
 	// SuiteIntegration: every package that touches ClickHouse (build tag integration).
 	SuiteIntegration = "integration"
-	// SuiteFault: the partial ON CLUSTER test (the replica down test in the replicated
-	// topology); it stops a replica, so it runs alone, after the others (cluster only).
+	// SuiteFault: the partial ON CLUSTER test and the faults of a run of the binary
+	// (TestFaults: a signal, Keeper paused, the lock taken over, a statement killed, the
+	// server restarted), the replica down test in the replicated topology; they stop
+	// parts of the cluster, so they run alone, after the others (cluster only).
 	SuiteFault = "fault"
 	// SuiteE2E: the modhouse binary (build tag e2e).
 	SuiteE2E = "e2e"
@@ -100,12 +102,26 @@ func (r *Runner) RunSuite(ctx context.Context, e Env, suite string, t Tests) err
 
 			return nil
 		}
-		test := "^TestPartialOnCluster$"
 		if e.Topology == topoReplicated {
-			test = "^TestReplicaDown$"
+			args = slices.Concat([]string{"test", "-tags", "integration,fault", "-count=1"}, cover("fault"),
+				[]string{"-run", "^TestReplicaDown$", "./internal/engine"})
+
+			break
 		}
-		args = slices.Concat([]string{"test", "-tags", "integration,fault", "-count=1"}, cover("fault"),
-			[]string{"-run", test, "./internal/engine"})
+		r.Logf("--- suite fault on %s", e.Name())
+		err := r.Run(ctx, env, "go", slices.Concat([]string{"test", "-tags", "integration,fault", "-count=1"},
+			cover("fault"), []string{"-run", "^TestPartialOnCluster$", "./internal/engine"})...)
+		if t.Bin == "" {
+			return errors.Join(err, fmt.Errorf("%w: suite fault: no modhouse binary (Tests.Bin)", errUsage))
+		}
+
+		env = append(env, "MODHOUSE_BIN="+t.Bin)
+		if t.CoverDir != "" {
+			env = append(env, "GOCOVERDIR="+filepath.Join(t.CoverDir, "e2e"))
+		}
+
+		return errors.Join(err, r.Run(ctx, env, "go",
+			"test", "-tags", "e2e,fault", "-count=1", "-timeout", "20m", "-run", "^TestFaults$", "./e2e/"))
 	case SuiteE2E:
 		if t.Bin == "" {
 			return fmt.Errorf("%w: suite e2e: no modhouse binary (Tests.Bin)", errUsage)

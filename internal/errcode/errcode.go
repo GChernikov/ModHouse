@@ -61,6 +61,7 @@ var warnings = map[string]bool{
 	"lock_other_major":         true, // schema.lock written by another major version
 	"lock_taken_over":          true, // a stale lock of another run taken over
 	"lock_heartbeat_failed":    true,
+	"lock_release_failed":      true, // the lock left behind, taken over after its TTL
 	"scratch_left_over":        true, // scratch databases of a killed run
 	"graph_workaround":         true, // a reference the order works around
 	"reference_unconfirmed":    true, // a reference the server does not confirm

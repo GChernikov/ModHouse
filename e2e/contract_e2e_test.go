@@ -284,15 +284,16 @@ func (p *proxy) cutWhenRunning(t *testing.T, db *sql.DB, text string) {
 	p.conns = nil
 }
 
-// waitRunning waits until a query with text runs on the server.
+// waitRunning waits until a query with text runs on the server in the database of db (a
+// canceled query of another test may still run there: sleep is not interrupted).
 func waitRunning(t *testing.T, db *sql.DB, text string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		var n int
 		err := db.QueryRowContext(context.Background(),
-			"SELECT count() FROM system.processes WHERE query LIKE ? AND query NOT LIKE '%system.processes%'",
-			"%"+text+"%").Scan(&n)
+			"SELECT count() FROM system.processes WHERE query LIKE ? AND query NOT LIKE '%system.processes%' "+
+				"AND current_database = currentDatabase()", "%"+text+"%").Scan(&n)
 		if err == nil && n > 0 {
 			return
 		}

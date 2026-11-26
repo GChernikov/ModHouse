@@ -23,9 +23,12 @@ issue to discuss a change before sending a large pull request.
    `make up-single test-integration down-single` and
    `make up-cluster test-integration TOPOLOGY=cluster down-cluster`, or one command per
    environment: `go run ./internal/ci env -topology cluster -version 26.8` (up, the
-   suites, down). The partial `ON CLUSTER` test stops a server of the cluster and runs
-   alone (`make test-fault TOPOLOGY=cluster`, build tags `integration,fault`; `env`
-   runs it after the other integration tests). The replicated topology (a `Replicated`
+   suites, down). The fault tests stop or pause parts of the cluster and run alone
+   (`make test-fault TOPOLOGY=cluster`; `env` runs them after the other integration
+   tests): the partial `ON CLUSTER` test (build tags `integration,fault`) and the faults
+   of a run of the binary, `TestFaults` (build tags `e2e,fault`: a signal, Keeper or a
+   server paused, the lock taken over from a frozen run, a statement killed, the server
+   restarted). The replicated topology (a `Replicated`
    database, CONFIG.md "Replicated mode") runs its own tests only: `TestReplicated…`
    and the fault test `TestReplicaDown`
    (`go run ./internal/ci env -topology replicated -version 26.10`).
@@ -47,7 +50,7 @@ shortcuts to it. A project never needs any of it: its CI is `modhouse check`.
 | Job | Guards | When |
 |---|---|---|
 | `library: lint`, `library: unit` | style, the unit tests (no ClickHouse) | every pull request |
-| `library: integration (version, topology)` | everything that touches ClickHouse (`make test-integration`; with it the flow tests of H13a: a backlog in a FileLog stream before a fresh install, its control and the facts of streams and their views, `flow_integration_test.go`), the partial `ON CLUSTER` test on the cluster (`make test-fault`), the CLI (`make test-e2e`, also `examples/shop` on the two-replica cluster: its committed `schema.lock` must match every release); mutation tests take a random seed, logged as `MODHOUSE_TEST_SEED=…` (set it to repeat a run) | a pull request: 25.5 single, 26.10 cluster, 26.10 replicated; nightly: every release, single node and cluster, and replicated on 26.3 and 26.10 |
+| `library: integration (version, topology)` | everything that touches ClickHouse (`make test-integration`; with it the flow tests of H13a: a backlog in a FileLog stream before a fresh install, its control and the facts of streams and their views, `flow_integration_test.go`), the fault tests on the cluster (`make test-fault`: the partial `ON CLUSTER` test, `TestFaults`), the CLI (`make test-e2e`, also `examples/shop` on the two-replica cluster: its committed `schema.lock` must match every release); mutation tests take a random seed, logged as `MODHOUSE_TEST_SEED=…` (set it to repeat a run) | a pull request: 25.5 single, 26.10 cluster, 26.10 replicated; nightly: every release, single node and cluster, and replicated on 26.3 and 26.10 |
 | `library: corpus (version, topology)` | the foreign schemas of the corpus (`make test-corpus`, docs/research/CORPUS.md): dump, refresh and consistency of each history, its fresh install against the database of its own tool — DDL and the tables each view fires on, then the same generated rows in both (H13b), and consistency from the middle of the history (a random cut in the nightly run, `MODHOUSE_CORPUS_RANDOM_CUT=1`); its own job since H13b | a pull request: 26.10, single node and cluster; nightly: every release, single node and cluster, and GitLab on 26.3 replicated |
 | `library: integration (…, server config …)` | the suite on servers configured unlike the defaults (`SERVER_CONFIG=odd` on 25.5 cluster, `SERVER_CONFIG=eager` on 26.10 single: `docker/odd`, `docker/eager`, DESIGN.md "Support") | every pull request; nightly |
 | `library: cross-version schema.lock` | `schema.lock` written on every release of `CROSS_VERSIONS` and adopted on every other one (`make test-cross`, build tags `integration,cross`) | every pull request; nightly with the nightly releases |

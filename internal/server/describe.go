@@ -9,6 +9,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
@@ -48,6 +49,8 @@ func CodeOf(err error) string {
 		nerr net.Error
 	)
 	switch {
+	case chsql.Unavailable(err):
+		return "database_unavailable"
 	case errors.As(err, &ex):
 		return "sql_failed"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

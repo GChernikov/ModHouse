@@ -166,7 +166,7 @@ func envCommand(ctx context.Context, r *Runner, cmd string, e Env, suite, list s
 		}
 	}
 	t := Tests{Race: race}
-	if slices.Contains(run, SuiteE2E) {
+	if slices.Contains(run, SuiteE2E) || slices.Contains(run, SuiteFault) {
 		var err error
 		if t.Bin, err = r.binary(ctx); err != nil {
 			return err

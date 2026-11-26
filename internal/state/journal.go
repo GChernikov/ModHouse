@@ -61,7 +61,8 @@ const eventColumns = "module, version, action, file, checksum, content, error, d
 	"tool_version, alias, run_id"
 
 // Record inserts events in one statement. AppliedBy, ToolVersion and RunID default to
-// the store configuration.
+// the store configuration. Under a lock that is lost it writes nothing (CheckLock): the
+// run that took the lock over holds the journal; the events still reach Recorded.
 func (s *Store) Record(ctx context.Context, events ...Event) error {
 	if len(events) == 0 {
 		return nil
@@ -70,6 +71,9 @@ func (s *Store) Record(ctx context.Context, events ...Event) error {
 		for _, e := range events {
 			s.cfg.Recorded(e)
 		}
+	}
+	if err := CheckLock(ctx); err != nil {
+		return err
 	}
 	rows := make([]string, len(events))
 	const n = 12 // eventColumns
@@ -86,6 +90,8 @@ func (s *Store) Record(ctx context.Context, events ...Event) error {
 	}
 	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES %s",
 		sqlfile.QuoteName(s.cfg.Tables.Versions), eventColumns, strings.Join(rows, ", "))
+	ctx, cancel := context.WithTimeout(ctx, recordTimeout)
+	defer cancel()
 	wctx, err := s.writeContext(ctx)
 	if err != nil {
 		return err
@@ -96,6 +102,11 @@ func (s *Store) Record(ctx context.Context, events ...Event) error {
 
 	return nil
 }
+
+// recordTimeout bounds a write of the journal: a quorum insert into a replicated table
+// waits for Keeper as long as Keeper does not answer; an event not written in time leaves
+// the outcome unknown (runner).
+const recordTimeout = 30 * time.Second
 
 // Journal is the versions journal, ordered by module, version and event time.
 type Journal []Event

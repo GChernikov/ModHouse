@@ -993,3 +993,25 @@ on one replica.
   `ON CLUSTER` of a database, unlike for `clusterAllReplicas`) creates it on the four
   replicas; `DROP DATABASE s ON CLUSTER r SYNC` removes its Keeper path and those of its
   tables.
+
+## Addendum (2026-11-26): a run under faults (H16)
+
+26.10 on the cluster of two shards of two replicas, Keeper in a container of its own,
+`docker compose pause` of Keeper or of a server (the process keeps its connections and
+answers nothing), `TestFaults` (`e2e/fault_e2e_test.go`).
+
+- **`KILL QUERY` of a statement `ON CLUSTER` while it waits for a paused server**
+  answers the client with `QUERY_WAS_CANCELLED` (394); the task stays in the queue and
+  runs on the paused server when it is back. The statement may have run: K14.
+- **A statement `ON CLUSTER` sent while Keeper is paused** answers `KEEPER_EXCEPTION`
+  (999) after about 50 s; whether its task reached the queue is not said: K14.
+- **A read through `clusterAllReplicas` with a server paused** answers
+  `ALL_CONNECTION_TRIES_FAILED` (279) after about 25 s (three tries of 5 and 10 s):
+  preflight reads every replica, so a run refuses before it applies anything: K15.
+- **A quorum insert into a replicated table while Keeper is paused** does not answer
+  within 90 s; a write of the journal is bounded by modhouse (30 s): K16.
+- **A strict `ALTER TABLE … DELETE` of a KeeperMap table while Keeper is paused** does
+  not answer within 30 s: the release of the lock is bounded (10 s, repeated while the
+  server restarts) and a lock left behind is taken over after `lock.ttl`.
+- **A canceled `SELECT sleep(3)`** stays in `system.processes` until its sleep ends: the
+  cancel of the client does not interrupt it.

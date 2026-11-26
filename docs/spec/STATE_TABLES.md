@@ -173,10 +173,16 @@ Derived state (what all commands use):
   the timeout, as on a cluster.
 - **Unknown outcome.** Two cases leave the result of a statement unknown:
   (1) the client dies, or the answer to a statement it sent is lost: the connection
-  breaks, the run is canceled (a signal, a lost lock). A client that lives writes an
-  `unknown` event (best effort: the journal may be out of reach too), never `failed`;
-  the migration is still pending and is re-run from its first statement (idempotency as
-  above); the error of the run has the code `outcome_unknown` (CLI.md). The statements of a file run on a connection of
+  breaks, the run is canceled (a signal, a lost lock), the statement is killed
+  (`QUERY_WAS_CANCELLED`, 394), the server lost Keeper while running it
+  (`KEEPER_EXCEPTION`, 999), or the statements ran and the journal did not take their
+  event (a write of the journal waits at most 30 s: a quorum insert waits for Keeper as
+  long as Keeper does not answer). A client that lives writes an `unknown` event (best effort, at most 10 s: the
+  journal may be out of reach too), never `failed`, unless it lost the lock: a run that
+  lost the lock writes nothing to the journal, which the run that took the lock over
+  holds (the event is still a step of its report); the migration is still pending and
+  is re-run from its first statement (idempotency as above); the error of the run has
+  the code `outcome_unknown` (CLI.md). The statements of a file run on a connection of
   their own, so a statement whose connection broke after it was sent is never sent
   again within the run (from the pool, database/sql would resend it on another
   connection: clickhouse-go answers `driver.ErrBadConn` for a broken connection); (2) an
@@ -263,7 +269,12 @@ PRIMARY KEY name
    heartbeat_at = now64(3) WHERE name = 'migrate' AND owner = <seen owner> AND
    heartbeat_at = <seen heartbeat>`, compare-and-swap), then read the row: the
    contender it names holds the lock, the others wait again.
-6. **Release** in `defer`: delete the row `WHERE name = 'migrate' AND owner = <owner>`.
+6. **Release** in `defer`: delete the row `WHERE name = 'migrate' AND owner = <owner>`,
+   again for up to 10 s (the server may be restarting), also after a signal. A lock
+   not released then is the warning `lock_release_failed`, not a failure of the run: it
+   is taken over after `lock.ttl` (step 5) or freed by `modhouse unlock`. A first
+   signal (`SIGTERM`, `SIGINT`) stops the run this way; a second one ends the process at
+   once, without its document.
 7. **`modhouse unlock`** deletes the row unconditionally (operator action after a crash).
 
 Statements (verified on 25.3, 25.8 and latest by the integration tests): the strict

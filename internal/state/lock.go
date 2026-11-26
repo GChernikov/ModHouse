@@ -99,10 +99,18 @@ type lockKey struct{}
 // heartbeat was not confirmed for its TTL, and cancels the context with
 // ErrLockExpired: the process may have been paused (GC, SIGSTOP, a suspended VM) past
 // the TTL while another run took the lock over, and the heartbeat has not noticed yet.
-// Called before every statement of user SQL; a statement already sent is not fenced.
+// Called before every statement of user SQL and every write of the journal (a run that
+// lost the lock writes nothing: another run holds the journal); a statement already
+// sent is not fenced. A lock lost before (ErrLockLost) is returned as such.
 func CheckLock(ctx context.Context) error {
 	l, ok := ctx.Value(lockKey{}).(*Lock)
-	if !ok || l.ttl <= 0 {
+	if !ok {
+		return nil
+	}
+	if cause := context.Cause(l.ctx); errors.Is(cause, ErrLockLost) { //nolint:contextcheck // the lock's own context
+		return cause
+	}
+	if l.ttl <= 0 {
 		return nil
 	}
 	l.mu.Lock()
@@ -300,6 +308,8 @@ func (l *Lock) heartbeat(interval time.Duration, log *slog.Logger) {
 		_, herr := l.s.db.ExecContext(strict(l.ctx), q, lockName, l.owner)
 		row, found, err := l.s.lockRow(l.ctx)
 		switch {
+		case l.ctx.Err() != nil:
+			return // released, or the run ended
 		case err == nil && (!found || row.owner != l.owner):
 			log.ErrorContext(l.ctx, "lock lost", "owner", row.owner)
 			l.cancel(ErrLockLost)
@@ -313,21 +323,27 @@ func (l *Lock) heartbeat(interval time.Duration, log *slog.Logger) {
 	}
 }
 
-// Release stops the heartbeat and deletes the own lock row.
+// Release stops the heartbeat and deletes the own lock row, again until ctx ends (the
+// server of the connection may be restarting: run.locked bounds it). The context of the
+// lock is canceled first, so that a heartbeat waiting for Keeper does not hold the
+// release.
 func (l *Lock) Release(ctx context.Context) error {
 	close(l.stop)
+	l.cancel(context.Canceled)
 	<-l.done
-	defer l.cancel(context.Canceled)
 	q := "ALTER TABLE " + sqlfile.QuoteName(l.s.cfg.Tables.Lock) + " DELETE WHERE name = ? AND owner = ?"
-	if _, err := l.s.db.ExecContext(strict(ctx), q, lockName, l.owner); err != nil {
+	for {
+		_, err := l.s.db.ExecContext(strict(ctx), q, lockName, l.owner)
+		if err == nil {
+			return nil
+		}
 		if row, found, rerr := l.s.lockRow(ctx); rerr == nil && (!found || row.owner != l.owner) {
 			return nil // taken over meanwhile: nothing of ours to release
 		}
-
-		return fmt.Errorf("release lock: %w", err)
+		if serr := sleep(ctx, time.Second); serr != nil {
+			return fmt.Errorf("release lock: %w", err)
+		}
 	}
-
-	return nil
 }
 
 // Unlock deletes the lock row unconditionally and returns the removed owner ("" when
