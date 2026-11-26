@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -92,6 +93,10 @@ func TestParseErrors(t *testing.T) {
 			"topology: {mode: replicated, cluster: c}\npolicies: [{match: {kind: [rmv]}, replicas: one}]",
 			"every object of a Replicated database is on every replica",
 		},
+		"placement per shard": {
+			"topology: {mode: replicated, cluster: c}\npolicies: [{match: {kind: [rmv]}, replicas: one_per_shard}]",
+			"every object of a Replicated database is on every replica",
+		},
 		"bad lock":        {"lock: {enabled: sometimes}", "auto, true or false"},
 		"bad duration":    {"lock: {ttl: 5}", "invalid duration"},
 		"bad var":         {"vars: {lower: x}", "lower"},
@@ -111,6 +116,9 @@ func TestParseErrors(t *testing.T) {
 		"naming flat":     {"naming: {view: 'v_*'}", "view"},
 		"naming engine var": {
 			"naming: {kinds: {table: '{engine}_*'}}", "{engine} is allowed in roles.stream only",
+		},
+		"naming engine var of a role": {
+			"naming: {roles: {raw: '{engine}_*'}}", "{engine} is allowed in roles.stream only",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -223,6 +231,45 @@ func TestPasswordOfDSN(t *testing.T) {
 		o, err := (&config.Connection{DSN: dsn, Password: "file"}).ClickHouseOptions("")
 		if err != nil || o.Auth.Password != want {
 			t.Errorf("%s: password %q, %v; want %q", dsn, o.Auth.Password, err, want)
+		}
+	}
+}
+
+// Placements of one replica are accepted on a cluster; on every replica in replicated
+// mode. {engine} is accepted in roles.stream.
+func TestAccepted(t *testing.T) {
+	for _, data := range []string{
+		"naming: {roles: {stream: '{engine}_*'}}",
+		"topology: {mode: cluster, cluster: c}\npolicies: [{match: {kind: [rmv]}, replicas: one}]",
+		"topology: {mode: cluster, cluster: c}\npolicies: [{match: {kind: [rmv]}, replicas: one_per_shard}]",
+		"topology: {mode: replicated, cluster: c}\npolicies: [{match: {kind: [rmv]}, replicas: all}]",
+	} {
+		if _, err := config.Parse([]byte(data), env(nil)); err != nil {
+			t.Errorf("%s: %v", data, err)
+		}
+	}
+}
+
+// connection.settings are added to the settings of the DSN, and win over them.
+func TestSettingsMergedIntoDSN(t *testing.T) {
+	for dsn, want := range map[string]map[string]string{
+		"clickhouse://h:9000/db":                          {"a": "1"},
+		"clickhouse://h:9000/db?max_execution_time=5&b=2": {"a": "1", "b": "3", "max_execution_time": "5"},
+	} {
+		c := &config.Connection{DSN: dsn, Settings: map[string]string{"a": "1"}}
+		if strings.Contains(dsn, "b=2") {
+			c.Settings["b"] = "3"
+		}
+		o, err := c.ClickHouseOptions("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for k, v := range o.Settings {
+			got[k] = fmt.Sprint(v)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: settings %v, want %v", dsn, got, want)
 		}
 	}
 }

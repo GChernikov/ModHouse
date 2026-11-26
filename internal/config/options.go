@@ -141,9 +141,6 @@ func (c *Connection) ClickHouseOptions(database string) (*clickhouse.Options, er
 	default:
 		return nil, ErrNoConnection
 	}
-	if len(c.Settings) > 0 && o.Settings == nil {
-		o.Settings = clickhouse.Settings{}
-	}
 	for k, v := range c.Settings {
 		o.Settings[k] = v
 	}

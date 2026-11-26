@@ -337,6 +337,23 @@ func TestParseCreateOf(t *testing.T) {
 // TestHistory follows objects through CREATE, DROP (also of several names), RENAME,
 // EXCHANGE, ALTER, REPLACE TABLE, DETACH and ATTACH in the order the scripts ran, and
 // records the names dropped or renamed away.
+// Dictionaries are renamed and exchanged like tables.
+func TestHistoryDictionaries(t *testing.T) {
+	const d = " (k UInt64) PRIMARY KEY k SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0);\n"
+	trace := History([]Script{{Path: "m.sql", Raw: "CREATE DICTIONARY d_tmp" + d +
+		"RENAME DICTIONARY d_tmp TO d;\nCREATE DICTIONARY e1" + d + "CREATE DICTIONARY e2" + d +
+		"EXCHANGE DICTIONARIES e1 AND e2;\nDROP DICTIONARY e2;\n"}})
+	if got := slices.Sorted(maps.Keys(trace.Origins)); !slices.Equal(got, []string{"d", "e1"}) {
+		t.Errorf("objects %v", got)
+	}
+	if got := slices.Sorted(maps.Keys(trace.Gone)); !slices.Equal(got, []string{"d_tmp", "e2"}) {
+		t.Errorf("gone %v", got)
+	}
+	if line := trace.Origins["e1"].Definition.Statement.Line; line != 4 {
+		t.Errorf("e1 after the exchange is defined on line %d, want 4 (CREATE DICTIONARY e2)", line)
+	}
+}
+
 func TestHistory(t *testing.T) {
 	scripts := []Script{
 		{Path: "schema/a.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS a (x UInt8) ENGINE = Memory"},

@@ -600,7 +600,8 @@ func TestOwnership(t *testing.T) {
 		"priv/module.yaml":                     file("exposes: []\n"),
 		"core/module.yaml":                     file("exposes: [t, tmp, nope]\n"),
 		"priv/migrations/20260101000001_y.sql": file("SELECT 1"),
-		"rep/module.yaml":                      file("depends_on: [core, priv]\n"),
+		"open/migrations/20260101000003_o.sql": file("SELECT 1"), // no exposes: everything exposed
+		"rep/module.yaml":                      file("depends_on: [core, priv, open]\n"),
 		"rep/schema/r.sql":                     file("CREATE TABLE IF NOT EXISTS r (id UInt8) ENGINE = Memory"),
 		"rep/migrations/20260101000002_z.sql": file("ALTER TABLE t ADD COLUMN IF NOT EXISTS a UInt8;\n" +
 			"INSERT INTO ${DB}.t SELECT 1;\nINSERT INTO other.t SELECT 1;\nINSERT INTO r SELECT 1;\n" +
@@ -623,6 +624,9 @@ func TestOwnership(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)
+	}
+	if m := vs[len(vs)-1].Message; !strings.HasPrefix(m, "rep depends on priv,") {
+		t.Fatalf("the module that exposes nothing: %s", m)
 	}
 }
 
