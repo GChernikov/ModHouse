@@ -38,6 +38,9 @@ go test -update .               # redraw the diagram of the layers in docs/DESIG
   or releases without an explicit request.
 - A new package goes into a layer of `architecture_test.go`; a change of behaviour
   changes `docs/spec/` in the same commit.
+- Never weaken a gate without an explicit request: `.golangci.yml` (thresholds,
+  exclusions, the gocognit baseline), `architecture_test.go`, the `deadcode` check,
+  golden files, the CI matrix.
 - **This repository is public.** No names, hosts, schemas, versions, incidents or other
   facts of any company's or user's private project: a finding from a real project is
   written as a fact about ClickHouse or modhouse with invented objects (`orders`, `t`,

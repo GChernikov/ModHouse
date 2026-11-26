@@ -1182,6 +1182,37 @@ needed goes before them, or into v0.2.
     insert_quorum}` without the names of the state tables. Lost on purpose: the
     placeholders of `dump.replace` (written by hand once in a takeover), settings for
     DDL only, renamed state tables.
+- **RF0. Gates of maintainability** (decided 2026-11-26 after a review of the code by
+  package and size; the first block of RF, not a stage of its own). An agent writes
+  most of the code: the gates catch what it leaves behind, and tell RF where to look.
+  - **Done 2026-11-26** (commits `a26e060` … the docs):
+    - `go run ./internal/ci deadcode` (`go tool deadcode -test` with every build tag of
+      the tests) in `make lint` and the lint job: a function nothing calls, not even a
+      test, fails. It found `engine.WithStateTables`, left over by the config of H16.
+    - `gocognit` 20 (was the default 30); the 32 functions above it are the baseline
+      listed by path and name in the exclusions of `.golangci.yml`.
+    - Fuzz tests of code without a server, the job `fuzz` of the group full (each 30 s,
+      one worker): the lexer (every token is the source at its offsets), the sections
+      of a migration (no statement of Up past a down marker), the scan of references,
+      `Redactor` (no registered value in its output, redacting twice changes nothing),
+      `config.Parse`, the password of a DSN. Found at once: a DSN `url.Parse` refuses
+      gave the password in its error (`clickhouse://u:pass/word@h` reads `pass/word`
+      as a port); fixed, every such error is one message now.
+    - GUESSES K20: the closed list of `picks_rows` (H16 added it unlisted).
+    - A run of mutations (Gremlins v0.5.0, `gremlins unleash ./internal/<package>`, its
+      default mutators; not a gate): of the mutants the tests reach, killed in `rules`
+      92%, `envsub` 91%, `graph` 82%, `config` 82%, `sqlfile` 81%. 168 lived; 38 of them
+      invert a condition, the rest move a boundary or an arithmetic step, often to the
+      same behaviour. RF reviews the inverted conditions first: `config/options.go`
+      (the mode of the topology, `connection.settings` merged into the DSN), `rules`
+      (`model.go`, `layers.go`, `ownership.go`, `rules.go`), `sqlfile` (`history.go`,
+      `refs.go`, `ddl.go`, `quote.go`).
+    - Not taken: thresholds of coverage and diff coverage (unit coverage understates
+      `engine`, `state` and `server`, tested against ClickHouse); dashboards and the
+      history of metrics; a limit on the size of a file; a hotspot analysis (the size of
+      the packages and the baseline give the order); the architecture rules "SQL only
+      through `runner`" (`state`, `ddl` and `modtest` run SQL by design) and "only
+      `state` writes the state tables" (already so). `govulncheck`: stage 10.
 - **RF. Refactoring and maintainability** (as the code review of 2026-11-12 and the
   maintainability pass of 2026-11-13). No change of behaviour: the tests, golden files
   and JSON contract stay as they are.
@@ -1195,6 +1226,22 @@ needed goes before them, or into v0.2.
   - **Docs against the code:** every command, flag, config key, rule, error code and
     state column in spec/ and guides/ exists in the code and the other way round; marks
     of releases current; the public-repository deny-list check run again.
+  - **From RF0** (2026-11-26):
+    - Each function of the `gocognit` baseline: simplified and removed from the list,
+      or kept there with its reason; never split into helpers of one caller to pass.
+    - The four largest files: `check/consistency.go`, `ddl/probe.go`,
+      `engine/errors.go`, `sqlfile/refs.go`.
+    - Functions only tests call (`deadcode` without `-test`): `WithAppliedBy`,
+      `SingleNode`, `Cluster`, `cli.WithOutput`, `ddl.Graph.Fires`, `Marked.Place`,
+      `envsub.MapLookup`, `errcode.Codes` / `WarningCodes`, `sqlfile.Writes`: deleted,
+      or kept for a reason (a test of completeness).
+    - GUESSES.md against the code, in the step "docs against the code": the paths of
+      its rows exist (`ddl/deps.go`, `ddl/normalise.go` and `goose/goose.go` do not),
+      every closed list or heuristic added since H14 is a row.
+    - Questions, answered in the review: a rule is registered in two lists (`All`,
+      `defaultLevels`); which pure decisions of `engine` are tested only against
+      ClickHouse (recorded; not moved out for a test alone).
+    - The mutants that lived in the run of RF0.
   - Each step is a commit after a green ci-local; the adoption rehearsal green at the end.
 
 ### v0.1 documentation site (before the v0.1.0 release)
@@ -1763,9 +1810,9 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M6a ✅ | History of the shop (before the release) | the templates of the playbook as migrations of `examples/shop`, the playbook showing the files, every migration down and up in `project: examples` | the whole history rolled back and installed again equals a fresh install; the marked blocks equal the files; ci-local green |
 | M7 | Databases with engine `Replicated` ✅ | `topology.mode: replicated`, files without `ON CLUSTER`, one journal for all shards, a scratch database of the same engine, unfinished DDL from the log of the database, every object on every replica ([M7](#v01-replicated-databases-before-the-v010-release)) | the whole cycle on 2 × 2 from different shards, a replica down, concurrent runs; two new environments; specs updated; ci-local green |
 | H16 | Final hardening (before the release) | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M7 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
-| RF | Refactoring (before the release) | review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; adoption rehearsal and ci-local green |
+| RF | Refactoring (before the release) | RF0: gates of dead code, cognitive complexity and fuzz tests; review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; adoption rehearsal and ci-local green |
 | S | Documentation site (before the release) | a landing page and pages of documentation, in English, built in CI from the Markdown of the repository: the flow, CI, features, audience, modules and layers, an example database, commands, rules, FAQ, the three ways to start, comparison, tested versions, cluster and non-cluster mode ([S](#v01-documentation-site-before-the-v010-release)) | every section present and matching the code of the release candidate; commands, rules and versions are generated from the code; no text kept in two places; deny-list check passes |
-| 10 | Release | `v0.1.0` tag, binaries, image; packages by GoReleaser (deb / rpm / apk by nfpms, a Docker image to build `FROM` with the modules copied in); a Homebrew tap and a Helm chart (a Job as a `pre-upgrade` hook, the DSN from a Secret) only with the user's consent: they are repositories of their own (db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)); the init-container image of M6, and `examples/starter` published as a template repository (with consent, copied at each release) or `modhouse init`, decided then, the CI files of the starter run once on a real pull request; **Reproducible adoption rehearsal:** keep the test script with its schema or implement the scenario in `examples/` using synthetic data; the step `CROSS_VERSION=26.10` green or listed with its reason; **a rehearsal of a takeover** with a partly applied history on the release candidate (moved from H16) | release published, the rehearsal passed; the adoption rehearsal that the criteria of H5 / H11 name runs from a commit |
+| 10 | Release | `v0.1.0` tag, binaries, image; packages by GoReleaser (deb / rpm / apk by nfpms, a Docker image to build `FROM` with the modules copied in); a Homebrew tap and a Helm chart (a Job as a `pre-upgrade` hook, the DSN from a Secret) only with the user's consent: they are repositories of their own (db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)); the init-container image of M6, and `examples/starter` published as a template repository (with consent, copied at each release) or `modhouse init`, decided then, the CI files of the starter run once on a real pull request; **Reproducible adoption rehearsal:** keep the test script with its schema or implement the scenario in `examples/` using synthetic data; the step `CROSS_VERSION=26.10` green or listed with its reason; **a rehearsal of a takeover** with a partly applied history on the release candidate (moved from H16); `govulncheck` on the release candidate, no reachable vulnerability without a recorded reason (from RF0) | release published, the rehearsal passed; the adoption rehearsal that the criteria of H5 / H11 name runs from a commit |
 
 Stages 2–4 can run partly in parallel after stage 1. Hardening: H0 → H1 → H2 → H3 → H4; H5
 and H6 after H4; H9 last (its matrix grows with each stage). The remaining steps are
