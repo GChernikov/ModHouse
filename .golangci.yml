@@ -40,6 +40,10 @@ linters:
     funlen:
       lines: 100
       statements: 60
+    gocognit:
+      # A new function above it is split or simplified; the functions above it today are
+      # listed in exclusions (the baseline of RF0), each reviewed by RF.
+      min-complexity: 20
     goconst:
       min-len: 3
       min-occurrences: 3
@@ -110,6 +114,41 @@ linters:
         text: declaration of "err" shadows declaration
       - path: (.+)\.go$
         text: ST1000
+      # The baseline of RF0 (2026-11-26): the functions whose cognitive complexity was
+      # above 20 when the threshold was set. RF reviews each: simplified and removed from
+      # this list, or kept with its reason. Nothing is added to it.
+      - {linters: [gocognit], path: '^internal/check/consistency\.go$', text: 'func `\(\*Consistency\)\.compare`'}
+      - {linters: [gocognit], path: '^internal/check/roundtrip\.go$', text: 'func `roundtripFrom`'}
+      - {linters: [gocognit], path: '^internal/ci/main\.go$', text: 'func `run`'}
+      - {linters: [gocognit], path: '^internal/cli/output\.go$', text: 'func `printStatus`'}
+      - {linters: [gocognit], path: '^internal/config/config\.go$', text: 'func `\(\*Config\)\.checkPolicies`'}
+      - {linters: [gocognit], path: '^internal/config/config\.go$', text: 'func `\(Naming\)\.check`'}
+      - {linters: [gocognit], path: '^internal/ddl/graph\.go$', text: 'func `\(\*Graph\)\.Check`'}
+      - {linters: [gocognit], path: '^internal/ddl/probe\.go$', text: 'func `\(\*Probes\)\.Flow`'}
+      - {linters: [gocognit], path: '^internal/engine/apply\.go$', text: 'func `\(\*run\)\.apply`'}
+      - {linters: [gocognit], path: '^internal/engine/dump\.go$', text: 'func `\(\*Engine\)\.dumpTables`'}
+      - {linters: [gocognit], path: '^internal/engine/graph\.go$', text: 'func `\(\*Engine\)\.proveGraph`'}
+      - {linters: [gocognit], path: '^internal/engine/graph\.go$', text: 'func `\(\*run\)\.explain`'}
+      - {linters: [gocognit], path: '^internal/engine/objects\.go$', text: 'func `\(\*run\)\.bootstrapOrder`'}
+      - {linters: [gocognit], path: '^internal/engine/objects\.go$', text: 'func `\(\*run\)\.objects`'}
+      - {linters: [gocognit], path: '^internal/engine/objects\.go$', text: 'func `topo`'}
+      - {linters: [gocognit], path: '^internal/engine/plan\.go$', text: 'func `\(\*run\)\.planInstall`'}
+      - {linters: [gocognit], path: '^internal/engine/proof\.go$', text: 'func `\(\*Engine\)\.proveWritten`'}
+      - {linters: [gocognit], path: '^internal/engine/schemalock\.go$', text: 'func `\(\*run\)\.checkLocks`'}
+      - {linters: [gocognit], path: '^internal/engine/scratch\.go$', text: 'func `\(\*Engine\)\.InstallScratch`'}
+      - {linters: [gocognit], path: '^internal/modtest/suite\.go$', text: 'func `\(\*Suite\)\.Execute`'}
+      - {linters: [gocognit], path: '^internal/project/lock\.go$', text: 'func `\(\*Lock\)\.Marshal`'}
+      - {linters: [gocognit], path: '^internal/rules/migrations\.go$', text: 'func `\(migrationAliases\)\.Check`'}
+      - {linters: [gocognit], path: '^internal/rules/migrations\.go$', text: 'func `addedItems`'}
+      - {linters: [gocognit], path: '^internal/rules/model\.go$', text: 'func `\(\*Context\)\.Model`'}
+      - {linters: [gocognit], path: '^internal/rules/naming\.go$', text: 'func `\(\*Context\)\.namePatterns`'}
+      - {linters: [gocognit], path: '^internal/rules/naming\.go$', text: 'func `\(naming\)\.Check`'}
+      - {linters: [gocognit], path: '^internal/rules/rules\.go$', text: 'func `\(\*Context\)\.allowed`'}
+      - {linters: [gocognit], path: '^internal/rules/statements\.go$', text: 'func `\(hiddenSecret\)\.Check`'}
+      - {linters: [gocognit], path: '^internal/rules/views\.go$', text: 'func `\(renameOfViewSource\)\.Check`'}
+      - {linters: [gocognit], path: '^internal/sqlfile/history\.go$', text: 'func `\(\*Trace\)\.statement`'}
+      - {linters: [gocognit], path: '^internal/sqlfile/markers\.go$', text: 'func `MarkerErrors`'}
+      - {linters: [gocognit], path: '^internal/state/lock\.go$', text: 'func `\(\*Store\)\.AcquireLock`'}
     paths:
       - examples$
 issues:
