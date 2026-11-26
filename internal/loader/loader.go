@@ -136,11 +136,11 @@ type manifest struct {
 	Name      string    `yaml:"name"`
 	DependsOn []string  `yaml:"depends_on"`
 	Prefix    string    `yaml:"prefix"`
-	Public    *[]string `yaml:"public"`
+	Exposes   *[]string `yaml:"exposes"`
 	Layer     string    `yaml:"layer"`
 }
 
-var manifestKeys = []string{"name", "depends_on", "prefix", "public", "layer"}
+var manifestKeys = []string{"name", "depends_on", "prefix", "exposes", "layer"}
 
 func readManifest(fsys fs.FS, m *project.Module) error {
 	p := path.Join(m.Dir, project.ManifestFile)
@@ -161,10 +161,6 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 		return fmt.Errorf("%s: %w", p, err)
 	}
 	for k := range keys {
-		if k == "visibility" {
-			return fmt.Errorf("%w: %s: visibility is replaced by public, the list of the objects other modules "+
-				"may read (public: [] for a private module)", errInvalidManifest, p)
-		}
 		if !slices.Contains(manifestKeys, k) && !strings.HasPrefix(k, "x-") {
 			return fmt.Errorf("%w: %s: unknown key %q", errInvalidManifest, p, k)
 		}
@@ -180,8 +176,8 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 	m.DependsOn = mf.DependsOn
 	m.Prefix = mf.Prefix
 	m.Layer = mf.Layer
-	if mf.Public != nil {
-		m.Public, m.HasPublic = *mf.Public, true
+	if mf.Exposes != nil {
+		m.Exposes, m.HasExposes = *mf.Exposes, true
 	}
 
 	return nil

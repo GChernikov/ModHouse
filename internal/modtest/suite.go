@@ -78,7 +78,7 @@ type ModuleReport struct {
 }
 
 // Case is a test case: smoke/<object>, contract/<object>,
-// scenario/<scenario>/<query> or layer/<object>.
+// scenario/<scenario>/<query> or dependencies/<object>.
 type Case struct {
 	Name string `json:"name"`
 	// Failure is empty for a passed case.
@@ -228,19 +228,19 @@ func (r *runner) module(ctx context.Context, mr *ModuleReport, m engine.Inventor
 		}
 	}
 	if deps != nil {
-		mr.Cases = append(mr.Cases, r.layers(m, deps)...)
+		mr.Cases = append(mr.Cases, r.dependencies(m, deps)...)
 	}
 
 	return ctx.Err()
 }
 
-// layers checks that every object of the module depends only on objects of the module
-// and of its transitive depends_on, and of those only on the objects their public list
-// names (module.yaml public; every object without one). The
-// dependencies are the references of the object graph (docs/spec/TESTS_FORMAT.md,
-// "Layer dependencies"); an object with a reference the graph cannot resolve (declared
-// opaque) is skipped with the reason.
-func (r *runner) layers(m engine.InventoryModule, g *ddl.Graph) []Case {
+// dependencies checks that every object of the module depends only on objects of the
+// module and of its transitive depends_on, and of those only on the objects their
+// exposes list names (module.yaml exposes; every object without one): rule
+// module_dependencies. The dependencies are the references of the object graph
+// (docs/spec/TESTS_FORMAT.md, "Module dependencies"); an object with a reference the
+// graph cannot resolve (declared opaque) is skipped with the reason.
+func (r *runner) dependencies(m engine.InventoryModule, g *ddl.Graph) []Case {
 	var out []Case
 	for _, obj := range g.Names() {
 		o := g.Objects[obj]
@@ -253,14 +253,14 @@ func (r *runner) layers(m engine.InventoryModule, g *ddl.Graph) []Case {
 			switch {
 			case !ok || owner == m.Name:
 			case !slices.Contains(m.Allowed, owner):
-				problems = append(problems, fmt.Sprintf("layer violation: object %s (module %s) depends on %s owned "+
-					"by %s — not declared in depends_on", obj, m.Name, dep, owner))
+				problems = append(problems, fmt.Sprintf("object %s of module %s depends on %s of module %s: "+
+					"%s is not in depends_on of %s", obj, m.Name, dep, owner, owner, m.Name))
 			case !r.exposes(owner, dep):
-				problems = append(problems, fmt.Sprintf("layer violation: object %s (module %s) depends on %s owned "+
-					"by %s — not in the public list of %s", obj, m.Name, dep, owner, owner))
+				problems = append(problems, fmt.Sprintf("object %s of module %s depends on %s of module %s: "+
+					"%s does not expose %s", obj, m.Name, dep, owner, owner, dep))
 			}
 		}
-		k := Case{Name: "layer/" + obj, Failure: strings.Join(problems, "\n")}
+		k := Case{Name: "dependencies/" + obj, Failure: strings.Join(problems, "\n")}
 		if r.depsWarn {
 			k.Warning, k.Failure = k.Failure, ""
 		}
@@ -275,7 +275,7 @@ func (r *runner) layers(m engine.InventoryModule, g *ddl.Graph) []Case {
 
 // exposes reports whether module owner lets other modules read its object name.
 func (r *runner) exposes(owner, name string) bool {
-	public, ok := r.inv.Public[owner]
+	exposed, ok := r.inv.Exposes[owner]
 
-	return !ok || slices.Contains(public, name)
+	return !ok || slices.Contains(exposed, name)
 }

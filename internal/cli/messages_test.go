@@ -45,7 +45,7 @@ func TestReportMessages(t *testing.T) {
 		Notes: []string{"not checked"},
 	}
 	tests := &modtest.Report{Modules: []modtest.ModuleReport{{Name: "core", Cases: []modtest.Case{
-		{Name: "smoke/t"}, {Name: "contract/v/columns", Failure: "f"}, {Name: "layer/v", Warning: "w"},
+		{Name: "smoke/t"}, {Name: "contract/v/columns", Failure: "f"}, {Name: "dependencies/v", Warning: "w"},
 	}}}}
 	cons := &check.ConsistencyReport{Modules: []check.ModuleConsistency{{
 		Name: "core", Diff: &engine.DiffReport{OnlySource: []string{"t"}}, Contract: []string{"c"},
@@ -59,7 +59,7 @@ func TestReportMessages(t *testing.T) {
 			"error/on_cluster/core//core/schema/t.sql:3", "warning/naming/core//:0", "info/note///:0",
 		}},
 		"tests": {tests, []string{
-			"error/tests_failed/core/contract/v/columns/:0", "warning/module_dependencies/core/layer/v/:0",
+			"error/tests_failed/core/contract/v/columns/:0", "warning/module_dependencies/core/dependencies/v/:0",
 		}},
 		"consistency": {cons, []string{
 			"error/inconsistent/core//:0", "error/public_contract/core//:0", "warning/down_roundtrip/core//:0",

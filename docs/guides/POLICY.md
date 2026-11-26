@@ -202,6 +202,18 @@ ALTER TABLE …
 
 ## Module boundaries
 
+Three boundaries, each with words of its own:
+
+| Boundary | Says | Words |
+|---|---|---|
+| Modules | who owns an object and which modules may depend on it | `depends_on`, `exposes`; rules `module_dependencies` (cases `dependencies/<object>`), `module_visibility`, `no_foreign_writes` |
+| Layers | the direction of the data: raw → core → mart | `layers`, `layer`; rule `layer_order` |
+| Public layers | what applications read: documented, tested, kept compatible | `layers.public`; rules `public_documented`, `public_tested`, `public_contract` |
+
+A module of reports may depend on `orders_v` of module `shop` (modules) only if `shop`
+exposes it, and only reads the core layer (layers); whether `orders_v` needs a contract
+depends on its layer, not on `exposes`.
+
 - A module declares what it reads: `depends_on` in `module.yaml`. `modhouse test`
   checks every view, MV, refreshable MV and dictionary of a module against it, using
   the dependencies ClickHouse reports (check `module_dependencies`).
@@ -211,10 +223,10 @@ ALTER TABLE …
   Ask the owner for a change, or move the object (rule `no_foreign_writes`: a statement
   of a module, a migration or the `TO` of a materialized view, changes only its own
   objects).
-- A module may list what other modules read: `public: [orders_v]` in its module.yaml
-  (`modhouse test` fails a read of another object, rule `module_dependencies`).
-  `public: []` makes it private: it may use others, nobody may depend on it (rule
-  `module_visibility`).
+- A module may list what other modules depend on: `exposes: [orders_v]` in its
+  module.yaml (`modhouse test` fails a reference to another of its objects, rule
+  `module_dependencies`). `exposes: []` closes it: it may use others, nobody may depend
+  on it (rule `module_visibility`). Without the key every object is exposed.
 - A new migration that destroys data — `DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, a table
   created again — says so: `-- +modhouse allow destructive_change: <reason>` on the line
   before it (rule `destructive_change`, `lint --base-ref` and `modhouse check`). `plan`
@@ -259,5 +271,5 @@ hand.
 - [ ] Large backfills and table recreations have a plan: duration, stream pause,
       disk space.
 - [ ] New views / MVs read only from their module and its dependencies.
-- [ ] Contracts or scenarios cover new public objects.
+- [ ] Contracts or scenarios cover new objects of public layers.
 - [ ] CI passed: `lint --base-ref`, `check consistency`, `install`, `test`.

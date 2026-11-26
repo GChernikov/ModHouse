@@ -31,8 +31,8 @@ type project struct {
 // oldAnalyzerFiles turn the analyzer off.
 var oldAnalyzerFiles = []string{"reports/schema/03_view/report_old.sql", "bad/schema/04_mv/bad_old_mv.sql"}
 
-// newProject builds modules core, reports (depends on core and secret), secret (only
-// secret_pub public) and bad
+// newProject builds modules core, reports (depends on core and secret), secret (exposes
+// only secret_pub) and bad
 // (no depends_on) and creates their schema with plain SQL, without modhouse.
 func newProject(t *testing.T) *project {
 	t.Helper()
@@ -83,7 +83,7 @@ func newProject(t *testing.T) *project {
 		"core/tests/scenarios/typo/expect/count.sql":     "SELECT count() FROM users",
 		"core/tests/scenarios/typo/expect/count.csv":     "\"count()\"\n1\n",
 		"core/tests/scenarios/with_set/given/01_set.sql": "SELECT 1;\nSET max_threads = 1;\n",
-		"secret/module.yaml":                             "public: [secret_pub]\n",
+		"secret/module.yaml":                             "exposes: [secret_pub]\n",
 		"secret/schema/01_table/secret_t.sql":            "CREATE TABLE IF NOT EXISTS secret_t@on (id UInt64) ENGINE = MergeTree ORDER BY id",
 		"secret/schema/01_table/secret_pub.sql":          "CREATE TABLE IF NOT EXISTS secret_pub@on (id UInt64) ENGINE = MergeTree ORDER BY id",
 		"reports/module.yaml":                            "depends_on: [core, secret]\n",
@@ -192,11 +192,11 @@ func TestSuite(t *testing.T) {
 		"core/contract/users_v", "core/contract/users_p32",
 		"core/scenario/basic/count", "core/scenario/basic/rows", "core/scenario/basic/dict",
 		"core/scenario/basic/missing",
-		"core/layer/users_dict", "core/layer/users_v",
-		"reports/layer/daily_mv", "reports/layer/report_p", "reports/layer/report_pub", "reports/layer/report_nested", "bad/smoke/bad_v",
+		"core/dependencies/users_dict", "core/dependencies/users_v",
+		"reports/dependencies/daily_mv", "reports/dependencies/report_p", "reports/dependencies/report_pub", "reports/dependencies/report_nested", "bad/smoke/bad_v",
 	}
 	if p.oldAnalyzer {
-		pass = append(pass, "reports/layer/report_old")
+		pass = append(pass, "reports/dependencies/report_old")
 	}
 	for _, c := range pass {
 		failure, ok := got[c]
@@ -205,25 +205,25 @@ func TestSuite(t *testing.T) {
 		}
 	}
 	fail := map[string]string{
-		"core/scenario/failing/wrong":   "core/tests/scenarios/failing/expect/wrong.csv; - expected, + actual:\n  \"x\"\n- 2\n+ 1",
-		"core/scenario/failing/crlf":    "differs only by CRLF line ends",
-		"core/scenario/failing/error":   "the query succeeded; error.error expects UNKNOWN_TABLE",
-		"core/scenario/failing/other":   "error UNKNOWN_TABLE (code 60), other.error expects UNKNOWN_DATABASE",
-		"core/scenario/failing/nothing": "no expected result: write nothing.csv or nothing.error, or run modhouse test --update",
-		"core/scenario/typo":            "core/tests/scenarios/typo/given/01_users.csv: Code: ",
-		"core/scenario/with_set":        "core/tests/scenarios/with_set/given/01_set.sql, statement 2 (line 2): SET acts on its own request only",
-		"bad/contract/users":            "column score is Decimal(10, 2), the contract says Decimal(10,2)\ncolumn nope not found",
-		"bad/contract/report_p":         "DESCRIBE", // a parameterised view without its query
-		"bad/smoke/missing_v":           "not found",
-		"bad/layer/bad_v":               "depends on users owned by core",
-		"bad/layer/bad_p":               "depends on users_v owned by core",
-		"bad/layer/bad_dict":            "depends on users_dict owned by core",
-		"bad/layer/bad_mv":              "depends on users owned by core",
-		"bad/layer/bad_old_mv":          "depends on users owned by core",
-		"reports/layer/report_secret":   "not in the public list of secret",
+		"core/scenario/failing/wrong":        "core/tests/scenarios/failing/expect/wrong.csv; - expected, + actual:\n  \"x\"\n- 2\n+ 1",
+		"core/scenario/failing/crlf":         "differs only by CRLF line ends",
+		"core/scenario/failing/error":        "the query succeeded; error.error expects UNKNOWN_TABLE",
+		"core/scenario/failing/other":        "error UNKNOWN_TABLE (code 60), other.error expects UNKNOWN_DATABASE",
+		"core/scenario/failing/nothing":      "no expected result: write nothing.csv or nothing.error, or run modhouse test --update",
+		"core/scenario/typo":                 "core/tests/scenarios/typo/given/01_users.csv: Code: ",
+		"core/scenario/with_set":             "core/tests/scenarios/with_set/given/01_set.sql, statement 2 (line 2): SET acts on its own request only",
+		"bad/contract/users":                 "column score is Decimal(10, 2), the contract says Decimal(10,2)\ncolumn nope not found",
+		"bad/contract/report_p":              "DESCRIBE", // a parameterised view without its query
+		"bad/smoke/missing_v":                "not found",
+		"bad/dependencies/bad_v":             "depends on users of module core",
+		"bad/dependencies/bad_p":             "depends on users_v of module core",
+		"bad/dependencies/bad_dict":          "depends on users_dict of module core",
+		"bad/dependencies/bad_mv":            "depends on users of module core",
+		"bad/dependencies/bad_old_mv":        "depends on users of module core",
+		"reports/dependencies/report_secret": "secret does not expose",
 	}
 	if !p.oldAnalyzer {
-		delete(fail, "bad/layer/bad_old_mv")
+		delete(fail, "bad/dependencies/bad_old_mv")
 	}
 	for c, want := range fail {
 		if !strings.Contains(got[c], want) {
@@ -280,7 +280,7 @@ func TestSuiteSelectionAndSafety(t *testing.T) {
 		t.Fatalf("modules %v", names)
 	}
 	got := cases(rep)
-	if _, ok := got["core/scenario/basic/count"]; ok || rep.Failures() != 1 || got["reports/layer/report_secret"] == "" {
+	if _, ok := got["core/scenario/basic/count"]; ok || rep.Failures() != 1 || got["reports/dependencies/report_secret"] == "" {
 		t.Fatalf("read-only run: %v", got)
 	}
 
@@ -290,7 +290,7 @@ func TestSuiteSelectionAndSafety(t *testing.T) {
 	if rep, err = s.Execute(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if w := warnings(rep)["reports/layer/report_secret"]; rep.Failures() != 0 || w == "" {
+	if w := warnings(rep)["reports/dependencies/report_secret"]; rep.Failures() != 0 || w == "" {
 		t.Fatalf("module_dependencies warning: %d failures, warning %q", rep.Failures(), w)
 	}
 

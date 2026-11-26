@@ -216,10 +216,10 @@ type Module struct {
 	Manifest  string // path of module.yaml, "" when absent
 	DependsOn []string
 	Prefix    string
-	// Public are the objects other modules may read (module.yaml public), when
-	// HasPublic; without the key every object is public. `public: []` closes the module.
-	Public    []string
-	HasPublic bool
+	// Exposes are the objects other modules may depend on (module.yaml exposes), when
+	// HasExposes; without the key every object is exposed. `exposes: []` closes the module.
+	Exposes    []string
+	HasExposes bool
 	// Layer is the layer of the module's objects whose names have no layer prefix
 	// (modhouse.yaml layers); "" none.
 	Layer string

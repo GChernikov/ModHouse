@@ -175,9 +175,10 @@ prints differently on purpose is settled in the query: aggregate states through 
 or `finalizeAggregation`, `round` for floats, `hex` for binary strings, no raw `now()`
 or `rand()`, `arraySort` for `groupArray`.
 
-## Layer dependencies
+## Module dependencies
 
-Inventory: object name → owning module, from `schema/` of all modules.
+Rule `module_dependencies`, the boundaries of the modules (`depends_on`, `exposes`); not
+the layers of `layer_order`. Inventory: object name → owning module, from `schema/` of all modules.
 
 Real dependencies ("X reads or writes Y") are the references of the **object graph**
 (DESIGN.md, "Order"), read from the installed database, not from the SQL files of the
@@ -198,16 +199,16 @@ every version. `schema refresh` proves the same graph against the server
   current database and checked.
 - A table name computed at query time (`merge()`, `remote()`, `cluster()`, a
   dictionary name built by an expression) is refused by `schema refresh` unless the
-  object is declared opaque (`graph.opaque`); the layer case of such an object is
+  object is declared opaque (`graph.opaque`); the case of such an object is
   **skipped** with the reason, its other references still checked.
 - Allowed modules for module M = M + transitive `depends_on`.
 - A dependency on an object of a non-allowed module → failure:
-  `layer violation: object X (module A) depends on Y owned by B — not declared in depends_on`.
-- A dependency on an object of another module that its `public` list (module.yaml) does
-  not name → failure `layer violation: object X (module A) depends on Y owned by B — not
-  in the public list of B`. Without the list every object of B is public; `public: []`
-  closes B (and the static `module_visibility` refuses a `depends_on` of it).
-- One test case per object of the module that has dependencies: `layer/<object>`.
+  `object X of module A depends on Y of module B: B is not in depends_on of A`.
+- A dependency on an object of another module that its `exposes` list (module.yaml) does
+  not name → failure `object X of module A depends on Y of module B: B does not expose
+  Y`. Without the list every object of B is exposed; `exposes: []` closes B (and the
+  static `module_visibility` refuses a `depends_on` of it).
+- One test case per object of the module that has dependencies: `dependencies/<object>`.
 
 ## verify
 
@@ -336,6 +337,6 @@ tests/migrations/20260201000000/
 | JUnit | modhouse |
 |---|---|
 | `testsuite` | module |
-| `testcase` | `smoke/<object>`, `contract/<object>`, `scenario/<scenario>/<query>`, `layer/<object>` |
+| `testcase` | `smoke/<object>`, `contract/<object>`, `scenario/<scenario>/<query>`, `dependencies/<object>` |
 | `failure` | failure message (diff for row comparisons) |
 | `skipped` | checks skipped by `--skip-tag` or missing prerequisites |

@@ -114,18 +114,19 @@ Tips:
 Scenarios are destructive. `modhouse test` runs them only where `test_environment: true`
 and refuses otherwise, before touching anything.
 
-## Layer dependencies
+## Module dependencies
 
 For every object, `modhouse test` reads what it references from the DDL ClickHouse
 stores for it: the tables and views it reads, the dictionaries and Join tables it
 looks up, where an MV writes, what a dictionary loads from (the same object graph
 `schema refresh` proves and records in `schema.lock`). An object declared by another
-module must belong to one of its `depends_on`, and not to a `private` module. Objects
+module must belong to one of its `depends_on`, and be one that module exposes (`exposes`
+in its `module.yaml`, when it lists them). Objects
 no module declares and objects in other databases are not checked. Parameterised views
 and views that turn the analyzer off are checked like any other, on every version.
 Tables computed at query time (`merge()`, `remote()`, a dictionary name built by an
 expression) cannot be seen: `schema refresh` refuses them unless the object is declared
-opaque (`graph.opaque`), and the layer case of such an object is reported as `SKIP`
+opaque (`graph.opaque`), and the case of such an object is reported as `SKIP`
 with the reason. Turn the check off with `rules: {module_dependencies: disabled}`, or keep it as a warning (`WARN`, not a failure) with `warning`.
 
 ## Consistency and schema.lock

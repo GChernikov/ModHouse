@@ -18,7 +18,7 @@ type Inventory struct {
 	Owners map[string]string `json:"owners"`
 	// Public are the objects other modules may read, of the modules that list them
 	// (module.yaml public; an empty list closes the module).
-	Public map[string][]string `json:"public,omitempty"`
+	Exposes map[string][]string `json:"exposes,omitempty"`
 }
 
 // InventoryModule is a selected module.
@@ -45,10 +45,10 @@ func (e *Engine) Inventory(opts ...RunOption) (*Inventory, error) {
 		return nil, err
 	}
 	r := &run{e: e, ro: ro, p: p, order: order}
-	inv := &Inventory{Owners: make(map[string]string), Public: make(map[string][]string)}
+	inv := &Inventory{Owners: make(map[string]string), Exposes: make(map[string][]string)}
 	for _, m := range p.Modules {
-		if m.HasPublic {
-			inv.Public[m.Name] = append([]string{}, m.Public...)
+		if m.HasExposes {
+			inv.Exposes[m.Name] = append([]string{}, m.Exposes...)
 		}
 		for _, n := range r.declaredNames(m) {
 			if _, ok := inv.Owners[n]; !ok {
