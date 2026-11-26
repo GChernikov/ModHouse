@@ -164,7 +164,7 @@ func (c *Context) Kind(sf SchemaFile) (string, string) {
 func (c *Context) Effect(sf SchemaFile) project.Effect {
 	k, engine := c.Kind(sf)
 
-	return project.Apply(c.Policies, k, engine)
+	return project.Apply(c.Policies, k, engine, sf.Module.SchemaPath(sf.File))
 }
 
 // Level is what a violation of a rule does (docs/DESIGN.md, "Validation rules"): an

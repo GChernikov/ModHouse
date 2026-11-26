@@ -69,18 +69,16 @@ topology:
   mode: single | cluster | replicated # default: single; replicated: a database with
                          # engine Replicated (below)
   cluster: string        # required for cluster and replicated; usually "{cluster}"
-  state_engine: string   # engine for state tables; defaults below
-  insert_quorum: int     # for state writes (cluster); default: the replicas of the
-                         # versions table (system.replicas), a majority of them in
-                         # replicated mode; 0 turns it off
   ddl_queue_path: string # Keeper path of the distributed DDL queue (distributed_ddl.path
                          # of the server), read for unfinished DDL of the database
                          # (STATE_TABLES.md); default /clickhouse/task_queue/ddl; not
                          # read in replicated mode
 
-state:
-  versions_table: string     # default modhouse_versions
-  lock_table: string         # default modhouse_lock
+state:                   # the state tables modhouse_versions and modhouse_lock (STATE_TABLES.md)
+  engine: string         # engine of the versions table; defaults below
+  insert_quorum: int     # for state writes (cluster); default: the replicas of the
+                         # versions table (system.replicas), a majority of them in
+                         # replicated mode; 0 turns it off
 
 modules_dir: string      # default "modules"
 
@@ -88,15 +86,13 @@ policies:                # optional; added after the defaults of MODULE_FORMAT.m
   - match:               # an empty list matches everything
       kind: [string]     # table, view, mv, rmv, dict, function, other
       engine: [string]   # engine name patterns (path.Match), e.g. "*MergeTree"
+      folder: [string]   # folders of schema/ (relative to schema/ of every module,
+                         # subfolders included); objects without a file match no folder
     tags: [string]       # for --skip-tag; propagate to what references the object
     allow: [string]      # rules not checked on the object's file (not project errors)
     replicas: all | one | one_per_shard  # where the object exists in cluster topology;
                          # one: one copy in the cluster; last match wins; only all
                          # in replicated mode
-
-groups:                  # optional; tags of the objects of a folder of schema/
-  <path>:                # relative to schema/ of every module, subfolders included
-    tags: [string]
 
 naming:                  # optional; rule naming: patterns (path.Match) of the names, checked
                          # after the module prefix; an empty pattern drops one of the standard
@@ -213,7 +209,7 @@ the user and password of the connection (basic auth) and queries the database th
 run in, with the settings of TESTS_FORMAT.md ("Output"). `install` and the deploy never
 use it.
 
-### Defaults for `topology.state_engine`
+### Defaults for `state.engine`
 
 | Mode | Default |
 |---|---|
@@ -343,6 +339,8 @@ connection:
 topology:
   mode: cluster
   cluster: "{cluster}"
+
+state:
   insert_quorum: 2
 
 vars:
@@ -370,7 +368,7 @@ and the other modes on a `Replicated` database.
   refused by preflight in a database of more than one shard (every shard exchanges the
   target through the log of the whole database, and the rows are lost).
 - **One journal for every shard.** The state tables keep the Keeper path of
-  `state_engine` (`database_replicated_allow_replicated_engine_arguments = 1` for their
+  `state.engine` (`database_replicated_allow_replicated_engine_arguments = 1` for their
   DDL only): the path the database chooses is one per shard.
 - **An inactive replica is not waited for.** Distributed DDL runs with
   `distributed_ddl_output_mode = 'throw_only_active'`; unfinished DDL is an active
@@ -404,12 +402,14 @@ connection:
 topology:
   mode: cluster
   cluster: "{cluster}"
+
+state:
   insert_quorum: 2
 
 # Kafka tables are tagged external by the default policy, the MVs over and into them
 # through their references; the URL tables of partners/ are tagged too.
-groups:
-  partners: {tags: [external]}
+policies:
+  - {match: {folder: [partners]}, tags: [external]}
 
 vars:
   KAFKA_BROKER_LIST: "${KAFKA_BROKER_LIST}"

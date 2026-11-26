@@ -250,7 +250,7 @@ func (e *Engine) serverReplicaDefaults(ctx context.Context) (server.ReplicaDefau
 // on_cluster for.
 func (e *Engine) dumpCluster(kind, engine string) string {
 	if c := e.opts.topology.OnCluster(); c != "" &&
-		!project.Apply(e.opts.policies, kind, engine).Allows(project.RuleOnCluster) {
+		!project.Apply(e.opts.policies, kind, engine, "").Allows(project.RuleOnCluster) {
 		return c
 	}
 

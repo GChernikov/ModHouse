@@ -93,7 +93,7 @@ func (f *fixture) engineOn(t *testing.T, db *sql.DB, fsys fstest.MapFS, opts ...
 	t.Helper()
 	base := []engine.Option{
 		engine.WithAllowRollback(true), engine.WithAppliedBy("test"),
-		engine.WithGroups(engine.Group{Path: "07_sink", Tags: []string{"external"}}),
+		engine.WithPolicies(engine.Policy{Match: engine.Selector{Folder: []string{"07_sink"}}, Tags: []string{"external"}}),
 		scratchDatabases(t, f.env),
 	}
 	if f.env.IsCluster() {

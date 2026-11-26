@@ -32,17 +32,11 @@ var ErrHTTPDSN = fmt.Errorf("%w: connection.dsn: HTTP and HTTPS are not supporte
 // DefaultDialTimeout bounds connect + ping.
 const DefaultDialTimeout = 5 * time.Second
 
-// StateTables returns the names of the state tables of the config (state.*_table).
-func (c *Config) StateTables() engine.StateTables {
-	return engine.StateTables{Versions: c.State.VersionsTable, Lock: c.State.LockTable}
-}
-
-// Options returns the engine options of the config: topology, state tables, policies, groups,
+// Options returns the engine options of the config: topology, policies,
 // disabled rules, vars, adopt, dump, lock, graph, rollback and the name of a root module.
 func (c *Config) Options() []engine.Option {
 	opts := []engine.Option{
 		engine.WithTopology(c.topology()),
-		engine.WithStateTables(c.StateTables()),
 		engine.WithVars(engine.Vars(c.Vars)),
 		engine.WithAllowRollback(c.AllowRollback),
 		engine.WithAdopt(c.adopt()),
@@ -60,12 +54,9 @@ func (c *Config) Options() []engine.Option {
 	}
 	for _, p := range c.Policies {
 		opts = append(opts, engine.WithPolicies(engine.Policy{
-			Match:    engine.Selector{Kind: p.Match.Kind, Engine: p.Match.Engine},
+			Match:    engine.Selector{Kind: p.Match.Kind, Engine: p.Match.Engine, Folder: p.Match.Folder},
 			Replicas: engine.Replicas(p.Replicas), Allow: p.Allow, Tags: p.Tags,
 		}))
-	}
-	for _, dir := range slices.Sorted(maps.Keys(c.Groups)) {
-		opts = append(opts, engine.WithGroups(engine.Group{Path: dir, Tags: c.Groups[dir].Tags}))
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Rules)) {
 		r := c.Rules[name]
@@ -82,9 +73,9 @@ func (c *Config) Options() []engine.Option {
 
 func (c *Config) topology() engine.Topology {
 	t := engine.Topology{
-		StateEngine: c.Topology.StateEngine, Settings: c.Connection.Settings, DDLQueuePath: c.Topology.DDLQueuePath,
+		StateEngine: c.State.Engine, Settings: c.Connection.Settings, DDLQueuePath: c.Topology.DDLQueuePath,
 	}
-	switch q := c.Topology.InsertQuorum; {
+	switch q := c.State.InsertQuorum; {
 	case q == nil:
 	case *q == 0:
 		t.InsertQuorum = engine.NoInsertQuorum

@@ -89,8 +89,9 @@ The default. State tables use `MergeTree`; SQL has no `ON CLUSTER`.
 topology:
   mode: cluster
   cluster: "{cluster}"          # a macro, or the cluster name from remote_servers
-  insert_quorum: 2              # replicas that confirm every state write
 ```
+
+and `state: {insert_quorum: 2}`: the replicas that confirm every state write.
 
 with `connection.settings: {distributed_ddl_task_timeout: "600"}` for long `ON CLUSTER`
 statements.
@@ -118,7 +119,7 @@ The project's SQL carries the topology. Schema files and migrations contain
 `ON CLUSTER '{cluster}'` and `Replicated*` engines. Rule `on_cluster` checks the schema
 files and the migrations. The state
 tables follow `topology`: `ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/{table}', '{replica}')`
-unless `state_engine` says otherwise.
+unless `state.engine` says otherwise.
 
 ### Replicated database
 
@@ -191,8 +192,8 @@ for `ON CLUSTER` DDL; they must match a real user (here `default` with the passw
 `clickhouse/cluster-of-one.xml`. Production uses the same modules with
 `topology.cluster: "{cluster}"`. The macro resolves to the real cluster name there.
 
-`insert_quorum` must not exceed the number of replicas, so leave it at 0 for a cluster
-of one.
+`state.insert_quorum` must not exceed the number of replicas, so leave it at 0 for a
+cluster of one.
 
 ## Folders, policies and tags
 
@@ -213,11 +214,12 @@ policies:
   - {match: {kind: [dict]}, allow: [hidden_secret]}           # placeholders written by hand
 ```
 
-A folder can tag its objects too, when the tag follows ownership rather than engine:
+A policy can select a folder too, when the tag or the allowance follows ownership
+rather than engine:
 
 ```yaml
-groups:
-  partners: {tags: [external]}     # schema/partners/** of every module
+policies:
+  - {match: {folder: [partners]}, tags: [external]}     # schema/partners/** of every module
 ```
 
 `--skip-tag external` leaves out the tagged objects **and everything that references

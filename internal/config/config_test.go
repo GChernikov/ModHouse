@@ -31,7 +31,8 @@ connection:
   password: "$${literal}"
   settings: {max_execution_time: "${TRICKY}"}
   dial_timeout: 3s
-topology: {mode: cluster, cluster: "{cluster}", insert_quorum: 2}
+topology: {mode: cluster, cluster: "{cluster}"}
+state: {insert_quorum: 2}
 allow_rollback: "${ALLOW}"
 test_environment: ${TEST_ENV}
 vars:
@@ -41,8 +42,7 @@ lock: {enabled: "${LOCK}", timeout: 10m}
 install: {parallel: "${PAR}"}
 policies:
   - {match: {kind: [table], engine: ["*MergeTree"]}, tags: [storage]}
-groups:
-  kafka: {tags: [external]}
+  - {match: {folder: [kafka]}, tags: [external]}
 x-wrapper:
   url: "${CH_HOST}"
 `
@@ -73,8 +73,8 @@ x-wrapper:
 		t.Fatalf("value with YAML syntax: %q", v)
 	}
 	if p := c.Policies[0]; p.Match.Engine[0] != "*MergeTree" || p.Tags[0] != "storage" ||
-		c.Groups["kafka"].Tags[0] != "external" {
-		t.Fatalf("policies %+v groups %+v", c.Policies, c.Groups)
+		c.Policies[1].Match.Folder[0] != "kafka" || *c.State.InsertQuorum != 2 {
+		t.Fatalf("policies %+v state %+v", c.Policies, c.State)
 	}
 }
 

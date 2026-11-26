@@ -21,7 +21,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Configuration | `modhouse.yaml` with `${VAR}` expansion; precedence flags > `MODHOUSE_*` env > file > defaults; the library itself reads no env or files |
 | State tables | own schema, default names `modhouse_versions`, `modhouse_lock`; no compatibility with earlier tools required |
 | Topology | `single` and `cluster` |
-| Layout | no phases: `schema/` flat or in any folders; kind from the server, behaviour by policies on kind / engine, tags by policies and folder groups, propagating along references; order of a fresh install from `schema.lock` ([Layout without phases](#layout-without-phases), [Order](#order)) |
+| Layout | no phases: `schema/` flat or in any folders; kind from the server, behaviour by policies on kind / engine, tags by policies on kind / engine / folder, propagating along references; order of a fresh install from `schema.lock` ([Layout without phases](#layout-without-phases), [Order](#order)) |
 | Variables | `${NAME}` from `vars` in config only; substituted by modhouse before the statements are split; `$${` escapes; inside a string literal a value is escaped once per level of literals (H9: a password with a quote); goose ENVSUB is not used (it reads only the process env, blanks undefined variables and expands `$NAME` and `${X:-default}`) |
 | Migration versions | UTC timestamps (up to 14 digits; shorter numbers for ported migrations), globally unique |
 | Migration order | linear per module: out-of-order pending migration → `install` fails (`--allow-out-of-order` for dev); `migration_order` rule in CI; the errors name the version to exceed, the author renames the file |
@@ -288,7 +288,7 @@ Phases were an ordering device of the previous migrator; ordering comes
 from the dependency graph, policy from selectors on kind and engine. Layout "C": `schema/` is flat
 or has any subfolders, any depth; subfolders are for people (navigation, ownership)
 and never define order. A folder may carry tags through config
-(`groups: {kafka: {tags: [external]}}`, path from the root of `schema/`); a folder
+(a policy with `match: {folder: [kafka]}`, path from the root of `schema/`); a folder
 without an entry is navigation only. No backward compatibility with the `NN_phase/`
 layout (it never reached production).
 
@@ -864,7 +864,7 @@ What a project adds today is configuration:
 
 | Need | How | Release |
 |---|---|---|
-| Own tags, rules allowed per kind (`allow`), replica placement | `policies` / `groups` in config (order is never configured) | v0.1 |
+| Own tags, rules allowed per kind (`allow`), replica placement | `policies` in config, selecting by kind, engine and folder (order is never configured) | v0.1 |
 | Naming conventions | `naming` in config | v0.1 |
 | Preconditions for adopt | `adopt.preconditions` (SQL) in config | v0.1 |
 | Own rules | a query over the catalog of the scratch install, a forbidden pattern of the SQL (ROADMAP, "Own rules") | v0.2 |

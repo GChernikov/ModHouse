@@ -1169,6 +1169,19 @@ needed goes before them, or into v0.2.
       no fault test; a signal before the handler is installed leaves no document; a
       journal write cut at 30 s may still land, after which the `unknown` event written
       next wins (the migration stays pending).
+  - **After H16, 2026-11-26** (commits `87d588d` … the config): `lock.ttl` 2m by default
+    (was 1h: a run that died blocked the deploys of its database for an hour);
+    `failed_meanwhile` (a run that waited for the lock of a failed run runs nothing, a
+    waiting rollback takes no version before a failed Down); stands on one cluster (the
+    queue of distributed DDL is shared with the default `distributed_ddl.pool_size` of
+    1, probed; the lock is per database); `exposes` instead of the `public` of
+    module.yaml, the cases of `module_dependencies` named `dependencies/<object>`. The
+    config simplified: no `unlock` (SQL in the playbook), no `dump.replace`, a `dsn`
+    with an optional `password` instead of six keys, one `connection.settings`,
+    `policies` with `match.folder` instead of `groups`, `state: {engine,
+    insert_quorum}` without the names of the state tables. Lost on purpose: the
+    placeholders of `dump.replace` (written by hand once in a takeover), settings for
+    DDL only, renamed state tables.
 - **RF. Refactoring and maintainability** (as the code review of 2026-11-12 and the
   maintainability pass of 2026-11-13). No change of behaviour: the tests, golden files
   and JSON contract stay as they are.

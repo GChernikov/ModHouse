@@ -66,7 +66,8 @@ dump:
 connection:
   dsn: "${E2E_DSN}"
   http_url: "${E2E_HTTP_URL}"
-topology: {mode: cluster, cluster: '{cluster}', insert_quorum: 2}
+topology: {mode: cluster, cluster: '{cluster}'}
+state: {insert_quorum: 2}
 modules_dir: modules
 test_environment: true
 vars:

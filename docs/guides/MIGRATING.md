@@ -26,7 +26,7 @@ takes only objects with the module's prefix, and the rule `module_prefix` keeps 
 objects in line. A one-module project needs no `module.yaml`.
 
 Set up `modhouse.yaml` for the real topology ([CONFIGURATION.md](CONFIGURATION.md)):
-the connection, `topology`, policies or folder groups if the defaults do not fit, and `vars` for every value
+the connection, `topology`, policies (by kind, engine or folder) if the defaults do not fit, and `vars` for every value
 that differs between environments (database name, broker lists, topic prefixes,
 credentials).
 

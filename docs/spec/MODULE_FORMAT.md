@@ -79,7 +79,7 @@ the reference for `verify` and `check consistency`.
 `schema/` is flat or has subfolders of any depth (hidden folders, starting with `.`, are
 skipped). Folders are for people — navigation, ownership — and never define order:
 moving a file between folders does not change the object (identity is the object name).
-A folder may give tags to its objects through `groups` in the config (CONFIG.md); a
+A folder may select its objects for a policy (`match.folder`, CONFIG.md); a
 folder without an entry is navigation only. The order of an install comes from
 `schema.lock` (below).
 

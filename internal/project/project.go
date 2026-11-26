@@ -75,16 +75,22 @@ func recommendedNaming() Naming {
 	}
 }
 
-// Selector matches objects by kind and engine; an empty list matches everything.
-// Engines are path.Match patterns.
+// Selector matches objects by kind, engine and the folder of their schema file; an empty
+// list matches everything. Engines are path.Match patterns; a folder is relative to
+// schema/, its subfolders included.
 type Selector struct {
 	Kind   []string
 	Engine []string
+	Folder []string
 }
 
-// Matches reports whether an object of the kind and engine is selected.
-func (s Selector) Matches(kind, engine string) bool {
+// Matches reports whether an object of the kind and engine, in the schema file at rel
+// (relative to schema/; "" for an object without one), is selected.
+func (s Selector) Matches(kind, engine, rel string) bool {
 	if len(s.Kind) > 0 && !slices.Contains(s.Kind, kind) {
+		return false
+	}
+	if len(s.Folder) > 0 && !slices.ContainsFunc(s.Folder, func(f string) bool { return inFolder(f, rel) }) {
 		return false
 	}
 	if len(s.Engine) == 0 {
@@ -146,12 +152,13 @@ type Effect struct {
 // Allows reports whether the rule is not applied to the object's file (allow of a policy).
 func (e Effect) Allows(rule string) bool { return slices.Contains(e.Allow, rule) }
 
-// Apply returns the effect of the policies on an object: the union of the tags and
-// allowed rules of every matching policy, the placement of the last one that sets it.
-func Apply(policies []Policy, kind, engine string) Effect {
+// Apply returns the effect of the policies on an object of the kind and engine in the
+// schema file at rel (Selector.Matches): the union of the tags and allowed rules of every
+// matching policy, the placement of the last one that sets it.
+func Apply(policies []Policy, kind, engine, rel string) Effect {
 	e := Effect{Replicas: ReplicasAll}
 	for _, p := range policies {
-		if !p.Match.Matches(kind, engine) {
+		if !p.Match.Matches(kind, engine, rel) {
 			continue
 		}
 		if p.Replicas != "" {
@@ -164,24 +171,12 @@ func Apply(policies []Policy, kind, engine string) Effect {
 	return e
 }
 
-// Group gives tags to the objects of a folder of schema/ (Path relative to schema/,
-// subfolders included).
-type Group struct {
-	Path string
-	Tags []string
-}
+// inFolder reports whether the schema file at rel (relative to schema/) is in folder dir
+// or below it; "" and "." are every file.
+func inFolder(dir, rel string) bool {
+	dir = strings.Trim(dir, "/")
 
-// GroupTags returns the tags of a schema file at rel (relative to schema/).
-func GroupTags(groups []Group, rel string) []string {
-	var out []string
-	for _, g := range groups {
-		dir := strings.Trim(g.Path, "/")
-		if dir == "" || dir == "." || strings.HasPrefix(rel, dir+"/") {
-			out = append(out, g.Tags...)
-		}
-	}
-
-	return out
+	return dir == "" || dir == "." || rel != "" && strings.HasPrefix(rel, dir+"/")
 }
 
 // Layout is the project layout.

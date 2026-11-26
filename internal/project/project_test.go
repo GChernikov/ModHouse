@@ -22,21 +22,30 @@ func TestPolicies(t *testing.T) {
 		{kind.Table, "ReplicatedMergeTree", Effect{Replicas: ReplicasAll, Tags: []string{"storage"}}},
 		{kind.Other, "", Effect{Replicas: ReplicasAll}},
 	} {
-		if got := Apply(ps, tc.kind, tc.engine); !reflect.DeepEqual(got, tc.want) {
+		if got := Apply(ps, tc.kind, tc.engine, ""); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s %s: %+v, want %+v", tc.kind, tc.engine, got, tc.want)
 		}
 	}
-	if e := Apply(DefaultPolicies(), kind.RMV, "MaterializedView"); e.Replicas != ReplicasOne || !e.Allows("on_cluster") {
+	if e := Apply(DefaultPolicies(), kind.RMV, "MaterializedView", ""); e.Replicas != ReplicasOne || !e.Allows("on_cluster") {
 		t.Errorf("default rmv policy: %+v", e)
 	}
-	groups := []Group{{Path: "kafka", Tags: []string{"external"}}, {Path: "/a/b/", Tags: []string{"x"}}}
+	// A folder of schema/, its subfolders included; with another condition, both hold.
+	folders := []Policy{
+		{Match: Selector{Folder: []string{"kafka"}}, Tags: []string{"external"}},
+		{Match: Selector{Folder: []string{"/a/b/"}}, Tags: []string{"x"}},
+		{Match: Selector{Folder: []string{"a"}, Kind: []string{kind.View}}, Allow: []string{"naming"}},
+	}
 	for rel, want := range map[string][]string{
 		"kafka/q.sql": {"external"}, "kafka/sub/q.sql": {"external"}, "kafkaesque/q.sql": nil, "a/b/c.sql": {"x"},
-		"a/q.sql": nil, "q.sql": nil,
+		"a/q.sql": nil, "q.sql": nil, "": nil,
 	} {
-		if got := GroupTags(groups, rel); !reflect.DeepEqual(got, want) {
+		if got := Apply(folders, kind.Table, "Memory", rel).Tags; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %v, want %v", rel, got, want)
 		}
+	}
+	if !Apply(folders, kind.View, "View", "a/v.sql").Allows("naming") || Apply(folders, kind.Table, "Memory",
+		"a/t.sql").Allows("naming") {
+		t.Error("folder and kind together")
 	}
 }
 

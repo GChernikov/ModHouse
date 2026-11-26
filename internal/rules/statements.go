@@ -210,7 +210,7 @@ func (c *Context) onClusterExempt() map[string]bool {
 				if cr, ok := sqlfile.ParseCreate(s); ok {
 					k, engine := sqlfile.Source(cr, s.Text())
 					exempt[cr.Name] = exempt[cr.Name] ||
-						project.Apply(c.Policies, k, engine).Allows(project.RuleOnCluster)
+						project.Apply(c.Policies, k, engine, "").Allows(project.RuleOnCluster)
 				}
 			}
 		}

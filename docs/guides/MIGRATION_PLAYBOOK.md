@@ -796,8 +796,8 @@ A run that dies (killed, out of memory, its node lost) leaves its lock in Keeper
 next run takes it over once its heartbeat is older than `lock.ttl` (2 minutes by
 default), when `lock.timeout` is above `lock.ttl`, as by default: nothing to do. To free
 it at once, or when the next run cannot take it over (`lock.timeout` below `lock.ttl`,
-the clocks of the servers apart), look at it and delete it by hand — the table of
-`state.lock_table`, `modhouse_lock` by default:
+the clocks of the servers apart), look at it and delete it by hand in the table
+`modhouse_lock`:
 
 ```sql
 SELECT owner, heartbeat_at FROM modhouse_lock;   -- host:pid:run_id of the holder

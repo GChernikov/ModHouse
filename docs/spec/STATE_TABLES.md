@@ -17,10 +17,10 @@ All state tables live in the connection database. Names are configurable
   `database_replicated_allow_replicated_engine_arguments = 1`: the explicit Keeper path
   of the state engine is one for every shard, the path the database would choose is one
   per shard, and another shard would see no journal.
-- Engine: `topology.state_engine` (`MergeTree` for single, `ReplicatedMergeTree(...)` for
+- Engine: `state.engine` (`MergeTree` for single, `ReplicatedMergeTree(...)` for
   cluster; see CONFIG.md). The lock table always uses `KeeperMap`.
 - Writes use `insert_quorum` in cluster topology, plus `connection.settings` (per-query
-  settings). The quorum is `topology.insert_quorum` when set (`0` turns it off),
+  settings). The quorum is `state.insert_quorum` when set (`0` turns it off),
   otherwise the number of replicas of the versions table, read once per run from
   `system.replicas.total_replicas` (0 for an engine that is not replicated), a majority
   of them in replicated topology (a replica may be down there). With a
@@ -291,7 +291,7 @@ PRIMARY KEY name
    once, without its document.
 7. **By hand**, in an emergency (a lock the next run cannot take over: the clocks of the
    servers apart, `lock.timeout` below `lock.ttl`): `ALTER TABLE modhouse_lock DELETE
-   WHERE name = 'migrate'` (the table of `state.lock_table`) deletes the row
+   WHERE name = 'migrate'` deletes the row
    unconditionally; a run that still holds it stops with `lock_lost`
    (MIGRATION_PLAYBOOK.md, "A lock left behind").
 

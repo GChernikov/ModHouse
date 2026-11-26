@@ -31,7 +31,6 @@ const (
 type (
 	Policy   = project.Policy
 	Selector = project.Selector
-	Group    = project.Group
 )
 
 // Naming are the name patterns of rule naming by kind, role and engine (WithNaming).

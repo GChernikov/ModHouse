@@ -94,7 +94,7 @@ func (a *app) diffCommand() *cobra.Command {
 				return err
 			}
 			defer dst.Close()
-			rep, err := engine.Diff(cmd.Context(), src, dst, c.StateTables())
+			rep, err := engine.Diff(cmd.Context(), src, dst, engine.DefaultStateTables())
 			if err != nil {
 				return err
 			}

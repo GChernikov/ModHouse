@@ -177,7 +177,7 @@ are mutually exclusive. `rollback` takes `--module` too, with the modules that d
 on the selected ones instead of their dependencies ([rollback](#rollback--v01)).
 
 `--skip-tag T` (repeatable): skip the schema objects tagged `T` (e.g. `external`; tags
-come from policies by kind / engine and from folder groups, CONFIG.md) and every object
+come from policies by kind, engine and folder, CONFIG.md) and every object
 that references a skipped one, in `plan`, `install`, `adopt`, `verify`, `test`, `check
 consistency`. It affects **schema objects only** (bootstrap, verify, smoke); migrations
 always run.

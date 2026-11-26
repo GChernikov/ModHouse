@@ -107,8 +107,8 @@ func (r *run) newObject(m *Module, f *File, db string) (*object, ddl.Locked, boo
 	} else if o.kind == kind.MV {
 		l.FiresOn = selectRefs(text, db)
 	}
-	o.effect = project.Apply(r.e.opts.policies, o.kind, engine)
-	o.tags = append(slices.Clone(o.effect.Tags), project.GroupTags(r.e.opts.groups, m.SchemaPath(f))...)
+	o.effect = project.Apply(r.e.opts.policies, o.kind, engine, m.SchemaPath(f))
+	o.tags = o.effect.Tags
 
 	return o, l, true
 }

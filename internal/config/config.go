@@ -34,7 +34,6 @@ type Config struct {
 	State           State             `yaml:"state"`
 	ModulesDir      string            `yaml:"modules_dir"`
 	Policies        []Policy          `yaml:"policies"`
-	Groups          map[string]Group  `yaml:"groups"`
 	Naming          Naming            `yaml:"naming"`
 	Layers          Layers            `yaml:"layers"`
 	Rules           map[string]Rule   `yaml:"rules"`
@@ -68,15 +67,13 @@ type Connection struct {
 type Topology struct {
 	Mode         string `yaml:"mode"` // single | cluster | replicated
 	Cluster      string `yaml:"cluster"`
-	StateEngine  string `yaml:"state_engine"`
-	InsertQuorum *int   `yaml:"insert_quorum"` // nil: replicas of the versions table; 0: off
 	DDLQueuePath string `yaml:"ddl_queue_path"`
 }
 
 // State names the state tables.
 type State struct {
-	VersionsTable string `yaml:"versions_table"`
-	LockTable     string `yaml:"lock_table"`
+	Engine       string `yaml:"engine"`
+	InsertQuorum *int   `yaml:"insert_quorum"` // nil: replicas of the versions table; 0: off
 }
 
 // Policy applies to the objects its match selects (added to the default policies);
@@ -88,15 +85,12 @@ type Policy struct {
 	Tags     []string `yaml:"tags"`
 }
 
-// Match selects objects by kind and engine (path patterns).
+// Match selects objects by kind, engine (path patterns) and the folder of their schema
+// file (relative to schema/, subfolders included).
 type Match struct {
 	Kind   []string `yaml:"kind"`
 	Engine []string `yaml:"engine"`
-}
-
-// Group tags the objects of a folder of schema/.
-type Group struct {
-	Tags []string `yaml:"tags"`
+	Folder []string `yaml:"folder"`
 }
 
 // Naming are the name patterns of rule naming (docs/spec/CONFIG.md): a built-in

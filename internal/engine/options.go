@@ -42,7 +42,6 @@ type Option func(*options)
 type options struct {
 	topology      Topology
 	policies      []Policy
-	groups        []Group
 	naming        project.Naming
 	layers        project.Layers
 	levels        map[string]RuleLevel      // levels set by the project, by rule
@@ -154,12 +153,6 @@ func WithTopology(t Topology) Option { return func(o *options) { o.topology = t 
 // policies"): every matching policy applies, the last one that sets Replicas wins.
 func WithPolicies(policies ...Policy) Option {
 	return func(o *options) { o.policies = append(o.policies, policies...) }
-}
-
-// WithGroups tags the objects of folders of schema/ (path relative to schema/,
-// subfolders included); a folder without a group is navigation only.
-func WithGroups(groups ...Group) Option {
-	return func(o *options) { o.groups = append(o.groups, groups...) }
 }
 
 // WithNaming sets the name patterns of rule naming (path.Match, checked against the

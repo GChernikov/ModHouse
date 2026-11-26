@@ -144,7 +144,7 @@ func TestSkipTags(t *testing.T) {
 		t.Errorf("tail: %v", got)
 	}
 
-	r = orderRun(t, orderFS(), []Option{WithGroups(Group{Path: "tables", Tags: []string{"storage"}})}, SkipTags("storage"))
+	r = orderRun(t, orderFS(), []Option{WithPolicies(Policy{Match: Selector{Folder: []string{"tables"}}, Tags: []string{"storage"}})}, SkipTags("storage"))
 	var skipped []string
 	for _, o := range r.objects().byName {
 		if o.skipped != "" {

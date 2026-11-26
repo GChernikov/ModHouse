@@ -261,7 +261,7 @@ need the role prefixes of a standard first (see Later).
 
 ## Later
 
-- **Layers by folder and tag** (`groups:` with a `layer:`), for projects that do not want
+- **Layers by folder and tag** (a policy with `match.folder` and a `layer:`), for projects that do not want
   long names; the prefix wins when both are set.
 - **Layers as databases** (`raw`, `stg`, `mart` databases — common in ClickHouse
   DWHs): needs more than one database per project.

@@ -135,6 +135,7 @@ connection:
 topology:
   mode: cluster
   cluster: "{cluster}"
+state:
   insert_quorum: 2              # replicas that must confirm state writes
 vars:
   CH_DB: "${CLICKHOUSE_DB}"
