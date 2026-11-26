@@ -186,15 +186,15 @@ func (r *Runner) exec(ctx context.Context, name, src, source string, section sql
 // a lost lock among them), or an exception after which the server may keep running the
 // task (distributed DDL, a mutation) or may have run part of it: TIMEOUT_EXCEEDED, 394
 // (KILL QUERY of the statement), KEEPER_EXCEPTION (the queue of distributed DDL or a
-// replicated table lost Keeper). Any other exception of the server
-// is a failure.
+// replicated table lost Keeper), ALL_CONNECTION_TRIES_FAILED (another server out of
+// reach: a part may have reached the others). Any other exception of the server is a
+// failure.
 func unknownOutcome(err error) bool {
 	var nerr net.Error
 
 	return errors.Is(err, driver.ErrBadConn) || errors.Is(err, io.EOF) || errors.As(err, &nerr) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		chsql.Is(err, chsql.TimeoutExceeded) || chsql.Is(err, chsql.QueryWasCancelled) ||
-		chsql.Is(err, chsql.KeeperException)
+		chsql.Is(err, chsql.TimeoutExceeded) || chsql.Is(err, chsql.QueryWasCancelled) || chsql.Unavailable(err)
 }
 
 // StatementError is the failure of a statement of a file: where it is and why.

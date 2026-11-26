@@ -96,6 +96,9 @@ func TestUnknownOutcome(t *testing.T) {
 	for err, want := range map[error]bool{
 		&clickhouse.Exception{Code: 60}:               false,
 		&clickhouse.Exception{Code: 159}:              true,
+		&clickhouse.Exception{Code: 279}:              true,
+		&clickhouse.Exception{Code: 394}:              true,
+		&clickhouse.Exception{Code: 999}:              true,
 		fmt.Errorf("x: %w", context.Canceled):         true,
 		fmt.Errorf("x: %w", context.DeadlineExceeded): true,
 		driver.ErrBadConn:                             true,

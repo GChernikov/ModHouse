@@ -175,7 +175,8 @@ Derived state (what all commands use):
   (1) the client dies, or the answer to a statement it sent is lost: the connection
   breaks, the run is canceled (a signal, a lost lock), the statement is killed
   (`QUERY_WAS_CANCELLED`, 394), the server lost Keeper while running it
-  (`KEEPER_EXCEPTION`, 999), or the statements ran and the journal did not take their
+  (`KEEPER_EXCEPTION`, 999) or could not reach another server it needed
+  (`ALL_CONNECTION_TRIES_FAILED`, 279: a part may have reached the others), or the statements ran and the journal did not take their
   event (a write of the journal waits at most 30 s: a quorum insert waits for Keeper as
   long as Keeper does not answer). A client that lives writes an `unknown` event (best effort, at most 10 s: the
   journal may be out of reach too), never `failed`, unless it lost the lock: a run that

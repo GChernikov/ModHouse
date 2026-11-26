@@ -1145,6 +1145,30 @@ needed goes before them, or into v0.2.
     with a partly applied history on the release candidate moved to stage 10 (decided
     2026-11-26): it needs the release candidate.
   - Accepted when no known defect of M0–M7 is left open or unlisted; ci-local green.
+  - **Done 2026-11-26** (commits `5370317` … the review):
+    - Faults (`TestFaults`, suite `fault`): the release of the lock bounded and retried
+      (it hung past the grace period of a pod with Keeper paused), the warning
+      `lock_release_failed`; a run that lost the lock writes no journal event (it wrote
+      `failed` over the event of the run that took the lock over, which then ran the
+      migration again); 394, 999 and 279 in a statement are `outcome_unknown`; 279 / 999
+      outside a statement `database_unavailable`; a write of the journal bounded (30 s);
+      a second signal ends the process.
+    - The assumptions about the server: `replicated` on 25.5 in group `full` (the
+      refreshable view needs the Keeper flag there); GUESSES K14–K19.
+    - The contract (`TestCommands`, `TestDocumentShape` and `document.golden`): no
+      empty `hint` in the record of the error.
+    - Secrets (`TestSecrets`): a DSN that is no URL is `config_invalid` (was
+      `unexpected`).
+    - The rules on the corpus (step 9 of `TestCorpus`, CORPUS.md): one false positive
+      fixed (`aggregate_target`, `picks_rows`).
+    - SERVER_FACTS by topic with the source merged in; stands in CONFIGURATION.
+    - Repeated runs: `TestFaults` three times (36 of 36), the contract and secrets tests
+      three times, green.
+    - Listed, not fixed: the default `lock.ttl` of 1h (a crashed run blocks the next
+      deploys of the database for up to an hour unless `modhouse unlock`); `adopt` has
+      no fault test; a signal before the handler is installed leaves no document; a
+      journal write cut at 30 s may still land, after which the `unknown` event written
+      next wins (the migration stays pending).
 - **RF. Refactoring and maintainability** (as the code review of 2026-11-12 and the
   maintainability pass of 2026-11-13). No change of behaviour: the tests, golden files
   and JSON contract stay as they are.
