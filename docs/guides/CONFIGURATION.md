@@ -321,6 +321,20 @@ Kept apart by the project, or the stands collide:
 - **Scratch databases** of `check consistency` and `schema refresh` are created on the
   same cluster, named `modhouse_scratch_*`, and need `test_environment: true`: run them
   in CI, not against a stand.
+- **Clusters that share a Keeper**, with the same `keeper_map_path_prefix` on their
+  servers and a database of the same name: their locks are one. Give each cluster its
+  own `lock.keeper_path_prefix`.
+
+Shared by the server, whatever the project does: in `topology.mode: cluster` the queue
+of distributed DDL is one per cluster, and each host runs `distributed_ddl.pool_size`
+of its tasks at a time — **one** by default. Stands that deploy at the same time then
+run their `ON CLUSTER` statements one after another: a long statement of one stand
+delays the others (SERVER_FACTS.md, "Databases of one cluster share the queue"). Keep
+`distributed_ddl_task_timeout` above the longest statement plus what other stands may
+queue before it, or a stand ends with `outcome_unknown` while its task waits; or raise
+`pool_size` in the server configuration (`<distributed_ddl>`, see the ClickHouse
+documentation). In `topology.mode: replicated` each database applies its DDL through
+its own log: the stands do not wait for each other.
 
 ## Lock
 

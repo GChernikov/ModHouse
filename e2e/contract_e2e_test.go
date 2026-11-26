@@ -251,6 +251,33 @@ func TestContract(t *testing.T) {
 		"WHERE version = 20260104000000 GROUP BY version"); len(a) != 1 || a[0] != "executed" {
 		t.Fatalf("the version before: %v", a)
 	}
+
+	// The lock is one per database: another database of the cluster runs its migrations
+	// while this one holds its lock (CONFIGURATION.md, "Stands").
+	c.write("modules/core/migrations/20260107000000_long.sql",
+		"SELECT sleepEachRow(1) FROM numbers(10) SETTINGS max_block_size = 1;\n")
+	go func() {
+		_, d := c.run(dsn, "install")
+		held <- d
+	}()
+	waitRunning(t, c.db, "sleepEachRow(1)")
+	other, otherDB := chtest.NewDatabase(t, chtest.LoadEnv(t))
+	stand := make(chan contractDoc)
+	go func() {
+		_, d := c.run(other.DSN, "install")
+		stand <- d
+	}()
+	waitRunning(t, otherDB, "sleep(3)")
+	select {
+	case d := <-held:
+		t.Fatalf("the run of the first database ended before the other ran: %+v", d.Error)
+	default:
+	}
+	for _, ch := range []chan contractDoc{stand, held} {
+		if d := <-ch; !d.OK {
+			t.Fatalf("%+v", d.Error)
+		}
+	}
 }
 
 func hasMessage(d contractDoc, code string) bool {

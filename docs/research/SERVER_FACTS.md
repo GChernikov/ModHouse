@@ -1191,6 +1191,34 @@ answers nothing), `TestFaults` (`e2e/fault_e2e_test.go`).
   refreshable view left out of their schema and refused by preflight
   (`TestReplicatedRefusals`, "refreshable view without the Keeper flag").
 
+### Databases of one cluster share the queue of distributed DDL (stands, 2026-11-26)
+
+Probed on 26.10.3.7 (two shards of two replicas) and 25.5.11.15 (cluster), 26.10.3.7
+(two `Replicated` databases on the same servers). A long `ON CLUSTER` statement in
+database `pa` (`CREATE TABLE pa.slow ON CLUSTER … ENGINE = Memory AS SELECT
+sleepEachRow(1) FROM numbers(6) SETTINGS max_block_size = 1`, about 6 s on every host),
+and one second later a quick one in database `pb` (`CREATE TABLE pb.quick ON CLUSTER …`):
+
+| Setup | `distributed_ddl.pool_size` | the quick statement of `pb` took |
+|---|---|---|
+| cluster, 26.10 | 1 (the default of the server) | 6 s: it waited for `pa` |
+| cluster, 25.5 | 1 | 5 s: it waited for `pa` |
+| cluster, 26.10 | 8 (the test bed of modhouse) | 0 s |
+| `Replicated` databases, 26.10 | 1 | 0 s, while `pa` took 12 s |
+
+- The queue of distributed DDL is one per cluster and each host runs `pool_size` of its
+  tasks at a time, 1 by default (`config.xml`: `<!-- <pool_size>1</pool_size> -->`).
+  With the default, the `ON CLUSTER` statements of the databases of one cluster run one
+  after another on every host: a long statement of one stand delays the others, which
+  may then hit `distributed_ddl_task_timeout`. modhouse sends the next statement of a
+  run only after the previous one finished on every host, so the order within a run
+  does not depend on `pool_size`.
+- A `Replicated` database applies its DDL through its own log, not through the queue of
+  the cluster: its stands do not wait for each other.
+- `distributed_ddl.*` is listed in `system.server_settings` on 26.10, not on 25.5.
+- The clusters of the test bed of modhouse set `pool_size` 8 (`docker/*/cluster.xml`),
+  so that tests in parallel databases do not wait for each other.
+
 ## 6. Releases and tests
 
 ### The releases of the new matrix (2026-11-06)
@@ -1313,8 +1341,8 @@ Read in the source on 2026-11-08; each one was a part of stage H10, which probed
 - Whether the sequence of "An MV that loses its source edge on an upgrade path" (section 4) is bug #86413 (A6).
 - Whether a CTE name or an unresolved name creates a phantom referential edge that the
   `DROP` probe of C trips over; the probe across databases and on the cluster scratch.
-- Whether `SYSTEM PAUSE <table>` accepts `ON CLUSTER`; whether `distributed_ddl.*` server
-  settings show in `system.server_settings` on 25.5.
+- Whether `SYSTEM PAUSE <table>` accepts `ON CLUSTER` (`distributed_ddl.*` in
+  `system.server_settings`: not on 25.5, section 5, "stands").
 - The first release with `system.settings_changes.type`, the `tier` column, and
   `compatibility` over MergeTree settings.
 - Whether insert deduplication removes Kafka duplicates after a re-read (probably not).
