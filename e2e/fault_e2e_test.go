@@ -188,6 +188,32 @@ func TestFaults(t *testing.T) {
 		c.expect(0, "", c.env.DSN, "install")
 	})
 
+	// A statement longer than the TTL: the heartbeat renews the lock while it runs, so a run
+	// that waits meanwhile does not take it over; it waits and finds nothing to do.
+	t.Run("statement longer than the ttl", func(t *testing.T) {
+		c, _ := faultProject(t, "3s")
+		c.expect(0, "", c.env.DSN, "install")
+		c.write("modules/core/migrations/20260102000000_slow.sql",
+			"SELECT sleepEachRow(1) FROM numbers(8) SETTINGS max_block_size = 1;\n")
+		s := c.start("install")
+		waitRunning(t, c.db, "sleepEachRow(1)")
+		if d := c.expect(0, "", c.env.DSN, "install"); len(d.Steps) != 0 || hasMessage(d, "lock_taken_over") {
+			t.Fatalf("the waiting run: %+v", d)
+		}
+		select {
+		case <-s.done:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the run did not end")
+		}
+		var d contractDoc
+		if err := json.Unmarshal(s.stdout.Bytes(), &d); err != nil || s.code != 0 || hasMessage(d, "lock_taken_over") {
+			t.Fatalf("the run: exit %d, %v\n%s\n%s", s.code, err, s.stdout.String(), s.stderr.String())
+		}
+		if a := c.journal(); len(a) != 1 || a[0] != "executed" {
+			t.Fatalf("journal %v", a)
+		}
+	})
+
 	// A signal while Keeper is paused: the run ends within the grace period of a pod
 	// (30 s) although it cannot release the lock; a second signal ends it at once; the
 	// lock left behind is taken over after its TTL.

@@ -102,7 +102,8 @@ const (
 // LockConfig configures the Keeper lock (docs/spec/STATE_TABLES.md, "modhouse_lock").
 type LockConfig struct {
 	Mode LockMode
-	// TTL after which a lock without heartbeat may be taken over; default 1h.
+	// TTL after which a lock without heartbeat may be taken over; default 2m. Below
+	// Timeout, so that a run waiting for the lock of a run that died takes it over.
 	TTL time.Duration
 	// Timeout is how long to wait for a held lock (and for unfinished distributed DDL);
 	// default 5m.
@@ -113,7 +114,7 @@ type LockConfig struct {
 
 // DefaultLockConfig returns the default lock configuration.
 func DefaultLockConfig() LockConfig {
-	return LockConfig{Mode: LockAuto, TTL: time.Hour, Timeout: 5 * time.Minute, KeeperPathPrefix: "/modhouse"}
+	return LockConfig{Mode: LockAuto, TTL: 2 * time.Minute, Timeout: 5 * time.Minute, KeeperPathPrefix: "/modhouse"}
 }
 
 // Precondition is an SQL query that must return true (or 1) before adopt.

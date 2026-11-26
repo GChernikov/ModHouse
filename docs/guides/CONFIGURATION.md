@@ -332,8 +332,18 @@ exit 0.
 ```yaml
 lock:
   timeout: 30m       # how long a run waits; above your longest migration
-  ttl: 1h            # a lock without heartbeat for this long may be taken over
+  ttl: 2m            # a lock without heartbeat for this long may be taken over
 ```
+
+The heartbeat renews the lock every `ttl / 3` while a statement runs, so `ttl` does not
+depend on how long a migration takes: it is how long the lock of a run that died (killed,
+out of memory, its node lost) blocks the database. With `timeout` above `ttl` the next
+run waits, takes that lock over and goes on; below it, the next runs fail with
+`lock_conflict` until the lock is older than `ttl`. The age is measured by the clocks of
+the servers (`now64()` of the one that wrote the heartbeat and of the one that reads
+it): keep them synchronized (NTP). A long `ON CLUSTER` statement needs
+`distributed_ddl_task_timeout` above its duration (topology settings, above), or it
+ends as `outcome_unknown` while its task keeps running.
 
 `--no-lock` skips it for one run. `modhouse unlock` removes a lock left by a crashed
 run. A single node has no lock by default (`lock.enabled: true` turns it on; it needs

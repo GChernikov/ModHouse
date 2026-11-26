@@ -217,8 +217,10 @@ graph:                   # the object graph of schema refresh (DESIGN.md, "Order
 
 lock:                    # v0.1
   enabled: auto|bool     # default auto: on for cluster topology, off for single
-  ttl: duration          # default 1h; stale lock may be taken over after ttl
-  timeout: duration      # default 5m; how long to wait for a held lock
+  ttl: duration          # default 2m; a lock without heartbeat for ttl may be taken
+                         # over (heartbeat every ttl/3, whatever a statement lasts)
+  timeout: duration      # default 5m; how long to wait for a held lock; above ttl, a
+                         # run waiting for the lock of a run that died takes it over
   keeper_path_prefix: string   # KeeperMap root; default "/modhouse"
 
 x-<anything>: any        # ignored by modhouse
@@ -374,7 +376,7 @@ vars:
 
 lock:
   enabled: auto
-  ttl: 1h
+  timeout: 45m             # above the longest migration: containers that install on start wait
 ```
 
 ## Replicated mode

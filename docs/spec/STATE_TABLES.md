@@ -265,7 +265,8 @@ PRIMARY KEY name
    stops with `lock lost` too: a process paused past the TTL (GC, `SIGSTOP`, a suspended
    VM) may have lost the lock to a takeover its heartbeat has not seen yet. A statement
    already sent is not fenced.
-5. **Stale takeover.** If `now - heartbeat_at > lock.ttl`, update the row in place to the
+5. **Stale takeover.** If `now - heartbeat_at > lock.ttl` (both `now64()` of servers:
+   their clocks are taken as synchronized, GUESSES K19), update the row in place to the
    new owner (`ALTER TABLE ... UPDATE owner = <owner>, acquired_at = now64(3),
    heartbeat_at = now64(3) WHERE name = 'migrate' AND owner = <seen owner> AND
    heartbeat_at = <seen heartbeat>`, compare-and-swap), then read the row: the
