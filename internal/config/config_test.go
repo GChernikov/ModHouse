@@ -234,6 +234,8 @@ func TestDSNErrorHidesPassword(t *testing.T) {
 		"clickhouse://u:s3cret@h:9000/db?dial_timeout=x",
 		"clickhouse://u:s3cret@[h:9000/db",
 		"u:s3cret@h:9000",
+		"clickhouse://u:s3cret",          // no host: the password read as a port
+		"clickhouse://u:s3cret/x@h:9000", // a / of the password not percent-encoded
 	} {
 		_, err := (&config.Connection{DSN: dsn}).ClickHouseOptions("")
 		if !errors.Is(err, config.ErrInvalid) || strings.Contains(err.Error(), "s3cret") {

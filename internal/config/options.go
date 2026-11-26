@@ -158,21 +158,19 @@ func (c *Connection) ClickHouseOptions(database string) (*clickhouse.Options, er
 	return o, nil
 }
 
-var errDSNEscape = errcode.New("config_invalid", "not a URL: invalid percent-encoding")
+var errDSNNotURL = errcode.New("config_invalid", "not a URL: write clickhouse://user:password@host:port/database, "+
+	"the special characters of the user and the password percent-encoded")
 
-// dsnError is an error of parsing a DSN without the DSN: url.Parse repeats the whole URL,
-// the password included, and an invalid escape repeats a piece of it.
+// dsnError is an error of parsing a DSN without any piece of the DSN: url.Parse repeats
+// the whole URL, and its errors a piece of it (an invalid escape, a port, a host), which
+// is the password when the password has a character the URL does not allow there
+// (clickhouse://u:pass/word@h reads pass/word as a port).
 func dsnError(err error) error {
-	var uerr *url.Error
-	if !errors.As(err, &uerr) {
-		return err
-	}
-	var esc url.EscapeError
-	if errors.As(uerr.Err, &esc) {
-		return errDSNEscape
+	if uerr := (*url.Error)(nil); errors.As(err, &uerr) {
+		return errDSNNotURL
 	}
 
-	return fmt.Errorf("not a URL: %w", uerr.Err)
+	return err
 }
 
 // CheckDSN refuses a DSN over HTTP or HTTPS before any connection (ErrHTTPDSN); other
