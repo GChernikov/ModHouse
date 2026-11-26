@@ -50,7 +50,6 @@ type options struct {
 	vars          VarSource
 	logger        *slog.Logger
 	rootName      string
-	tables        StateTables
 	lock          LockConfig
 	adopt         AdoptConfig
 	allowRollback bool
@@ -73,7 +72,6 @@ func defaultOptions() options {
 		levels:    make(map[string]RuleLevel),
 		skip:      make(map[string]bool),
 		logger:    slog.New(slog.DiscardHandler),
-		tables:    DefaultStateTables(),
 		lock:      DefaultLockConfig(),
 		appliedBy: host,
 		runID:     NewRunID(),

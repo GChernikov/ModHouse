@@ -92,25 +92,16 @@ type Case struct {
 }
 
 // Failures returns the number of failed cases.
-func (r *Report) Failures() int {
-	n := 0
-	for _, m := range r.Modules {
-		for _, c := range m.Cases {
-			if c.Failure != "" {
-				n++
-			}
-		}
-	}
-
-	return n
-}
+func (r *Report) Failures() int { return r.count(func(c Case) bool { return c.Failure != "" }) }
 
 // Skips returns the number of skipped cases.
-func (r *Report) Skips() int {
+func (r *Report) Skips() int { return r.count(func(c Case) bool { return c.Skipped != "" }) }
+
+func (r *Report) count(f func(Case) bool) int {
 	n := 0
 	for _, m := range r.Modules {
 		for _, c := range m.Cases {
-			if c.Skipped != "" {
+			if f(c) {
 				n++
 			}
 		}

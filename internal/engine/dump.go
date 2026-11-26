@@ -317,7 +317,7 @@ func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, ro *runO
 	keep := make(map[string]bool)
 	for _, t := range tables {
 		switch {
-		case declared[t.Name], e.opts.tables.Has(t.Name):
+		case declared[t.Name], DefaultStateTables().Has(t.Name):
 			continue
 		case !own[t.Name] && ro.owners[t.Name] != "" && ro.owners[t.Name] != m.Name:
 			continue // created by another module (Owners)

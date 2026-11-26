@@ -266,13 +266,13 @@ func newMigrations(m *Module, bp *Project) []*project.Migration {
 	return out
 }
 
-// schemaObjects returns the objects the schema files of m create.
-func schemaObjects(m *Module) map[string]bool {
-	out := make(map[string]bool)
+// schemaObjects returns the objects the schema files of m create, with their file.
+func schemaObjects(m *Module) map[string]*File {
+	out := make(map[string]*File)
 	for _, f := range m.Schema {
 		for _, st := range sqlfile.Statements(string(f.Content)) {
 			if c, ok := sqlfile.ParseCreateOf(st, f.Stem()); ok {
-				out[c.Name] = true
+				out[c.Name] = f
 			}
 		}
 	}

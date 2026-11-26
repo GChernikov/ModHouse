@@ -95,7 +95,7 @@ func shopLocks(t *testing.T, env chtest.Env, fsys fstest.MapFS, opts ...engine.O
 
 func diffOK(t *testing.T, a, b *sql.DB) {
 	t.Helper()
-	rep, err := engine.Diff(context.Background(), a, b, engine.StateTables{})
+	rep, err := engine.Diff(context.Background(), a, b)
 	if err != nil {
 		t.Fatal(err)
 	}

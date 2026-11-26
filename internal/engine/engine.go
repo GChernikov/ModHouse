@@ -123,7 +123,7 @@ func (e *Engine) rulesContext(p *Project) *rules.Context {
 		Policies:    e.opts.policies,
 		Cluster:     e.opts.topology.IsCluster(),
 		Replicated:  e.opts.topology.Replicated,
-		StateTables: e.opts.tables.Names(),
+		StateTables: DefaultStateTables().Names(),
 		Naming:      e.opts.naming,
 		Layers:      e.opts.layers,
 		Params:      e.opts.ruleParams,
@@ -228,6 +228,3 @@ func InstallOrder(p *Project, modules ...string) ([]string, error) {
 
 	return slices.DeleteFunc(order, func(n string) bool { return !selected[n] }), nil
 }
-
-// StateTables returns the names of the state tables.
-func (e *Engine) StateTables() StateTables { return e.opts.tables }

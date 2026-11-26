@@ -154,7 +154,5 @@ func (s *selection) add(cmd *cobra.Command, skipTags bool) {
 }
 
 func (s *selection) options() []engine.RunOption {
-	opts := []engine.RunOption{engine.Modules(s.modules...), engine.SkipTags(s.skipTags...)}
-
-	return opts
+	return []engine.RunOption{engine.Modules(s.modules...), engine.SkipTags(s.skipTags...)}
 }

@@ -55,10 +55,10 @@ func compareDDL(ctx context.Context, k *ddl.Canonicalizer, object, source, targe
 
 // Diff compares the canonical DDL (docs/spec/TESTS_FORMAT.md) of all objects of the
 // current databases of source and target, both formatted by the source server, and the
-// tables each view of both fires on; state tables (tables, zero value: the defaults) and
-// .inner tables are excluded (docs/spec/CLI.md, "diff").
-func Diff(ctx context.Context, source, target *sql.DB, tables StateTables) (*DiffReport, error) {
-	tables = tables.WithDefaults()
+// tables each view of both fires on; the state tables and .inner tables are excluded
+// (docs/spec/CLI.md, "diff").
+func Diff(ctx context.Context, source, target *sql.DB) (*DiffReport, error) {
+	tables := DefaultStateTables()
 	src, err := canonicalDDL(ctx, source, source, tables)
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)

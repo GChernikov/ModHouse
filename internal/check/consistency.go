@@ -392,7 +392,7 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	if freshErr != nil {
 		return nil, fmt.Errorf("fresh install: %w", freshErr)
 	}
-	diff, err := engine.Diff(ctx, upgrade, fresh, eng.StateTables())
+	diff, err := engine.Diff(ctx, upgrade, fresh)
 	if err != nil {
 		return nil, err
 	}

@@ -98,9 +98,8 @@ func (c *Consistency) roundtrip(ctx context.Context, rt roundtrip, drops *[]func
 	if err := baseEng.InstallScratch(ctx, engine.Modules(modules...), engine.SkipTags(c.SkipTags...)); err != nil {
 		return fmt.Errorf("install of the base: %w", err)
 	}
-	tables := rt.eng.StateTables()
 	compare := func(target *sql.DB, after, ref string) error {
-		diff, err := engine.Diff(ctx, rt.upgrade, target, tables)
+		diff, err := engine.Diff(ctx, rt.upgrade, target)
 		if err != nil {
 			return err
 		}

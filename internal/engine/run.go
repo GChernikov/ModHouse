@@ -100,7 +100,7 @@ func (e *Engine) stateConfig(srv *server.Info) state.Config {
 	t := e.opts.topology
 
 	return state.Config{
-		Tables:       e.opts.tables,
+		Tables:       DefaultStateTables(),
 		Database:     srv.Database,
 		Cluster:      srv.Cluster,
 		Replicated:   t.Replicated,

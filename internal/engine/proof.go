@@ -55,7 +55,7 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump) er
 		}
 	}
 	err = e.installWritten(ctx, p, dumps, func(written *sql.DB) error {
-		diff, err := Diff(ctx, e.db, written, e.opts.tables)
+		diff, err := Diff(ctx, e.db, written)
 		if err != nil {
 			return err
 		}

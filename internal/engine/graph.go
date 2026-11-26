@@ -144,15 +144,8 @@ func (e *Engine) schemaFiles(modules map[string]bool) (map[string]*File, error) 
 	}
 	out := make(map[string]*File)
 	for _, m := range p.Modules {
-		if !modules[m.Name] {
-			continue
-		}
-		for _, f := range m.Schema {
-			for _, st := range sqlfile.Statements(string(f.Content)) {
-				if c, ok := sqlfile.ParseCreateOf(st, f.Stem()); ok {
-					out[c.Name] = f
-				}
-			}
+		if modules[m.Name] {
+			maps.Copy(out, schemaObjects(m))
 		}
 	}
 
