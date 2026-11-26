@@ -216,7 +216,8 @@ Derived state (what all commands use):
   minute.
 - **Failed meanwhile.** A run plans before it takes the lock and again under it. When
   the plan under the lock finds, as the latest event of a version of the modules of the
-  run (the selection with its dependencies), a `failed` or `unknown` event of another
+  run (`install`, `adopt`: the selection with its dependencies; `rollback`, `reapply`:
+  every module of the journal), a `failed` or `unknown` event of another
   run that the plan before the lock did not have, that run failed while this one waited:
   `install`, `adopt`, `rollback` and `reapply` stop before any statement with the code
   `failed_meanwhile` (exit 1, the versions with the run and the error of their event)

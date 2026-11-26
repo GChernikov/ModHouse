@@ -68,6 +68,7 @@ func lockedRun[P any](ctx context.Context, r *run, plan func(context.Context) (P
 	scripts func(P) []script, apply func(context.Context, P) error,
 ) (P, error) {
 	var zero P
+	r.journalWide = true
 	p, err := plan(ctx)
 	if err != nil || r.ro.dryRun {
 		return p, err

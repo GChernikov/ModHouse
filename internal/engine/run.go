@@ -36,6 +36,10 @@ type run struct {
 
 	first     state.Journal // of the first snapshot of the run (meanwhile)
 	firstRead bool
+	// journalWide: meanwhile looks at every module of the journal, not the selection
+	// with its dependencies (rollback and reapply act on the modules of the journal and
+	// on the dependents of the selection).
+	journalWide bool
 }
 
 // validation tells begin whether to validate the selection first.
@@ -179,7 +183,7 @@ func (r *run) snapshot(ctx context.Context) (*snapshot, error) {
 
 // meanwhile keeps the journal of the first snapshot of the run (the plan before the
 // lock) and refuses a later one (the plan under it) in which another run wrote a failed
-// or unknown event as the latest of a version of the modules of the run: this run waited
+// or unknown event as the latest of a version of the modules of the run (journalWide): this run waited
 // for the lock of a run that failed, and does not run the migration again
 // (docs/spec/STATE_TABLES.md, "Failed meanwhile"). Events are told apart by their run,
 // action and time in the journal, not by the clock of this process.
@@ -189,8 +193,12 @@ func (r *run) meanwhile(j state.Journal) error {
 
 		return nil
 	}
+	modules := r.order
+	if r.journalWide {
+		modules = j.Modules()
+	}
 	var failed []string
-	for _, name := range r.order {
+	for _, name := range modules {
 		before := r.first.Module(name)
 		for v, e := range j.Module(name).Latest {
 			if e.Action != state.Failed && e.Action != state.Unknown || e.RunID == r.e.opts.runID {

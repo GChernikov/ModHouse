@@ -341,7 +341,8 @@ its own log: the stands do not wait for each other.
 In cluster topology `install`, `adopt`, `rollback` and `reapply` take a lock in
 `KeeperMap` when they have something to do. Containers that run `install` on start can
 then share a database: one applies the migrations, the others wait, plan again and
-exit 0.
+exit 0 — or, when the one they waited for failed, stop with `failed_meanwhile` without
+running its migration again.
 
 ```yaml
 lock:
