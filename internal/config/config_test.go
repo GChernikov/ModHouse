@@ -219,17 +219,18 @@ func TestLoadPathsAndEnv(t *testing.T) {
 	}
 }
 
-// The error of a DSN that is not a URL does not repeat it: url.Parse quotes the whole
-// URL, the password included.
+// The error of a DSN that is not a URL is config_invalid and does not repeat it: url.Parse
+// quotes the whole URL, the password included.
 func TestDSNErrorHidesPassword(t *testing.T) {
 	for _, dsn := range []string{
 		"clickhouse://u:s3cret@h:bad/db",
 		"clickhouse://u:s3cret%zz@h:9000/db",
 		"clickhouse://u:s3cret@h:9000/db?dial_timeout=x",
 		"clickhouse://u:s3cret@[h:9000/db",
+		"u:s3cret@h:9000",
 	} {
 		_, err := (&config.Connection{DSN: dsn}).ClickHouseOptions("")
-		if err == nil || strings.Contains(err.Error(), "s3cret") {
+		if !errors.Is(err, config.ErrInvalid) || strings.Contains(err.Error(), "s3cret") {
 			t.Errorf("%s: %v", dsn, err)
 		}
 	}

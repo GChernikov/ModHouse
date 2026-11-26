@@ -145,7 +145,7 @@ func (c *Connection) ClickHouseOptions(database string) (*clickhouse.Options, er
 	case c.DSN != "":
 		var err error
 		if o, err = clickhouse.ParseDSN(c.DSN); err != nil {
-			return nil, fmt.Errorf("connection.dsn: %w", dsnError(err))
+			return nil, fmt.Errorf("%w: connection.dsn: %w", ErrInvalid, dsnError(err))
 		}
 		if o.Protocol == clickhouse.HTTP {
 			return nil, ErrHTTPDSN

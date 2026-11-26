@@ -172,6 +172,8 @@ type commandRun struct {
 	env    chtest.Env
 	golden map[string]map[string]string // command ("document" for every one): path → JSON type
 	seen   map[string]map[string]bool   // command → outcomes checked
+	// extraEnv is added to the environment of the binary.
+	extraEnv []string
 }
 
 func newCommandRun(t *testing.T) *commandRun {
@@ -266,7 +268,7 @@ func (r *commandRun) run(dsn string, args ...string) result {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
-	cmd.Env = append(cmd.Env, "COMMANDS_DSN="+dsn)
+	cmd.Env = append(append(cmd.Env, "COMMANDS_DSN="+dsn), r.extraEnv...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = &stdout, &stderr, nil
 	res := result{}
