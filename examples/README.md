@@ -1,7 +1,7 @@
 # Examples
 
 Run by this repository's CI (`make test-examples`, job `project: examples`, and the e2e
-tests of the matrix).
+tests of the matrix): the tests are `*_e2e_test.go` here (build tag `e2e`).
 
 | Example | Shows |
 |---|---|

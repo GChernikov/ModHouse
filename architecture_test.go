@@ -106,9 +106,10 @@ var layers = []layer{
 	},
 	{name: "cmd", pkgs: []string{"cmd/modhouse"}, imports: []string{"cli"}},
 
-	// Not in the binary: the helpers of the integration and e2e tests, and the command of
-	// the library CI (it drives go test and docker compose, it knows no modhouse code).
-	{name: "testing", pkgs: []string{"internal/chtest", "e2e"}, imports: []string{"text", "scratch"}, db: true},
+	// Not in the binary: the helpers of the integration and e2e tests (the e2e tests of the
+	// examples too), and the command of the library CI (it drives go test and docker
+	// compose, it knows no modhouse code).
+	{name: "testing", pkgs: []string{"internal/chtest", "e2e", "examples"}, imports: []string{"text", "scratch"}, db: true},
 	{name: "ci", pkgs: []string{"internal/ci"}},
 }
 
@@ -156,7 +157,7 @@ func TestLayers(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			if path != "." && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata" || d.Name() == "examples") {
+			if path != "." && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata") {
 				return filepath.SkipDir
 			}
 

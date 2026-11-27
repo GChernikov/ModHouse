@@ -741,8 +741,9 @@ examples/
 testdata/shop/          the module shop of the integration and e2e tests (every dump kind,
                         tests/); its SQL has the placeholders of chtest.Env.SQL
 e2e/                    CLI e2e (build tag e2e): testscript scripts in testdata/*.txtar in
-                        single and cluster topology, the faults of the contract, and
-                        examples/shop unchanged on a cluster
+                        single and cluster topology, the faults of the contract
+examples/*_e2e_test.go  the examples run by the binary as they are (build tag e2e): shop
+                        unchanged on a cluster, the walkthrough of starter
 architecture_test.go    the import rules below
 docs/
 ```
@@ -755,7 +756,7 @@ package); who may import whom is the list of layers of
 (decided 2026-11-16).
 
 - Unit tests next to code; ClickHouse integration tests next to code under build tag
-  `integration`; e2e of the CLI in `e2e/`.
+  `integration`; e2e of the CLI in `e2e/`, of the examples in `examples/`.
 - The internal state store interface allows unit-testing orchestration without a DB.
 - The library is git-agnostic: consistency compares two `fs.FS`; the CLI resolves git
   refs.
@@ -804,7 +805,7 @@ flowchart BT
   git["git: gitref"]
   cli["cli"]
   cmd["cmd: cmd/modhouse"]
-  testing["testing: chtest, e2e"]
+  testing["testing: chtest, e2e, examples"]
   ci["ci"]
   text --> errors
   text --> kind

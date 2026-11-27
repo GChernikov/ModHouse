@@ -44,6 +44,9 @@ issue to discuss a change before sending a large pull request.
    it; a new command is added to the tables of both. `TestSecrets` runs the commands
    with a marker value as the password and as a variable, on success and the failure
    paths, and requires it in no output, report, written file or state table.
+   The examples have their e2e tests next to them, in `examples/*_e2e_test.go` (build
+   tag `e2e`): the suite e2e runs them with `e2e/`, `make test-examples` on the ClickHouse
+   of each example.
 4. Unit tests build real module layouts with `t.TempDir()` or `fstest.MapFS`; no mock
    framework.
 5. Commit messages: imperative mood, short summary line.

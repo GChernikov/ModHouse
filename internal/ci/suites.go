@@ -130,7 +130,7 @@ func (r *Runner) RunSuite(ctx context.Context, e Env, suite string, t Tests) err
 		if t.CoverDir != "" {
 			env = append(env, "GOCOVERDIR="+filepath.Join(t.CoverDir, "e2e"))
 		}
-		args = []string{"test", "-tags", "e2e", "-count=1", "./e2e/..."}
+		args = []string{"test", "-tags", "e2e", "-count=1", "./e2e/...", "./examples/"}
 	case SuiteCorpus:
 		args = slices.Concat([]string{"test", "-tags", "integration,corpus", "-count=1", "-timeout", "45m", "-v"},
 			cover("corpus"), []string{"-run", "^TestCorpus$", "./internal/engine"})

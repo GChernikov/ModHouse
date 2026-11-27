@@ -1,6 +1,6 @@
 //go:build e2e
 
-package e2e_test
+package examples_test
 
 import (
 	"bytes"
@@ -15,9 +15,21 @@ import (
 	"github.com/gchernikov/modhouse/internal/chtest"
 )
 
+// binary is the modhouse binary under test.
+func binary(t *testing.T) string {
+	t.Helper()
+
+	bin := os.Getenv("MODHOUSE_BIN")
+	if bin == "" {
+		t.Skip("MODHOUSE_BIN is not set; run `make test-e2e`")
+	}
+
+	return bin
+}
+
 // exampleDir is examples/shop; the binary runs there, so that check (consistency)
 // resolves the base ref in this repository.
-const exampleDir = "../examples/shop"
+const exampleDir = "shop"
 
 // TestExampleShop runs examples/shop unchanged in cluster topology (on the two-replica
 // cluster of the matrix or on the cluster of one of examples/shop/compose.yml): only

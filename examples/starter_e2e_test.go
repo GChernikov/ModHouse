@@ -1,6 +1,6 @@
 //go:build e2e
 
-package e2e_test
+package examples_test
 
 import (
 	"os"
@@ -29,7 +29,7 @@ func TestExampleStarter(t *testing.T) {
 	if env.HTTPURL == "" {
 		t.Skip("MODHOUSE_TEST_HTTP_URL is not set: the walkthrough runs scenarios")
 	}
-	src, err := filepath.Abs("../examples/starter")
+	src, err := filepath.Abs("starter")
 	if err != nil {
 		t.Fatal(err)
 	}

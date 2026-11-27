@@ -78,7 +78,7 @@ func (r *Runner) starter(ctx context.Context, bin, version string, offset int, s
 	if err := r.Run(ctx, []string{
 		"MODHOUSE_TEST_DSN=" + dsn, "MODHOUSE_TEST_TOPOLOGY=single", "MODHOUSE_TEST_HTTP_URL=" + httpURL,
 		"MODHOUSE_BIN=" + bin,
-	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleStarter", "./e2e/..."); err != nil {
+	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleStarter", "./examples/"); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -125,7 +125,7 @@ func (r *Runner) shop(ctx context.Context, bin, version string, offset int, suff
 		fmt.Sprintf("MODHOUSE_TEST_DSN=clickhouse://default:shop@localhost:%d/shop", port),
 		"MODHOUSE_TEST_TOPOLOGY=cluster", "MODHOUSE_TEST_CLUSTER=shop", "MODHOUSE_EXAMPLES_HISTORY=1",
 		fmt.Sprintf("MODHOUSE_TEST_HTTP_URL=http://localhost:%d", httpPort), "MODHOUSE_BIN=" + bin,
-	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleShop", "./e2e/..."); err != nil {
+	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleShop", "./examples/"); err != nil {
 		errs = append(errs, err)
 	}
 
