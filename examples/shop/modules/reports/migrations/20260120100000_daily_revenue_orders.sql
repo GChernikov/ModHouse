@@ -11,7 +11,7 @@ SELECT
     dictGet('${CH_DB}.dict_customers', 'country', customer_id) AS country,
     sum(amount) AS revenue,
     count() AS orders
-FROM raw_orders
+FROM orders
 GROUP BY day, country;
 
 -- +modhouse down
@@ -20,7 +20,7 @@ SELECT
     toDate(created_at) AS day,
     dictGet('${CH_DB}.dict_customers', 'country', customer_id) AS country,
     sum(amount) AS revenue
-FROM raw_orders
+FROM orders
 GROUP BY day, country;
 
 ALTER TABLE reports__daily_revenue ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS orders;

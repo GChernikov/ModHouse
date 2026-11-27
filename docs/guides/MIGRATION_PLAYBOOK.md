@@ -22,7 +22,7 @@ not edited by hand ([POLICY.md](POLICY.md#changing-an-installed-module)).
 Write replicated engines without the Keeper path and replica name:
 
 ```sql
-CREATE TABLE IF NOT EXISTS raw_orders ON CLUSTER '{cluster}' ( … )
+CREATE TABLE IF NOT EXISTS orders ON CLUSTER '{cluster}' ( … )
 ENGINE = ReplicatedMergeTree
 ORDER BY (customer_id, created_at, id);
 
@@ -76,7 +76,7 @@ them, and its probes never write through a `Distributed` table into another data
 ```sql
 -- +modhouse up
 -- Orders get a status; the enriched view exposes it.
-ALTER TABLE raw_orders ON CLUSTER '{cluster}'
+ALTER TABLE orders ON CLUSTER '{cluster}'
     ADD COLUMN IF NOT EXISTS status LowCardinality(String) DEFAULT 'new' AFTER amount;
 
 CREATE OR REPLACE VIEW v_orders_enriched ON CLUSTER '{cluster}' AS
@@ -88,7 +88,7 @@ SELECT
     o.customer_id AS customer_id,
     dictGet('dict_customers', 'name', o.customer_id) AS customer_name,
     dictGet('dict_customers', 'country', o.customer_id) AS country
-FROM raw_orders AS o;
+FROM orders AS o;
 
 -- +modhouse down
 CREATE OR REPLACE VIEW v_orders_enriched ON CLUSTER '{cluster}' AS
@@ -99,9 +99,9 @@ SELECT
     o.customer_id AS customer_id,
     dictGet('dict_customers', 'name', o.customer_id) AS customer_name,
     dictGet('dict_customers', 'country', o.customer_id) AS country
-FROM raw_orders AS o;
+FROM orders AS o;
 
-ALTER TABLE raw_orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS status;
+ALTER TABLE orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS status;
 ```
 
 Views that select `*` do not pick up the column until they are recreated. Recreate
@@ -114,7 +114,7 @@ them in the same migration (`CREATE OR REPLACE VIEW … ON CLUSTER`).
 -- +modhouse up
 -- status becomes state. ClickHouse does not change the views that read the old name:
 -- the enriched view is recreated in the same migration.
-ALTER TABLE raw_orders ON CLUSTER '{cluster}' RENAME COLUMN IF EXISTS status TO state;
+ALTER TABLE orders ON CLUSTER '{cluster}' RENAME COLUMN IF EXISTS status TO state;
 
 CREATE OR REPLACE VIEW v_orders_enriched ON CLUSTER '{cluster}' AS
 SELECT
@@ -125,10 +125,10 @@ SELECT
     o.customer_id AS customer_id,
     dictGet('${CH_DB}.dict_customers', 'name', o.customer_id) AS customer_name,
     dictGet('${CH_DB}.dict_customers', 'country', o.customer_id) AS country
-FROM raw_orders AS o;
+FROM orders AS o;
 
 -- +modhouse down
-ALTER TABLE raw_orders ON CLUSTER '{cluster}' RENAME COLUMN IF EXISTS state TO status;
+ALTER TABLE orders ON CLUSTER '{cluster}' RENAME COLUMN IF EXISTS state TO status;
 
 CREATE OR REPLACE VIEW v_orders_enriched ON CLUSTER '{cluster}' AS
 SELECT
@@ -139,7 +139,7 @@ SELECT
     o.customer_id AS customer_id,
     dictGet('${CH_DB}.dict_customers', 'name', o.customer_id) AS customer_name,
     dictGet('${CH_DB}.dict_customers', 'country', o.customer_id) AS country
-FROM raw_orders AS o;
+FROM orders AS o;
 ```
 
 `RENAME COLUMN IF EXISTS` is a no-op the second time. ClickHouse does not update views,
@@ -155,21 +155,21 @@ they are not stored. To store them:
 -- +modhouse up
 -- Orders get the amount in cents. A DEFAULT expression computes it for old rows on
 -- read; MATERIALIZE COLUMN stores it, mutations_sync = 2 waits for every replica.
-ALTER TABLE raw_orders ON CLUSTER '{cluster}'
+ALTER TABLE orders ON CLUSTER '{cluster}'
     ADD COLUMN IF NOT EXISTS amount_cents UInt64 DEFAULT toUInt64(amount * 100) AFTER amount;
 
-ALTER TABLE raw_orders ON CLUSTER '{cluster}'
+ALTER TABLE orders ON CLUSTER '{cluster}'
     MATERIALIZE COLUMN amount_cents SETTINGS mutations_sync = 2;
 
 -- +modhouse down
-ALTER TABLE raw_orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS amount_cents;
+ALTER TABLE orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS amount_cents;
 ```
 
 To change stored values, write a condition that becomes false once a row is
 fixed. The mutation then converges, and a re-run does nothing:
 
 ```sql
-ALTER TABLE raw_orders ON CLUSTER '{cluster}'
+ALTER TABLE orders ON CLUSTER '{cluster}'
     UPDATE state = 'paid' WHERE state = 'new' AND paid_at IS NOT NULL
     SETTINGS mutations_sync = 2;
 ```
@@ -186,7 +186,7 @@ disk space.
 
   ```sql
   TRUNCATE TABLE IF EXISTS reports__daily_revenue_backfill ON CLUSTER '{cluster}';
-  INSERT INTO reports__daily_revenue_backfill SELECT … FROM raw_orders;
+  INSERT INTO reports__daily_revenue_backfill SELECT … FROM orders;
   ```
 
 - The target collapses duplicates (`ReplacingMergeTree` with the same key): a repeated
@@ -206,14 +206,14 @@ until those parts merge. Materialize it in the same migration (or a later one):
 ```sql
 -- +modhouse up
 -- Orders are looked up by customer: a skip index, materialized for the parts that exist.
-ALTER TABLE raw_orders ON CLUSTER '{cluster}'
+ALTER TABLE orders ON CLUSTER '{cluster}'
     ADD INDEX IF NOT EXISTS idx_customer customer_id TYPE bloom_filter GRANULARITY 4;
 
-ALTER TABLE raw_orders ON CLUSTER '{cluster}'
+ALTER TABLE orders ON CLUSTER '{cluster}'
     MATERIALIZE INDEX idx_customer SETTINGS mutations_sync = 2;
 
 -- +modhouse down
-ALTER TABLE raw_orders ON CLUSTER '{cluster}' DROP INDEX IF EXISTS idx_customer;
+ALTER TABLE orders ON CLUSTER '{cluster}' DROP INDEX IF EXISTS idx_customer;
 ```
 
 `MATERIALIZE PROJECTION` works the same way. Both are mutations: they rewrite the parts,
@@ -241,7 +241,7 @@ SELECT
     dictGet('${CH_DB}.dict_customers', 'country', customer_id) AS country,
     sum(amount) AS revenue,
     count() AS orders
-FROM raw_orders
+FROM orders
 GROUP BY day, country;
 
 -- +modhouse down
@@ -250,7 +250,7 @@ SELECT
     toDate(created_at) AS day,
     dictGet('${CH_DB}.dict_customers', 'country', customer_id) AS country,
     sum(amount) AS revenue
-FROM raw_orders
+FROM orders
 GROUP BY day, country;
 
 ALTER TABLE reports__daily_revenue ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS orders;
@@ -282,8 +282,10 @@ that the one statement that cannot be repeated, `EXCHANGE TABLES`, is alone:
 <!-- examples/shop/modules/shop/migrations/20260301100000_orders_pause.sql -->
 ```sql
 -- +modhouse up
--- raw_orders gets a new ORDER BY, which needs a new table (20260301100000-100300).
--- First the stream pauses: messages wait in the broker until the MV is attached again.
+-- orders gets a new ORDER BY, which needs a new table (20260301100000-100300).
+-- First the stream pauses: messages wait in the broker until its MV is attached again.
+-- The view of the Kafka table pauses, not mv_orders: a message written into raw_orders
+-- while mv_orders is detached would never reach orders.
 DETACH TABLE IF EXISTS mv_raw_orders ON CLUSTER '{cluster}';
 
 -- +modhouse down
@@ -294,7 +296,7 @@ ATTACH TABLE IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}';
 ```sql
 -- +modhouse up
 -- The new table, filled from the old one; truncated first, so that a re-run copies once.
-CREATE TABLE IF NOT EXISTS raw_orders_new ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS orders_new ON CLUSTER '{cluster}'
 (
     `id` UInt64,
     `customer_id` UInt64,
@@ -309,13 +311,13 @@ PARTITION BY toYYYYMM(created_at)
 ORDER BY (customer_id, created_at, id);
 
 -- +modhouse allow destructive_change: the new table holds only what this file copies
-TRUNCATE TABLE IF EXISTS raw_orders_new ON CLUSTER '{cluster}';
+TRUNCATE TABLE IF EXISTS orders_new ON CLUSTER '{cluster}';
 
 -- +modhouse allow non_idempotent_statement: the table is truncated above
-INSERT INTO raw_orders_new SELECT * FROM raw_orders;
+INSERT INTO orders_new SELECT * FROM orders;
 
 -- +modhouse down
-DROP TABLE IF EXISTS raw_orders_new ON CLUSTER '{cluster}' SYNC;
+DROP TABLE IF EXISTS orders_new ON CLUSTER '{cluster}' SYNC;
 ```
 
 <!-- examples/shop/modules/shop/migrations/20260301100200_orders_exchange.sql -->
@@ -323,19 +325,19 @@ DROP TABLE IF EXISTS raw_orders_new ON CLUSTER '{cluster}' SYNC;
 -- +modhouse up
 -- The one statement that cannot be repeated, alone: the views find the new table by name.
 -- +modhouse allow non_idempotent_statement: alone in its file, checked before a re-run
-EXCHANGE TABLES raw_orders_new AND raw_orders ON CLUSTER '{cluster}';
+EXCHANGE TABLES orders_new AND orders ON CLUSTER '{cluster}';
 
 -- +modhouse down
 -- +modhouse allow non_idempotent_statement: alone in its file, checked before a re-run
-EXCHANGE TABLES raw_orders_new AND raw_orders ON CLUSTER '{cluster}';
+EXCHANGE TABLES orders_new AND orders ON CLUSTER '{cluster}';
 ```
 
 <!-- examples/shop/modules/shop/migrations/20260301100300_orders_cleanup.sql -->
 ```sql
 -- +modhouse up
 -- The old table goes, the stream resumes.
--- +modhouse allow destructive_change: the old table holds a copy of raw_orders
-DROP TABLE IF EXISTS raw_orders_new ON CLUSTER '{cluster}' SYNC;
+-- +modhouse allow destructive_change: the old table holds a copy of orders
+DROP TABLE IF EXISTS orders_new ON CLUSTER '{cluster}' SYNC;
 
 ATTACH TABLE IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}';
 
@@ -344,7 +346,7 @@ ATTACH TABLE IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}';
 -- them back with every row.
 DETACH TABLE IF EXISTS mv_raw_orders ON CLUSTER '{cluster}';
 
-CREATE TABLE IF NOT EXISTS raw_orders_new ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS orders_new ON CLUSTER '{cluster}'
 (
     `id` UInt64,
     `customer_id` UInt64,
@@ -358,10 +360,10 @@ ENGINE = ReplicatedMergeTree
 PARTITION BY toYYYYMM(created_at)
 ORDER BY (created_at, id);
 
-TRUNCATE TABLE IF EXISTS raw_orders_new ON CLUSTER '{cluster}';
+TRUNCATE TABLE IF EXISTS orders_new ON CLUSTER '{cluster}';
 
 -- +modhouse allow non_idempotent_statement: the table is truncated above
-INSERT INTO raw_orders_new SELECT * FROM raw_orders;
+INSERT INTO orders_new SELECT * FROM orders;
 ```
 
 - `EXCHANGE TABLES` swaps the names atomically. It needs the `Atomic` database engine,
@@ -378,13 +380,13 @@ INSERT INTO raw_orders_new SELECT * FROM raw_orders;
 - **The Keeper path must have `{uuid}`, not `{table}`.** The default path has it
   ([Replicated tables](#replicated-tables)); check an explicit one. The path is fixed
   when a table is created and travels with it through `EXCHANGE`. With `{table}`, the
-  new `raw_orders` keeps the path `…/raw_orders_new`. The next table created as `raw_orders_new`
+  new `orders` keeps the path `…/orders_new`. The next table created as `orders_new`
   then lands on the path of the live table, and ClickHouse refuses it with
   `METADATA_MISMATCH` (or, if the columns match, makes it a replica of the live table).
   `{uuid}` gives every table its own path.
 - If the connection dropped during the exchange migration, its outcome is unknown. Check
-  `SHOW CREATE TABLE raw_orders` before running `install` again.
-- The copy needs disk space for a second table. Inserts into `raw_orders` after the copy
+  `SHOW CREATE TABLE orders` before running `install` again.
+- The copy needs disk space for a second table. Inserts into `orders` after the copy
   started are lost unless the writers are paused.
 
 ## Pause a stream
@@ -431,8 +433,8 @@ CREATE MATERIALIZED VIEW IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}' TO r
 SELECT … FROM kafka_orders;
 
 -- the others read the table
-CREATE MATERIALIZED VIEW IF NOT EXISTS mv_orders_audit ON CLUSTER '{cluster}' TO orders_audit AS
-SELECT … FROM raw_orders;
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_orders ON CLUSTER '{cluster}' TO orders AS
+SELECT … FROM raw_orders WHERE parse_error = '';
 ```
 
 If the rows only pass through, the table can have the `Null` engine: it keeps nothing,
@@ -442,14 +444,22 @@ every view of `raw_orders`, so a backlog reaches all of them.
 ## Change a Kafka table
 
 External-engine tables cannot be altered (`MODIFY SETTING` is not supported by the Kafka
-engine). Recreate the table and its MV:
+engine). Recreate the table and its MV. The example turns on error mode `stream`: a
+message the format cannot read comes on with its text in `_raw_message` and the error in
+`_error`, and the raw table keeps it among the rejected. A number of broken messages to
+skip (`kafka_skip_broken_messages`) would drop them, kept nowhere: rule `stream_errors`
+refuses it.
 
-<!-- examples/shop/modules/shop/migrations/20260315100000_kafka_orders_skip_broken.sql -->
+<!-- examples/shop/modules/shop/migrations/20260315100000_kafka_orders_error_stream.sql -->
 ```sql
 -- +modhouse up
--- A broken message no longer stops the stream. The Kafka engine has no MODIFY SETTING:
--- the table and its MV are recreated, the MV first; kafka_group_name stays, so
--- consumption continues from the committed offsets.
+-- A message that was no JSON stopped the stream: in the default error mode the Kafka
+-- engine stops at a message its format cannot read, until someone moves the offset past
+-- it, and the message is lost. In mode stream it comes on as a row with its text in
+-- _raw_message and the error in _error: raw_orders keeps it, rejected (parse_error).
+-- A number of broken messages to skip would drop them, kept nowhere (rule stream_errors).
+-- The Kafka engine has no MODIFY SETTING: the table and its MV are recreated, the MV
+-- first; kafka_group_name stays, so consumption continues from the committed offsets.
 DROP TABLE IF EXISTS mv_raw_orders ON CLUSTER '{cluster}' SYNC;
 
 -- +modhouse allow destructive_change: a Kafka table keeps no rows, the messages stay in the broker
@@ -457,17 +467,20 @@ DROP TABLE IF EXISTS kafka_orders ON CLUSTER '{cluster}' SYNC;
 
 CREATE TABLE IF NOT EXISTS kafka_orders ON CLUSTER '{cluster}'
 (
-    `id` UInt64,
-    `customer_id` UInt64,
-    `amount` Decimal(18, 2),
-    `created_at` DateTime
+    `json_message` String
 )
 ENGINE = Kafka
 SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders',
-    kafka_group_name = 'shop', kafka_format = 'JSONEachRow', kafka_skip_broken_messages = 10;
+    kafka_group_name = 'shop', kafka_format = 'JSONAsString', kafka_handle_error_mode = 'stream';
 
+-- _error is String of Kafka, empty for a good message.
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}' TO raw_orders AS
-SELECT id, customer_id, amount, created_at
+SELECT
+    if(_error = '', json_message, _raw_message) AS json_message,
+    _error AS kafka_error,
+    _partition AS kafka_partition,
+    _offset AS kafka_offset,
+    _timestamp AS kafka_timestamp
 FROM kafka_orders;
 
 -- +modhouse down
@@ -477,17 +490,18 @@ DROP TABLE IF EXISTS kafka_orders ON CLUSTER '{cluster}' SYNC;
 
 CREATE TABLE IF NOT EXISTS kafka_orders ON CLUSTER '{cluster}'
 (
-    `id` UInt64,
-    `customer_id` UInt64,
-    `amount` Decimal(18, 2),
-    `created_at` DateTime
+    `json_message` String
 )
 ENGINE = Kafka
 SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders',
-    kafka_group_name = 'shop', kafka_format = 'JSONEachRow';
+    kafka_group_name = 'shop', kafka_format = 'JSONAsString';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}' TO raw_orders AS
-SELECT id, customer_id, amount, created_at
+SELECT
+    json_message,
+    _partition AS kafka_partition,
+    _offset AS kafka_offset,
+    _timestamp AS kafka_timestamp
 FROM kafka_orders;
 ```
 
@@ -633,7 +647,7 @@ DROP VIEW IF EXISTS v_orders_daily ON CLUSTER '{cluster}' SYNC;
 -- +modhouse down
 CREATE OR REPLACE VIEW v_orders_daily ON CLUSTER '{cluster}' AS
 SELECT toDate(created_at) AS day, count() AS orders
-FROM raw_orders
+FROM orders
 GROUP BY day;
 ```
 

@@ -1,6 +1,8 @@
 -- +modhouse up
--- raw_orders gets a new ORDER BY, which needs a new table (20260301100000-100300).
--- First the stream pauses: messages wait in the broker until the MV is attached again.
+-- orders gets a new ORDER BY, which needs a new table (20260301100000-100300).
+-- First the stream pauses: messages wait in the broker until its MV is attached again.
+-- The view of the Kafka table pauses, not mv_orders: a message written into raw_orders
+-- while mv_orders is detached would never reach orders.
 DETACH TABLE IF EXISTS mv_raw_orders ON CLUSTER '{cluster}';
 
 -- +modhouse down

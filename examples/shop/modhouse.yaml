@@ -45,17 +45,19 @@ naming:
 # its kind prefix, else the folder of its file (schema/core/, schema/mart/). Rule layer_order
 # checks that nothing reads a later layer, by the references the server confirmed when
 # schema refresh wrote schema.lock: kafka_orders is a source by its engine,
-# mv_raw_orders writes the raw layer, shop is core and reports a mart.
+# mv_raw_orders writes the raw layer, mv_orders reads it into core, reports are a mart.
 layers:
   standard: recommended
 
 # The rules of the data model are disabled by default: this example turns on those it
-# passes, naming and layer_order for the patterns and layers above. The others are
-# listed in docs/spec/CONFIG.md (stream_errors, public_documented, …).
+# passes, naming and layer_order for the patterns and layers above, stream_errors for a
+# stream that loses no message (error mode stream, its view reads _error). The others
+# are listed in docs/spec/CONFIG.md (public_documented, unread_objects, …).
 rules:
   naming: error
   layer_order: error
   aggregate_target: error
   stream_consumed: error
+  stream_errors: error
   single_writer: error
   unread_objects: error

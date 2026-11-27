@@ -850,6 +850,12 @@ Asked of 26.8 (single; the tests run on every release of the matrix):
   one message, or an array of objects, are a row each; a text that is no object is an
   error (`JSON object must begin with '{'`) with the text in `_raw_record`
   (`TestStreamFacts`). A view that needs valid JSON checks it (`isValidJSON`).
+- **A comment between the rows of `VALUES` is refused by 25.5** (`Cannot parse input:
+  expected '('`, the format of the rows reads them), accepted by 26.8: a `.sql` of a
+  scenario comments above each `INSERT` (`examples/shop`, run on 25.5).
+- **A materialized view reads the `MATERIALIZED` columns of the table it fires on:** the
+  table computes them for the inserted block before its views fire, whoever inserts
+  (`raw_orders` of `examples/shop` parses each message so, 25.5 and 26.8).
 
 ### The rules of M0 (2026-11-24)
 

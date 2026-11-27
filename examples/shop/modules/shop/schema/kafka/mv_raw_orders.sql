@@ -1,13 +1,8 @@
-CREATE MATERIALIZED VIEW IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}' TO raw_orders
-(
-    `id` UInt64,
-    `customer_id` UInt64,
-    `amount` Decimal(18, 2),
-    `created_at` DateTime
-)
-AS SELECT
-    id,
-    customer_id,
-    amount,
-    created_at
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}' TO raw_orders AS
+SELECT
+    if(_error = '', json_message, _raw_message) AS json_message,
+    _error AS kafka_error,
+    _partition AS kafka_partition,
+    _offset AS kafka_offset,
+    _timestamp AS kafka_timestamp
 FROM kafka_orders;

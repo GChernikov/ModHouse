@@ -1,6 +1,6 @@
 -- +modhouse up
 -- The new table, filled from the old one; truncated first, so that a re-run copies once.
-CREATE TABLE IF NOT EXISTS raw_orders_new ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS orders_new ON CLUSTER '{cluster}'
 (
     `id` UInt64,
     `customer_id` UInt64,
@@ -15,10 +15,10 @@ PARTITION BY toYYYYMM(created_at)
 ORDER BY (customer_id, created_at, id);
 
 -- +modhouse allow destructive_change: the new table holds only what this file copies
-TRUNCATE TABLE IF EXISTS raw_orders_new ON CLUSTER '{cluster}';
+TRUNCATE TABLE IF EXISTS orders_new ON CLUSTER '{cluster}';
 
 -- +modhouse allow non_idempotent_statement: the table is truncated above
-INSERT INTO raw_orders_new SELECT * FROM raw_orders;
+INSERT INTO orders_new SELECT * FROM orders;
 
 -- +modhouse down
-DROP TABLE IF EXISTS raw_orders_new ON CLUSTER '{cluster}' SYNC;
+DROP TABLE IF EXISTS orders_new ON CLUSTER '{cluster}' SYNC;

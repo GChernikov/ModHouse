@@ -13,5 +13,5 @@ AS SELECT
     dictGet('${CH_DB}.dict_customers', 'name', customer_id) AS name,
     sum(amount) AS revenue,
     now() AS refreshed_at
-FROM raw_orders
+FROM orders
 GROUP BY customer_id;

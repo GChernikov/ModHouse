@@ -29,32 +29,33 @@ objects:
     file: kafka/kafka_orders.sql
     class: passive
     ddl: |-
-      CREATE TABLE kafka_orders (`id` UInt64, `customer_id` UInt64, `amount` Decimal(18, 2), `created_at` DateTime) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONEachRow', kafka_skip_broken_messages = 10
+      CREATE TABLE kafka_orders (`json_message` String) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONAsString', kafka_handle_error_mode = 'stream'
+  mv_orders:
+    kind: mv
+    file: core/mv_orders.sql
+    class: trigger
+    after: {orders: to, raw_orders: fires_on}
+    ddl: |-
+      CREATE MATERIALIZED VIEW mv_orders TO orders (`id` UInt64, `customer_id` UInt64, `amount` Decimal(18, 2), `created_at` DateTime) AS SELECT assumeNotNull(id) AS id, assumeNotNull(customer_id) AS customer_id, assumeNotNull(amount) AS amount, assumeNotNull(created_at) AS created_at FROM raw_orders WHERE parse_error = ''
   mv_raw_orders:
     kind: mv
     file: kafka/mv_raw_orders.sql
     class: initiator
     after: {kafka_orders: fires_on, raw_orders: to}
     ddl: |-
-      CREATE MATERIALIZED VIEW mv_raw_orders TO raw_orders
-      (
-          `id` UInt64,
-          `customer_id` UInt64,
-          `amount` Decimal(18, 2),
-          `created_at` DateTime
-      )
-      AS SELECT
-          id,
-          customer_id,
-          amount,
-          created_at
-      FROM kafka_orders
+      CREATE MATERIALIZED VIEW mv_raw_orders TO raw_orders (`json_message` String, `kafka_error` String, `kafka_partition` UInt64, `kafka_offset` UInt64, `kafka_timestamp` Nullable(DateTime)) AS SELECT if(_error = '', json_message, _raw_message) AS json_message, _error AS kafka_error, _partition AS kafka_partition, _offset AS kafka_offset, _timestamp AS kafka_timestamp FROM kafka_orders
+  orders:
+    kind: table
+    file: core/orders.sql
+    class: passive
+    ddl: |-
+      CREATE TABLE orders (`id` UInt64, `customer_id` UInt64, `amount` Decimal(18, 2), `amount_cents` UInt64 DEFAULT toUInt64(amount * 100), `state` LowCardinality(String) DEFAULT 'new', `created_at` DateTime, INDEX idx_customer customer_id TYPE bloom_filter GRANULARITY 4) ENGINE = ReplicatedMergeTree('<path>', '<replica>') PARTITION BY toYYYYMM(created_at) ORDER BY (customer_id, created_at, id) SETTINGS index_granularity = 8192
   raw_orders:
     kind: table
     file: raw/raw_orders.sql
     class: passive
     ddl: |-
-      CREATE TABLE raw_orders (`id` UInt64, `customer_id` UInt64, `amount` Decimal(18, 2), `amount_cents` UInt64 DEFAULT toUInt64(amount * 100), `state` LowCardinality(String) DEFAULT 'new', `created_at` DateTime, INDEX idx_customer customer_id TYPE bloom_filter GRANULARITY 4) ENGINE = ReplicatedMergeTree('<path>', '<replica>') PARTITION BY toYYYYMM(created_at) ORDER BY (customer_id, created_at, id) SETTINGS index_granularity = 8192
+      CREATE TABLE raw_orders (`json_message` String, `kafka_error` String DEFAULT '', `kafka_partition` UInt64, `kafka_offset` UInt64, `kafka_timestamp` Nullable(DateTime), `clickhouse_created_date` DateTime DEFAULT now(), `id` Nullable(UInt64) MATERIALIZED JSONExtract(json_message, 'id', 'Nullable(UInt64)'), `customer_id` Nullable(UInt64) MATERIALIZED JSONExtract(json_message, 'customer_id', 'Nullable(UInt64)'), `amount` Nullable(Decimal(18, 2)) MATERIALIZED JSONExtract(json_message, 'amount', 'Nullable(Decimal(18, 2))'), `created_at` Nullable(DateTime) MATERIALIZED JSONExtract(json_message, 'created_at', 'Nullable(DateTime)'), `parse_error` String MATERIALIZED multiIf(kafka_error != '', kafka_error, NOT isValidJSON(json_message), 'not valid JSON', id IS NULL, 'id: missing or not UInt64', customer_id IS NULL, 'customer_id: missing or not UInt64', amount IS NULL, 'amount: missing or not a decimal', created_at IS NULL, 'created_at: missing or not a DateTime', '')) ENGINE = ReplicatedMergeTree('<path>', '<replica>') PARTITION BY toYYYYMM(clickhouse_created_date) ORDER BY clickhouse_created_date SETTINGS index_granularity = 8192
   v_order_statuses:
     kind: view
     file: core/v_order_statuses.sql
@@ -66,7 +67,14 @@ objects:
     kind: view
     file: core/v_orders_enriched.sql
     class: passive
-    after: {dict_customers: dict, raw_orders: ref}
+    after: {dict_customers: dict, orders: ref}
     unconfirmed: [dict_customers]
     ddl: |-
-      CREATE VIEW v_orders_enriched (`id` UInt64, `created_at` DateTime, `amount` Decimal(18, 2), `state` LowCardinality(String), `customer_id` UInt64, `customer_name` String, `country` String) AS SELECT o.id AS id, o.created_at AS created_at, o.amount AS amount, o.state AS state, o.customer_id AS customer_id, dictGet('dict_customers', 'name', o.customer_id) AS customer_name, dictGet('dict_customers', 'country', o.customer_id) AS country FROM raw_orders AS o
+      CREATE VIEW v_orders_enriched (`id` UInt64, `created_at` DateTime, `amount` Decimal(18, 2), `state` LowCardinality(String), `customer_id` UInt64, `customer_name` String, `country` String) AS SELECT o.id AS id, o.created_at AS created_at, o.amount AS amount, o.state AS state, o.customer_id AS customer_id, dictGet('dict_customers', 'name', o.customer_id) AS customer_name, dictGet('dict_customers', 'country', o.customer_id) AS country FROM orders AS o
+  v_raw_orders_rejected:
+    kind: view
+    file: raw/v_raw_orders_rejected.sql
+    class: passive
+    after: {raw_orders: ref}
+    ddl: |-
+      CREATE VIEW v_raw_orders_rejected (`clickhouse_created_date` DateTime, `kafka_partition` UInt64, `kafka_offset` UInt64, `json_message` String, `parse_error` String) AS SELECT clickhouse_created_date, kafka_partition, kafka_offset, json_message, parse_error FROM raw_orders WHERE parse_error != ''

@@ -1,0 +1,5 @@
+"kafka_offset","parse_error"
+4,"amount: missing or not a decimal"
+5,"id: missing or not UInt64"
+6,"not valid JSON"
+7,"JSON object must begin with '{'"
