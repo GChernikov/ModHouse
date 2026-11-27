@@ -1,1 +1,3 @@
 name,type
+country,LowCardinality(String)
+revenue,"Decimal(38, 2)"

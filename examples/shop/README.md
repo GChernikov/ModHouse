@@ -133,7 +133,7 @@ modules/
                                     the layer, kafka/ is a folder for people (and a tag)
     schema.lock                     kind, file, order class, references, canonical DDL (generated)
     migrations/                     changes after the module was installed
-    tests/contracts/                columns of v_orders_enriched are a contract (CSV)
+    tests/contracts/                columns of v_orders_enriched and v_order_statuses (CSV)
     tests/scenarios/enrichment/     given/ (JSONL, SQL: messages, good and broken),
                                     expect/ (queries and CSV results)
     tests/scenarios/payments_dedup/ the deduplication of payments, at each boundary
@@ -141,6 +141,8 @@ modules/
   reports/
     module.yaml                     depends_on: [shop], prefix: reports__
     schema/mart/                    the mart layer
+    tests/contracts/                a parameterised view: its columns (CSV) and a query
+                                    with parameter values to describe (SQL)
     …
 ```
 
