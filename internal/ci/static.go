@@ -36,6 +36,11 @@ const fuzzTime = "30s"
 // Fuzz searches each fuzz test of the module (go test -list) for fuzzTime with one
 // worker, so that it runs beside the environments of the group full. A failing input
 // is written to testdata/fuzz of its package: committed, every go test runs it.
+// Minimization is off (-fuzzminimizetime 0): the fuzzer minimizes every new interesting
+// input for up to a minute, so a run of fuzzTime spent most of it there, and one that
+// ended in a minimization failed with "context deadline exceeded" and no input. A
+// failing input is written as found, longer than it could be; a failure without one is
+// a target that hangs.
 func (r *Runner) Fuzz(ctx context.Context) error {
 	out, err := r.output(ctx, "go", "test", "-list", "^Fuzz", "./...")
 	if err != nil {
@@ -53,7 +58,7 @@ func (r *Runner) Fuzz(ctx context.Context) error {
 		case len(f) >= 2 && f[0] == "ok":
 			for _, n := range names {
 				errs = append(errs, r.Run(ctx, nil, "go", "test", "-run", "^$", "-fuzz", "^"+n+"$",
-					"-fuzztime", fuzzTime, "-parallel", "1", f[1]))
+					"-fuzztime", fuzzTime, "-fuzzminimizetime", "0", "-parallel", "1", f[1]))
 			}
 			names = nil
 		}
