@@ -20,14 +20,14 @@ func TestLoadTests(t *testing.T) {
 	fsys := mapFS(map[string]string{
 		"m/tests/contracts/a.csv":                    "name,type\nid,UInt64\nt,\"Tuple(a UInt8, b String)\"\n",
 		"m/tests/contracts/b.csv":                    "name,type\n",
-		"m/tests/contracts/b.sql":                    "SELECT * FROM b(x = 1);\n",
+		"m/tests/contracts/b.sql":                    "-- a parameterised view\nSELECT * FROM b(x = 1); -- the end\n",
 		"m/tests/contracts/notes.txt":                "ignored",
 		"m/tests/contracts/nested/x.csv":             "not loaded",
 		"m/tests/scenarios/z/given/02_orders.jsonl":  "{}\n",
 		"m/tests/scenarios/z/given/01_customers.csv": "id\n1\n",
 		"m/tests/scenarios/z/given/03_reload.sql":    "SYSTEM RELOAD DICTIONARY d",
 		"m/tests/scenarios/z/given/notes.txt":        "ignored",
-		"m/tests/scenarios/z/expect/rows.sql":        "SELECT 1",
+		"m/tests/scenarios/z/expect/rows.sql":        "SELECT 1 -- one\n, 2;\n-- the end",
 		"m/tests/scenarios/z/expect/rows.csv":        "\"1\"\n1\n",
 		"m/tests/scenarios/z/expect/missing.sql":     "SELECT * FROM t",
 		"m/tests/scenarios/z/expect/missing.error":   "UNKNOWN_TABLE\n",
@@ -56,7 +56,7 @@ func TestLoadTests(t *testing.T) {
 	}
 	if len(z.Expect) != 3 || z.Expect[0].Name != "missing" || z.Expect[0].Error != "UNKNOWN_TABLE" ||
 		z.Expect[1].Name != "new" || z.Expect[1].HasCSV || z.Expect[2].CSV != "\"1\"\n1\n" ||
-		z.Expect[2].Path != "m/tests/scenarios/z/expect/rows.sql" {
+		z.Expect[2].Path != "m/tests/scenarios/z/expect/rows.sql" || z.Expect[2].Query != "SELECT 1 -- one\n, 2" {
 		t.Fatalf("expect %+v", z.Expect)
 	}
 	if none, err := loadTests(fsys, "other"); err != nil || len(none.contracts)+len(none.scenarios) != 0 {
@@ -70,6 +70,10 @@ func TestLoadTests(t *testing.T) {
 		"contract without header": {"m/tests/contracts/a.csv": "id,UInt64\n"},
 		"contract empty":          {"m/tests/contracts/a.csv": ""},
 		"contract of 3 fields":    {"m/tests/contracts/a.csv": "name,type\nid,UInt64,x\n"},
+		"contract query empty":    {"m/tests/contracts/a.csv": "name,type\n", "m/tests/contracts/a.sql": "-- only a comment\n"},
+		"contract of 2 queries":   {"m/tests/contracts/a.csv": "name,type\n", "m/tests/contracts/a.sql": "SELECT 1; SELECT 2"},
+		"expect of 2 queries":     {"m/tests/scenarios/s/expect/q.sql": "SELECT 1;\nSELECT 2;\n"},
+		"expect empty":            {"m/tests/scenarios/s/expect/q.sql": ""},
 		"csv and error": {
 			"m/tests/scenarios/s/expect/q.sql": "SELECT 1", "m/tests/scenarios/s/expect/q.csv": "x",
 			"m/tests/scenarios/s/expect/q.error": "X",

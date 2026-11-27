@@ -66,7 +66,7 @@ func (e *serverError) Code() string { return "sql_failed" }
 
 // text runs query in database and returns its result as CSVWithNames.
 func (h *HTTP) text(ctx context.Context, database, query string) (string, error) {
-	out, err := h.post(ctx, database, "", strings.TrimRight(strings.TrimSpace(query), ";")+"\nFORMAT CSVWithNames")
+	out, err := h.post(ctx, database, "", query+"\nFORMAT CSVWithNames")
 	if err != nil {
 		return "", err
 	}

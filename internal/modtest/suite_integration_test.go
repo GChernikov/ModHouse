@@ -51,7 +51,8 @@ func newProject(t *testing.T) *project {
 			"WHERE id > {from:UInt32}",
 		"core/tests/contracts/users_v.csv":   "name,type\nid,UInt64\nname,String\n",
 		"core/tests/contracts/users_p32.csv": "name,type\nid,UInt64\n",
-		"core/tests/contracts/users_p32.sql": "SELECT * FROM users_p32(from = 0);\n",
+		// Comments around the query and after its `;`.
+		"core/tests/contracts/users_p32.sql": "-- parameters\nSELECT * FROM users_p32(from = 0); -- the end\n",
 		"bad/tests/contracts/users.csv":      "name,type\nscore,\"Decimal(10,2)\"\nnope,String\n",
 		"bad/tests/contracts/report_p.csv":   "name,type\n",
 		// Two statements in one file; a JSONEachRow and a CSVWithNames file.
@@ -61,7 +62,7 @@ func newProject(t *testing.T) *project {
 		"core/tests/scenarios/basic/given/04_reload.sql":  "SYSTEM RELOAD DICTIONARY users_dict",
 		"core/tests/scenarios/basic/expect/count.sql":     "SELECT count() FROM users",
 		"core/tests/scenarios/basic/expect/count.csv":     "\"count()\"\n3\n",
-		"core/tests/scenarios/basic/expect/rows.sql":      "SELECT id, name, score FROM users ORDER BY id;\n",
+		"core/tests/scenarios/basic/expect/rows.sql":      "SELECT id, name, score FROM users ORDER BY id; -- every row\n",
 		"core/tests/scenarios/basic/expect/rows.csv":      "\"id\",\"name\",\"score\"\n1,\"a\",1.5\n2,\"b\",2\n3,\"c\",0.25\n",
 		"core/tests/scenarios/basic/expect/dict.sql":      "SELECT dictGet('users_dict', 'name', toUInt64(2)) AS name",
 		"core/tests/scenarios/basic/expect/dict.csv":      "\"name\"\n\"b\"\n",

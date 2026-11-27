@@ -12,6 +12,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // ErrInvalidTest is returned for a test file that cannot be used.
@@ -125,12 +126,29 @@ func loadContract(fsys fs.FS, p string) (contract, error) {
 	for _, row := range rows[1:] {
 		c.Columns = append(c.Columns, column{Name: row[0], Type: row[1]})
 	}
-	if c.Query, err = readOptional(fsys, strings.TrimSuffix(p, extCSV)+extSQL); err != nil {
+	q := strings.TrimSuffix(p, extCSV) + extSQL
+	data, err = fs.ReadFile(fsys, q)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return c, nil
+	case err != nil:
 		return c, err
 	}
-	c.Query = strings.TrimRight(strings.TrimSpace(c.Query), ";")
+	c.Query, err = oneQuery(q, string(data))
 
-	return c, nil
+	return c, err
+}
+
+// oneQuery returns the only statement of the file p as written: without the comments
+// around it and its final `;`, which would end up inside DESCRIBE (…) or before FORMAT.
+func oneQuery(p, src string) (string, error) {
+	sts := sqlfile.Statements(src)
+	if len(sts) != 1 {
+		return "", fmt.Errorf("%w: %s must hold one query, it holds %d", ErrInvalidTest, p, len(sts))
+	}
+	toks := sts[0].Tokens
+
+	return src[toks[0].Off:toks[len(toks)-1].End], nil
 }
 
 // loadScenarios reads every folder of tests/scenarios, in the order of their names.
@@ -194,8 +212,11 @@ func loadScenario(fsys fs.FS, dir string) (scenario, error) {
 // loadExpectation reads <base>.sql and its result, <base>.csv or <base>.error.
 func loadExpectation(fsys fs.FS, base string) (expectation, error) {
 	e := expectation{Name: path.Base(base), Path: base + extSQL}
-	var err error
-	if e.Query, err = readOptional(fsys, e.Path); err != nil {
+	src, err := fs.ReadFile(fsys, e.Path)
+	if err != nil {
+		return e, err
+	}
+	if e.Query, err = oneQuery(e.Path, string(src)); err != nil {
 		return e, err
 	}
 	if e.Error, err = readOptional(fsys, base+extError); err != nil {

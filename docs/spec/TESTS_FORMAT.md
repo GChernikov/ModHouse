@@ -73,7 +73,8 @@ amount,"Decimal(18, 2)"
 - A header without rows only checks that the object compiles.
 - A parameterised view needs `<object>.sql`, a query with parameter values
   (`SELECT * FROM v(from = 1)`): `DESCRIBE (<query>)` is run instead. Without it 25.5
-  describes the view as no columns and 26.10 refuses; both fail the case.
+  describes the view as no columns and 26.10 refuses; both fail the case. The query is
+  one statement, as `expect/<query>.sql` is (see "Scenarios").
 - A file without the header `name,type`, or a row of other than two fields, is an
   invalid test (exit 1, `project_invalid`); `<object>.sql` without `<object>.csv` is
   reported by `test_layout`.
@@ -109,7 +110,9 @@ tests/scenarios/enrichment/
   are, one request each; a failure names the file, the statement and its line. `SET` is
   refused: over HTTP without a session it acts on its own request only (put the setting
   into `SETTINGS` of the statement).
-- **`expect/<query>.sql`** is one query. The server prints its result as
+- **`expect/<query>.sql`** is one query: comments and a final `;` are allowed, a file
+  of no statement or of two is an invalid test (exit 1, `project_invalid`), split as
+  `given/` is. The server prints its result as
   `CSVWithNames` with the settings of "Output", and the text is compared **as is** with
   `<query>.csv`: row count and order count, so a query needs `ORDER BY`. A failure shows
   a line diff (`-` expected, `+` actual); when only CRLF line ends, a byte order mark or
