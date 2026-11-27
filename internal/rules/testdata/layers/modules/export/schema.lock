@@ -1,8 +1,8 @@
 version: 6
 objects:
-  exp__kafka_out: {kind: table, file: exp__kafka_out.sql, ddl: "CREATE TABLE exp__kafka_out (`id` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_format = 'JSONEachRow'"}
-  exp__mv_out: {kind: mv, file: exp__mv_out.sql, after: {exp__snap: fires_on, exp__kafka_out: to}, ddl: "CREATE MATERIALIZED VIEW exp__mv_out TO exp__kafka_out (`id` UInt64) AS SELECT id FROM exp__snap"}
-  exp__snap: {kind: table, file: exp__snap.sql, ddl: "CREATE TABLE exp__snap (`id` UInt64) ENGINE = MergeTree ORDER BY id COMMENT 'Snapshot'"}
-  exp__rmv_snap: {kind: rmv, file: exp__rmv_snap.sql, after: {payments: ref, exp__snap: to}, ddl: "CREATE MATERIALIZED VIEW exp__rmv_snap REFRESH EVERY 1 HOUR TO exp__snap (`id` UInt64) AS SELECT id FROM payments"}
-  exp__kafka_maybe: {kind: table, file: exp__kafka_maybe.sql, ddl: "CREATE TABLE exp__kafka_maybe (`id` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_format = 'JSONEachRow'"}
-  exp__mv_maybe: {kind: mv, file: exp__mv_maybe.sql, after: {exp__snap: fires_on, exp__kafka_maybe: to}, unconfirmed: [exp__kafka_maybe], ddl: "CREATE MATERIALIZED VIEW exp__mv_maybe TO exp__kafka_maybe (`id` UInt64) AS SELECT id FROM exp__snap"}
+  exp__kafka_out: {kind: table, file: export/exp__kafka_out.sql, ddl: "CREATE TABLE exp__kafka_out (`id` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_format = 'JSONEachRow'"}
+  exp__mv_out: {kind: mv, file: export/exp__mv_out.sql, after: {exp__snap: fires_on, exp__kafka_out: to}, ddl: "CREATE MATERIALIZED VIEW exp__mv_out TO exp__kafka_out (`id` UInt64) AS SELECT id FROM exp__snap"}
+  exp__snap: {kind: table, file: export/exp__snap.sql, ddl: "CREATE TABLE exp__snap (`id` UInt64) ENGINE = MergeTree ORDER BY id COMMENT 'Snapshot'"}
+  exp__rmv_snap: {kind: rmv, file: export/exp__rmv_snap.sql, after: {payments: ref, exp__snap: to}, ddl: "CREATE MATERIALIZED VIEW exp__rmv_snap REFRESH EVERY 1 HOUR TO exp__snap (`id` UInt64) AS SELECT id FROM payments"}
+  exp__kafka_maybe: {kind: table, file: export/exp__kafka_maybe.sql, ddl: "CREATE TABLE exp__kafka_maybe (`id` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_format = 'JSONEachRow'"}
+  exp__mv_maybe: {kind: mv, file: export/exp__mv_maybe.sql, after: {exp__snap: fires_on, exp__kafka_maybe: to}, unconfirmed: [exp__kafka_maybe], ddl: "CREATE MATERIALIZED VIEW exp__mv_maybe TO exp__kafka_maybe (`id` UInt64) AS SELECT id FROM exp__snap"}

@@ -1,2 +1,2 @@
-# The data of the shop: the core layer of its DWH.
-layer: core
+# The data of the shop. The layer of an object is the folder of its file (schema/core/,
+# schema/raw/) or the prefix of its name (raw_); kafka/ is a folder for people only.

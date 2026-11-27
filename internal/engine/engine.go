@@ -44,9 +44,6 @@ func New(db *sql.DB, fsys fs.FS, opts ...Option) (*Engine, error) {
 		return nil, err
 	}
 	o.ddlSettings = settings
-	if o.topology.Replicated {
-		o.policies = project.ReplicatedPolicies(o.policies)
-	}
 	for _, p := range append(slices.Clone(o.graph.PassiveEngines), o.graph.StreamingEngines...) {
 		if _, err := path.Match(p, ""); err != nil {
 			return nil, fmt.Errorf("graph: engine pattern %q: %w", p, err)
@@ -120,7 +117,6 @@ func (e *Engine) validate(p *Project, ro runOptions, set ruleSet) (*ValidationRe
 func (e *Engine) rulesContext(p *Project) *rules.Context {
 	return &rules.Context{
 		Project:     p,
-		Policies:    e.opts.policies,
 		Cluster:     e.opts.topology.IsCluster(),
 		Replicated:  e.opts.topology.Replicated,
 		StateTables: DefaultStateTables().Names(),

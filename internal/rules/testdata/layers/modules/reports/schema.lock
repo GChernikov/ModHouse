@@ -1,9 +1,9 @@
 version: 6
 objects:
-  payments: {kind: table, file: payments.sql, ddl: "CREATE TABLE payments (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
-  mv_payments: {kind: mv, file: mv_payments.sql, after: {orders_history: fires_on, payments: to}, ddl: "CREATE MATERIALIZED VIEW mv_payments TO payments (`id` UInt64) AS SELECT id FROM orders_history"}
-  fields: {kind: table, file: fields.sql, ddl: "CREATE TABLE fields (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
-  mv_fields: {kind: mv, file: mv_fields.sql, after: {raw_orders: fires_on, fields: to}, ddl: "CREATE MATERIALIZED VIEW mv_fields TO fields (`id` UInt64) AS SELECT id FROM raw_orders"}
-  v_report: {kind: view, file: v_report.sql, after: {payments: ref, dict_currency: dict}, unconfirmed: [dict_currency], ddl: "CREATE VIEW v_report (`id` UInt64, `c` String) AS SELECT id, dictGet('dict_currency', 'id', id) AS c FROM payments"}
-  v_documented: {kind: view, file: v_documented.sql, after: {payments: ref}, ddl: "CREATE VIEW v_documented (`id` UInt64 COMMENT 'the order') AS SELECT id FROM payments COMMENT 'Orders paid'"}
-  v_s3: {kind: view, file: v_s3.sql, table_functions: [s3], ddl: "CREATE VIEW v_s3 (`x` String) AS SELECT x FROM s3('http://bucket/x.csv') COMMENT 'From the bucket'"}
+  payments: {kind: table, file: mart/payments.sql, ddl: "CREATE TABLE payments (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
+  mv_payments: {kind: mv, file: mart/mv_payments.sql, after: {orders_history: fires_on, payments: to}, ddl: "CREATE MATERIALIZED VIEW mv_payments TO payments (`id` UInt64) AS SELECT id FROM orders_history"}
+  fields: {kind: table, file: mart/fields.sql, ddl: "CREATE TABLE fields (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
+  mv_fields: {kind: mv, file: mart/mv_fields.sql, after: {raw_orders: fires_on, fields: to}, ddl: "CREATE MATERIALIZED VIEW mv_fields TO fields (`id` UInt64) AS SELECT id FROM raw_orders"}
+  v_report: {kind: view, file: mart/v_report.sql, after: {payments: ref, dict_currency: dict}, unconfirmed: [dict_currency], ddl: "CREATE VIEW v_report (`id` UInt64, `c` String) AS SELECT id, dictGet('dict_currency', 'id', id) AS c FROM payments"}
+  v_documented: {kind: view, file: mart/v_documented.sql, after: {payments: ref}, ddl: "CREATE VIEW v_documented (`id` UInt64 COMMENT 'the order') AS SELECT id FROM payments COMMENT 'Orders paid'"}
+  v_s3: {kind: view, file: mart/v_s3.sql, table_functions: [s3], ddl: "CREATE VIEW v_s3 (`x` String) AS SELECT x FROM s3('http://bucket/x.csv') COMMENT 'From the bucket'"}

@@ -27,6 +27,7 @@ type node struct {
 	name   string
 	module *project.Module
 	path   string // its schema file
+	rel    string // its schema file, relative to schema/
 	line   int
 	kind   string
 	engine string
@@ -82,7 +83,10 @@ func (c *Context) Model() *model {
 			if !ok {
 				continue
 			}
-			n := &node{name: obj.name, module: sf.Module, path: sf.File.Path, line: obj.line, kind: lo.Kind, lock: lo}
+			n := &node{
+				name: obj.name, module: sf.Module, path: sf.File.Path, rel: sf.Module.SchemaPath(sf.File),
+				line: obj.line, kind: lo.Kind, lock: lo,
+			}
 			switch lo.Kind {
 			case kind.Table, kind.Other:
 				n.engine = sqlfile.ScanRefs(lo.DDL).Engine
@@ -141,10 +145,10 @@ func (c *Context) role(m *model, n *node) string {
 }
 
 // layerOf is the layer of an object (docs/research/DWH_LAYERS.md, "Layers"): a source
-// that of its name or the first layer; a sink and a pass-through that of their name or
-// of their writer; a table, a view and a dictionary that of their name or module; a
-// materialized view that of its confirmed TO target (its own when the target is a sink
-// or a pass-through, or not confirmed).
+// that of its hint (hintLayer) or the first layer; a sink and a pass-through that of
+// their hint or of their writer; a materialized view that of its confirmed TO target
+// (its own when the target is a sink or a pass-through, or not confirmed); any other
+// object that of its hint. Rule layer_order refuses a hint that disagrees with it.
 func (c *Context) layerOf(m *model, n *node) string {
 	ls := c.Layers
 	if ls.Empty() {
@@ -152,31 +156,31 @@ func (c *Context) layerOf(m *model, n *node) string {
 	}
 	switch {
 	case n.role == roleSource:
-		if l := c.prefixLayer(n); l != "" {
+		if l := c.hintLayer(n); l != "" {
 			return l
 		}
 
 		return ls.Order[0]
 	case n.role == roleSink || n.role == rolePass || n.role == roleUnknown:
-		if l := c.prefixLayer(n); l != "" {
+		if l := c.hintLayer(n); l != "" {
 			return l
 		}
 		for _, w := range append(slices.Clone(m.writers[n.name]), m.maybe[n.name]...) {
-			if l := c.nameLayer(m.nodes[w]); l != "" {
+			if l := c.hintLayer(m.nodes[w]); l != "" {
 				return l
 			}
 		}
 
-		return n.module.Layer
+		return ""
 	case n.kind == kind.MV || n.kind == kind.RMV:
 		if t := m.target(n); t != nil && t.role == "" {
-			if l := c.nameLayer(t); l != "" {
+			if l := c.hintLayer(t); l != "" {
 				return l
 			}
 		}
 	}
 
-	return c.nameLayer(n)
+	return c.hintLayer(n)
 }
 
 // target returns the confirmed TO target of a view in the model, nil.
@@ -190,17 +194,35 @@ func (m *model) target(n *node) *node {
 	return nil
 }
 
-// nameLayer is the layer the name of an object declares (prefixLayer), else the layer of
-// its module.
-func (c *Context) nameLayer(n *node) string {
+// hintLayer is the layer the object declares: that of its name prefix (prefixLayer),
+// else that of the folder of its file (folderLayers); "".
+func (c *Context) hintLayer(n *node) string {
 	if n == nil {
 		return ""
 	}
 	if l := c.prefixLayer(n); l != "" {
 		return l
 	}
+	if f := c.folderLayers(n); len(f) > 0 {
+		return f[0]
+	}
 
-	return n.module.Layer
+	return ""
+}
+
+// folderLayers are the folders of the file of an object (relative to schema/) named
+// like a layer, outermost first.
+func (c *Context) folderLayers(n *node) []string {
+	var out []string
+	if dir := path.Dir(n.rel); dir != "." {
+		for f := range strings.SplitSeq(dir, "/") {
+			if c.Layers.Has(f) {
+				out = append(out, f)
+			}
+		}
+	}
+
+	return out
 }
 
 // prefixLayer is the layer of the layer prefix of a name, read after the module prefix
@@ -218,9 +240,9 @@ func (c *Context) prefixLayer(n *node) string {
 	return c.Layers.PrefixLayer(name)
 }
 
-// externalLayer is the layer of an object of another database (db.name).
-func (c *Context) externalLayer(name string) string {
-	if l := c.Layers.ExternalLayer(name); l != "" {
+// otherLayer is the layer of an object of another database (db.name).
+func (c *Context) otherLayer(name string) string {
+	if l := c.Layers.OtherDatabaseLayer(name); l != "" {
 		return l
 	}
 
@@ -268,7 +290,7 @@ func (m *model) reads(c *Context, n *node) ([]read, []string) {
 		if t := m.nodes[to]; t != nil {
 			r.layer = t.layer
 		} else if strings.Contains(to, ".") {
-			r.layer = c.externalLayer(to)
+			r.layer = c.otherLayer(to)
 		} else {
 			continue // an object of no module with a lock
 		}

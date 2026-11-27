@@ -8,44 +8,44 @@ import (
 	"github.com/gchernikov/modhouse/internal/kind"
 )
 
-func TestPolicies(t *testing.T) {
-	ps := append(DefaultPolicies(),
-		Policy{Match: Selector{Engine: []string{"*MergeTree"}}, Tags: []string{"storage"}},
-		Policy{Match: Selector{Kind: []string{kind.RMV}, Engine: []string{"MaterializedView"}}, Replicas: ReplicasAll})
+func TestEffectOf(t *testing.T) {
+	m := &Module{Objects: []ObjectEntry{
+		{Pattern: "rmv_local_*", Replicas: ReplicasOnePerShard},
+		{Pattern: "fct_*", Allow: map[string]string{"single_writer": "a union", "naming": "legacy"}},
+		{Pattern: "fct_orders", Allow: map[string]string{"layer_order": "reads ahead"}},
+		{Pattern: "dict_dynamic", Opaque: true},
+	}}
+	all := ReplicasAll
 	for _, tc := range []struct {
-		kind, engine string
-		want         Effect
+		name, kind, engine, rel string
+		replicated              bool
+		want                    Effect
 	}{
-		{kind.RMV, "MaterializedView", Effect{Replicas: ReplicasAll, Allow: []string{"on_cluster"}}},
-		{kind.MV, "MaterializedView", Effect{Replicas: ReplicasAll}},
-		{kind.Table, "Kafka", Effect{Replicas: ReplicasAll, Tags: []string{"external"}}},
-		{kind.Table, "ReplicatedMergeTree", Effect{Replicas: ReplicasAll, Tags: []string{"storage"}}},
-		{kind.Other, "", Effect{Replicas: ReplicasAll}},
+		{"rmv_a", kind.RMV, "MaterializedView", "rmv_a.sql", false, Effect{Replicas: ReplicasOne, Allow: []string{"on_cluster"}}},
+		{"rmv_a", kind.RMV, "MaterializedView", "rmv_a.sql", true, Effect{Replicas: all}},
+		{"rmv_local_a", kind.RMV, "MaterializedView", "", false, Effect{Replicas: ReplicasOnePerShard, Allow: []string{"on_cluster"}}},
+		{"rmv_local_a", kind.RMV, "MaterializedView", "", true, Effect{Replicas: all}},
+		{"mv_a", kind.MV, "MaterializedView", "mv_a.sql", false, Effect{Replicas: all}},
+		{"kafka_q", kind.Table, "Kafka", "kafka/eu/kafka_q.sql", false, Effect{Replicas: all, Tags: []string{"external", "kafka", "eu"}}},
+		{"fct_orders", kind.Table, "MergeTree", "core/fct_orders.sql", false, Effect{
+			Replicas: all, Allow: []string{"naming", "single_writer", "layer_order"}, Tags: []string{"core"},
+		}},
+		{"dict_dynamic", kind.Dict, "", "dict_dynamic.sql", false, Effect{Replicas: all, Opaque: true}},
+		{"t", kind.Other, "", "", false, Effect{Replicas: all}},
 	} {
-		if got := Apply(ps, tc.kind, tc.engine, ""); !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("%s %s: %+v, want %+v", tc.kind, tc.engine, got, tc.want)
+		if got := EffectOf(m, tc.name, tc.kind, tc.engine, tc.rel, tc.replicated); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s (replicated %v): %+v, want %+v", tc.name, tc.replicated, got, tc.want)
 		}
 	}
-	if e := Apply(DefaultPolicies(), kind.RMV, "MaterializedView", ""); e.Replicas != ReplicasOne || !e.Allows("on_cluster") {
-		t.Errorf("default rmv policy: %+v", e)
+	if got := EffectOf(nil, "fct_orders", kind.Table, "NATS", "x.sql", false); !reflect.DeepEqual(got,
+		Effect{Replicas: all, Tags: []string{"external"}}) {
+		t.Errorf("without a module: %+v", got)
 	}
-	// A folder of schema/, its subfolders included; with another condition, both hold.
-	folders := []Policy{
-		{Match: Selector{Folder: []string{"kafka"}}, Tags: []string{"external"}},
-		{Match: Selector{Folder: []string{"/a/b/"}}, Tags: []string{"x"}},
-		{Match: Selector{Folder: []string{"a"}, Kind: []string{kind.View}}, Allow: []string{"naming"}},
-	}
-	for rel, want := range map[string][]string{
-		"kafka/q.sql": {"external"}, "kafka/sub/q.sql": {"external"}, "kafkaesque/q.sql": nil, "a/b/c.sql": {"x"},
-		"a/q.sql": nil, "q.sql": nil, "": nil,
-	} {
-		if got := Apply(folders, kind.Table, "Memory", rel).Tags; !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: %v, want %v", rel, got, want)
-		}
-	}
-	if !Apply(folders, kind.View, "View", "a/v.sql").Allows("naming") || Apply(folders, kind.Table, "Memory",
-		"a/t.sql").Allows("naming") {
-		t.Error("folder and kind together")
+	p := &Project{Modules: []*Module{{
+		Objects: m.Objects, Schema: []*File{{Path: "schema/dict_dynamic.sql"}, {Path: "schema/fct_orders.sql"}},
+	}}}
+	if got := p.Opaque(); !reflect.DeepEqual(got, map[string]bool{"dict_dynamic": true}) {
+		t.Errorf("opaque: %v", got)
 	}
 }
 

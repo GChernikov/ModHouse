@@ -239,7 +239,7 @@ func refreshScripts(base, m *project.Module) ([]sqlfile.Script, int) {
 // ADD INDEX / ADD PROJECTION alone, but the new item covers only the parts written after
 // it: queries over the existing data do not use it until the parts happen to merge.
 // MATERIALIZE INDEX / PROJECTION is a mutation that rewrites the parts. A table whose
-// schema file is exempt from the rule by a policy is left alone (a deliberate choice),
+// object is allowed the rule in objects of module.yaml is left alone (a deliberate choice),
 // and so is a table the same new migrations create: it has no parts from before.
 type materializeAfterAdd struct{}
 
@@ -272,7 +272,7 @@ func (r materializeAfterAdd) Check(c *Context) []Violation {
 				Message: fmt.Sprintf("ADD %s %s on %s without MATERIALIZE %s %s: the %s covers only the parts "+
 					"written after it, and queries over the existing data do not use it until the parts merge; "+
 					"add ALTER TABLE %s MATERIALIZE %s %s (a mutation that rewrites the parts: plan its duration "+
-					"on a large table), or allow the rule for the table by a policy",
+					"on a large table), or allow the rule for the table in objects of module.yaml",
 					a.target, a.name, a.table, a.target, a.name, strings.ToLower(a.target), a.table, a.target, a.name),
 			})
 		}

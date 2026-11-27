@@ -69,9 +69,9 @@ func orderFS() fstest.MapFS {
 
 func file(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
 
-func orderRun(t *testing.T, fsys fstest.MapFS, opts []Option, ro ...RunOption) *run {
+func orderRun(t *testing.T, fsys fstest.MapFS, ro ...RunOption) *run {
 	t.Helper()
-	e, err := New(nil, fsys, opts...)
+	e, err := New(nil, fsys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func names(objs []*object) []string {
 // Order C: per module passive objects then triggers in reference order, ties by name;
 // one tail of the initiators and of what references them, by module.
 func TestBootstrapOrder(t *testing.T) {
-	r := orderRun(t, orderFS(), nil)
+	r := orderRun(t, orderFS())
 	body, tail, err := r.bootstrapOrder([]string{"core", "reports"})
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestBootstrapOrder(t *testing.T) {
 // Skipping a tag skips its objects and everything that references them; groups tag the
 // objects of a folder.
 func TestSkipTags(t *testing.T) {
-	r := orderRun(t, orderFS(), nil, SkipTags("external"))
+	r := orderRun(t, orderFS(), SkipTags("external"))
 	body, tail, err := r.bootstrapOrder([]string{"core", "reports"})
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +144,8 @@ func TestSkipTags(t *testing.T) {
 		t.Errorf("tail: %v", got)
 	}
 
-	r = orderRun(t, orderFS(), []Option{WithPolicies(Policy{Match: Selector{Folder: []string{"tables"}}, Tags: []string{"storage"}})}, SkipTags("storage"))
+	// Every folder of a schema file is a tag of its object.
+	r = orderRun(t, orderFS(), SkipTags("tables"))
 	var skipped []string
 	for _, o := range r.objects().byName {
 		if o.skipped != "" {
@@ -164,7 +165,7 @@ func TestSourceOrder(t *testing.T) {
 	fsys := orderFS()
 	delete(fsys, "core/schema.lock")
 	delete(fsys, "reports/schema.lock")
-	r := orderRun(t, fsys, nil, sourceOrder())
+	r := orderRun(t, fsys, sourceOrder())
 	body, tail, err := r.bootstrapOrder([]string{"core", "reports"})
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +183,7 @@ func TestReferenceCycle(t *testing.T) {
 		"m/schema/a.sql": file("CREATE VIEW a AS SELECT 1 FROM b"),
 		"m/schema/b.sql": file("CREATE VIEW b AS SELECT 1 FROM a"),
 	}
-	_, _, err := orderRun(t, fsys, nil, sourceOrder()).bootstrapOrder([]string{"m"})
+	_, _, err := orderRun(t, fsys, sourceOrder()).bootstrapOrder([]string{"m"})
 	if err == nil || !strings.Contains(err.Error(), "m/a, m/b") {
 		t.Fatalf("got %v", err)
 	}
@@ -191,7 +192,7 @@ func TestReferenceCycle(t *testing.T) {
 // The level of an object in its group (a module's part, the tail) is 1 + the highest
 // level of the objects of the group it references; byLevel splits a group by level.
 func TestLevels(t *testing.T) {
-	r := orderRun(t, orderFS(), nil)
+	r := orderRun(t, orderFS())
 	body, tail, err := r.bootstrapOrder([]string{"core", "reports"})
 	if err != nil {
 		t.Fatal(err)

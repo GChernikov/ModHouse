@@ -1,10 +1,11 @@
 // Package project is the domain model of a modhouse project: modules, schema files,
-// migrations, schema.lock and policies. Of the other modhouse packages it imports only
+// migrations, schema.lock and what module.yaml says of its objects. Of the other modhouse packages it imports only
 // the vocabulary of kinds (internal/kind); internal/loader fills it from an fs.FS.
 package project
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -75,108 +76,98 @@ func recommendedNaming() Naming {
 	}
 }
 
-// Selector matches objects by kind, engine and the folder of their schema file; an empty
-// list matches everything. Engines are path.Match patterns; a folder is relative to
-// schema/, its subfolders included.
-type Selector struct {
-	Kind   []string
-	Engine []string
-	Folder []string
+// StreamingTagEngines are the engines whose tables get the built-in tag external: the
+// lazy streaming engines, which read a broker an environment may not have.
+var StreamingTagEngines = []string{"Kafka", "RabbitMQ", "NATS", "FileLog", "S3Queue", "AzureQueue"}
+
+// TagExternal is the built-in tag of the tables of StreamingTagEngines.
+const TagExternal = "external"
+
+// ObjectEntry is an entry of objects in module.yaml: what is special about the objects
+// of the module whose names its key matches (a name or a path.Match pattern).
+type ObjectEntry struct {
+	Pattern string
+	// Allow maps the rules not checked on the objects to the reason.
+	Allow map[string]string
+	// Replicas is where the objects exist in cluster topology; "" leaves the default.
+	Replicas Replicas
+	// Opaque objects have references schema refresh cannot see (a computed dictionary
+	// name, a Merge regex, a remote table function): not refused, initiators.
+	Opaque bool
 }
 
-// Matches reports whether an object of the kind and engine, in the schema file at rel
-// (relative to schema/; "" for an object without one), is selected.
-func (s Selector) Matches(kind, engine, rel string) bool {
-	if len(s.Kind) > 0 && !slices.Contains(s.Kind, kind) {
-		return false
-	}
-	if len(s.Folder) > 0 && !slices.ContainsFunc(s.Folder, func(f string) bool { return inFolder(f, rel) }) {
-		return false
-	}
-	if len(s.Engine) == 0 {
-		return true
-	}
-	for _, p := range s.Engine {
-		if ok, _ := path.Match(p, engine); ok && engine != "" {
-			return true
-		}
-	}
+// Matches reports whether the entry applies to the object named name.
+func (e ObjectEntry) Matches(name string) bool {
+	ok, _ := path.Match(e.Pattern, name)
 
-	return false
+	return ok
 }
 
-// Policy applies to the objects its selector matches: replica placement, rules not
-// applied to their files, tags. Policies never define order.
-type Policy struct {
-	Match    Selector
-	Replicas Replicas // "" leaves the placement as it is
-	Allow    []string
-	Tags     []string
-}
-
-// DefaultPolicies are the policies every project has (docs/DESIGN.md, "Kinds and
-// policies"); the configured ones are added after them.
-func DefaultPolicies() []Policy {
-	return []Policy{
-		{Match: Selector{Kind: []string{kind.RMV}}, Replicas: ReplicasOne, Allow: []string{RuleOnCluster}},
-		{
-			Match: Selector{Engine: []string{"Kafka", "RabbitMQ", "NATS", "FileLog", "S3Queue", "AzureQueue"}},
-			Tags:  []string{"external"},
-		},
-	}
-}
-
-// ReplicatedPolicies returns the policies for a database with engine Replicated, where
-// every object is on every replica: no placement applies, and a policy that placed its
-// objects on one replica no longer allows on_cluster for them (the rule refuses ON
-// CLUSTER there).
-func ReplicatedPolicies(policies []Policy) []Policy {
-	out := slices.Clone(policies)
-	for i, p := range out {
-		if p.Replicas == ReplicasOne || p.Replicas == ReplicasOnePerShard {
-			out[i].Allow = slices.DeleteFunc(slices.Clone(p.Allow), func(r string) bool { return r == RuleOnCluster })
-		}
-		out[i].Replicas = ""
-	}
-
-	return out
-}
-
-// Effect is what the policies say about one object.
+// Effect is what modhouse knows of an object besides its DDL: the built-in defaults,
+// the folders of its schema file and the entries of objects of its module.
 type Effect struct {
 	Replicas Replicas
 	Allow    []string
 	Tags     []string
+	Opaque   bool
 }
 
-// Allows reports whether the rule is not applied to the object's file (allow of a policy).
+// Allows reports whether the rule is not checked on the object.
 func (e Effect) Allows(rule string) bool { return slices.Contains(e.Allow, rule) }
 
-// Apply returns the effect of the policies on an object of the kind and engine in the
-// schema file at rel (Selector.Matches): the union of the tags and allowed rules of every
-// matching policy, the placement of the last one that sets it.
-func Apply(policies []Policy, kind, engine, rel string) Effect {
+// EffectOf returns the effect on the object named name, of the kind and engine, in the
+// schema file at rel (relative to schema/; "" for an object without one) of module m
+// (nil: the built-in defaults only). Built in: a refreshable view is on one replica and
+// created without ON CLUSTER, the tables of StreamingTagEngines are tagged external. In
+// a Replicated database (replicated) every object is on every replica and no placement
+// applies. Every folder of rel is a tag; the entries matching the name add their
+// allowed rules, placement and opacity.
+func EffectOf(m *Module, name, k, engine, rel string, replicated bool) Effect {
 	e := Effect{Replicas: ReplicasAll}
-	for _, p := range policies {
-		if !p.Match.Matches(kind, engine, rel) {
+	if k == kind.RMV && !replicated {
+		e.Replicas, e.Allow = ReplicasOne, []string{RuleOnCluster}
+	}
+	if slices.Contains(StreamingTagEngines, engine) {
+		e.Tags = append(e.Tags, TagExternal)
+	}
+	if dir := path.Dir(rel); rel != "" && dir != "." {
+		e.Tags = append(e.Tags, strings.Split(dir, "/")...)
+	}
+	if m == nil {
+		return e
+	}
+	for _, o := range m.Objects {
+		if !o.Matches(name) {
 			continue
 		}
-		if p.Replicas != "" {
-			e.Replicas = p.Replicas
+		e.Allow = append(e.Allow, slices.Sorted(maps.Keys(o.Allow))...)
+		if o.Replicas != "" && !replicated {
+			e.Replicas = o.Replicas
 		}
-		e.Allow = append(e.Allow, p.Allow...)
-		e.Tags = append(e.Tags, p.Tags...)
+		e.Opaque = e.Opaque || o.Opaque
 	}
 
 	return e
 }
 
-// inFolder reports whether the schema file at rel (relative to schema/) is in folder dir
-// or below it; "" and "." are every file.
-func inFolder(dir, rel string) bool {
-	dir = strings.Trim(dir, "/")
+// IsOpaque reports whether an entry of objects declares the object named name opaque.
+func (m *Module) IsOpaque(name string) bool {
+	return slices.ContainsFunc(m.Objects, func(o ObjectEntry) bool { return o.Opaque && o.Matches(name) })
+}
 
-	return dir == "" || dir == "." || rel != "" && strings.HasPrefix(rel, dir+"/")
+// Opaque returns the schema objects of the project an entry of objects of their module
+// declares opaque.
+func (p *Project) Opaque() map[string]bool {
+	out := make(map[string]bool)
+	for _, m := range p.Modules {
+		for _, f := range m.Schema {
+			if m.IsOpaque(f.Stem()) {
+				out[f.Stem()] = true
+			}
+		}
+	}
+
+	return out
 }
 
 // Layout is the project layout.
@@ -215,9 +206,8 @@ type Module struct {
 	// HasExposes; without the key every object is exposed. `exposes: []` closes the module.
 	Exposes    []string
 	HasExposes bool
-	// Layer is the layer of the module's objects whose names have no layer prefix
-	// (modhouse.yaml layers); "" none.
-	Layer string
+	// Objects are the entries of objects in module.yaml, by key.
+	Objects []ObjectEntry
 
 	HasSchema bool // schema/ exists
 	// Schema are the .sql files of schema/ and its subfolders, by path; folders never

@@ -1,4 +1,4 @@
-# Reports read the data of shop; their objects are prefixed (rule module_prefix).
+# Reports read the data of shop; their objects are prefixed (rule module_prefix) and
+# live in schema/mart/.
 depends_on: [shop]
 prefix: reports__
-layer: mart

@@ -41,7 +41,6 @@ type Option func(*options)
 
 type options struct {
 	topology      Topology
-	policies      []Policy
 	naming        project.Naming
 	layers        project.Layers
 	levels        map[string]RuleLevel      // levels set by the project, by rule
@@ -68,7 +67,6 @@ func defaultOptions() options {
 	host, _ := os.Hostname()
 
 	return options{
-		policies:  DefaultPolicies(),
 		levels:    make(map[string]RuleLevel),
 		skip:      make(map[string]bool),
 		logger:    slog.New(slog.DiscardHandler),
@@ -146,12 +144,6 @@ type DumpConfig struct {
 
 // WithTopology sets the topology; default a single server (Topology{}).
 func WithTopology(t Topology) Option { return func(o *options) { o.topology = t } }
-
-// WithPolicies adds policies after DefaultPolicies (docs/DESIGN.md, "Kinds and
-// policies"): every matching policy applies, the last one that sets Replicas wins.
-func WithPolicies(policies ...Policy) Option {
-	return func(o *options) { o.policies = append(o.policies, policies...) }
-}
 
 // WithNaming sets the name patterns of rule naming (path.Match, checked against the
 // name after the module prefix) by kind, role and engine; an object without one is free.
@@ -273,10 +265,6 @@ type GraphConfig struct {
 	// StreamingEngines are added to DefaultStreamingEngines: lazy streaming engines,
 	// passive until an MV is attached to them; the MV is an initiator.
 	StreamingEngines []string
-	// Opaque objects have references schema refresh cannot see (a computed dictionary
-	// name, a Merge regex, a remote table function): they are not refused, and they
-	// are initiators.
-	Opaque []string
 }
 
 // DefaultPassiveEngines are the table engines known to receive data only through
@@ -299,17 +287,21 @@ func DefaultStreamingEngines() []string {
 // WithGraph sets the configuration of the object graph.
 func WithGraph(c GraphConfig) Option { return func(o *options) { o.graph = c } }
 
-// classConfig is the ClassConfig of the engine's GraphConfig.
-func (o *options) classConfig() ddl.ClassConfig {
-	opaque := make(map[string]bool, len(o.graph.Opaque))
-	for _, n := range o.graph.Opaque {
-		opaque[n] = true
-	}
+// classesOf is the class configuration of the engine with the opaque objects of p
+// (objects in module.yaml).
+func (e *Engine) classesOf(p *Project) ddl.ClassConfig {
+	cc := e.opts.classes
+	cc.Opaque = p.Opaque()
 
+	return cc
+}
+
+// classConfig is the ClassConfig of the engine's GraphConfig, without opaque objects
+// (classesOf adds those of a project).
+func (o *options) classConfig() ddl.ClassConfig {
 	return ddl.ClassConfig{
 		Passive:   matchEngine(append(DefaultPassiveEngines(), o.graph.PassiveEngines...)),
 		Streaming: matchEngine(append(DefaultStreamingEngines(), o.graph.StreamingEngines...)),
-		Opaque:    opaque,
 	}
 }
 
@@ -387,7 +379,8 @@ func AroundMigration(f AroundMigrationFunc) RunOption {
 	return func(o *runOptions) { o.aroundMigration = f }
 }
 
-// SkipTags skips the schema objects with any of the tags (from policies and groups) and
+// SkipTags skips the schema objects with any of the tags (the built-in external, the
+// folders of their files) and
 // every object that references a skipped one (bootstrap, verify, adopt checks).
 // Migrations always run.
 func SkipTags(tags ...string) RunOption {

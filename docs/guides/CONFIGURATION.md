@@ -22,7 +22,7 @@ connection:
 ```
 
 That is enough for a single node: topology `single`, modules in `modules/`, default
-policies and rules. `modhouse lint` does not connect to ClickHouse.
+rules. `modhouse lint` does not connect to ClickHouse.
 
 modhouse looks for the file in `--config`, then `MODHOUSE_CONFIG`, then
 `./modhouse.yaml`. `modules_dir` is relative to the file. The environment variables
@@ -111,8 +111,9 @@ What modhouse expects from the cluster:
   `KeeperMap`, and the lock is on by default in cluster topology.
 - The user may read `clusterAllReplicas(<cluster>, system.tables)` and
   `clusterAllReplicas(<cluster>, system.clusters)`. `verify` (also after `install`)
-  checks every replica with them; an object with `replicas: one` (an RMV) must exist on
-  one replica of the cluster, one with `replicas: one_per_shard` on one replica of every
+  checks every replica with them; an RMV (or an object with `replicas: one` in `objects`
+  of its module.yaml) must exist on one replica of the cluster, one with
+  `replicas: one_per_shard` on one replica of every
   shard (the shard of a replica being the row of `system.clusters` it marks `is_local`).
 
 The project's SQL carries the topology. Schema files and migrations contain
@@ -134,7 +135,7 @@ topology:
 
 The project's SQL is written for it: no `ON CLUSTER` (the database refuses it, and rule
 `on_cluster` reports it) and `Replicated*` engines without arguments (the database
-chooses the path). Every object is on every replica, so no policy places an object on
+chooses the path). Every object is on every replica, so nothing places an object on
 one replica. modhouse keeps one journal for all shards, waits for the active replicas
 only (an inactive one is a warning, and catches up from the log of the database), and
 creates the scratch databases of `check` and `schema refresh` with the same engine. A
@@ -195,7 +196,7 @@ for `ON CLUSTER` DDL; they must match a real user (here `default` with the passw
 `state.insert_quorum` must not exceed the number of replicas, so leave it at 0 for a
 cluster of one.
 
-## Folders, policies and tags
+## Folders, tags and the objects of a module
 
 `schema/` has no phases: keep it flat or use any folders that help people find things
 (`kafka/`, `billing/`). Folders never change the order — `schema refresh` derives it from
@@ -203,28 +204,22 @@ the references of the objects and records it in `schema.lock` (one per module, c
 it). After adding or changing a schema file by hand, run `modhouse schema refresh`;
 `lint` refuses a file that the lock does not list.
 
-Behaviour attaches by kind and engine through policies. Two are built in: RMVs live on
-one replica and are created without `ON CLUSTER`, and tables of streaming engines
-(`Kafka`, `RabbitMQ`, `NATS`, `FileLog`, `S3Queue`, `AzureQueue`) get the tag `external`.
-Your own policies are added after them:
+A folder says two things without any config. Its name is a **tag** of everything below
+it, and a folder named like a layer (`schema/core/`, `schema/mart/`) gives its layer
+([POLICY.md](POLICY.md#layers-and-model-checks)). Built in: RMVs live on one replica and
+are created without `ON CLUSTER`, and tables of streaming engines (`Kafka`, `RabbitMQ`,
+`NATS`, `FileLog`, `S3Queue`, `AzureQueue`) get the tag `external`.
 
-```yaml
-policies:
-  - {match: {engine: [URL, S3]}, tags: [external]}             # proxies to other systems
-  - {match: {kind: [dict]}, allow: [hidden_secret]}           # placeholders written by hand
+```text
+modules/shop/schema/
+  kafka/kafka_orders.sql        # tags external (its engine) and kafka
+  partners/partner_feed.sql     # a URL table: tag partners
+  core/customers.sql            # tag core, layer core
 ```
 
-A policy can select a folder too, when the tag or the allowance follows ownership
-rather than engine:
-
-```yaml
-policies:
-  - {match: {folder: [partners]}, tags: [external]}     # schema/partners/** of every module
-```
-
-`--skip-tag external` leaves out the tagged objects **and everything that references
-them** — the MV over a Kafka table, the MV writing into a Kafka table — e.g. in a CI job
-without Kafka. The flag applies to one run only. Pass it to every command of that
+`--skip-tag partners` leaves out the tagged objects **and everything that references
+them**; `--skip-tag external` does the same for the streams — the MV over a Kafka table,
+the MV writing into a Kafka table — e.g. in a CI job without Kafka. The flag applies to one run only. Pass it to every command of that
 environment (`install`, `verify`, `test`). A module installed with `--skip-tag` does not
 get the skipped objects from a later `install` without the flag.
 
@@ -249,9 +244,24 @@ rules:
     scope: raw
 ```
 
-A rule is not checked on the objects of a policy that names it in `allow` (as RMVs
-for `on_cluster`), and not on one statement of a migration with an exception on the
-line before it, with its reason:
+What is special about an object is said by its module, in `objects` of its
+`module.yaml`, by name or pattern — a rule that does not apply to it, with the reason; a
+placement other than the default; an object whose references `schema refresh` cannot
+see. `modhouse.yaml` names no object:
+
+```yaml
+# modules/shop/module.yaml
+objects:
+  fct_all_orders:
+    allow: {single_writer: "two sources unioned on purpose"}
+  dict_rates:
+    allow: {hidden_secret: "the password is a placeholder written by hand"}
+  rmv_local_*:
+    replicas: one_per_shard        # reads local tables: one copy on every shard
+```
+
+`lint` lists every allowed rule in a note. A statement of a migration takes an exception
+on the line before it, with its reason:
 
 ```sql
 -- +modhouse allow non_idempotent_statement: a one-off fill of a new table
@@ -442,13 +452,13 @@ the engines of ClickHouse; the `graph` section extends them:
 graph:
   passive_engines: [MyProxyEngine]   # receives data only through INSERT
   streaming_engines: [MyQueue]       # lazy streaming: an MV on it starts a flow
-  opaque: [v_report_by_name]         # references refresh cannot see; an initiator
 ```
 
 `schema refresh` refuses a reference it cannot follow — a dictionary name built by an
 expression (`dictGet(concat('d_', x), …)`), a `Merge` table or `merge()`, `remote()` /
-`cluster()` — and points at the line. Write the name literally, or list the object in
-`opaque`: it is then an initiator.
+`cluster()` — and points at the line. Write the name literally, or declare the object
+opaque in its module (`objects: {v_report_by_name: {opaque: true}}` in module.yaml): it is
+then an initiator.
 
 ## Keys for your own use
 

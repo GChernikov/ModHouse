@@ -46,17 +46,11 @@ func (c *Config) Options() []engine.Option {
 		engine.WithNaming(c.Naming.Patterns()),
 		engine.WithLayers(c.Layers.Model()),
 		engine.WithGraph(engine.GraphConfig{
-			PassiveEngines: c.Graph.PassiveEngines, StreamingEngines: c.Graph.StreamingEngines, Opaque: c.Graph.Opaque,
+			PassiveEngines: c.Graph.PassiveEngines, StreamingEngines: c.Graph.StreamingEngines,
 		}),
 	}
 	if abs, err := filepath.Abs(c.ModulesPath()); err == nil {
 		opts = append(opts, engine.WithRootModuleName(filepath.Base(abs)))
-	}
-	for _, p := range c.Policies {
-		opts = append(opts, engine.WithPolicies(engine.Policy{
-			Match:    engine.Selector{Kind: p.Match.Kind, Engine: p.Match.Engine, Folder: p.Match.Folder},
-			Replicas: engine.Replicas(p.Replicas), Allow: p.Allow, Tags: p.Tags,
-		}))
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Rules)) {
 		r := c.Rules[name]

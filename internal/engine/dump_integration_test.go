@@ -85,11 +85,11 @@ func withLocks(t *testing.T, env chtest.Env, fsys fstest.MapFS,
 }
 
 // shopLocks is withLocks with shopEngine.
-func shopLocks(t *testing.T, env chtest.Env, fsys fstest.MapFS, opts ...engine.Option) fstest.MapFS {
+func shopLocks(t *testing.T, env chtest.Env, fsys fstest.MapFS) fstest.MapFS {
 	t.Helper()
 
 	return withLocks(t, env, fsys, func(db *sql.DB, fsys fstest.MapFS) *engine.Engine {
-		return testEngine(t, env, db, fsys, opts...)
+		return testEngine(t, env, db, fsys)
 	})
 }
 

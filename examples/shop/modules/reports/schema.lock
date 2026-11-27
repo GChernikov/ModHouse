@@ -4,7 +4,7 @@ migration: 20260320100000
 objects:
   reports__customer_snapshots:
     kind: table
-    file: reports__customer_snapshots.sql
+    file: mart/reports__customer_snapshots.sql
     class: passive
     ddl: |-
       CREATE TABLE reports__customer_snapshots
@@ -20,7 +20,7 @@ objects:
       SETTINGS index_granularity = 8192
   reports__daily_revenue:
     kind: table
-    file: reports__daily_revenue.sql
+    file: mart/reports__daily_revenue.sql
     class: passive
     ddl: |-
       CREATE TABLE reports__daily_revenue
@@ -35,7 +35,7 @@ objects:
       SETTINGS index_granularity = 8192
   reports__mv_daily_revenue:
     kind: mv
-    file: reports__mv_daily_revenue.sql
+    file: mart/reports__mv_daily_revenue.sql
     class: trigger
     after: {dict_customers: dict, raw_orders: fires_on, reports__daily_revenue: to}
     unconfirmed: [dict_customers]
@@ -59,7 +59,7 @@ objects:
           country
   reports__rmv_customer_snapshots:
     kind: rmv
-    file: reports__rmv_customer_snapshots.sql
+    file: mart/reports__rmv_customer_snapshots.sql
     class: initiator
     after: {dict_customers: dict, raw_orders: ref, reports__customer_snapshots: to}
     unconfirmed: [dict_customers]
@@ -67,7 +67,7 @@ objects:
       CREATE MATERIALIZED VIEW reports__rmv_customer_snapshots REFRESH EVERY 1 HOUR APPEND TO reports__customer_snapshots (`snapshot_date` Date, `customer_id` UInt64, `name` String, `revenue` Decimal(38, 2), `refreshed_at` DateTime) AS SELECT today() AS snapshot_date, customer_id, dictGet('dict_customers', 'name', customer_id) AS name, sum(amount) AS revenue, now() AS refreshed_at FROM raw_orders GROUP BY customer_id
   reports__v_revenue_by_period:
     kind: view
-    file: reports__v_revenue_by_period.sql
+    file: mart/reports__v_revenue_by_period.sql
     class: passive
     after: {reports__daily_revenue: ref}
     unconfirmed: [reports__daily_revenue]

@@ -44,7 +44,6 @@ func TestGolden(t *testing.T) {
 			}
 			c := &Context{
 				Project:          p,
-				Policies:         project.DefaultPolicies(),
 				Cluster:          true,
 				Vars:             envsub.MapLookup(map[string]string{"KAFKA_BROKERS": "kafka:9092"}),
 				StateTables:      []string{"modhouse_versions", "modhouse_lock"},
@@ -138,7 +137,7 @@ func load(t *testing.T, fsys fstest.MapFS) *project.Project {
 
 func TestOnClusterOnlyInClusterTopology(t *testing.T) {
 	p := load(t, fstest.MapFS{"m/schema/01_table/t.sql": file("CREATE TABLE IF NOT EXISTS t (id UInt8) ENGINE = Memory")})
-	c := &Context{Project: p, Policies: project.DefaultPolicies()}
+	c := &Context{Project: p}
 	if got := Run(c, withoutLock()); len(got) != 0 {
 		t.Fatalf("single topology: %v", got)
 	}
@@ -158,7 +157,7 @@ func TestOnClusterReplicated(t *testing.T) {
 		"m/migrations/20260101000000_x.sql": file("ALTER TABLE t ON CLUSTER c ADD COLUMN IF NOT EXISTS a UInt8"),
 	})
 	c := &Context{
-		Project: p, Policies: project.ReplicatedPolicies(project.DefaultPolicies()), Cluster: true, Replicated: true,
+		Project: p, Cluster: true, Replicated: true,
 	}
 	got := Run(c, withoutLock())
 	if len(got) != 2 || got[0].Rule != "on_cluster" || got[1].Rule != "on_cluster" ||
@@ -167,26 +166,25 @@ func TestOnClusterReplicated(t *testing.T) {
 	}
 }
 
-// Exemptions come from the policies matching the kind and engine of the object: from
-// schema.lock when it has the object, from the source otherwise.
-func TestPolicyExemption(t *testing.T) {
-	p := load(t, fstest.MapFS{
+// Exemptions come from objects in module.yaml, by name or pattern; a refreshable view is
+// allowed on_cluster by default.
+func TestObjectExemption(t *testing.T) {
+	fsys := fstest.MapFS{
 		"m/schema/t.sql": file("CREATE TABLE t (id UInt8) ENGINE = Memory"),
 		"m/schema/r.sql": file("CREATE MATERIALIZED VIEW IF NOT EXISTS r REFRESH EVERY 1 HOUR TO t AS SELECT 1 AS id"),
-	})
-	c := &Context{
-		Project: p,
-		Policies: append(project.DefaultPolicies(), project.Policy{
-			Match: project.Selector{Engine: []string{"Memory"}}, Allow: []string{"on_cluster", "idempotent_ddl"},
-		}),
-		Cluster: true,
+		"m/module.yaml": file("objects:\n  t:\n    allow: {on_cluster: a test table, idempotent_ddl: created once}\n" +
+			"  r*:\n    allow: {on_cluster: refreshed on one replica}\n"),
 	}
+	c := &Context{Project: load(t, fsys), Cluster: true}
 	if got := Run(c, withoutLock()); len(got) != 0 {
 		t.Fatalf("exempt objects reported: %v", got)
 	}
-	c.Policies = nil
-	if got := Run(c, withoutLock()); len(got) != 3 {
-		t.Fatalf("without policies: %v", got)
+	if notes := strings.Join(c.Notes(), " "); !strings.Contains(notes, "t allows idempotent_ddl (created once)") {
+		t.Errorf("the exceptions are not noted: %s", notes)
+	}
+	delete(fsys, "m/module.yaml")
+	if got := Run(&Context{Project: load(t, fsys), Cluster: true}, withoutLock()); len(got) != 2 {
+		t.Fatalf("without objects: %v", got)
 	}
 }
 
@@ -196,7 +194,7 @@ func TestSelection(t *testing.T) {
 		"b/migrations/20260101000000_y.sql": file("SELECT '${B}'"),
 		"c/migrations/20260101000001_z.sql": file("SELECT '${C}'"),
 	})
-	c := &Context{Project: p, Policies: project.DefaultPolicies(), Selected: map[string]bool{"a": true}}
+	c := &Context{Project: p, Selected: map[string]bool{"a": true}}
 	vs := Run(c, withoutLock())
 	got := make([]string, 0, len(vs))
 	for _, v := range vs {
@@ -224,7 +222,7 @@ func TestMigrationOrder(t *testing.T) {
 		"new/migrations/20250101000000_n.sql": file("SELECT 1"), // module not at base
 	})
 
-	c := &Context{Project: head, Policies: project.DefaultPolicies()}
+	c := &Context{Project: head}
 	if got := Run(c, []Rule{migrationOrder{}}); len(got) != 0 {
 		t.Fatalf("without base: %v", got)
 	}
@@ -248,7 +246,7 @@ func TestMigrationAliases(t *testing.T) {
 		"b/migrations/20260101000004_w.sql": file("  -- +modhouse alias V1\nSELECT 1"),
 		"b/migrations/20260101000005_v.sql": file("-- +modhouse aliases V9\nSELECT 1 -- +modhouse alias V8"),
 	})
-	vs := Run(&Context{Project: p, Policies: project.DefaultPolicies()}, []Rule{migrationAliases{}})
+	vs := Run(&Context{Project: p}, []Rule{migrationAliases{}})
 	got := make([]string, 0, len(vs))
 	for _, v := range vs {
 		got = append(got, v.Path+": "+v.Message)
@@ -288,7 +286,7 @@ func TestAlterOfTemplatedObject(t *testing.T) {
 		k("r_tmp") + ";\nRENAME TABLE r_tmp TO r;\n" +
 		"CREATE TABLE c AS t ENGINE = Kafka SETTINGS kafka_broker_list = '${B}';\n" +
 		"ALTER TABLE t MODIFY TTL now() + INTERVAL ${DAYS} DAY")
-	c := &Context{Project: load(t, head), Base: load(t, base), Policies: project.DefaultPolicies(), DatabaseVar: "DB"}
+	c := &Context{Project: load(t, head), Base: load(t, base), DatabaseVar: "DB"}
 	vs := Run(c, []Rule{alterOfTemplatedObject{}})
 	got := make([]string, 0, len(vs))
 	for _, v := range vs {
@@ -310,7 +308,7 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 42 {
+	if len(seen) != 43 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 	for name := range defaultLevels {
@@ -396,7 +394,7 @@ func TestRenameOfViewSource(t *testing.T) {
 	head["b/migrations/20260102000001_z.sql"] = file("RENAME TABLE u TO u_old")
 	// A Down that renames a table back undoes its Up.
 	head["a/migrations/20260102000002_w.sql"] = file("SELECT 1;\n-- +modhouse down\nRENAME TABLE s TO s_x")
-	c := &Context{Project: load(t, head), Base: load(t, base), Policies: project.DefaultPolicies()}
+	c := &Context{Project: load(t, head), Base: load(t, base)}
 	vs := Run(c, []Rule{renameOfViewSource{}})
 	got := make([]string, 0, len(vs))
 	for _, v := range vs {
@@ -427,10 +425,8 @@ func TestMaterializeAfterAdd(t *testing.T) {
 	head["a/migrations/20260103000000_z.sql"] = file("ALTER TABLE t MATERIALIZE INDEX i")
 	head["a/migrations/20260104000000_n.sql"] = file("CREATE TABLE IF NOT EXISTS n (x UInt8) ENGINE = MergeTree ORDER BY x;\n" +
 		"ALTER TABLE n ADD INDEX IF NOT EXISTS ni x TYPE minmax")
-	policies := append(project.DefaultPolicies(), project.Policy{
-		Match: project.Selector{Engine: []string{"Memory"}}, Allow: []string{"materialize_after_add"},
-	})
-	c := &Context{Project: load(t, head), Base: load(t, base), Policies: policies}
+	head["a/module.yaml"] = file("objects:\n  m: {allow: {materialize_after_add: a Memory table has no parts}}\n")
+	c := &Context{Project: load(t, head), Base: load(t, base)}
 	vs := Run(c, []Rule{materializeAfterAdd{}})
 	got := make([]string, 0, len(vs))
 	for _, v := range vs {
@@ -687,5 +683,92 @@ func TestSchemaLockCurrent(t *testing.T) {
 	want := []string{"a/migrations/20260103000000_z.sql", "b/migrations/20260101000000_x.sql"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)
+	}
+}
+
+// A name prefix or a folder that says another layer than the object gets, and a layer
+// folder inside another, are violations of layer_order; a hint that agrees is none.
+func TestLayerHints(t *testing.T) {
+	ddl := func(name string) string { return "CREATE TABLE " + name + " (a UInt8) ENGINE = Memory" }
+	fsys := fstest.MapFS{
+		"core/schema/mart/raw_x.sql":  file(ddl("raw_x")),
+		"core/schema/raw_y.sql":       file(ddl("raw_y")),
+		"core/schema/mart/mv_t.sql":   file("CREATE MATERIALIZED VIEW mv_t TO raw_y AS SELECT a FROM raw_x"),
+		"core/schema/core/mart/v.sql": file("CREATE VIEW v AS SELECT a FROM raw_y"),
+		"core/schema/core/fine.sql":   file(ddl("fine")),
+		"core/schema/raw/mv_fine.sql": file("CREATE MATERIALIZED VIEW mv_fine TO raw_y AS SELECT a FROM raw_x"),
+		"core/schema.lock": file(`version: 6
+objects:
+  raw_x: {kind: table, file: mart/raw_x.sql, ddl: "CREATE TABLE raw_x (a UInt8) ENGINE = Memory"}
+  raw_y: {kind: table, file: raw_y.sql, ddl: "CREATE TABLE raw_y (a UInt8) ENGINE = Memory"}
+  mv_t: {kind: mv, file: mart/mv_t.sql, after: {raw_x: fires_on, raw_y: to}, ddl: "CREATE MATERIALIZED VIEW mv_t TO raw_y (a UInt8) AS SELECT a FROM raw_x"}
+  mv_fine: {kind: mv, file: raw/mv_fine.sql, after: {raw_x: fires_on, raw_y: to}, ddl: "CREATE MATERIALIZED VIEW mv_fine TO raw_y (a UInt8) AS SELECT a FROM raw_x"}
+  v: {kind: view, file: core/mart/v.sql, after: {raw_y: ref}, ddl: "CREATE VIEW v (a UInt8) AS SELECT a FROM raw_y"}
+  fine: {kind: table, file: core/fine.sql, ddl: "CREATE TABLE fine (a UInt8) ENGINE = Memory"}
+`),
+	}
+	c := &Context{Project: load(t, fsys), Layers: project.Layers{
+		Order: []string{project.LayerSource, "raw", "core", "mart"}, Prefixes: map[string][]string{"raw": {"raw_"}},
+	}}
+	vs := Run(c, []Rule{layerOrder{}})
+	got := make([]string, 0, len(vs))
+	for _, v := range vs {
+		got = append(got, v.Path+": "+v.Message)
+	}
+	want := []string{
+		"core/schema/core/mart/v.sql: view v is in the folders of layers core and mart: a layer folder inside another",
+		"core/schema/mart/mv_t.sql: mv mv_t: its folder says layer mart, the object is of layer raw, the layer of " +
+			"its target raw_y",
+		"core/schema/mart/raw_x.sql: table raw_x: its folder says layer mart, the object is of layer raw, by its " +
+			"name prefix",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
+
+// Every entry of objects matches an object, allows rules with a level for a reason, and
+// places its objects as the topology can, the same way for every entry of an object.
+func TestModuleObjects(t *testing.T) {
+	fsys := fstest.MapFS{
+		"m/schema/t.sql":     file("CREATE TABLE IF NOT EXISTS t (a UInt8) ENGINE = Memory"),
+		"m/schema/rmv_a.sql": file("CREATE MATERIALIZED VIEW IF NOT EXISTS rmv_a REFRESH EVERY 1 HOUR TO t AS SELECT 1 AS a"),
+		"m/module.yaml": file(`objects:
+  gone: {allow: {naming: renamed since}}
+  t: {allow: {no_such_rule: x, no_set: y, naming: "  ", single_writer: a union}, replicas: two}
+  rmv_*: {replicas: one_per_shard}
+  rmv_a: {replicas: one}
+`),
+	}
+	messages := func(c *Context) []string {
+		vs := Run(c, []Rule{moduleObjects{}})
+		out := make([]string, 0, len(vs))
+		for _, v := range vs {
+			out = append(out, v.Message)
+		}
+
+		return out
+	}
+	want := []string{
+		"objects: gone matches no object of module m",
+		"objects: rmv_a is placed one_per_shard and one by different entries",
+		`objects: t: allow: naming needs a reason: {naming: <why the rule does not apply>}`,
+		`objects: t: allow: unknown rule "no_such_rule"`,
+		"objects: t: no_set is a project error, it cannot be allowed",
+		`objects: t: replicas must be all, one or one_per_shard, got "two"`,
+	}
+	c := &Context{Project: load(t, fsys)}
+	if got := messages(c); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+	if notes := strings.Join(c.Notes(), " "); !strings.Contains(notes, "module m: gone allows naming (renamed since); "+
+		"t allows single_writer (a union)") {
+		t.Errorf("notes: %s", notes)
+	}
+	c = &Context{Project: load(t, fsys), Replicated: true}
+	if got := messages(c); !slices.ContainsFunc(got, func(m string) bool {
+		return strings.Contains(m, "replicas one_per_shard in replicated mode")
+	}) {
+		t.Errorf("replicated: %q", got)
 	}
 }

@@ -98,7 +98,7 @@ and stage: [GUESSES.md](research/GUESSES.md).
   folders through `groups` ([Layout](DESIGN.md#layout-without-phases)).
 - **One classification:** kind from the server (`table`, `view`, `mv`, `rmv`, `dict`,
   `function`, `other`) + engine; policies are selectors; tags propagate along references
-  ([Kinds and policies](DESIGN.md#kinds-and-policies)).
+  ([Kinds, placement and tags](DESIGN.md#kinds-placement-and-tags)).
 - **Order fixed once in `schema.lock`**, derived by `schema refresh`; no manual
   `depends_on` between objects ([Order](DESIGN.md#order)).
 - **Order protects data:** passive is known, everything else is an initiator; order C —
@@ -1299,6 +1299,62 @@ needed goes before them, or into v0.2.
       the clusters is next checked by the ci-full that ends CF.
   - Each step is a commit after a green ci-local; ci-full green at the end (the adoption rehearsal: stage 10).
 
+### v0.1 configuration of objects (before the v0.1.0 release)
+
+Decided 2026-11-27 after several iterations of review: what modhouse knows of an object
+besides its DDL came from five places with four kinds of selectors — `policies` of
+`modhouse.yaml` (kind, engine, folder → tags, `allow`, `replicas`), `layer` of
+`module.yaml`, `layers.prefixes`, `layers.external`, `graph.opaque` — with `external`
+meaning three things; a folder of `match.folder` selected in every module at once, and
+one object could not be exempted from a rule. Fewer keys is better: the place of a file
+says what it is, as the layout of `tests/` does.
+
+- **CF** — one place per question:
+  - `modhouse.yaml`: the database and the policy of the project (connection, topology,
+    which rules apply, layers, naming); it names no object and no module. Removed:
+    `policies`, `graph.opaque`, the parameter `external` of `unread_objects`;
+    `layers.external` renamed `layers.other_databases`.
+  - `module.yaml`: the boundary of a module and what is special about its objects.
+    Removed: `layer`. New: `objects` — per name or pattern, `allow` (rule → reason),
+    `replicas`, `opaque`; checked by the project error `module_objects` (an entry
+    matching no object, an unknown rule or a project error, a rule without a reason, a
+    placement the topology cannot have or two placements of one object); `lint` notes
+    every allowed rule per module.
+  - Folders of `schema/`: the name of a folder is a tag of what is below it; a folder
+    named like a layer gives its layer. Built in, as before: an RMV on one replica
+    without `ON CLUSTER`, the tag `external` of the tables of the streaming engines.
+  - The layer of an object: its role or the target of its view, else its hint (the layer
+    prefix of its name, else its folder), else none; a hint that says another layer — a
+    prefix and a folder that disagree, a view whose prefix or folder is not the layer
+    of its target (silently ignored before) — and a layer folder inside another are
+    violations of `layer_order`.
+  - Migrations do not know folders: `schema refresh` keeps the file of a changed object
+    where it is, writes a renamed one next to its old file and a new one at the root of
+    `schema/`, where it takes the layer of its prefix or gets one when it is moved.
+  - Considered and not taken (DESIGN, "Who says what"): `default_layer` in place of
+    `layer`; policies also in `module.yaml`; `match.module` or exceptions by name in
+    `modhouse.yaml`; widening the tag `external` to the integration engines (a `File`
+    table is no outside system; a folder `external/` tags such tables).
+  - Done when: no key of `modhouse.yaml` names an object; every behaviour a policy gave
+    is tested through `objects` or a folder; the contradictions of hints fail with
+    their reason; the examples and the golden case of layers in layer folders, their
+    findings unchanged; ci-local green.
+  - **Done 2026-11-27:** `project.EffectOf` (built-in defaults, folders, `objects`)
+    replaces `Selector` / `Policy` / `Apply`, `WithPolicies` and the replicated
+    transform of the policies; opaque objects come from `objects` of the module that
+    owns them — the one whose script defined an object last in schema refresh, as an
+    object refresh refuses has no schema file yet (and `module_objects` counts the
+    objects the migrations of a module create); rules `TestLayerHints`,
+    `TestModuleObjects`, `TestObjectExemption`, `TestEffectOf`; the golden case of
+    layers in `core/`, `raw/`, `sources/`, `export/`, `mart/` with the same findings.
+    A change of the format of `module.yaml`: a revision with `layer` no longer loads,
+    so `check --base-ref` of the examples was run against the tree of the commit
+    (`MODHOUSE_EXAMPLES_BASE_REF`), not the old one; no compatibility, nothing is
+    deployed. ci-full green (the corpus, replicated and cross-version environments of
+    the first run, the rest rerun after a fixture of `TestPublicContract` kept
+    `layer: mart`; the fuzz job without minimization green under the load of the
+    clusters).
+
 ### v0.1 documentation site (before the v0.1.0 release)
 
 - **S. A page about modhouse** (added 2026-11-24): documentation in HTML, with its sources
@@ -1866,6 +1922,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | M7 | Databases with engine `Replicated` ✅ | `topology.mode: replicated`, files without `ON CLUSTER`, one journal for all shards, a scratch database of the same engine, unfinished DDL from the log of the database, every object on every replica ([M7](#v01-replicated-databases-before-the-v010-release)) | the whole cycle on 2 × 2 from different shards, a replica down, concurrent runs; two new environments; specs updated; ci-local green |
 | H16 | Final hardening (before the release) | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M7 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
 | RF | Refactoring (before the release) ✅ | RF0: gates of dead code, cognitive complexity and fuzz tests; review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; ci-local green (the adoption rehearsal: stage 10) |
+| CF | Configuration of objects (before the release) ✅ | `modhouse.yaml` names no object (no `policies`, `graph.opaque`, `unread_objects.external`; `layers.other_databases`); `objects` of `module.yaml` (allow with a reason, replicas, opaque; project error `module_objects`); a folder is a tag and, named like a layer, the layer; contradicting hints of a layer are violations ([CF](#v01-configuration-of-objects-before-the-v010-release)) | no key of modhouse.yaml names an object; what policies gave is tested through objects and folders; the examples in layer folders; ci-local green |
 | S | Documentation site (before the release) | a landing page and pages of documentation, in English, built in CI from the Markdown of the repository: the flow, CI, features, audience, modules and layers, an example database, commands, rules, FAQ, the three ways to start, comparison, tested versions, cluster and non-cluster mode ([S](#v01-documentation-site-before-the-v010-release)) | every section present and matching the code of the release candidate; commands, rules and versions are generated from the code; no text kept in two places; deny-list check passes |
 | 10 | Release | `v0.1.0` tag, binaries, image; packages by GoReleaser (deb / rpm / apk by nfpms, a Docker image to build `FROM` with the modules copied in); a Homebrew tap and a Helm chart (a Job as a `pre-upgrade` hook, the DSN from a Secret) only with the user's consent: they are repositories of their own (db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)); the init-container image of M6, and `examples/starter` published as a template repository (with consent, copied at each release) or `modhouse init`, decided then, the CI files of the starter run once on a real pull request; **Reproducible adoption rehearsal:** keep the test script with its schema or implement the scenario in `examples/` using synthetic data; the step `CROSS_VERSION=26.10` green or listed with its reason; **a rehearsal of a takeover** with a partly applied history on the release candidate (moved from H16); `govulncheck` on the release candidate, no reachable vulnerability without a recorded reason (from RF0) | release published, the rehearsal passed; the adoption rehearsal that the criteria of H5 / H11 name runs from a commit |
 

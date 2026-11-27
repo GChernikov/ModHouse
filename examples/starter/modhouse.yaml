@@ -11,7 +11,7 @@ connection:
 test_environment: "${MODHOUSE_TEST_ENVIRONMENT}"
 
 # Names carry their kind and layer (docs/guides/POLICY.md): v_, mv_, raw_ … A name without
-# a layer prefix takes the layer of its module (module.yaml).
+# a layer prefix takes the layer of its folder (schema/core/, schema/mart/).
 naming:
   standard: recommended
 layers:

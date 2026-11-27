@@ -25,8 +25,7 @@ func TestPublicContract(t *testing.T) {
 	table := "CREATE TABLE IF NOT EXISTS t@on (id UInt64, name String, amount UInt32) ENGINE = MergeTree ORDER BY id"
 	base := t.TempDir()
 	c.write(t, base, map[string]string{
-		"core/module.yaml":                     "layer: mart\n",
-		"core/schema/t.sql":                    table,
+		"core/schema/mart/t.sql":               table,
 		"core/migrations/20260101000000_t.sql": "SELECT 1",
 	})
 	c.refresh(t, base, "")
@@ -37,7 +36,7 @@ func TestPublicContract(t *testing.T) {
 		}
 		c.write(t, dir, map[string]string{
 			"core/migrations/20260102000000_narrow.sql": migration,
-			"core/schema/t.sql": "CREATE TABLE IF NOT EXISTS t@on (id UInt64, amount UInt64) " +
+			"core/schema/mart/t.sql": "CREATE TABLE IF NOT EXISTS t@on (id UInt64, amount UInt64) " +
 				"ENGINE = MergeTree ORDER BY id",
 		})
 		c.refresh(t, dir, base)

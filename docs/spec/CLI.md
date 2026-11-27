@@ -176,8 +176,9 @@ Dependencies of the selected modules are always included. `--module` and `--modu
 are mutually exclusive. `rollback` takes `--module` too, with the modules that depend
 on the selected ones instead of their dependencies ([rollback](#rollback--v01)).
 
-`--skip-tag T` (repeatable): skip the schema objects tagged `T` (e.g. `external`; tags
-come from policies by kind, engine and folder, CONFIG.md) and every object
+`--skip-tag T` (repeatable): skip the schema objects tagged `T` (`external`: the tables
+of streaming engines; any other tag: a folder of the schema file, MODULE_FORMAT.md) and
+every object
 that references a skipped one, in `plan`, `install`, `adopt`, `verify`, `test`, `check
 consistency`. It affects **schema objects only** (bootstrap, verify, smoke); migrations
 always run.
@@ -466,8 +467,8 @@ modhouse verify [selection] [--skip-tag T] [--format text|json]
 ```
 
 v0.1: missing objects and replica placement (all replicas; exactly one replica of the
-cluster for objects with `replicas: one` by a policy, by default RMVs; one replica of
-every shard with `replicas: one_per_shard`). v0.2: extra objects and `--ddl` comparison (TESTS_FORMAT.md); `--ddl`
+cluster for RMVs and objects with `replicas: one` in `objects` of their module; one
+replica of every shard with `replicas: one_per_shard`). v0.2: extra objects and `--ddl` comparison (TESTS_FORMAT.md); `--ddl`
 needs permission to create a scratch database; outside `test_environment: true` (e.g. on
 production) the scratch install skips objects tagged `external` so that no consumer connects to
 brokers, and their objects are compared by existence only. Differences → exit 2.
@@ -623,8 +624,8 @@ Built-in transforms, in order:
    query does not resolve unqualified names in its `DB`.
 4. `CREATE TABLE | DICTIONARY | MATERIALIZED VIEW` → add `IF NOT EXISTS`;
    `CREATE VIEW` → `CREATE OR REPLACE VIEW`.
-5. Add `ON CLUSTER '<cluster>'` in cluster topology, except objects a policy allows
-   `on_cluster` by a policy (by default RMVs).
+5. Add `ON CLUSTER '<cluster>'` in cluster topology, except objects allowed
+   `on_cluster` (RMVs, `objects` of the module).
 6. Remove `DEFINER = ... SQL SECURITY DEFINER`.
 7. Replicated engines: the path / replica arguments as the statement that defined the
    object wrote them, when there is one (schema refresh): left out when it left them
@@ -723,7 +724,7 @@ file:
 - **a full `CREATE` changed by nothing but its name**: the file is that statement — a
   schema file of the base byte for byte, a migration statement with the final name
   (unqualified), `IF NOT EXISTS` where rule `idempotent_ddl` needs it and `ON CLUSTER`
-  where the topology and policies want it; its placeholders, comments and
+  where the topology wants it (not for an object allowed `on_cluster`); its placeholders, comments and
   statement-level `SETTINGS` stay. The lock entry is the canonical DDL of the server
   with the placeholders of the statement, by position: the server formats the
   statement with a marker in place of each string literal with a placeholder and each
@@ -783,7 +784,8 @@ listed and refresh fails (exit 2) before writing anything:
   dictionary or Join table named by an expression (`dictGet(concat('d_', 'a'), …)`,
   `currentDatabase() || '.d'`), a `Merge` engine or `merge()`, `remote()`,
   `remoteSecure()`, `cluster()`, `clusterAllReplicas()`; the fix is a literal name, or
-  the object declared opaque (`graph.opaque`, CONFIG.md), which makes it an initiator;
+  the object declared opaque (`opaque: true` in `objects` of its module.yaml,
+  MODULE_FORMAT.md), which makes it an initiator;
 - **the server's own records** must be found by the scan: `loading_dependencies_*`, the
   tables an MV fires on (`dependencies_*`), `target_table` (26.8+), and the tables a
   `DESCRIBE (SELECT …)` of every view and MV logs in `system.query_log` (transitive;

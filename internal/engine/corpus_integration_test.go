@@ -61,8 +61,9 @@ type corpusSchema struct {
 	// raw is the address of the files of the repository, to which the commit and the
 	// path are appended; "" is GitHub.
 	raw string
-	// options are engine options of the team taking the schema over (e.g. graph.opaque).
-	options []engine.Option
+	// module is the module.yaml of the team taking the schema over (e.g. an opaque
+	// object), "" for none.
+	module string
 	// after appends statements to a migration, by file name, before prepare: what the
 	// team taking the schema over writes where its application creates objects outside
 	// the migrations, or where the history forgot a drop.
@@ -296,7 +297,7 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 
 	// The history of the schema was written without the policy of modhouse: its
 	// migrations are not idempotent (a team taking it over keeps them).
-	opts := append([]engine.Option{engine.WithRuleLevel("idempotent_ddl", engine.LevelDisabled)}, s.options...)
+	opts := []engine.Option{engine.WithRuleLevel("idempotent_ddl", engine.LevelDisabled)}
 	install := func(t *testing.T, db *sql.DB, fsys fstest.MapFS) *engine.Engine {
 		t.Helper()
 
@@ -305,6 +306,9 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	// 2. dump: the migrations are those of the schema, with the placeholder of the
 	// database where the schema names it.
 	migrations := s.migrations(t, corpusVars{db: "${CH_DB}", password: "${CH_PASSWORD}"})
+	if s.module != "" {
+		migrations["c/module.yaml"] = file(s.module)
+	}
 	dumped, err := install(t, a, migrations).Dump(ctx, "c")
 	if err != nil {
 		t.Fatalf("dump: %v", err)
@@ -552,12 +556,12 @@ var corpus = []corpusSchema{
 	},
 	{
 		name: "uptrace", repo: "uptrace/uptrace", commit: "060d1cf0d50b5e6f98db7b20f75bb88133dc9572",
-		match: uptraceMatch, prepare: uptrace(false), options: []engine.Option{uptraceOpaque},
+		match: uptraceMatch, prepare: uptrace(false), module: uptraceOpaque,
 		refusedFrom: "26.8", why: uptraceRefused, after: uptraceAfter,
 	},
 	{
 		name: "uptrace clustered", repo: "uptrace/uptrace", commit: "060d1cf0d50b5e6f98db7b20f75bb88133dc9572",
-		match: uptraceMatch, prepare: uptrace(true), topology: "cluster", options: []engine.Option{uptraceOpaque},
+		match: uptraceMatch, prepare: uptrace(true), topology: "cluster", module: uptraceOpaque,
 		refusedFrom: "26.8", why: uptraceRefused, after: uptraceAfter,
 	},
 	{
@@ -701,7 +705,7 @@ const uptraceRefused = "datapoint_minutes: AggregatingMergeTree with plain colum
 
 // uptraceOpaque: tracing_data is a Merge table over a regex of tables, which the graph
 // cannot follow; a team taking Uptrace over declares it opaque.
-var uptraceOpaque = engine.WithGraph(engine.GraphConfig{Opaque: []string{"tracing_data"}})
+const uptraceOpaque = "objects:\n  tracing_data: {opaque: true}\n"
 
 const langfuseSince = "0039_create_events_full: a text index with tokenizer arguments (code 80 on 25.5)"
 

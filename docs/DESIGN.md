@@ -21,7 +21,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Configuration | `modhouse.yaml` with `${VAR}` expansion; precedence flags > `MODHOUSE_*` env > file > defaults; the library itself reads no env or files |
 | State tables | own schema, default names `modhouse_versions`, `modhouse_lock`; no compatibility with earlier tools required |
 | Topology | `single` and `cluster` |
-| Layout | no phases: `schema/` flat or in any folders; kind from the server, behaviour by policies on kind / engine, tags by policies on kind / engine / folder, propagating along references; order of a fresh install from `schema.lock` ([Layout without phases](#layout-without-phases), [Order](#order)) |
+| Layout | no phases: `schema/` flat or in any folders; kind from the server; a folder is a tag of what is below it and, named like a layer, its layer; tags propagate along references; what is special about an object in `objects` of its `module.yaml`; order of a fresh install from `schema.lock` ([Layout without phases](#layout-without-phases), [Order](#order)) |
 | Variables | `${NAME}` from `vars` in config only; substituted by modhouse before the statements are split; `$${` escapes; inside a string literal a value is escaped once per level of literals (H9: a password with a quote); goose ENVSUB is not used (it reads only the process env, blanks undefined variables and expands `$NAME` and `${X:-default}`) |
 | Migration versions | UTC timestamps (up to 14 digits; shorter numbers for ported migrations), globally unique |
 | Migration order | linear per module: out-of-order pending migration → `install` fails (`--allow-out-of-order` for dev); `migration_order` rule in CI; the errors name the version to exceed, the author renames the file |
@@ -49,7 +49,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Migration-only module | fresh install executes all migrations |
 | Implementation | clean implementation from the spec; no code copied from the previous migrator |
 | JSON checks in tests | over the ClickHouse HTTP interface (`connection.http_url`) |
-| RMV placement | one copy in the cluster (default policy for kind `rmv`: `replicas: one`), as `install` creates it; `replicas: one_per_shard` for an RMV that reads local tables, placed by its own DDL; `verify` checks either (the shard of a replica: its `is_local` row of `system.clusters`) |
+| RMV placement | one copy in the cluster (built in for kind `rmv`), as `install` creates it; `replicas: one_per_shard` for an RMV that reads local tables, placed by its own DDL; `verify` checks either (the shard of a replica: its `is_local` row of `system.clusters`) |
 | Multiple databases per project | not supported |
 | Engine settings / external resource naming | not checked |
 | Examples | `examples/` in this repo, run by CI; `modhouse init` generates projects from the same templates |
@@ -65,8 +65,23 @@ in [ROADMAP.md](ROADMAP.md).
 - A project is a `modules_dir` with one or more modules. A directory without
   `module.yaml` and without sub-modules is one implicit module (level 0).
 - A module has `name`, `depends_on`, optional `prefix`, `exposes` (the objects
-  other modules may depend on; every one without it, none with `exposes: []`), `layer`,
-  `schema/`, `migrations/`, `tests/`.
+  other modules may depend on; every one without it, none with `exposes: []`),
+  `objects` (what is special about some of its objects: rules allowed with a reason,
+  placement, opacity), `schema/`, `migrations/`, `tests/`.
+- Who says what (decided 2026-11-27): `modhouse.yaml` holds the database and the
+  policy of the project — connection, topology, which rules apply, the layers and the
+  names — and names no object and no module; `module.yaml` holds the boundary of a module
+  and what is special about its objects, the exceptions with their reasons included,
+  as `-- +modhouse allow` of a migration is in the module too and `depends_on` decides
+  as much; the folders of `schema/` classify objects (tags, layers), and survive
+  `schema refresh`, which keeps a file where it is. Considered and not taken: policies
+  selecting by kind / engine / folder in `modhouse.yaml` (the previous design: five
+  places with four kinds of selectors gave objects properties, a folder selected in every
+  module at once, one object could not be exempted), the same policies also in
+  `module.yaml` (one mechanism in two files), exceptions in `modhouse.yaml` by object
+  name (the root learns the objects of every module), a `layer` / `default_layer` of a
+  module (a module is not a layer; a folder says it where the files are). Review of
+  ownership is CODEOWNERS on `modules/*/module.yaml`, and `lint` notes every exception.
 - Modules and layers are two boundaries, kept apart: a module is a boundary of
   ownership (who may depend on whom; the unit of install, rollback and review), a layer
   the direction of the data (raw → core → mart), and a public layer what applications
@@ -102,7 +117,7 @@ config (`config.Options`).
 - `single`: `MergeTree` state tables, no `ON CLUSTER`, the `on_cluster` rule disabled.
 - `cluster`: `ON CLUSTER <name>` for service DDL, replicated engine from a template,
   `insert_quorum`; `verify` checks all replicas via `clusterAllReplicas`, with
-  exceptions for single-replica objects by policy (e.g. RMV).
+  exceptions for single-replica objects (an RMV; `replicas` in `objects` of a module).
 - `replicated`: a database with engine `Replicated`, whose log applies DDL on every
   replica in its order. No `ON CLUSTER` anywhere (the database refuses it; the
   `on_cluster` rule reports it), every object on every replica, the state tables on one
@@ -141,11 +156,12 @@ rule.
 | `variables` | every `${VAR}` well-formed and defined |
 | `unique_object_names` | an object name is declared once: one module, one file, no case-only twin, not a state table |
 | `no_set` | no `SET` statement in SQL files: statements go one by one through a connection pool, a session setting would not reliably reach the next statement and could leak into later queries (ROADMAP, "Hardening follow-ups") |
+| `module_objects` | every entry of `objects` in a `module.yaml` matches an object of the module, allows rules with a level for a reason, places its objects as the topology can (nothing in a Replicated database), and no two entries place one object differently (MODULE_FORMAT.md) |
 
 A **rule** is everything else. It has one setting, its `level`: `error` fails
 `lint` and `check`, `warning` is reported and does not fail them, `disabled` turns
-it off. An exception only says "do not check here": `allow` of a policy for a kind of
-object, `-- +modhouse allow <rule>: <reason>` on a statement of a migration
+it off. An exception only says "do not check here", always with its reason: `allow` of
+an object in `objects` of its `module.yaml`, `-- +modhouse allow <rule>: <reason>` on a statement of a migration
 (MODULE_FORMAT.md, "Exceptions"); there is no level per object. Rules never run in `install` or another command that changes the database, so a
 rule never stops a deploy.
 
@@ -153,7 +169,7 @@ rule never stops a deploy.
 |---|---|---|
 | `migration_order` | error | with `--base-ref`: migrations added since the ref are newer than the module's latest migration at the ref |
 | `schema_lock_current` | error | every migration of a module is included by its `schema.lock` (`migration`, the newest one the schema includes): a newer one is a forgotten `schema refresh`, found without a database; `install` does not refuse it |
-| `on_cluster` | error | statements of schema files and migrations whose verb accepts `ON CLUSTER` have it (cluster topology; `allow` of a policy, also for a statement of a migration about such an object; the commands of a refreshable view take none; verbs pinned by a test against the server, clause found by the lexer) |
+| `on_cluster` | error | statements of schema files and migrations whose verb accepts `ON CLUSTER` have it (cluster topology; an RMV or an object allowed it in `objects` of its module, also for a statement of a migration about such an object; the commands of a refreshable view take none; verbs pinned by a test against the server, clause found by the lexer) |
 | `idempotent_ddl` | error | `CREATE` / `DROP` of tables, views, MVs, dictionaries and `ALTER ... ADD/DROP COLUMN, INDEX, PROJECTION` use `IF [NOT] EXISTS` |
 | `non_idempotent_statement` | warning | no `RENAME`, `EXCHANGE` or `INSERT`: they have no idempotent form, and a re-run from the first statement after a failure fails, swaps the tables back or duplicates rows |
 | `hidden_secret` | error | no `'[HIDDEN]'` in a string of a `CREATE` or an `ALTER`: what the server shows instead of a password or another secret, written by the dump of a live database |
@@ -161,13 +177,13 @@ rule never stops a deploy.
 | `empty_migration` | warning | a migration has a statement in its Up section: one without is journaled as applied and does nothing (a forgotten body). An empty or missing Down is not reported: such a migration stops a `rollback` |
 | `alter_of_templated_object` | error | with `--base-ref`: in an object the new migrations change, no placeholder `schema refresh` cannot put back by position: in a `CREATE … AS`, `REPLACE TABLE` or `ATTACH`, or neither in a string literal nor the value of a setting (`INTERVAL ${N} DAY`) ([Schema refresh](#schema-refresh)) |
 | `rename_of_view_source` | error | with `--base-ref`: the Up sections of the migrations added since the ref do not `RENAME TABLE` a table that materialized views fire on (`fires_on` of `schema.lock` at the ref or now): up to 26.3 the views stay with the name, on 26.10 neither table fires them and the inserts are lost with no error (SERVER_FACTS addendum 2026-11-10); `EXCHANGE TABLES` / `CREATE OR REPLACE TABLE` keep the views at the name. A view created on a table and the table renamed within the new migrations is not seen (the lock knows the names of now) |
-| `materialize_after_add` | warning | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table whose schema file a policy allows the rule for, or that the new migrations create (no old parts), is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
+| `materialize_after_add` | warning | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table allowed the rule in `objects` of its module, or one that the new migrations create (no old parts), is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
 | `one_view_per_stream` | warning | a lazy streaming source (Kafka, FileLog, S3Queue, …: `graph.streaming_engines`) is read by at most one materialized view, by the `fires_on` edges of `schema.lock`: the source reads as soon as one view is ready, so the views created later miss a backlog on a fresh install, and a view dropped and re-created by a migration misses what the others consume meanwhile ([Order](#order); read it with one view into a table, attach the others to that table) |
 | `mv_on_replace_rmv` | error | no materialized view fires on the target of a refreshable view without `APPEND` (`fires_on` and `to` of `schema.lock`): the refresh exchanges a new table with the target, so the inserts never reach it and the view receives nothing (SERVER_FACTS addendum 2026-11-24) |
 | `duplicate_stream_group` | warning | two Kafka tables do not read one topic of one broker list in one consumer group (`SETTINGS` or the arguments of the engine, from the canonical DDL, `${VAR}` substituted when defined; a named collection is not read): Kafka gives each message of a group to one consumer, so the tables silently share the messages. During a move to a new table it can be on purpose |
 | `dict_query_qualified` | warning | every table in the `QUERY` of a ClickHouse source of a dictionary names its database (the schema files: the canonical DDL drops the own database): the server looks an unqualified one up in the default database of the user of the source, also with `DB`, so the dictionary loads only for a user whose default database matches (SERVER_FACTS addendum 2026-11-24). `TABLE` without `DB` is the dictionary's database |
 | `naming` | disabled | names match the pattern of `naming` in the config for their engine, else role (stream, raw), else kind, after the module prefix; a name with the pattern of something the object is not is refused; the built-in standard (`recommended`) or own patterns (nothing without patterns; not applied to the base of a scratch install) |
-| `layer_order` | disabled | with `layers` in the config: an object reads only the layers its own may read (its own and earlier ones, or `reads`), by the references of `schema.lock` the server confirmed; the layer from the role (source, sink, pass-through: from the engine and the confirmed writes), the confirmed target of a view, the layer prefix after the kind prefix, or the module (`layer:`); unconfirmed references skipped with a note (docs/research/DWH_LAYERS.md) |
+| `layer_order` | disabled | with `layers` in the config: an object reads only the layers its own may read (its own and earlier ones, or `reads`), by the references of `schema.lock` the server confirmed; the layer from the role (source, sink, pass-through: from the engine and the confirmed writes), the confirmed target of a view, else the hint: the layer prefix after the kind prefix, else a folder named like a layer; a hint that says another layer, and a layer folder inside another, are violations; unconfirmed references skipped with a note (docs/research/DWH_LAYERS.md) |
 | `module_visibility` | error | the `exposes` list of a module names its own objects, and nobody depends on a module with `exposes: []` (a closed module); `module_dependencies` checks the references against the lists |
 | `no_foreign_writes` | error | the statements of a module (schema files and migrations) do not `CREATE`, `CREATE ... TO`, `ALTER`, `DROP`, `TRUNCATE`, `INSERT`, `DELETE`, `UPDATE`, `RENAME`, `EXCHANGE`, `ATTACH` / `DETACH` objects of other modules (of their schema files, else created by their migrations); other databases are not checked |
 | `destructive_change` | error | with `--base-ref`: the Up sections of the migrations added since the ref that drop a table (not a view), drop a column, truncate or create a table again carry `-- +modhouse allow destructive_change: <reason>`; `install` does not refuse, `plan` lists them |
@@ -285,25 +301,22 @@ missing grants, unknown macro) is detected before anything is applied.
 ### Layout without phases
 
 Phases were an ordering device of the previous migrator; ordering comes
-from the dependency graph, policy from selectors on kind and engine. Layout "C": `schema/` is flat
-or has any subfolders, any depth; subfolders are for people (navigation, ownership)
-and never define order. A folder may carry tags through config
-(a policy with `match: {folder: [kafka]}`, path from the root of `schema/`); a folder
-without an entry is navigation only. No backward compatibility with the `NN_phase/`
-layout (it never reached production).
+from the dependency graph. Layout "C": `schema/` is flat or has any subfolders, any
+depth; subfolders are for people (navigation, ownership) and never define order. The
+name of a folder is a tag of what is below it, and a folder named like a layer gives
+its layer: the place of a file classifies the object, as the layout of `tests/` gives a
+test its kind, without a line of config. No backward compatibility with the
+`NN_phase/` layout (it never reached production).
 
-### Kinds and policies
+### Kinds, placement and tags
 
 The kind of an object is what the server
 says — `table`, `view`, `mv`, `rmv`, `dict`, `function`, `other` — plus its engine
 (`source` / `sink` / `source_mv` / `sink_mv` were artefacts of `dump.phase_map` and
-go). Policies are selectors in config, with these defaults:
-```yaml
-policies:
-  - {match: {kind: rmv}, replicas: one, allow: [on_cluster]}
-  - {match: {engine: [Kafka, RabbitMQ, NATS, FileLog, S3Queue, AzureQueue]}, tags: [external]}
-```
-**Tags propagate along references:** skipping an object skips everything that
+go). Built in: an RMV is on one replica and created without `ON CLUSTER`; the tables of
+the streaming engines (Kafka, RabbitMQ, NATS, FileLog, S3Queue, AzureQueue) are tagged
+`external`; every folder of a schema file is a tag. Other placements and exceptions are
+in `objects` of the module (MODULE_FORMAT.md). **Tags propagate along references:** skipping an object skips everything that
 references it (an MV over a skipped Kafka table cannot exist anyway), so a consumer MV
 needs no tag of its own. The order class (passive / trigger / initiator, below) is
 derived, not configured.
@@ -497,7 +510,7 @@ placeholder):
   - a full `CREATE`, changed by nothing but its name: **the file is that statement** —
     a schema file of the base verbatim, a migration statement with the final name,
     unqualified, `IF NOT EXISTS` where `idempotent_ddl` needs it and `ON CLUSTER` where
-    the policy wants it; placeholders, comments inside it and statement-level `SETTINGS`
+    the topology wants it (not for an object allowed `on_cluster`); placeholders, comments inside it and statement-level `SETTINGS`
     kept. Its lock entry is the canonical DDL of the server with the placeholders of the
     statement written where the statement writes them, **by position**
     (`ddl.Template`): the statement is canonicalised with a distinct marker in place of
@@ -695,7 +708,7 @@ internal/
                         scenarios, module dependencies (Suite.Execute → Report)
   check/                `modhouse check`: Project (lint, consistency, install, tests in
                         order) and Consistency on two fs.FS with scratch databases
-  project/              domain model: Project, Module, File, Migration, Lock, Policy, Group
+  project/              domain model: Project, Module, File, Migration, Lock, Effect
   loader/               fs.FS → project model
   graph/                topological sort, cycle detection
   rules/                built-in rules
@@ -864,7 +877,7 @@ What a project adds today is configuration:
 
 | Need | How | Release |
 |---|---|---|
-| Own tags, rules allowed per kind (`allow`), replica placement | `policies` in config, selecting by kind, engine and folder (order is never configured) | v0.1 |
+| Own tags, rules allowed per object with a reason, replica placement | folders of `schema/` (tags, layers) and `objects` in `module.yaml` (order is never configured) | v0.1 |
 | Naming conventions | `naming` in config | v0.1 |
 | Preconditions for adopt | `adopt.preconditions` (SQL) in config | v0.1 |
 | Own rules | a query over the catalog of the scratch install, a forbidden pattern of the SQL (ROADMAP, "Own rules") | v0.2 |

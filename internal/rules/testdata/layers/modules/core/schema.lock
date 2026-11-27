@@ -1,30 +1,30 @@
 version: 6
 objects:
-  kafka_orders: {kind: table, file: kafka_orders.sql, ddl: "CREATE TABLE kafka_orders (`id` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_format = 'JSONEachRow'"}
-  kafka_unread: {kind: table, file: kafka_unread.sql, ddl: "CREATE TABLE kafka_unread (`id` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_format = 'JSONEachRow', kafka_handle_error_mode = 'stream'"}
-  kafka_events: {kind: table, file: kafka_events.sql, ddl: "CREATE TABLE kafka_events (`id` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_format = 'JSONEachRow', kafka_handle_error_mode = 'stream'"}
-  raw_orders: {kind: table, file: raw_orders.sql, ddl: "CREATE TABLE raw_orders (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
-  raw_events: {kind: table, file: raw_events.sql, ddl: "CREATE TABLE raw_events (`id` UInt64, `ts` DateTime) ENGINE = MergeTree ORDER BY id TTL ts + toIntervalDay(3)"}
-  mv_raw_orders: {kind: mv, file: mv_raw_orders.sql, after: {kafka_orders: fires_on, raw_orders: to}, ddl: "CREATE MATERIALIZED VIEW mv_raw_orders TO raw_orders (`id` UInt64) AS SELECT id FROM kafka_orders"}
-  mv_raw_events: {kind: mv, file: mv_raw_events.sql, after: {kafka_events: fires_on, raw_events: to}, unconfirmed: [raw_events], ddl: "CREATE MATERIALIZED VIEW mv_raw_events TO raw_events (`id` UInt64, `ts` DateTime) AS SELECT id, ts FROM kafka_events"}
-  orders_history: {kind: table, file: orders_history.sql, ddl: "CREATE TABLE orders_history (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
-  mv_orders_history: {kind: mv, file: mv_orders_history.sql, after: {raw_orders: fires_on, orders_history: to}, ddl: "CREATE MATERIALIZED VIEW mv_orders_history TO orders_history (`id` UInt64) AS SELECT id FROM raw_orders WHERE id NOT IN (SELECT id FROM orders_history)"}
-  mv_backfill: {kind: mv, file: mv_backfill.sql, after: {orders_history: fires_on, raw_orders: to}, ddl: "CREATE MATERIALIZED VIEW mv_backfill TO raw_orders (`id` UInt64) AS SELECT id FROM orders_history"}
-  balances: {kind: table, file: balances.sql, ddl: "CREATE TABLE balances (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
-  mv_balances_a: {kind: mv, file: mv_balances_a.sql, after: {orders_history: fires_on, balances: to}, ddl: "CREATE MATERIALIZED VIEW mv_balances_a TO balances (`id` UInt64) AS SELECT id FROM orders_history"}
-  mv_balances_b: {kind: mv, file: mv_balances_b.sql, after: {raw_orders: fires_on, balances: to}, ddl: "CREATE MATERIALIZED VIEW mv_balances_b TO balances (`id` UInt64) AS SELECT id FROM raw_orders"}
-  agg_plain: {kind: table, file: agg_plain.sql, ddl: "CREATE TABLE agg_plain (`id` UInt64, `n` UInt64) ENGINE = MergeTree ORDER BY id"}
-  agg_sum: {kind: table, file: agg_sum.sql, ddl: "CREATE TABLE agg_sum (`id` UInt64, `n` UInt64) ENGINE = SummingMergeTree ORDER BY id"}
-  mv_agg_plain: {kind: mv, file: mv_agg_plain.sql, after: {balances: fires_on, agg_plain: to}, aggregates: true, ddl: "CREATE MATERIALIZED VIEW mv_agg_plain TO agg_plain (`id` UInt64, `n` UInt64) AS SELECT id, count() AS n FROM balances GROUP BY id"}
-  mv_agg_sum: {kind: mv, file: mv_agg_sum.sql, after: {balances: fires_on, agg_sum: to}, aggregates: true, ddl: "CREATE MATERIALIZED VIEW mv_agg_sum TO agg_sum (`id` UInt64, `n` UInt64) AS SELECT id, count() AS n FROM balances GROUP BY id"}
-  agg_latest: {kind: table, file: agg_latest.sql, ddl: "CREATE TABLE agg_latest (`id` UInt64, `n` UInt64) ENGINE = ReplacingMergeTree(n) ORDER BY id"}
-  mv_agg_latest: {kind: mv, file: mv_agg_latest.sql, after: {balances: fires_on, agg_latest: to}, aggregates: true, picks_rows: true, ddl: "CREATE MATERIALIZED VIEW mv_agg_latest TO agg_latest (`id` UInt64, `n` UInt64) AS SELECT id, max(n) AS n FROM balances GROUP BY id"}
-  agg_replacing: {kind: table, file: agg_replacing.sql, ddl: "CREATE TABLE agg_replacing (`id` UInt64, `n` UInt64) ENGINE = ReplacingMergeTree ORDER BY id"}
-  mv_agg_replacing: {kind: mv, file: mv_agg_replacing.sql, after: {balances: fires_on, agg_replacing: to}, aggregates: true, ddl: "CREATE MATERIALIZED VIEW mv_agg_replacing TO agg_replacing (`id` UInt64, `n` UInt64) AS SELECT id, count() AS n FROM balances GROUP BY id"}
-  mv_lookup: {kind: mv, file: mv_lookup.sql, after: {balances: fires_on, agg_plain: to}, ddl: "CREATE MATERIALIZED VIEW mv_lookup TO agg_plain (`id` UInt64, `n` UInt64) AS SELECT w.id, m.n FROM balances AS w LEFT JOIN (SELECT id, max(n) AS n FROM agg_plain GROUP BY id) AS m USING (id)"}
-  dict_currency: {kind: dict, file: dict_currency.sql, ddl: "CREATE DICTIONARY dict_currency (`id` UInt64) PRIMARY KEY id SOURCE(HTTP(URL 'http://rates' FORMAT 'TSV')) LIFETIME(0) LAYOUT(FLAT())"}
-  dict_orders: {kind: dict, file: dict_orders.sql, after: {orders_history: source}, ddl: "CREATE DICTIONARY dict_orders (`id` UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'orders_history')) LIFETIME(0) LAYOUT(FLAT())"}
-  tmp_scratch: {kind: table, file: tmp_scratch.sql, ddl: "CREATE TABLE tmp_scratch (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
-  v_core_bad: {kind: view, file: v_core_bad.sql, after: {payments: ref}, ddl: "CREATE VIEW v_core_bad (`id` UInt64) AS SELECT id FROM payments"}
-  orders_local: {kind: table, file: orders_local.sql, ddl: "CREATE TABLE orders_local (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
-  orders_dist: {kind: table, file: orders_dist.sql, after: {orders_local: engine}, ddl: "CREATE TABLE orders_dist (`id` UInt64) ENGINE = Distributed('{cluster}', currentDatabase(), orders_local, id)"}
+  kafka_orders: {kind: table, file: sources/kafka_orders.sql, ddl: "CREATE TABLE kafka_orders (`id` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_format = 'JSONEachRow'"}
+  kafka_unread: {kind: table, file: sources/kafka_unread.sql, ddl: "CREATE TABLE kafka_unread (`id` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_format = 'JSONEachRow', kafka_handle_error_mode = 'stream'"}
+  kafka_events: {kind: table, file: sources/kafka_events.sql, ddl: "CREATE TABLE kafka_events (`id` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_format = 'JSONEachRow', kafka_handle_error_mode = 'stream'"}
+  raw_orders: {kind: table, file: raw/raw_orders.sql, ddl: "CREATE TABLE raw_orders (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
+  raw_events: {kind: table, file: raw/raw_events.sql, ddl: "CREATE TABLE raw_events (`id` UInt64, `ts` DateTime) ENGINE = MergeTree ORDER BY id TTL ts + toIntervalDay(3)"}
+  mv_raw_orders: {kind: mv, file: raw/mv_raw_orders.sql, after: {kafka_orders: fires_on, raw_orders: to}, ddl: "CREATE MATERIALIZED VIEW mv_raw_orders TO raw_orders (`id` UInt64) AS SELECT id FROM kafka_orders"}
+  mv_raw_events: {kind: mv, file: raw/mv_raw_events.sql, after: {kafka_events: fires_on, raw_events: to}, unconfirmed: [raw_events], ddl: "CREATE MATERIALIZED VIEW mv_raw_events TO raw_events (`id` UInt64, `ts` DateTime) AS SELECT id, ts FROM kafka_events"}
+  orders_history: {kind: table, file: core/orders_history.sql, ddl: "CREATE TABLE orders_history (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
+  mv_orders_history: {kind: mv, file: core/mv_orders_history.sql, after: {raw_orders: fires_on, orders_history: to}, ddl: "CREATE MATERIALIZED VIEW mv_orders_history TO orders_history (`id` UInt64) AS SELECT id FROM raw_orders WHERE id NOT IN (SELECT id FROM orders_history)"}
+  mv_backfill: {kind: mv, file: raw/mv_backfill.sql, after: {orders_history: fires_on, raw_orders: to}, ddl: "CREATE MATERIALIZED VIEW mv_backfill TO raw_orders (`id` UInt64) AS SELECT id FROM orders_history"}
+  balances: {kind: table, file: core/balances.sql, ddl: "CREATE TABLE balances (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
+  mv_balances_a: {kind: mv, file: core/mv_balances_a.sql, after: {orders_history: fires_on, balances: to}, ddl: "CREATE MATERIALIZED VIEW mv_balances_a TO balances (`id` UInt64) AS SELECT id FROM orders_history"}
+  mv_balances_b: {kind: mv, file: core/mv_balances_b.sql, after: {raw_orders: fires_on, balances: to}, ddl: "CREATE MATERIALIZED VIEW mv_balances_b TO balances (`id` UInt64) AS SELECT id FROM raw_orders"}
+  agg_plain: {kind: table, file: core/agg_plain.sql, ddl: "CREATE TABLE agg_plain (`id` UInt64, `n` UInt64) ENGINE = MergeTree ORDER BY id"}
+  agg_sum: {kind: table, file: core/agg_sum.sql, ddl: "CREATE TABLE agg_sum (`id` UInt64, `n` UInt64) ENGINE = SummingMergeTree ORDER BY id"}
+  mv_agg_plain: {kind: mv, file: core/mv_agg_plain.sql, after: {balances: fires_on, agg_plain: to}, aggregates: true, ddl: "CREATE MATERIALIZED VIEW mv_agg_plain TO agg_plain (`id` UInt64, `n` UInt64) AS SELECT id, count() AS n FROM balances GROUP BY id"}
+  mv_agg_sum: {kind: mv, file: core/mv_agg_sum.sql, after: {balances: fires_on, agg_sum: to}, aggregates: true, ddl: "CREATE MATERIALIZED VIEW mv_agg_sum TO agg_sum (`id` UInt64, `n` UInt64) AS SELECT id, count() AS n FROM balances GROUP BY id"}
+  agg_latest: {kind: table, file: core/agg_latest.sql, ddl: "CREATE TABLE agg_latest (`id` UInt64, `n` UInt64) ENGINE = ReplacingMergeTree(n) ORDER BY id"}
+  mv_agg_latest: {kind: mv, file: core/mv_agg_latest.sql, after: {balances: fires_on, agg_latest: to}, aggregates: true, picks_rows: true, ddl: "CREATE MATERIALIZED VIEW mv_agg_latest TO agg_latest (`id` UInt64, `n` UInt64) AS SELECT id, max(n) AS n FROM balances GROUP BY id"}
+  agg_replacing: {kind: table, file: core/agg_replacing.sql, ddl: "CREATE TABLE agg_replacing (`id` UInt64, `n` UInt64) ENGINE = ReplacingMergeTree ORDER BY id"}
+  mv_agg_replacing: {kind: mv, file: core/mv_agg_replacing.sql, after: {balances: fires_on, agg_replacing: to}, aggregates: true, ddl: "CREATE MATERIALIZED VIEW mv_agg_replacing TO agg_replacing (`id` UInt64, `n` UInt64) AS SELECT id, count() AS n FROM balances GROUP BY id"}
+  mv_lookup: {kind: mv, file: core/mv_lookup.sql, after: {balances: fires_on, agg_plain: to}, ddl: "CREATE MATERIALIZED VIEW mv_lookup TO agg_plain (`id` UInt64, `n` UInt64) AS SELECT w.id, m.n FROM balances AS w LEFT JOIN (SELECT id, max(n) AS n FROM agg_plain GROUP BY id) AS m USING (id)"}
+  dict_currency: {kind: dict, file: sources/dict_currency.sql, ddl: "CREATE DICTIONARY dict_currency (`id` UInt64) PRIMARY KEY id SOURCE(HTTP(URL 'http://rates' FORMAT 'TSV')) LIFETIME(0) LAYOUT(FLAT())"}
+  dict_orders: {kind: dict, file: core/dict_orders.sql, after: {orders_history: source}, ddl: "CREATE DICTIONARY dict_orders (`id` UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'orders_history')) LIFETIME(0) LAYOUT(FLAT())"}
+  tmp_scratch: {kind: table, file: core/tmp_scratch.sql, ddl: "CREATE TABLE tmp_scratch (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
+  v_core_bad: {kind: view, file: core/v_core_bad.sql, after: {payments: ref}, ddl: "CREATE VIEW v_core_bad (`id` UInt64) AS SELECT id FROM payments"}
+  orders_local: {kind: table, file: core/orders_local.sql, ddl: "CREATE TABLE orders_local (`id` UInt64) ENGINE = MergeTree ORDER BY id"}
+  orders_dist: {kind: table, file: core/orders_dist.sql, after: {orders_local: engine}, ddl: "CREATE TABLE orders_dist (`id` UInt64) ENGINE = Distributed('{cluster}', currentDatabase(), orders_local, id)"}

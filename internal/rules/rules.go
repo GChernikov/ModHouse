@@ -46,16 +46,15 @@ type Rule interface {
 	// Name is the identifier used in configuration and output.
 	Name() string
 	// Check returns all violations found. Violations of modules that are not selected
-	// and violations in files of objects exempt from the rule (policies) are dropped by
-	// Run.
+	// and violations in files of objects exempt from the rule (allow of objects in
+	// module.yaml) are dropped by Run.
 	Check(c *Context) []Violation
 }
 
 // Context is the input of a rule.
 type Context struct {
-	Project  *project.Project
-	Policies []project.Policy // default and configured policies
-	Cluster  bool             // cluster topology (cluster or replicated)
+	Project *project.Project
+	Cluster bool // cluster topology (cluster or replicated)
 	// Replicated is the replicated topology (a database with engine Replicated).
 	Replicated bool
 	Vars       envsub.Lookup // values for ${NAME}; nil means none are defined
@@ -160,11 +159,12 @@ func (c *Context) Kind(sf SchemaFile) (string, string) {
 	return k, engine
 }
 
-// Effect returns what the policies say about the object of a schema file.
+// Effect returns what modhouse knows of the object of a schema file besides its DDL
+// (project.EffectOf): the built-in defaults, its folders, the objects of its module.
 func (c *Context) Effect(sf SchemaFile) project.Effect {
 	k, engine := c.Kind(sf)
 
-	return project.Apply(c.Policies, k, engine, sf.Module.SchemaPath(sf.File))
+	return project.EffectOf(sf.Module, sf.File.Stem(), k, engine, sf.Module.SchemaPath(sf.File), c.Replicated)
 }
 
 // Level is what a violation of a rule does (docs/DESIGN.md, "Validation rules"): an
@@ -198,6 +198,7 @@ func ProjectErrors() []Rule {
 		variables{},
 		uniqueObjectNames{},
 		noSet{},
+		moduleObjects{},
 	}
 }
 
@@ -364,7 +365,7 @@ func (c *Context) allowed(v Violation) bool {
 	return false
 }
 
-// exemptions maps the path of every schema file to the effect of the policies.
+// exemptions maps the path of every schema file to the effect on its object.
 func (c *Context) exemptions() map[string]project.Effect {
 	out := make(map[string]project.Effect)
 	for _, sf := range c.SchemaFiles() {

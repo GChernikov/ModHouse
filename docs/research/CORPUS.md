@@ -65,7 +65,7 @@ true, as the rules mean them:
 |---|---|---|
 | `destructive_change` | Highlight, Laminar, Langfuse, Uptrace | true: the histories drop tables and columns and create tables again (`CREATE OR REPLACE TABLE`) |
 | `non_idempotent_statement` | Highlight, Laminar, Plausible | true: `INSERT … SELECT`, `RENAME` and `EXCHANGE` of the rebuilds of tables, the `schema_migrations` rows of the Ecto dump |
-| `single_writer` | Highlight, GitLab, Langfuse | true by the rule: tables written by several views on purpose (the key-value indexes of Highlight); a project allows them by a policy |
+| `single_writer` | Highlight, GitLab, Langfuse | true by the rule: tables written by several views on purpose (the key-value indexes of Highlight); a project allows them in `objects` of the module |
 | `naming` | GitLab | true: two tables of the live dump are named `*_tmp` (`naming.forbidden`) |
 | `stream_errors` | Trench | true: its Kafka table does not set `kafka_handle_error_mode` |
 | `on_cluster` | Uptrace, cluster | true: five statements of its migrations have no `?ON_CLUSTER` (four `ALTER … ADD COLUMN`, the `Merge` table `tracing_data`): on a cluster of several shards the other shards miss them; the corpus cluster has one shard, where replication carries the `ALTER` |
@@ -102,7 +102,7 @@ Uptrace were taken on 2026-11-13):
 ## Coverage
 
 What the corpus exercises, by the kinds of objects and flows of
-[DESIGN.md](../DESIGN.md) (Kinds and policies, Order). A gap names the test that covers
+[DESIGN.md](../DESIGN.md) (Kinds, placement and tags, Order). A gap names the test that covers
 it instead.
 
 | kind / flow | corpus | otherwise |

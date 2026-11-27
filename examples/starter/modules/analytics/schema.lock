@@ -3,13 +3,13 @@ server_version: "26.8.36.3"
 objects:
   analytics__daily_events:
     kind: table
-    file: analytics__daily_events.sql
+    file: mart/analytics__daily_events.sql
     class: passive
     ddl: |-
       CREATE TABLE analytics__daily_events (`day` Date, `name` LowCardinality(String), `total` UInt64) ENGINE = SummingMergeTree ORDER BY (day, name) SETTINGS index_granularity = 8192
   analytics__mv_daily_events:
     kind: mv
-    file: analytics__mv_daily_events.sql
+    file: mart/analytics__mv_daily_events.sql
     class: trigger
     after: {analytics__daily_events: to, events: fires_on}
     aggregates: true

@@ -11,7 +11,7 @@ import (
 func FuzzParse(f *testing.F) {
 	f.Add([]byte(""))
 	f.Add([]byte("connection:\n  dsn: clickhouse://u@h:9000/db\n  password: ${P}\n"))
-	f.Add([]byte("policies:\n  - match: {kind: table, folder: raw}\n    tags: [raw]\nx-a: &a 1\nvars: {a: *a}\n"))
+	f.Add([]byte("layers:\n  standard: recommended\n  other_databases: {\"s.*\": raw}\nx-a: &a 1\nvars: {a: *a}\n"))
 	f.Add([]byte("rules: {naming: {level: warning, params: {table: '^[a-z]+$'}}}\nlock: {ttl: 2m}\n"))
 	f.Fuzz(func(_ *testing.T, data []byte) {
 		_, _ = config.Parse(data, env(map[string]string{"P": "x"}))

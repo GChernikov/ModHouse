@@ -62,7 +62,7 @@ modhouse.yaml        rules and layers; the connection from the environment
 .env                 the environment of the local ClickHouse
 compose.yml          the local ClickHouse
 modules/
-  events/            module.yaml (layer), schema/, schema.lock, migrations/, tests/
+  events/            module.yaml, schema/core/, schema.lock, migrations/, tests/
   analytics/
 ci/                  jq: the JSON report of modhouse → GitLab Code Quality, GitHub annotations
 .github/workflows/   modhouse check on every pull request
@@ -73,7 +73,7 @@ ci/                  jq: the JSON report of modhouse → GitLab Code Quality, Gi
   `migrations/` change existing databases; `schema refresh` writes `schema/` and
   `schema.lock` after them, and `check` proves that both ways give the same database.
 - Names carry their kind (`v_`, `mv_`) and the module prefix (`analytics__`); a name
-  without a layer prefix takes the layer of its module, and rule `layer_order` checks that
+  without a layer prefix takes the layer of its folder (`schema/core/`), and rule `layer_order` checks that
   nothing reads a later layer ([POLICY.md](../../docs/guides/POLICY.md)).
 - In a subfolder of a repository, `--arg dir` of the CI files is the path of `modules/`
   from the root of the repository.

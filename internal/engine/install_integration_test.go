@@ -76,7 +76,7 @@ func (f *fixture) createLockTable(t *testing.T, owner string, age time.Duration)
 }
 
 // engine connects an Engine to the fixture's database; the first call writes schema.lock
-// of the modules with schema files (withLocks). 07_sink is tagged external by a group.
+// of the modules with schema files (withLocks). The objects of 07_sink are tagged 07_sink by their folder.
 func (f *fixture) engine(t *testing.T, opts ...engine.Option) *engine.Engine {
 	t.Helper()
 	if !f.lockWritten {
@@ -93,7 +93,6 @@ func (f *fixture) engineOn(t *testing.T, db *sql.DB, fsys fstest.MapFS, opts ...
 	t.Helper()
 	base := []engine.Option{
 		engine.WithAllowRollback(true), engine.WithAppliedBy("test"),
-		engine.WithPolicies(engine.Policy{Match: engine.Selector{Folder: []string{"07_sink"}}, Tags: []string{"external"}}),
 		scratchDatabases(t, f.env),
 	}
 	if f.env.IsCluster() {
@@ -270,7 +269,7 @@ func TestInstallSkipTagAndDryRun(t *testing.T) {
 	}
 	want(t, "tables after dry run", len(f.tables(t)), 0)
 
-	install(t, eng, engine.SkipTags("external"), engine.Modules("core"))
+	install(t, eng, engine.SkipTags("07_sink"), engine.Modules("core"))
 	want(t, "tables", f.tables(t), []string{"users", "users_v"})
 }
 

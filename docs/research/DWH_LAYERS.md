@@ -141,7 +141,7 @@ contradict each other.
 | MV into it | `mv_fct_orders` (its layer is its target's; the name only repeats it) |
 | dimension as a dictionary | `dict_dim_customers` |
 | raw table, its MV | `raw_orders`, `mv_raw_orders` (examples/shop already does this) |
-| view of a mart module | `v_orders_enriched` (no layer prefix: the module's layer) |
+| view of a mart module | `v_orders_enriched` (no layer prefix: the layer of its folder, `schema/mart/`; the module's layer until 2026-11-27) |
 
 `naming` keeps checking the start of the name after the module prefix; the layer is read
 after the module prefix and after the literal prefix of the kind's pattern (`v_*` →
@@ -162,14 +162,13 @@ layers:                       # optional; rule layer_order (nothing without it)
     mart: [core, mart]        # (default: its own and every earlier one in order)
   require: false              # true: every object must get a layer
   public: [mart, export]      # read from outside: contract, comment and test rules
-  external:                   # objects of other databases, by pattern
+  other_databases:            # objects of other databases, by pattern
     "shared.*": source
 ```
 
-```yaml
-# module.yaml: the layer of the module's names without a layer prefix
-layer: core
-```
+A name without a layer prefix takes the layer of its folder: `schema/core/…` is core
+(decided 2026-11-27, ROADMAP CF; until then `layer:` of `module.yaml` gave a module's
+layer to such names).
 
 **Roles from the server** (decided for H15), added to the `stream` and `raw` of
 `naming`:
@@ -179,7 +178,7 @@ layer: core
   lock), a dictionary with a source outside the database (`system.dictionaries.source`),
   a table function read by an MV / RMV (`query_log.used_table_functions` of the probe),
   an object of another database (database-qualified names in `query_log.tables`; its
-  layer from `external`, else `source`). `stream` is the streaming part of `source`;
+  layer from `other_databases`, else `source`). `stream` is the streaming part of `source`;
 - **`sink`** — data leaves here: the `TO` target of a view with a streaming or
   integration engine (Kafka producer, export to S3 / URL);
 - **pass-through** — a `Null` table (a fan-out point: stores nothing, fires its views)
@@ -188,22 +187,24 @@ layer: core
 
 The layer of an object:
 
-1. by its role: a `source` takes the first layer of `order` that lists it in `prefixes`
-   or, by default, the first layer; a `sink` and a pass-through take their writer's
-   layer (a sink of the export layer is export);
-2. a table: the layer of its prefix (see "Composing"), else of its module (`module.yaml`
-   `layer`), else none;
-3. a materialized view or RMV: the layer of its `TO` target (the view is the arrow into
-   it); an MV without `TO` its own (the engine of its inner table from its `ENGINE`);
-4. a view or a dictionary: its layer prefix after the kind prefix, else its module's;
-5. none: not checked, or refused with `require: true`.
+1. by its role: a `source` takes the layer of its hint (below) or, by default, the first
+   layer; a `sink` and a pass-through take their hint, else their writer's (a sink of
+   the export layer is export);
+2. a materialized view or RMV: the layer of its `TO` target (the view is the arrow into
+   it); an MV without `TO` its own;
+3. any other object: its hint — the layer prefix (see "Composing"), else the folder of
+   its file named like a layer;
+4. none: not checked, or refused with `require: true`.
+
+A hint that says another layer than the object gets is a violation of `layer_order`
+(since 2026-11-27): `schema/mart/raw_x.sql`, `mv_mart_orders` writing into `raw_orders`.
 
 Rule **`layer_order`** (static, `validate`, confirmed edges of `schema.lock`): an object
 reads (`ref`, `dict`, `join_get`, `source`, `fires_on`, and `depends_on` of an RMV —
 waiting on a later layer is the same smell) only the layers `reads` allows it — by
 default its own and every earlier one in `order`. An edge to the object's own target is
-ignored (incremental MVs and RMVs read what they wrote); `allow` of a policy (`allow:
-[layer_order]`). The message names both objects, their layers and the allowed ones.
+ignored (incremental MVs and RMVs read what they wrote); an object is exempted in
+`objects` of its module.yaml (`allow: {layer_order: <reason>}`). The message names both objects, their layers and the allowed ones.
 Distinct from `module_dependencies` (module boundaries, `depends_on`). `reads` replaces
 the `strict` flag considered first: a project may need "mart reads core" without "mart
 reads raw" in one layer and an exemption in another, which a single flag cannot say.
@@ -231,9 +232,9 @@ lists them); parameters under the rule; everything env-expandable
 |---|---|---|---|
 | `aggregate_target` | an MV whose **outer** query aggregates writes into an aggregating engine (`*AggregatingMergeTree`, `*SummingMergeTree`, …): a plain MergeTree keeps one partial row per insert block. RMVs are exempt (a refresh reads the whole source) | the engine of the target and the `to` edge; **new fact** `aggregates` of an MV, recorded by refresh: the server's AST of the query (`EXPLAIN AST`: a `GROUP BY` of the outer `SELECT`) and its aggregate functions (`system.functions.is_aggregate`, combinators included) for an aggregate without `GROUP BY` | `engines` (added to the defaults) |
 | `stream_consumed` | a source stream (not a sink) is read by a view: one without is a dead consumer group or an unfinished change (`one_view_per_stream` checks at most one) | engine, `fires_on` / `to` edges | — |
-| `single_writer` | a table is the `TO` target of at most one view (unions written by several views made explicit by `allow` of a policy); with `scope: raw` (merged from `raw_single_writer`, M0) only a raw table, written only by its view over a stream: other writers mix landing data with derived rows | `to` edges, the role raw | `scope` (`all` or `raw`) |
+| `single_writer` | a table is the `TO` target of at most one view (unions written by several views made explicit by `allow` in `objects` of the module); with `scope: raw` (merged from `raw_single_writer`, M0) only a raw table, written only by its view over a stream: other writers mix landing data with derived rows | `to` edges, the role raw | `scope` (`all` or `raw`) |
 | `naming` `forbidden` (was `forbidden_names`, M0) | no name matches a leftover pattern (the final schema only: a migration may use `_new` / `_old` on the way) | — (names only) | `forbidden` (default `tmp_*`, `bak_*`, `*_old`, `*_copy`, `*_bak`, `*_tmp`; `test_*` dropped: a business table `test_results`) |
-| `unread_objects` | a table or dictionary of a layer before the last, not public, is read by something in the project: a dead end is a forgotten object or a missing reader | confirmed edges of every lock of the project | `external` (names / patterns read from outside, e.g. by the application) |
+| `unread_objects` | a table or dictionary of a layer before the last, not public, is read by something in the project: a dead end is a forgotten object or a missing reader | confirmed edges of every lock of the project | — (an object read from outside, e.g. by the application, is allowed in `objects` of its module; `external` until 2026-11-27) |
 | `public_contract` | with `--base-ref` (`check`): an object of a `public` layer keeps its columns — none dropped or renamed, no type narrowed or changed incompatibly, a public object not dropped — unless the migration that does it is marked (`-- +modhouse breaking: <reason>`) | `system.columns` of the base and the head scratch installs (both already made by `check consistency`) | `allow` (changes treated as compatible, e.g. widening) |
 | `stream_errors` | a source stream has error handling (`kafka_handle_error_mode = 'stream'` with a view that keeps the errors, or the engine's equivalent): one bad message otherwise stops the consumer | `engine_full` (settings of the engine) | `engines` (which engines and settings; Kafka by default) |
 | `public_documented` | an object of a `public` layer and its columns have a `COMMENT` | `system.tables.comment`, `system.columns.comment` (recorded into the lock by refresh) | `columns` (bool, default true) |
@@ -246,7 +247,7 @@ need the role prefixes of a standard first (see Later).
 ### Acceptance
 
 - `layers` (with `reads`, `require`, `public`, `external`), the roles `source` / `sink` /
-  pass-through and the rules in CONFIG.md, MODULE_FORMAT.md (`layer`), DESIGN.md (rules
+  pass-through and the rules in CONFIG.md, MODULE_FORMAT.md (`layer`, folders since CF), DESIGN.md (rules
   table), POLICY.md (layers, composing prefixes, how to choose checks);
 - no rule reads SQL text: refresh checks scan ⊆ server, the lock marks confirmed edges,
   the layer rules use only them; the new lock facts (`aggregates`, comments, the source
@@ -261,8 +262,6 @@ need the role prefixes of a standard first (see Later).
 
 ## Later
 
-- **Layers by folder and tag** (a policy with `match.folder` and a `layer:`), for projects that do not want
-  long names; the prefix wins when both are set.
 - **Layers as databases** (`raw`, `stg`, `mart` databases — common in ClickHouse
   DWHs): needs more than one database per project.
 - **More standards:** `dbt` (`stg_` / `int_` / `fct_` / `dim_` / `mart_`), `kimball`
@@ -279,7 +278,7 @@ need the role prefixes of a standard first (see Later).
 - **Writes across layers outside the schema:** the `INSERT … SELECT` of migrations, from the server's `query_log` of the scratch run.
 - **Actual reads (zone 3, `verify`):** who reads each layer on a live server, from
   `system.query_log` — the application reading raw, objects nobody read for N days — to
-  fill `external` of `unread_objects` with facts instead of a hand-written list.
+  replace the exceptions of `unread_objects` with facts instead of a hand-written list.
 - **Access by layer:** check or generate grants (a BI user reads only public layers) from
   `system.grants`.
 - **The `_local` / Distributed pair** (sharded clusters): dropped on 2026-11-23. Different

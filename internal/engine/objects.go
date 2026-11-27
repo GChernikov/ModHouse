@@ -14,8 +14,8 @@ import (
 
 // object is a schema object of the project as a run sees it (docs/DESIGN.md, "Order",
 // "Kinds and policies"): kind, engine, references and class from schema.lock (from the
-// schema file in a scratch install), the effect of the policies, the tags of policies
-// and groups.
+// schema file in a scratch install), what module.yaml and the folders of its file say
+// of it (project.EffectOf).
 type object struct {
 	module string
 	name   string
@@ -65,7 +65,7 @@ func (r *run) objects() *objectSet {
 		}
 	}
 	g := ddl.GraphOf(db, locked)
-	classes := g.Classes(r.e.opts.classes)
+	classes := g.Classes(r.e.classesOf(r.p))
 	for name, o := range set.byName {
 		o.class = classes[name]
 		if after, ok := lockAfter[name]; ok {
@@ -107,7 +107,7 @@ func (r *run) newObject(m *Module, f *File, db string) (*object, ddl.Locked, boo
 	} else if o.kind == kind.MV {
 		l.FiresOn = selectRefs(text, db)
 	}
-	o.effect = project.Apply(r.e.opts.policies, o.kind, engine, m.SchemaPath(f))
+	o.effect = project.EffectOf(m, c.Name, o.kind, engine, m.SchemaPath(f), r.e.opts.topology.Replicated)
 	o.tags = o.effect.Tags
 
 	return o, l, true

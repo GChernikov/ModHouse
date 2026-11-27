@@ -63,7 +63,8 @@ Principles:
 - **Progressive adoption.** Level 0 is a plain directory of SQL migrations with zero
   configuration; schema, modules and tests are added when needed.
 - **Small core, configuration over code.** modhouse is a binary; what a project adds
-  (policies, naming, its own rules in v0.2) is configuration. A Go API is opened only
+  (naming, layers, the exceptions of its objects, its own rules in v0.2) is
+  configuration. A Go API is opened only
   when a use needs it (ROADMAP, "Public API").
 - **The server knows, modhouse records.** ClickHouse is the authority on DDL, on the
   dependencies it tracks and on what is valid; modhouse adds what it does not keep: the

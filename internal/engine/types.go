@@ -25,22 +25,11 @@ const (
 	ReplicasOnePerShard = project.ReplicasOnePerShard
 )
 
-// Policies and groups (docs/DESIGN.md, "Kinds and policies"): a Policy applies to the
-// objects its Selector matches by kind and engine; a Group tags the objects of a folder
-// of schema/.
-type (
-	Policy   = project.Policy
-	Selector = project.Selector
-)
-
 // Naming are the name patterns of rule naming by kind, role and engine (WithNaming).
 type Naming = project.Naming
 
 // Layers are the layers of a DWH (project.Layers).
 type Layers = project.Layers
-
-// DefaultPolicies are the policies of every project; WithPolicies adds to them.
-func DefaultPolicies() []Policy { return project.DefaultPolicies() }
 
 // Violation is a finding of a validation rule.
 type Violation = rules.Violation

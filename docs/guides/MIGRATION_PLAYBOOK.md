@@ -220,7 +220,7 @@ ALTER TABLE raw_orders ON CLUSTER '{cluster}' DROP INDEX IF EXISTS idx_customer;
 so plan for the time on a large table, and a re-run materializes again. Rule
 `materialize_after_add` (`lint --base-ref`, `modhouse check`; a warning by default)
 names an `ADD` without its `MATERIALIZE` in the new migrations, unless they create the
-table too. Allow the rule for the table by a policy, or for the statement with
+table too. Allow the rule for the table in `objects` of its module.yaml, or for the statement with
 `-- +modhouse allow materialize_after_add: <reason>`, when leaving the old data unindexed is
 deliberate.
 
@@ -576,10 +576,11 @@ not the secret. The user that runs the migrations needs access to the collection
 
 ## Refreshable materialized views
 
-Refreshable MVs live on one replica (the default policy for kind `rmv`, `replicas: one`): they are created
+Refreshable MVs live on one replica (built in for kind `rmv`): they are created
 without `ON CLUSTER`, on the server modhouse is connected to, one copy in the cluster. An
-RMV that reads local tables of a sharded cluster needs one copy per shard: a policy with
-`replicas: one_per_shard` and a DDL that places it so.
+RMV that reads local tables of a sharded cluster needs one copy per shard:
+`replicas: one_per_shard` for it in `objects` of its module.yaml, and a DDL that places it
+so.
 
 - **Into a replicated table, use `APPEND`.** In a non-replicated database, ClickHouse
   refuses a refreshable MV that replaces the contents of a replicated table. Write

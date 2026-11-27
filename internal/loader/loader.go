@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -133,14 +134,21 @@ func loadModule(fsys fs.FS, dir, defaultName string) (*project.Module, error) {
 }
 
 type manifest struct {
-	Name      string    `yaml:"name"`
-	DependsOn []string  `yaml:"depends_on"`
-	Prefix    string    `yaml:"prefix"`
-	Exposes   *[]string `yaml:"exposes"`
-	Layer     string    `yaml:"layer"`
+	Name      string                 `yaml:"name"`
+	DependsOn []string               `yaml:"depends_on"`
+	Prefix    string                 `yaml:"prefix"`
+	Exposes   *[]string              `yaml:"exposes"`
+	Objects   map[string]objectEntry `yaml:"objects"`
 }
 
-var manifestKeys = []string{"name", "depends_on", "prefix", "exposes", "layer"}
+// objectEntry is an entry of objects in module.yaml; unknown keys are refused.
+type objectEntry struct {
+	Allow    map[string]string `yaml:"allow"`
+	Replicas string            `yaml:"replicas"`
+	Opaque   bool              `yaml:"opaque"`
+}
+
+var manifestKeys = []string{"name", "depends_on", "prefix", "exposes", "objects"}
 
 func readManifest(fsys fs.FS, m *project.Module) error {
 	p := path.Join(m.Dir, project.ManifestFile)
@@ -165,6 +173,9 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 			return fmt.Errorf("%w: %s: unknown key %q", errInvalidManifest, p, k)
 		}
 	}
+	if err := checkObjectKeys(p, keys["objects"]); err != nil {
+		return err
+	}
 	var mf manifest
 	if err := yaml.Unmarshal(data, &mf); err != nil {
 		return fmt.Errorf("%s: %w", p, err)
@@ -175,9 +186,41 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 	}
 	m.DependsOn = mf.DependsOn
 	m.Prefix = mf.Prefix
-	m.Layer = mf.Layer
+	for _, k := range slices.Sorted(maps.Keys(mf.Objects)) {
+		o := mf.Objects[k]
+		if _, err := path.Match(k, ""); err != nil {
+			return fmt.Errorf("%w: %s: objects: pattern %q: %w", errInvalidManifest, p, k, err)
+		}
+		m.Objects = append(m.Objects, project.ObjectEntry{
+			Pattern: k, Allow: o.Allow, Replicas: project.Replicas(o.Replicas), Opaque: o.Opaque,
+		})
+	}
 	if mf.Exposes != nil {
 		m.Exposes, m.HasExposes = *mf.Exposes, true
+	}
+
+	return nil
+}
+
+var objectKeys = []string{"allow", "replicas", "opaque"}
+
+// checkObjectKeys refuses a key of an entry of objects (of module.yaml at p) that is
+// not one of objectKeys.
+func checkObjectKeys(p string, objects yaml.Node) error {
+	if objects.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 1; i < len(objects.Content); i += 2 {
+		entry := objects.Content[i]
+		if entry.Kind != yaml.MappingNode {
+			continue
+		}
+		for j := 0; j < len(entry.Content); j += 2 {
+			if k := entry.Content[j].Value; !slices.Contains(objectKeys, k) {
+				return fmt.Errorf("%w: %s: objects: %s: unknown key %q (known: %s)", errInvalidManifest, p,
+					objects.Content[i-1].Value, k, strings.Join(objectKeys, ", "))
+			}
+		}
 	}
 
 	return nil

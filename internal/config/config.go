@@ -33,7 +33,6 @@ type Config struct {
 	Topology        Topology          `yaml:"topology"`
 	State           State             `yaml:"state"`
 	ModulesDir      string            `yaml:"modules_dir"`
-	Policies        []Policy          `yaml:"policies"`
 	Naming          Naming            `yaml:"naming"`
 	Layers          Layers            `yaml:"layers"`
 	Rules           map[string]Rule   `yaml:"rules"`
@@ -74,23 +73,6 @@ type Topology struct {
 type State struct {
 	Engine       string `yaml:"engine"`
 	InsertQuorum *int   `yaml:"insert_quorum"` // nil: replicas of the versions table; 0: off
-}
-
-// Policy applies to the objects its match selects (added to the default policies);
-// allow names the rules not checked on their files.
-type Policy struct {
-	Match    Match    `yaml:"match"`
-	Replicas string   `yaml:"replicas"`
-	Allow    []string `yaml:"allow"`
-	Tags     []string `yaml:"tags"`
-}
-
-// Match selects objects by kind, engine (path patterns) and the folder of their schema
-// file (relative to schema/, subfolders included).
-type Match struct {
-	Kind   []string `yaml:"kind"`
-	Engine []string `yaml:"engine"`
-	Folder []string `yaml:"folder"`
 }
 
 // Naming are the name patterns of rule naming (docs/spec/CONFIG.md): a built-in
@@ -162,16 +144,16 @@ func (n Naming) check() []error {
 }
 
 // Layers are the layers of rule layer_order (docs/spec/CONFIG.md): a built-in standard,
-// its order, prefixes, reads, public layers and external patterns replaced by the
+// its order, prefixes, reads, public layers and patterns of other databases replaced by the
 // configured ones (prefixes and reads per layer).
 type Layers struct {
-	Standard string              `yaml:"standard"`
-	Order    []string            `yaml:"order"`
-	Prefixes map[string][]string `yaml:"prefixes"`
-	Reads    map[string][]string `yaml:"reads"`
-	Require  *bool               `yaml:"require"`
-	Public   []string            `yaml:"public"`
-	External map[string]string   `yaml:"external"`
+	Standard       string              `yaml:"standard"`
+	Order          []string            `yaml:"order"`
+	Prefixes       map[string][]string `yaml:"prefixes"`
+	Reads          map[string][]string `yaml:"reads"`
+	Require        *bool               `yaml:"require"`
+	Public         []string            `yaml:"public"`
+	OtherDatabases map[string]string   `yaml:"other_databases"`
 }
 
 // Model returns the layers of the standard with the configured ones over them.
@@ -179,7 +161,7 @@ func (l Layers) Model() project.Layers {
 	std := project.LayerStandards[l.Standard]
 	m := project.Layers{
 		Order: slices.Clone(std.Order), Prefixes: maps.Clone(std.Prefixes), Reads: maps.Clone(std.Reads),
-		Require: std.Require, Public: slices.Clone(std.Public), External: maps.Clone(std.External),
+		Require: std.Require, Public: slices.Clone(std.Public), OtherDatabases: maps.Clone(std.OtherDatabases),
 	}
 	if len(l.Order) > 0 {
 		m.Order = slices.Clone(l.Order)
@@ -201,10 +183,10 @@ func (l Layers) Model() project.Layers {
 		return base
 	}
 	m.Prefixes, m.Reads = over(m.Prefixes, l.Prefixes), over(m.Reads, l.Reads)
-	if len(l.External) > 0 && m.External == nil {
-		m.External = map[string]string{}
+	if len(l.OtherDatabases) > 0 && m.OtherDatabases == nil {
+		m.OtherDatabases = map[string]string{}
 	}
-	maps.Copy(m.External, l.External)
+	maps.Copy(m.OtherDatabases, l.OtherDatabases)
 
 	return m
 }
@@ -219,7 +201,7 @@ func (l Layers) check() []error {
 		return errs
 	}
 	m := l.Model()
-	if m.Empty() && (len(l.Prefixes)+len(l.Reads)+len(l.Public)+len(l.External) > 0 || l.Require != nil) {
+	if m.Empty() && (len(l.Prefixes)+len(l.Reads)+len(l.Public)+len(l.OtherDatabases) > 0 || l.Require != nil) {
 		errs = append(errs, fmt.Errorf("%w: layers: set order or a standard", ErrInvalid))
 	}
 	for i, ly := range m.Order {
@@ -245,11 +227,11 @@ func (l Layers) check() []error {
 	for _, ly := range l.Public {
 		unknown("public", ly)
 	}
-	for _, p := range slices.Sorted(maps.Keys(l.External)) {
+	for _, p := range slices.Sorted(maps.Keys(l.OtherDatabases)) {
 		if _, err := path.Match(p, ""); err != nil {
 			errs = append(errs, fmt.Errorf("%w: layers.external: pattern %q: %w", ErrInvalid, p, err))
 		}
-		unknown("external."+p, l.External[p])
+		unknown("other_databases."+p, l.OtherDatabases[p])
 	}
 
 	return errs
@@ -307,7 +289,6 @@ type Dump struct {
 type Graph struct {
 	PassiveEngines   []string `yaml:"passive_engines"`
 	StreamingEngines []string `yaml:"streaming_engines"`
-	Opaque           []string `yaml:"opaque"`
 }
 
 // Lock is the lock section.
@@ -482,7 +463,6 @@ func (c *Config) check() error {
 		errs = append(errs, fmt.Errorf("%w: topology.mode must be single, cluster or replicated, got %q", ErrInvalid,
 			c.Topology.Mode))
 	}
-	errs = append(errs, c.checkPolicies()...)
 	errs = append(errs, c.Naming.check()...)
 	errs = append(errs, c.Layers.check()...)
 	for name := range c.Vars {
@@ -502,44 +482,6 @@ func (c *Config) check() error {
 	}
 
 	return errors.Join(errs...)
-}
-
-func (c *Config) checkPolicies() []error {
-	var errs []error
-	for i, p := range c.Policies {
-		r := project.Replicas(p.Replicas)
-		perReplica := r == project.ReplicasOne || r == project.ReplicasOnePerShard
-		if r != "" && r != project.ReplicasAll && !perReplica {
-			errs = append(errs, fmt.Errorf("%w: policies[%d]: replicas must be all, one or one_per_shard, got %q",
-				ErrInvalid, i, p.Replicas))
-		}
-		if c.Topology.Mode == ModeReplicated && perReplica {
-			errs = append(errs, fmt.Errorf("%w: policies[%d]: replicas %s in replicated mode: every object of a "+
-				"Replicated database is on every replica", ErrInvalid, i, p.Replicas))
-		}
-		for _, k := range p.Match.Kind {
-			if !slices.Contains(project.Kinds, k) {
-				errs = append(errs, fmt.Errorf("%w: policies[%d]: unknown kind %q (known: %s)", ErrInvalid, i, k,
-					strings.Join(project.Kinds, ", ")))
-			}
-		}
-		for _, e := range p.Match.Engine {
-			if _, err := path.Match(e, ""); err != nil {
-				errs = append(errs, fmt.Errorf("%w: policies[%d]: engine pattern %q: %w", ErrInvalid, i, e, err))
-			}
-		}
-		for _, r := range p.Allow {
-			switch {
-			case rules.IsProjectError(r):
-				errs = append(errs, fmt.Errorf("%w: policies[%d]: allow: %s is a project error, it cannot be allowed",
-					ErrInvalid, i, r))
-			case !rules.IsRule(r):
-				errs = append(errs, fmt.Errorf("%w: policies[%d]: allow: unknown rule %q", ErrInvalid, i, r))
-			}
-		}
-	}
-
-	return errs
 }
 
 // BuiltinRules are the names of the rules a project may set: the static rules, the

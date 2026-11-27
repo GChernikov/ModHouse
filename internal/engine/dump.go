@@ -143,7 +143,12 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			collect = append(collect, t.Name)
 		}
 	}
-	classes := g.Classes(e.opts.classes)
+	cc := e.opts.classes
+	cc.Opaque = make(map[string]bool)
+	for name := range g.Objects {
+		cc.Opaque[name] = m.IsOpaque(name)
+	}
+	classes := g.Classes(cc)
 	raw, err := ddl.Collect(ctx, e.db, collect)
 	if err != nil {
 		return err
@@ -176,7 +181,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			f.Path = path.Join(path.Dir(m.SchemaPath(old)), f.Path)
 		}
 		lo.File = f.Path
-		cluster := e.dumpCluster(f.Kind, t.Engine)
+		cluster := e.dumpCluster(m, t.Name, f.Kind, t.Engine)
 		var (
 			old project.LockObject
 			ok  bool
@@ -245,12 +250,12 @@ func (e *Engine) serverReplicaDefaults(ctx context.Context) (server.ReplicaDefau
 	return server.ReplicaDefault{}, err
 }
 
-// dumpCluster is the cluster a dumped CREATE of the kind and engine gets ON CLUSTER for:
-// "" on a single node, in a Replicated database and for objects a policy allows
-// on_cluster for.
-func (e *Engine) dumpCluster(kind, engine string) string {
+// dumpCluster is the cluster a dumped CREATE of the object of module m gets ON CLUSTER
+// for: "" on a single node, in a Replicated database and for objects allowed on_cluster
+// (a refreshable view, allow in objects of module.yaml).
+func (e *Engine) dumpCluster(m *Module, name, kind, engine string) string {
 	if c := e.opts.topology.OnCluster(); c != "" &&
-		!project.Apply(e.opts.policies, kind, engine, "").Allows(project.RuleOnCluster) {
+		!project.EffectOf(m, name, kind, engine, "", e.opts.topology.Replicated).Allows(project.RuleOnCluster) {
 		return c
 	}
 

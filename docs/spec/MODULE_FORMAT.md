@@ -51,7 +51,13 @@ name: reports            # string; default: directory name; must be unique in th
 depends_on: [core]       # list of module names; default: []
 prefix: ""               # string; default: "" (no prefix rule)
 exposes: [orders_v]      # objects other modules may depend on; default: every object
-layer: core              # a layer of modhouse.yaml layers.order; default: none
+objects:                 # what is special about objects of the module; default: nothing
+  fct_all_orders:        # an object name, or a path.Match pattern of names
+    allow: {single_writer: "two sources unioned on purpose"}   # rule: reason
+  rmv_local_*:
+    replicas: one_per_shard   # all | one | one_per_shard (cluster topology)
+  dict_by_name:
+    opaque: true         # references schema refresh cannot see: not refused, an initiator
 ```
 
 | Field | Rules |
@@ -60,7 +66,7 @@ layer: core              # a layer of modhouse.yaml layers.order; default: none
 | `depends_on` | unknown module → error; cycles → error |
 | `prefix` | if non-empty, every object declared in `schema/` must start with it (rule `module_prefix`) |
 | `exposes` | the objects other modules may depend on (read, look up, or use as the source of a view or a dictionary); without the key every object is exposed. `modhouse test` fails an object of another module that depends on one not listed (`module_dependencies`). `exposes: []` closes the module: it may depend on others, no module may depend on it. A listed name that is not an object of the module, and a `depends_on` of a closed module, are violations of rule `module_visibility`. Not the public layers of `modhouse.yaml` (`layers.public`: what applications read) |
-| `layer` | the layer of the module's objects whose names have no layer prefix (CONFIG.md, `layers`; rule `layer_order`); a layer not in `layers.order` → violation |
+| `objects` | per object name or pattern (path.Match on the names of the module's objects, the module prefix included): `allow` — the rules not checked on the object, each with its reason (also on the statements of migrations about it); `replicas` — where it exists in cluster topology, over the default (below); `opaque` — its references are not all visible to `schema refresh` (a computed dictionary name, a `Merge` regex, `remote()`): not refused, an initiator. The entries matching an object add up; two that place it differently, an entry matching no object, an unknown rule, a project error, a rule without a reason and a placement in a Replicated database are violations of the project error `module_objects`. `lint` lists the allowed rules of every module in a note |
 
 Unknown keys that do not start with `x-` → error (as in `modhouse.yaml`). Conditions for
 taking over a database managed by another tool belong in `adopt.preconditions`
@@ -79,11 +85,14 @@ the reference for `verify` and `check consistency`.
 `schema/` is flat or has subfolders of any depth (hidden folders, starting with `.`, are
 skipped). Folders are for people — navigation, ownership — and never define order:
 moving a file between folders does not change the object (identity is the object name).
-A folder may select its objects for a policy (`match.folder`, CONFIG.md); a
-folder without an entry is navigation only. The order of an install comes from
-`schema.lock` (below).
+A folder says two things of what is below it: its name is a **tag** (`--skip-tag`,
+below), and a folder named like a layer of `layers.order` gives its **layer**
+(`schema/core/…`, CONFIG.md, "Layers"; a layer folder inside another is a violation of
+`layer_order`). The order of an install comes from `schema.lock` (below). `schema
+refresh` keeps the file of a changed object where it is, writes a renamed object next to
+its old file and a new one at the root of `schema/`.
 
-### Kinds, policies and tags
+### Kinds, placement and tags
 
 The kind of an object is what the server says: `table`, `view`, `mv`, `rmv`
 (refreshable materialized view), `dict`, `function` (v0.2), `other` (any other `CREATE`:
@@ -91,36 +100,28 @@ The kind of an object is what the server says: `table`, `view`, `mv`, `rmv`
 records both in `schema.lock`; before a refresh (lint of a new file) they are read
 from the source.
 
-Policies select objects by kind and engine (CONFIG.md, `policies`) and give them:
+Built in, for every project:
 
-| Attribute | Meaning |
+| Objects | Effect |
 |---|---|
-| `tags` | free-form tags; used by `--skip-tag` |
-| `allow` | names of rules not checked on the object's file (rules that exist; not project errors) |
-| `replicas` | `all` (default), `one` or `one_per_shard`: where the object exists in cluster topology (`verify`) |
+| kind `rmv` | on one replica (`replicas: one`), created without `ON CLUSTER` (rule `on_cluster` allowed) |
+| tables of engine `Kafka`, `RabbitMQ`, `NATS`, `FileLog`, `S3Queue`, `AzureQueue` | tag `external` |
+| every object | a tag per folder of its schema file (`schema/partners/eu/t.sql`: `partners`, `eu`) |
 
-Default policies, which every project has (configured ones are added after them):
+An RMV is on one replica, so that it is not recomputed on every node; `verify` expects
+exactly **one copy in the cluster**, as `install` creates it. `replicas: one_per_shard` in
+`objects` of `module.yaml` is for an RMV that reads local tables: one copy on every shard
+(the shard of a replica is the row of `system.clusters` it marks `is_local`), placed so by
+its own DDL (e.g. `ON CLUSTER` of a cluster of one replica per shard). Which of the two
+is the author's design: modhouse does not guess it. In replicated topology (a
+`Replicated` database) every object is on every replica: no placement applies, and an
+RMV is not allowed `on_cluster` (CONFIG.md, "Replicated mode"); an `APPEND` RMV
+refreshes once per shard there.
 
-| Match | Effect |
-|---|---|
-| kind `rmv` | `replicas: one`, `allow: [on_cluster]` |
-| engine `Kafka`, `RabbitMQ`, `NATS`, `FileLog`, `S3Queue`, `AzureQueue` | `tags: [external]` |
-
-`rmv` defaults to `replicas: one`: RMVs are created without `ON CLUSTER` and run on a
-single replica, so that they are not recomputed on every node; `verify` expects exactly
-**one copy in the cluster**, as `install` creates it. `replicas: one_per_shard` is for an
-RMV that reads local tables: one copy on every shard (the shard of a replica is the row of
-`system.clusters` it marks `is_local`), placed so by its own DDL (e.g. `ON CLUSTER` of a
-cluster of one replica per shard). Which of the two is the author's design: modhouse does
-not guess it. In replicated topology (a `Replicated` database) every object is on every
-replica: no placement applies, and the RMV policy allows no `on_cluster` (CONFIG.md,
-"Replicated mode"); an `APPEND` RMV refreshes once per shard there.
-
-**Tags propagate along references:** `--skip-tag T` skips the objects tagged `T` (by a
-policy or a group) and every object that references a skipped one (`after` in
-`schema.lock`). An MV over a skipped Kafka table cannot exist anyway, so it needs no tag
-of its own; an MV writing into a skipped Kafka table is skipped with it. Policies never
-define order.
+**Tags propagate along references:** `--skip-tag T` skips the objects tagged `T` and
+every object that references a skipped one (`after` in `schema.lock`). An MV over a
+skipped Kafka table cannot exist anyway, so it needs no tag of its own; an MV writing
+into a skipped Kafka table is skipped with it. Tags and placement never define order.
 
 ### Schema files
 
@@ -141,14 +142,15 @@ define order.
   255 bytes — are refused by `file_object_name` and by `schema dump`.
 - Object names are unqualified (no `db.` prefix); objects are created in the connection
   database.
-- Objects of streaming engines are tagged `external` by the default policy; another
-  engine that connects to an external system (`MySQL`, `URL`, ...) is tagged by a policy
-  or a group when an environment must leave it out.
+- Tables of streaming engines are tagged `external` by their engine; a table of another
+  engine that connects to an external system (`MySQL`, `URL`, ...) is tagged by its
+  folder when an environment must leave it out (`schema/external/…`).
 - Cluster topology: every statement whose verb accepts `ON CLUSTER` (`CREATE`, `ALTER`,
   `DROP`, `RENAME`, `TRUNCATE`, `EXCHANGE`, `ATTACH`, `DETACH`, `OPTIMIZE`, `DELETE`,
   `UPDATE`, `UNDROP`, `SYSTEM`, `GRANT`, `REVOKE`, `KILL`, `BACKUP`, `RESTORE` — the list
   is pinned by a test against the server on every supported version) has an `ON CLUSTER
-  <name>` clause unless a policy allows `on_cluster` for the object (rule
+  <name>` clause unless `on_cluster` is allowed for the object (an RMV, or `objects` of
+  `module.yaml`; rule
   `on_cluster`, in schema files and migrations; a statement of a migration about
   such an object — of a schema file, or created by a migration — is not checked either). The
   commands of a refreshable view, `SYSTEM REFRESH | WAIT | STOP | START | CANCEL
@@ -376,7 +378,8 @@ INSERT INTO orders_daily SELECT … FROM orders;
 - It applies to the one statement after it: the violations of those rules on its lines
   are dropped. A violation of the file as a whole (a line of 0) is not.
 - Only in migrations: a schema file is rewritten by `schema refresh`, so a rule is
-  allowed there for a kind of object by `allow` of a policy (above).
+  allowed for a schema object by `allow` in `objects` of `module.yaml` (above), with
+  its reason too.
 - A malformed one — without rules or a reason, naming an unknown rule or a project
   error, before no statement, in a schema file — is a project error
   (`section_markers`).

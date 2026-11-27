@@ -64,8 +64,8 @@ func partialOnCluster(t *testing.T, env chtest.Env, compose, stopAt string, crea
 		"rmv.sql":    "CREATE MATERIALIZED VIEW IF NOT EXISTS rmv REFRESH EVERY 1 HOUR APPEND TO out AS SELECT count() AS n FROM src",
 	})
 	fsys["g/migrations/20260101000000_init.sql"] = file("-- +goose Up\nSELECT 1;\n")
-	graph := engine.WithGraph(engine.GraphConfig{Opaque: []string{"a_tail"}})
-	fsys = shopLocks(t, env, fsys, graph)
+	fsys["g/module.yaml"] = file("objects:\n  a_tail: {opaque: true}\n")
+	fsys = shopLocks(t, env, fsys)
 
 	db := chtest.Database(t, env)
 	stopped := false
@@ -78,7 +78,7 @@ func partialOnCluster(t *testing.T, env chtest.Env, compose, stopAt string, crea
 		Cluster: "{cluster}", InsertQuorum: 2, Settings: map[string]string{"distributed_ddl_task_timeout": "5"},
 	})
 	eng := func(opts ...engine.Option) *engine.Engine {
-		return testEngine(t, env, db, fsys, append([]engine.Option{graph, topology}, opts...)...)
+		return testEngine(t, env, db, fsys, append([]engine.Option{topology}, opts...)...)
 	}
 
 	_, err := eng(engine.WithLogger(slog.New(stop))).Install(ctx)

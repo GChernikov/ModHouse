@@ -66,7 +66,7 @@ func allowProblem(a sqlfile.Allow, schema, attached bool) string {
 	switch {
 	case schema:
 		return "an exception goes on a statement of a migration: schema refresh rewrites a schema file; " +
-			"allow the rule for the object by a policy (allow: [<rule>])"
+			"allow the rule for the object in objects of module.yaml ({<object>: {allow: {<rule>: <reason>}}})"
 	case len(a.Rules) == 0:
 		return "an exception without rules: " + form
 	case a.Reason == "":
@@ -210,7 +210,7 @@ func (c *Context) onClusterExempt() map[string]bool {
 				if cr, ok := sqlfile.ParseCreate(s); ok {
 					k, engine := sqlfile.Source(cr, s.Text())
 					exempt[cr.Name] = exempt[cr.Name] ||
-						project.Apply(c.Policies, k, engine, "").Allows(project.RuleOnCluster)
+						project.EffectOf(m, cr.Name, k, engine, "", c.Replicated).Allows(project.RuleOnCluster)
 				}
 			}
 		}

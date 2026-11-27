@@ -82,18 +82,6 @@ state:                   # the state tables modhouse_versions and modhouse_lock 
 
 modules_dir: string      # default "modules"
 
-policies:                # optional; added after the defaults of MODULE_FORMAT.md
-  - match:               # an empty list matches everything
-      kind: [string]     # table, view, mv, rmv, dict, function, other
-      engine: [string]   # engine name patterns (path.Match), e.g. "*MergeTree"
-      folder: [string]   # folders of schema/ (relative to schema/ of every module,
-                         # subfolders included); objects without a file match no folder
-    tags: [string]       # for --skip-tag; propagate to what references the object
-    allow: [string]      # rules not checked on the object's file (not project errors)
-    replicas: all | one | one_per_shard  # where the object exists in cluster topology;
-                         # one: one copy in the cluster; last match wins; only all
-                         # in replicated mode
-
 naming:                  # optional; rule naming: patterns (path.Match) of the names, checked
                          # after the module prefix; an empty pattern drops one of the standard
   standard: string       # built-in set: recommended (view v_*,
@@ -119,7 +107,7 @@ layers:                  # optional; rule layer_order and the model checks (noth
   require: bool          # default false; true: an object without a layer is a violation
   public: [string]       # layers read from outside (public_contract, public_documented,
                          # public_tested; unread_objects skips them)
-  external:              # objects of other databases (path.Match on db.name) → layer;
+  other_databases:       # objects of other databases (path.Match on db.name) → layer;
     <pattern>: string    # default: the first layer
 
 rules:                   # optional; per rule: its level, and its parameters if it has some
@@ -185,8 +173,6 @@ graph:                   # the object graph of schema refresh (DESIGN.md, "Order
   streaming_engines: [string]  # added to the default list: lazy streaming engines (read
                                # only once an MV is attached; the MV is an initiator).
                                # Default: Kafka, RabbitMQ, NATS, FileLog, S3Queue, AzureQueue
-  opaque: [string]       # objects whose references schema refresh cannot see (computed
-                         # dictionary name, Merge, remote()): not refused, initiators
 
 lock:                    # v0.1
   enabled: auto|bool     # default auto: on for cluster topology, off for single
@@ -231,7 +217,7 @@ Two kinds of checks (docs/DESIGN.md, "Validation rules"):
   modules and their dependencies are checked. They are `section_markers`,
   `unclosed_quote_or_comment`, `module_graph`, `schema_lock`, `migration_names`,
   `unique_versions`, `migration_aliases`, `file_object_name`, `module_prefix`,
-  `variables`, `unique_object_names` and `no_set` (MODULE_FORMAT.md).
+  `variables`, `unique_object_names`, `no_set` and `module_objects` (MODULE_FORMAT.md).
 - **Rules**: everything else. Each has one setting, its `level`: `error` fails
   `lint` and `check` (exit 2), `warning` is reported and does not fail them,
   `disabled` turns it off (not `off`: YAML 1.1 tools read it as `false`). Rules never
@@ -258,34 +244,44 @@ warnings of `check consistency`, and the module stays consistent. `destructive_c
 `lint --base-ref` (and `modhouse check`). A rule name that is not built in,
 a level other than the three and a key other than `level` and the rule's parameters are
 config errors; `enabled` is refused with the hint to use `level`. A rule is not
-checked where an exception says so: `allow` of a policy for a kind of object, or
-`-- +modhouse allow <rule>: <reason>` on a statement of a migration (MODULE_FORMAT.md,
-"Exceptions"); a rule name there that does not exist, or a project error, is an error.
+checked where an exception says so: `allow` of an object in `objects` of its
+`module.yaml`, or `-- +modhouse allow <rule>: <reason>` on a statement of a migration
+(MODULE_FORMAT.md, "Exceptions"); a rule name there that does not exist, or a project
+error, is an error. modhouse.yaml names no object and no module: what is special about
+an object is said by its module.
 
 **Layers** (`layers`, docs/research/DWH_LAYERS.md). The layer of an object comes from
-what the server told `schema refresh` (`schema.lock`) and from its name:
+what the server told `schema refresh` (`schema.lock`) and from its **hint**: the layer
+prefix of its name, read after the module prefix and the literal prefix of its kind's
+naming pattern (`v_stg_orders` → `stg_`, `mv_raw_orders` → `raw_`), else a folder of
+its schema file named like a layer (`schema/core/…`, `schema/core/orders/…`):
 
 1. its **role**: a **source** — a table of a streaming engine (the defaults and
    `graph.streaming_engines`) or of an integration engine (MySQL, PostgreSQL, MongoDB,
    Redis, SQLite, JDBC, ODBC, S3, URL, File, HDFS, AzureBlobStorage, GCS, Hive, Hudi,
    Iceberg*, DeltaLake*, …) that no view writes into, or a dictionary without a `source`
-   reference into the database — takes the layer of its layer prefix, else the first
-   layer; a **sink** (such a table a view writes into: a Kafka producer, an export to S3)
-   and a **pass-through** (`Null`, `Buffer`) take the layer of their prefix, else of their
-   writer's name, else of their module; such a table written by a view whose target the
+   reference into the database — takes the layer of its hint, else the first layer; a
+   **sink** (such a table a view writes into: a Kafka producer, an export to S3) and a
+   **pass-through** (`Null`, `Buffer`) take the layer of their hint, else of their
+   writer's hint; such a table written by a view whose target the
    server did not confirm (before ClickHouse 26.8, a source the probe cannot insert into)
    is laid out the same way, and the checks of streams skip it with a note;
 2. a materialized view or RMV: the layer of its confirmed `TO` target (the view is the
    arrow into it), its own when the target is a sink or a pass-through or not confirmed;
-3. otherwise: the layer of its layer prefix, read after the module prefix and the
-   literal prefix of its kind's naming pattern (`v_stg_orders` → `stg_`, `mv_raw_orders`
-   → `raw_`), else the layer of its module (`module.yaml` `layer`), else none.
+3. otherwise: the layer of its hint, else none.
+
+A hint that says another layer than the object gets — a name prefix and a folder that
+disagree, a view whose prefix or folder is not the layer of its target — and a layer
+folder inside another are violations of `layer_order`: the name and the place promise a
+layer, the rule holds them to it. A file `schema refresh` writes for a new object goes
+to the root of `schema/`; one without a layer prefix gets its layer when it is moved
+into the folder of one.
 
 `layer_order` (disabled by default, nothing without `layers`): an object reads only the layers
 `reads` allows its own — by default its own and every earlier one in `order`. Its reads
 are the references of `schema.lock` the server confirmed of kind `ref`, `fires_on`,
 `dict`, `join_get`, `source`, `depends_on`, a table function (`table_functions`; the
-first layer) and an object of another database (`external`); a reference to its own `TO`
+first layer) and an object of another database (`other_databases`); a reference to its own `TO`
 target is not a read (an incremental view reads what it wrote). References the server
 did not confirm are skipped and named in a note of `lint`. An object without a layer
 is not checked, or a violation with `require: true`.
@@ -298,8 +294,8 @@ may come from env: `aggregate_target: "${MODHOUSE_MODEL_CHECKS}"`). They read `s
 |---|---|---|
 | `aggregate_target` | an MV whose outer query aggregates (`aggregates` of the lock) writes into an aggregating engine, or into a `*ReplacingMergeTree` when it only picks rows (`picks_rows`: the latest state per key, deduplication); RMVs, sinks, pass-throughs and Distributed targets are not checked | `engines`: added to `*AggregatingMergeTree`, `*SummingMergeTree` |
 | `stream_consumed` | a stream that is a source is read by a materialized view | — |
-| `single_writer` | a table (not a sink or pass-through) is the target of at most one view; a deliberate union is allowed by a policy. With `scope: raw` only a raw table: written by a view over a stream, it is written by no other view | `scope`: `all` or `raw` (`all`) |
-| `unread_objects` | a table or dictionary of a layer before the last and not public, not a source, sink or pass-through, is read by something of the project (a confirmed reference; the destination of a `Distributed` or `Buffer` table is read through it); needs a lock in every module | `external`: name patterns read from outside (the application) |
+| `single_writer` | a table (not a sink or pass-through) is the target of at most one view; a deliberate union is allowed in `objects` of its module. With `scope: raw` only a raw table: written by a view over a stream, it is written by no other view | `scope`: `all` or `raw` (`all`) |
+| `unread_objects` | a table or dictionary of a layer before the last and not public, not a source, sink or pass-through, is read by something of the project (a confirmed reference; the destination of a `Distributed` or `Buffer` table is read through it); needs a lock in every module; an object read from outside (the application) is allowed in `objects` of its module | — |
 | `stream_errors` | a stream that is a source sets its error mode (`kafka_handle_error_mode`, `rabbitmq_handle_error_mode`, `nats_handle_error_mode`, `handle_error_mode` of FileLog) to anything but `default`, or a number of broken messages to skip (`kafka_skip_broken_messages`, `rabbitmq_skip_broken_messages`, `nats_skip_broken_messages`) other than 0; in mode `stream` a bad message reaches every view as a row of defaults with the error in `_error`, so each view of the stream reads `_error` (e.g. `WHERE _error = ''`) | `engines` (`Kafka`, `RabbitMQ`, `NATS`, `FileLog`) |
 | `public_documented` | a table, view or dictionary of a public layer has a `COMMENT`, and each of its columns too | `columns` (`true`) |
 | `public_tested` | a table, view or dictionary of a public layer has a contract (`tests/contracts/<object>.csv`) | — |
@@ -362,9 +358,9 @@ and the other modes on a `Replicated` database.
   every statement that has it, and modhouse sends none. A `Replicated*MergeTree` is
   written without Keeper arguments, the database chooses the path; preflight refuses
   arguments while `database_replicated_allow_replicated_engine_arguments` is 0.
-- **Every object on every replica.** No placement applies: the default policy of
-  refreshable views places nothing, and `replicas: one` or `one_per_shard` is a config
-  error. An `APPEND` refreshable view refreshes once per shard; one without `APPEND` is
+- **Every object on every replica.** No placement applies: a refreshable view is
+  not placed on one replica, and `replicas: one` or `one_per_shard` in `objects` of a
+  module is a violation of `module_objects`. An `APPEND` refreshable view refreshes once per shard; one without `APPEND` is
   refused by preflight in a database of more than one shard (every shard exchanges the
   target through the log of the whole database, and the rows are lost).
 - **One journal for every shard.** The state tables keep the Keeper path of
@@ -406,10 +402,9 @@ topology:
 state:
   insert_quorum: 2
 
-# Kafka tables are tagged external by the default policy, the MVs over and into them
-# through their references; the URL tables of partners/ are tagged too.
-policies:
-  - {match: {folder: [partners]}, tags: [external]}
+# Kafka tables are tagged external by their engine, the MVs over and into them through
+# their references; the URL tables in schema/partners/ of a module are tagged partners
+# by their folder: --skip-tag partners leaves them out.
 
 vars:
   KAFKA_BROKER_LIST: "${KAFKA_BROKER_LIST}"

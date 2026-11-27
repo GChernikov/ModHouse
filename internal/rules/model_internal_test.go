@@ -7,9 +7,9 @@ import (
 	"github.com/gchernikov/modhouse/internal/project"
 )
 
-// The layer of an object by its role and name: a source and a sink by the layer prefix
-// of their name (else the first layer, the layer of their module), read after the
-// literal prefix of the naming pattern of their kind.
+// The layer of an object by its role and its hints: a source and a sink by the layer
+// prefix of their name or the folder of their file (else the first layer, none), the
+// prefix read after the literal prefix of the naming pattern of their kind.
 func TestLayerOf(t *testing.T) {
 	c := &Context{
 		Layers: project.Layers{
@@ -17,18 +17,21 @@ func TestLayerOf(t *testing.T) {
 		},
 		Naming: project.Naming{Kinds: map[string]string{kind.View: "v_*"}},
 	}
-	core := &project.Module{Name: "core", Layer: "core"}
+	core := &project.Module{Name: "core"}
 	m := &model{nodes: map[string]*node{}, writers: map[string][]string{}, maybe: map[string][]string{}}
 	for _, tc := range []struct {
 		n    node
 		want string
 	}{
 		{node{name: "raw_events", kind: kind.Table, role: roleSource}, "raw"},
-		{node{name: "events", kind: kind.Table, role: roleSource}, project.LayerSource},
-		{node{name: "raw_out", kind: kind.Table, role: roleSink}, "raw"},
-		{node{name: "out", kind: kind.Table, role: roleSink}, "core"},
+		{node{name: "events", kind: kind.Table, role: roleSource, rel: "kafka/events.sql"}, project.LayerSource},
+		{node{name: "events", kind: kind.Table, role: roleSource, rel: "raw/events.sql"}, "raw"},
+		{node{name: "raw_out", kind: kind.Table, role: roleSink, rel: "core/raw_out.sql"}, "raw"},
+		{node{name: "out", kind: kind.Table, role: roleSink, rel: "core/out.sql"}, "core"},
+		{node{name: "out", kind: kind.Table, role: roleSink}, ""},
 		{node{name: "v_raw_x", kind: kind.View}, "raw"},
-		{node{name: "v_x", kind: kind.View}, "core"},
+		{node{name: "v_x", kind: kind.View, rel: "core/sub/v_x.sql"}, "core"},
+		{node{name: "v_x", kind: kind.View, rel: "v_x.sql"}, ""},
 	} {
 		n := tc.n
 		n.module = core

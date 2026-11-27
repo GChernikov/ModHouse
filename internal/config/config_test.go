@@ -9,11 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/gchernikov/modhouse/internal/config"
-	"github.com/gchernikov/modhouse/internal/engine"
 	"github.com/gchernikov/modhouse/internal/project"
 )
 
@@ -41,9 +39,6 @@ vars:
   PORT: "${PORT}"
 lock: {enabled: "${LOCK}", timeout: 10m}
 install: {parallel: "${PAR}"}
-policies:
-  - {match: {kind: [table], engine: ["*MergeTree"]}, tags: [storage]}
-  - {match: {folder: [kafka]}, tags: [external]}
 x-wrapper:
   url: "${CH_HOST}"
 `
@@ -73,9 +68,8 @@ x-wrapper:
 	if v := c.Connection.Settings["max_execution_time"]; v != "a: b #c" {
 		t.Fatalf("value with YAML syntax: %q", v)
 	}
-	if p := c.Policies[0]; p.Match.Engine[0] != "*MergeTree" || p.Tags[0] != "storage" ||
-		c.Policies[1].Match.Folder[0] != "kafka" || *c.State.InsertQuorum != 2 {
-		t.Fatalf("policies %+v state %+v", c.Policies, c.State)
+	if *c.State.InsertQuorum != 2 {
+		t.Fatalf("state %+v", c.State)
 	}
 }
 
@@ -87,28 +81,17 @@ func TestParseErrors(t *testing.T) {
 		"cluster without name": {
 			"topology: {mode: cluster}", "topology.cluster",
 		},
-		"bad mode":   {"topology: {mode: sharded}", "single, cluster or replicated"},
-		"no cluster": {"topology: {mode: replicated}", "topology.cluster is required in replicated mode"},
-		"placement": {
-			"topology: {mode: replicated, cluster: c}\npolicies: [{match: {kind: [rmv]}, replicas: one}]",
-			"every object of a Replicated database is on every replica",
-		},
-		"placement per shard": {
-			"topology: {mode: replicated, cluster: c}\npolicies: [{match: {kind: [rmv]}, replicas: one_per_shard}]",
-			"every object of a Replicated database is on every replica",
-		},
+		"bad mode":        {"topology: {mode: sharded}", "single, cluster or replicated"},
+		"no cluster":      {"topology: {mode: replicated}", "topology.cluster is required in replicated mode"},
 		"bad lock":        {"lock: {enabled: sometimes}", "auto, true or false"},
 		"bad duration":    {"lock: {ttl: 5}", "invalid duration"},
 		"bad var":         {"vars: {lower: x}", "lower"},
 		"module sets":     {"module_sets: {all: [a]}", "module_sets"},
 		"parallel":        {"install: {parallel: -1}", "install.parallel"},
 		"hosts":           {"connection: {hosts: [h]}", "hosts"},
-		"bad replicas":    {"policies: [{match: {kind: [rmv]}, replicas: two}]", "replicas"},
-		"bad kind":        {"policies: [{match: {kind: [source]}, tags: [x]}]", `unknown kind "source"`},
-		"bad engine":      {"policies: [{match: {engine: ['[']}, tags: [x]}]", "engine pattern"},
-		"allow typo":      {"policies: [{match: {kind: [view]}, allow: [on_clustr]}]", `allow: unknown rule "on_clustr"`},
-		"allow error":     {"policies: [{match: {kind: [view]}, allow: [no_set]}]", "no_set is a project error"},
-		"exempt":          {"policies: [{match: {kind: [view]}, exempt: [on_cluster]}]", "exempt"},
+		"policies":        {"policies: [{match: {kind: [rmv]}, replicas: one}]", "policies"},
+		"graph opaque":    {"graph: {opaque: [d]}", "opaque"},
+		"layers external": {"layers: {standard: recommended, external: {'a.*': raw}}", "external"},
 		"naming standard": {"naming: {standard: acme}", `unknown standard "acme"`},
 		"naming kind":     {"naming: {kinds: {source: 's_*'}}", `naming.kinds: unknown key "source"`},
 		"naming role":     {"naming: {roles: {sink: 's_*'}}", `naming.roles: unknown key "sink"`},
@@ -235,14 +218,10 @@ func TestPasswordOfDSN(t *testing.T) {
 	}
 }
 
-// Placements of one replica are accepted on a cluster; on every replica in replicated
-// mode. {engine} is accepted in roles.stream.
+// {engine} is accepted in roles.stream.
 func TestAccepted(t *testing.T) {
 	for _, data := range []string{
 		"naming: {roles: {stream: '{engine}_*'}}",
-		"topology: {mode: cluster, cluster: c}\npolicies: [{match: {kind: [rmv]}, replicas: one}]",
-		"topology: {mode: cluster, cluster: c}\npolicies: [{match: {kind: [rmv]}, replicas: one_per_shard}]",
-		"topology: {mode: replicated, cluster: c}\npolicies: [{match: {kind: [rmv]}, replicas: all}]",
 	} {
 		if _, err := config.Parse([]byte(data), env(nil)); err != nil {
 			t.Errorf("%s: %v", data, err)
@@ -315,45 +294,6 @@ func TestHTTPDSNRefused(t *testing.T) {
 	}
 }
 
-// TestOptionsCarryPolicies: policies of the config reach the engine; an allowed rule is
-// not applied to the files of the objects the policy matches, and only to them.
-func TestOptionsCarryPolicies(t *testing.T) {
-	fsys := fstest.MapFS{
-		"core/schema/t.sql": &fstest.MapFile{Data: []byte("CREATE TABLE t (a UInt8) ENGINE = Memory")},
-		"core/schema/m.sql": &fstest.MapFile{Data: []byte("CREATE TABLE m (a UInt8) ENGINE = MergeTree ORDER BY a")},
-	}
-	violations := func(yaml string) []string {
-		t.Helper()
-		c, err := config.Parse([]byte(yaml), env(nil))
-		if err != nil {
-			t.Fatal(err)
-		}
-		eng, err := engine.New(nil, fsys, c.Options()...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rep, err := eng.Lint(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for _, v := range rep.Violations {
-			if v.Rule == "idempotent_ddl" {
-				out = append(out, v.Path)
-			}
-		}
-
-		return out
-	}
-	if got := violations("connection: {dsn: x}\n"); strings.Join(got, " ") != "core/schema/m.sql core/schema/t.sql" {
-		t.Fatalf("without the policy: %v", got)
-	}
-	got := violations("connection: {dsn: x}\npolicies:\n  - match: {engine: [Memory]}\n    allow: [idempotent_ddl]\n")
-	if strings.Join(got, " ") != "core/schema/m.sql" {
-		t.Fatalf("with the policy: %v", got)
-	}
-}
-
 // The layers: a standard with its order, prefixes and reads overridden per layer, the
 // layers named checked against the order.
 func TestLayers(t *testing.T) {
@@ -362,7 +302,7 @@ layers:
   standard: recommended
   prefixes: {core: [fact_]}
   reads: {mart: [core, mart]}
-  external: {"shared.*": raw}
+  other_databases: {"shared.*": raw}
   require: true
 `), env(nil))
 	if err != nil {
@@ -374,10 +314,10 @@ layers:
 		Prefixes: map[string][]string{
 			"raw": {"raw_"}, "staging": {"stg_"}, "core": {"fact_"}, "mart": {"mart_"},
 		},
-		Reads:    map[string][]string{"mart": {"core", "mart"}},
-		Require:  true,
-		Public:   []string{"mart"},
-		External: map[string]string{"shared.*": "raw"},
+		Reads:          map[string][]string{"mart": {"core", "mart"}},
+		Require:        true,
+		Public:         []string{"mart"},
+		OtherDatabases: map[string]string{"shared.*": "raw"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got  %+v\nwant %+v", got, want)

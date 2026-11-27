@@ -117,7 +117,7 @@ func (r streamConsumed) Check(c *Context) []Violation {
 }
 
 // singleWriter: a table is the target of at most one materialized view; a table that
-// several views write into on purpose (a union) is allowed by a policy (allow: [single_writer]). With scope raw
+// several views write into on purpose (a union) is allowed in objects of module.yaml. With scope raw
 // only a raw table is checked (the target of a view over a stream): it is written only
 // by its views over streams, as another writer mixes landing data with derived rows.
 type singleWriter struct{}
@@ -145,7 +145,7 @@ func (r singleWriter) Check(c *Context) []Violation {
 	for _, n := range m.sorted() {
 		if ws := m.writers[n.name]; len(ws) > 1 && n.role == "" {
 			out = append(out, n.violation(fmt.Sprintf("%s is written by %d views (%s): if it is a union on purpose, "+
-				"allow single_writer for it by a policy", n.name, len(ws), strings.Join(ws, ", "))))
+				"allow single_writer for it in objects of module.yaml", n.name, len(ws), strings.Join(ws, ", "))))
 		}
 	}
 
@@ -193,17 +193,14 @@ func (r singleWriter) raw(c *Context, m *model) []Violation {
 
 // unreadObjects: a table or a dictionary of a layer before the last and not public is
 // read by something of the project (a confirmed reference): a dead end is a forgotten
-// object or a missing reader. Objects read from outside (the application) are listed in
-// external; sources (stream_consumed), sinks and pass-throughs are not checked. The
+// object or a missing reader. An object read from outside (the application) is allowed
+// in objects of its module.yaml; sources (stream_consumed), sinks and pass-throughs are
+// not checked. The
 // destination of a Distributed or Buffer table (engine) is read through it. Needs a
 // schema.lock in every module with schema files.
 type unreadObjects struct{}
 
 func (unreadObjects) Name() string { return "unread_objects" }
-
-func (unreadObjects) Params() map[string]ParamKind {
-	return map[string]ParamKind{"external": ParamList}
-}
 
 func (r unreadObjects) Check(c *Context) []Violation {
 	ls := c.Layers
@@ -217,7 +214,6 @@ func (r unreadObjects) Check(c *Context) []Violation {
 			return nil
 		}
 	}
-	external := c.list(r.Name(), "external", nil)
 	mod := c.Model()
 	read, mentioned := make(map[string]bool), make(map[string]bool)
 	for _, n := range mod.nodes {
@@ -238,7 +234,7 @@ func (r unreadObjects) Check(c *Context) []Violation {
 		switch {
 		case n.kind != kind.Table && n.kind != kind.Dict,
 			n.layer == "" || n.layer == last || ls.IsPublic(n.layer),
-			n.role != "", read[n.name], matchesAny(external, n.name):
+			n.role != "", read[n.name]:
 			continue
 		case mentioned[n.name]:
 			skipped = append(skipped, n.name)
@@ -246,7 +242,8 @@ func (r unreadObjects) Check(c *Context) []Violation {
 			continue
 		}
 		out = append(out, n.violation(fmt.Sprintf("%s %s (layer %s) is read by nothing in the project: drop it, "+
-			"or list it in rules.unread_objects.external if something outside reads it", n.kind, n.name, n.layer)))
+			"or, if something outside reads it, allow it in objects of module.yaml: "+
+			"{%s: {allow: {unread_objects: <reason>}}}", n.kind, n.name, n.layer, n.name)))
 	}
 	if len(skipped) > 0 {
 		c.Note(r.Name(), "not checked, referenced only in ways the server did not confirm: "+

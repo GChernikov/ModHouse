@@ -51,9 +51,10 @@ the module prefix `reports__` (module, two underscores, kind), as recommended in
 [POLICY.md](../../docs/guides/POLICY.md#naming): without phase folders the name is
 what tells a view from a table.
 
-The modules are layers of a DWH (`layers: {standard: recommended}` in `modhouse.yaml`):
-`kafka_orders` is a source by its engine, `mv_raw_orders` writes the raw layer, shop is
-core and reports a mart (`layer:` in `module.yaml`). Rule `layer_order` checks that
+The objects are in layers of a DWH (`layers: {standard: recommended}` in
+`modhouse.yaml`): `kafka_orders` is a source by its engine, `mv_raw_orders` writes the raw
+layer, the folder of a file gives the layer of the others (`schema/raw/`, `schema/core/`
+of shop, `schema/mart/` of reports). Rule `layer_order` checks that
 nothing reads a later layer, and six model checks are on (`rules:`), by what the server
 confirmed when `schema refresh` wrote `schema.lock`.
 
@@ -61,15 +62,16 @@ confirmed when `schema refresh` wrote `schema.lock`.
 modhouse.yaml                        connection, topology: cluster, vars, dump rules
 modules/
   shop/
-    schema/                         desired state, one object per file; kafka/ is a folder
-                                    for people, it does not change the order
+    schema/                         desired state, one object per file; core/ and raw/ give
+                                    the layer, kafka/ is a folder for people (and a tag)
     schema.lock                     kind, file, order class, references, canonical DDL (generated)
     migrations/                     changes after the module was installed
     tests/contracts/                columns of v_orders_enriched are a contract (CSV)
     tests/scenarios/enrichment/     given/ (JSONL, SQL), expect/ (queries and CSV results)
     tests/migrations/20260115100000/  a test of the migration: old orders get status new
   reports/
-    module.yaml                     depends_on: [shop], prefix: reports__, layer: mart
+    module.yaml                     depends_on: [shop], prefix: reports__
+    schema/mart/                    the mart layer
     …
 ```
 

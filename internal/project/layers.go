@@ -22,9 +22,9 @@ type Layers struct {
 	Require bool
 	// Public are the layers read from outside the DWH (contracts, comments, tests).
 	Public []string
-	// External maps patterns of objects of other databases (path.Match on db.name) to
-	// their layer; one without a pattern is a source.
-	External map[string]string
+	// OtherDatabases maps patterns of objects of other databases (path.Match on
+	// db.name) to their layer; one without a pattern is in the first layer.
+	OtherDatabases map[string]string
 }
 
 // Empty reports whether no layer is set.
@@ -69,11 +69,11 @@ func (l Layers) PrefixLayer(name string) string {
 	return layer
 }
 
-// ExternalLayer returns the layer of an object of another database (db.name) by the
-// patterns of External, the longest matching first; "" without one.
-func (l Layers) ExternalLayer(name string) string {
+// OtherDatabaseLayer returns the layer of an object of another database (db.name) by
+// the patterns of OtherDatabases, the longest matching first; "" without one.
+func (l Layers) OtherDatabaseLayer(name string) string {
 	layer, best := "", ""
-	for p, ly := range l.External {
+	for p, ly := range l.OtherDatabases {
 		if ok, _ := path.Match(p, name); ok && len(p) > len(best) {
 			layer, best = ly, p
 		}

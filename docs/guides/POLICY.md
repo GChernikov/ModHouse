@@ -63,7 +63,7 @@ that in CI, and the [workflow below](#changing-an-installed-module) keeps it tru
   `allow_rollback: true` run `rollback` / `reapply`. Without it the migration cannot
   be rolled back. Write a Down when the change is reversible without data loss.
 - **Cluster:** write `ON CLUSTER '{cluster}'` in every DDL statement, except for objects
-  that live on one replica (refreshable MVs, by the default policy). Rule `on_cluster` checks
+  that live on one replica (refreshable MVs, built in). Rule `on_cluster` checks
   schema files and migrations. `SYSTEM REFRESH | WAIT | STOP | START | CANCEL VIEW` has
   no `ON CLUSTER`: the server refuses it.
 
@@ -170,8 +170,11 @@ layers:
 The layer prefix follows the kind prefix: `v_stg_orders` (a staging view),
 `fct_orders` (tables have no kind prefix), `mv_fct_orders` (the view into it),
 `dict_dim_customers`, `raw_orders` and `mv_raw_orders`. A name without a layer prefix
-takes the layer of its module (`layer: core` in `module.yaml`): a project whose modules
-are its layers (core, reports, exports) needs no prefixes at all. Sources
+takes the layer of its folder: a file in `schema/core/` (or below it) is of layer core.
+A project whose modules are each one layer needs no prefixes at all, only the folder of
+the layer in every module. A prefix and a folder that say different layers, a view
+whose name or folder is not the layer of the table it writes into, and a layer folder
+inside another are violations: a name and a place promise a layer. Sources
 need neither: a Kafka table, a MySQL table or a dictionary over HTTP is a source by its
 engine, and a Kafka table a view writes into is a sink of the layer of its writer.
 
@@ -188,8 +191,8 @@ The **model checks** are disabled until turned on (CONFIG.md, "Rules"). Choose b
 |---|---|
 | streams (Kafka, NATS, …) | `stream_consumed`, `stream_errors`, `single_writer` with `scope: raw` |
 | aggregating MVs | `aggregate_target` |
-| tables several views write into | `single_writer` (allow a deliberate union by a policy) |
-| hand-made leftovers | `naming` (its `forbidden` patterns work without others), `unread_objects` (list what the application reads in `external`) |
+| tables several views write into | `single_writer` (allow a deliberate union in `objects` of the module) |
+| hand-made leftovers | `naming` (its `forbidden` patterns work without others), `unread_objects` (allow what the application reads in `objects` of its module) |
 | objects other teams read (`public` layers) | `public_contract` (in `modhouse check`), `public_documented`, `public_tested` |
 
 `public_contract` refuses a change that breaks readers of a public object — a column
@@ -207,7 +210,7 @@ Three boundaries, each with words of its own:
 | Boundary | Says | Words |
 |---|---|---|
 | Modules | who owns an object and which modules may depend on it | `depends_on`, `exposes`; rules `module_dependencies` (cases `dependencies/<object>`), `module_visibility`, `no_foreign_writes` |
-| Layers | the direction of the data: raw → core → mart | `layers`, `layer`; rule `layer_order` |
+| Layers | the direction of the data: raw → core → mart | `layers`, layer prefixes, layer folders; rule `layer_order` |
 | Public layers | what applications read: documented, tested, kept compatible | `layers.public`; rules `public_documented`, `public_tested`, `public_contract` |
 
 A module of reports may depend on `orders_v` of module `shop` (modules) only if `shop`

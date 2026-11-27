@@ -126,7 +126,7 @@ no module declares and objects in other databases are not checked. Parameterised
 and views that turn the analyzer off are checked like any other, on every version.
 Tables computed at query time (`merge()`, `remote()`, a dictionary name built by an
 expression) cannot be seen: `schema refresh` refuses them unless the object is declared
-opaque (`graph.opaque`), and the case of such an object is reported as `SKIP`
+opaque (`opaque: true` in `objects` of its module.yaml), and the case of such an object is reported as `SKIP`
 with the reason. Turn the check off with `rules: {module_dependencies: disabled}`, or keep it as a warning (`WARN`, not a failure) with `warning`.
 
 ## Consistency and schema.lock

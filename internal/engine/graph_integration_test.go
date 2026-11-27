@@ -87,7 +87,8 @@ func TestGraphRefusesUnseenReferences(t *testing.T) {
 		t.Errorf("%d problems, want 3:\n%s", len(got), strings.Join(got, "\n"))
 	}
 
-	d, err := refresh(t, env, fsys, engine.WithGraph(engine.GraphConfig{Opaque: []string{"v_dict", "v_remote", "t_merge"}}))
+	fsys["g/module.yaml"] = file("objects:\n  v_dict: {opaque: true}\n  v_remote: {opaque: true}\n  t_merge: {opaque: true}\n")
+	d, err := refresh(t, env, fsys)
 	if err != nil {
 		t.Fatal(err)
 	}
