@@ -836,6 +836,21 @@ a stream").
   tables twice, a Kafka table and its MV dropped and created without a broker, `MODIFY
   REFRESH` of an `APPEND` RMV in both directions; the result equals a fresh install.
 
+### Errors of a stream and JSONAsString (EX, 2026-11-27)
+
+Asked of 26.8 (single; the tests run on every release of the matrix):
+- **The error columns differ by engine.** In error mode `stream` `_error` and
+  `_raw_message` of Kafka are `String`; `_error` and `_raw_record` of FileLog are
+  `Nullable(String)`, `NULL` for a good message. So `WHERE _error = ''` drops every good
+  message of FileLog, and rule `stream_errors` advises `coalesce(_error, '') = ''`
+  (`TestStreamErrorColumns`: a Kafka table is created without a broker and `DESCRIBE …
+  SETTINGS describe_include_virtual_columns = 1` lists them; RabbitMQ and NATS connect
+  on `CREATE`, so they are not asked).
+- **`JSONAsString` matches braces only.** `{"c": }` is a good message; several objects in
+  one message, or an array of objects, are a row each; a text that is no object is an
+  error (`JSON object must begin with '{'`) with the text in `_raw_record`
+  (`TestStreamFacts`). A view that needs valid JSON checks it (`isValidJSON`).
+
 ### The rules of M0 (2026-11-24)
 
 Asked of 25.5 and 26.10 (`formatQuery`, `CREATE` in clickhouse-local, FileLog):
@@ -1347,3 +1362,5 @@ Read in the source on 2026-11-08; each one was a part of stage H10, which probed
 - The first release with `system.settings_changes.type`, the `tier` column, and
   `compatibility` over MergeTree settings.
 - Whether insert deduplication removes Kafka duplicates after a re-read (probably not).
+- What `_error` of Kafka holds for a good message: `String`, so not `NULL`; empty by the
+  documentation, not asked without a broker (EX). `coalesce(_error, '') = ''` holds for both.

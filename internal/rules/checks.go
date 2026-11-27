@@ -253,11 +253,13 @@ func (r unreadObjects) Check(c *Context) []Violation {
 	return out
 }
 
-// streamErrors: a stream that is a source handles bad messages (its engine's error mode
-// set to stream or a dead letter queue, or a number of broken messages to skip): with
-// the default, one bad message stops the consumer. In mode stream a bad message reaches
-// every view as a row of default values with the error in _error, so each view over the
-// stream reads _error (TestStreamFacts).
+// streamErrors: a stream that is a source handles bad messages by its engine's error mode
+// (stream or a dead letter queue): with the default, one bad message stops the consumer,
+// and a number of broken messages to skip drops them, kept nowhere. In mode stream a bad
+// message reaches every view as a row of default values with the error in _error, so each
+// view over the stream reads _error; _error is String of Kafka and Nullable(String) of
+// FileLog, empty or NULL for a good message, so the advice is coalesce (TestStreamFacts,
+// TestStreamErrorColumns).
 type streamErrors struct{}
 
 func (streamErrors) Name() string { return "stream_errors" }
@@ -309,14 +311,18 @@ func (r streamErrors) Check(c *Context) []Violation {
 			if vs := ignoringErrors(c.Model(), n); v == "stream" && len(vs) > 0 {
 				out = append(out, n.violation(fmt.Sprintf("stream %s sets %s = 'stream', and its view(s) %s "+
 					"do not read _error: each message it cannot parse reaches them as a row of default values; filter "+
-					"WHERE _error = '' and keep the errors with a view over _error", n.name, name,
+					"WHERE coalesce(_error, '') = '' and keep the errors with a view over _error", n.name, name,
 					strings.Join(vs, ", "))))
 			}
 
 			continue
 		}
 		if v, set := setting(n.lock.DDL, skipBroken[n.engine]); set && v != "0" {
-			continue // a bad message is skipped
+			out = append(out, n.violation(fmt.Sprintf("stream %s (engine %s) sets %s = %s: up to %s messages "+
+				"of a block it cannot parse are dropped and kept nowhere; set %s = 'stream' and keep the errors "+
+				"with a view over _error", n.name, n.engine, skipBroken[n.engine], v, v, name)))
+
+			continue
 		}
 		out = append(out, n.violation(fmt.Sprintf("stream %s (engine %s) does not set %s: one message it cannot "+
 			"parse stops its consumer; set it to 'stream' and keep the errors with a view over _error",

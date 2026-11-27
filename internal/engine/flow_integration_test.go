@@ -336,6 +336,36 @@ func TestStreamFacts(t *testing.T) {
 		}
 	})
 
+	// Rule stream_errors advises coalesce(_error, '') = '': _error of FileLog is NULL for a
+	// good message, so _error = '' drops it. JSONAsString only matches the braces: a
+	// message with an unbalanced inside is a good one, several objects or an array of them
+	// are a row each, a text that is no object is an error with the message in _raw_record.
+	t.Run("JSONAsString in error mode stream: _error NULL for a good message, braces only", func(t *testing.T) {
+		t.Parallel()
+		db := chtest.Database(t, env)
+		dir := backlogDir(t, db)
+		execOK(t, db, "INSERT INTO FUNCTION file('"+dir+"/1.jsonl', 'LineAsString') "+
+			`VALUES ('{"id":5}'), ('not json'), ('{"a":1}{"a":2}'), ('[{"b":1},{"b":2}]'), ('{"c": }')`)
+		execOK(t, db, "CREATE TABLE src (m String) ENGINE = FileLog('"+userFiles+dir+
+			"/', 'JSONAsString') SETTINGS handle_error_mode = 'stream'")
+		execOK(t, db, "CREATE TABLE t (m String, raw String, eq UInt8) ENGINE = MergeTree ORDER BY m")
+		execOK(t, db, "CREATE MATERIALIZED VIEW v TO t AS SELECT m, coalesce(_raw_record, '') AS raw, "+
+			"ifNull(_error = '', 0) AS eq FROM src WHERE coalesce(_error, '') = '' OR _raw_record != ''")
+		for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+			if chtest.Scalar[uint64](t, db, "SELECT count() FROM t") >= 7 {
+				break
+			}
+		}
+		got := chtest.Strings(t, db, "SELECT concat(m, '|', raw, '|', toString(eq)) FROM t ORDER BY m, raw")
+		want := []string{
+			"|not json|0", `{"a":1}||0`, `{"a":2}||0`, `{"b":1}||0`, `{"b":2}||0`, `{"c": }||0`,
+			`{"id":5}||0`,
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("rows %q, want %q", got, want)
+		}
+	})
+
 	t.Run("a stream starts with its first view; a view created later misses what it read", func(t *testing.T) {
 		t.Parallel()
 		db := stream(t)

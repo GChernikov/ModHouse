@@ -501,8 +501,8 @@ func TestNamingForbidden(t *testing.T) {
 	}
 }
 
-// TestStreamErrors: a stream handles bad messages by its error mode or by a number of
-// broken messages to skip (not 0); in mode stream each of its views reads _error.
+// TestStreamErrors: a stream handles bad messages by its error mode, not by a number of
+// broken messages to skip; in mode stream each of its views reads _error.
 func TestStreamErrors(t *testing.T) {
 	kafka := func(settings string) string {
 		return `"CREATE TABLE %s (` + "`id`" + ` UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'k:9092'` +
@@ -539,8 +539,9 @@ func TestStreamErrors(t *testing.T) {
 	for _, v := range vs {
 		got = append(got, path.Base(v.Path))
 	}
-	if want := []string{"k_mode.sql", "k_none.sql", "k_zero.sql"}; !reflect.DeepEqual(got, want) ||
-		!strings.Contains(vs[0].Message, "view(s) mv_bad do not read _error") {
+	if want := []string{"k_mode.sql", "k_none.sql", "k_skip.sql", "k_zero.sql"}; !reflect.DeepEqual(got, want) ||
+		!strings.Contains(vs[0].Message, "view(s) mv_bad do not read _error") ||
+		!strings.Contains(vs[2].Message, "up to 10 messages of a block it cannot parse are dropped") {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }

@@ -3,6 +3,8 @@
 package rules
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,5 +49,51 @@ func TestStreamSettingNames(t *testing.T) {
 	}
 	if !unknown("FileLog", "skip_broken_messages", "1") {
 		t.Error("FileLog has skip_broken_messages: add it to skipBroken")
+	}
+}
+
+// TestStreamErrorColumns: in error mode stream _error and _raw_message of Kafka are
+// String, empty for a good message; of FileLog they are Nullable(String), NULL for a good
+// one (TestStreamFacts). So rule stream_errors advises to coalesce _error with an empty
+// string. A Kafka table is created without a broker; RabbitMQ and NATS connect on CREATE.
+func TestStreamErrorColumns(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	db := chtest.Database(t, env)
+	if _, err := db.ExecContext(t.Context(), "CREATE TABLE k (m String) ENGINE = Kafka SETTINGS "+
+		"kafka_broker_list = 'k:9092', kafka_topic_list = 't', kafka_group_name = 'g', "+
+		"kafka_format = 'JSONAsString', kafka_handle_error_mode = 'stream'"); err != nil {
+		t.Fatal(err)
+	}
+	// DESCRIBE is no subquery: its rows (name, type, …) are read as they come.
+	rows, err := db.QueryContext(t.Context(), "DESCRIBE TABLE k SETTINGS describe_include_virtual_columns = 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols, err := rows.Columns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for rows.Next() {
+		var col, typ string
+		vals := make([]any, len(cols))
+		vals[0], vals[1] = &col, &typ
+		for i := 2; i < len(vals); i++ {
+			vals[i] = new(any)
+		}
+		if err := rows.Scan(vals...); err != nil {
+			t.Fatal(err)
+		}
+		if col == "_error" || col == "_raw_message" {
+			got = append(got, col+" "+typ)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	if want := []string{"_error String", "_raw_message String"}; !slices.Equal(got, want) {
+		t.Errorf("columns of the errors of Kafka %q, want %q", got, want)
 	}
 }

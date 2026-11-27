@@ -1363,6 +1363,28 @@ says what it is, as the layout of `tests/` does.
     it is a violation of `module_visibility` now (as an `exposes` name of no object),
     with an opaque entry matching an object of another module.
 
+### v0.1 streams in the example (before the v0.1.0 release)
+
+Decided 2026-11-27 after several iterations of review: `examples/shop` read Kafka into
+typed columns and skipped up to 10 broken messages a block (`kafka_skip_broken_messages`),
+which drops them; its raw table was a typed fact table with the history of `ALTER`s. An
+example is what projects copy.
+
+- **EX** — the example a project can copy, losing no message:
+  - Rule `stream_errors`: a number of broken messages to skip is a violation of its own,
+    no longer handling (reverses the M0 decision "a set `*_skip_broken_messages` counts
+    as handling": those messages are dropped and kept nowhere; a stream that may lose
+    them is allowed in `objects` of its module); the advice is `coalesce(_error, '') =
+    ''`: `_error` of FileLog is `NULL` for a good message, so `_error = ''` dropped every
+    good one (SERVER_FACTS.md, "Errors of a stream and JSONAsString").
+  - The e2e tests of the examples move to `examples/`; the suite e2e runs them in every
+    environment as before.
+  - Orders: a Kafka table of one `json_message String` (`JSONAsString`, error mode
+    `stream`); raw keeps every message as it came with the verdict of parsing; a typed
+    `orders` in core; a view of the rejected; the history rewritten.
+  - Payments: deduplication by an `APPEND` RMV on one replica, a window of reading and a
+    window of checking, every assumption in its comments and tested at each boundary.
+
 ### v0.1 documentation site (before the v0.1.0 release)
 
 - **S. A page about modhouse** (added 2026-11-24): documentation in HTML, with its sources
@@ -1931,6 +1953,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | H16 | Final hardening (before the release) | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M7 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
 | RF | Refactoring (before the release) ✅ | RF0: gates of dead code, cognitive complexity and fuzz tests; review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; ci-local green (the adoption rehearsal: stage 10) |
 | CF | Configuration of objects (before the release) ✅ | `modhouse.yaml` names no object (no `policies`, `graph.opaque`, `unread_objects.external`; `layers.other_databases`); `objects` of `module.yaml` (allow with a reason, replicas, opaque; project error `module_objects`); a folder is a tag and, named like a layer, the layer; contradicting hints of a layer are violations ([CF](#v01-configuration-of-objects-before-the-v010-release)) | no key of modhouse.yaml names an object; what policies gave is tested through objects and folders; the examples in layer folders; ci-local green |
+| EX | Streams in the example (before the release) | `stream_errors` refuses `*_skip_broken_messages`; `examples/shop`: raw keeps each message as it came, orders by an MV, payments deduplicated by an RMV; tests of the examples in `examples/` | the example loses no message, proven by its scenarios on every release |
 | S | Documentation site (before the release) | a landing page and pages of documentation, in English, built in CI from the Markdown of the repository: the flow, CI, features, audience, modules and layers, an example database, commands, rules, FAQ, the three ways to start, comparison, tested versions, cluster and non-cluster mode ([S](#v01-documentation-site-before-the-v010-release)) | every section present and matching the code of the release candidate; commands, rules and versions are generated from the code; no text kept in two places; deny-list check passes |
 | 10 | Release | `v0.1.0` tag, binaries, image; packages by GoReleaser (deb / rpm / apk by nfpms, a Docker image to build `FROM` with the modules copied in); a Homebrew tap and a Helm chart (a Job as a `pre-upgrade` hook, the DSN from a Secret) only with the user's consent: they are repositories of their own (db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)); the init-container image of M6, and `examples/starter` published as a template repository (with consent, copied at each release) or `modhouse init`, decided then, the CI files of the starter run once on a real pull request; **Reproducible adoption rehearsal:** keep the test script with its schema or implement the scenario in `examples/` using synthetic data; the step `CROSS_VERSION=26.10` green or listed with its reason; **a rehearsal of a takeover** with a partly applied history on the release candidate (moved from H16); `govulncheck` on the release candidate, no reachable vulnerability without a recorded reason (from RF0) | release published, the rehearsal passed; the adoption rehearsal that the criteria of H5 / H11 name runs from a commit |
 
