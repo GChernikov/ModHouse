@@ -99,7 +99,7 @@ layers:                  # optional; rule layer_order and the model checks (noth
   standard: string       # built-in set: recommended (source, raw, staging, core, mart; prefixes
                          # raw_, stg_, fct_ / dim_, mart_; public mart)
   order: [string]        # the layers, data flowing from the first to the last; replaces the
-                         # standard's
+                         # standard's; each a name a folder of schema/ can have
   prefixes:              # per layer: name prefixes, read after the module prefix and the
     <layer>: [string]    # literal prefix of the kind's naming pattern (v_stg_orders: stg_)
   reads:                 # per layer: the layers its objects may read; default: its own and

@@ -204,11 +204,7 @@ func (l Layers) check() []error {
 	if m.Empty() && (len(l.Prefixes)+len(l.Reads)+len(l.Public)+len(l.OtherDatabases) > 0 || l.Require != nil) {
 		errs = append(errs, fmt.Errorf("%w: layers: set order or a standard", ErrInvalid))
 	}
-	for i, ly := range m.Order {
-		if slices.Contains(m.Order[:i], ly) {
-			errs = append(errs, fmt.Errorf("%w: layers.order: %q twice", ErrInvalid, ly))
-		}
-	}
+	errs = append(errs, checkOrder(m.Order)...)
 	unknown := func(where, ly string) {
 		if !m.Empty() && !m.Has(ly) {
 			errs = append(errs, fmt.Errorf("%w: layers.%s: unknown layer %q (layers.order: %s)", ErrInvalid, where, ly,
@@ -229,7 +225,7 @@ func (l Layers) check() []error {
 	}
 	for _, p := range slices.Sorted(maps.Keys(l.OtherDatabases)) {
 		if _, err := path.Match(p, ""); err != nil {
-			errs = append(errs, fmt.Errorf("%w: layers.external: pattern %q: %w", ErrInvalid, p, err))
+			errs = append(errs, fmt.Errorf("%w: layers.other_databases: pattern %q: %w", ErrInvalid, p, err))
 		}
 		unknown("other_databases."+p, l.OtherDatabases[p])
 	}
@@ -482,6 +478,23 @@ func (c *Config) check() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// checkOrder refuses a layer named twice and one that cannot name a folder of schema/
+// (a folder named like a layer gives its layer).
+func checkOrder(order []string) []error {
+	var errs []error
+	for i, ly := range order {
+		if slices.Contains(order[:i], ly) {
+			errs = append(errs, fmt.Errorf("%w: layers.order: %q twice", ErrInvalid, ly))
+		}
+		if why := project.NotFileName(ly); why != "" {
+			errs = append(errs, fmt.Errorf("%w: layers.order: %q cannot name a folder of schema/: %s", ErrInvalid,
+				ly, why))
+		}
+	}
+
+	return errs
 }
 
 // BuiltinRules are the names of the rules a project may set: the static rules, the
