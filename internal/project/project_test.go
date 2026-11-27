@@ -2,6 +2,7 @@ package project
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func TestEffectOf(t *testing.T) {
 		{"fct_orders", kind.Table, "MergeTree", "core/fct_orders.sql", false, Effect{
 			Replicas: all, Allow: []string{"naming", "single_writer", "layer_order"}, Tags: []string{"core"},
 		}},
-		{"dict_dynamic", kind.Dict, "", "dict_dynamic.sql", false, Effect{Replicas: all, Opaque: true}},
+		{"dict_dynamic", kind.Dict, "", "dict_dynamic.sql", false, Effect{Replicas: all}},
 		{"t", kind.Other, "", "", false, Effect{Replicas: all}},
 	} {
 		if got := EffectOf(m, tc.name, tc.kind, tc.engine, tc.rel, tc.replicated); !reflect.DeepEqual(got, tc.want) {
@@ -41,10 +42,10 @@ func TestEffectOf(t *testing.T) {
 		Effect{Replicas: all, Tags: []string{"external"}}) {
 		t.Errorf("without a module: %+v", got)
 	}
-	p := &Project{Modules: []*Module{{
-		Objects: m.Objects, Schema: []*File{{Path: "schema/dict_dynamic.sql"}, {Path: "schema/fct_orders.sql"}},
-	}}}
-	if got := p.Opaque(); !reflect.DeepEqual(got, map[string]bool{"dict_dynamic": true}) {
+	// Opaque objects are looked up in every module, also without a schema file.
+	p := &Project{Modules: []*Module{{Name: "a"}, m}}
+	got := p.OpaqueOf(slices.Values([]string{"dict_dynamic", "fct_orders", "v_new"}))
+	if !reflect.DeepEqual(got, map[string]bool{"dict_dynamic": true}) {
 		t.Errorf("opaque: %v", got)
 	}
 }

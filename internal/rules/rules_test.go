@@ -734,7 +734,7 @@ func TestModuleObjects(t *testing.T) {
 		"m/schema/t.sql":     file("CREATE TABLE IF NOT EXISTS t (a UInt8) ENGINE = Memory"),
 		"m/schema/rmv_a.sql": file("CREATE MATERIALIZED VIEW IF NOT EXISTS rmv_a REFRESH EVERY 1 HOUR TO t AS SELECT 1 AS a"),
 		"m/module.yaml": file(`objects:
-  gone: {allow: {naming: renamed since}}
+  t*: {allow: {naming: legacy names}}
   t: {allow: {no_such_rule: x, no_set: y, naming: "  ", single_writer: a union}, replicas: two}
   rmv_*: {replicas: one_per_shard}
   rmv_a: {replicas: one}
@@ -750,7 +750,6 @@ func TestModuleObjects(t *testing.T) {
 		return out
 	}
 	want := []string{
-		"objects: gone matches no object of module m",
 		"objects: rmv_a is placed one_per_shard and one by different entries",
 		`objects: t: allow: naming needs a reason: {naming: <why the rule does not apply>}`,
 		`objects: t: allow: unknown rule "no_such_rule"`,
@@ -761,8 +760,8 @@ func TestModuleObjects(t *testing.T) {
 	if got := messages(c); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
-	if notes := strings.Join(c.Notes(), " "); !strings.Contains(notes, "module m: gone allows naming (renamed since); "+
-		"t allows single_writer (a union)") {
+	if notes := strings.Join(c.Notes(), " "); !strings.Contains(notes, "module m: t allows single_writer (a union); "+
+		"t* allows naming (legacy names)") {
 		t.Errorf("notes: %s", notes)
 	}
 	c = &Context{Project: load(t, fsys), Replicated: true}
@@ -770,5 +769,33 @@ func TestModuleObjects(t *testing.T) {
 		return strings.Contains(m, "replicas one_per_shard in replicated mode")
 	}) {
 		t.Errorf("replicated: %q", got)
+	}
+}
+
+// module_visibility: an entry of objects matches an object of its module (of a schema
+// file or created by a migration, not yet in schema/), an opaque one no object of
+// another module; a stale entry fails lint, never a deploy (not a project error).
+func TestObjectEntriesVisibility(t *testing.T) {
+	fsys := fstest.MapFS{
+		"a/schema/t.sql":                    file("CREATE TABLE IF NOT EXISTS t (x UInt8) ENGINE = Memory"),
+		"a/migrations/20260101000000_v.sql": file("CREATE VIEW IF NOT EXISTS v_new AS SELECT 1"),
+		"a/module.yaml": file("objects:\n  gone: {allow: {naming: renamed since}}\n  v_new: {opaque: true}\n" +
+			"  v_*: {opaque: true}\n  \"*\": {allow: {naming: legacy names}}\n"),
+		"b/schema/v_b.sql": file("CREATE VIEW IF NOT EXISTS v_b AS SELECT 1"),
+	}
+	vs := Run(&Context{Project: load(t, fsys)}, []Rule{moduleVisibility{}})
+	got := make([]string, 0, len(vs))
+	for _, v := range vs {
+		got = append(got, v.Message)
+	}
+	want := []string{
+		"objects: gone matches no object of module a",
+		"objects: v_* declares opaque v_b of module b too",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+	if IsProjectError("module_visibility") {
+		t.Fatal("a stale entry must not stop a deploy")
 	}
 }

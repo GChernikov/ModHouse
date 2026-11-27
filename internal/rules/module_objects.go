@@ -10,28 +10,21 @@ import (
 )
 
 // moduleObjects: every entry of objects in module.yaml (docs/spec/MODULE_FORMAT.md)
-// matches an object of the module (of its schema files, or created by its migrations:
-// an object refresh refuses has no schema file yet), allows only rules with a level and
-// gives each a reason, and places its objects as cluster topology can (all, one or
-// one_per_shard; nothing in a Replicated database); two entries matching one object do
-// not place it differently. A wrong entry would leave a rule checked or an object placed
-// against what it says, silently. The allowed rules are listed in a note per module.
+// allows only rules with a level and gives each a reason, and places its objects as
+// cluster topology can (all, one or one_per_shard; nothing in a Replicated database);
+// two entries matching one object do not place it differently. A wrong entry would
+// leave a rule checked or an object placed against what it says, silently. The allowed
+// rules are listed in a note per module. An entry matching no object of its module is
+// module_visibility's: it fails lint, not a deploy.
 type moduleObjects struct{}
 
 func (moduleObjects) Name() string { return "module_objects" }
 
 func (moduleObjects) Check(c *Context) []Violation {
-	owners := c.owners()
 	var out []Violation
 	for _, m := range c.Project.Modules {
 		var problems, allowed []string
 		for _, o := range m.Objects {
-			if !slices.ContainsFunc(slices.Collect(maps.Keys(owners)), func(n string) bool {
-				return owners[n] == m.Name && o.Matches(n)
-			}) {
-				problems = append(problems,
-					fmt.Sprintf("objects: %s matches no object of module %s", o.Pattern, m.Name))
-			}
 			p, a := c.entryProblems(o)
 			problems, allowed = append(problems, p...), append(allowed, a...)
 		}

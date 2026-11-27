@@ -2,6 +2,7 @@ package rules
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -12,7 +13,9 @@ import (
 
 // moduleVisibility: the exposes list of a module (module.yaml exposes) names objects of
 // the module, and no module depends on a module whose list is empty (a closed module: its
-// objects are its own). module_dependencies checks the references to the objects of
+// objects are its own). Every entry of objects of a module matches one of its objects,
+// and an opaque one no object of another module (opaque objects are looked up in the
+// whole project). module_dependencies checks the references to the objects of
 // other modules against the lists.
 type moduleVisibility struct{}
 
@@ -30,6 +33,7 @@ func (moduleVisibility) Check(c *Context) []Violation {
 				})
 			}
 		}
+		out = append(out, objectEntries(m, owners)...)
 		for _, d := range m.DependsOn {
 			if dep := c.Project.Module(d); dep != nil && dep.HasExposes && len(dep.Exposes) == 0 {
 				out = append(out, Violation{
@@ -38,6 +42,28 @@ func (moduleVisibility) Check(c *Context) []Violation {
 						"what %s depends on, or move it out of %s", m.Name, d, d, m.Name, d),
 				})
 			}
+		}
+	}
+
+	return out
+}
+
+// objectEntries are the entries of objects of m that match no object of m, or as opaque
+// an object of another module (owners: the module of every object).
+func objectEntries(m *project.Module, owners map[string]string) []Violation {
+	var out []Violation
+	v := func(format string, args ...any) {
+		out = append(out, Violation{Module: m.Name, Path: modulePath(m), Message: fmt.Sprintf(format, args...)})
+	}
+	names := slices.Sorted(maps.Keys(owners))
+	for _, o := range m.Objects {
+		own := slices.ContainsFunc(names, func(n string) bool { return owners[n] == m.Name && o.Matches(n) })
+		other := slices.IndexFunc(names, func(n string) bool { return owners[n] != m.Name && o.Matches(n) })
+		switch {
+		case !own:
+			v("objects: %s matches no object of module %s", o.Pattern, m.Name)
+		case o.Opaque && other >= 0:
+			v("objects: %s declares opaque %s of module %s too", o.Pattern, names[other], owners[names[other]])
 		}
 	}
 

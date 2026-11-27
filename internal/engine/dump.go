@@ -125,7 +125,7 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 		changed: map[string]bool{},
 	}
 
-	return d, e.dumpTables(ctx, m, f, keep, d, pv)
+	return d, e.dumpTables(ctx, m, f, keep, d, pv, e.classesWith(p, f.graph))
 }
 
 // dumpTables dumps the tables to keep of the current database into d: the files (at the
@@ -134,7 +134,7 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 // object keeps its file and entry verbatim and a changed one comes from its definition
 // (fromHistory).
 func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep map[string]bool, d *Dump,
-	pv *provenance,
+	pv *provenance, cc ddl.ClassConfig,
 ) error {
 	k, g, db, defaults, facts := f.k, f.graph, f.k.DB, f.defaults, f
 	var collect []string
@@ -142,11 +142,6 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		if keep[t.Name] || t.Engine == "MaterializedView" {
 			collect = append(collect, t.Name)
 		}
-	}
-	cc := e.opts.classes
-	cc.Opaque = make(map[string]bool)
-	for name := range g.Objects {
-		cc.Opaque[name] = m.IsOpaque(name)
 	}
 	classes := g.Classes(cc)
 	raw, err := ddl.Collect(ctx, e.db, collect)

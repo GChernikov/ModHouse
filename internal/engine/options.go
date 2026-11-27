@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"slices"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -280,24 +281,22 @@ func DefaultPassiveEngines() []string {
 
 // DefaultStreamingEngines are the lazy streaming engines: they read only once an MV is
 // attached (verified for Kafka and S3Queue, docs/research/SERVER_FACTS.md).
-func DefaultStreamingEngines() []string {
-	return []string{"Kafka", "RabbitMQ", "NATS", "FileLog", "S3Queue", "AzureQueue"}
-}
+func DefaultStreamingEngines() []string { return slices.Clone(project.StreamingEngines) }
 
 // WithGraph sets the configuration of the object graph.
 func WithGraph(c GraphConfig) Option { return func(o *options) { o.graph = c } }
 
-// classesOf is the class configuration of the engine with the opaque objects of p
-// (objects in module.yaml).
-func (e *Engine) classesOf(p *Project) ddl.ClassConfig {
+// classesWith is the class configuration of the engine with the objects of g that
+// objects of a module.yaml of p declares opaque.
+func (e *Engine) classesWith(p *Project, g *ddl.Graph) ddl.ClassConfig {
 	cc := e.opts.classes
-	cc.Opaque = p.Opaque()
+	cc.Opaque = p.OpaqueOf(maps.Keys(g.Objects))
 
 	return cc
 }
 
 // classConfig is the ClassConfig of the engine's GraphConfig, without opaque objects
-// (classesOf adds those of a project).
+// (classesWith adds those of a project).
 func (o *options) classConfig() ddl.ClassConfig {
 	return ddl.ClassConfig{
 		Passive:   matchEngine(append(DefaultPassiveEngines(), o.graph.PassiveEngines...)),

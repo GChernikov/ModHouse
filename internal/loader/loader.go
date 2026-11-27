@@ -204,21 +204,18 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 
 var objectKeys = []string{"allow", "replicas", "opaque"}
 
-// checkObjectKeys refuses a key of an entry of objects (of module.yaml at p) that is
-// not one of objectKeys.
+// checkObjectKeys refuses an entry of objects (of module.yaml at p) that is no mapping,
+// and a key of one that is not one of objectKeys.
 func checkObjectKeys(p string, objects yaml.Node) error {
-	if objects.Kind != yaml.MappingNode {
-		return nil
+	var entries map[string]map[string]yaml.Node
+	if err := objects.Decode(&entries); err != nil {
+		return fmt.Errorf("%w: %s: objects: %w", errInvalidManifest, p, err)
 	}
-	for i := 1; i < len(objects.Content); i += 2 {
-		entry := objects.Content[i]
-		if entry.Kind != yaml.MappingNode {
-			continue
-		}
-		for j := 0; j < len(entry.Content); j += 2 {
-			if k := entry.Content[j].Value; !slices.Contains(objectKeys, k) {
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		for _, k := range slices.Sorted(maps.Keys(entries[name])) {
+			if !slices.Contains(objectKeys, k) {
 				return fmt.Errorf("%w: %s: objects: %s: unknown key %q (known: %s)", errInvalidManifest, p,
-					objects.Content[i-1].Value, k, strings.Join(objectKeys, ", "))
+					name, k, strings.Join(objectKeys, ", "))
 			}
 		}
 	}

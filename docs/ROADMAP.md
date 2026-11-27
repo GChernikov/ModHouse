@@ -1316,10 +1316,11 @@ says what it is, as the layout of `tests/` does.
     `layers.external` renamed `layers.other_databases`.
   - `module.yaml`: the boundary of a module and what is special about its objects.
     Removed: `layer`. New: `objects` — per name or pattern, `allow` (rule → reason),
-    `replicas`, `opaque`; checked by the project error `module_objects` (an entry
-    matching no object, an unknown rule or a project error, a rule without a reason, a
-    placement the topology cannot have or two placements of one object); `lint` notes
-    every allowed rule per module.
+    `replicas`, `opaque`; checked by the project error `module_objects` (an unknown
+    rule or a project error, a rule without a reason, a placement the topology cannot
+    have or two placements of one object) and by rule `module_visibility` (an entry
+    matching no object of the module, an opaque one matching an object of another);
+    `lint` notes every allowed rule per module.
   - Folders of `schema/`: the name of a folder is a tag of what is below it; a folder
     named like a layer gives its layer. Built in, as before: an RMV on one replica
     without `ON CLUSTER`, the tag `external` of the tables of the streaming engines.
@@ -1341,10 +1342,9 @@ says what it is, as the layout of `tests/` does.
     findings unchanged; ci-local green.
   - **Done 2026-11-27:** `project.EffectOf` (built-in defaults, folders, `objects`)
     replaces `Selector` / `Policy` / `Apply`, `WithPolicies` and the replicated
-    transform of the policies; opaque objects come from `objects` of the module that
-    owns them — the one whose script defined an object last in schema refresh, as an
-    object refresh refuses has no schema file yet (and `module_objects` counts the
-    objects the migrations of a module create); rules `TestLayerHints`,
+    transform of the policies; opaque objects are looked up by name in `objects` of every
+    module, so an object a migration created, without a schema file yet, is found too;
+    rules `TestLayerHints`,
     `TestModuleObjects`, `TestObjectExemption`, `TestEffectOf`; the golden case of
     layers in `core/`, `raw/`, `sources/`, `export/`, `mart/` with the same findings.
     A change of the format of `module.yaml`: a revision with `layer` no longer loads,
@@ -1354,6 +1354,14 @@ says what it is, as the layout of `tests/` does.
     the first run, the rest rerun after a fixture of `TestPublicContract` kept
     `layer: mart`; the fuzz job without minimization green under the load of the
     clusters).
+  - **Shorter, 2026-11-27 (a review after CF):** one lookup of opaque objects
+    (`Project.OpaqueOf`, any module) instead of three; the unused `Effect.Opaque`
+    dropped; the keys of an entry checked by decoding; one list of the streaming
+    engines (`project.StreamingEngines`). And a fix: an entry matching no object was a
+    project error, so a stale entry — of an object a migration dropped, or renamed
+    before `schema refresh` wrote its new file — stopped `install` and `schema refresh`;
+    it is a violation of `module_visibility` now (as an `exposes` name of no object),
+    with an opaque entry matching an object of another module.
 
 ### v0.1 documentation site (before the v0.1.0 release)
 

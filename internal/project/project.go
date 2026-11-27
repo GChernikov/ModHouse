@@ -5,6 +5,7 @@ package project
 
 import (
 	"fmt"
+	"iter"
 	"maps"
 	"path"
 	"slices"
@@ -76,11 +77,12 @@ func recommendedNaming() Naming {
 	}
 }
 
-// StreamingTagEngines are the engines whose tables get the built-in tag external: the
-// lazy streaming engines, which read a broker an environment may not have.
-var StreamingTagEngines = []string{"Kafka", "RabbitMQ", "NATS", "FileLog", "S3Queue", "AzureQueue"}
+// StreamingEngines are the lazy streaming engines: they read only once an MV is attached
+// (the default of graph.streaming_engines), and their tables get the built-in tag
+// external, as they read a broker an environment may not have.
+var StreamingEngines = []string{"Kafka", "RabbitMQ", "NATS", "FileLog", "S3Queue", "AzureQueue"}
 
-// TagExternal is the built-in tag of the tables of StreamingTagEngines.
+// TagExternal is the built-in tag of the tables of StreamingEngines.
 const TagExternal = "external"
 
 // ObjectEntry is an entry of objects in module.yaml: what is special about the objects
@@ -109,7 +111,6 @@ type Effect struct {
 	Replicas Replicas
 	Allow    []string
 	Tags     []string
-	Opaque   bool
 }
 
 // Allows reports whether the rule is not checked on the object.
@@ -118,16 +119,16 @@ func (e Effect) Allows(rule string) bool { return slices.Contains(e.Allow, rule)
 // EffectOf returns the effect on the object named name, of the kind and engine, in the
 // schema file at rel (relative to schema/; "" for an object without one) of module m
 // (nil: the built-in defaults only). Built in: a refreshable view is on one replica and
-// created without ON CLUSTER, the tables of StreamingTagEngines are tagged external. In
+// created without ON CLUSTER, the tables of StreamingEngines are tagged external. In
 // a Replicated database (replicated) every object is on every replica and no placement
 // applies. Every folder of rel is a tag; the entries matching the name add their
-// allowed rules, placement and opacity.
+// allowed rules and placement.
 func EffectOf(m *Module, name, k, engine, rel string, replicated bool) Effect {
 	e := Effect{Replicas: ReplicasAll}
 	if k == kind.RMV && !replicated {
 		e.Replicas, e.Allow = ReplicasOne, []string{RuleOnCluster}
 	}
-	if slices.Contains(StreamingTagEngines, engine) {
+	if slices.Contains(StreamingEngines, engine) {
 		e.Tags = append(e.Tags, TagExternal)
 	}
 	if dir := path.Dir(rel); rel != "" && dir != "." {
@@ -144,25 +145,19 @@ func EffectOf(m *Module, name, k, engine, rel string, replicated bool) Effect {
 		if o.Replicas != "" && !replicated {
 			e.Replicas = o.Replicas
 		}
-		e.Opaque = e.Opaque || o.Opaque
 	}
 
 	return e
 }
 
-// IsOpaque reports whether an entry of objects declares the object named name opaque.
-func (m *Module) IsOpaque(name string) bool {
-	return slices.ContainsFunc(m.Objects, func(o ObjectEntry) bool { return o.Opaque && o.Matches(name) })
-}
-
-// Opaque returns the schema objects of the project an entry of objects of their module
-// declares opaque.
-func (p *Project) Opaque() map[string]bool {
+// OpaqueOf returns the objects of names an opaque entry of objects declares, of any
+// module: rule module_visibility refuses one matching an object of another module.
+func (p *Project) OpaqueOf(names iter.Seq[string]) map[string]bool {
 	out := make(map[string]bool)
-	for _, m := range p.Modules {
-		for _, f := range m.Schema {
-			if m.IsOpaque(f.Stem()) {
-				out[f.Stem()] = true
+	for name := range names {
+		for _, m := range p.Modules {
+			if slices.ContainsFunc(m.Objects, func(o ObjectEntry) bool { return o.Opaque && o.Matches(name) }) {
+				out[name] = true
 			}
 		}
 	}

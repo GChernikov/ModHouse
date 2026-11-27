@@ -108,6 +108,13 @@ func TestLoadErrors(t *testing.T) {
 		"bad yaml":    {fstest.MapFS{"a/module.yaml": file("name: [\n")}, "a/module.yaml"},
 		"bad type":    {fstest.MapFS{"a/module.yaml": file("depends_on: core\n")}, "a/module.yaml"},
 		"public":      {fstest.MapFS{"a/module.yaml": file("public: [t]\n")}, `unknown key "public"`},
+		"layer":       {fstest.MapFS{"a/module.yaml": file("layer: core\n")}, `unknown key "layer"`},
+		"object key": {
+			fstest.MapFS{"a/module.yaml": file("objects: {t: {except: [naming]}}\n")},
+			`objects: t: unknown key "except" (known: allow, replicas, opaque)`,
+		},
+		"object pattern": {fstest.MapFS{"a/module.yaml": file("objects: {'[': {opaque: true}}\n")}, `pattern "["`},
+		"object entry":   {fstest.MapFS{"a/module.yaml": file("objects: {t: true}\n")}, "a/module.yaml"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

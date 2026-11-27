@@ -37,8 +37,7 @@ func (e *Engine) proveGraph(ctx context.Context, scripts []sqlfile.Script, trace
 	}
 	files := schemaFilesOf(p, installed)
 	markEmpty(g, files, scripts, trace)
-	cc := e.opts.classes
-	cc.Opaque = opaqueOf(p, g, scripts, trace)
+	cc := e.classesWith(p, g)
 	problems := g.Check(cc.Opaque)
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		_, gone := trace.Gone[name]
@@ -135,31 +134,6 @@ func (e *Engine) warnUnconfirmed(ctx context.Context, g *ddl.Graph) {
 			}
 		}
 	}
-}
-
-// opaqueOf returns the objects of g an entry of objects of their module declares opaque:
-// the module of the script that defined an object last, else of its schema file. An
-// object refresh refuses has no schema file yet when a migration created it.
-func opaqueOf(p *Project, g *ddl.Graph, scripts []sqlfile.Script, trace *sqlfile.Trace) map[string]bool {
-	owner := make(map[string]string)
-	for _, m := range p.Modules {
-		for name := range schemaObjects(m) {
-			owner[name] = m.Name
-		}
-	}
-	for name, o := range trace.Origins {
-		if i := o.Definition.Script; i >= 0 && i < len(scripts) {
-			owner[name] = scripts[i].Module
-		}
-	}
-	out := make(map[string]bool)
-	for name := range g.Objects {
-		if m := p.Module(owner[name]); m != nil && m.IsOpaque(name) {
-			out[name] = true
-		}
-	}
-
-	return out
 }
 
 // schemaFilesOf returns the schema file of every object created by a schema file of the
