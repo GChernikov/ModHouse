@@ -1384,6 +1384,16 @@ example is what projects copy.
     `orders` in core; a view of the rejected; the history rewritten.
   - Payments: deduplication by an `APPEND` RMV on one replica, a window of reading and a
     window of checking, every assumption in its comments and tested at each boundary.
+  - **Done 2026-11-27.** Found on the way: the advice `_error = ''` dropped every good
+    message of FileLog (`NULL`); `JSONAsString` matches braces only (`{"c": }` is good,
+    so the parse checks `isValidJSON`); 25.5 refuses a comment between the rows of
+    `VALUES`; an MV reads the `MATERIALIZED` columns of its source, so the table parses
+    a message whoever inserts it and a scenario tests the parse without a broker;
+    `REFRESH` of a stopped RMV does nothing; `payments`, read only by the RMV that
+    deduplicates it, is allowed `unread_objects` in `objects`; the refreshable views of
+    the example read local tables, so the example assumes one shard (written in their
+    comments). Open: whether `schema.lock` should keep a read of an RMV's own target
+    (now merged into `to`), and the `DEFINER` of an RMV (removed from `schema/`).
 
 ### v0.1 documentation site (before the v0.1.0 release)
 
@@ -1953,7 +1963,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | H16 | Final hardening (before the release) | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M7 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
 | RF | Refactoring (before the release) ✅ | RF0: gates of dead code, cognitive complexity and fuzz tests; review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; ci-local green (the adoption rehearsal: stage 10) |
 | CF | Configuration of objects (before the release) ✅ | `modhouse.yaml` names no object (no `policies`, `graph.opaque`, `unread_objects.external`; `layers.other_databases`); `objects` of `module.yaml` (allow with a reason, replicas, opaque; project error `module_objects`); a folder is a tag and, named like a layer, the layer; contradicting hints of a layer are violations ([CF](#v01-configuration-of-objects-before-the-v010-release)) | no key of modhouse.yaml names an object; what policies gave is tested through objects and folders; the examples in layer folders; ci-local green |
-| EX | Streams in the example (before the release) | `stream_errors` refuses `*_skip_broken_messages`; `examples/shop`: raw keeps each message as it came, orders by an MV, payments deduplicated by an RMV; tests of the examples in `examples/` | the example loses no message, proven by its scenarios on every release |
+| EX | Streams in the example (before the release) ✅ | `stream_errors` refuses `*_skip_broken_messages`; `examples/shop`: raw keeps each message as it came, orders by an MV, payments deduplicated by an RMV; tests of the examples in `examples/` | the example loses no message, proven by its scenarios on every release |
 | S | Documentation site (before the release) | a landing page and pages of documentation, in English, built in CI from the Markdown of the repository: the flow, CI, features, audience, modules and layers, an example database, commands, rules, FAQ, the three ways to start, comparison, tested versions, cluster and non-cluster mode ([S](#v01-documentation-site-before-the-v010-release)) | every section present and matching the code of the release candidate; commands, rules and versions are generated from the code; no text kept in two places; deny-list check passes |
 | 10 | Release | `v0.1.0` tag, binaries, image; packages by GoReleaser (deb / rpm / apk by nfpms, a Docker image to build `FROM` with the modules copied in); a Homebrew tap and a Helm chart (a Job as a `pre-upgrade` hook, the DSN from a Secret) only with the user's consent: they are repositories of their own (db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)); the init-container image of M6, and `examples/starter` published as a template repository (with consent, copied at each release) or `modhouse init`, decided then, the CI files of the starter run once on a real pull request; **Reproducible adoption rehearsal:** keep the test script with its schema or implement the scenario in `examples/` using synthetic data; the step `CROSS_VERSION=26.10` green or listed with its reason; **a rehearsal of a takeover** with a partly applied history on the release candidate (moved from H16); `govulncheck` on the release candidate, no reachable vulnerability without a recorded reason (from RF0) | release published, the rehearsal passed; the adoption rehearsal that the criteria of H5 / H11 name runs from a commit |
 

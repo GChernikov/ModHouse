@@ -1,0 +1,4 @@
+"kafka_offset","parse_error"
+4,"payment_id: missing or not UInt64"
+5,"payload.amount: missing or not a decimal"
+6,"JSON object must begin with '{'"

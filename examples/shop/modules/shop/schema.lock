@@ -30,6 +30,12 @@ objects:
     class: passive
     ddl: |-
       CREATE TABLE kafka_orders (`json_message` String) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders', kafka_group_name = 'shop', kafka_format = 'JSONAsString', kafka_handle_error_mode = 'stream'
+  kafka_payments:
+    kind: table
+    file: kafka/kafka_payments.sql
+    class: passive
+    ddl: |-
+      CREATE TABLE kafka_payments (`json_message` String) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}payments', kafka_group_name = 'shop', kafka_format = 'JSONAsString', kafka_handle_error_mode = 'stream'
   mv_orders:
     kind: mv
     file: core/mv_orders.sql
@@ -44,18 +50,44 @@ objects:
     after: {kafka_orders: fires_on, raw_orders: to}
     ddl: |-
       CREATE MATERIALIZED VIEW mv_raw_orders TO raw_orders (`json_message` String, `kafka_error` String, `kafka_partition` UInt64, `kafka_offset` UInt64, `kafka_timestamp` Nullable(DateTime)) AS SELECT if(_error = '', json_message, _raw_message) AS json_message, _error AS kafka_error, _partition AS kafka_partition, _offset AS kafka_offset, _timestamp AS kafka_timestamp FROM kafka_orders
+  mv_raw_payments:
+    kind: mv
+    file: kafka/mv_raw_payments.sql
+    class: initiator
+    after: {kafka_payments: fires_on, raw_payments: to}
+    ddl: |-
+      CREATE MATERIALIZED VIEW mv_raw_payments TO raw_payments (`json_message` String, `kafka_error` String, `kafka_partition` UInt64, `kafka_offset` UInt64, `kafka_timestamp` Nullable(DateTime)) AS SELECT if(_error = '', json_message, _raw_message) AS json_message, _error AS kafka_error, _partition AS kafka_partition, _offset AS kafka_offset, _timestamp AS kafka_timestamp FROM kafka_payments
   orders:
     kind: table
     file: core/orders.sql
     class: passive
     ddl: |-
       CREATE TABLE orders (`id` UInt64, `customer_id` UInt64, `amount` Decimal(18, 2), `amount_cents` UInt64 DEFAULT toUInt64(amount * 100), `state` LowCardinality(String) DEFAULT 'new', `created_at` DateTime, INDEX idx_customer customer_id TYPE bloom_filter GRANULARITY 4) ENGINE = ReplicatedMergeTree('<path>', '<replica>') PARTITION BY toYYYYMM(created_at) ORDER BY (customer_id, created_at, id) SETTINGS index_granularity = 8192
+  payments:
+    kind: table
+    file: core/payments.sql
+    class: passive
+    ddl: |-
+      CREATE TABLE payments (`payment_id` UInt64, `order_id` UInt64, `method` LowCardinality(String), `amount` Decimal(18, 2), `paid_at` DateTime, `clickhouse_created_date` DateTime, `clickhouse_moved_date` DateTime DEFAULT now(), INDEX clickhouse_created_date_idx clickhouse_created_date TYPE minmax GRANULARITY 1) ENGINE = ReplicatedMergeTree('<path>', '<replica>') PARTITION BY toYYYYMM(paid_at) ORDER BY (order_id, paid_at) SETTINGS index_granularity = 8192
   raw_orders:
     kind: table
     file: raw/raw_orders.sql
     class: passive
     ddl: |-
       CREATE TABLE raw_orders (`json_message` String, `kafka_error` String DEFAULT '', `kafka_partition` UInt64, `kafka_offset` UInt64, `kafka_timestamp` Nullable(DateTime), `clickhouse_created_date` DateTime DEFAULT now(), `id` Nullable(UInt64) MATERIALIZED JSONExtract(json_message, 'id', 'Nullable(UInt64)'), `customer_id` Nullable(UInt64) MATERIALIZED JSONExtract(json_message, 'customer_id', 'Nullable(UInt64)'), `amount` Nullable(Decimal(18, 2)) MATERIALIZED JSONExtract(json_message, 'amount', 'Nullable(Decimal(18, 2))'), `created_at` Nullable(DateTime) MATERIALIZED JSONExtract(json_message, 'created_at', 'Nullable(DateTime)'), `parse_error` String MATERIALIZED multiIf(kafka_error != '', kafka_error, NOT isValidJSON(json_message), 'not valid JSON', id IS NULL, 'id: missing or not UInt64', customer_id IS NULL, 'customer_id: missing or not UInt64', amount IS NULL, 'amount: missing or not a decimal', created_at IS NULL, 'created_at: missing or not a DateTime', '')) ENGINE = ReplicatedMergeTree('<path>', '<replica>') PARTITION BY toYYYYMM(clickhouse_created_date) ORDER BY clickhouse_created_date SETTINGS index_granularity = 8192
+  raw_payments:
+    kind: table
+    file: raw/raw_payments.sql
+    class: passive
+    ddl: |-
+      CREATE TABLE raw_payments (`json_message` String, `kafka_error` String DEFAULT '', `kafka_partition` UInt64, `kafka_offset` UInt64, `kafka_timestamp` Nullable(DateTime), `clickhouse_created_date` DateTime DEFAULT now(), `is_deleted` Bool DEFAULT false) ENGINE = ReplicatedMergeTree('<path>', '<replica>') PARTITION BY toYYYYMM(clickhouse_created_date) ORDER BY clickhouse_created_date SETTINGS index_granularity = 8192
+  rmv_payments:
+    kind: rmv
+    file: core/rmv_payments.sql
+    class: initiator
+    after: {payments: to, v_raw_payments_parsed: ref}
+    ddl: |-
+      CREATE MATERIALIZED VIEW rmv_payments REFRESH EVERY 10 SECOND APPEND TO payments (`payment_id` UInt64, `order_id` UInt64, `method` String, `amount` Decimal(18, 2), `paid_at` DateTime, `clickhouse_created_date` DateTime, `clickhouse_moved_date` DateTime) AS WITH (SELECT max(clickhouse_created_date) FROM payments) AS mark SELECT assumeNotNull(payment_id) AS payment_id, assumeNotNull(order_id) AS order_id, assumeNotNull(method) AS method, assumeNotNull(amount) AS amount, assumeNotNull(paid_at) AS paid_at, clickhouse_created_date, now() AS clickhouse_moved_date FROM v_raw_payments_parsed WHERE (parse_error = '') AND (NOT is_deleted) AND (clickhouse_created_date >= if(mark != 0, mark - toIntervalHour(1), toDateTime(0))) AND (payment_id NOT IN (SELECT payment_id FROM payments WHERE clickhouse_created_date >= if(mark != 0, mark - toIntervalDay(1), toDateTime(0)))) LIMIT 1 BY payment_id
   v_order_statuses:
     kind: view
     file: core/v_order_statuses.sql
@@ -78,3 +110,17 @@ objects:
     after: {raw_orders: ref}
     ddl: |-
       CREATE VIEW v_raw_orders_rejected (`clickhouse_created_date` DateTime, `kafka_partition` UInt64, `kafka_offset` UInt64, `json_message` String, `parse_error` String) AS SELECT clickhouse_created_date, kafka_partition, kafka_offset, json_message, parse_error FROM raw_orders WHERE parse_error != ''
+  v_raw_payments_parsed:
+    kind: view
+    file: raw/v_raw_payments_parsed.sql
+    class: passive
+    after: {raw_payments: ref}
+    ddl: |-
+      CREATE VIEW v_raw_payments_parsed (`payment_id` Nullable(UInt64), `order_id` Nullable(UInt64), `method` Nullable(String), `amount` Nullable(Decimal(18, 2)), `paid_at` Nullable(DateTime), `parse_error` String, `clickhouse_created_date` DateTime, `is_deleted` Bool, `kafka_partition` UInt64, `kafka_offset` UInt64, `json_message` String) AS SELECT payment_id, order_id, method, amount, paid_at, multiIf(kafka_error != '', kafka_error, NOT isValidJSON(json_message), 'not valid JSON', payment_id IS NULL, 'payment_id: missing or not UInt64', order_id IS NULL, 'order_id: missing or not UInt64', method IS NULL, 'payload.method: missing or not a string', amount IS NULL, 'payload.amount: missing or not a decimal', paid_at IS NULL, 'paid_at: missing or not a DateTime', '') AS parse_error, clickhouse_created_date, is_deleted, kafka_partition, kafka_offset, json_message FROM (SELECT *, JSONExtract(json_message, 'payment_id', 'Nullable(UInt64)') AS payment_id, JSONExtract(json_message, 'order_id', 'Nullable(UInt64)') AS order_id, JSONExtract(json_message, 'payload', 'method', 'Nullable(String)') AS method, JSONExtract(json_message, 'payload', 'amount', 'Nullable(Decimal(18, 2))') AS amount, JSONExtract(json_message, 'paid_at', 'Nullable(DateTime)') AS paid_at FROM raw_payments)
+  v_raw_payments_rejected:
+    kind: view
+    file: raw/v_raw_payments_rejected.sql
+    class: passive
+    after: {v_raw_payments_parsed: ref}
+    ddl: |-
+      CREATE VIEW v_raw_payments_rejected (`clickhouse_created_date` DateTime, `kafka_partition` UInt64, `kafka_offset` UInt64, `json_message` String, `parse_error` String) AS SELECT clickhouse_created_date, kafka_partition, kafka_offset, json_message, parse_error FROM v_raw_payments_parsed WHERE parse_error != ''

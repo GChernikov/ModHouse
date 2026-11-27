@@ -1,2 +1,7 @@
 # The data of the shop. The layer of an object is the folder of its file (schema/core/,
 # schema/raw/) or the prefix of its name (raw_); kafka/ is a folder for people only.
+
+objects:
+  payments:
+    allow:
+      unread_objects: the application reads the payments; rmv_payments reads them only to drop duplicates

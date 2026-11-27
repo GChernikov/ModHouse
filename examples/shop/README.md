@@ -7,12 +7,15 @@ Two modules of an online shop:
   through its reference) into `raw_orders` as they came, parsed into `orders`, the
   dictionary `dict_customers` and the view `v_orders_enriched`. No message is lost:
   [Orders from Kafka](#orders-from-kafka).
+  The payments come the same way and are deduplicated by a refreshable view:
+  [Payments from Kafka, deduplicated](#payments-from-kafka-deduplicated).
 - **reports** (`depends_on: [shop]`, prefix `reports__`) — daily revenue per country (an MV
   into a SummingMergeTree table), a parameterised view over it, and a daily customer
   snapshot by a refreshable MV.
 
-The SQL is written for a production cluster: `ON CLUSTER '{cluster}'` and `Replicated*`
-engines. Locally it runs on a **cluster of one**: [`compose.yml`](compose.yml) starts one
+The SQL is written for a production cluster of one shard: `ON CLUSTER '{cluster}'` and
+`Replicated*` engines (the refreshable views read local tables on one replica; on
+several shards they would see one shard, as their comments say). Locally it runs on a **cluster of one**: [`compose.yml`](compose.yml) starts one
 ClickHouse server that runs ClickHouse Keeper in-process and declares itself as the only
 replica of the cluster `shop` ([`clickhouse/cluster-of-one.xml`](clickhouse/cluster-of-one.xml)).
 The same files go to every environment; only the connection and `vars` differ.
@@ -41,9 +44,9 @@ stream (`20260301100000` to `…100300`) fails there, `ATTACH` of an MV that was
 created is refused (playbook, "Pause a stream"); a fresh install only records them.
 
 The order of a fresh install comes from `schema.lock`: each module's tables, the
-dictionary and the views, then the MVs into `orders` and `reports__daily_revenue`; the flows — the Kafka
-MV of shop and the refreshable view of reports — come last, in one tail after both
-modules are built, so the daily revenue sees every order the Kafka MV brings in.
+dictionary and the views, then the MVs into `orders` and `reports__daily_revenue`; the
+flows — the Kafka MVs of shop and the refreshable views — come last, in one tail after
+both modules are built, so the daily revenue sees every order the Kafka MV brings in.
 
 ## Orders from Kafka
 
@@ -75,6 +78,38 @@ Kafka ─► kafka_orders ─► raw_orders ─┬─► orders                 
 - Not `kafka_skip_broken_messages`: it drops up to N messages of a block that do not
   parse, kept nowhere (rule `stream_errors` refuses it).
 
+## Payments from Kafka, deduplicated
+
+The payments come the same way as the orders, but a payment counted twice is money
+counted twice: they are deduplicated by a refreshable view.
+
+```text
+Kafka ─► kafka_payments ─► raw_payments ─► v_raw_payments_parsed ─┬─► rmv_payments ─► payments
+         (mv_raw_payments)  each message    parse on read          │   every 10 s, on one replica:
+                            as it came, with                       │   new payment_id only
+                            duplicates                             └─► v_raw_payments_rejected
+```
+
+- `rmv_payments` appends every 10 seconds the payments of the tail of `raw_payments` that
+  `payments` does not have: a window of reading (from the newest moved row minus 1 hour),
+  an anti-join on `payment_id` over a window of checking (1 day), `LIMIT 1 BY payment_id`
+  within one refresh, and `is_deleted` to exclude a row by hand. `payments` is clean at
+  once: a plain MergeTree, no `FINAL`, its `ORDER BY` serves the reports.
+- Its comments list every assumption and where it breaks, silently: the clocks of the
+  replicas, a row that reaches the replica of the view more than 1 hour late (never
+  moved), a duplicate that comes more than 1 day later or a reset of the offsets of the
+  group (appended again), one shard, one copy of the view, `DEFINER`. The scenario
+  `payments_dedup` checks each boundary.
+- The parse is a view, read by the refresh: a new parser applies to every row the next
+  refresh reads, no message is loaded again. The orders parse when a row is inserted
+  (`MATERIALIZED` columns): an MV fires on the inserted block and cannot read a view.
+
+|  | orders | payments |
+|---|---|---|
+| raw → core | an MV, at once | a refreshable view every 10 s, on one replica |
+| duplicates in core | kept (at least once) | dropped within a window of 1 day |
+| when | fresh data, duplicates harmless | exact data, a delay is fine |
+
 ## Layout
 
 Object names carry their kind (`v_`, `mv_`, `rmv_`, `dict_`, `kafka_`), in reports after
@@ -93,6 +128,7 @@ confirmed when `schema refresh` wrote `schema.lock`.
 modhouse.yaml                        connection, topology: cluster, vars, dump rules
 modules/
   shop/
+    module.yaml                     objects: payments is read by the application
     schema/                         desired state, one object per file; core/ and raw/ give
                                     the layer, kafka/ is a folder for people (and a tag)
     schema.lock                     kind, file, order class, references, canonical DDL (generated)
@@ -100,6 +136,7 @@ modules/
     tests/contracts/                columns of v_orders_enriched are a contract (CSV)
     tests/scenarios/enrichment/     given/ (JSONL, SQL: messages, good and broken),
                                     expect/ (queries and CSV results)
+    tests/scenarios/payments_dedup/ the deduplication of payments, at each boundary
     tests/migrations/20260115100000/  a test of the migration: old orders get status new
   reports/
     module.yaml                     depends_on: [shop], prefix: reports__

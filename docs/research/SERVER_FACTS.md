@@ -856,6 +856,10 @@ Asked of 26.8 (single; the tests run on every release of the matrix):
 - **A materialized view reads the `MATERIALIZED` columns of the table it fires on:** the
   table computes them for the inserted block before its views fire, whoever inserts
   (`raw_orders` of `examples/shop` parses each message so, 25.5 and 26.8).
+- **`SYSTEM REFRESH VIEW` of a stopped refreshable view does nothing** (its status stays
+  `Disabled`): a test refreshes it by `START`, `REFRESH`, `WAIT`, `STOP` (the scenario
+  `payments_dedup` of `examples/shop`). An alias of a scalar subquery in `WITH` is seen
+  inside a subquery of `WHERE` of the same query (`mark` of `rmv_payments`).
 
 ### The rules of M0 (2026-11-24)
 
