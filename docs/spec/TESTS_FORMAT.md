@@ -110,9 +110,9 @@ tests/scenarios/enrichment/
   are, one request each; a failure names the file, the statement and its line. `SET` is
   refused: over HTTP without a session it acts on its own request only (put the setting
   into `SETTINGS` of the statement).
-- **`expect/<query>.sql`** is one query: comments and a final `;` are allowed, a file
-  of no statement or of two is an invalid test (exit 1, `project_invalid`), split as
-  `given/` is. The server prints its result as
+- **`expect/<query>.sql`** is one statement, split as `given/` is: comments and a final
+  `;` are allowed; a file of no statement or of more than one is an invalid test (exit
+  1, `project_invalid`). The server prints its result as
   `CSVWithNames` with the settings of "Output", and the text is compared **as is** with
   `<query>.csv`: row count and order count, so a query needs `ORDER BY`. A failure shows
   a line diff (`-` expected, `+` actual); when only CRLF line ends, a byte order mark or

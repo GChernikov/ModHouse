@@ -144,7 +144,7 @@ func loadContract(fsys fs.FS, p string) (contract, error) {
 func oneQuery(p, src string) (string, error) {
 	sts := sqlfile.Statements(src)
 	if len(sts) != 1 {
-		return "", fmt.Errorf("%w: %s must hold one query, it holds %d", ErrInvalidTest, p, len(sts))
+		return "", fmt.Errorf("%w: %s must hold one statement, it holds %d", ErrInvalidTest, p, len(sts))
 	}
 	toks := sts[0].Tokens
 
