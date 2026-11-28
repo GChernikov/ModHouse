@@ -52,6 +52,11 @@ test-integration test-fault test-e2e test-corpus:
 	$(V)$(CI) test $(ENV_FLAGS) -suite $(subst test-,,$@)
 
 # Jobs that bring their own environments up and down.
+# The documentation site (uv required): .site/, broken links fail; SERVE=1 serves it.
+.PHONY: site
+site:
+	$(V)$(CI) site $(if $(SERVE),-serve)
+
 .PHONY: test-examples test-cross ci-commit ci-full ci-project cover
 test-examples ci-project:
 	$(V)$(CI) examples
@@ -62,7 +67,7 @@ test-cross:
 # full at the end of a stage and before a release. CI_JOBS,
 # CI_VERSIONS, CI_TOPOLOGIES, CI_CONFIGS, CI_CORPUS, CI_EXAMPLES=0, CI_CROSS=0 narrow them
 # (internal/ci, command local).
-ci-commit ci-full: lint test
+ci-commit ci-full: lint test site
 	$(V)$(CI) local -group $(subst ci-,,$@)
 cover:
 	$(V)$(CI) cover -version $(CH_VERSION)

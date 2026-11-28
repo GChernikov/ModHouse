@@ -2,6 +2,7 @@
 /dist/
 /.ci-local/
 /coverage.out
+/.site/
 /.cover/
 .idea/
 .vscode/

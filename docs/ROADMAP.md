@@ -1593,6 +1593,46 @@ what consumers need; both depend on the contract the consumer declares).
     - **Build:** a command of `internal/ci` builds the site and serves it locally; CI
       builds it on every pull request (broken links fail) and keeps the result as an
       artifact; published only at the release.
+  - **Done 2026-11-28** (the mechanical part, in T mode): the positioning (README, VISION,
+    the root command; `examples/starter` with the checks of the data model at `error`,
+    its mart documented and with a contract); the plans of v0.2 moved out of the spec
+    (v0.2 below); the reference checked against the code; the examples of rules and their
+    test; the build of the site. Found on the way and decided:
+    - **The reference tests** read today's homes of the text: the project errors and the
+      levels of `CONFIG.md` "Rules" against the registry (`TestRulesReference`), the
+      headings of `CLI.md` against cobra (`TestCommandsReference`), the table of
+      CONTRIBUTING.md "Supported ClickHouse versions" against `server.Tested`
+      (`TestTestedIsDocumented`; the line of DESIGN.md that still said 25.3 now points
+      there). When the Rules page is written, the levels move into `RULES.md` and its
+      test with them.
+    - **`docs/spec/RULES.md`** exists as the skeleton of that page: a section per check
+      (`TestRuleExamplesCover`: one per check of the registry, those without an example
+      listed in the log), each with its example; what a check does stays in CONFIG.md
+      and DESIGN.md until the page is written from its outline.
+    - **The base of an example** is `base/`, else the project itself, not an empty
+      commit: `schema refresh` from an empty base refuses a schema file no migration
+      creates. **Its topology** is that of its `modhouse.yaml` (single by default), a
+      condition of testscript (`[topology:NAME]`), instead of a line of the session: an
+      example that installs on a single server would be refused by a `Replicated`
+      database. Examples skip the servers configured unlike the defaults
+      (`[default_config]`, `MODHOUSE_TEST_SERVER_CONFIG`): on `eager` `modhouse check`
+      lists the settings of its profile that are not of tier Production, as it should.
+    - **Examples not written** (39 of 44 are): `schema_lock_current`,
+      `alter_of_templated_object` and `rename_of_view_source` need a `schema.lock`
+      written before the change (an example holds none, and a refresh of the changed
+      state fails or rewrites it); `dict_query_qualified` needs a dictionary that loads
+      in the scratch install although its query names no database; `file_encoding`
+      cannot be shown on a page in UTF-8. A way for the first four (commands that run on
+      `base/` before its commit) is decided with the Rules page.
+    - **Zensical 0.1.1** (the newest release older than two weeks), run by `uvx`
+      (`go run ./internal/ci site`, `make site`, `SERVE=1`); `zensical.toml` at the root,
+      `docs/` as its pages, `design/` excluded, light theme, no search. The anchors are
+      GitHub's (`pymdownx.slugs.slugify`): with the default ones the links between the
+      pages broke on the site. A relative link out of `docs/` is broken on the site and
+      the build reports it only for a page, so such links are addresses on GitHub
+      (`TestDocsLinksStayInside`). A txtar block renders as plain text. The build is
+      `--strict`, part of `make ci-commit` / `ci-full` and the job `docs: site` (artifact
+      `site`).
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
     install, tests; commands with `--base-ref main`);

@@ -189,7 +189,7 @@ The `user` / `password` of the replica are what the server uses to connect to it
 for `ON CLUSTER` DDL; they must match a real user (here `default` with the password
 `dev`).
 
-[`examples/shop`](../../examples/shop) runs this way: see its `compose.yml` and
+[`examples/shop`](https://github.com/gchernikov/modhouse/tree/main/examples/shop) runs this way: see its `compose.yml` and
 `clickhouse/cluster-of-one.xml`. Production uses the same modules with
 `topology.cluster: "{cluster}"`. The macro resolves to the real cluster name there.
 

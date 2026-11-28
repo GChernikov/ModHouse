@@ -17,7 +17,8 @@ issue to discuss a change before sending a large pull request.
 
 ## Workflow
 
-1. `make lint test` must pass.
+1. `make lint test` must pass. The groups of the CI also build the documentation site,
+   which needs [uv](https://docs.astral.sh/uv/) (`uvx`).
 2. Code touching ClickHouse has integration tests (build tag `integration`); run them
    against the single and the cluster topology:
    `make up-single test-integration down-single` and
@@ -45,6 +46,10 @@ issue to discuss a change before sending a large pull request.
    it; a new command is added to the tables of both. `TestSecrets` runs the commands
    with a marker value as the password and as a variable, on success and the failure
    paths, and requires it in no output, report, written file or state table.
+   The examples of the rules in `docs/spec/RULES.md` run as such scripts too
+   (`TestRuleExamples`, `e2e/examples_e2e_test.go`): a txtar block per rule, its terminal
+   session compared with what the binary prints; a changed message fails it and prints
+   the actual output, the example is updated by hand.
    The examples have their e2e tests next to them, in `examples/*_e2e_test.go` (build
    tag `e2e`): the suite e2e runs them with `e2e/`, `make test-examples` on the ClickHouse
    of each example.
@@ -68,6 +73,7 @@ shortcuts to it. A project never needs any of it: its CI is `modhouse check`.
 | `library: fuzz` | the fuzz tests (`go run ./internal/ci fuzz`: each `Fuzz…` test 30 s with one worker; the lexer, the sections of a migration, the scan of references, the redaction of secrets, the config and the password of a DSN); `go test` runs their seeds and the inputs in `testdata/fuzz` everywhere, a failing input found here is committed there. Minimization is off: an input is written as found (minimize it by hand, or with `go test -fuzz` of that test), and a failure without an input is a target that hangs | the group full: nightly, `make ci-full` |
 | `project: examples` | `modhouse check` on `examples/shop` and `examples/starter` exactly as a project's CI runs it (the ClickHouse of each `compose.yml`: a cluster of one, one server), then the e2e tests of the examples: the walkthrough of the starter's README, the whole history of the shop rolled back and installed again (`make ci-project`, `make test-examples`) | every pull request; nightly |
 | `library: snapshot` | the release build (GoReleaser) | every pull request |
+| `docs: site` | the documentation site from `docs/` (`zensical.toml`, Zensical pinned in `internal/ci/site.go`, run by `uvx`): a broken link or anchor fails; the pages are kept as the artifact `site` (`make site`; `make site SERVE=1` serves it on localhost:8000) | every pull request |
 
 After changing the example, regenerate `schema/` with `modhouse schema refresh` in
 `examples/shop`; `modhouse check` and the e2e test compare with
@@ -114,8 +120,8 @@ replica are in `MODHOUSE_TEST_REPLICA_DSNS` (`chtest.Env.ReplicaDSN`).
 
 | Group | When | What |
 |---|---|---|
-| `make ci-commit` | before a commit; the workflow of a pull request | lint, unit, 25.5 single, 26.10 cluster, 26.10 replicated, the server configs (`odd` on 25.5 cluster, `eager` on 26.10 single), the corpus on 26.10 on both topologies, the example, cross-version |
-| `make ci-full` | at the end of a stage, before a release | every main release on both topologies, replicated on 25.5, 26.3 and 26.10, the server configs, the corpus on 26.3 and 26.10 on both topologies and on 26.3 replicated, the example, cross-version, fuzz |
+| `make ci-commit` | before a commit; the workflow of a pull request | lint, unit, the site, 25.5 single, 26.10 cluster, 26.10 replicated, the server configs (`odd` on 25.5 cluster, `eager` on 26.10 single), the corpus on 26.10 on both topologies, the example, cross-version |
+| `make ci-full` | at the end of a stage, before a release | the site, every main release on both topologies, replicated on 25.5, 26.3 and 26.10, the server configs, the corpus on 26.3 and 26.10 on both topologies and on 26.3 replicated, the example, cross-version, fuzz |
 
 The nightly workflow runs `full` with the nightly releases and the corpus on every
 release. A change of documentation only needs `go test .`. The groups live in

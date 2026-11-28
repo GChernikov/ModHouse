@@ -45,10 +45,21 @@ const scriptJobs = 2
 //	                    on stdout
 //	shop DIR            testdata/shop with the placeholders of chtest filled
 //
-// Condition [cluster] is the topology. Files of the script get the placeholders of
+// Condition [cluster] is the topology (and [topology:NAME], NAME single, cluster or
+// replicated); [default_config] a server with the configuration of the defaults (not
+// odd or eager of docker/). Files of the script get the placeholders of
 // chtest.Env.SQL (@on, @cluster, @replicated(NAME)).
 func TestScripts(t *testing.T) {
-	env := chtest.LoadEnv(t)
+	p := scriptParams(t, chtest.LoadEnv(t))
+	p.Dir = "testdata"
+	p.UpdateScripts = *update
+	testscript.Run(t, p)
+}
+
+// scriptParams are the parameters of testscript shared by TestScripts and
+// TestRuleExamples: the setup, the conditions and the commands of TestScripts.
+func scriptParams(t *testing.T, env chtest.Env) testscript.Params {
+	t.Helper()
 	bin := binary(t)
 	admin := chtest.Open(t, env)
 	slots := make(chan struct{}, scriptJobs)
@@ -79,11 +90,9 @@ func TestScripts(t *testing.T) {
 		return s
 	}
 
-	testscript.Run(t, testscript.Params{
-		Dir:                "testdata",
+	return testscript.Params{
 		RequireUniqueNames: true,
 		ContinueOnError:    true,
-		UpdateScripts:      *update,
 		Setup: func(e *testscript.Env) error {
 			slots <- struct{}{}
 			e.Defer(func() { <-slots })
@@ -107,6 +116,12 @@ func TestScripts(t *testing.T) {
 		Condition: func(cond string) (bool, error) {
 			if cond == "cluster" {
 				return env.IsCluster(), nil
+			}
+			if topology, ok := strings.CutPrefix(cond, "topology:"); ok {
+				return env.Topology == topology, nil
+			}
+			if cond == "default_config" {
+				return env.ServerConfig == "", nil
 			}
 
 			return false, errors.New("unknown condition " + cond)
@@ -143,6 +158,7 @@ func TestScripts(t *testing.T) {
 				cmd.Dir = ts.MkAbs(".")
 				for _, kv := range []string{
 					"PATH", "HOME", "GOCOVERDIR", "E2E_DSN", "E2E_DB", "E2E_HTTP_URL", "E2E_TOPIC_PREFIX",
+					"MODHOUSE_DSN",
 				} {
 					cmd.Env = append(cmd.Env, kv+"="+ts.Getenv(kv))
 				}
@@ -192,7 +208,7 @@ func TestScripts(t *testing.T) {
 				}
 			},
 		},
-	})
+	}
 }
 
 // scriptState is what the commands of one script share.

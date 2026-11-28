@@ -9,6 +9,8 @@
 //	MODHOUSE_TEST_HTTP_URL  HTTP interface of the same server, e.g. http://localhost:18123
 //	                       (optional; tests that need it are skipped without it)
 //	MODHOUSE_TEST_SHARDS    shards of the cluster, of two replicas each (default 1)
+//	MODHOUSE_TEST_SERVER_CONFIG  the server configuration of docker/ (odd, eager); empty
+//	                       for the defaults
 package chtest
 
 import (
@@ -45,6 +47,9 @@ type Env struct {
 	// ReplicaDSNs are the DSNs of every replica of the cluster (MODHOUSE_TEST_REPLICA_DSNS),
 	// the first one DSN's server; empty when not given.
 	ReplicaDSNs []string
+	// ServerConfig is the server configuration of docker/ (MODHOUSE_TEST_SERVER_CONFIG:
+	// odd, eager); empty for the defaults.
+	ServerConfig string
 }
 
 // Replicas is the number of servers of the cluster (1 on a single server).
@@ -162,8 +167,9 @@ func LoadEnv(tb testing.TB) Env {
 
 	env := Env{
 		DSN: dsn, Topology: os.Getenv("MODHOUSE_TEST_TOPOLOGY"), Cluster: os.Getenv("MODHOUSE_TEST_CLUSTER"),
-		HTTPURL:     os.Getenv("MODHOUSE_TEST_HTTP_URL"),
-		ReplicaDSNs: strings.Fields(os.Getenv("MODHOUSE_TEST_REPLICA_DSNS")),
+		HTTPURL:      os.Getenv("MODHOUSE_TEST_HTTP_URL"),
+		ReplicaDSNs:  strings.Fields(os.Getenv("MODHOUSE_TEST_REPLICA_DSNS")),
+		ServerConfig: os.Getenv("MODHOUSE_TEST_SERVER_CONFIG"),
 	}
 	if env.Topology == "" {
 		env.Topology = "single"

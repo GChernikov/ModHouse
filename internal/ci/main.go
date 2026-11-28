@@ -14,6 +14,7 @@
 //	cover         [-version V]                   coverage of every test into coverage.out
 //	deadcode                                     fails on a function nothing calls, not even a test
 //	fuzz                                         every fuzz test for a while (part of the group full)
+//	site          [-serve]                       the documentation site into .site/ (uvx, Zensical)
 //
 // Env flags: -version (default 26.8), -topology single|cluster (default single),
 // -config odd|eager, -offset N (host ports shifted by N), -suffix S (compose project).
@@ -54,7 +55,7 @@ func main() {
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("%w: go run ./internal/ci "+
-			"<up|down|test|env|examples|cross|local|matrix|cover|deadcode|fuzz> [flags]", errUsage)
+			"<up|down|test|env|examples|cross|local|matrix|cover|deadcode|fuzz|site> [flags]", errUsage)
 	}
 	root, err := repoRoot()
 	if err != nil {
@@ -66,6 +67,9 @@ func run(ctx context.Context, args []string) error {
 		return f(r, ctx)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	if f, ok := flagCommands[cmd]; ok {
+		return f(ctx, r, fs, args)
+	}
 	switch cmd {
 	case "up", "down", "test", "env":
 		e := envFlags(fs)
@@ -103,8 +107,6 @@ func run(ctx context.Context, args []string) error {
 		}
 
 		return r.Cross(ctx, strings.Fields(*versions), *offset, "")
-	case "local":
-		return localCommand(ctx, r, fs, args)
 	case "matrix":
 		group := fs.String("group", groupCommit, "commit or full")
 		if err := fs.Parse(args); err != nil {
@@ -126,6 +128,22 @@ func run(ctx context.Context, args []string) error {
 	default:
 		return fmt.Errorf("%w: unknown command %q", errUsage, cmd)
 	}
+}
+
+// flagCommands are the commands that parse their flags themselves.
+var flagCommands = map[string]func(context.Context, *Runner, *flag.FlagSet, []string) error{
+	"local": localCommand,
+	"site":  siteCommand,
+}
+
+// siteCommand builds the documentation site, or serves it with -serve.
+func siteCommand(ctx context.Context, r *Runner, fs *flag.FlagSet, args []string) error {
+	serve := fs.Bool("serve", false, "serve the site on localhost:8000 instead of building it")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	return r.Site(ctx, *serve)
 }
 
 // plainCommands are the commands without flags.

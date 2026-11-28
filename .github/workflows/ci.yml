@@ -146,6 +146,23 @@ jobs:
           go-version-file: go.mod
       - run: go run ./internal/ci examples
 
+  site:
+    # The documentation site from docs/ (zensical.toml): a broken link or anchor fails;
+    # the pages are kept as an artifact. Published only at a release (docs/ROADMAP.md, S).
+    name: "docs: site"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: astral-sh/setup-uv@v6
+      - run: go run ./internal/ci site
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: .site/
+
   snapshot:
     name: "library: snapshot"
     runs-on: ubuntu-latest

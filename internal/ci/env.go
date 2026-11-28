@@ -168,6 +168,7 @@ func (e Env) TestEnv(root string) []string {
 		fmt.Sprintf("MODHOUSE_TEST_HTTP_URL=http://localhost:%d", e.HTTPPort()),
 		"MODHOUSE_TEST_COMPOSE=" + e.ComposeCommand(root),
 		"MODHOUSE_TEST_SHARDS=" + strconv.Itoa(e.shards()),
+		"MODHOUSE_TEST_SERVER_CONFIG=" + e.Config,
 	}
 }
 

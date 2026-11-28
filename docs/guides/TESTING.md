@@ -77,7 +77,7 @@ every job that runs them, the one of a deploy with `test --no-scenarios` include
 checks out with submodules (`install` does not read tests and does not need them).
 In `modhouse check` the server also tells what each query reads: a query that reads a
 module its module does not depend on fails, and rule `public_tested` counts every public
-object some query reads. See [examples/shop](../../examples/shop/README.md#an-application-that-reads-the-mart).
+object some query reads. See [examples/shop](https://github.com/gchernikov/modhouse/blob/main/examples/shop/README.md#an-application-that-reads-the-mart).
 
 ## Scenarios
 
@@ -218,10 +218,10 @@ modhouse check consistency --base-ref "$BASE"
 ```
 
 The CI of a pull request for GitHub
-([`schema.yml`](../../examples/starter/.github/workflows/schema.yml): ClickHouse from the
+([`schema.yml`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/.github/workflows/schema.yml): ClickHouse from the
 project's compose file) and GitLab
-([`.gitlab-ci.yml`](../../examples/starter/.gitlab-ci.yml): ClickHouse as a service) is in
-[`examples/starter`](../../examples/starter), whose walkthrough the CI of modhouse runs.
+([`.gitlab-ci.yml`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/.gitlab-ci.yml): ClickHouse as a service) is in
+[`examples/starter`](https://github.com/gchernikov/modhouse/tree/main/examples/starter), whose walkthrough the CI of modhouse runs.
 Its `modhouse.yaml` takes everything that differs between environments from the
 environment: `MODHOUSE_DSN`, `test_environment: "${MODHOUSE_TEST_ENVIRONMENT}"`, the
 HTTP endpoint of the scenarios.
@@ -231,8 +231,8 @@ HTTP endpoint of the scenarios.
 modhouse writes text and its JSON document (CLI.md, "Output"); `--report json=PATH`
 writes the document on a failure too. Its `messages` carry the level, code, file and
 line of every finding, which `jq` turns into the formats a CI shows on the lines of a
-change: [`ci/codequality.jq`](../../examples/starter/ci/codequality.jq) (GitLab Code
-Quality) and [`ci/annotations.jq`](../../examples/starter/ci/annotations.jq) (GitHub
+change: [`ci/codequality.jq`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/ci/codequality.jq) (GitLab Code
+Quality) and [`ci/annotations.jq`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/ci/annotations.jq) (GitHub
 annotations), used by the CI files of the starter. Their `$dir` is `modules_dir` from the
 root of the repository: the `file` of a message is relative to `modules_dir`.
 

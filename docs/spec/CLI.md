@@ -170,8 +170,9 @@ Used by `plan`, `install`, `adopt`, `verify`, `status`, `test`, `check consisten
 | `--module a,b` | these modules; empty items are ignored, so a list can be built from env, e.g. `--module core,reports,$EXTRA_MODULES` |
 | (none) | all modules |
 
-Dependencies of the selected modules are always included. `rollback` takes `--module` too, with the modules that depend
-on the selected ones instead of their dependencies ([rollback](#rollback--v01)).
+Dependencies of the selected modules are always included. `rollback` takes `--module`
+too, with the modules that depend on the selected ones instead of their dependencies
+([rollback](#rollback--v01)).
 
 `--skip-tag T` (repeatable): skip the schema objects tagged `T` (`external`: the tables
 of streaming engines; any other tag: a folder of the schema file, MODULE_FORMAT.md) and

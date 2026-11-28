@@ -1,0 +1,56 @@
+# The documentation site of modhouse (docs/ROADMAP.md, stage S): Zensical, its version
+# pinned in internal/ci (site.go). `go run ./internal/ci site` builds it into .site/ and
+# fails on a broken link; `go run ./internal/ci site -serve` serves it locally. The pages
+# are the Markdown of docs/, one copy read the same on GitHub and on the site.
+[project]
+site_name = "modhouse"
+site_description = "SQL-first data model engineering for ClickHouse"
+repo_url = "https://github.com/gchernikov/modhouse"
+repo_name = "gchernikov/modhouse"
+docs_dir = "docs"
+site_dir = ".site"
+# The design of the landing is the reference of the site, not a page of it.
+exclude_docs = """
+design/
+"""
+nav = [
+  { "Guides" = [
+    { "Configuration" = "guides/CONFIGURATION.md" },
+    { "Testing" = "guides/TESTING.md" },
+    { "Policy" = "guides/POLICY.md" },
+    { "Migration playbook" = "guides/MIGRATION_PLAYBOOK.md" },
+    { "Moving to modhouse" = "guides/MIGRATING.md" },
+    { "From goose" = "guides/FROM_GOOSE.md" },
+  ] },
+  { "Reference" = [
+    { "Commands" = "spec/CLI.md" },
+    { "Configuration" = "spec/CONFIG.md" },
+    { "Rules" = "spec/RULES.md" },
+    { "Module format" = "spec/MODULE_FORMAT.md" },
+    { "Tests format" = "spec/TESTS_FORMAT.md" },
+    { "State tables" = "spec/STATE_TABLES.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+features = ["content.code.copy", "navigation.sections", "navigation.footer"]
+
+# Light theme only, no search in the first version (ROADMAP, S).
+[[project.theme.palette]]
+scheme = "default"
+
+[project.plugins.search]
+enabled = false
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+pymdownx.superfences = {}
+pymdownx.highlight = {}
+# The anchors of GitHub (`## rollback — v0.1` → #rollback--v01): the links between the
+# pages are written for GitHub and must hold on the site.
+toc.permalink = true
+toc.slugify = { object = "pymdownx.slugs.slugify", kwds = { case = "lower" } }

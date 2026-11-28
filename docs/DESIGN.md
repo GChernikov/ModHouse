@@ -12,7 +12,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Module path / binary / image | `github.com/gchernikov/modhouse`, `modhouse`, `ghcr.io/gchernikov/modhouse` |
 | License | Apache-2.0 |
 | Go version | 1.26+ (the oldest Go release still supported upstream) |
-| ClickHouse versions | 25.3 LTS and newer; CI matrix: 25.3 LTS, 25.8 LTS, latest stable (until hardening; target: [The server is the oracle](#the-server-is-the-oracle)) |
+| ClickHouse versions | 25.5 and newer (`server.MinVersion`); the tested releases and the rule of the CI matrix: [CONTRIBUTING.md](https://github.com/gchernikov/modhouse/blob/main/CONTRIBUTING.md#supported-clickhouse-versions), whose table a test keeps equal to `server.Tested` |
 | API stability | `v0.x` — the CLI and file formats may change until `v1.0`; stated in README |
 | Public packages | none: modhouse is a binary, every package is under `internal/` (decided 2026-11-14); a Go API is opened later, part by part, when a use needs it ([Public API](#public-api)) |
 | CLI framework | `spf13/cobra` |

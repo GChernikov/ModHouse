@@ -7,7 +7,7 @@ and use the engines without `Replicated`. Statements are idempotent, because a f
 migration is run again from its first statement
 ([POLICY.md](POLICY.md#versioned-migrations)).
 
-The names come from [`examples/shop`](../../examples/shop), and a template with a path
+The names come from [`examples/shop`](https://github.com/gchernikov/modhouse/tree/main/examples/shop), and a template with a path
 above it is a migration of its history, as it is: the CI of modhouse runs every one of
 them down and up again on each change and compares the result with a fresh install
 (`go test .` checks that the text here is the file). The other blocks illustrate.

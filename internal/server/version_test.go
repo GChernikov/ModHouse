@@ -66,3 +66,27 @@ func TestTestedIsTheMatrix(t *testing.T) {
 		t.Errorf("MinVersion %s is not in the pull-request matrix %s", MinVersion, strings.Join(pr, " "))
 	}
 }
+
+// TestTestedIsDocumented: the table of CONTRIBUTING.md, "Supported ClickHouse versions",
+// lists the releases of Tested (and head), so the documentation cannot disagree with
+// what the CI runs.
+func TestTestedIsDocumented(t *testing.T) {
+	doc, err := os.ReadFile("../../CONTRIBUTING.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(doc), "### Supported ClickHouse versions\n")
+	if !ok {
+		t.Fatal(`CONTRIBUTING.md: no section "Supported ClickHouse versions"`)
+	}
+	section, _, _ = strings.Cut(section, "\n#")
+	rows := regexp.MustCompile(`(?m)^\| (\d+\.\d+) \|`).FindAllStringSubmatch(section, -1)
+	got := make([]string, 0, len(rows))
+	for _, m := range rows {
+		got = append(got, m[1])
+	}
+	slices.Sort(got)
+	if want := slices.Sorted(slices.Values(Tested)); !slices.Equal(got, want) {
+		t.Errorf("CONTRIBUTING.md lists %v, server.Tested %v", got, want)
+	}
+}
