@@ -32,6 +32,18 @@ type layer struct {
 
 var dbDrivers = []string{"database/sql", "github.com/ClickHouse/clickhouse-go/v2", "github.com/ClickHouse/ch-go"}
 
+// outside are the imports that reach outside the process or own the command line, and
+// the only packages whose non-test files may import each: the engine knows no git, only
+// the scenarios speak HTTP, only the CLI is cobra, only the entry point takes signals
+// (docs/DESIGN.md, "Dependency boundaries"). The CI command, outside the binary, drives
+// go test and docker compose.
+var outside = map[string][]string{
+	"os/exec":                {"internal/gitref", "internal/ci"},
+	"net/http":               {"internal/modtest", "internal/ci"},
+	"github.com/spf13/cobra": {"internal/cli"},
+	"os/signal":              {"cmd/modhouse", "internal/ci"},
+}
+
 // layers are the layers of the module, each after the ones it imports. Two stacks meet
 // in the engine: the project (text, model, rules), read from files, and the server
 // (driver, catalog, store), read and written through a connection; neither knows the
@@ -187,6 +199,10 @@ func TestLayers(t *testing.T) {
 			}
 			if !l.db && slices.Contains(dbDrivers, p) {
 				t.Errorf("%s (layer %s) imports the database driver %s", path, l.name, p)
+			}
+			if only, ok := outside[p]; ok && !slices.Contains(only, pkg) {
+				t.Errorf("%s imports %s, which only %s may import (docs/DESIGN.md, \"Dependency boundaries\")",
+					path, p, strings.Join(only, ", "))
 			}
 		}
 
