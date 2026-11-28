@@ -1478,12 +1478,19 @@ what consumers need; both depend on the contract the consumer declares).
       contents and the phone layout; Hugo needs a theme of our own (about 300 lines) and
       a hook for links. Zensical is 0.1.x: the sources stay plain Markdown, so a move to
       Hugo would rewrite the templates only.
-    - **Design:** the landing as the design of 2026-11-28 (a responsive page: desktop,
-      tablet, phone), the pages of documentation in its style (palette, font, header);
-      light theme only; no tagline in the header (the hero carries it), the header is the
-      logo and Get started, Docs, GitHub; no search in the first version; no analytics; a
-      404 page and a favicon in the style. Accepted by screenshots of three widths
-      against the design.
+    - **Design:** the landing as the design of 2026-11-28,
+      [design/landing.html](design/landing.html) (the owner's laid-out page, kept as the
+      reference and not served: open it in a browser at three widths, its breakpoints are
+      1200 and 700 px). The site reproduces its palette (the tokens of its `:root`), font
+      stack, logo, header, hero, the four step cards with their arrows and the result
+      bar; the pages of documentation take its palette, font and header. Light theme
+      only; no search in the first version; no analytics; a 404 page and a favicon in the
+      style. **Departures decided:** no tagline in the header (the hero carries it); the
+      header links are Get started, Docs, GitHub (the design has Guide, Examples,
+      GitHub); the text of the cards is checked against the spec (see Landing below), the
+      owner simplified some of it for clarity, and any difference is discussed with the
+      owner before it is changed. Accepted by screenshots of three widths set beside the
+      design's.
     - **Reference checked against the code, not generated** (replaces "Generated from
       the code"): the text stays in the spec, one copy readable on GitHub and on the
       site; tests, as `errcodes_test.go` does for the codes of errors: the rules of
@@ -1522,11 +1529,44 @@ what consumers need; both depend on the contract the consumer declares).
     - **Rules** from `docs/spec/RULES.md`, a section per rule: name, default level, when
       it runs, what it checks, why (the failure it prevents and what it deliberately does
       not check, from this file), parameters, how to allow it, an example (a placeholder
-      "Example coming soon" until written; a test lists the rules without one). An
+      "Example coming soon" until written; a test lists the rules and the project errors
+      without one). The project errors get a section each in the same form. An
       introduction: a project error against a rule, levels, which commands run rules, the
       rules of `--base-ref`, exceptions, rules read facts of `schema.lock`. Grouped by
       what they protect: migrations, the cluster, boundaries of modules, the data model,
       the project. The level table of CONFIG links here.
+    - **Examples of rules are tested** (decided 2026-11-28, after review iterations):
+      - **Where:** a txtar block inside the rule's section of `RULES.md`, one copy read
+        the same on GitHub and on the site (an include of separate files would show its
+        directive on GitHub). The block holds a small project (its `modhouse.yaml`, its
+        files; a section `base/` for the state of the base branch when the rule needs
+        one) and the commands as in a terminal: each `$ modhouse …` line followed by its
+        expected stdout, and `[exit N]` when the code is not 0. The example names its
+        commands itself (`lint`, `schema refresh` before a rule that reads
+        `schema.lock`, `check consistency` for `public_contract` and `down_roundtrip`),
+        so the test guesses nothing.
+      - **The test** extracts every block, makes a temporary git repository of it (a
+        commit `main` from `base/`, empty without one, then the current state), sets
+        `MODHOUSE_DSN`, runs the commands in process (no shell) and compares stdout and
+        the exit code; stderr is not compared (the names of scratch databases, warnings
+        about old ones). An example with `lint` only is a unit test; one with
+        `schema refresh` or `check` runs in the integration job on every version of the
+        matrix, and a difference between versions is a finding. A changed message of a
+        rule fails the test until the example is updated.
+      - **Facts it rests on** (spec and code, 2026-11-28): `schema refresh` needs
+        `--base-ref`, hence the git repository; it runs the project errors only, never
+        the rules (`internal/engine/run.go`), so a project that violates a rule
+        refreshes; a lock written by hand would fake the server's facts, so an example
+        never holds `schema.lock`; `MODHOUSE_DSN` overrides the connection, so an
+        example holds no address, and `test_environment: true` only where it refreshes;
+        the output of `lint` is deterministic (CLI.md).
+      - **Not the golden tests** of `internal/rules/testdata`: they stay, for the edge
+        cases (several rules at once, the context set in Go); an example shows one rule
+        through the real CLI and its real configuration.
+      - **Scope in S:** the mechanism, then examples for every rule and project error,
+        the checks of the data model first (the positioning rests on them, and
+        `examples/starter` turns them on at `error`). To check at the start: how
+        Zensical shows a txtar block (no highlighting, plain text).
     - **Operations:** the migration playbook and policies.
     - **Reference:** commands, configuration, the module format, the tests format, the
       state tables, the codes, the tested versions.
