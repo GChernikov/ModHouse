@@ -1523,6 +1523,26 @@ what consumers need; both depend on the contract the consumer declares).
     by its contract and run by the e2e; a broken query and a broken column fail the
     contract clearly; spec TESTS_FORMAT and CONFIG (`public_tested`) updated; ci-commit
     green.
+  - **Outcome** (2026-11-28): `project.Consumer` (the folders of `tests/contracts/`,
+    a symlink followed, a problem kept) filled by the loader and passed by the
+    inventory; `sqlfile.QueryParams` (the lexer); `modtest` describes a consumer's query
+    with its parameters (`defaultValueOfTypeName` of the server, `.params`, an
+    `Identifier` refused without a value, an unused value refused); with `Suite.Reads`
+    (`modhouse check`) each contract is described once more on one connection with a
+    mark and the analyzer pinned, `ddl.QueryReads` reads `query_log.tables` back, a
+    consumer query reading a module outside its dependencies fails, and
+    `public_tested/<object>` cases are added; the static rule only notes it. The CLI
+    reads `modules_dir` through `os.Root` at the repository; `check consistency` and the
+    proof of refresh skip a symlinked folder. `examples/shop`: `consumers/billing`
+    (two queries) linked into `reports`, `public_tested: error`;
+    `TestExampleShopConsumer` adds billing as a real submodule, runs the query as the
+    application does, breaks `reports__daily_revenue` (a renamed and a retyped column)
+    and deinitialises the submodule. Found by the matrix (SERVER_FACTS, "The queries of
+    consumers"): with the analyzer off `query_log` logs no table of a `DESCRIBE` and a
+    query parameter as an argument of a parameterised view is refused; on 25.5 the native
+    protocol refuses a parameter named like a setting (`{limit:…}`): the example reads
+    the table and names its parameter `top`. GUESSES K22. ci-commit green; ci-full
+    green.
 
 ### v0.1 documentation site (before the v0.1.0 release)
 
@@ -2216,7 +2236,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | CF | Configuration of objects (before the release) ✅ | `modhouse.yaml` names no object (no `policies`, `graph.opaque`, `unread_objects.external`; `layers.other_databases`); `objects` of `module.yaml` (allow with a reason, replicas, opaque; project error `module_objects`); a folder is a tag and, named like a layer, the layer; contradicting hints of a layer are violations ([CF](#v01-configuration-of-objects-before-the-v010-release)) | no key of modhouse.yaml names an object; what policies gave is tested through objects and folders; the examples in layer folders; ci-local green |
 | EX | Streams in the example (before the release) ✅ | `stream_errors` refuses `*_skip_broken_messages`; `examples/shop`: raw keeps each message as it came, orders by an MV, payments deduplicated by an RMV; tests of the examples in `examples/` | the example loses no message, proven by its scenarios on every release |
 | LK | Lock on a single server (before the release) ✅ | a lock by DDL with generations for `single`, `KeeperMap` stays for clusters; probes first ([LK](#v01-lock-on-a-single-server-before-the-v010-release)) | two concurrent installs on a single server run one at a time; takeover after `ttl`; `lock.enabled: auto` on for `single`; fault tests; ci-commit green |
-| CT | Contracts of consumers (before the release) | contracts in a subfolder per consumer, named by file, `public_tested` by the reads the server reports; the example brings a consumer's query by a submodule ([CT](#v01-contracts-of-consumers-before-the-v010-release)) | the example's consumer query brought in, checked by its contract and run by the e2e; ci-commit green |
+| CT | Contracts of consumers (before the release) ✅ | contracts in a subfolder per consumer, named by file, `public_tested` by the reads the server reports; the example brings a consumer's query by a submodule ([CT](#v01-contracts-of-consumers-before-the-v010-release)) | the example's consumer query brought in, checked by its contract and run by the e2e; ci-commit green |
 | S | Documentation site (before the release) | a landing page and pages of documentation, in English, built in CI from the Markdown of the repository: the flow, CI, features, audience, modules and layers, an example database, commands, rules, FAQ, the three ways to start, comparison, tested versions, cluster and non-cluster mode ([S](#v01-documentation-site-before-the-v010-release)) | every section present and matching the code of the release candidate; commands, rules and versions are generated from the code; no text kept in two places; deny-list check passes |
 | 10 | Release | `v0.1.0` tag, binaries, image; packages by GoReleaser (deb / rpm / apk by nfpms, a Docker image to build `FROM` with the modules copied in); a Homebrew tap and a Helm chart (a Job as a `pre-upgrade` hook, the DSN from a Secret) only with the user's consent: they are repositories of their own (db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)); the init-container image of M6, and `examples/starter` published as a template repository (with consent, copied at each release) or `modhouse init`, decided then, the CI files of the starter run once on a real pull request; **Reproducible adoption rehearsal:** keep the test script with its schema or implement the scenario in `examples/` using synthetic data; the step `CROSS_VERSION=26.10` green or listed with its reason; **a rehearsal of a takeover** with a partly applied history on the release candidate (moved from H16); `govulncheck` on the release candidate, no reachable vulnerability without a recorded reason (from RF0) | release published, the rehearsal passed; the adoption rehearsal that the criteria of H5 / H11 name runs from a commit |
 

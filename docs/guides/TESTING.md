@@ -72,7 +72,9 @@ production.
 How the folder comes in is yours: a git submodule (`git submodule add <url>
 consumers/billing`, CI checks out with submodules), a subtree, a copy by CI. modhouse
 follows the symlink inside the repository only, and a symlink to nothing — a submodule
-not checked out — fails `lint` and `test` with that reason instead of testing nothing.
+not checked out — fails `lint` and `test` with that reason instead of testing nothing:
+every job that runs them, the one of a deploy with `test --no-scenarios` included,
+checks out with submodules (`install` does not read tests and does not need them).
 In `modhouse check` the server also tells what each query reads: a query that reads a
 module its module does not depend on fails, and rule `public_tested` counts every public
 object some query reads. See [examples/shop](../../examples/shop/README.md#an-application-that-reads-the-mart).

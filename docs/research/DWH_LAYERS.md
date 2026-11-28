@@ -69,7 +69,9 @@ reference):
 - a standard does not turn checks on: each is turned on in `rules:`;
 - `public_tested` counts contracts (`tests/contracts`, `table:`); the scenarios would
   need the tables their checks read from the server (`query_log` of `modhouse test`):
-  Later;
+  Later. Revised by CT (2026-11-28): the queries of consumers are contracts, and what
+  every contract reads comes from `query_log` in the tests of `modhouse check`, where
+  the rule now runs (TESTS_FORMAT.md, "Contracts of consumers");
 - `public_contract` reads the columns of the base after its install and before the
   migrations of the head (one more query in the existing pair of scratch installs);
   the mark names the objects: `-- +modhouse breaking <object>[, …]: <reason>`;
@@ -238,7 +240,7 @@ lists them); parameters under the rule; everything env-expandable
 | `public_contract` | with `--base-ref` (`check`): an object of a `public` layer keeps its columns — none dropped or renamed, no type narrowed or changed incompatibly, a public object not dropped — unless the migration that does it is marked (`-- +modhouse breaking: <reason>`) | `system.columns` of the base and the head scratch installs (both already made by `check consistency`) | `allow` (changes treated as compatible, e.g. widening) |
 | `stream_errors` | a source stream has error handling (`kafka_handle_error_mode = 'stream'` with a view that keeps the errors, or the engine's equivalent): one bad message otherwise stops the consumer; a number of broken messages to skip is no handling, it drops them (2026-11-27) | `engine_full` (settings of the engine) | `engines` (which engines and settings; Kafka by default) |
 | `public_documented` | an object of a `public` layer and its columns have a `COMMENT` | `system.tables.comment`, `system.columns.comment` (recorded into the lock by refresh) | `columns` (bool, default true) |
-| `public_tested` | an object of a `public` layer has a contract or a scenario (TESTS_FORMAT.md) | — (test files) | — |
+| `public_tested` | an object of a `public` layer has a contract or a scenario (TESTS_FORMAT.md); since CT a contract by name or one that reads it, in `modhouse check` | `system.query_log.tables` of the contracts (CT) | — |
 
 Not in v0.1: shape promises of role prefixes (`dim_` → ReplacingMergeTree or a
 dictionary, `fct_` → partitioned by a date, `agg_` → `AggregateFunction` columns) — they

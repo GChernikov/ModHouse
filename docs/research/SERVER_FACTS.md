@@ -938,6 +938,28 @@ runs on every release of the matrix (`TestOutputText`, `internal/modtest/testdat
 - **compatibility 24.8 turns `Variant` off** as it does `JSON` and `Dynamic`
   (`enable_variant_type = 0`, code 44).
 
+### The queries of consumers (CT, 2026-11-28)
+
+Probed on 26.8 and 25.5 (single, the profile `odd`) through clickhouse-client and the Go
+driver; the contracts of consumers rest on them (TESTS_FORMAT.md, "Contracts of
+consumers"; `TestConsumerContracts`, `TestPublicTested`, `TestExampleShopConsumer` on the
+matrix).
+
+- **`DESCRIBE` of a query with an unset parameter fails** (`{id:UInt64}`: code 456,
+  `UNKNOWN_QUERY_PARAMETER`); with any value it gives the columns.
+- **`toString(defaultValueOfTypeName('<type>'))` is a value the parameter accepts** for
+  numbers, `Decimal`, `Date`, `DateTime64`, `String`, `LowCardinality`, `Nullable`
+  (`\N`), `Array`, `Map`, `Tuple`, `Enum`, `UUID`, `IPv4`, `Bool`.
+- **`system.query_log.tables` of a `DESCRIBE` of a query of a view** lists the view and
+  the tables under it with the analyzer; with the analyzer off (25.5, `odd`) it lists no
+  table of a `DESCRIBE`.
+- **With the analyzer off a query parameter as an argument of a parameterised view is
+  refused** (`v(from = {from:Date})`: code 38, "value 0 cannot be parsed as Date"), also
+  in a `SELECT`; the analyzer accepts it.
+- **On 25.5 the native protocol refuses a query parameter named like a setting**
+  (`limit`, `max_threads`: code 26, "Cannot parse quoted string"), even in `SELECT 1`
+  that does not use it; 26.8 accepts it.
+
 ### What the source says about applying DDL (2026-11-08)
 
 - **Kafka commits offsets after the insert into all its MVs and does not consume while

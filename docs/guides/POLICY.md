@@ -193,7 +193,7 @@ The **model checks** are disabled until turned on (CONFIG.md, "Rules"). Choose b
 | aggregating MVs | `aggregate_target` |
 | tables several views write into | `single_writer` (allow a deliberate union in `objects` of the module) |
 | hand-made leftovers | `naming` (its `forbidden` patterns work without others), `unread_objects` (allow what the application reads in `objects` of its module) |
-| objects other teams read (`public` layers) | `public_contract` (in `modhouse check`), `public_documented`, `public_tested` |
+| objects other teams read (`public` layers) | `public_contract` and `public_tested` (in `modhouse check`), `public_documented` |
 
 `public_contract` refuses a change that breaks readers of a public object — a column
 dropped or renamed, a type narrowed — unless the migration says so on purpose:

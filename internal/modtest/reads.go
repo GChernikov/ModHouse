@@ -106,8 +106,8 @@ func (r *runner) foreignReads(m engine.InventoryModule, c contract, names []stri
 }
 
 // publicTested adds a case public_tested/<object> for every object of a public layer of
-// the selected modules (not skipped by tag): it fails (or warns, by the level of the rule) when no contract
-// names it and no contract reads it.
+// the selected modules (not skipped by tag): it fails (or warns, by the level of the
+// rule) when no contract names it and no contract reads it.
 func (r *runner) publicTested(eng *engine.Engine, rep *Report, tested map[string]bool) error {
 	public, err := eng.PublicObjects()
 	if err != nil {
