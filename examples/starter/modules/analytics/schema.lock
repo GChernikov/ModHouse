@@ -6,7 +6,7 @@ objects:
     file: mart/analytics__daily_events.sql
     class: passive
     ddl: |-
-      CREATE TABLE analytics__daily_events (`day` Date, `name` LowCardinality(String), `total` UInt64) ENGINE = SummingMergeTree ORDER BY (day, name) SETTINGS index_granularity = 8192
+      CREATE TABLE analytics__daily_events (`day` Date COMMENT 'the day of the events, UTC', `name` LowCardinality(String) COMMENT 'the name of the event', `total` UInt64 COMMENT 'the number of events') ENGINE = SummingMergeTree ORDER BY (day, name) SETTINGS index_granularity = 8192 COMMENT 'Events per day and name, for the reports'
   analytics__mv_daily_events:
     kind: mv
     file: mart/analytics__mv_daily_events.sql

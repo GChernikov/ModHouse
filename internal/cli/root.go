@@ -66,7 +66,7 @@ func newRoot(opts ...Option) (*cobra.Command, *app) {
 	a := &app{s: s, flags: &globalFlags{}, runID: engine.NewRunID()}
 	root := &cobra.Command{
 		Use:           "modhouse",
-		Short:         "Schema management for a shared ClickHouse data warehouse",
+		Short:         "SQL-first data model engineering for ClickHouse",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}

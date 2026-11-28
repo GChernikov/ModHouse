@@ -9,7 +9,11 @@ and every kind of object.
   `v_events` others read; one migration with Down.
 - **analytics** (`depends_on: [events]`, prefix `analytics__`, layer mart): events per
   day and name, a materialized view into a SummingMergeTree table.
-- Tests: the contract of `v_events` (its columns) and a scenario of the daily counts.
+- Tests: the contracts of `v_events` and `analytics__daily_events` (their columns) and
+  a scenario of the daily counts.
+- The checks of the data model are on at level `error` (`modhouse.yaml`): the mart
+  `analytics__daily_events` is public, so it has a `COMMENT` on itself and its columns
+  (`public_documented`) and a contract (`public_tested`, run by `modhouse check`).
 
 ## Start
 
@@ -29,7 +33,7 @@ set -a; . ./.env; set +a             # the connection of the local ClickHouse
 modhouse lint                        # static rules, no database
 modhouse plan --explain              # what install would do, and why in this order
 modhouse install                     # a fresh install from schema/
-modhouse test                        # the contract and the scenario
+modhouse test                        # the contracts and the scenario
 
 # A change: a migration, then schema/ and schema.lock follow it.
 f=modules/events/migrations/$(date -u +%Y%m%d%H%M%S)_events_source.sql

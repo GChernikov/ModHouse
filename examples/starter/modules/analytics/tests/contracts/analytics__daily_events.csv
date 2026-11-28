@@ -1,0 +1,4 @@
+name,type
+day,Date
+name,LowCardinality(String)
+total,UInt64

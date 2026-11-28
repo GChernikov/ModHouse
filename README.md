@@ -1,9 +1,10 @@
 # modhouse
 
-> modules for your ClickHouse schema
+**SQL-first data model engineering for ClickHouse.**
 
-**Schema-as-code for ClickHouse teams: modules you own, migrations you can prove,
-a database you can verify.**
+Write SQL migrations and tests. modhouse handles the workflow: it builds the schema from
+the migrations on a real server, checks it against the rules of the data model, tests
+it and deploys it.
 
 > **Status: under development (v0.x).** Nothing is released yet; the CLI and file formats
 > may change until v1.0. modhouse is a binary: it has no public Go API yet.
@@ -26,6 +27,12 @@ in the declared state:
   `schema refresh` (canonical DDL, kind, order class, references proven against the
   server), checked in CI, replayed by every install; the server stays the authority,
   modhouse records what it does not keep.
+- **Rules of the data model**: layers (raw → staging → core → mart) and what each may
+  read, naming, and checks on the facts the server gives: an aggregation writes into an
+  aggregating engine, a stream keeps its broken messages, one writer per table, nothing
+  built and left unread, public objects documented and tested. A new project turns them
+  on ([`examples/starter`](examples/starter)); they are off by default, so that a
+  takeover of an existing schema is not noisy.
 - **Data tests** next to the SQL: smoke, contracts, scenarios as folders of CSV, JSONL
   and SQL, module dependencies; the real queries of the applications that read the
   schema, brought in from their repositories, as contracts.

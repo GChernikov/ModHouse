@@ -17,6 +17,14 @@ naming:
 layers:
   standard: recommended
 
+# The checks of the data model (docs/spec/CONFIG.md, "Model checks"): off by default, so
+# that a takeover of an existing schema is not noisy; a new project turns them on.
 rules:
   naming: error
   layer_order: error
+  aggregate_target: error
+  stream_errors: error
+  single_writer: error
+  unread_objects: error
+  public_documented: error
+  public_tested: error

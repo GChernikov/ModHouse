@@ -1,9 +1,10 @@
 # modhouse — Vision
 
-> modhouse — modules for your ClickHouse schema.
+**SQL-first data model engineering for ClickHouse.**
 
-**Schema-as-code for ClickHouse teams: modules you own, migrations you can prove,
-a database you can verify.**
+Write SQL migrations and tests. modhouse handles the workflow: it builds the schema from
+the migrations on a real server, checks it against the rules of the data model, tests
+it and deploys it.
 
 ---
 
@@ -40,7 +41,7 @@ same places:
 Typical setting: self-hosted ClickHouse, several environments, often several teams or
 domains in one database — whatever the ingestion technology.
 
-## Product core: four pillars
+## Product core: five pillars
 
 | Pillar | Contents |
 |---|---|
@@ -48,6 +49,7 @@ domains in one database — whatever the ingestion technology.
 | **Proof** | desired state (`schema/`) + human-written migrations; the tool proves `schema(base) + migrations(head) == schema(head)` |
 | **Reality** | `verify` (missing / extra / all replicas / DDL), drift gate before install, `dump` + `adopt` for existing databases |
 | **ClickHouse correctness** | cluster topology, replicated state, quorum, ordering by the object graph, idempotent DDL, external-engine handling, dry-run |
+| **Data model** | layers (raw → staging → core → mart) and what each may read, naming, checks of the model on the facts the server gives (an aggregation writes into an aggregating engine, a stream keeps its broken messages, one writer per table, nothing built and left unread, public objects documented and tested); turned on in a new project, off by default so that a takeover is not noisy |
 
 Supporting: data tests (contracts, scenarios), `${VAR}` substitution, CI reports, a
 single binary configured by `modhouse.yaml`.
@@ -142,6 +144,11 @@ Typical modules in a ClickHouse-based system and how modhouse protects them:
 | DS / ML sandbox | production reports depend on an experiment | `public: []` |
 
 ## Positioning
+
+SQL-first: everything a data engineer writes is SQL (migrations, schema files, the
+queries of tests) with CSV, JSONL and YAML around it; no general-purpose language. Data
+model engineering: modhouse checks the model, not only the migrations, against the facts
+the server gives.
 
 Young ClickHouse-native tools (housekeeper, chkit, chschema) and Atlas go the
 declarative / auto-diff way; classic migrators (goose, golang-migrate,

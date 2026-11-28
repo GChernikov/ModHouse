@@ -9,6 +9,9 @@ config `modhouse.yaml`, env prefix `MODHOUSE_`, state tables `modhouse_*`, direc
 
 Tagline: **"modhouse — modules for your ClickHouse schema."**
 
+The headline of README and VISION is the positioning, "SQL-first data model engineering for
+ClickHouse" (ROADMAP, stage S, 2026-11-28); the tagline explains the name.
+
 Why: the tool is built around modules (`modules/`, `module.yaml`, `depends_on`, layers
 inside them); the name says so. `-house` links it to Click**House** and to the family of
 tools around it (loghouse, graphouse, PromHouse).
