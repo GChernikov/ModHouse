@@ -1,0 +1,74 @@
+/* The landing (theme/home.html): the rules of docs/design/landing.html below its header,
+   scoped to .mh-home, the later rules of the design folded into the first ones. */
+/* The page is as wide as the window, as in the design: the theme keeps room for a
+   scroll bar on the pages of documentation. */
+html{scrollbar-gutter:auto}
+body{background:linear-gradient(#fff,#fbfcff)}
+.md-main{display:none}
+/* The header links lead into the documentation: no button of the drawer here. */
+.mh-header .mh-drawer{display:none}
+.mh-home{padding:34px 42px 38px;max-width:1900px;width:100%;margin:0 auto;color:var(--ink);font-size:16px;line-height:normal}
+.mh-home h1,.mh-home h2,.mh-home p{color:inherit}
+.mh-home .hero h1{font-size:41px;line-height:1.18;letter-spacing:-1.5px;margin:0;font-weight:800}
+.mh-home .hero mark{background:#ffcf34;color:inherit;border-radius:8px;padding:0 9px}
+.mh-home .hero p{font-size:22px;line-height:1.35;color:#65799e;margin:11px 0 30px}
+.mh-home .ico{flex:none}
+.mh-home .stepnum{display:grid;place-items:center;flex:none;border-radius:13px;background:linear-gradient(135deg,#ffdf6b,#ffbf00);height:51px;width:55px;font-size:26px;font-weight:800;color:#0d1730}
+.mh-home .cmd{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#e7eefb;display:inline-block;padding:7px 13px;border-radius:8px;color:#172641;letter-spacing:-.45px;font-size:14px;font-weight:750;max-width:100%;white-space:normal;margin-bottom:19px}
+/* A flag and its value move to the next line together. */
+.mh-home .cmd span{white-space:nowrap}
+.mh-home .stephead{display:flex;align-items:center;gap:14px;padding:18px 16px;height:128px;border-bottom:1px solid #dfe7f4}
+.mh-home .stephead .ico{width:32px;height:32px}
+.mh-home .stephead .titlewrap{min-width:0}
+.mh-home .stephead h2{font-size:22px;letter-spacing:-.5px;margin:0 0 5px;font-weight:700;line-height:1.2}
+.mh-home .stephead p{margin:0;color:#5d6f91;font-size:13px}
+.mh-home .warm .stephead{background:linear-gradient(120deg,#fff8eb,#fffdf8)}
+.mh-home .blue .stephead{background:linear-gradient(120deg,#e8f0fd,#f6f9ff)}
+.mh-home .violet .stephead{background:linear-gradient(120deg,#edf0ff,#f8faff)}
+.mh-home .green .stephead{background:linear-gradient(120deg,#ebf9ee,#f6fcf7)}
+.mh-home .step{background:#fff;border:1px solid var(--line);border-radius:22px;box-shadow:0 6px 18px #182c5e08;overflow:hidden;min-height:540px}
+.mh-home .stepbody{padding:22px 18px}
+.mh-home .point{display:flex;align-items:flex-start;gap:9px;margin:0 0 20px}
+.mh-home .point:last-child{margin-bottom:0}
+.mh-home .dot{flex:none;width:9px;height:9px;border-radius:100%;background:#efb800;margin-top:7px}
+.mh-home .point strong{font-size:16px;display:block;line-height:1.23}
+.mh-home .point span{display:block;font-size:14px;color:#4c5e7a;line-height:1.38;margin-top:5px}
+.mh-home .point code{font-size:13px;background:#eaf0f9;padding:2px 5px;border-radius:4px;color:inherit;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.mh-home .result{margin-top:24px;background:linear-gradient(100deg,#ebfaed,#f3fbf1);border:1px solid #d5edd9;min-height:84px;padding:19px 26px;border-radius:18px;display:flex;align-items:center;gap:17px}
+.mh-home .result .check{background:#27a357;color:#fff;display:grid;place-items:center;font-weight:900;border-radius:100%;width:42px;height:42px;font-size:27px;flex:none}
+.mh-home .result strong{color:#17653e;font-size:21px}
+.mh-home .result p{margin:4px 0 0;color:#53745e;font-size:16px}
+.mh-home .flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:26px;align-items:stretch}
+.mh-home .holder{position:relative}
+.mh-home .arrow{font-size:28px;color:#647ba7;position:absolute;top:50%;transform:translateY(-50%);right:-26px;z-index:2}
+@media (max-width:1200px){
+  .mh-home{padding:28px}
+  .mh-home .flow{grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+  .mh-home .step{min-height:0;height:100%}
+  .mh-home .holder:nth-child(2) .arrow{display:none}
+  .mh-home .arrow{right:-27px}
+}
+@media (max-width:700px){
+  .mh-home{padding:24px 16px 28px}
+  .mh-home .hero h1{font-size:clamp(27px,7vw,36px);letter-spacing:-.8px;line-height:1.22;overflow-wrap:anywhere}
+  .mh-home .hero mark{padding:0 4px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+  .mh-home .hero p{font-size:17px;line-height:1.5;margin:12px 0 24px}
+  .mh-home .flow{grid-template-columns:minmax(0,1fr);gap:38px}
+  .mh-home .holder{min-width:0}
+  .mh-home .step{height:auto;min-height:0;border-radius:17px}
+  .mh-home .stephead{height:auto;min-height:0;padding:16px;gap:10px}
+  .mh-home .stepnum{width:42px;height:42px;font-size:21px;border-radius:10px}
+  .mh-home .stephead .ico{width:25px;height:25px}
+  .mh-home .stephead h2{font-size:20px}
+  .mh-home .stephead p{font-size:13px;line-height:1.4}
+  .mh-home .stepbody{padding:18px 16px 21px}
+  .mh-home .point{margin-bottom:18px}
+  .mh-home .point span{font-size:15px;line-height:1.45;overflow-wrap:anywhere}
+  .mh-home .point>div{min-width:0}
+  .mh-home .cmd{font-size:13px;overflow-wrap:anywhere;margin-bottom:17px}
+  .mh-home .arrow,.mh-home .holder:nth-child(2) .arrow{display:block;top:auto;bottom:-36px;right:50%;transform:translateX(50%) rotate(90deg);font-size:25px;line-height:30px}
+  .mh-home .result{margin-top:24px;padding:16px;gap:12px;align-items:flex-start;border-radius:16px}
+  .mh-home .result .check{width:32px;height:32px;font-size:21px}
+  .mh-home .result strong{font-size:17px;line-height:1.35;display:block}
+  .mh-home .result p{font-size:14px;line-height:1.45}
+}

@@ -1633,6 +1633,26 @@ what consumers need; both depend on the contract the consumer declares).
       (`TestDocsLinksStayInside`). A txtar block renders as plain text. The build is
       `--strict`, part of `make ci-commit` / `ci-full` and the job `docs: site` (artifact
       `site`).
+  - **Landing done 2026-11-28** (in T mode): the hero, the four steps and the result as
+    the design, in `theme/` (the custom directory of Zensical): `home.html` the template
+    of `docs/index.md`, `partials/header.html` and `logo.html` the header of every page
+    (the logo in SVG, also the favicon), `assets/` the stylesheets. Compared by
+    screenshots at 1440, 1000 and 390 px with the design. Decided on the way:
+    - **The text of the cards, departures agreed with the owner:** `schema refresh` and
+      `check` show `--base-ref main` (they refuse to run without it); the consumer
+      contracts read "Applications bring the queries they run, with the columns and types
+      they read" (TESTS_FORMAT.md: the queries, the `.csv` of types optional); the third
+      point of `check` is "Install and test: Prove upgrade = fresh install, install as in
+      production, run scenario tests and consumer contracts" (the order of `check`);
+      "replica placement" became "replica macros" (the preflight of `install`).
+    - **Every page takes the header of the design** (the drawer button stays below the
+      width of the sidebar, hidden on the landing); the widget of the repository is
+      left out (it asks the API of GitHub from the reader's browser). `font = false`
+      with the font stack of the design: the site asks no other host. The palette is
+      `custom`, its colours the tokens of the design (a link and the active item blue
+      `#1d4fa8`, not in the design). `Get started` points to the README of
+      `examples/starter` and `Docs` to the guide of configuration until their pages are
+      written.
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
     install, tests; commands with `--base-ref main`);

@@ -1,0 +1,33 @@
+/* Every page of the site: the palette, the font and the header of
+   docs/design/landing.html (docs/ROADMAP.md, S). */
+:root{
+  --ink:#141c37;--muted:#566987;--line:#dde6f3;--yellow:#ffcc2e;--sky:#eaf2ff;--success:#117444;
+  --md-text-font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;
+  --md-code-font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --md-default-fg-color:var(--ink);
+  --md-default-fg-color--light:var(--muted);
+  --md-primary-fg-color:var(--ink);
+  --md-accent-fg-color:#1d4fa8;
+  --md-accent-fg-color--transparent:var(--sky);
+  --md-typeset-a-color:#1d4fa8;
+  --md-code-bg-color:#f2f6fc;
+  --md-typeset-mark-color:#ffcf3480;
+}
+body{-webkit-font-smoothing:antialiased}
+
+.mh-header{background:#fff;color:var(--ink);border-bottom:1px solid #e7edf7;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+.mh-header__inner{height:68px;max-width:none;padding:0 42px;display:flex;align-items:center;gap:12px}
+.mh-brand{display:flex;align-items:center;gap:12px;font-weight:800;font-size:27px;letter-spacing:-.7px;color:var(--ink);margin-right:auto}
+.mh-brand:hover,.mh-brand:focus{color:var(--ink)}
+.mh-logo{flex:none;display:block}
+.mh-links{display:flex;gap:34px;font-size:16px;font-weight:600}
+.mh-links a{color:var(--ink)}
+.mh-links a:hover,.mh-links a:focus{color:#1d4fa8}
+.mh-drawer{margin:0 4px 0 -8px}
+@media screen and (min-width:76.25em){.mh-drawer{display:none}}
+@media (max-width:1200px){.mh-header__inner{padding:0 28px}}
+@media (max-width:700px){
+  .mh-header__inner{height:auto;padding:16px 20px;flex-wrap:wrap;gap:6px 12px}
+  .mh-brand{font-size:25px}
+  .mh-links{gap:24px;font-size:14px;flex-wrap:wrap;flex-basis:100%}
+}

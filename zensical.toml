@@ -13,6 +13,8 @@ site_dir = ".site"
 exclude_docs = """
 design/
 """
+# The palette, the font and the header of the design on every page (theme/).
+extra_css = ["assets/modhouse.css"]
 nav = [
   { "Guides" = [
     { "Configuration" = "guides/CONFIGURATION.md" },
@@ -32,13 +34,30 @@ nav = [
   ] },
 ]
 
+# The links of the header (theme/partials/header.html). Get started points to the starter
+# until the page of its own is written.
+[project.extra]
+header_links = [
+  { name = "Get started", url = "https://github.com/gchernikov/modhouse/tree/main/examples/starter#readme" },
+  { name = "Docs", url = "guides/CONFIGURATION/" },
+  { name = "GitHub", url = "https://github.com/gchernikov/modhouse" },
+]
+
 [project.theme]
 language = "en"
+# The templates of the landing and the header, the stylesheets and the logo.
+custom_dir = "theme"
+favicon = "assets/logo.svg"
+# The font stack of the design, no web font: the site asks no other host.
+font = false
 features = ["content.code.copy", "navigation.sections", "navigation.footer"]
 
 # Light theme only, no search in the first version (ROADMAP, S).
 [[project.theme.palette]]
 scheme = "default"
+# The colours are the tokens of the design (theme/assets/modhouse.css).
+primary = "custom"
+accent = "custom"
 
 [project.plugins.search]
 enabled = false

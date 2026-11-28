@@ -1,0 +1,23 @@
+{#-
+  The header of every page, after docs/design/landing.html: the logo and the name, the
+  links Get started, Docs and GitHub (docs/ROADMAP.md, S). The button of the drawer stays,
+  so that the navigation opens on a narrow screen. The widget of the repository is left
+  out: it asks the API of GitHub from the reader's browser.
+-#}
+<header class="md-header mh-header" data-md-component="header">
+  <nav class="md-header__inner mh-header__inner" aria-label="{{ lang.t('header') }}">
+    <label class="md-header__button md-icon mh-drawer" for="__drawer">
+      {% set icon = config.theme.icon.menu or "material/menu" %}
+      {% include ".icons/" ~ icon ~ ".svg" %}
+      <span class="md-visually-hidden">{{ lang.t('nav') }}</span>
+    </label>
+    <a href="{{ nav.homepage.url | url }}" class="mh-brand" aria-label="{{ config.site_name }}" data-md-component="logo">
+      {% include "partials/logo.html" %}<span>{{ config.site_name }}</span>
+    </a>
+    <div class="mh-links">
+      {% for link in config.extra.header_links %}
+        <a href="{{ link.url | url }}">{{ link.name }}</a>
+      {% endfor %}
+    </div>
+  </nav>
+</header>
