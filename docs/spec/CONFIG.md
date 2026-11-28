@@ -1,6 +1,6 @@
 # Configuration (`modhouse.yaml`)
 
-Status: specification for v0.1, unless marked v0.2.
+Status: specification for v0.1.
 
 The CLI reads this file (`--config`, default `modhouse.yaml`); the engine itself reads no
 files and no environment.
@@ -129,7 +129,7 @@ allow_rollback: bool     # default false; enables `rollback` / `reapply` (v0.1).
 test_environment: bool   # default false; marks a disposable environment where modhouse may
                          # truncate module tables, load data (`test` scenarios) and
                          # create scratch databases (`check consistency`,
-                         # `schema refresh`, `verify --ddl` in v0.2).
+                         # `schema refresh`).
                          # Typically "${MODHOUSE_TEST_ENVIRONMENT}": true in CI / local only.
                          # Read-only checks (`test --no-scenarios`, `verify`) need no flag.
 
@@ -306,7 +306,7 @@ may come from env: `aggregate_target: "${MODHOUSE_MODEL_CHECKS}"`). They read `s
 
 ### Module selection
 
-Commands taking modules accept `--module a,b` or (v0.2) `--module-set NAME`. Without either,
+Commands taking modules accept `--module a,b`. Without it,
 `install`/`plan`/`verify`/`test` use all modules. Dependencies of selected modules are
 always included.
 

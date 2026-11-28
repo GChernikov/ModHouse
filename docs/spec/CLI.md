@@ -5,7 +5,6 @@ Status: specification. Each command is marked with the release that introduces i
 | Release | Commands / features |
 |---|---|
 | v0.1 | `lint` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default, `--no-lock`), `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, module dependencies), `check consistency`, `schema dump`, `diff`, `schema refresh`, `version`; formats `text`, `json` |
-| v0.2 | drift gate (`--allow-drift`), `verify` extra objects and `--ddl`, `test` `--junit` / `--affected`, `affected`, `--module-set`, `init`, `doctor`, formats `markdown` (plan), `gitlab-codequality`, `github` (lint); library hooks and executor middleware |
 
 ---
 
@@ -169,11 +168,9 @@ Used by `plan`, `install`, `adopt`, `verify`, `status`, `test`, `check consisten
 | Flag | Meaning |
 |---|---|
 | `--module a,b` | these modules; empty items are ignored, so a list can be built from env, e.g. `--module core,reports,$EXTRA_MODULES` |
-| `--module-set NAME` | modules of `module_sets.NAME` (v0.2) |
 | (none) | all modules |
 
-Dependencies of the selected modules are always included. `--module` and `--module-set`
-are mutually exclusive. `rollback` takes `--module` too, with the modules that depend
+Dependencies of the selected modules are always included. `rollback` takes `--module` too, with the modules that depend
 on the selected ones instead of their dependencies ([rollback](#rollback--v01)).
 
 `--skip-tag T` (repeatable): skip the schema objects tagged `T` (`external`: the tables
@@ -189,7 +186,7 @@ always run.
 |---|---|
 | 0 | success |
 | 1 | error: bad config, connection failure, SQL execution failure, internal error |
-| 2 | findings: project errors and rules of level `error`, test failures, `verify` differences, consistency differences, drift-gate refusal (v0.2), failed adopt precondition |
+| 2 | findings: project errors and rules of level `error`, test failures, `verify` differences, consistency differences, failed adopt precondition |
 
 ---
 
@@ -214,11 +211,6 @@ modhouse lint [--module ...] [--base-ref REF] [--format text|json]
 - With `--module`, checks the selected modules and their dependencies only.
 - Deterministic: modules in install order (name as tie-breaker), all violations
   collected, output sorted by file and line.
-- Formats `gitlab-codequality` and `github` are v0.2:
-- `gitlab-codequality`: JSON array for `artifacts:reports:codequality`
-  (`description`, `check_name` = rule, `fingerprint`, `severity`, `location.path`,
-  `location.lines.begin`).
-- `github`: workflow commands `::error file=<path>,line=<n>,title=<rule>::<message>`.
 
 ## plan — v0.1
 
@@ -252,11 +244,7 @@ from the locks of the project with the `graph` config (CONFIG.md), and a class t
 differs from the lock says so (run `schema refresh`); and its position — `<n>` in its
 module, `tail <n>` or `skipped` — with the reason (`passive: before the triggers of the
 module`, `trigger: …`, `initiator: flows start after every module is built`,
-`references <objects> of the tail`, `tag external`, `references skipped <object>`). v0.2:
-the drift-gate result and format `markdown`.
-
-`markdown` (v0.2) is meant for an MR/PR comment; posting it is done by the pipeline.
-Risk annotations per statement are v0.2+ (future ideas).
+`references <objects> of the tail`, `tag external`, `references skipped <object>`).
 
 ## install — v0.1
 
@@ -270,13 +258,10 @@ modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-va
 2. Variables of the selected modules are checked against `vars`.
 3. Mode detection. No state tables but `schema/` objects exist:
    - with `adopt.auto: true` (CONFIG.md) → **auto-adopt**: preconditions, then as
-     `adopt`, then continue with step 6 (v0.1; lets a deploy via container entrypoint
+     `adopt`, then continue with step 5 (v0.1; lets a deploy via container entrypoint
      take over a database without a manual step);
    - otherwise unmanaged-schema guard → exit 2, suggests `adopt`.
-4. **Drift gate** (v0.2, managed mode): compare the database with the schema fingerprint
-   recorded after the last successful modhouse operation (STATE_TABLES.md); differences →
-   refuse with exit 2, unless `--allow-drift`.
-5. **Preflight** (v0.1), when the plan is not empty and not `--dry-run`, before the
+4. **Preflight** (v0.1), when the plan is not empty and not `--dry-run`, before the
    lock and anything else is applied; every problem is listed, exit 1:
    - ClickHouse Cloud (`cloud_mode = 1`) is refused, and so are a database with engine
      `Replicated` outside `topology.mode: replicated` and that mode on a database of
@@ -315,7 +300,7 @@ modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-va
    a warning. A user
    without access to those tables gets the error with the grants to add. `rollback`
    and `reapply` run the same preflight on the statements they execute.
-6. **Before any change**, every object that already exists in a module to bootstrap
+5. **Before any change**, every object that already exists in a module to bootstrap
    (one with schema files, on a managed database) is compared with its `schema.lock`
    entry, as `adopt` does: a difference → exit 2 with the diff, because the bootstrap
    records the migrations without running them. When the journal holds an installed
@@ -334,7 +319,7 @@ modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-va
    (dev databases only). An applied migration whose statements changed → exit 2 (fix
    with `reapply` where rollback is allowed, otherwise with a new migration); a cosmetic
    edit (comments, whitespace, the markers) is not a change.
-7. **Auto-verify** after applying, unless `--no-verify`: also after a run that had
+6. **Auto-verify** after applying, unless `--no-verify`: also after a run that had
    nothing to apply (it is one catalog query and catches objects dropped by hand);
    a failure is exit 2 after the plan was applied. In cluster topology it reads
    `clusterAllReplicas(<cluster>, system.tables)`, so the user needs the privileges for
@@ -368,7 +353,6 @@ modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-va
   STATE_TABLES.md. A run that waited for the lock
   re-plans and exits 0 when nothing is left.
 
-The drift gate (v0.2) refuses by default; `--allow-drift` (v0.2) overrides it.
 
 ## adopt — v0.1
 
@@ -380,7 +364,7 @@ modhouse adopt [selection] [--skip-tag T] [--no-verify] [--no-lock] [--format te
 
 1. Refuse if a selected module is already installed (`adopt_refused`, exit 2).
 2. Preconditions: each `adopt.preconditions[].query` must return true; failure → exit 2
-   with the precondition name. Then `BeforeAdopt` hooks (library, v0.2).
+   with the precondition name.
 3. Every object from `schema/` of the selected modules must exist (missing → exit 2 with
    the list) **and match `schema.lock`** of its module (canonical DDL, MODULE_FORMAT.md;
    mismatch → exit 2 with a diff per object). Modules without `schema/` cannot be adopted (nothing to compare
@@ -467,12 +451,9 @@ Down would run for nothing.
 modhouse verify [selection] [--skip-tag T] [--format text|json]
 ```
 
-v0.1: missing objects and replica placement (all replicas; exactly one replica of the
+Missing objects and replica placement (all replicas; exactly one replica of the
 cluster for RMVs and objects with `replicas: one` in `objects` of their module; one
-replica of every shard with `replicas: one_per_shard`). v0.2: extra objects and `--ddl` comparison (TESTS_FORMAT.md); `--ddl`
-needs permission to create a scratch database; outside `test_environment: true` (e.g. on
-production) the scratch install skips objects tagged `external` so that no consumer connects to
-brokers, and their objects are compared by existence only. Differences → exit 2.
+replica of every shard with `replicas: one_per_shard`). Differences → exit 2.
 
 ## status — v0.1
 
@@ -497,10 +478,9 @@ path, event}]}]}`. Version 0
 
 ```
 modhouse test [selection] [--skip-tag T] [--no-scenarios] [--update] [--timeout D] [--format text|json]
-modhouse test --affected --base-ref REF [...]          # v0.2, as --junit FILE
 ```
 
-v0.1: smoke, contracts (by object and the queries of consumers), scenarios, module dependencies. v0.2: `--junit`, `--affected`. Runs against the connected database (modules must be installed).
+Smoke, contracts (by object and the queries of consumers), scenarios, module dependencies. Runs against the connected database (modules must be installed).
 `--timeout`: per module, default 10m. Smoke and contracts run for every selected module,
 with or without scenarios. `test` reads no modhouse state: the schema may have been
 installed by `modhouse install` or by any other means.
@@ -515,8 +495,7 @@ the same way (`config_invalid`).
 `--update` writes the result of each query of `expect/` without an `.error` into its
 `.csv`, each run twice and an unstable result refused (TESTS_FORMAT.md, "modhouse test
 --update"); text output lists `wrote <path>` for each file written.
-Failures → exit 2. `--affected`: only
-modules changed since `REF` plus their transitive dependants.
+Failures → exit 2.
 
 Output: text prints every failed case (`FAIL <module>/<case>` and the failure) and
 every skipped case (`SKIP <module>/<case>` and the reason),
@@ -653,19 +632,6 @@ subfolders first (folders left empty are removed), so dropped objects disappear;
 `schema.lock`. `schema dump` also writes `schema.lock` of the module (with each object's
 `file`).
 
-## init — v0.2
-
-```
-modhouse init [--ci gitlab|github] [--topology single|cluster] [--dir DIR]
-```
-
-Scaffolds a project from the templates of `examples/standalone`: `modhouse.yaml`, a sample
-module with schema, migration, contract and scenario, CI pipeline, docker-compose with
-ClickHouse (cluster: "cluster of one" with macros and embedded Keeper). Refuses to
-overwrite existing files.
-
----
-
 ## schema refresh — v0.1
 
 ```
@@ -687,7 +653,7 @@ newest migration of HEAD (`migration`, MODULE_FORMAT.md). What refresh cannot wr
 into `schema/` is refused before anything is installed too (exit 2, `UnmodeledError`),
 in the migrations the install runs (those `REF` does not have): `CREATE FUNCTION` (a
 function is global: it would stay on the test server, and a fresh install of `schema/`
-does not create it; functions come in v0.2), and with `--module` a new migration of a
+does not create it), and with `--module` a new migration of a
 module that is installed as a dependency but not refreshed, or a statement that changes
 an object of such a module (its change would be in no schema file: refresh that module
 too). Every object is installed (including `external` ones) so that the dump is
@@ -848,25 +814,6 @@ and the tables each materialized view of both databases fires on
 (`system.tables.dependencies_table`: an edge the DDL does not show; a view dropped
 without `SYNC` and re-created has been seen without it), `fires differently: …` per
 view. Differences → exit 2. `check consistency` and `modhouse check` compare the same.
-
-## doctor — v0.2
-
-```
-modhouse doctor [--format text|json]
-```
-
-Cluster readiness: cluster present in `system.clusters`, all replicas reachable, macros
-`{cluster}`, `{shard}`, `{replica}` on every host, Keeper available (and
-`keeper_map_path_prefix` when lock is enabled), `distributed_ddl_queue` not stuck, no
-read-only replicas, replication queue lag, minimal ClickHouse version. Problems → exit 2.
-
-## affected — v0.2
-
-```
-modhouse affected --base-ref REF [--format text|json]
-```
-
-Modules with changed files since `REF` plus their transitive dependants, in install order.
 
 ## version — v0.1
 

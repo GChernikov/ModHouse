@@ -5,7 +5,7 @@ Status: specification for v0.1.
 ---
 
 Release: v0.1 — smoke, contracts, scenarios, module dependencies, `verify` (missing,
-replicas), consistency, `diff`. v0.2 — `verify` extra / `--ddl`, JUnit.
+replicas), consistency, `diff`.
 
 ## What `modhouse test` runs
 
@@ -291,13 +291,11 @@ Runs on demand (`modhouse verify`) and automatically after `install` / `adopt`.
 |---|---|
 | missing | every object from `schema/` of the selected modules (not skipped by tags) exists on at least one replica |
 | misplaced | in cluster topology (`clusterAllReplicas(<cluster>, system.tables)`) an object exists on every replica, except RMVs and objects with `replicas: one` (`objects` in module.yaml), which must exist on **exactly one** replica of the cluster, and with `replicas: one_per_shard`, on exactly one replica of every shard (the shard of a replica: the row of `system.clusters` it marks `is_local`); in replicated topology every object on every reachable replica |
-| extra (v0.2) | objects in the database declared by no module. Scope: for a prefixed module — objects starting with its prefix; when all modules are verified — the whole database. Always excluded: state tables, `.inner*` tables (UUID-dependent names), `verify.ignore` patterns. Extras of unprefixed modules are only detectable when verifying all modules |
-| ddl (`--ddl`, v0.2) | install `schema/` of the selected modules into a scratch database, compare canonical DDL (see below) object by object |
 
-Result (v0.1): lists of present, missing and misplaced objects; exit code 2 if anything
-is missing or misplaced. v0.2 adds extra and DDL-different objects.
+Result: lists of present, missing and misplaced objects; exit code 2 if anything
+is missing or misplaced.
 
-## Canonical DDL (consistency, verify --ddl, diff, schema.lock)
+## Canonical DDL (consistency, diff, schema.lock)
 
 DDL is compared as **canonical DDL**: `SHOW CREATE TABLE` output formatted by the server
 on one line (`formatQuerySingleLine`, the only form whose format → parse → format the
@@ -403,13 +401,3 @@ tests/migrations/20260201000000/
 - A failed case is a finding of `check consistency` (`tests_failed` when the schema is
   consistent); a migration that fails stops the check as on any upgrade path.
 - `check consistency --update` writes their results as `test --update` does.
-
-
-## JUnit mapping (`--junit FILE`)
-
-| JUnit | modhouse |
-|---|---|
-| `testsuite` | module |
-| `testcase` | `smoke/<object>`, `contract/<object>`, `contract/<consumer>/<name>`, `scenario/<scenario>/<query>`, `dependencies/<object>`, `public_tested/<object>` |
-| `failure` | failure message (diff for row comparisons) |
-| `skipped` | checks skipped by `--skip-tag` or missing prerequisites |

@@ -45,21 +45,12 @@ All state tables live in the connection database. Names are configurable
   (no mutations, no lightweight deletes on replicated tables).
   `modhouse_versions` is an event journal; rollback and reapply are new events, and the
   current state is derived from the latest event per key (below).
-- State tables are excluded from `verify` extras, `diff`, `schema dump`, consistency DDL
+- State tables are excluded from `diff`, `schema dump`, consistency DDL
   comparison and from the truncation of the scenarios in tests.
 
 State schema evolution: additive only — new columns via
 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, new tables via `CREATE TABLE IF NOT EXISTS`,
-applied by `install` / `adopt` before they apply anything. This lets v0.2 add the fingerprint table without
-breaking v0.1 deployments.
-
-## modhouse_fingerprints (v0.2)
-
-After every successful `install`, `adopt`, `rollback`, `reapply` the tool records, per
-module, the canonical DDL of the module's objects (same format as `schema.lock`,
-MODULE_FORMAT.md). The drift gate compares the database with the
-latest fingerprint, not with `schema/` of the main branch — so a rollback on a stand is
-not drift, while manual changes are. Exact DDL defined in v0.2.
+applied by `install` / `adopt` before they apply anything.
 
 ## Cluster mode detection
 

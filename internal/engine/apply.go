@@ -50,7 +50,7 @@ func (e *Engine) Adopt(ctx context.Context, opts ...RunOption) (*Plan, error) {
 }
 
 // executeVerified is execute followed by the verification (docs/spec/CLI.md, install
-// step 7); on a verification failure the applied plan is returned with the error. With
+// step 6); on a verification failure the applied plan is returned with the error. With
 // migrations left after the target, missing objects are not checked: those migrations
 // may create them.
 func (r *run) executeVerified(ctx context.Context, plan func(context.Context) (*Plan, error)) (*Plan, error) {

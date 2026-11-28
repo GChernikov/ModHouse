@@ -794,16 +794,14 @@ run it. When a statement without an idempotent form already ran (`INSERT … SEL
 `RENAME`, `EXCHANGE`, a backfill without a guard in its `WHERE`), fix the migration
 first: a pending migration may be edited, its checksum counts once it is applied.
 Remove the statements that ran, or guard them. Where the migration is already applied
-(a stand), `install` then refuses the edited file: `reapply` where rollback is allowed;
-accepting such an edit on purpose is planned for v0.2.
+(a stand), `install` then refuses the edited file: `reapply` where rollback is allowed.
 
 **4. Run `install` again.**
 
 **5. Check the result, do not trust it.** `IF NOT EXISTS` makes a repeat safe, and it
 also skips an object that exists with another definition. `install` verifies that the
 objects exist. To compare their definitions, install the same commit into another
-database and run `modhouse diff --source <database> --target <that database>` (v0.2:
-`verify --ddl`).
+database and run `modhouse diff --source <database> --target <that database>`.
 
 ## A lock left behind
 

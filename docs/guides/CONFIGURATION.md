@@ -280,8 +280,6 @@ naming:
   standard: recommended
   engines: {RabbitMQ: "rmq_*", Distributed: "dist_*"}
 ```
-A project's own rules come in v0.2 as configuration: a query over the catalog of
-the scratch install, or a forbidden pattern of the SQL (ROADMAP, "Own rules").
 
 ## Settings per environment
 

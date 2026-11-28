@@ -95,7 +95,7 @@ its old file and a new one at the root of `schema/`.
 ### Kinds, placement and tags
 
 The kind of an object is what the server says: `table`, `view`, `mv`, `rmv`
-(refreshable materialized view), `dict`, `function` (v0.2), `other` (any other `CREATE`:
+(refreshable materialized view), `dict`, `other` (any other `CREATE`:
 `LIVE VIEW`, `WINDOW VIEW`, kinds of later versions) — plus its engine. `schema refresh`
 records both in `schema.lock`; before a refresh (lint of a new file) they are read
 from the source.
@@ -136,7 +136,7 @@ into a skipped Kafka table is skipped with it. Tags and placement never define o
   bootstrap. A file without a `CREATE` of its object is an error. `schema refresh` fails
   on a file whose object `system.tables` does not list after it is created (a function,
   a global object such as a user or a workload): modhouse manages the objects of the
-  database (functions as objects: v0.2).
+  database.
 - Names that cannot be file names on every file system — a path separator, one of
   `\ : * ? " < > |`, a control character, a space, a leading dot, a file name longer than
   255 bytes — are refused by `file_object_name` and by `schema dump`.
@@ -288,7 +288,6 @@ diff of the two canonical texts (`-` schema.lock, `+` live).
 - `check consistency` fails if the lock does not match a fresh install of `schema/`
   (forgotten `schema refresh`).
 - A module without `schema/` has no lock.
-- Basis for the v0.2 fingerprints (STATE_TABLES.md).
 
 ## migrations/
 

@@ -1709,6 +1709,91 @@ what consumers need; both depend on the contract the consumer declares).
 
 ### v0.2 — after the switch
 
+- **Moved from the spec and the guides** (stage S, 2026-11-28: the spec describes only
+  what exists). The plans of v0.2 that `docs/spec/` and `docs/guides/` carried, word for
+  word, by the file they left; each is decided again when its stage comes:
+  - `docs/spec/CLI.md`:
+    - the table of releases: "| v0.2 | drift gate (`--allow-drift`), `verify` extra
+      objects and `--ddl`, `test` `--junit` / `--affected`, `affected`, `--module-set`,
+      `init`, `doctor`, formats `markdown` (plan), `gitlab-codequality`, `github` (lint);
+      library hooks and executor middleware |";
+    - module selection flags: "| `--module-set NAME` | modules of `module_sets.NAME`
+      (v0.2) |" and "`--module` and `--module-set` are mutually exclusive.";
+    - exit code 2: "drift-gate refusal (v0.2)";
+    - lint: "Formats `gitlab-codequality` and `github` are v0.2: `gitlab-codequality`:
+      JSON array for `artifacts:reports:codequality` (`description`, `check_name` = rule,
+      `fingerprint`, `severity`, `location.path`, `location.lines.begin`). `github`:
+      workflow commands `::error file=<path>,line=<n>,title=<rule>::<message>`." (M5
+      above decides them otherwise);
+    - plan: "v0.2: the drift-gate result and format `markdown`. `markdown` (v0.2) is
+      meant for an MR/PR comment; posting it is done by the pipeline. Risk annotations per
+      statement are v0.2+ (future ideas).";
+    - install, the step after mode detection: "**Drift gate** (v0.2, managed mode):
+      compare the database with the schema fingerprint recorded after the last successful
+      modhouse operation (STATE_TABLES.md); differences → refuse with exit 2, unless
+      `--allow-drift`." and "The drift gate (v0.2) refuses by default; `--allow-drift`
+      (v0.2) overrides it.";
+    - adopt, step 2: "Then `BeforeAdopt` hooks (library, v0.2).";
+    - verify: "v0.2: extra objects and `--ddl` comparison (TESTS_FORMAT.md); `--ddl`
+      needs permission to create a scratch database; outside `test_environment: true`
+      (e.g. on production) the scratch install skips objects tagged `external` so that no
+      consumer connects to brokers, and their objects are compared by existence only.";
+    - test: "`modhouse test --affected --base-ref REF [...]  # v0.2, as --junit FILE`",
+      "v0.2: `--junit`, `--affected`." and "`--affected`: only modules changed since
+      `REF` plus their transitive dependants.";
+    - schema refresh, of `CREATE FUNCTION`: "functions come in v0.2";
+    - "## init — v0.2": "`modhouse init [--ci gitlab|github] [--topology single|cluster]
+      [--dir DIR]`. Scaffolds a project from the templates of `examples/standalone`:
+      `modhouse.yaml`, a sample module with schema, migration, contract and scenario, CI
+      pipeline, docker-compose with ClickHouse (cluster: "cluster of one" with macros and
+      embedded Keeper). Refuses to overwrite existing files." (stage 10 decides between it
+      and `examples/starter` as a template repository);
+    - "## doctor — v0.2": "`modhouse doctor [--format text|json]`. Cluster readiness:
+      cluster present in `system.clusters`, all replicas reachable, macros `{cluster}`,
+      `{shard}`, `{replica}` on every host, Keeper available (and
+      `keeper_map_path_prefix` when lock is enabled), `distributed_ddl_queue` not stuck,
+      no read-only replicas, replication queue lag, minimal ClickHouse version. Problems →
+      exit 2.";
+    - "## affected — v0.2": "`modhouse affected --base-ref REF [--format text|json]`.
+      Modules with changed files since `REF` plus their transitive dependants, in install
+      order.".
+  - `docs/spec/TESTS_FORMAT.md`:
+    - the line of releases: "v0.2 — `verify` extra / `--ddl`, JUnit.";
+    - verify: "| extra (v0.2) | objects in the database declared by no module. Scope: for
+      a prefixed module — objects starting with its prefix; when all modules are verified
+      — the whole database. Always excluded: state tables, `.inner*` tables
+      (UUID-dependent names), `verify.ignore` patterns. Extras of unprefixed modules are
+      only detectable when verifying all modules |", "| ddl (`--ddl`, v0.2) | install
+      `schema/` of the selected modules into a scratch database, compare canonical DDL
+      (see below) object by object |" and "v0.2 adds extra and DDL-different objects.";
+      the heading of canonical DDL named `verify --ddl` among its uses;
+    - "## JUnit mapping (`--junit FILE`)":
+
+      | JUnit | modhouse |
+      |---|---|
+      | `testsuite` | module |
+      | `testcase` | `smoke/<object>`, `contract/<object>`, `contract/<consumer>/<name>`, `scenario/<scenario>/<query>`, `dependencies/<object>`, `public_tested/<object>` |
+      | `failure` | failure message (diff for row comparisons) |
+      | `skipped` | checks skipped by `--skip-tag` or missing prerequisites |
+
+  - `docs/spec/STATE_TABLES.md`: "State tables are excluded from `verify` extras", "This
+    lets v0.2 add the fingerprint table without breaking v0.1 deployments." and "##
+    modhouse_fingerprints (v0.2)": "After every successful `install`, `adopt`,
+    `rollback`, `reapply` the tool records, per module, the canonical DDL of the module's
+    objects (same format as `schema.lock`, MODULE_FORMAT.md). The drift gate compares the
+    database with the latest fingerprint, not with `schema/` of the main branch — so a
+    rollback on a stand is not drift, while manual changes are. Exact DDL defined in
+    v0.2.";
+  - `docs/spec/CONFIG.md`: "Status: specification for v0.1, unless marked v0.2.";
+    `test_environment`: "`verify --ddl` in v0.2"; module selection: "or (v0.2)
+    `--module-set NAME`";
+  - `docs/spec/MODULE_FORMAT.md`: the kinds: "`function` (v0.2)"; "(functions as
+    objects: v0.2)"; `schema.lock`: "Basis for the v0.2 fingerprints (STATE_TABLES.md).";
+  - `docs/guides/CONFIGURATION.md`, naming: "A project's own rules come in v0.2 as
+    configuration: a query over the catalog of the scratch install, or a forbidden
+    pattern of the SQL (ROADMAP, "Own rules").";
+  - `docs/guides/MIGRATION_PLAYBOOK.md`, a failed migration: "accepting such an edit on
+    purpose is planned for v0.2." and, after `modhouse diff`, "(v0.2: `verify --ddl`)".
 - **Entry points and the `catalog` boundary** (decided 2026-11-15,
   [SPLITTING.md](research/SPLITTING.md)): no split into libraries; new entry points into
   the one binary, on one internal boundary.
