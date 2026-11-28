@@ -13,6 +13,8 @@ import (
 
 // ClickHouse error codes (src/Common/ErrorCodes.cpp).
 const (
+	TableAlreadyExists       = 57
+	UnknownTable             = 60
 	UnknownDatabase          = 81
 	TimeoutExceeded          = 159
 	AllConnectionTriesFailed = 279

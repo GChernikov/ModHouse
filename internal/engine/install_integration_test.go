@@ -63,16 +63,35 @@ func (f *fixture) sql(format string) *fstest.MapFile {
 	return file(fmt.Sprintf(format, f.env.OnCluster()))
 }
 
-// createLockTable creates the lock table as modhouse does and inserts a row held by owner
-// with a heartbeat age.
+// createLockTable creates the lock as modhouse does, held by owner with a heartbeat age:
+// a KeeperMap row on a cluster, the first generation of the lock on a single server.
 func (f *fixture) createLockTable(t *testing.T, owner string, age time.Duration) {
 	t.Helper()
+	if !f.env.IsCluster() {
+		f.exec(t, "CREATE TABLE modhouse_lock_g1 (at DateTime64(3) DEFAULT now64(3), released UInt8 DEFAULT 0) "+
+			"ENGINE = MergeTree ORDER BY tuple() COMMENT '"+owner+"'")
+		f.exec(t, fmt.Sprintf("INSERT INTO modhouse_lock_g1 (at) VALUES (now64(3) - INTERVAL %d SECOND)", int(age.Seconds())))
+
+		return
+	}
 	db := dbName(t, f.db)
 	f.exec(t, "CREATE TABLE modhouse_lock ON CLUSTER '{cluster}' (name String, owner String, "+
 		"acquired_at DateTime64(3), heartbeat_at DateTime64(3)) ENGINE = KeeperMap('/modhouse/"+db+"') "+
 		"PRIMARY KEY name")
 	f.exec(t, fmt.Sprintf("INSERT INTO modhouse_lock VALUES ('migrate', '%s', now64(3), now64(3) - INTERVAL %d SECOND)",
 		owner, int(age.Seconds())))
+}
+
+// releaseLockByHand releases the lock of createLockTable by the SQL of the playbook
+// (docs/guides/MIGRATION_PLAYBOOK.md, "A lock left behind").
+func (f *fixture) releaseLockByHand(t *testing.T) {
+	t.Helper()
+	if !f.env.IsCluster() {
+		f.exec(t, "INSERT INTO modhouse_lock_g1 (released) VALUES (1)")
+
+		return
+	}
+	f.exec(t, "ALTER TABLE modhouse_lock DELETE WHERE name = 'migrate'")
 }
 
 // engine connects an Engine to the fixture's database; the first call writes schema.lock
@@ -830,9 +849,6 @@ func concurrentInstall(t *testing.T, opts []engine.Option, setup func(*fixture),
 ) {
 	t.Helper()
 	f := newFixture(t)
-	if !f.env.IsCluster() {
-		t.Skip("the Keeper lock needs cluster topology")
-	}
 	if setup != nil {
 		setup(f)
 	}
@@ -941,7 +957,7 @@ func TestOnClusterWaitsForAllHosts(t *testing.T) {
 
 	f.fs = fstest.MapFS{"m/migrations/20260101000000_alter.sql": file(alter)}
 	eng, err := engine.New(conn, f.fs, engine.WithTopology(engine.Topology{Cluster: "{cluster}"}),
-		engine.WithLock(engine.LockConfig{Mode: engine.LockOff}))
+		engine.WithLock(engine.LockConfig{Off: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -956,9 +972,6 @@ func TestOnClusterWaitsForAllHosts(t *testing.T) {
 func TestLockTimeout(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	if !f.env.IsCluster() {
-		t.Skip("the Keeper lock needs cluster topology")
-	}
 	ctx := t.Context()
 	f.createLockTable(t, "other:1:x", 0)
 
@@ -969,16 +982,13 @@ func TestLockTimeout(t *testing.T) {
 		t.Fatalf("want LockTimeoutError of other:1:x, got %v", err)
 	}
 
-	f.exec(t, "ALTER TABLE modhouse_lock DELETE WHERE name = 'migrate'")
+	f.releaseLockByHand(t)
 	install(t, eng)
 }
 
 func TestStaleLockTakeover(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	if !f.env.IsCluster() {
-		t.Skip("the Keeper lock needs cluster topology")
-	}
 	eng := f.engine(t, engine.WithLock(engine.LockConfig{TTL: 10 * time.Second, Timeout: 10 * time.Second}))
 	f.createLockTable(t, "crashed:1:x", time.Minute)
 	install(t, eng)

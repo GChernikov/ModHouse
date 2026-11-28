@@ -50,8 +50,8 @@ func TestSuites(t *testing.T) {
 	if _, err := parseSuites("integration,unit"); err == nil {
 		t.Fatal("unknown suite accepted")
 	}
-	if got := defaultSuites(Env{Topology: topoSingle}); slices.Contains(got, SuiteFault) {
-		t.Fatalf("single runs fault: %v", got)
+	if got := defaultSuites(Env{Topology: topoSingle}); !slices.Contains(got, SuiteFault) {
+		t.Fatalf("single does not run fault (the faults of its lock): %v", got)
 	}
 	if got := defaultSuites(Env{Topology: topoReplicated}); slices.Contains(got, SuiteE2E) {
 		t.Fatalf("replicated runs e2e: %v", got)

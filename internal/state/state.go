@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -48,8 +49,51 @@ func (t Tables) WithDefaults() Tables {
 // Names returns the names of the tables.
 func (t Tables) Names() []string { return []string{t.Versions, t.Lock} }
 
-// Has reports whether name is one of the tables.
-func (t Tables) Has(name string) bool { return slices.Contains(t.Names(), name) }
+// Has reports whether name is one of the tables or a generation of the lock of a single
+// server.
+func (t Tables) Has(name string) bool {
+	_, gen := t.LockGeneration(name)
+
+	return gen || slices.Contains(t.Names(), name)
+}
+
+// Like returns the state table name is named like, in any case: a table, or the
+// generations of the lock (<lock>_g<N>).
+func (t Tables) Like(name string) (string, bool) {
+	for _, n := range t.Names() {
+		if strings.EqualFold(n, name) {
+			return n, true
+		}
+	}
+	if _, ok := (Tables{Lock: strings.ToLower(t.Lock)}).LockGeneration(strings.ToLower(name)); ok {
+		return t.Lock + generationInfix + "<N>", true
+	}
+
+	return "", false
+}
+
+// generationInfix is between the name of the lock table and the number of a generation.
+const generationInfix = "_g"
+
+// LockGeneration reports whether name is a generation of the lock of a single server,
+// <lock>_g<N> (N from 1, no leading zero), and its number.
+func (t Tables) LockGeneration(name string) (uint64, bool) {
+	digits, ok := strings.CutPrefix(name, t.Lock+generationInfix)
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(digits, 10, 64)
+	if err != nil || n == 0 || strconv.FormatUint(n, 10) != digits {
+		return 0, false
+	}
+
+	return n, true
+}
+
+// lockGenerationName is the table of generation n of the lock.
+func (t Tables) lockGenerationName(n uint64) string {
+	return t.Lock + generationInfix + strconv.FormatUint(n, 10)
+}
 
 // Config configures a Store.
 type Config struct {

@@ -17,28 +17,43 @@ import (
 	"github.com/gchernikov/modhouse/internal/chtest"
 )
 
-// The faults of a run of the binary on the cluster (docs/ROADMAP.md, H16): a signal,
-// Keeper paused, the lock taken over from a frozen run, the statement killed, the server
-// restarted. After each the run prints one JSON document with the code of the cause, the
-// journal agrees with the database, and a run after the fault completes the work.
+// The faults of a run of the binary (docs/ROADMAP.md, H16, LK): a signal, Keeper paused,
+// the lock taken over from a frozen run, the statement killed, the server restarted.
+// After each the run prints one JSON document with the code of the cause, the journal
+// agrees with the database, and a run after the fault completes the work. The faults of
+// the lock run on a single server too (its lock is the generations of a table); the
+// faults of Keeper and of replicas need the cluster.
 //
-// They pause Keeper and servers of the cluster, so they run alone (suite fault, build
-// tags e2e and fault). MODHOUSE_TEST_COMPOSE is the docker compose command of the
-// cluster.
+// They pause Keeper and servers, so they run alone (suite fault, build tags e2e and
+// fault). MODHOUSE_TEST_COMPOSE is the docker compose command of the environment.
 
-// faultProject is a contract project with a short lock TTL (ttl) on the cluster.
+// faultProject is a contract project with a short lock TTL (ttl) on the environment, and
+// the docker compose command of the environment.
 func faultProject(t *testing.T, ttl string) (*contract, string) {
 	t.Helper()
 	compose := os.Getenv("MODHOUSE_TEST_COMPOSE")
-	if !chtest.LoadEnv(t).IsCluster() || compose == "" {
-		t.Skip("needs the cluster and MODHOUSE_TEST_COMPOSE")
+	if compose == "" {
+		t.Skip("needs MODHOUSE_TEST_COMPOSE")
 	}
 	c := newContract(t)
+	topology := "topology: {mode: single}\n"
+	if c.env.IsCluster() {
+		topology = "topology: {mode: cluster, cluster: '{cluster}'}\n"
+	}
 	c.write("modhouse.yaml", "connection:\n  dsn: \"${CONTRACT_DSN}\"\n  settings: {distributed_ddl_task_timeout: 120}\n"+
-		"topology: {mode: cluster, cluster: '{cluster}'}\n"+
-		"modules_dir: modules\nallow_rollback: true\nlock: {ttl: "+ttl+", timeout: 30s}\n")
+		topology+"modules_dir: modules\nallow_rollback: true\nlock: {ttl: "+ttl+", timeout: 30s}\n")
 
 	return c, compose
+}
+
+// clusterFault is faultProject for a fault of Keeper or of a replica.
+func clusterFault(t *testing.T, ttl string) (*contract, string) {
+	t.Helper()
+	if !chtest.LoadEnv(t).IsCluster() {
+		t.Skip("a fault of Keeper or of a replica needs the cluster")
+	}
+
+	return faultProject(t, ttl)
 }
 
 // started is a run of the binary in the background.
@@ -158,14 +173,28 @@ func (c *contract) journal() []string {
 		"WHERE module = 'core' AND version = 20260102000000 GROUP BY version")
 }
 
-// lockOwner is the owner of the lock row ("" when the lock is free).
+// lockOwner is the owner of the lock ("" when the lock is free): of the KeeperMap row on
+// a cluster, of the newest generation not released on a single server.
 func (c *contract) lockOwner() string {
 	c.t.Helper()
-	if o := chtest.Strings(c.t, c.db, "SELECT owner FROM modhouse_lock"); len(o) > 0 {
-		return o[0]
+	if c.env.IsCluster() {
+		if o := chtest.Strings(c.t, c.db, "SELECT owner FROM modhouse_lock"); len(o) > 0 {
+			return o[0]
+		}
+
+		return ""
+	}
+	newest := "FROM system.tables WHERE database = currentDatabase() AND startsWith(name, 'modhouse_lock_g') " +
+		"ORDER BY toUInt64(substring(name, 16)) DESC LIMIT 1"
+	g := chtest.Strings(c.t, c.db, "SELECT name "+newest)
+	if len(g) == 0 {
+		return ""
+	}
+	if r := chtest.Strings(c.t, c.db, "SELECT max(released) FROM "+g[0]); r[0] == "1" {
+		return ""
 	}
 
-	return ""
+	return chtest.Strings(c.t, c.db, "SELECT comment "+newest)[0]
 }
 
 func TestFaults(t *testing.T) {
@@ -218,7 +247,7 @@ func TestFaults(t *testing.T) {
 	// TTL: the quorum insert waits for it while Keeper answers and the lock holds, and the
 	// event is executed, not unknown (STATE_TABLES.md, "Timeouts").
 	t.Run("replica lagging when the journal is written", func(t *testing.T) {
-		c, command := faultProject(t, "5s")
+		c, command := clusterFault(t, "5s")
 		c.expect(0, "", c.env.DSN, "install")
 		c.write("modules/core/migrations/20260102000000_slow.sql", "SELECT sleep(2);\n")
 		s := c.start("install")
@@ -243,7 +272,7 @@ func TestFaults(t *testing.T) {
 	// (30 s) although it cannot release the lock; a second signal ends it at once; the
 	// lock left behind is taken over after its TTL.
 	t.Run("sigterm with keeper paused", func(t *testing.T) {
-		c, command := faultProject(t, "5s")
+		c, command := clusterFault(t, "5s")
 		c.expect(0, "", c.env.DSN, "install")
 		c.write("modules/core/migrations/20260102000000_slow.sql", "SELECT sleep(3);\n")
 		s := c.start("install")
@@ -260,7 +289,7 @@ func TestFaults(t *testing.T) {
 
 	// A second signal ends the process at once, also while it waits for Keeper.
 	t.Run("second signal", func(t *testing.T) {
-		c, command := faultProject(t, "5s")
+		c, command := clusterFault(t, "5s")
 		c.expect(0, "", c.env.DSN, "install")
 		c.write("modules/core/migrations/20260102000000_slow.sql", "SELECT sleep(3);\n")
 		s := c.start("install")
@@ -280,7 +309,7 @@ func TestFaults(t *testing.T) {
 	// confirmed, so the run stops before the next statement with lock_lost and writes
 	// nothing to the journal; the run after Keeper is back applies the migration once.
 	t.Run("keeper paused during a run", func(t *testing.T) {
-		c, command := faultProject(t, "3s")
+		c, command := clusterFault(t, "3s")
 		c.expect(0, "", c.env.DSN, "install")
 		c.write("modules/core/migrations/20260102000000_two.sql",
 			"SELECT sleep(3), sleep(3);\nCREATE TABLE IF NOT EXISTS marker (id UInt64) ENGINE = Memory;\n")
@@ -331,7 +360,7 @@ func TestFaults(t *testing.T) {
 	// A replica paused before a run: preflight cannot read it (code 279), which is worth a
 	// retry, not a refused statement; nothing is applied.
 	t.Run("replica paused before a run", func(t *testing.T) {
-		c, command := faultProject(t, "1h")
+		c, command := clusterFault(t, "1h")
 		c.expect(0, "", c.env.DSN, "install")
 		c.write("modules/core/migrations/20260102000000_p.sql", "SELECT 1;\n")
 		unpause := pause(t, command, "ch2")
@@ -347,7 +376,7 @@ func TestFaults(t *testing.T) {
 	// paused server: the task stays in the queue and runs when the server is back, so the
 	// outcome is unknown, not a failure; the re-run waits for the task and completes.
 	t.Run("statement killed while on cluster waits", func(t *testing.T) {
-		c, command := faultProject(t, "1h")
+		c, command := clusterFault(t, "1h")
 		c.expect(0, "", c.env.DSN, "install")
 		c.write("modules/core/migrations/20260102000000_k.sql", c.env.SQL(
 			"SELECT sleep(2);\nCREATE TABLE IF NOT EXISTS killed @on (id UInt64) ENGINE = @replicated(killed) ORDER BY id;\n"))
@@ -373,7 +402,7 @@ func TestFaults(t *testing.T) {
 	// The server of the connection restarted while a statement ON CLUSTER waits for a
 	// paused server: the outcome is unknown; the re-run waits for the task and completes.
 	t.Run("server restarted while on cluster waits", func(t *testing.T) {
-		c, command := faultProject(t, "10s")
+		c, command := clusterFault(t, "10s")
 		c.expect(0, "", c.env.DSN, "install")
 		c.write("modules/core/migrations/20260102000000_r.sql", c.env.SQL(
 			"SELECT sleep(2);\nCREATE TABLE IF NOT EXISTS restarted @on (id UInt64) ENGINE = @replicated(restarted) ORDER BY id;\n"))
@@ -403,11 +432,47 @@ func TestFaults(t *testing.T) {
 		}
 	})
 
+	// The single server restarted while a run holds the lock: the run ends with an unknown
+	// outcome, the generation of its lock survives the restart (a table), and the next run
+	// takes it over after its TTL, or finds it released, and completes the work.
+	t.Run("server restarted while the lock is held", func(t *testing.T) {
+		if chtest.LoadEnv(t).IsCluster() {
+			t.Skip("on the cluster: server restarted while on cluster waits")
+		}
+		c, command := faultProject(t, "5s")
+		c.expect(0, "", c.env.DSN, "install")
+		c.write("modules/core/migrations/20260102000000_slow.sql", "SELECT sleep(3);\n")
+		s := c.start("install")
+		waitRunning(t, c.db, "sleep(3)")
+		compose(t, command, "restart", "-t", "5", "clickhouse")
+		s.wait(t, 60*time.Second, "outcome_unknown")
+		compose(t, command, "up", "-d", "--wait", "clickhouse")
+		var err error
+		for range 30 { // the server answers before it serves queries of the database
+			if code, _ := c.run(c.env.DSN, "install"); code == 0 {
+				err = nil
+
+				break
+			}
+			err = errors.New("install after the restart did not succeed")
+			time.Sleep(2 * time.Second)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a := c.journal(); len(a) != 1 || a[0] != "executed" {
+			t.Fatalf("journal %v", a)
+		}
+		if o := c.lockOwner(); o != "" {
+			t.Fatalf("the lock is held by %s", o)
+		}
+	})
+
 	// Keeper paused when a statement ON CLUSTER is sent: the server cannot tell whether the
 	// task reached the queue, so the outcome is unknown; the run after Keeper is back
 	// applies the migration once.
 	t.Run("keeper paused when on cluster starts", func(t *testing.T) {
-		c, command := faultProject(t, "1h")
+		c, command := clusterFault(t, "1h")
 		c.expect(0, "", c.env.DSN, "install")
 		c.write("modules/core/migrations/20260102000000_q.sql", c.env.SQL(
 			"SELECT sleep(2);\nCREATE TABLE IF NOT EXISTS queued @on (id UInt64) ENGINE = @replicated(queued) ORDER BY id;\n"))
@@ -428,7 +493,7 @@ func TestFaults(t *testing.T) {
 	// the last step of the version says so, and the run after Keeper is back records it
 	// once.
 	t.Run("keeper paused before the journal", func(t *testing.T) {
-		c, command := faultProject(t, "10s") // the write of the journal waits while the lock holds
+		c, command := clusterFault(t, "10s") // the write of the journal waits while the lock holds
 		c.expect(0, "", c.env.DSN, "install")
 		c.write("modules/core/migrations/20260102000000_slow.sql", "SELECT sleep(3);\n")
 		s := c.start("install")

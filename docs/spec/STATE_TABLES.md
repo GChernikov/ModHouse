@@ -18,7 +18,8 @@ All state tables live in the connection database. Names are configurable
   of the state engine is one for every shard, the path the database would choose is one
   per shard, and another shard would see no journal.
 - Engine: `state.engine` (`MergeTree` for single, `ReplicatedMergeTree(...)` for
-  cluster; see CONFIG.md). The lock table always uses `KeeperMap`.
+  cluster; see CONFIG.md). The lock uses `KeeperMap` on a cluster and tables of its own
+  on a single server ("modhouse_lock").
 - Writes use `insert_quorum` in cluster topology, plus `connection.settings` (per-query
   settings). The quorum is `state.insert_quorum` when set (`0` turns it off),
   otherwise the number of replicas of the versions table, read once per run from
@@ -240,10 +241,15 @@ When every starting instance of a service runs `install` (deploy via a container
 entrypoint), several runs start at the same time; without a lock, auto-adopt and
 non-idempotent statements such as backfills could run twice.
 
-`lock.enabled`: `auto` (default) = on in cluster topology, off in single topology;
-`true` / `false` force it. Requires ClickHouse Keeper and `keeper_map_path_prefix` in the
-server configuration; when the lock is on and `KeeperMap` is unusable, the command fails
-with a clear error (no silent fallback); `--no-lock` overrides for one run.
+`lock.enabled`: `true` (default) or `false`; `--no-lock` turns it off for one run. One
+mechanism per topology, never a fallback: a cluster (`cluster`, `replicated`) locks with a
+row of a `KeeperMap` table, which needs ClickHouse Keeper and `keeper_map_path_prefix` in
+the server configuration (when `KeeperMap` is unusable the command fails with a clear
+error); a single server, which has no Keeper by default (without it `KeeperMap` cannot
+be created at all), locks with generations of a table ("Single server" below). The
+waiting, the heartbeat, the fencing of statements and the release are the same.
+
+### Cluster
 
 ```sql
 CREATE TABLE IF NOT EXISTS modhouse_lock ON CLUSTER '{cluster}'
@@ -257,7 +263,16 @@ ENGINE = KeeperMap('/modhouse/<database>')    -- <lock.keeper_path_prefix>/<data
 PRIMARY KEY name
 ```
 
+A table created on one server, or `ON CLUSTER`, cannot be the lock of a cluster: a table
+created without `ON CLUSTER` on one server does not stop a run whose connection a
+balancer sends to another, and with one host down `CREATE TABLE … ON CLUSTER` answers its
+winner with `TIMEOUT_EXCEEDED` after `distributed_ddl_task_timeout`, so the winner does
+not know it won (26.8, probed 2026-11-28).
+
 ### Protocol
+
+As on a cluster; a single server takes, renews, takes over and releases its lock as in
+"Single server" below (steps 2 and 4–7).
 
 1. **Plan without lock.** Compute the plan; if nothing is pending, exit without locking.
    An error of this plan is not final when the lock is on (another run may be creating
@@ -309,6 +324,62 @@ same Keeper version, so a contender's versioned delete of the stale row could re
 (two runs held the lock at once on 25.5 in the race test of H10, `TestStaleLockRace`,
 also with a strict delete); an update raises the version, so one update applies. `heartbeat_at` is compared as
 `toString(heartbeat_at)`.
+
+### Single server
+
+The lock is a generation of the lock table: a table `modhouse_lock_g<N>` (`N` from 1),
+its owner in the comment of the table, so that the owner exists with the table:
+
+```sql
+CREATE TABLE modhouse_lock_g<N>              -- no IF NOT EXISTS: one run creates it
+(
+    at       DateTime64(3) DEFAULT now64(3), -- a heartbeat, or the release
+    released UInt8 DEFAULT 0
+)
+ENGINE = MergeTree
+ORDER BY tuple()
+COMMENT '<owner>'                             -- host:pid:run_id
+```
+
+The newest generation (the largest `N`) is the lock. It is held while it has no row
+`released = 1` and its last row (the time of its creation without one, counted from the
+second after `metadata_modification_time`, so that it never looks older than it is) is
+younger than `lock.ttl`.
+
+2. **Acquire.** Read the generations (`system.tables`). When there is none, or the newest
+   is released, or it is stale (step 5), create the next one (`N + 1`; `1` without one)
+   without `IF NOT EXISTS`: exactly one run creates a table, the others fail with
+   `TABLE_ALREADY_EXISTS` and read the generations again. The creator reads them again
+   too: when a newer generation exists, it created a number another run had already
+   passed (it read the generations long before), and it gives up; otherwise it holds the
+   lock and drops the older generations (`DROP TABLE … SYNC`; a failure is left to the
+   next run, an older generation holds nothing). A held lock: wait and retry until
+   `lock.timeout`; report its owner.
+4. **Heartbeat** every `ttl / 3`: insert a row `released = 0` into the own generation,
+   then read the generations; if the newest one is not the own (by number and owner) or
+   is released, the operation is canceled (`lock lost`). The check before every
+   statement is the same as on a cluster.
+5. **Stale takeover** is the creation of the next generation (step 2): the run that took
+   the lock and the one it took it from cannot both hold it, because only the newest
+   generation is the lock.
+6. **Release:** insert a row `released = 1` into the own generation, when it is still the
+   lock. The table stays: the newest generation is never dropped, so the numbers only
+   grow and a run that read the generations long ago always finds the newer one (step
+   2). At rest one generation is left, released.
+7. **By hand:** `INSERT INTO modhouse_lock_g<N> (released) VALUES (1)` into the newest
+   generation; a run that still holds it stops with `lock_lost`. A generation is never
+   dropped by hand: the numbers would go back, and a run that read them before could
+   take a number that is in use.
+
+Facts (25.5 and 26.10, probed 2026-11-28): a `CREATE TABLE` without `IF NOT EXISTS` of one
+name by 8 concurrent connections, 20 rounds, has exactly one winner each time (the others
+`TABLE_ALREADY_EXISTS`); a table and its comment are visible to another connection in
+`system.tables` as soon as the `CREATE` returns, and gone after `DROP`; the tables of the
+lock, their comments and their rows survive a restart of the server;
+`metadata_modification_time` has whole seconds. The run needs `CREATE TABLE`,
+`DROP TABLE`, `SELECT` and `INSERT` on the database (preflight checks them), as the names
+of the generations change. A schema object may not be named like a generation (rule
+`unique_object_names`).
 
 Commands that take the lock: `install` (incl. auto-adopt), `adopt`, `rollback`,
 `reapply` (when there is something to apply). `plan`, `status`, `verify`, `test`,

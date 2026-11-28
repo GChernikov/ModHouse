@@ -222,21 +222,9 @@ func sameEvent(a, b state.Event) bool {
 	return a.RunID == b.RunID && a.Action == b.Action && a.EventAt.Equal(b.EventAt)
 }
 
-func (r *run) lockEnabled() bool {
-	switch {
-	case r.ro.noLock:
-		return false
-	case r.e.opts.lock.Mode == LockOn:
-		return true
-	case r.e.opts.lock.Mode == LockOff:
-		return false
-	default:
-		return r.e.opts.topology.IsCluster()
-	}
-}
+func (r *run) lockEnabled() bool { return !r.ro.noLock && !r.e.opts.lock.Off }
 
-// locked runs fn under the Keeper lock when it is enabled, after waiting for
-// unfinished distributed DDL of the database.
+// locked runs fn under the lock of the database when it is enabled.
 func (r *run) locked(ctx context.Context, fn func(ctx context.Context) error) error {
 	if !r.lockEnabled() {
 		return fn(ctx)

@@ -21,7 +21,7 @@ in the declared state:
 - **ClickHouse correctness**: cluster topology, replicated state, `ON CLUSTER`, a fresh
   install ordered by the object graph that starts flows (Kafka MVs, refreshable views)
   only when everything is built, refreshable MVs on one replica, external engines, a
-  Keeper lock.
+  lock against concurrent deploys (Keeper on a cluster, a table on a single server).
 - **`schema.lock` as a build artifact**: compiled on a real ClickHouse by
   `schema refresh` (canonical DDL, kind, order class, references proven against the
   server), checked in CI, replayed by every install; the server stays the authority,

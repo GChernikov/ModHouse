@@ -147,7 +147,6 @@ linters:
       - {linters: [gocognit], path: '^internal/rules/views\.go$', text: 'func `\(renameOfViewSource\)\.Check`'}  # modules × scripts × statements × renames
       - {linters: [gocognit], path: '^internal/sqlfile/history\.go$', text: 'func `\(\*Trace\)\.statement`'}  # one case per verb of a statement
       - {linters: [gocognit], path: '^internal/sqlfile/markers\.go$', text: 'func `MarkerErrors`'}  # the state machine of the markers
-      - {linters: [gocognit], path: '^internal/state/lock\.go$', text: 'func `\(\*Store\)\.AcquireLock`'}  # the loop of the lock: insert, read, take over or wait
     paths:
       - examples$
 issues:

@@ -175,12 +175,13 @@ graph:                   # the object graph of schema refresh (DESIGN.md, "Order
                                # Default: Kafka, RabbitMQ, NATS, FileLog, S3Queue, AzureQueue
 
 lock:                    # v0.1
-  enabled: auto|bool     # default auto: on for cluster topology, off for single
+  enabled: bool          # default true: KeeperMap on a cluster, generations of a
+                         # table on a single server (STATE_TABLES.md)
   ttl: duration          # default 2m; a lock without heartbeat for ttl may be taken
                          # over (heartbeat every ttl/3, whatever a statement lasts)
   timeout: duration      # default 5m; how long to wait for a held lock; above ttl, a
                          # run waiting for the lock of a run that died takes it over
-  keeper_path_prefix: string   # KeeperMap root; default "/modhouse"
+  keeper_path_prefix: string   # KeeperMap root of a cluster; default "/modhouse"
 
 x-<anything>: any        # ignored by modhouse
 ```
@@ -343,7 +344,6 @@ vars:
   KAFKA_BROKER_LIST: "${KAFKA_BROKER_LIST}"
 
 lock:
-  enabled: auto
   timeout: 45m             # above the longest migration: containers that install on start wait
 ```
 

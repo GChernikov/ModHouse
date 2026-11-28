@@ -119,7 +119,7 @@ func (e *Engine) rulesContext(p *Project) *rules.Context {
 		Project:     p,
 		Cluster:     e.opts.topology.IsCluster(),
 		Replicated:  e.opts.topology.Replicated,
-		StateTables: DefaultStateTables().Names(),
+		StateTable:  DefaultStateTables().Like,
 		Naming:      e.opts.naming,
 		Layers:      e.opts.layers,
 		Params:      e.opts.ruleParams,

@@ -31,7 +31,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Company conventions | not in the library; configuration in the consuming repo, recipes in examples |
 | Down migrations | optional `Down` sections; `rollback` / `reapply` only where `allow_rollback: true` (set per environment by the consuming project; default false) — v0.1 |
 | Auto-generated migrations | not supported |
-| Concurrency | Keeper lock in v0.1, on by default in cluster topology (`lock.enabled: auto`), because v0.1 deploys via the container entrypoint and every instance runs `install`; `--no-lock` per run |
+| Concurrency | a lock in v0.1, on by default in every topology (`lock.enabled: true`), because v0.1 deploys via the container entrypoint and every instance runs `install`: KeeperMap on a cluster, generations of a table on a single server (no Keeper there by default); `--no-lock` per run |
 | Test safety | scenarios (truncate + data) and scratch databases only where `test_environment: true`; read-only checks (`test --no-scenarios`, `verify`) anywhere |
 | Drift gate | v0.2; against the last recorded schema fingerprint; refuses by default, `--allow-drift` overrides |
 | Auto-adopt | `adopt.auto: true` lets `install` take over a database on first run (deploy via container entrypoint) — v0.1 |
@@ -225,12 +225,14 @@ violations, honours `--module`. Rule names are the identifiers used in `modhouse
 
 ### Concurrency lock (v0.1)
 
-`KeeperMap` table with strict-mode insert (CAS in Keeper); on by default in cluster
-topology; lock only when the plan is not empty; re-plan under the lock (later instances of
+On by default. A cluster locks with a `KeeperMap` table with strict-mode insert (CAS in
+Keeper; requires Keeper and `keeper_map_path_prefix`); a single server, which has no
+Keeper by default, with generations of a table: taking the lock is a `CREATE TABLE`
+without `IF NOT EXISTS` of the next generation, which one run wins (decided 2026-11-28,
+stage LK). Lock only when the plan is not empty; re-plan under the lock (later instances of
 one deploy wait, re-plan and exit 0); TTL + heartbeat, a lock left behind taken over
 by the next run (no command of its own: the SQL of the playbook in an emergency). Taken by
-`install` (incl. auto-adopt), `adopt`, `rollback`, `reapply`. Requires Keeper and
-`keeper_map_path_prefix`. Details in [spec/STATE_TABLES.md](spec/STATE_TABLES.md).
+`install` (incl. auto-adopt), `adopt`, `rollback`, `reapply`. Details in [spec/STATE_TABLES.md](spec/STATE_TABLES.md).
 
 ---
 

@@ -70,7 +70,7 @@ func run(ctx context.Context, args []string) error {
 	case "up", "down", "test", "env":
 		e := envFlags(fs)
 		suite := fs.String("suite", "", "test: the suite ("+strings.Join(suites, ", ")+")")
-		list := fs.String("suites", "", "env: the suites (default: integration, fault on a cluster, e2e)")
+		list := fs.String("suites", "", "env: the suites (default: integration, fault, e2e)")
 		race := fs.Bool("race", true, "run the integration suite with -race")
 		if err := fs.Parse(args); err != nil {
 			return err

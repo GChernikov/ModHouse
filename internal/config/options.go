@@ -100,16 +100,8 @@ func (c *Config) dump() engine.DumpConfig {
 }
 
 func (c *Config) lock() engine.LockConfig {
-	mode := engine.LockAuto
-	switch c.Lock.Enabled {
-	case LockTrue:
-		mode = engine.LockOn
-	case LockFalse:
-		mode = engine.LockOff
-	}
-
 	return engine.LockConfig{
-		Mode: mode, TTL: time.Duration(c.Lock.TTL), Timeout: time.Duration(c.Lock.Timeout),
+		Off: c.Lock.Enabled == LockFalse, TTL: time.Duration(c.Lock.TTL), Timeout: time.Duration(c.Lock.Timeout),
 		KeeperPathPrefix: c.Lock.KeeperPathPrefix,
 	}
 }

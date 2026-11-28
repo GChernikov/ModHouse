@@ -295,7 +295,7 @@ type Lock struct {
 	KeeperPathPrefix string      `yaml:"keeper_path_prefix"`
 }
 
-// LockEnabled is LockAuto (default), "true" or "false".
+// LockEnabled is "true" (default) or "false".
 type LockEnabled string
 
 // The values of topology.mode and lock.enabled.
@@ -304,21 +304,15 @@ const (
 	ModeCluster    = "cluster"
 	ModeReplicated = "replicated"
 
-	LockAuto  LockEnabled = "auto"
 	LockTrue  LockEnabled = "true"
 	LockFalse LockEnabled = "false"
 )
 
-// UnmarshalYAML accepts auto or a boolean.
+// UnmarshalYAML accepts a boolean, also as a string (a value from env).
 func (l *LockEnabled) UnmarshalYAML(n *yaml.Node) error {
-	if n.Value == string(LockAuto) {
-		*l = LockAuto
-
-		return nil
-	}
 	b, err := strconv.ParseBool(n.Value)
 	if err != nil {
-		return fmt.Errorf("%w: line %d: lock.enabled must be auto, true or false, got %q", ErrInvalid, n.Line, n.Value)
+		return fmt.Errorf("%w: line %d: lock.enabled must be true or false, got %q", ErrInvalid, n.Line, n.Value)
 	}
 	*l = LockEnabled(strconv.FormatBool(b))
 
@@ -344,7 +338,7 @@ type Lookup func(name string) (string, bool)
 
 // Default returns the configuration used without a file.
 func Default() *Config {
-	return &Config{ModulesDir: "modules", Topology: Topology{Mode: ModeSingle}, Lock: Lock{Enabled: LockAuto}}
+	return &Config{ModulesDir: "modules", Topology: Topology{Mode: ModeSingle}, Lock: Lock{Enabled: LockTrue}}
 }
 
 // Load reads the config file at path, expanding ${VAR} from lookup (os.LookupEnv when

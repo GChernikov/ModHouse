@@ -135,5 +135,5 @@ for development and staging, not production).
   installed from them, not by replaying every migration; `modhouse check consistency`
   proves that `schema(base) + migrations == schema(HEAD)`.
 - **Cluster awareness**: `ON CLUSTER` checks, macros, `verify` of objects on every
-  replica, a Keeper lock so that parallel deploys do not race.
+  replica, a lock so that parallel deploys do not race.
 - **Tests** of modules (`modhouse test`) and one CI command (`modhouse check`).

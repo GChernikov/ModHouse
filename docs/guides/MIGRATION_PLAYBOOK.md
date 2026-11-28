@@ -807,16 +807,26 @@ database and run `modhouse diff --source <database> --target <that database>` (v
 
 ## A lock left behind
 
-A run that dies (killed, out of memory, its node lost) leaves its lock in Keeper. The
+A run that dies (killed, out of memory, its node lost) leaves its lock behind. The
 next run takes it over once its heartbeat is older than `lock.ttl` (2 minutes by
 default), when `lock.timeout` is above `lock.ttl`, as by default: nothing to do. To free
 it at once, or when the next run cannot take it over (`lock.timeout` below `lock.ttl`,
-the clocks of the servers apart), look at it and delete it by hand in the table
-`modhouse_lock`:
+the clocks of the servers apart), look at it and free it by hand. On a cluster, in the
+table `modhouse_lock`:
 
 ```sql
 SELECT owner, heartbeat_at FROM modhouse_lock;   -- host:pid:run_id of the holder
 ALTER TABLE modhouse_lock DELETE WHERE name = 'migrate';
+```
+
+On a single server, in the newest generation `modhouse_lock_g<N>` (mark it released;
+never drop it, STATE_TABLES.md, "Single server"):
+
+```sql
+SELECT name, comment FROM system.tables           -- comment: host:pid:run_id of the holder
+WHERE database = currentDatabase() AND startsWith(name, 'modhouse_lock_g');
+SELECT max(at), max(released) FROM modhouse_lock_g7;   -- the newest: its last heartbeat
+INSERT INTO modhouse_lock_g7 (released) VALUES (1);
 ```
 
 Make sure the holder is gone first: a run that still holds the lock stops with

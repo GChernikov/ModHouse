@@ -17,7 +17,8 @@ const (
 	// SuiteFault: the partial ON CLUSTER test and the faults of a run of the binary
 	// (TestFaults: a signal, Keeper paused, the lock taken over, a statement killed, the
 	// server restarted), the replica down test in the replicated topology; they stop
-	// parts of the cluster, so they run alone, after the others (cluster only).
+	// servers, so they run alone, after the others. A single server runs the faults of
+	// its lock (TestFaults without the cases of Keeper and replicas).
 	SuiteFault = "fault"
 	// SuiteE2E: the modhouse binary (build tag e2e).
 	SuiteE2E = "e2e"
@@ -35,11 +36,8 @@ func defaultSuites(e Env) []string {
 	if e.Topology == topoReplicated {
 		return []string{SuiteIntegration, SuiteFault}
 	}
-	if e.IsCluster() {
-		return []string{SuiteIntegration, SuiteFault, SuiteE2E}
-	}
 
-	return []string{SuiteIntegration, SuiteE2E}
+	return []string{SuiteIntegration, SuiteFault, SuiteE2E}
 }
 
 // parseSuites checks a comma-separated list of suites and puts it in running order.
@@ -97,11 +95,6 @@ func (r *Runner) RunSuite(ctx context.Context, e Env, suite string, t Tests) err
 		args = slices.Concat([]string{"test"}, race(), []string{"-tags", "integration", "-count=1"},
 			cover(e.Topology), only, []string{"./..."})
 	case SuiteFault:
-		if !e.IsCluster() {
-			r.Logf("suite fault: skipped on a single server")
-
-			return nil
-		}
 		if e.Topology == topoReplicated {
 			args = slices.Concat([]string{"test", "-tags", "integration,fault", "-count=1"}, cover("fault"),
 				[]string{"-run", "^TestReplicaDown$", "./internal/engine"})

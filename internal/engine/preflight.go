@@ -133,6 +133,27 @@ var createPrivilege = map[sqlfile.ObjectKind]string{
 	sqlfile.Dictionary: "CREATE DICTIONARY",
 }
 
+// lockGrants are the privileges the lock needs (none when it is off): on the KeeperMap
+// table of a cluster, on the database for the generations of a single server, which have
+// names of their own.
+func (r *run) lockGrants(db, table string) []server.Grant {
+	var privileges []string
+	switch {
+	case !r.lockEnabled():
+		return nil
+	case r.e.opts.topology.IsCluster():
+		privileges = []string{"CREATE TABLE", "SELECT", "INSERT", "ALTER UPDATE", "ALTER DELETE"}
+	default:
+		privileges, table = []string{"CREATE TABLE", "DROP TABLE", "SELECT", "INSERT"}, ""
+	}
+	out := make([]server.Grant, len(privileges))
+	for i, p := range privileges {
+		out[i] = server.Grant{Privilege: p, Database: db, Table: table}
+	}
+
+	return out
+}
+
 // requirements are the macros and grants of the scripts and of the state tables, and
 // whether a replicated engine takes the server's defaults (usesReplicaDefaults). Of
 // the statements, CREATE, DROP and INSERT give grants; ALTER is not checked (its
@@ -148,11 +169,7 @@ func (r *run) requirements(scripts []script) server.Requirements {
 	for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT"} {
 		req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: tables.Versions})
 	}
-	if r.lockEnabled() {
-		for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT", "ALTER UPDATE", "ALTER DELETE"} {
-			req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: tables.Lock})
-		}
-	}
+	req.Grants = append(req.Grants, r.lockGrants(db, tables.Lock)...)
 	on := func(stmtDB string) string {
 		if stmtDB == "" {
 			return db

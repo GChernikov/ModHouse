@@ -16,6 +16,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/loader"
 	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/state"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/*/want.txt")
@@ -46,7 +47,7 @@ func TestGolden(t *testing.T) {
 				Project:          p,
 				Cluster:          true,
 				Vars:             envsub.MapLookup(map[string]string{"KAFKA_BROKERS": "kafka:9092"}),
-				StateTables:      []string{"modhouse_versions", "modhouse_lock"},
+				StateTable:       state.DefaultTables().Like,
 				Streaming:        func(engine string) bool { return slices.Contains(streaming, engine) },
 				StreamingEngines: streaming,
 			}

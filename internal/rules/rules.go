@@ -67,8 +67,10 @@ type Context struct {
 	// DatabaseVar is the variable of the project's database (dump.database_var): not a
 	// value schema refresh carries (alter_of_templated_object).
 	DatabaseVar string
-	// StateTables are the names of modhouse's state tables: no schema object may take one.
-	StateTables []string
+	// StateTable returns the state table of modhouse a name is like, in any case (the
+	// generations of the lock of a single server too): no schema object may take one. Nil
+	// means none.
+	StateTable func(name string) (string, bool)
 	// Naming are the name patterns by kind, role and engine (after the module prefix);
 	// rule naming checks nothing without them.
 	Naming project.Naming

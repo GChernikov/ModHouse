@@ -84,32 +84,25 @@ type StateTables = state.Tables
 // DefaultStateTables returns modhouse_versions, modhouse_lock.
 func DefaultStateTables() StateTables { return state.DefaultTables() }
 
-// LockMode tells when the Keeper lock is used.
-type LockMode int
-
-const (
-	// LockAuto uses the lock in cluster topology only.
-	LockAuto LockMode = iota
-	LockOn
-	LockOff
-)
-
-// LockConfig configures the Keeper lock (docs/spec/STATE_TABLES.md, "modhouse_lock").
+// LockConfig configures the lock of the database (docs/spec/STATE_TABLES.md,
+// "modhouse_lock"): a KeeperMap row in cluster topology, generations of a table on a
+// single server.
 type LockConfig struct {
-	Mode LockMode
+	// Off turns the lock off (lock.enabled: false); it is on by default.
+	Off bool
 	// TTL after which a lock without heartbeat may be taken over; default 2m. Below
 	// Timeout, so that a run waiting for the lock of a run that died takes it over.
 	TTL time.Duration
 	// Timeout is how long to wait for a held lock (and for unfinished distributed DDL);
 	// default 5m.
 	Timeout time.Duration
-	// KeeperPathPrefix is the KeeperMap root; default "/modhouse".
+	// KeeperPathPrefix is the KeeperMap root of a cluster; default "/modhouse".
 	KeeperPathPrefix string
 }
 
 // DefaultLockConfig returns the default lock configuration.
 func DefaultLockConfig() LockConfig {
-	return LockConfig{Mode: LockAuto, TTL: 2 * time.Minute, Timeout: 5 * time.Minute, KeeperPathPrefix: "/modhouse"}
+	return LockConfig{TTL: 2 * time.Minute, Timeout: 5 * time.Minute, KeeperPathPrefix: "/modhouse"}
 }
 
 // Precondition is an SQL query that must return true (or 1) before adopt.
@@ -185,13 +178,13 @@ func WithLogger(l *slog.Logger) Option { return func(o *options) { o.logger = l 
 // has no name (an fs.FS root has no directory name). Default "main".
 func WithRootModuleName(name string) Option { return func(o *options) { o.rootName = name } }
 
-// WithLock configures the Keeper lock; zero durations and an empty prefix keep the
+// WithLock configures the lock; zero durations and an empty prefix keep the
 // defaults.
 func WithLock(c LockConfig) Option {
 	return func(o *options) {
 		d := DefaultLockConfig()
 		o.lock = LockConfig{
-			Mode:             c.Mode,
+			Off:              c.Off,
 			TTL:              cmp.Or(c.TTL, d.TTL),
 			Timeout:          cmp.Or(c.Timeout, d.Timeout),
 			KeeperPathPrefix: cmp.Or(c.KeeperPathPrefix, d.KeeperPathPrefix),

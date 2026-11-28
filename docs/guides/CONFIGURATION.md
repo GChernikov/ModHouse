@@ -107,8 +107,8 @@ What modhouse expects from the cluster:
 - With `Replicated*` engines written without arguments, `default_replica_path` and
   `default_replica_name` are equal on every server, and their macros defined; preflight
   reads them with `clusterAllReplicas(<cluster>, system.server_settings)`.
-- `keeper_map_path_prefix` is set in the server config. The lock table uses
-  `KeeperMap`, and the lock is on by default in cluster topology.
+- `keeper_map_path_prefix` is set in the server config. The lock of a cluster uses
+  `KeeperMap` (a single server locks without Keeper).
 - The user may read `clusterAllReplicas(<cluster>, system.tables)` and
   `clusterAllReplicas(<cluster>, system.clusters)`. `verify` (also after `install`)
   checks every replica with them; an RMV (or an object with `replicas: one` in `objects`
@@ -290,7 +290,7 @@ the scratch install, or a forbidden pattern of the SQL (ROADMAP, "Own rules").
 | `test_environment` | true | true | false | false |
 | `allow_rollback` | true | true | true (if the team wants it) | false |
 | `adopt.auto` | — | — | when taking over (see [MIGRATING.md](MIGRATING.md)) | when taking over |
-| `lock.enabled` | auto | auto | auto | auto |
+| `lock.enabled` | true | true | true | true |
 
 - `test_environment: true` allows the destructive operations: scenario data
   (truncate + insert), and scratch databases for `check consistency` and
@@ -307,8 +307,9 @@ DSN (`MODHOUSE_DSN`, or `${…}` in `connection.dsn`) and its variables.
 Kept apart per database by modhouse:
 
 - the journal: the state tables live in the database (STATE_TABLES.md);
-- the lock: its KeeperMap path is `lock.keeper_path_prefix` plus the database, so stands
-  deploy at the same time;
+- the lock: on a cluster its KeeperMap path is `lock.keeper_path_prefix` plus the
+  database, on a single server its tables are in the database, so stands deploy at the
+  same time;
 - the wait for unfinished `ON CLUSTER` DDL: only the entries modhouse sent for this
   database count, though the queue of the cluster is one.
 
@@ -344,8 +345,9 @@ its own log: the stands do not wait for each other.
 
 ## Lock
 
-In cluster topology `install`, `adopt`, `rollback` and `reapply` take a lock in
-`KeeperMap` when they have something to do. Containers that run `install` on start can
+`install`, `adopt`, `rollback` and `reapply` take a lock when they have something to
+do: a row in `KeeperMap` on a cluster, a generation of the table `modhouse_lock_g<N>`
+on a single server, which needs no Keeper (STATE_TABLES.md). Containers that run `install` on start can
 then share a database: one applies the migrations, the others wait, plan again and
 exit 0 — or, when the one they waited for failed, stop with `failed_meanwhile` without
 running its migration again.
@@ -374,8 +376,8 @@ record its outcome and release the lock. The other bounds are fixed (STATE_TABLE
 "Timeouts").
 
 `--no-lock` skips it for one run. The lock of a run that died is taken over by the next
-run after `ttl`; to free it at once, see the playbook ("A lock left behind"). A single node has no lock by default (`lock.enabled: true` turns it on; it needs
-Keeper).
+run after `ttl`; to free it at once, see the playbook ("A lock left behind").
+`lock.enabled: false` turns the lock off, for a database only one process deploys to.
 
 ## Parallel install
 

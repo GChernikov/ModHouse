@@ -114,15 +114,11 @@ func (uniqueObjectNames) Check(c *Context) []Violation {
 			byFold[key] = append(byFold[key], decl{sf.Module.Name, sf.File.Path, obj.name, obj.line})
 		}
 	}
-	state := make(map[string]string, len(c.StateTables))
-	for _, t := range c.StateTables {
-		state[strings.ToLower(t)] = t
-	}
 	var out []Violation
-	for key, decls := range byFold {
+	for _, decls := range byFold {
 		for _, d := range decls {
 			v := Violation{Module: d.module, Path: d.path, Line: d.line}
-			if t, ok := state[key]; ok {
+			if t, ok := c.stateTable(d.name); ok {
 				v.Message = fmt.Sprintf("object %s is named like the modhouse state table %s", d.name, t)
 				out = append(out, v)
 			}
@@ -134,6 +130,15 @@ func (uniqueObjectNames) Check(c *Context) []Violation {
 	}
 
 	return out
+}
+
+// stateTable returns the state table name is like (Context.StateTable).
+func (c *Context) stateTable(name string) (string, bool) {
+	if c.StateTable == nil {
+		return "", false
+	}
+
+	return c.StateTable(name)
 }
 
 // collision says how the other declarations of a name in any case collide with d.

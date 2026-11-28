@@ -4,7 +4,7 @@ Status: specification. Each command is marked with the release that introduces i
 
 | Release | Commands / features |
 |---|---|
-| v0.1 | `lint` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default in cluster topology, `--no-lock`), `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, module dependencies), `check consistency`, `schema dump`, `diff`, `schema refresh`, `version`; formats `text`, `json` |
+| v0.1 | `lint` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default, `--no-lock`), `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, module dependencies), `check consistency`, `schema dump`, `diff`, `schema refresh`, `version`; formats `text`, `json` |
 | v0.2 | drift gate (`--allow-drift`), `verify` extra objects and `--ddl`, `test` `--junit` / `--affected`, `affected`, `--module-set`, `init`, `doctor`, formats `markdown` (plan), `gitlab-codequality`, `github` (lint); library hooks and executor middleware |
 
 ---
@@ -363,8 +363,9 @@ modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-va
   recorded. The values of variables are printed as their placeholders
   (MODULE_FORMAT.md, "SQL file processing"); `--show-values` prints the values. The same
   holds for `rollback` and `reapply`.
-- Lock (v0.1; `lock.enabled`, default `auto` = on for cluster topology; `--no-lock`
-  skips it for one run): protocol in STATE_TABLES.md. A run that waited for the lock
+- Lock (v0.1; `lock.enabled`, default `true`: KeeperMap on a cluster, generations of a
+  table on a single server; `--no-lock` skips it for one run): protocol in
+  STATE_TABLES.md. A run that waited for the lock
   re-plans and exits 0 when nothing is left.
 
 The drift gate (v0.2) refuses by default; `--allow-drift` (v0.2) overrides it.
