@@ -1568,14 +1568,21 @@ what consumers need; both depend on the contract the consumer declares).
         commands itself (`lint`, `schema refresh` before a rule that reads
         `schema.lock`, `check consistency` for `public_contract` and `down_roundtrip`),
         so the test guesses nothing.
-      - **The test** extracts every block, makes a temporary git repository of it (a
-        commit `main` from `base/`, empty without one, then the current state), sets
-        `MODHOUSE_DSN`, runs the commands in process (no shell) and compares stdout and
-        the exit code; stderr is not compared (the names of scratch databases, warnings
-        about old ones). An example with `lint` only is a unit test; one with
-        `schema refresh` or `check` runs in the integration job on every version of the
-        matrix, and a difference between versions is a finding. A changed message of a
-        rule fails the test until the example is updated.
+      - **The test** extracts every block and turns it into a script of the e2e runner
+        (`e2e/script_e2e_test.go`, testscript; decided 2026-11-28): a temporary git
+        repository (a commit `main` from `base/`, empty without one, then the current
+        state), `db` only when a command needs the server, each `$ modhouse …` as the
+        command `modhouse` with `cmp stdout` and `code N`. The parameters of testscript
+        (setup, commands, conditions) become one function shared with `TestScripts`;
+        the command `modhouse` also passes `MODHOUSE_DSN`, which the test sets to the
+        database of the script, so an example holds no address. The binary runs the
+        commands (no shell); stdout and the exit code are compared, stderr is not (the
+        names of scratch databases, warnings about old ones); the names of databases are
+        replaced in the output as in `TestScripts`. Every example runs in the suite e2e,
+        on every environment of the matrix that runs it, an example only where its
+        topology matches (a condition); a difference between versions is a finding. A
+        changed message of a rule fails the test, which prints the actual output; the
+        example is updated by hand (no `-update` for `RULES.md` in the first version).
       - **Facts it rests on** (spec and code, 2026-11-28): `schema refresh` needs
         `--base-ref`, hence the git repository; it runs the project errors only, never
         the rules (`internal/engine/run.go`), so a project that violates a rule
