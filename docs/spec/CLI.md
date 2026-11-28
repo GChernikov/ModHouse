@@ -500,7 +500,7 @@ modhouse test [selection] [--skip-tag T] [--no-scenarios] [--update] [--timeout 
 modhouse test --affected --base-ref REF [...]          # v0.2, as --junit FILE
 ```
 
-v0.1: smoke, contracts, scenarios, module dependencies. v0.2: `--junit`, `--affected`. Runs against the connected database (modules must be installed).
+v0.1: smoke, contracts (by object and the queries of consumers), scenarios, module dependencies. v0.2: `--junit`, `--affected`. Runs against the connected database (modules must be installed).
 `--timeout`: per module, default 10m. Smoke and contracts run for every selected module,
 with or without scenarios. `test` reads no modhouse state: the schema may have been
 installed by `modhouse install` or by any other means.
@@ -540,7 +540,10 @@ The checks of a project's CI in one run (DESIGN.md, "Check zones", zone 2), in o
    production (plan, state tables, lock, verify), with `dump.database_var` set to the
    scratch database;
 4. `test` on that database, scenarios included (`--timeout` per module, default
-   10m).
+   10m), with what the contracts read taken from `system.query_log`: a query of a
+   consumer reads only its module and its dependencies, and rule `public_tested` runs
+   (TESTS_FORMAT.md, "Contracts of consumers"; needs `SYSTEM FLUSH LOGS` and query
+   logging on the server).
 
 A step runs only when the steps before it passed; the later ones are reported as not
 run. The tests run on a proven schema only, so that a failure names its real cause (a

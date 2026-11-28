@@ -214,11 +214,13 @@ func (p *Project) install(ctx context.Context, s *Step, db *sql.DB) {
 	s.Install, s.Status = &InstallReport{Plan: plan, Settings: nonProductionSettings(ctx, db)}, StatusOK
 }
 
-// test runs the tests of the modules on db, scenarios included (a scratch database).
+// test runs the tests of the modules on db, scenarios included (a scratch database), with
+// what the contracts read: a consumer query reads its module and its dependencies, and
+// rule public_tested.
 func (p *Project) test(ctx context.Context, s *Step, db *sql.DB) {
 	suite := &modtest.Suite{
 		DB: db, FS: p.Head, Options: p.Options, Modules: p.Modules, SkipTags: p.SkipTags,
-		TestEnvironment: true, Timeout: p.Timeout, HTTP: p.HTTP,
+		TestEnvironment: true, Timeout: p.Timeout, HTTP: p.HTTP, Reads: true,
 	}
 	rep, err := suite.Execute(ctx)
 	s.Tests = rep

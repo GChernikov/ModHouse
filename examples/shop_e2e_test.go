@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
+
 	"github.com/gchernikov/modhouse/internal/chtest"
 )
 
@@ -56,8 +58,8 @@ func TestExampleShop(t *testing.T) {
 	contains(t, d.ok("verify"), "shop: 17 present", "reports: 5 present")
 	contains(t, d.ok("status"), "shop: installed", "reports: installed")
 	// Twice: the scenarios clean up after themselves.
-	contains(t, d.ok("test"), "shop: 35 passed, 0 failed", "reports: 12 passed, 0 failed", "47 case(s), 0 failed")
-	contains(t, d.ok("test"), "47 case(s), 0 failed")
+	contains(t, d.ok("test"), "shop: 35 passed, 0 failed", "reports: 14 passed, 0 failed", "49 case(s), 0 failed")
+	contains(t, d.ok("test"), "49 case(s), 0 failed")
 
 	// The Down sections of the migrations work.
 	contains(t, d.ok("rollback"), "rollback reports/20260320100000_customer_snapshots_hourly.sql")
@@ -245,4 +247,117 @@ func contains(t *testing.T, out string, want ...string) {
 			t.Fatalf("output does not contain %q:\n%s", w, out)
 		}
 	}
+}
+
+// fail runs the binary like ok, requires a failure and returns its output.
+func (d *target) fail(args ...string) string {
+	d.t.Helper()
+	cmd := exec.CommandContext(context.Background(), d.bin, append([]string{"--config", d.config}, args...)...)
+	cmd.Dir = d.dir
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "MODHOUSE_") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		d.t.Fatalf("modhouse %s succeeded:\n%s", strings.Join(args, " "), out)
+	}
+
+	return string(out)
+}
+
+// git runs git in dir.
+func git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{
+		"-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "-c", "protocol.file.allow=always",
+	}, args...)...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// TestExampleShopConsumer: the queries of the application billing come into a copy of
+// examples/shop as a git submodule (consumers/billing, a repository of its own), and the
+// symlink modules/reports/tests/contracts/billing makes them contracts of reports:
+// modhouse test describes them, the application runs the same file on the installed
+// database, a change of the schema that breaks a query or a column fails its contract,
+// and a submodule not checked out is reported, not skipped.
+func TestExampleShopConsumer(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if !env.IsCluster() {
+		t.Skip("examples/shop is written for a cluster")
+	}
+	dir, err := filepath.Abs(exampleDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// billing, a repository of its own.
+	billing := filepath.Join(t.TempDir(), "billing")
+	if err := os.CopyFS(billing, os.DirFS(filepath.Join(dir, "consumers", "billing"))); err != nil {
+		t.Fatal(err)
+	}
+	git(t, billing, "init", "-q")
+	git(t, billing, "add", "-A")
+	git(t, billing, "commit", "-qm", "billing")
+	// The shop without its stand-in of billing, which comes back as a submodule.
+	shop := filepath.Join(t.TempDir(), "shop")
+	if out, err := exec.CommandContext(t.Context(), "cp", "-R", dir, shop).CombinedOutput(); err != nil {
+		t.Fatalf("copy: %v\n%s", err, out)
+	}
+	if err := os.RemoveAll(filepath.Join(shop, "consumers")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, shop, "init", "-q")
+	git(t, shop, "submodule", "add", "-q", billing, "consumers/billing")
+	git(t, shop, "add", "-A")
+	git(t, shop, "commit", "-qm", "shop with billing")
+
+	dbEnv, conn := chtest.NewDatabase(t, env)
+	d := &target{t: t, bin: binary(t), dir: shop, env: dbEnv}
+	d.config = exampleConfig(t, shop, filepath.Join(shop, "modules"), d)
+	d.ok("install")
+	contains(t, d.ok("test", "--no-scenarios", "--format", "json"),
+		`"name": "contract/billing/revenue_by_country"`, `"name": "contract/billing/top_customers"`)
+
+	// The application runs the same file, with the values of its parameters.
+	query, err := os.ReadFile(filepath.Join(shop, "consumers", "billing", "queries", "revenue_by_country.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := clickhouse.Context(t.Context(), clickhouse.WithParameters(clickhouse.Parameters{
+		"from": "2026-01-01", "to": "2026-01-31",
+	}))
+	rows, err := conn.QueryContext(ctx, string(query))
+	if err != nil {
+		t.Fatalf("the query of billing: %v", err)
+	}
+	if cols, err := rows.Columns(); err != nil || strings.Join(cols, ",") != "country,revenue" {
+		t.Fatalf("the columns of the query of billing: %v %v", cols, err)
+	}
+	_ = rows.Close()
+
+	// A change of the schema breaks billing: its contract fails, naming what.
+	alter := func(q string) {
+		t.Helper()
+		if _, err := conn.ExecContext(t.Context(), "ALTER TABLE reports__daily_revenue ON CLUSTER '"+env.Cluster+
+			"' "+q+" SETTINGS alter_sync = 2"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alter("RENAME COLUMN revenue TO amount")
+	contains(t, d.fail("test", "--no-scenarios"), "contract/billing/revenue_by_country", "revenue")
+	alter("RENAME COLUMN amount TO revenue")
+	alter("MODIFY COLUMN revenue Float64")
+	contains(t, d.fail("test", "--no-scenarios"), "contract/billing/revenue_by_country",
+		"column revenue is Float64, the contract says Decimal(38, 2)")
+
+	// A clone without its submodules: the folder of billing is empty, its symlink leads
+	// nowhere; lint names it.
+	git(t, shop, "submodule", "--quiet", "deinit", "--force", "consumers/billing")
+	contains(t, d.fail("lint"), "the folder of consumer billing cannot be read",
+		"a git submodule not checked out?")
 }

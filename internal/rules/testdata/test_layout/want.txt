@@ -1,7 +1,10 @@
 shop/tests/README.md:0: [test_layout] not a file of the tests: tests/ holds contracts/, scenarios/ and migrations/
+shop/tests/contracts/billing/deep/x.sql:0: [test_layout] not a file of a consumer: a consumer's folder holds <name>.sql, the query it runs, with an optional <name>.csv (name,type) and <name>.params (name,value), one level
+shop/tests/contracts/billing/notes.txt:0: [test_layout] not a file of a consumer: a consumer's folder holds <name>.sql, the query it runs, with an optional <name>.csv (name,type) and <name>.params (name,value), one level
+shop/tests/contracts/billing/orphan.params:0: [test_layout] a file of a query that is not there: add orphan.sql, the query
 shop/tests/contracts/lonely.sql:0: [test_layout] a query of a contract without its columns: add lonely.csv
-shop/tests/contracts/nested/x.csv:0: [test_layout] not a file of a contract: a contract is tests/contracts/<object>.csv (name,type) with an optional <object>.sql, the query of a parameterised view
-shop/tests/contracts/orders.yaml:0: [test_layout] not a file of a contract: a contract is tests/contracts/<object>.csv (name,type) with an optional <object>.sql, the query of a parameterised view
+shop/tests/contracts/nested/x.csv:0: [test_layout] a file of a query that is not there: add x.sql, the query
+shop/tests/contracts/orders.yaml:0: [test_layout] not a file of a contract: a contract is tests/contracts/<object>.csv (name,type) with an optional <object>.sql, the query of a parameterised view, or a folder of a consumer
 shop/tests/migrations/20990101000000/expect/q.csv:0: [test_layout] a test of migration 20990101000000, which the module does not have: a migration renamed by hand loses its test; rename tests/migrations/20990101000000 too
 shop/tests/migrations/20990101000000/expect/q.sql:0: [test_layout] a test of migration 20990101000000, which the module does not have: a migration renamed by hand loses its test; rename tests/migrations/20990101000000 too
 shop/tests/scenarios/s/expect/b.sql:0: [test_layout] a query without its result: run modhouse test --update, or write b.error

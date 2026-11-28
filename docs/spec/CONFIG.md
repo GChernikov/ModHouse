@@ -13,7 +13,9 @@ files and no environment.
   `./modhouse.yaml` is not an error when everything required is given by flags/env (e.g.
   `--dsn`); a file named by `--config` or `MODHOUSE_CONFIG` must exist.
 - A relative `modules_dir` in the file is relative to the directory of the file;
-  `MODHOUSE_MODULES_DIR` is relative to the working directory.
+  `MODHOUSE_MODULES_DIR` is relative to the working directory. Its files are read inside
+  the repository, the nearest folder above it with `.git` (`modules_dir` itself without
+  one): a symlink is followed only there (TESTS_FORMAT.md, "Contracts of consumers").
 - Precedence per setting: **flags > `MODHOUSE_*` env > file > defaults.**
 - Environment overrides supported by the CLI:
 
@@ -299,7 +301,7 @@ may come from env: `aggregate_target: "${MODHOUSE_MODEL_CHECKS}"`). They read `s
 | `unread_objects` | a table or dictionary of a layer before the last and not public, not a source, sink or pass-through, is read by something of the project (a confirmed reference; the destination of a `Distributed` or `Buffer` table is read through it); needs a lock in every module; an object read from outside (the application) is allowed in `objects` of its module | — |
 | `stream_errors` | a stream that is a source sets its error mode (`kafka_handle_error_mode`, `rabbitmq_handle_error_mode`, `nats_handle_error_mode`, `handle_error_mode` of FileLog) to anything but `default`; a number of broken messages to skip (`kafka_skip_broken_messages`, `rabbitmq_skip_broken_messages`, `nats_skip_broken_messages`) other than 0 is a violation of its own: those messages are dropped and kept nowhere (a stream that may lose them is allowed in `objects` of its module). In mode `stream` a bad message reaches every view as a row of defaults with the error in `_error` (`String` of Kafka, empty for a good message; `Nullable(String)` of FileLog, `NULL`), so each view of the stream reads `_error` (e.g. `WHERE coalesce(_error, '') = ''`) | `engines` (`Kafka`, `RabbitMQ`, `NATS`, `FileLog`) |
 | `public_documented` | a table, view or dictionary of a public layer has a `COMMENT`, and each of its columns too | `columns` (`true`) |
-| `public_tested` | a table, view or dictionary of a public layer has a contract (`tests/contracts/<object>.csv`) | — |
+| `public_tested` | `modhouse check` (its tests): a table, view or dictionary of a public layer has a contract by its name (`tests/contracts/<object>.csv`) or a contract reads it, as `system.query_log` of its `DESCRIBE` says (the queries of consumers, TESTS_FORMAT.md, "Contracts of consumers"); `lint` checks nothing and notes it | — |
 | `public_contract` | `modhouse check` (`check consistency`): a public object keeps its columns — none dropped or renamed, no type changed except to `Nullable(T)`, to or from `LowCardinality(T)` or a change in `allow` — and is not dropped, unless a migration added since the base marks it: `-- +modhouse breaking <object>[, <object>…]: <reason>`; read from `system.columns` of the base, installed before the migrations, and of the fresh install | `allow`: `"<from> -> <to>"` type patterns (path.Match), e.g. `"UInt32 -> UInt64"` |
 
 ### Module selection

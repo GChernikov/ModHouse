@@ -1,0 +1,4 @@
+name,type
+customer_id,UInt64
+name,String
+revenue,"Decimal(38, 2)"

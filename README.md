@@ -27,7 +27,8 @@ in the declared state:
   server), checked in CI, replayed by every install; the server stays the authority,
   modhouse records what it does not keep.
 - **Data tests** next to the SQL: smoke, contracts, scenarios as folders of CSV, JSONL
-  and SQL, module dependencies.
+  and SQL, module dependencies; the real queries of the applications that read the
+  schema, brought in from their repositories, as contracts.
 - **A single binary** with JSON output; works in any CI.
 
 ## A fresh install that loses no data

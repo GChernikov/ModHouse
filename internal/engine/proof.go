@@ -129,6 +129,13 @@ func writtenFS(fsys fs.FS, p *Project, dumps []*Dump) (fstest.MapFS, error) {
 		if err != nil || d.IsDir() {
 			return err
 		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			// The folder of a consumer, or a link to nothing (rule test_layout): not the
+			// schema.
+			if info, err := fs.Stat(fsys, name); err != nil || info.IsDir() {
+				return nil //nolint:nilerr // see above
+			}
+		}
 		data, err := fs.ReadFile(fsys, name)
 		out[name] = &fstest.MapFile{Data: data}
 

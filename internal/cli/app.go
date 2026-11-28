@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 
@@ -121,14 +122,45 @@ func (a *app) newEngine(c *config.Config, db *sql.DB, extra ...engine.Option) (*
 	return engine.New(db, fsys, a.engineOptions(c, extra...)...)
 }
 
-// modulesFS returns modules_dir of the config.
+// modulesFS returns modules_dir of the config. Its files are read inside the repository
+// (the nearest folder above it with .git, modules_dir itself without one) through
+// os.Root: a symlink is followed only there, the folder of a consumer brought in as a
+// git submodule anywhere in the repository included (docs/spec/TESTS_FORMAT.md,
+// "Contracts of consumers").
 func modulesFS(c *config.Config) (fs.FS, error) {
-	dir := c.ModulesPath()
+	dir, err := filepath.Abs(c.ModulesPath())
+	if err != nil {
+		return nil, err
+	}
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		return nil, fmt.Errorf("%w: modules_dir %s is not a directory", config.ErrInvalid, dir)
+		return nil, fmt.Errorf("%w: modules_dir %s is not a directory", config.ErrInvalid, c.ModulesPath())
+	}
+	top := repositoryRoot(dir)
+	root, err := os.OpenRoot(top)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(top, dir)
+	if err != nil || rel == "." {
+		return root.FS(), err
 	}
 
-	return os.DirFS(dir), nil
+	return fs.Sub(root.FS(), filepath.ToSlash(rel))
+}
+
+// repositoryRoot returns the nearest folder of dir or above it with .git (a folder, or
+// the file of a worktree or a submodule), dir itself when there is none.
+func repositoryRoot(dir string) string {
+	for d := dir; ; {
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+			return d
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return dir
+		}
+		d = parent
+	}
 }
 
 // engineOptions are the Engine options of the config and the logger of the CLI.

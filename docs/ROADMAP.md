@@ -1489,9 +1489,12 @@ what consumers need; both depend on the contract the consumer declares).
       the file the application runs).
     - **Bringing it in (the means of the project):** for example a git submodule
       anywhere in the repository and `tests/contracts/<consumer>` a symlink to its
-      folder of queries. modhouse follows a symlinked folder there only inside the tree
-      of the project (a target outside is an error) and reports a symlink to nothing
-      clearly ("a submodule not checked out?"), never skips it: a contract silently
+      folder of queries. The CLI reads `modules_dir` through `os.Root` at the
+      repository (the nearest folder above it with `.git`, `modules_dir` itself without
+      one), so a symlink is followed only inside it (the root of the `fs.FS` is
+      `modules_dir`, which a submodule at the top of the repository is outside of:
+      found in the implementation); a symlink to nothing ("a submodule not checked
+      out?") or out of the repository is reported, never skipped: a contract silently
       gone is a test lost. The base revision (`git archive`) has neither symlinks nor
       submodules: the contracts of consumers run on the head only.
     - **Parameters:** the lexer finds each `{name:Type}` of the query and modhouse
@@ -1509,8 +1512,9 @@ what consumers need; both depend on the contract the consumer declares).
       and through a view (GUESSES). Not in the lock: a bump of a consumer would make it
       stale.
     - **A consumer query reads its module and its dependencies:** in `modhouse check`
-      an object of another module that is not in `depends_on` (or not exposed) fails
-      the contract with the advice to add the dependency; objects of other databases are
+      an object of another module that is not in the transitive `depends_on` fails the
+      contract with the advice to add the dependency (`exposes` is not checked: the
+      server lists the tables under a view too, which the view may read legitimately); objects of other databases are
       the consumer's business. `check` installs the selection with its dependencies, so
       a contract never needs skipping.
     - `modhouse test` (also `--no-scenarios` before a deploy) runs the consumer queries

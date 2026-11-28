@@ -62,6 +62,10 @@ type Suite struct {
 	Write func(path string, data []byte) error
 	// Timeout limits the tests of one module; zero means DefaultTimeout.
 	Timeout time.Duration
+	// Reads takes what the contracts read, as the server logs it (system.query_log, on
+	// one connection): a consumer query reads only its module and its dependencies, and
+	// rule public_tested runs (modhouse check, a scratch database).
+	Reads bool
 }
 
 // Report is the result of a Suite.
@@ -77,8 +81,8 @@ type ModuleReport struct {
 	Cases []Case `json:"cases"`
 }
 
-// Case is a test case: smoke/<object>, contract/<object>,
-// scenario/<scenario>/<query> or dependencies/<object>.
+// Case is a test case: smoke/<object>, contract/<object>, contract/<consumer>/<name>,
+// scenario/<scenario>/<query>, dependencies/<object> or public_tested/<object>.
 type Case struct {
 	Name string `json:"name"`
 	// Failure is empty for a passed case.
@@ -127,22 +131,9 @@ func (s *Suite) Execute(ctx context.Context) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	tests := make(map[string]*moduleTests, len(inv.Modules))
-	scenarios := false
-	for _, m := range inv.Modules {
-		if tests[m.Name], err = loadTests(s.FS, m.Dir); err != nil {
-			return nil, fmt.Errorf("module %s: %w", m.Name, err)
-		}
-		if len(tests[m.Name].scenarios) == 0 || s.NoScenarios {
-			continue
-		}
-		switch {
-		case !s.TestEnvironment:
-			return nil, fmt.Errorf("module %s: %w", m.Name, ErrScenariosNotAllowed)
-		case s.HTTP == nil || s.HTTP.URL == "":
-			return nil, fmt.Errorf("module %s: %w", m.Name, ErrNoHTTP)
-		}
-		scenarios = true
+	tests, scenarios, err := s.load(inv)
+	if err != nil {
+		return nil, err
 	}
 	tables, err := ddl.Tables(ctx, s.DB)
 	if err != nil {
@@ -159,7 +150,15 @@ func (s *Suite) Execute(ctx context.Context) (*Report, error) {
 		}
 	}
 
-	r := &runner{s: s, inv: inv, depsWarn: eng.RuleLevel(project.RuleModuleDependencies) == engine.LevelWarning}
+	r := &runner{s: s, inv: inv, conn: s.DB}
+	r.depsWarn = eng.RuleLevel(project.RuleModuleDependencies) == engine.LevelWarning
+	if s.Reads {
+		release, err := r.takeReads(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	if scenarios {
 		// The scenarios read and write the database of DB, over HTTP.
 		if r.database, err = ddl.CurrentDatabase(ctx, s.DB); err != nil {
@@ -176,8 +175,37 @@ func (s *Suite) Execute(ctx context.Context) (*Report, error) {
 			return rep, err
 		}
 	}
+	if r.reads != nil {
+		return rep, r.checkReads(ctx, eng, rep, tests)
+	}
 
 	return rep, nil
+}
+
+// load reads the tests of the selected modules; scenarios reports whether some will run
+// (refused before anything runs outside a test environment or without HTTP).
+func (s *Suite) load(inv *engine.Inventory) (map[string]*moduleTests, bool, error) {
+	tests := make(map[string]*moduleTests, len(inv.Modules))
+	scenarios := false
+	for _, m := range inv.Modules {
+		t, err := loadTests(s.FS, m.Dir, m.Consumers)
+		if err != nil {
+			return nil, false, fmt.Errorf("module %s: %w", m.Name, err)
+		}
+		tests[m.Name] = t
+		if len(t.scenarios) == 0 || s.NoScenarios {
+			continue
+		}
+		switch {
+		case !s.TestEnvironment:
+			return nil, false, fmt.Errorf("module %s: %w", m.Name, ErrScenariosNotAllowed)
+		case s.HTTP == nil || s.HTTP.URL == "":
+			return nil, false, fmt.Errorf("module %s: %w", m.Name, ErrNoHTTP)
+		}
+		scenarios = true
+	}
+
+	return tests, scenarios, nil
 }
 
 // runner runs the tests of one Suite.
@@ -190,6 +218,18 @@ type runner struct {
 	database string
 	// updated are the files Update wrote.
 	updated []string
+	// conn runs the contracts: DB, or one connection of it when reads are taken.
+	conn querier
+	// reads marks the contracts so that what they read is read back (Suite.Reads).
+	reads *ddl.QueryReads
+	// described is set once a contract was described with a mark of reads.
+	described bool
+}
+
+// querier runs queries: a *sql.DB or a *sql.Conn.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 func (r *runner) module(ctx context.Context, mr *ModuleReport, m engine.InventoryModule, t *moduleTests,

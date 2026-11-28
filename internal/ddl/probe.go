@@ -88,12 +88,14 @@ func (m marker) settings(ctx context.Context, object string, extra clickhouse.Se
 // ci-local under load: code 159 after 180 s). Not ON CLUSTER: that is a distributed
 // DDL task, queued behind (and blocking) every other DDL of the cluster.
 func (p *Probes) flushLogs(ctx context.Context) error {
-	if err := p.exec(ctx, "SYSTEM FLUSH LOGS query_log, query_views_log"); err != nil {
+	if err := p.exec(ctx, flushLogsQuery); err != nil {
 		return fmt.Errorf("flush logs: %w", err)
 	}
 
 	return nil
 }
+
+const flushLogsQuery = "SYSTEM FLUSH LOGS query_log, query_views_log"
 
 // queryParam is a parameter of a parameterised view: {name:Type}.
 var queryParam = regexp.MustCompile(`\{\w+:[^{}]+\}`)
@@ -205,7 +207,12 @@ func (p *Probes) logged(ctx context.Context, m marker, column string) (map[strin
 	if err := p.flushLogs(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := p.DB.QueryContext(ctx, `SELECT substring(log_comment, ?), groupUniqArrayArray(`+column+`)
+
+	return readLogged(ctx, p.DB, m, column)
+}
+
+func readLogged(ctx context.Context, conn *sql.Conn, m marker, column string) (map[string][]string, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT substring(log_comment, ?), groupUniqArrayArray(`+column+`)
 FROM system.query_log
 WHERE type = 'QueryFinish' AND event_date >= yesterday() AND startsWith(log_comment, ?)
 GROUP BY log_comment`, len(m)+1, string(m))
@@ -232,6 +239,46 @@ GROUP BY log_comment`, len(m)+1, string(m))
 	}
 
 	return out, nil
+}
+
+// QueryReads tells what queries read, as the server logs it (system.query_log.tables:
+// the tables and views of the current and other databases, the ones under a view
+// included with the analyzer): the queries run with Context on Conn, then Tables.
+type QueryReads struct {
+	conn *sql.Conn
+	m    marker
+}
+
+// NewQueryReads returns a QueryReads of the queries run on conn.
+func NewQueryReads(conn *sql.Conn) (*QueryReads, error) {
+	m, err := newMarker()
+	if err != nil {
+		return nil, err
+	}
+
+	return &QueryReads{conn: conn, m: m}, nil
+}
+
+// Context marks the queries run with it as the queries of name, with the analyzer
+// pinned when analyzer is set (the old one logs only the view a query reads, or no table
+// of a DESCRIBE); ctx keeps its other query options (parameters).
+func (q *QueryReads) Context(ctx context.Context, name string, analyzer bool) context.Context {
+	var extra clickhouse.Settings
+	if analyzer {
+		extra = clickhouse.Settings{"enable_analyzer": 1}
+	}
+
+	return q.m.settings(ctx, name, extra)
+}
+
+// Tables returns, per name, what its queries that finished read ("db.name"). An error
+// ErrNoQueryLog when none is logged.
+func (q *QueryReads) Tables(ctx context.Context) (map[string][]string, error) {
+	if _, err := q.conn.ExecContext(ctx, flushLogsQuery); err != nil {
+		return nil, fmt.Errorf("flush logs: %w", err)
+	}
+
+	return readLogged(ctx, q.conn, q.m, "tables")
 }
 
 // Flow inserts one row into every table whose engine Insertable accepts, unless the

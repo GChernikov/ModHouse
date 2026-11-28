@@ -17,7 +17,7 @@ For the selected modules, in install order, against a database where they are in
 | # | Check | Source |
 |---|---|---|
 | 1 | smoke | `schema/` of the module |
-| 2 | contracts | `tests/contracts/<object>.csv` |
+| 2 | contracts | `tests/contracts/<object>.csv`, `tests/contracts/<consumer>/<name>.sql` |
 | 3 | scenarios | `tests/scenarios/<name>/` |
 | 4 | module dependencies | module graph + `system.tables` |
 
@@ -44,6 +44,10 @@ tests/
   contracts/
     <object>.csv     # name,type: the columns required
     <object>.sql     # optional: the query of a parameterised view
+    <consumer>/      # a folder or a symlink to one: see Contracts of consumers
+      <name>.sql     # the query the consumer runs
+      <name>.csv     # optional: name,type, the columns it reads
+      <name>.params  # optional: name,value, values of its parameters
   migrations/
     <version>/       # see Tests of a migration: given/, expect/, teardown.sql
   scenarios/
@@ -78,6 +82,72 @@ amount,"Decimal(18, 2)"
 - A file without the header `name,type`, or a row of other than two fields, is an
   invalid test (exit 1, `project_invalid`); `<object>.sql` without `<object>.csv` is
   reported by `test_layout`.
+
+## Contracts of consumers
+
+A contract is the part of the schema a reader relies on, so its strongest form comes
+from the reader: the query an application runs. A folder `tests/contracts/<consumer>/`
+holds the queries of one consumer, as files:
+
+```text
+tests/contracts/billing/          # often a symlink to the folder of queries of billing
+  revenue_by_country.sql          # the query, as billing runs it
+  revenue_by_country.csv          # optional: name,type, the columns billing reads
+  top_customers.sql
+  top_customers.params            # optional: name,value
+```
+
+- **The case `contract/<consumer>/<name>`** runs `DESCRIBE (<query>)` with
+  `print_pretty_type_names = 0`: the query compiles, and with `<name>.csv` every listed
+  column has exactly that type (as a contract by object). Without the `.csv` the query
+  only has to compile. The query is one statement, as `expect/<query>.sql` is.
+- **Parameters.** A `{name:Type}` of the query (found by the lexer, not in strings or
+  comments) gets the default value of its type, as the server gives it
+  (`defaultValueOfTypeName`); `<name>.params` (`name,value`) gives a value instead. A value
+  matters where it changes a type (`toDecimal64(x, {s:UInt8})`, a tuple index); a name
+  (`{t:Identifier}`) has no default and fails the case without a value. A value of
+  `.params` the query does not use fails the case (a typo). The server decides the rest:
+  with the analyzer off, a query parameter as an argument of a parameterised view
+  (`v(from = {from:Date})`) is refused (code 38 on 25.5), and on 25.5 the native protocol
+  refuses a parameter named like a setting (`{limit:UInt32}`, code 26, also in
+  `SELECT 1`); the contract fails there, as the application would.
+- **The folder is brought in by the project**, by any means: a git submodule, a subtree,
+  a copy by CI. modhouse reads only the tree. A symlink is followed: the files of
+  `modules_dir` are read inside the repository (the nearest folder above it with `.git`,
+  `modules_dir` itself without one; through `os.Root`, so no symlink leads out of it),
+  for example `tests/contracts/billing` → `../../../../consumers/billing/queries` with
+  the submodule at `consumers/billing`. A symlink to nothing (a submodule not checked
+  out) or out of the repository fails the case `contract/<consumer>` and is reported by
+  `test_layout`; it is never skipped.
+- **The folder holds only** `<name>.sql`, `<name>.csv` and `<name>.params`, one level; a
+  `.csv` or `.params` without its `.sql`, or any other file, is reported by
+  `test_layout`. A consumer keeps its queries as such files in its own repository: a
+  query built in code moves to a file, so that the contract checks what the application
+  runs.
+- **What the query reads** is taken in `modhouse check` only (on its scratch database):
+  each contract is described once more on one connection, with a `log_comment` and the
+  analyzer pinned (the old one logs no table of a `DESCRIBE`; as the profile has it when
+  the analyzer refuses the query), and the objects are read back from
+  `system.query_log.tables` (the tables under a view included). The verdict of the
+  contract is the `DESCRIBE` as the profile has it. A query that reads an object of a module that is neither its own module nor
+  in its transitive `depends_on` fails its case, with the advice to add the dependency
+  (`check` installs the selected modules with their dependencies, so the case never
+  needs skipping); objects of other databases are the consumer's business. The same
+  reads count for `public_tested` (below).
+- `modhouse test` runs them on any database; `modhouse test --no-scenarios` before a
+  deploy shows that the queries of the applications still compile on production.
+- The base revision (`git archive`) holds neither symlinks nor the content of
+  submodules: the contracts of consumers run on the head.
+
+### public_tested
+
+Rule `public_tested` (model check, off by default; CONFIG.md) runs in the tests of
+`modhouse check`: a case `public_tested/<object>` for every table, view and dictionary
+of a public layer of the selected modules (not skipped by tag). It fails (warns at level
+`warning`) when no contract names the object and no contract reads it, as the server
+logs it. Every logged object counts, also one read through a view: the server does not
+tell a direct read from one through a view (GUESSES). `lint` checks nothing for it and
+notes that `check` does.
 
 ## Scenarios
 
@@ -340,6 +410,6 @@ tests/migrations/20260201000000/
 | JUnit | modhouse |
 |---|---|
 | `testsuite` | module |
-| `testcase` | `smoke/<object>`, `contract/<object>`, `scenario/<scenario>/<query>`, `dependencies/<object>` |
+| `testcase` | `smoke/<object>`, `contract/<object>`, `contract/<consumer>/<name>`, `scenario/<scenario>/<query>`, `dependencies/<object>`, `public_tested/<object>` |
 | `failure` | failure message (diff for row comparisons) |
 | `skipped` | checks skipped by `--skip-tag` or missing prerequisites |

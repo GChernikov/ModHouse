@@ -683,6 +683,13 @@ func files(fsys fs.FS) (map[string][]byte, error) {
 		if err != nil || d.IsDir() {
 			return err
 		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			// The folder of a consumer, or a link to nothing (rule test_layout): not the
+			// schema.
+			if info, err := fs.Stat(fsys, p); err != nil || info.IsDir() {
+				return nil //nolint:nilerr // see above
+			}
+		}
 		data, err := fs.ReadFile(fsys, p)
 		out[p] = data
 

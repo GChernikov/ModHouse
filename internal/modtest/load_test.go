@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/gchernikov/modhouse/internal/project"
 )
 
 func mapFS(files map[string]string) fstest.MapFS {
@@ -36,7 +38,7 @@ func TestLoadTests(t *testing.T) {
 		"m/tests/scenarios/a/expect/q.sql":           "SELECT 1",
 		"m/tests/README.md":                          "ignored",
 	})
-	got, err := loadTests(fsys, "m")
+	got, err := loadTests(fsys, "m", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +61,7 @@ func TestLoadTests(t *testing.T) {
 		z.Expect[2].Path != "m/tests/scenarios/z/expect/rows.sql" || z.Expect[2].Query != "SELECT 1 -- one\n, 2" {
 		t.Fatalf("expect %+v", z.Expect)
 	}
-	if none, err := loadTests(fsys, "other"); err != nil || len(none.contracts)+len(none.scenarios) != 0 {
+	if none, err := loadTests(fsys, "other", nil); err != nil || len(none.contracts)+len(none.scenarios) != 0 {
 		t.Fatalf("module without tests/: %+v, %v", none, err)
 	}
 	if g := givenTable("m/tests/scenarios/z/given/01_raw_orders.csv"); g != "raw_orders" {
@@ -79,7 +81,7 @@ func TestLoadTests(t *testing.T) {
 			"m/tests/scenarios/s/expect/q.error": "X",
 		},
 	} {
-		if _, err := loadTests(mapFS(files), "m"); !errors.Is(err, ErrInvalidTest) {
+		if _, err := loadTests(mapFS(files), "m", nil); !errors.Is(err, ErrInvalidTest) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -95,6 +97,41 @@ func TestCompareText(t *testing.T) {
 		err := compareText("f.csv", tc.want, tc.got)
 		if err == nil || !strings.Contains(err.Error(), tc.failure) {
 			t.Errorf("%q vs %q: %v", tc.want, tc.got, err)
+		}
+	}
+}
+
+// TestLoadConsumers: the queries of a consumer with their optional columns and
+// parameters; a folder that cannot be read is one case with the problem.
+func TestLoadConsumers(t *testing.T) {
+	fsys := mapFS(map[string]string{
+		"c/billing/a.sql":    "-- the query\nSELECT {x:UInt8} AS x;\n",
+		"c/billing/a.csv":    "name,type\nx,UInt8\n",
+		"c/billing/a.params": "name,value\nx,7\n",
+		"c/billing/b.sql":    "SELECT 1",
+		"c/billing/b.txt":    "ignored: rule test_layout",
+	})
+	got, err := loadConsumer(fsys, project.Consumer{Name: "billing", Dir: "c/billing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Case != "contract/billing/a" || got[0].Query != "SELECT {x:UInt8} AS x" ||
+		!got[0].HasColumns || len(got[0].Columns) != 1 || got[0].Params["x"] != "7" ||
+		got[1].Case != "contract/billing/b" || got[1].HasColumns || got[1].Params != nil {
+		t.Fatalf("consumer %+v", got)
+	}
+	got, err = loadConsumer(fsys, project.Consumer{Name: "gone", Dir: "c/gone", Problem: "a symlink to nothing"})
+	if err != nil || len(got) != 1 || got[0].Case != "contract/gone" || got[0].Problem != "a symlink to nothing" {
+		t.Fatalf("problem %+v, %v", got, err)
+	}
+	for name, files := range map[string]map[string]string{
+		"params without header": {"c/billing/a.sql": "SELECT 1", "c/billing/a.params": "x,1\n"},
+		"columns of 3 fields":   {"c/billing/a.sql": "SELECT 1", "c/billing/a.csv": "name,type\nx,UInt8,y\n"},
+		"two queries":           {"c/billing/a.sql": "SELECT 1; SELECT 2"},
+	} {
+		if _, err := loadConsumer(mapFS(files), project.Consumer{Name: "billing", Dir: "c/billing"}); !errors.Is(err,
+			ErrInvalidTest) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

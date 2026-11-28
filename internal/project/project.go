@@ -215,6 +215,9 @@ type Module struct {
 	// Contracts are the objects of the contracts of the module: the names of
 	// tests/contracts/*.csv.
 	Contracts []string
+	// Consumers are the folders of tests/contracts/, one per consumer, by name
+	// (docs/spec/TESTS_FORMAT.md, "Contracts of consumers").
+	Consumers []Consumer
 	HasLock   bool  // schema.lock exists
 	Lock      *Lock // parsed schema.lock, nil when absent or unreadable
 	// LockErr is why schema.lock cannot be read (e.g. an older format); reported where
@@ -326,3 +329,15 @@ const (
 	ContractsDir = "contracts"
 	ScenariosDir = "scenarios"
 )
+
+// Consumer is the folder of a consumer in tests/contracts/: the queries an application
+// runs, as files (docs/spec/TESTS_FORMAT.md, "Contracts of consumers").
+type Consumer struct {
+	// Name is the name of the folder.
+	Name string
+	// Dir is its path in the fs.FS (through the symlink when it is one).
+	Dir string
+	// Problem is why it cannot be read: a symlink to nothing or out of the project; ""
+	// when it can.
+	Problem string
+}

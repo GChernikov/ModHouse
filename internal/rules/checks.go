@@ -363,24 +363,21 @@ func (r publicDocumented) Check(c *Context) []Violation {
 	return out
 }
 
-// publicTested: an object of a public layer has a contract (tests/contracts of its
-// module, docs/spec/TESTS_FORMAT.md).
+// publicTested: an object of a public layer has a contract by its name or is read by
+// the query of a consumer (docs/spec/TESTS_FORMAT.md, "Contracts of consumers"). What a
+// query reads only the server tells (system.query_log of its DESCRIBE on the scratch
+// database), so it runs in the tests of modhouse check; as a static rule it checks
+// nothing.
 type publicTested struct{}
 
 func (publicTested) Name() string { return "public_tested" }
 
 func (r publicTested) Check(c *Context) []Violation {
-	var out []Violation
-	for _, n := range c.Model().sorted() {
-		if n.layer == "" || !c.Layers.IsPublic(n.layer) || n.kind == kind.MV || n.kind == kind.RMV ||
-			slices.Contains(n.module.Contracts, n.name) {
-			continue
-		}
-		out = append(out, n.violation(fmt.Sprintf("%s %s of public layer %s has no contract "+
-			"(tests/contracts/%s.csv)", n.kind, n.name, n.layer, n.name)))
+	if len(c.PublicObjects()) > 0 {
+		c.Note(r.Name(), "checked by modhouse check: what the query of a consumer reads only the server tells")
 	}
 
-	return out
+	return nil
 }
 
 // publicContract: with a base ref (modhouse check), an object of a public layer keeps its

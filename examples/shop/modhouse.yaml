@@ -51,8 +51,10 @@ layers:
 
 # The rules of the data model are disabled by default: this example turns on those it
 # passes, naming and layer_order for the patterns and layers above, stream_errors for a
-# stream that loses no message (error mode stream, its view reads _error). The others
-# are listed in docs/spec/CONFIG.md (public_documented, unread_objects, …).
+# stream that loses no message (error mode stream, its view reads _error), public_tested
+# for the mart, which the contracts of reports and the queries of the application
+# billing read (consumers/billing; `modhouse check` takes what they read from the server).
+# The others are listed in docs/spec/CONFIG.md (public_documented, …).
 rules:
   naming: error
   layer_order: error
@@ -61,3 +63,4 @@ rules:
   stream_errors: error
   single_writer: error
   unread_objects: error
+  public_tested: error

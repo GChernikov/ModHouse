@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/graph"
+	"github.com/gchernikov/modhouse/internal/project"
 )
 
 // Inventory is the part of the project model that database-level checks need
@@ -31,6 +32,8 @@ type InventoryModule struct {
 	Objects []string `json:"objects"`
 	// Allowed are the module and its transitive depends_on, sorted.
 	Allowed []string `json:"allowed"`
+	// Consumers are the folders of the consumers in tests/contracts/.
+	Consumers []project.Consumer `json:"-"`
 }
 
 // Inventory returns the inventory of the selected modules (Modules, SkipTags).
@@ -60,10 +63,11 @@ func (e *Engine) Inventory(opts ...RunOption) (*Inventory, error) {
 	for _, name := range order {
 		m := p.Module(name)
 		inv.Modules = append(inv.Modules, InventoryModule{
-			Name:    name,
-			Dir:     m.Dir,
-			Objects: r.objectNames(m),
-			Allowed: slices.Sorted(maps.Keys(g.Closure(name))),
+			Name:      name,
+			Dir:       m.Dir,
+			Objects:   r.objectNames(m),
+			Allowed:   slices.Sorted(maps.Keys(g.Closure(name))),
+			Consumers: m.Consumers,
 		})
 	}
 

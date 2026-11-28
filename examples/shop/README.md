@@ -110,6 +110,28 @@ Kafka ─► kafka_payments ─► raw_payments ─► v_raw_payments_parsed ─
 | duplicates in core | kept (at least once) | dropped within a window of 1 day |
 | when | fresh data, duplicates harmless | exact data, a delay is fine |
 
+## An application that reads the mart
+
+The application billing reads the revenue from the mart with queries of its own:
+`consumers/billing/queries/` stands for its repository. Each query is a contract of
+`reports` (docs/spec/TESTS_FORMAT.md, "Contracts of consumers"):
+`modules/reports/tests/contracts/billing` is a symlink to that folder, so `modhouse test`
+describes `revenue_by_country.sql` and `top_customers.sql` on the installed schema and
+compares their columns with the `.csv` next to them. Their parameters (`{from:Date}`,
+`{top:UInt32}`) get the default values of their types.
+
+In a real setup billing is a git submodule at `consumers/billing` (`git submodule add
+<url of billing> consumers/billing`), and the CI of the shop checks out with submodules.
+A change of `reports__daily_revenue` that renames `revenue` or changes its type fails `modhouse test` and `modhouse check` here, before billing breaks. The e2e
+test of the example does exactly that with a real submodule. Rule `public_tested` is on:
+`modhouse check` asks the server what the queries read, so the mart tables
+`reports__daily_revenue` and `reports__customer_snapshots` count as tested.
+
+billing reads the table, not the parameterised view: with the analyzer off (a profile of
+an older release) ClickHouse refuses a query parameter as an argument of a parameterised
+view (`v(from = {from:Date})`, code 38 on 25.5), and the contract would fail there, as the
+application would.
+
 ## Layout
 
 Object names carry their kind (`v_`, `mv_`, `rmv_`, `dict_`, `kafka_`), in reports after
@@ -143,7 +165,9 @@ modules/
     schema/mart/                    the mart layer
     tests/contracts/                a parameterised view: its columns (CSV) and a query
                                     with parameter values to describe (SQL)
+    tests/contracts/billing         a symlink to consumers/billing/queries
     …
+consumers/billing/                  stands for the repository of an application
 ```
 
 ## Changing the schema

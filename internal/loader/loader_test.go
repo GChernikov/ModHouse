@@ -2,7 +2,11 @@ package loader
 
 import (
 	"errors"
+	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -153,5 +157,79 @@ func TestUnreadableLock(t *testing.T) {
 	if m.Lock != nil || !m.HasLock || !errors.Is(m.LockErr, project.ErrInvalidLock) ||
 		!strings.Contains(m.LockErr.Error(), "core/schema.lock") {
 		t.Fatalf("lock %+v, err %v", m.Lock, m.LockErr)
+	}
+}
+
+// TestConsumerFolders: a folder of tests/contracts/ is a consumer; a symlink is followed
+// to a folder inside the root of the fs.FS (os.Root, as the CLI reads it), and one out of
+// it or to nothing is a problem, not skipped.
+func TestConsumerFolders(t *testing.T) {
+	dir := t.TempDir()
+	write := func(p, data string) {
+		t.Helper()
+		full := filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(target, p string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(dir, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a/module.yaml", "\n")
+	write("a/tests/contracts/orders.csv", "name,type\n")
+	write("a/tests/contracts/inplace/q.sql", "SELECT 1")
+	write("consumers/billing/queries/revenue.sql", "SELECT 1")
+	write("consumers/billing/queries/revenue.csv", "name,type\n")
+	link("../../../consumers/billing/queries", "a/tests/contracts/billing")
+	link("../../../consumers/missing", "a/tests/contracts/gone")
+	link("/etc", "a/tests/contracts/abs")
+	link("../../../../outside", "a/tests/contracts/out")
+	link("../../../consumers/billing/queries/revenue.sql", "a/tests/contracts/file.sql")
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	p, err := Load(root.FS(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := p.Module("a")
+	got := map[string]string{}
+	for _, c := range m.Consumers {
+		got[c.Name] = c.Dir + " | " + c.Problem
+	}
+	want := map[string]string{
+		"inplace": "a/tests/contracts/inplace | ",
+		"billing": "a/tests/contracts/billing | ",
+		"gone": "a/tests/contracts/gone | a symlink to ../../../consumers/missing, which does not exist " +
+			"(a git submodule not checked out?)",
+		"abs": "a/tests/contracts/abs | a symlink to /etc that cannot be followed (path escapes " +
+			"from parent): the folder of a consumer is brought into the repository (a git " +
+			"submodule, a copy) and linked by a relative path",
+		"out": "a/tests/contracts/out | a symlink to ../../../../outside that cannot be followed (path escapes " +
+			"from parent): the folder of a consumer is brought into the " +
+			"repository (a git submodule, a copy) and linked by a relative path",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("consumers:\n got %v\nwant %v", got, want)
+	}
+	wantTests := []string{
+		"a/tests/contracts/billing/revenue.csv", "a/tests/contracts/billing/revenue.sql",
+		"a/tests/contracts/file.sql", "a/tests/contracts/inplace/q.sql", "a/tests/contracts/orders.csv",
+	}
+	tests := slices.Sorted(slices.Values(m.Tests))
+	if !slices.Equal(tests, wantTests) {
+		t.Errorf("tests:\n got %v\nwant %v", tests, wantTests)
+	}
+	if !slices.Equal(m.Contracts, []string{"orders"}) {
+		t.Errorf("contracts: %v", m.Contracts)
 	}
 }

@@ -49,6 +49,34 @@ SELECT * FROM reports__v_revenue_by_period(from = '2026-01-01', to = '2026-01-31
 Write contracts for objects read outside the module, by other modules, BI tools or
 services.
 
+### Contracts of consumers
+
+The strongest contract is the query a reader runs, written by the reader. An application
+keeps its queries as files in its own repository, and your project brings that folder in
+as `tests/contracts/<consumer>/`:
+
+```text
+modules/reports/tests/contracts/billing -> ../../../../consumers/billing/queries
+consumers/billing/                      a git submodule: the repository of billing
+  queries/revenue_by_country.sql        the query, as billing runs it
+  queries/revenue_by_country.csv        optional: the columns billing reads (name,type)
+```
+
+`modhouse test` describes each query (`DESCRIBE (<query>)`): it compiles on your schema,
+and with a `.csv` its columns have exactly those types. Parameters such as
+`{from:Date}` get the default value of their type; a `<name>.params` file (`name,value`)
+gives values where a value changes a type or names a table (`{t:Identifier}`). A pull
+request of the schema that breaks a query of billing fails, before billing breaks in
+production.
+
+How the folder comes in is yours: a git submodule (`git submodule add <url>
+consumers/billing`, CI checks out with submodules), a subtree, a copy by CI. modhouse
+follows the symlink inside the repository only, and a symlink to nothing — a submodule
+not checked out — fails `lint` and `test` with that reason instead of testing nothing.
+In `modhouse check` the server also tells what each query reads: a query that reads a
+module its module does not depend on fails, and rule `public_tested` counts every public
+object some query reads. See [examples/shop](../../examples/shop/README.md#an-application-that-reads-the-mart).
+
 ## Scenarios
 
 A scenario is a folder of ordinary files: data to load, queries, and the results they

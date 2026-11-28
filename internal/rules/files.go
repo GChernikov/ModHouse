@@ -106,6 +106,12 @@ func (testLayout) Check(c *Context) []Violation {
 				out = append(out, Violation{Module: m.Name, Path: p, Message: msg})
 			}
 		}
+		for _, c := range m.Consumers {
+			if c.Problem != "" {
+				out = append(out, Violation{Module: m.Name, Path: c.Dir, Message: "the folder of consumer " + c.Name +
+					" cannot be read: " + c.Problem})
+			}
+		}
 	}
 
 	return out
@@ -113,8 +119,9 @@ func (testLayout) Check(c *Context) []Violation {
 
 // The extensions of the files of tests/.
 const (
-	extCSV = ".csv"
-	extSQL = ".sql"
+	extCSV    = ".csv"
+	extSQL    = ".sql"
+	extParams = ".params"
 )
 
 // givenFile is the name of a file of given/: a number, _, a name (the table of a data
@@ -129,10 +136,13 @@ func testFileProblem(m *project.Module, files map[string]bool, rel string) strin
 	stem := strings.TrimSuffix(rel, ext)
 	switch folder {
 	case project.ContractsDir:
+		if strings.Contains(rest, "/") {
+			return consumerFileProblem(files, rel)
+		}
 		switch {
-		case strings.Contains(rest, "/"), ext != extCSV && ext != extSQL:
+		case ext != extCSV && ext != extSQL:
 			return "not a file of a contract: a contract is tests/contracts/<object>.csv (name,type) " +
-				"with an optional <object>.sql, the query of a parameterised view"
+				"with an optional <object>.sql, the query of a parameterised view, or a folder of a consumer"
 		case ext == extSQL && !slices.Contains(m.Contracts, path.Base(stem)):
 			return "a query of a contract without its columns: add " + path.Base(stem) + extCSV
 		}
@@ -153,6 +163,32 @@ func testFileProblem(m *project.Module, files map[string]bool, rel string) strin
 	}
 
 	return "not a file of the tests: tests/ holds contracts/, scenarios/ and migrations/"
+}
+
+// consumerFileProblem: a file of tests/contracts/<consumer>/ is <name>.sql, the query
+// the consumer runs, with its optional <name>.csv (the columns) and <name>.params (the
+// values of its parameters).
+func consumerFileProblem(files map[string]bool, rel string) string {
+	const hint = "not a file of a consumer: a consumer's folder holds <name>.sql, the query it runs, with an " +
+		"optional <name>.csv (name,type) and <name>.params (name,value), one level"
+	parts := strings.Split(rel, "/")
+	if len(parts) != 3 {
+		return hint
+	}
+	ext := path.Ext(parts[2])
+	stem := strings.TrimSuffix(rel, ext)
+	switch ext {
+	case extSQL:
+		return ""
+	case extCSV, extParams:
+		if !files[stem+extSQL] {
+			return "a file of a query that is not there: add " + path.Base(stem) + extSQL + ", the query"
+		}
+
+		return ""
+	}
+
+	return hint
 }
 
 // scenarioFileProblem: a file of tests/scenarios/<name>/ (or tests/migrations/<version>/)

@@ -357,3 +357,86 @@ func TestUpdate(t *testing.T) {
 		t.Fatalf("unstable: %q", f)
 	}
 }
+
+// TestConsumerContracts: the queries of a consumer (tests/contracts/<consumer>/) are
+// described with their parameters, the default value of each type from the server or
+// the value of .params; with Reads a query that reads a module outside the dependencies
+// of its own fails, and nothing reads the logs without it.
+func TestConsumerContracts(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	app := "reports/tests/contracts/billing/"
+	for name, content := range map[string]string{
+		app + "users.sql": "-- as the application runs it\nSELECT id, name FROM users_v WHERE id > {min:UInt64} " +
+			"AND name != {n:String}\n",
+		app + "users.csv":    "name,type\nid,UInt64\nname,String\n",
+		app + "period.sql":   "SELECT count() AS c FROM report_p(min = {m:UInt64})",
+		app + "period.csv":   "name,type\nc,UInt64\n",
+		app + "compiles.sql": "SELECT id FROM daily",
+		app + "types.sql": "SELECT {a:Nullable(String)} AS a, {b:Array(String)} AS b, {c:Map(String, UInt8)} AS c, " +
+			"{d:Tuple(x UInt8, y String)} AS d, {e:Enum8('a' = 1, 'b' = 2)} AS e, {f:DateTime64(3)} AS f, " +
+			"{g:LowCardinality(String)} AS g, {h:Decimal(18, 2)} AS h, {i:UUID} AS i",
+		app + "types.csv": "name,type\na,Nullable(String)\nb,Array(String)\nd,\"Tuple(x UInt8, y String)\"\n" +
+			"h,\"Decimal(18, 2)\"\n",
+		app + "scale.sql":                      "SELECT toDecimal64(1, {s:UInt8}) AS v",
+		app + "scale.csv":                      "name,type\nv,\"Decimal(18, 4)\"\n",
+		app + "scale.params":                   "name,value\ns,4\n",
+		app + "table.sql":                      "SELECT id FROM {t:Identifier}",
+		app + "named.sql":                      "SELECT id FROM {t:Identifier}",
+		app + "named.params":                   "name,value\nt,users_v\n",
+		app + "typo.sql":                       "SELECT 1 AS x",
+		app + "typo.params":                    "name,value\nzz,1\n",
+		app + "broken.sql":                     "SELECT nope FROM users_v",
+		app + "retyped.sql":                    "SELECT id FROM users_v",
+		app + "retyped.csv":                    "name,type\nid,String\n",
+		"core/tests/contracts/app/foreign.sql": "SELECT id FROM daily",
+	} {
+		p.fs[name] = &fstest.MapFile{Data: []byte(content)}
+	}
+	s := p.suite(t)
+	s.NoScenarios = true
+	s.Options = append(s.Options, engine.WithRuleLevel("module_dependencies", engine.LevelDisabled))
+	pass := []string{
+		"reports/contract/billing/users", "reports/contract/billing/period", "reports/contract/billing/compiles",
+		"reports/contract/billing/types", "reports/contract/billing/scale", "reports/contract/billing/named",
+	}
+	fail := map[string]string{
+		"reports/contract/billing/table":   "parameter {t:Identifier} has no default value: give it in the .params file",
+		"reports/contract/billing/typo":    "parameter zz of the .params file is not used by the query",
+		"reports/contract/billing/broken":  "DESCRIBE: ",
+		"reports/contract/billing/retyped": "column id is UInt64, the contract says String",
+		"bad/contract/users":               "column nope not found",
+		"bad/contract/report_p":            "DESCRIBE",
+		"bad/smoke/missing_v":              "not found",
+	}
+	check := func(rep *modtest.Report, fail map[string]string) {
+		t.Helper()
+		got := cases(rep)
+		for _, c := range pass {
+			if failure, ok := got[c]; !ok || failure != "" {
+				t.Errorf("case %s: present %v, failure %q", c, ok, failure)
+			}
+		}
+		for c, want := range fail {
+			if !strings.Contains(got[c], want) {
+				t.Errorf("case %s: failure %q, want %q", c, got[c], want)
+			}
+		}
+		if rep.Failures() != len(fail) {
+			t.Errorf("%d failures, want %d: %v", rep.Failures(), len(fail), got)
+		}
+	}
+	rep, err := s.Execute(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(rep, fail) // core/contract/app/foreign passes: no reads taken
+
+	s.Reads = true
+	if rep, err = s.Execute(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	fail["core/contract/app/foreign"] = "the query reads daily of module reports, which is not in depends_on of " +
+		"core: add it to module.yaml of core"
+	check(rep, fail)
+}

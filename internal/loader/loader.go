@@ -223,11 +223,15 @@ func checkObjectKeys(p string, objects yaml.Node) error {
 	return nil
 }
 
-// readTests lists the files under tests/ (hidden files and folders skipped) and the
-// objects of the contracts (tests/contracts/<object>.csv, docs/spec/TESTS_FORMAT.md).
+// readTests lists the files under tests/ (hidden files and folders skipped), the objects
+// of the contracts (tests/contracts/<object>.csv) and the folders of the consumers
+// (tests/contracts/<consumer>/, a symlink followed inside the project;
+// docs/spec/TESTS_FORMAT.md).
 func readTests(fsys fs.FS, m *project.Module) error {
 	dir := path.Join(m.Dir, project.TestsDir)
-	err := fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
+	contracts := path.Join(dir, project.ContractsDir)
+	var walk fs.WalkDirFunc
+	walk = func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
@@ -237,21 +241,68 @@ func readTests(fsys fs.FS, m *project.Module) error {
 			}
 
 			return nil
+		case path.Dir(p) == contracts && (d.IsDir() || d.Type()&fs.ModeSymlink != 0):
+			return consumer(fsys, m, p, d, walk)
 		case d.IsDir():
 			return nil
 		}
 		m.Tests = append(m.Tests, p)
-		if path.Dir(p) == path.Join(dir, project.ContractsDir) && path.Ext(p) == ".csv" {
+		if path.Dir(p) == contracts && path.Ext(p) == ".csv" {
 			m.Contracts = append(m.Contracts, strings.TrimSuffix(path.Base(p), ".csv"))
 		}
 
 		return nil
-	})
+	}
+	err := fs.WalkDir(fsys, dir, walk)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 
 	return err
+}
+
+// consumer records the folder p of tests/contracts/ as a consumer and walks it; a
+// symlink is followed when its target is a folder (the fs.FS of the CLI does not follow
+// one out of the repository: os.Root), a symlink to a file is a file of the tests (rule
+// test_layout says where it belongs).
+func consumer(fsys fs.FS, m *project.Module, p string, d fs.DirEntry, walk fs.WalkDirFunc) error {
+	c := project.Consumer{Name: d.Name(), Dir: p}
+	if d.IsDir() {
+		m.Consumers = append(m.Consumers, c)
+
+		return nil // WalkDir enters it
+	}
+	target, err := fs.ReadLink(fsys, p)
+	if err != nil {
+		return err
+	}
+	info, err := fs.Stat(fsys, p)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		c.Problem = "a symlink to " + target + ", which does not exist (a git submodule not checked out?)"
+	case err != nil:
+		if pe := (*fs.PathError)(nil); errors.As(err, &pe) {
+			err = pe.Err // the reason, without the call and the path
+		}
+		c.Problem = "a symlink to " + target + " that cannot be followed (" + err.Error() + "): the folder of a " +
+			"consumer is brought into the repository (a git submodule, a copy) and linked by a relative path"
+	case !info.IsDir():
+		m.Tests = append(m.Tests, p)
+
+		return nil
+	}
+	m.Consumers = append(m.Consumers, c)
+	if c.Problem != "" {
+		return nil
+	}
+
+	return fs.WalkDir(fsys, p, func(q string, e fs.DirEntry, err error) error {
+		if q == p {
+			return err // the link itself: its entries follow
+		}
+
+		return walk(q, e, err)
+	})
 }
 
 // readSchema reads the .sql files of schema/ and of its subfolders at any depth
