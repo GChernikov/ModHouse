@@ -1475,6 +1475,46 @@ what consumers need; both depend on the contract the consumer declares).
     `modhouse test` (the contract checks the query) and runs the same file on the
     installed database, as the application does. The submodule is one way of the
     example, not a requirement.
+  - **Decided 2026-11-28** (after three review iterations; probes on 26.8: a `DESCRIBE`
+    of a query with an unset `{id:UInt64}` fails with code 456, any value gives its
+    columns; `query_log.tables` of a query of a view lists the view and the tables under
+    it; the loader of the tests does not enter a symlinked folder):
+    - **The folder of a consumer:** `tests/contracts/<consumer>/<name>.sql`, the query
+      as the application runs it, with an optional `<name>.csv` (`name,type`: the
+      columns and types the application expects; without it the query only has to
+      compile) and an optional `<name>.params`. Only these files, one level; the case is
+      `contract/<consumer>/<name>`. The contracts by object (`tests/contracts/<object>.csv`
+      at the top) stay as they are. A consumer keeps its queries as files in a folder of
+      its own repository (a query built in code is moved to a file: the contract checks
+      the file the application runs).
+    - **Bringing it in (the means of the project):** for example a git submodule
+      anywhere in the repository and `tests/contracts/<consumer>` a symlink to its
+      folder of queries. modhouse follows a symlinked folder there only inside the tree
+      of the project (a target outside is an error) and reports a symlink to nothing
+      clearly ("a submodule not checked out?"), never skips it: a contract silently
+      gone is a test lost. The base revision (`git archive`) has neither symlinks nor
+      submodules: the contracts of consumers run on the head only.
+    - **Parameters:** the lexer finds each `{name:Type}` of the query and modhouse
+      passes the default value of the type, as the server gives it; `<name>.params`
+      (`name,value`) overrides them, for the cases where the value changes the type of a
+      column (`toDecimal64(x, {s:UInt8})`, a tuple index) and for `Identifier`, which
+      has no default (refused without a value, with the advice).
+    - **`public_tested` moves to `modhouse check`** (as `public_contract`; as a static
+      rule it checks nothing, `validate` notes it): an object of a public layer is
+      tested when a contract names it (by object) or a consumer query reads it, as
+      `system.query_log.tables` of its `DESCRIBE` says on the scratch database (the probe
+      of reads of `schema refresh`, the analyzer pinned). Every logged object counts,
+      also one read through a view: the server does not tell direct reads, and
+      subtracting what another read object reaches would miss a table read both directly
+      and through a view (GUESSES). Not in the lock: a bump of a consumer would make it
+      stale.
+    - **A consumer query reads its module and its dependencies:** in `modhouse check`
+      an object of another module that is not in `depends_on` (or not exposed) fails
+      the contract with the advice to add the dependency; objects of other databases are
+      the consumer's business. `check` installs the selection with its dependencies, so
+      a contract never needs skipping.
+    - `modhouse test` (also `--no-scenarios` before a deploy) runs the consumer queries
+      as `DESCRIBE` on any database: the reads are taken only in `check`.
   - Accepted when the example's consumer query is brought in by the submodule, checked
     by its contract and run by the e2e; a broken query and a broken column fail the
     contract clearly; spec TESTS_FORMAT and CONFIG (`public_tested`) updated; ci-commit
