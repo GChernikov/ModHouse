@@ -74,10 +74,8 @@ func (s *Store) acquireKeeper(ctx context.Context, owner string, w *waiter) (hel
 
 			continue
 		case w.stale(row.age):
-			w.takingOver(ctx, row.owner, row.age)
-			sent := time.Now()
-			if took, err := s.takeOver(ctx, row, owner); err != nil || took {
-				return &keeperLock{s: s, owner: owner}, sent, err
+			if h, sent, err := s.takeOverKeeper(ctx, row, owner, w); h != nil || err != nil {
+				return h, sent, err
 			}
 
 			continue
@@ -86,6 +84,19 @@ func (s *Store) acquireKeeper(ctx context.Context, owner string, w *waiter) (hel
 			return nil, time.Time{}, err
 		}
 	}
+}
+
+// takeOverKeeper takes the stale row r over for owner: the lock and when its taking was
+// sent when owner won, nil when another run was first.
+func (s *Store) takeOverKeeper(ctx context.Context, r lockRow, owner string, w *waiter) (held, time.Time, error) {
+	w.takingOver(ctx, r.owner, r.age)
+	sent := time.Now()
+	took, err := s.takeOver(ctx, r, owner)
+	if err != nil || !took {
+		return nil, time.Time{}, err
+	}
+
+	return &keeperLock{s: s, owner: owner}, sent, nil
 }
 
 // strict runs a statement on the lock table in KeeperMap's strict mode: an insert fails

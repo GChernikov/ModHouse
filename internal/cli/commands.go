@@ -127,7 +127,7 @@ func (a *app) installCommand() *cobra.Command {
 	f.BoolVar(&noVerify, "no-verify", false, "skip the verification after applying")
 	f.BoolVar(&outOfOrder, "allow-out-of-order", false,
 		"apply pending migrations older than the latest applied one (development databases)")
-	f.BoolVar(&noLock, "no-lock", false, "do not take the Keeper lock")
+	f.BoolVar(&noLock, "no-lock", false, "do not take the lock")
 	addShowValues(cmd, &showValues)
 
 	return cmd
@@ -192,7 +192,7 @@ func (a *app) adoptCommand() *cobra.Command {
 	sel.add(cmd, true)
 	f := cmd.Flags()
 	f.BoolVar(&noVerify, "no-verify", false, "skip the verification after adopting")
-	f.BoolVar(&noLock, "no-lock", false, "do not take the Keeper lock")
+	f.BoolVar(&noLock, "no-lock", false, "do not take the lock")
 
 	return cmd
 }
@@ -239,7 +239,7 @@ func (a *app) rollbackCommand() *cobra.Command {
 	f.StringSliceVar(&sel.modules, "module", nil,
 		"these modules and the modules that depend on them (comma-separated); default all")
 	f.BoolVar(&dryRun, "dry-run", false, "print what would be rolled back")
-	f.BoolVar(&noLock, "no-lock", false, "do not take the Keeper lock")
+	f.BoolVar(&noLock, "no-lock", false, "do not take the lock")
 	addShowValues(cmd, &showValues)
 
 	return cmd
@@ -280,7 +280,7 @@ func (a *app) reapplyCommand() *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&module, "module", "", "module of VERSION (cross-check)")
 	f.BoolVar(&dryRun, "dry-run", false, "print what would run")
-	f.BoolVar(&noLock, "no-lock", false, "do not take the Keeper lock")
+	f.BoolVar(&noLock, "no-lock", false, "do not take the lock")
 	addShowValues(cmd, &showValues)
 
 	return cmd

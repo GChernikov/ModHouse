@@ -1,5 +1,5 @@
 // Package state reads and writes the state tables (docs/spec/STATE_TABLES.md): the
-// event journal of migration versions and the Keeper lock.
+// event journal of migration versions and the lock.
 //
 // Rows of the journal are only ever inserted.
 package state

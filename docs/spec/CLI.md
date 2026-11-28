@@ -146,7 +146,7 @@ result; both are listed in `messages`. It never changes the exit code.
 | `lock_other_major` | schema.lock was written by another major version: its graph was proven there |
 | `lock_taken_over` | the stale lock of another run was taken over |
 | `lock_heartbeat_failed` | the heartbeat of the lock failed once |
-| `lock_release_failed` | the lock was not released within 10 s (Keeper out of reach): the next run takes it over after `lock.ttl` (MIGRATION_PLAYBOOK.md, "A lock left behind") |
+| `lock_release_failed` | the lock was not released within 10 s (the server or Keeper out of reach): the next run takes it over after `lock.ttl` (MIGRATION_PLAYBOOK.md, "A lock left behind") |
 | `scratch_left_over` | scratch databases of a run that was killed |
 | `graph_workaround` | a reference of the object graph the order works around |
 | `reference_unconfirmed` | a reference the server does not confirm |

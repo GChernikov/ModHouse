@@ -271,8 +271,9 @@ not know it won (26.8, probed 2026-11-28).
 
 ### Protocol
 
-As on a cluster; a single server takes, renews, takes over and releases its lock as in
-"Single server" below (steps 2 and 4–7).
+The steps of a cluster. A single server plans, re-plans and fences its statements the
+same way (steps 1, 3 and the check of step 4), and takes, renews, takes over and releases
+its lock as in "Single server" below (steps 2 and 4–7).
 
 1. **Plan without lock.** Compute the plan; if nothing is pending, exit without locking.
    An error of this plan is not final when the lock is on (another run may be creating

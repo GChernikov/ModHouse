@@ -36,12 +36,8 @@ func faultProject(t *testing.T, ttl string) (*contract, string) {
 		t.Skip("needs MODHOUSE_TEST_COMPOSE")
 	}
 	c := newContract(t)
-	topology := "topology: {mode: single}\n"
-	if c.env.IsCluster() {
-		topology = "topology: {mode: cluster, cluster: '{cluster}'}\n"
-	}
 	c.write("modhouse.yaml", "connection:\n  dsn: \"${CONTRACT_DSN}\"\n  settings: {distributed_ddl_task_timeout: 120}\n"+
-		topology+"modules_dir: modules\nallow_rollback: true\nlock: {ttl: "+ttl+", timeout: 30s}\n")
+		"topology: "+c.topology+"\nmodules_dir: modules\nallow_rollback: true\nlock: {ttl: "+ttl+", timeout: 30s}\n")
 
 	return c, compose
 }

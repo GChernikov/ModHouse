@@ -51,6 +51,8 @@ type contract struct {
 	dir string
 	env chtest.Env
 	db  *sql.DB
+	// topology is the topology of modhouse.yaml for the environment.
+	topology string
 }
 
 func newContract(t *testing.T) *contract {
@@ -58,11 +60,11 @@ func newContract(t *testing.T) *contract {
 	env := chtest.LoadEnv(t)
 	c := &contract{t: t, bin: binary(t), dir: t.TempDir()}
 	c.env, c.db = chtest.NewDatabase(t, env)
-	topology := "{mode: single}"
+	c.topology = "{mode: single}"
 	if env.IsCluster() {
-		topology = "{mode: cluster, cluster: '{cluster}'}"
+		c.topology = "{mode: cluster, cluster: '{cluster}'}"
 	}
-	c.write("modhouse.yaml", "connection:\n  dsn: \"${CONTRACT_DSN}\"\ntopology: "+topology+
+	c.write("modhouse.yaml", "connection:\n  dsn: \"${CONTRACT_DSN}\"\ntopology: "+c.topology+
 		"\nmodules_dir: modules\nlock: {timeout: 1s}\n")
 	c.write("modules/core/migrations/20260101000000_t.sql", c.env.SQL(
 		"CREATE TABLE IF NOT EXISTS t @on (id UInt64) ENGINE = @replicated(t) ORDER BY id;\n"))
@@ -191,10 +193,8 @@ func TestContract(t *testing.T) {
 	}
 	c.write(first, c.env.SQL("CREATE TABLE IF NOT EXISTS t @on (id UInt64) ENGINE = @replicated(t) ORDER BY id;\n"))
 
-	// The lock held by another run (Keeper: cluster topology only).
-	if !c.env.IsCluster() {
-		return
-	}
+	// The lock held by another run (KeeperMap on a cluster, generations on a single
+	// server).
 	c.write("modules/core/migrations/20260104000000_slow.sql", "SELECT sleep(3);\n")
 	held := make(chan contractDoc)
 	go func() {
@@ -209,7 +209,7 @@ func TestContract(t *testing.T) {
 
 	// A run that waited for the lock of a run that failed runs nothing; a run after it
 	// runs the migration again (STATE_TABLES.md, "Failed meanwhile").
-	c.write("modhouse.yaml", "connection:\n  dsn: \"${CONTRACT_DSN}\"\ntopology: {mode: cluster, cluster: '{cluster}'}"+
+	c.write("modhouse.yaml", "connection:\n  dsn: \"${CONTRACT_DSN}\"\ntopology: "+c.topology+
 		"\nmodules_dir: modules\nlock: {timeout: 30s}\n")
 	c.write("modules/core/migrations/20260105000000_fails.sql", "SELECT sleep(3);\nSELECT throwIf(1, 'fails');\n")
 	failing := make(chan contractDoc)
@@ -233,7 +233,7 @@ func TestContract(t *testing.T) {
 	// rollback: a Down that failed meanwhile leaves its version pending, and the waiting
 	// rollback does not take the version before it.
 	c.remove("modules/core/migrations/20260105000000_fails.sql")
-	c.write("modhouse.yaml", "connection:\n  dsn: \"${CONTRACT_DSN}\"\ntopology: {mode: cluster, cluster: '{cluster}'}"+
+	c.write("modhouse.yaml", "connection:\n  dsn: \"${CONTRACT_DSN}\"\ntopology: "+c.topology+
 		"\nmodules_dir: modules\nallow_rollback: true\nlock: {timeout: 30s}\n")
 	c.write("modules/core/migrations/20260106000000_down_fails.sql",
 		"SELECT 1;\n-- +modhouse down\nSELECT sleep(3);\nSELECT throwIf(1, 'down fails');\n")
@@ -252,7 +252,7 @@ func TestContract(t *testing.T) {
 		t.Fatalf("the version before: %v", a)
 	}
 
-	// The lock is one per database: another database of the cluster runs its migrations
+	// The lock is one per database: another database of the server runs its migrations
 	// while this one holds its lock (CONFIGURATION.md, "Stands").
 	c.write("modules/core/migrations/20260107000000_long.sql",
 		"SELECT sleepEachRow(1) FROM numbers(10) SETTINGS max_block_size = 1;\n")

@@ -393,7 +393,7 @@ func AllowOutOfOrder() RunOption { return func(o *runOptions) { o.allowOutOfOrde
 // installed: a bootstrap installs the last version of a module, not an earlier one.
 func To(version int64) RunOption { return func(o *runOptions) { o.to = version } }
 
-// NoLock skips the Keeper lock for this run.
+// NoLock skips the lock for this run.
 func NoLock() RunOption { return func(o *runOptions) { o.noLock = true } }
 
 // NoVerify skips the verification after Install and Adopt.
