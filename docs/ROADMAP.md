@@ -1395,27 +1395,164 @@ example is what projects copy.
     comments). Open: whether `schema.lock` should keep a read of an RMV's own target
     (now merged into `to`), and the `DEFINER` of an RMV (removed from `schema/`).
 
+### v0.1 lock on a single server (before the v0.1.0 release)
+
+Decided 2026-11-28: the landing page promises protection against concurrent deploys, and a
+single server has none (`lock.enabled: auto` is off for `single`).
+
+- **LK. A lock without Keeper on a single server.**
+  - **Facts (26.8, probed 2026-11-28):** without Keeper `KeeperMap` cannot be created at
+    all (`KeeperMap is disabled because 'keeper_map_path_prefix' config is not defined`);
+    a single server has no Keeper in its default configuration. `CREATE TABLE` without
+    `IF NOT EXISTS` is atomic on one server: 20 rounds of 8 concurrent creates, exactly
+    one winner in each, the others `TABLE_ALREADY_EXISTS`.
+  - **Direction, decided after the probes below:** a lock by DDL with generations. The
+    lock is a table `…_g<N>`; taking it is creating the next generation, which only one
+    run can do; a takeover of a lock without heartbeat for `ttl` creates `g<N+1>`; a
+    holder that was only slow sees a newer generation at its heartbeat and stops before
+    its next statement; a release drops its table. One table without
+    generations is rejected: a drop by name is unconditional, so a slow taker could drop
+    the fresh lock of another run.
+  - **Cluster and `replicated` stay on `KeeperMap`,** one mechanism per topology, no
+    detection. Reasoning to confirm by a probe: a table created on the connected node
+    only does not exclude a run that a balancer sends to another node; `ON CLUSTER`
+    gives one winner through the ordered queue but waits for every host, so one host
+    down would block every deploy (M7 waits for active replicas only).
+  - **Rejected:** requiring Keeper on a single server (a demand on the user); a lock row
+    in an ordinary table (an insert and a check are not atomic).
+  - **Probes first:** a takeover after `ttl`, the visibility of `CREATE` and `DROP`
+    between connections, a restart of the server while a lock is held; on a cluster,
+    the two cases above.
+  - Accepted when two concurrent `install` on a single server run one at a time, a run
+    that died is taken over after `ttl`, `lock.enabled: auto` is on for `single`, the
+    fault tests cover it; spec STATE_TABLES and CONFIG updated; ci-commit green.
+
+### v0.1 contracts of consumers (before the v0.1.0 release)
+
+Decided 2026-11-28: a contract is the part of the schema a reader relies on, so its source
+is the reader, not the owner of the schema (dependency inversion: the owner does not guess
+what consumers need; both depend on the contract the consumer declares).
+
+- **CT. Contracts written by consumers.**
+  - **modhouse reads only the tree of the repository;** the consumer does nothing
+    either. Bringing a consumer's files into the repository is the job of the project's
+    CI, by any means (a git submodule, a subtree, an artifact, a pull request of a bot);
+    modhouse does not depend on the means.
+  - **The strongest contract is the consumer's real query:** its `SELECT` in a
+    contract's `.sql`, checked by `DESCRIBE (query)` (it compiles; its columns and types
+    are those of the CSV). A spec of the consumer (OpenAPI, JSON Schema, Avro) is weaker:
+    it does not know the types of ClickHouse, and a contract compares the type exactly.
+  - **In modhouse:** contracts of a consumer in a subfolder of `tests/contracts/` (one
+    level); a contract named by its file, not by one object (a query reads several);
+    `public_tested` counts the objects the query actually reads, as the server reports
+    them (the probes of reads), never by parsing its text.
+  - **The example (`examples/shop`):** an application `billing` with its own query, as a
+    folder that stands for another repository; the e2e test makes a git repository of it
+    in a temporary directory, adds it as a submodule to a copy of the project, runs
+    `modhouse test` (the contract checks the query) and runs the same file on the
+    installed database, as the application does. The submodule is one way of the
+    example, not a requirement.
+  - Accepted when the example's consumer query is brought in by the submodule, checked
+    by its contract and run by the e2e; a broken query and a broken column fail the
+    contract clearly; spec TESTS_FORMAT and CONFIG (`public_tested`) updated; ci-commit
+    green.
+
 ### v0.1 documentation site (before the v0.1.0 release)
 
-- **S. A page about modhouse** (added 2026-11-24): documentation in HTML, with its sources
-  in the repository of modhouse. It runs after RF, because it describes the final
-  commands, formats and rules, and before stage 10.
+- **S. A page about modhouse** (added 2026-11-24, revised 2026-11-28): documentation in
+  HTML, with its sources in the repository of modhouse. It runs after LK and CT, because
+  it describes the final commands, formats and rules, and before stage 10.
+  - **Decided 2026-11-28** (after review iterations; replaces the points of 2026-11-24
+    marked *revised*):
+    - **Positioning:** "SQL-first data model engineering for ClickHouse", subtitle "Write
+      SQL migrations and tests. modhouse handles the workflow". VISION, README and the
+      description of the root command change in one commit, at the start of the stage;
+      `examples/starter` turns on the checks of the data model (`aggregate_target`,
+      `stream_errors`, `single_writer`, `unread_objects`, `public_documented`,
+      `public_tested`) at level `error`, as `examples/shop` does; the defaults in the code
+      stay (a takeover of an existing schema would be noisy).
+    - **Generator: Zensical, its version pinned.** Probed against Hugo on files of the
+      spec and the landing design: both render the landing as designed; Zensical takes a
+      page's title from its `#` heading, rewrites links between `.md` files with anchors
+      and warns about broken ones by itself, and gives the navigation, the table of
+      contents and the phone layout; Hugo needs a theme of our own (about 300 lines) and
+      a hook for links. Zensical is 0.1.x: the sources stay plain Markdown, so a move to
+      Hugo would rewrite the templates only.
+    - **Design:** the landing as the design of 2026-11-28 (a responsive page: desktop,
+      tablet, phone), the pages of documentation in its style (palette, font, header);
+      light theme only; no tagline in the header (the hero carries it), the header is the
+      logo and Get started, Docs, GitHub; no search in the first version; no analytics; a
+      404 page and a favicon in the style. Accepted by screenshots of three widths
+      against the design.
+    - **Reference checked against the code, not generated** (replaces "Generated from
+      the code"): the text stays in the spec, one copy readable on GitHub and on the
+      site; tests, as `errcodes_test.go` does for the codes of errors: the rules of
+      `docs/spec/RULES.md` equal the registry with their default levels, the headings of
+      commands of `CLI.md` equal the commands of cobra, the tested versions equal
+      `server.Tested` (already equal to the matrix).
+    - **The spec describes only what exists:** the plans of v0.2 in `docs/spec/` and
+      `docs/guides/` (about 30 places, `init`, `doctor`, `affected` among them) move here
+      word for word; "modhouse does not do this, do it so" stays.
+    - **Examples work:** every command on the landing runs in the job `examples` on
+      `examples/shop`; code on the pages is included from the files of the examples
+      (snippets), not copied; the CI files of `examples/starter` are shown as they are.
+    - **Build:** a command of `internal/ci` builds the site and serves it locally; CI
+      builds it on every pull request (broken links fail) and keeps the result as an
+      artifact; published only at the release.
+  - **Landing (HTML):** the hero; the four steps and the result, their text checked
+    against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
+    install, tests; commands with `--base-ref main`);
+    key features as cards of a problem and what modhouse does (modules with owners,
+    proven migrations, the server as the oracle, rules of the data model, tests as files,
+    safe deploys, clusters and `replicated`); who it is for; where it fits into CI; the
+    tested versions; a footer. Short, each with a link: the explanation is on its page.
+    The sections below the four steps are drawn in the same style and shown before the
+    pages.
+  - **Pages,** each first written as an outline and shown:
+    - **Get started:** from scratch (`examples/starter`); adopting a current database
+      without the history of its migrations; moving from another migrator; the first line
+      says which path is whose (whether a table of a previous tool's history is taken
+      over).
+    - **Concepts:** how it works (migrations → `schema/` and `schema.lock` → checks →
+      deploy, the server as the oracle); modules and layers on `examples/shop` (modules,
+      layers, naming, streams, tests); tests (smoke, contracts, scenarios, tests of a
+      migration); contracts of consumers (the meaning, dependency inversion, the ways to
+      bring the files, the example); topologies (`single`, `cluster`, `replicated`).
+    - **CI:** the jobs of a pull request and of a deploy, the files of `examples/starter`.
+    - **Rules** from `docs/spec/RULES.md`, a section per rule: name, default level, when
+      it runs, what it checks, why (the failure it prevents and what it deliberately does
+      not check, from this file), parameters, how to allow it, an example (a placeholder
+      "Example coming soon" until written; a test lists the rules without one). An
+      introduction: a project error against a rule, levels, which commands run rules, the
+      rules of `--base-ref`, exceptions, rules read facts of `schema.lock`. Grouped by
+      what they protect: migrations, the cluster, boundaries of modules, the data model,
+      the project. The level table of CONFIG links here.
+    - **Operations:** the migration playbook and policies.
+    - **Reference:** commands, configuration, the module format, the tests format, the
+      state tables, the codes, the tested versions.
+    - **FAQ** and **comparison** (from the reasons recorded in this file and
+      [research/ALTERNATIVES.md](research/ALTERNATIVES.md)).
   - **Decided 2026-11-24:**
     - **English only:** a second language would have to be kept in step.
     - **A landing page and several pages of documentation.** Modules and layers get a page
       of their own, with the example database explained on it.
     - **No second copy:** the HTML is built from the Markdown of `docs/spec/` and
       `docs/guides/`. Only the landing page, the FAQ and the comparison are written by hand.
+      (*Revised:* the pages of Get started and Concepts above are new Markdown in `docs/`,
+      still one copy.)
     - **Sources in the repository, HTML built in CI** by a ready-made static site generator,
       with no generator of our own and no generated files in pull requests. Which one is
-      chosen at the start of the stage.
+      chosen at the start of the stage (*revised:* Zensical, above).
     - **Published on GitHub Pages with the v0.1.0 release,** on the owner's go at that
       moment.
     - **Generated from the code:** commands (cobra), tested versions (the matrix of the
       CI), rules. Each rule gains a description, a default level and an example in the
-      code, because today it has only a name.
+      code, because today it has only a name. (*Revised:* checked against the code, the
+      text in `docs/spec/RULES.md`; a page built from the code would leave the spec on
+      GitHub without its tables or put generated files into pull requests.)
     - **The example database is `examples/shop`,** extended where needed, so CI keeps the
       example on the page working.
+  - The list of 2026-11-24 below is covered by the landing and the pages above.
   - **Basic usage flow:** a diagram of four steps (define changes, build the schema, check,
     deploy), from the horizontal workflow diagram of 2026-11-23. Its block `Check` follows
     the order of M0a: rules, `Upgrade = fresh install`, fresh install, tests.
@@ -1964,6 +2101,8 @@ Each stage ends with green CI and the listed acceptance criteria.
 | RF | Refactoring (before the release) ✅ | RF0: gates of dead code, cognitive complexity and fuzz tests; review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; ci-local green (the adoption rehearsal: stage 10) |
 | CF | Configuration of objects (before the release) ✅ | `modhouse.yaml` names no object (no `policies`, `graph.opaque`, `unread_objects.external`; `layers.other_databases`); `objects` of `module.yaml` (allow with a reason, replicas, opaque; project error `module_objects`); a folder is a tag and, named like a layer, the layer; contradicting hints of a layer are violations ([CF](#v01-configuration-of-objects-before-the-v010-release)) | no key of modhouse.yaml names an object; what policies gave is tested through objects and folders; the examples in layer folders; ci-local green |
 | EX | Streams in the example (before the release) ✅ | `stream_errors` refuses `*_skip_broken_messages`; `examples/shop`: raw keeps each message as it came, orders by an MV, payments deduplicated by an RMV; tests of the examples in `examples/` | the example loses no message, proven by its scenarios on every release |
+| LK | Lock on a single server (before the release) | a lock by DDL with generations for `single`, `KeeperMap` stays for clusters; probes first ([LK](#v01-lock-on-a-single-server-before-the-v010-release)) | two concurrent installs on a single server run one at a time; takeover after `ttl`; `lock.enabled: auto` on for `single`; fault tests; ci-commit green |
+| CT | Contracts of consumers (before the release) | contracts in a subfolder per consumer, named by file, `public_tested` by the reads the server reports; the example brings a consumer's query by a submodule ([CT](#v01-contracts-of-consumers-before-the-v010-release)) | the example's consumer query brought in, checked by its contract and run by the e2e; ci-commit green |
 | S | Documentation site (before the release) | a landing page and pages of documentation, in English, built in CI from the Markdown of the repository: the flow, CI, features, audience, modules and layers, an example database, commands, rules, FAQ, the three ways to start, comparison, tested versions, cluster and non-cluster mode ([S](#v01-documentation-site-before-the-v010-release)) | every section present and matching the code of the release candidate; commands, rules and versions are generated from the code; no text kept in two places; deny-list check passes |
 | 10 | Release | `v0.1.0` tag, binaries, image; packages by GoReleaser (deb / rpm / apk by nfpms, a Docker image to build `FROM` with the modules copied in); a Homebrew tap and a Helm chart (a Job as a `pre-upgrade` hook, the DSN from a Secret) only with the user's consent: they are repositories of their own (db-migrator.go, [research/DB_MIGRATOR.md](research/DB_MIGRATOR.md)); the init-container image of M6, and `examples/starter` published as a template repository (with consent, copied at each release) or `modhouse init`, decided then, the CI files of the starter run once on a real pull request; **Reproducible adoption rehearsal:** keep the test script with its schema or implement the scenario in `examples/` using synthetic data; the step `CROSS_VERSION=26.10` green or listed with its reason; **a rehearsal of a takeover** with a partly applied history on the release candidate (moved from H16); `govulncheck` on the release candidate, no reachable vulnerability without a recorded reason (from RF0) | release published, the rehearsal passed; the adoption rehearsal that the criteria of H5 / H11 name runs from a commit |
 
