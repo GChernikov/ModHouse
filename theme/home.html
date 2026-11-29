@@ -21,7 +21,7 @@
   <div class="herotext">
   <p>Write SQL migrations and tests. ModHouse handles the workflow.</p>
   <p class="lead"><strong>ModHouse</strong> is an open-source CLI for developing, testing, and deploying modular ClickHouse data models. It derives the target schema on a real ClickHouse database, verifies schema consistency, and checks architectural boundaries through configurable rules.</p>
-  <p class="badges"><span>Open source, Apache 2.0</span><span>A single binary</span><span>No service to run: its state lives in ClickHouse</span><span>CI-friendly: text and JSON output</span></p>
+  <p class="badges"><span>Open source, Apache 2.0</span><span>Single binary</span><span>No service to run: its state lives in ClickHouse</span><span>CI-friendly: text and JSON output</span></p>
   <div class="actions">
     <a class="button primary" href="{{ 'GET_STARTED/' | url }}">Get started</a>
     <a class="button" href="https://github.com/gchernikov/modhouse">GitHub</a>
@@ -51,7 +51,7 @@
     <article class="step blue">
       <div class="stephead"><span class="stepnum">02</span><svg class="ico" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg><div class="titlewrap"><h2>Build schema</h2><p>Generate and validate the target schema</p></div></div>
       <div class="stepbody">
-        <div class="cmd">$ modhouse schema refresh <span>--base-ref $BASE</span></div>
+        <div class="cmd">$ modhouse schema refresh</div>
         <div class="point"><span class="dot"></span><div><strong>Generate target schema</strong><span>Derive <code>schema/</code> and <code>schema.lock</code> from migrations.</span></div></div>
         {{ point("Verify schema consistency", "Base schema + branch migrations = target schema.") }}
         {{ point("Resolve dependencies", "Compute a dependency-aware creation order for fresh installs, activating data flows last.") }}
@@ -63,7 +63,7 @@
     <article class="step violet">
       <div class="stephead"><span class="stepnum">03</span><svg class="ico" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg><div class="titlewrap"><h2>Validate</h2><p>Check engineering rules and data behavior</p></div></div>
       <div class="stepbody">
-        <div class="cmd">$ modhouse check <span>--base-ref $BASE</span></div>
+        <div class="cmd">$ modhouse check</div>
         {{ point("Architecture boundaries", "Check module dependencies and restrictions between DWH layers.") }}
         {{ point("Engineering standards", "Apply naming conventions, migration safety and DWH best practices.") }}
         {{ point("Install and test", "Recheck schema consistency with the tests of new migrations, perform a fresh install, and run scenario tests and consumer contracts.") }}
@@ -157,7 +157,7 @@
       <circle class="cross" cx="284" cy="227" r="9"/><path class="crossmark" d="M280 223l8 8M288 223l-8 8"/>
       <text class="s bad" x="270" y="232" text-anchor="end">not exposed</text>
     </svg>
-    <figcaption>The layer of each object comes from its folder or the prefix of its name, so one module holds several. <b>Exposed:</b> other modules may read it (<code>exposes</code>); <b>public:</b> applications read it (a public layer). <b>Arrows show the flow of data</b>; <code>reports</code> depends on <code>shop</code>. <b>Solid:</b> allowed, a declared dependency reading an exposed object. <b>Dashed, crossed:</b> rejected by rule <code>module_dependencies</code>. The rules are checks of ModHouse in CI, not grants of ClickHouse; they also reject a write into another module (<code>no_foreign_writes</code>) and a read against the order of layers (<code>layer_order</code>). From <code>examples/shop</code>.</figcaption>
+    <figcaption>The layer of each object comes from its folder or the prefix of its name, so one module holds several. <b>Exposed:</b> other modules may read it (<code>exposes</code>); <b>public:</b> applications read it (a public layer). <b>Arrows show the flow of data</b>; <code>reports</code> depends on <code>shop</code>. <b>Solid:</b> allowed, a declared dependency reading an exposed object. <b>Dashed, crossed:</b> rejected by rule <code>module_dependencies</code>. ModHouse checks these rules in CI; they are not ClickHouse access permissions. They also reject a write into another module (<code>no_foreign_writes</code>) and a read against the order of layers (<code>layer_order</code>). From <code>examples/shop</code>.</figcaption>
   </figure>
   <div class="storytext">
     <h2 class="blockhead">One database. Clear ownership.</h2>
@@ -192,7 +192,7 @@
       "guides/TESTING/") }}
     {{ feature("Controlled deployments",
       "On a new environment with live flows, a consumer started before its targets exist can lose the messages it reads.",
-      "A fresh install ordered by the object graph, flows started last; a lock against concurrent deploys; grants and macros checked first, objects verified after.",
+      "A fresh install ordered by the object graph, flows started last; a lock against concurrent deployments; grants and macros checked first, objects verified after.",
       "spec/CLI/#install") }}
     {{ feature("Cluster and replication support",
       "Distributed DDL, Replicated databases, and refreshable views introduce topology-specific deployment concerns.",
@@ -200,7 +200,7 @@
       "guides/CONFIGURATION/#topology") }}
     {{ feature("Adopt existing databases",
       "Your database is already in production, its migrations perhaps managed by another tool.",
-      "Use <code>schema dump</code> to capture the existing object definitions and <code>adopt</code> to bring each environment under ModHouse management; the SQL file format of goose is read, so its migrations move over mostly as they are.",
+      "Use <code>schema dump</code> to capture the existing object definitions and <code>adopt</code> to bring each environment under ModHouse management; supports Goose SQL migration files, so they move over mostly as they are.",
       "guides/MIGRATING/") }}
   </div>
 </section>
@@ -209,7 +209,7 @@
   <div class="panel">
     <h2 class="blockhead">Who it is for</h2>
     {{ point("Data and analytics engineers", "Write SQL migrations, configure model rules, and keep tests alongside the modules.") }}
-    {{ point("Platform and backend engineers", "Wire one binary into CI and deploys; JSON output for every command.") }}
+    {{ point("Platform and backend engineers", "Wire one binary into CI and deployments; JSON output for every command.") }}
     {{ point("Self-hosted ClickHouse", "Several environments, often several teams in one database. ClickHouse Cloud is not supported yet.") }}
   </div>
   <div class="panel framed">
@@ -217,7 +217,7 @@
     <div class="ci">
       <div class="cistep"><span class="cilabel">Pull request</span><div class="cmd">$ modhouse check <span>--base-ref $BASE</span></div><span class="cinote">Lint, consistency, a fresh install, tests; findings on the lines of the change.</span></div>
       <div class="ciarrow" aria-hidden="true">➜</div>
-      <div class="cistep"><span class="cilabel">Deploy, per environment</span><div class="cmd">$ modhouse install</div><span class="cinote">Applies what is pending under a lock, then verifies the deployed objects and their replica placement.</span></div>
+      <div class="cistep"><span class="cilabel">Deployment, per environment</span><div class="cmd">$ modhouse install</div><span class="cinote">Applies what is pending under a lock, then verifies the deployed objects and their replica placement.</span></div>
     </div>
     <p class="more">Ready files for <a href="https://github.com/gchernikov/modhouse/blob/main/examples/starter/.github/workflows/schema.yml">GitHub Actions</a> and <a href="https://github.com/gchernikov/modhouse/blob/main/examples/starter/.gitlab-ci.yml">GitLab CI</a> in <code>examples/starter</code>.</p>
   </div>
