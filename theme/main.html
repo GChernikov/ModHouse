@@ -1,0 +1,10 @@
+{#-
+  Every page: the theme's main.html with the icons of modhouse in the head (the SVG
+  favicon is theme.favicon in zensical.toml; the PNG and ICO are rendered from it).
+-#}
+{% extends "base.html" %}
+{% block extrahead %}
+  <link rel="icon" href="{{ 'assets/icons/favicon.ico' | url }}" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/png" sizes="192x192" href="{{ 'assets/icons/icon-192.png' | url }}">
+  <link rel="apple-touch-icon" href="{{ 'assets/icons/apple-touch-icon.png' | url }}">
+{% endblock %}

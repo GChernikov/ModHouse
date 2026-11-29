@@ -1694,6 +1694,19 @@ what consumers need; both depend on the contract the consumer declares).
     Checked at 320, 390, 768, 1024, 1200, 1201 and 1440 px in Chromium (no overflow) and
     every link of the landing; not checked in Safari. Kept for the owner: the eight
     cards (P2), no final call to action.
+  - **The owner's agreed final review of the landing (2026-11-29), done; the design is
+    frozen until the feedback of the first users:** the new mark, six horizontal bars
+    (`theme/assets/logo.svg`, the master and the SVG favicon; `logo-16`, `-32`, `-48`
+    snapped to the pixels; PNG of 16 to 512 px, `favicon.ico` and the apple touch icon
+    rendered from them; the header draws `logo-32` inline); red and orange stay in the
+    mark only. "ModHouse" in the prose of the landing, `modhouse` for the wordmark, the
+    binary, commands and paths; no eyebrows above the two diagrams (the headings as the
+    other sections); the hero's right side left free on purpose. Checked in the code:
+    a failed proof of refresh writes no file (`internal/engine/refresh.go` returns
+    before `saveDump` of `internal/cli/schema.go`); the tests of new migrations run in
+    `check consistency` on the upgrade path; "exposed" (`exposes`, read by other
+    modules) and "public" (a public layer, read by applications) are different and the
+    caption says so.
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
     install, tests; commands with `--base-ref main`);

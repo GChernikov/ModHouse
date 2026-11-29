@@ -70,7 +70,6 @@ body{background:linear-gradient(#fff,#fbfcff)}
 /* The two diagrams: text beside a figure. */
 .mh-home .story{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:40px;align-items:center}
 .mh-home .story.reverse{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
-.mh-home .eyebrow{display:block;font-size:var(--fs-secondary);font-weight:700;color:#8a6a00;margin-bottom:8px}
 .mh-home .storytext p{font-size:var(--fs-body);line-height:1.55;color:var(--text-2);margin:0 0 12px}
 .mh-home .storylink{display:inline-block;margin-top:6px}
 .mh-home .diagram{margin:0;background:#f5f8fd;border:1px solid var(--line);border-radius:22px;padding:22px}
