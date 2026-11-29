@@ -3,8 +3,7 @@
 Every check of modhouse, reviewed before the Rules page is written (ROADMAP, S, "The
 owner's notes of 2026-11-29"). For each: what failure it prevents, whether it is worth
 having, at which level and in which command it belongs, whether its check reduces to a
-query of SQL, and where it helps. The proposals at the end are for the owner to decide;
-nothing here changes behaviour by itself.
+query of SQL, and where it helps. Nothing here changes behaviour by itself.
 
 **Where a check can run.** `lint` reads files and `schema.lock` only (seconds, no
 server: a pre-commit hook, the first job of CI). `check` adds a scratch install on a
@@ -28,7 +27,7 @@ none of them is a query; all of them stay.
 | `module_graph` | an unknown dependency, a cycle, two modules of one name | keep |
 | `schema_lock` | a lock that does not list the objects of `schema/` (an install that misses one) | keep |
 | `migration_names` | a file that is not a migration taken for one, or skipped | keep |
-| `unique_versions` | two migrations of one version: one of them never runs | keep |
+| `unique_versions` | two migrations of one version, which the journal and the order of a run cannot tell apart | keep |
 | `migration_aliases` | an alias that names two migrations | keep |
 | `file_object_name` | a file that creates another object than its name says (refresh writes the wrong file) | keep |
 | `module_prefix` | an object of a prefixed module without the prefix (verify cannot tell whose it is) | keep |
@@ -41,14 +40,14 @@ none of them is a query; all of them stay.
 
 | Rule | Prevents | Level (default → advice) | As SQL | Helps |
 |---|---|---|---|---|
-| `migration_order` | a migration of a branch older than one already merged: it never runs where the newer one ran | error | no (git) | several branches on one module |
+| `migration_order` | a migration of a branch older than one already merged: `install` refuses it (exit 2) wherever the newer one ran, and the deploy stops | error | no (git) | several branches on one module |
 | `schema_lock_current` | a forgotten `schema refresh`, found without a server | error | no | always; cheap, before `check` |
 | `destructive_change` | a dropped table or column, a `TRUNCATE`, a table created again, merged without a word of why | error | no | review of every pull request |
 | `idempotent_ddl` | a re-run after a failure that fails on what the first run made (no transactions) | error | no | every deploy that can fail in the middle |
 | `non_idempotent_statement` | a `RENAME`, `EXCHANGE` or `INSERT` that a re-run repeats | warning | no | a backfill or a swap in a migration |
 | `empty_migration` | a migration journaled as applied that did nothing | warning | no | rare; cheap |
 | `file_encoding` | bytes that are not UTF-8 stored in a literal | warning | no | rare; cheap |
-| `hidden_secret` | `'[HIDDEN]'` from a dump stored as the password | error → **project error** | no | a takeover by `schema dump` |
+| `hidden_secret` | `'[HIDDEN]'` from a dump stored as the password | error | no | a takeover by `schema dump` |
 | `alter_of_templated_object` | a placeholder that `schema refresh` cannot put back | error | no | a templated object changed |
 | `rename_of_view_source` | inserts lost with no error after a `RENAME` of a table views fire on | error | partly (`fires_on`) | a rename of a source |
 | `materialize_after_add` | an index or projection that covers only the new parts | warning | no | an index added to a large table |
@@ -56,9 +55,11 @@ none of them is a query; all of them stay.
 
 Notes:
 
-- **`hidden_secret` is certain:** the server accepts `'[HIDDEN]'` and stores it as the
-  value; no project means it. By the definition of a project error ("certain to give a
-  wrong result") it is one.
+- **`hidden_secret` stays a rule,** although no project means `'[HIDDEN]'`: the server
+  executes the statement, and "what the server can execute is a rule" (DESIGN.md,
+  "Validation rules"; `file_encoding` was decided the same way). A project error has no
+  exception either, so a rare literal of that text would be refused for good. At
+  `error` it already fails `lint` and `check`.
 - **`alter_of_templated_object` guards a limit of modhouse,** not of the model: it
   exists because `schema refresh` puts placeholders back by position. It stays while
   the limit stays; the Rules page says so plainly.
@@ -73,14 +74,14 @@ Notes:
 | `one_view_per_stream` | views of one stream that miss the backlog on a fresh install, or what the others consumed meanwhile | warning | yes (`system.tables`: views per source) | Kafka and other lazy sources |
 | `mv_on_replace_rmv` | a view on the target of a refreshable view that receives nothing | error | yes (`system.tables`) | refreshable views |
 | `duplicate_stream_group` | two Kafka tables of one topic and group that silently share the messages | warning | yes (`engine_full`) | several Kafka tables |
-| `dict_query_qualified` | a dictionary that loads only for a user whose default database matches | warning → **error** | no (the canonical DDL drops the database) | dictionaries with a `QUERY` |
+| `dict_query_qualified` | a dictionary that loads only for a user whose default database matches | warning | no (the canonical DDL drops the database) | dictionaries with a `QUERY` |
 
 Notes:
 
 - **`dict_query_qualified`** finds a dictionary that works on the machine of its author
-  and fails elsewhere. A wrong result for another user is a certain failure of the
-  model; the level could be `error`. Kept `warning` so far because the author may run
-  everything as one user; a decision for the owner.
+  and fails elsewhere. It stays a warning: the defaults in the code stay quiet for a
+  takeover of an existing schema (ROADMAP, S), and a project whose dictionaries are
+  read by several users sets `error`. The Rules page says so.
 
 ## Rules of the boundaries of modules
 
@@ -98,7 +99,7 @@ a rule that is a query: it reads the dependencies the server reports after the i
 | Rule | Prevents | Level advice | As SQL | Helps |
 |---|---|---|---|---|
 | `naming` | names that do not say what an object is | error in a new project | no (names, patterns) | a project with conventions |
-| `layer_order` | a read against the direction of the data (a mart read by raw) | error | yes (confirmed references) | a project with layers |
+| `layer_order` | a read against the direction of the data (a mart read by raw) | error | partly (the references are the server's, the layers come from the config and the names) | a project with layers |
 | `aggregate_target` | an aggregation into a plain MergeTree: the rows of one key are never merged | error | yes (`system.tables`: engine of the target; the lock: `aggregates`) | every incremental aggregation |
 | `stream_consumed` | a stream nobody reads: its messages pile up | error | yes (`system.tables`: views of the source) | streams |
 | `stream_errors` | a broken message that stops the stream, or one dropped and kept nowhere | error | yes (`engine_full` settings) | streams |
@@ -112,8 +113,9 @@ Notes:
 
 - **`single_writer` with `scope: all`** is noisy where views of several sources write
   one table on purpose (a union); each such table needs an exception. With `scope: raw`
-  it holds a fact that is never on purpose. The advice: `raw` by default in the
-  starter, `all` for projects that want it.
+  it holds a fact that is never on purpose. `examples/starter` and `examples/shop` keep
+  `all`: a new project has no union yet, and an exception says why when one comes. The
+  Rules page explains `scope: raw` for a project with many unions.
 - **`unread_objects`** cannot see the application, so every table an application reads
   needs an exception or a public layer. Useful, but a warning by nature.
 
@@ -121,13 +123,13 @@ Notes:
 
 1. **Every check is worth keeping.** None was found to guard nothing; the weakest
    (`empty_migration`, `file_encoding`) cost nothing.
-2. **Proposed changes of level** (each a change of behaviour, the spec and the tests in
-   one commit): `hidden_secret` becomes a project error; `dict_query_qualified`
-   becomes `error`; `examples/starter` sets `single_writer` with `scope: raw`.
+2. **No level changes.** The candidates (`hidden_secret` as a project error,
+   `dict_query_qualified` at `error`, `single_writer` with `scope: raw` in the starter)
+   were dropped on review, for the reasons in the notes above.
 3. **Half of the checks are queries of the system tables** of a scratch install: the
-   model checks, the stream checks, `module_dependencies`, `public_*`. That is the shape
-   of the own rules of v0.2: a project's rule as a query (a row is a violation), run by
-   `modhouse check` on the scratch install, beside the built-in ones. Recorded for the
-   design of v0.2, not for v0.1.
+   model checks, the stream checks, `module_dependencies`, `public_*`. This confirms the
+   direction of v0.2 already recorded (ROADMAP, "Own rules as configuration": a rule as
+   a SQL file, every row a violation; the checks of the model were rewritten in SQL
+   there as a probe).
 4. **The Rules page** takes from here, per rule, "why" (the failure it prevents), where
    it runs and when it helps; the levels stay in `RULES.md` with their test.
