@@ -1,6 +1,6 @@
 # Review of the rules (2026-11-29)
 
-Every check of modhouse, reviewed before the Rules page is written (ROADMAP, S, "The
+Every check of ModHouse, reviewed before the Rules page is written (ROADMAP, S, "The
 owner's notes of 2026-11-29"). For each: what failure it prevents, whether it is worth
 having, at which level and in which command it belongs, whether its check reduces to a
 query of SQL, and where it helps. Nothing here changes behaviour by itself.
@@ -60,7 +60,7 @@ Notes:
   "Validation rules"; `file_encoding` was decided the same way). A project error has no
   exception either, so a rare literal of that text would be refused for good. At
   `error` it already fails `lint` and `check`.
-- **`alter_of_templated_object` guards a limit of modhouse,** not of the model: it
+- **`alter_of_templated_object` guards a limit of ModHouse,** not of the model: it
   exists because `schema refresh` puts placeholders back by position. It stays while
   the limit stays; the Rules page says so plainly.
 - **`empty_migration` and `file_encoding`** are rare, but each costs nothing and finds

@@ -3,7 +3,7 @@
 Status (2026-11-14): ideas recorded from a discussion with the user, **nothing decided**.
 To be discussed later. Two questions:
 
-- Is modhouse solving the problem from the wrong side? Should ClickHouse itself turn a
+- Is ModHouse solving the problem from the wrong side? Should ClickHouse itself turn a
   set of migrations into a schema that runs without losing data in streams?
 - Which other CI checks would show that a migration or a schema is written well (rules
   of building a DWH)?
@@ -12,9 +12,9 @@ Facts marked *unverified* must be checked before anything is written on them.
 
 ## 1. Wrong side?
 
-Partly yes. The hardest parts of modhouse compensate for what ClickHouse lacks:
+Partly yes. The hardest parts of ModHouse compensate for what ClickHouse lacks:
 
-| What modhouse does itself | Why it has to |
+| What ModHouse does itself | Why it has to |
 |---|---|
 | Replays migrations in a scratch database to get the schema | A schema is only the result of a DDL history; the server cannot derive it without running it |
 | Builds the object graph (lexer, probes, code 630) | `system.tables` has no complete typed graph (upstream task 01) |
@@ -24,13 +24,13 @@ Partly yes. The hardest parts of modhouse compensate for what ClickHouse lacks:
 
 The right place for these fixes is the server, but:
 
-- **The version matrix.** Production runs 25.5. A server feature removes modhouse code
+- **The version matrix.** Production runs 25.5. A server feature removes ModHouse code
   only once the oldest release of the matrix has it: late 2027 at best (upstream
-  README). Until then modhouse is needed in full.
+  README). Until then ModHouse is needed in full.
 - **The tool's own job stays:** journal, modules, `schema.lock`, rules, CI, adopt. The
   server does not replace them.
 
-Conclusion proposed: both. modhouse stays as it is and **detects server capabilities**
+Conclusion proposed: both. ModHouse stays as it is and **detects server capabilities**
 instead of assuming them: where the server can create a stream paused (B below), the
 tail of order C is not needed.
 

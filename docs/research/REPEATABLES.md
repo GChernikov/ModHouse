@@ -70,7 +70,7 @@ An identical `INSERT` into a `Replicated*` table hid the first defect: the serve
 deduplicated the block, so editing only a comment left the rows as they were.
 
 Flyway has them as its standard mechanism for views and procedures, because it has no
-desired state. modhouse has `schema/`, so a second source of truth for the same object
+desired state. ModHouse has `schema/`, so a second source of truth for the same object
 brought conflicts rather than convenience. Adding the feature after the release breaks
 nobody; removing it after the release would.
 
@@ -86,7 +86,7 @@ nobody; removing it after the release would.
   SELECT * FROM VALUES('id UInt8, n String', (1, 'new'), (2, 'paid'));
   ```
 
-  Probed in a `JOIN` on 25.5 and 26.10, without modhouse; stage M0 runs it through the
+  Probed in a `JOIN` on 25.5 and 26.10, without ModHouse; stage M0 runs it through the
   whole cycle. It does not suit a large reference table.
 
 ## If they come back

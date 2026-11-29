@@ -1,16 +1,16 @@
-# modhouse
+# ModHouse
 
 **SQL-first data model engineering for ClickHouse.**
 
-Write SQL migrations and tests. modhouse handles the workflow: it builds the schema from
+Write SQL migrations and tests. ModHouse handles the workflow: it builds the schema from
 the migrations on a real server, checks it against the rules of the data model, tests
 it and deploys it.
 
 > **Status: under development (v0.x).** Nothing is released yet; the CLI and file formats
-> may change until v1.0. modhouse is a binary: it has no public Go API yet.
+> may change until v1.0. ModHouse is a binary: it has no public Go API yet.
 
 Several workloads — reports, integrations, analytics — often live in one ClickHouse-based
-system, with their own dependencies and shared data. modhouse lets each of them evolve
+system, with their own dependencies and shared data. ModHouse lets each of them evolve
 without breaking the parts that already work, and proves that every environment ends up
 in the declared state:
 
@@ -26,7 +26,7 @@ in the declared state:
 - **`schema.lock` as a build artifact**: compiled on a real ClickHouse by
   `schema refresh` (canonical DDL, kind, order class, references proven against the
   server), checked in CI, replayed by every install; the server stays the authority,
-  modhouse records what it does not keep.
+  ModHouse records what it does not keep.
 - **Rules of the data model**: layers (raw → staging → core → mart) and what each may
   read, naming, and checks on the facts the server gives: an aggregation writes into an
   aggregating engine, a stream keeps its broken messages, one writer per table, nothing
@@ -50,7 +50,7 @@ succeed, lets the consumer start while the tables and views downstream are still
 missing: the messages are committed and never reach them, and the first refresh
 reads half-built sources.
 
-modhouse orders a fresh install by the object graph it proved on a real server
+ModHouse orders a fresh install by the object graph it proved on a real server
 (`schema.lock`): every table, view and dictionary first, then the materialized views
 that only react to inserts, and **the objects that start flows — Kafka and other
 streaming consumers, refreshable views — in one tail at the very end, when everything
@@ -81,7 +81,7 @@ modules/
 
 Start from [`examples/starter`](examples/starter): copy it into your repository, start its
 ClickHouse (`docker compose up -d --wait`) and follow the walkthrough of its README —
-install, test, a migration, `schema refresh`, `check` — which the CI of modhouse runs as
+install, test, a migration, `schema refresh`, `check` — which the CI of ModHouse runs as
 it is. It also has the CI of a pull request for GitHub and GitLab.
 [`examples/shop`](examples/shop) is a complete project for a ClickHouse cluster that runs
 locally on one container, with every kind of object.

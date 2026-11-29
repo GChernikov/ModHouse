@@ -100,9 +100,9 @@ not pass, so its code names the cause as for any command.
 | Code | Exit | Cause |
 |---|---|---|
 | `usage` | 1 | fix the invocation: a command, a flag, an argument, `--module` naming no module |
-| `config_invalid` | 1 | fix the environment: modhouse.yaml, the variables, `test_environment`, a setting modhouse fixes; on connecting, credentials, the database or the access the server refuses (codes 516, 81, 497) |
+| `config_invalid` | 1 | fix the environment: modhouse.yaml, the variables, `test_environment`, a setting ModHouse fixes; on connecting, credentials, the database or the access the server refuses (codes 516, 81, 497) |
 | `git_ref_unknown` | 1 | `--base-ref` names no ref: in CI, fetch the base branch |
-| `project_invalid` | 1 | fix the project: a file modhouse cannot read |
+| `project_invalid` | 1 | fix the project: a file ModHouse cannot read |
 | `project_errors` | 2 | project errors stop a change of the database: nothing was changed |
 | `database_unavailable` | 1 | wait and run again: no connection, or it broke outside a statement, or the server could not reach another server or Keeper outside a statement (`clickhouse_code` 279, 999) |
 | `lock_conflict` | 1 | wait: another run holds the lock after `lock.timeout` |
@@ -111,7 +111,7 @@ not pass, so its code names the cause as for any command.
 | `interrupted` | 1 | canceled by a signal or a deadline outside a statement |
 | `outcome_unknown` | 1 | find out first: the answer to a statement was lost (a broken connection, a cancel, a lost lock), the server keeps running it (`TIMEOUT_EXCEEDED`), it was killed (394), lost Keeper (999) or another server (279), or it ran and the journal did not take its event; it may have run (STATE_TABLES.md, "Unknown outcome") |
 | `failed_meanwhile` | 1 | find out first: another run failed on a migration of this run while it waited for the lock; nothing was run (STATE_TABLES.md, "Failed meanwhile") |
-| `server_setup` | 1 | the server or the cluster lacks what modhouse needs (Keeper, macros, access, logs, a release) |
+| `server_setup` | 1 | the server or the cluster lacks what ModHouse needs (Keeper, macros, access, logs, a release) |
 | `sql_failed` | 1 | the server refused a statement (`clickhouse_code`) |
 | `unmanaged_schema` | 2 | no state tables but objects of schema/ exist: take the database over with `adopt` |
 | `migration_order` | 2 | a pending migration older than the latest applied one |
@@ -129,7 +129,7 @@ not pass, so its code names the cause as for any command.
 | `tests_failed` | 2 | the verdict of `test` |
 | `inconsistent` | 2 | the verdict of `check consistency` |
 | `databases_differ` | 2 | the verdict of `diff` |
-| `unexpected` | 1 | not classified: a cause from outside modhouse (files, git) or a defect of modhouse |
+| `unexpected` | 1 | not classified: a cause from outside ModHouse (files, git) or a defect of ModHouse |
 
 ### Warning codes
 
@@ -138,7 +138,7 @@ result; both are listed in `messages`. It never changes the exit code.
 
 | Code | Warning |
 |---|---|
-| `server_untested` | the release of ClickHouse is not one modhouse is tested on |
+| `server_untested` | the release of ClickHouse is not one ModHouse is tested on |
 | `lock_other_major` | schema.lock was written by another major version: its graph was proven there |
 | `lock_taken_over` | the stale lock of another run was taken over |
 | `lock_heartbeat_failed` | the heartbeat of the lock failed once |
@@ -396,7 +396,7 @@ them is *done* (some of the aliases of a squash but not all: exit 2 before any c
   In a managed database that was adopted, a module not installed whose migrations the
   previous migrator applied (one not selected at the time) is adopted the same way
   (with `adopt.auto`; otherwise exit 2, suggests `adopt --module`), never bootstrapped.
-- After that the previous migrator must not run on the database again: what modhouse
+- After that the previous migrator must not run on the database again: what ModHouse
   executes it does not see.
 
 ## rollback
@@ -480,7 +480,7 @@ modhouse test [selection] [--skip-tag T] [--no-scenarios] [--update] [--timeout 
 
 Smoke, contracts (by object and the queries of consumers), scenarios, module dependencies. Runs against the connected database (modules must be installed).
 `--timeout`: per module, default 10m. Smoke and contracts run for every selected module,
-with or without scenarios. `test` reads no modhouse state: the schema may have been
+with or without scenarios. `test` reads no ModHouse state: the schema may have been
 installed by `modhouse install` or by any other means.
 
 **Safety:** scenarios truncate module tables and load data. Unless
@@ -548,7 +548,7 @@ by default one pair of scratch databases holds the selected modules with their
 dependencies; `--isolated` checks every selected module in a pair of its own with only
 its dependencies (slower), `--parallel` modules at the same time (default 4). Needs
 the git history of `REF` (CI: full clone), permission to create scratch databases and
-`test_environment: true`; scratch databases are dropped afterwards; no modhouse state of
+`test_environment: true`; scratch databases are dropped afterwards; no ModHouse state of
 the connected database is read or required. Also fails when `schema.lock` of a module does
 not match a fresh install of its `schema/`, or is missing for a module with `schema/`.
 An object that differs whose schema file changed since `REF` gets one more problem:
@@ -743,7 +743,7 @@ creates it like the first); without it refresh fails with `ErrNoScratch`.
 listed and refresh fails (exit 2) before writing anything:
 
 - **an object the database does not list:** a schema file whose `CREATE` ran and left
-  nothing in `system.tables` (a function, a global object) — modhouse manages the
+  nothing in `system.tables` (a function, a global object) — ModHouse manages the
   objects of the database;
 - **a schema file with no object behind it:** neither the schema of `REF` nor a migration
   creates it (a new object of an installed module needs a migration that creates it;
@@ -797,7 +797,7 @@ are dropped from the scratch database in the reverse of the order of their new
 `schema.lock` (`after`) with `check_referential_table_dependencies = 1`. The server
 refuses (code 630) to drop an object a view, an MV or a dictionary still depends on: such
 a refusal is an edge the lock lacks, which `install` could break, and refresh fails with
-`*ddl.UnprovedOrderError` naming the object (exit 1; a defect of modhouse's graph, to be
+`*ddl.UnprovedOrderError` naming the object (exit 1; a defect of ModHouse's graph, to be
 reported). The scratch database is empty afterwards.
 
 ## diff

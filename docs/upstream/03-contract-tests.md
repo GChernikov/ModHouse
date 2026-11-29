@@ -1,4 +1,4 @@
-# 03. Stateless tests that pin the server behaviour modhouse relies on
+# 03. Stateless tests that pin the server behaviour ModHouse relies on
 
 Read [README.md](README.md) first. Kind of work: one PR to ClickHouse with tests only (no
 server code), changelog category "Not for changelog".
@@ -9,8 +9,8 @@ A behaviour pinned by a test in ClickHouse's own CI is a contract in practice. A
 to it fails their CI, so it has to be deliberate: the test reference is updated in the
 same PR, and that is visible in review and usually in the changelog.
 
-modhouse relies on several behaviours that are either unpinned or pinned only
-incidentally. Today a change to one of them would surface in modhouse's version matrix
+ModHouse relies on several behaviours that are either unpinned or pinned only
+incidentally. Today a change to one of them would surface in ModHouse's version matrix
 weeks after a release, or in production. The point of this PR is to move that moment
 into ClickHouse's PR CI.
 
@@ -22,7 +22,7 @@ use.
 
 For each fact:
 
-- *Use in modhouse*: what breaks if the fact changes;
+- *Use in ModHouse*: what breaks if the fact changes;
 - *Coverage*: the existing tests to check first;
 - *Test*: what a new test does.
 
@@ -37,7 +37,7 @@ Add a test only where coverage is missing; list the covering test otherwise.
     exists.
   - Hence a view created after the first one misses what was already read.
   - A view whose target was dropped holds the stream: nothing is read while it exists.
-- **Use in modhouse.** The install order puts all views of a stream last, and rule
+- **Use in ModHouse.** The install order puts all views of a stream last, and rule
   `one_view_per_stream` refuses streams with several views. If a stream started reading
   without views, or ignored a view without target, a fresh install could lose the
   backlog.
@@ -58,7 +58,7 @@ Add a test only where coverage is missing; list the covering test otherwise.
     then create `v2`. `v2` stays empty.
   - Use the polling style of the existing filelog tests. This test is timing-sensitive;
     tag it as the filelog tests are tagged.
-  - Probed by modhouse on 25.5, 26.3 and 26.10: with 0.5 s between creating two views
+  - Probed by ModHouse on 25.5, 26.3 and 26.10: with 0.5 s between creating two views
     the second got nothing. With no pause both sometimes got everything, a race.
 
 ### F2. An MV without its target fails every insert into its source; a dropped MV is skipped
@@ -67,7 +67,7 @@ Add a test only where coverage is missing; list the covering test otherwise.
   - `INSERT` into a table with an MV whose `TO` target was dropped fails with code 60
     `UNKNOWN_TABLE`, unless `ignore_materialized_views_with_dropped_target_table = 1`.
   - After `DROP VIEW mv`, inserts into the source succeed.
-- **Use in modhouse.** Migrations drop an MV before its target; the playbook relies on
+- **Use in ModHouse.** Migrations drop an MV before its target; the playbook relies on
   the error to explain why the other order breaks producers.
 - **Coverage.** `02932_materialized_view_with_dropped_target_table_no_exception`. Check
   that it pins both the default (error) and the setting (skip). Add only the missing
@@ -91,7 +91,7 @@ Add a test only where coverage is missing; list the covering test otherwise.
   - a `DEFAULT dictGet` uses a dictionary over it.
 
   Dropping in reverse dependency order succeeds.
-- **Use in modhouse.** `schema refresh` installs a schema into a scratch database and
+- **Use in ModHouse.** `schema refresh` installs a schema into a scratch database and
   drops it in the reverse of the recorded order, with this setting on. A code 630 proves
   that the recorded order misses an edge. A server that stopped tracking one of these
   edges would make the proof pass vacuously.
@@ -112,7 +112,7 @@ Add a test only where coverage is missing; list the covering test otherwise.
   - Each fired view is a row of `system.query_views_log` with the `initial_query_id`
     of the insert. That holds also when the MV's `WHERE` filters out every row
     (`written_rows = 0`).
-- **Use in modhouse.** The data-flow probe of `schema refresh` inserts one row per table
+- **Use in ModHouse.** The data-flow probe of `schema refresh` inserts one row per table
   and reads `query_views_log` to learn which MVs an insert reaches. A view that is not
   logged when it writes nothing would look like a missing edge.
 - **Coverage.** Search for tests that read `query_views_log` (`grep -l query_views_log
@@ -133,7 +133,7 @@ Add a test only where coverage is missing; list the covering test otherwise.
     its `SETTINGS`.
   - Not included (documented gaps, do not pin their absence): dictionaries used via
     `dictGet`, `joinGet` tables, tables under `Merge`, the destination of `Buffer`.
-- **Use in modhouse.** The read probe of `schema refresh` learns what a view reads from
+- **Use in ModHouse.** The read probe of `schema refresh` learns what a view reads from
   that column, without executing the query.
 - **Coverage.** Search for tests reading `query_log` `tables` with `DESCRIBE` or views.
 - **Test** (`.sql`):
@@ -150,7 +150,7 @@ Add a test only where coverage is missing; list the covering test otherwise.
   That holds also with `allow_materialized_view_with_bad_select = 1`: the setting relaxes
   only the target lookup and the column check (its documentation says more; the code in
   `InterpreterCreateQuery.cpp` does not).
-- **Use in modhouse.** "Retry until it installs" cannot find an order, and the order of
+- **Use in ModHouse.** "Retry until it installs" cannot find an order, and the order of
   the streams' tail relies on the source existing before its views.
 - **Coverage.** Search the tests of `allow_materialized_view_with_bad_select`.
 - **Test.** Both statements, each with `-- { serverError UNKNOWN_TABLE }`.
@@ -166,7 +166,7 @@ Add a test only where coverage is missing; list the covering test otherwise.
   - `DROP TABLE mv SYNC; CREATE MATERIALIZED VIEW mv …` with the same name leaves the
     source's `dependencies_table` listing `mv`, and inserts reach it.
   - That holds also with another MV on the same source dropped and created around it.
-- **Use in modhouse.** Migrations re-create MVs this way (always `SYNC`). Bug #86413 lost
+- **Use in ModHouse.** Migrations re-create MVs this way (always `SYNC`). Bug #86413 lost
   the edge on 25.5 when the drop was not synchronous; it was fixed in 25.9 and
   backported to 25.6.10, 25.7.6 and 25.8.2.
 - **Coverage.** Find the test added by the fix of #86413 (search the PR that closed it)
@@ -176,7 +176,7 @@ Add a test only where coverage is missing; list the covering test otherwise.
 ## Phase 0: review the statement
 
 1. For each fact, run it on `head` and on 26.8 LTS (docker images). A fact that does not
-   hold on `head` is not a test: report it. It is a server change modhouse must know
+   hold on `head` is not a test: report it. It is a server change ModHouse must know
    about, and maybe a bug for its own issue.
 2. For each fact, find the covering tests (`grep -l` over `tests/queries/0_stateless`
    and `tests/integration`) and read them: does the reference pin the fact, or only
@@ -189,7 +189,7 @@ Add a test only where coverage is missing; list the covering test otherwise.
 - **One PR, tests only**, one test file per fact. Names describe the fact, for example
   `NNNNN_streaming_engine_waits_for_all_views.sh`; numbers above the highest on master.
 - **Each test starts with a comment of 2–4 lines:** the fact, and "external schema
-  tools rely on it". No mention of modhouse needed.
+  tools rely on it". No mention of ModHouse needed.
 - Every test must pass with `tests/clickhouse-test` locally, also with
   `--no-random-settings` and with randomised settings (the default), and in the
   "Replicated database" mode where the test is not tagged out of it.

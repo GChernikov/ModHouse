@@ -11,7 +11,7 @@ replicas), consistency, `diff`.
 
 For the selected modules, in install order, against a database where they are installed
 (`modhouse install` runs first in CI, but any other way of creating the schema works:
-`test` reads no modhouse state tables). Scenarios are destructive and require
+`test` reads no ModHouse state tables). Scenarios are destructive and require
 `test_environment: true` (CONFIG.md); `--no-scenarios` runs checks 1, 2, 4 only:
 
 | # | Check | Source |
@@ -112,7 +112,7 @@ tests/contracts/billing/          # often a symlink to the folder of queries of 
   refuses a parameter named like a setting (`{limit:UInt32}`, code 26, also in
   `SELECT 1`); the contract fails there, as the application would.
 - **The folder is brought in by the project**, by any means: a git submodule, a subtree,
-  a copy by CI. modhouse reads only the tree. A symlink is followed: the files of
+  a copy by CI. ModHouse reads only the tree. A symlink is followed: the files of
   `modules_dir` are read inside the repository (the nearest folder above it with `.git`,
   `modules_dir` itself without one; through `os.Root`, so no symlink leads out of it),
   for example `tests/contracts/billing` → `../../../../consumers/billing/queries` with
@@ -341,7 +341,7 @@ MVs **do connect to brokers** when those are reachable (Kafka consumers start on
 creation), so scratch databases are allowed only with `test_environment: true`. Scratch
 databases are named `modhouse_scratch_<UTC time>_<random>`; a run drops only the
 databases it created, also after a failure or a signal, and warns of those older than an
-hour (left over by a killed run). `check consistency` reads no modhouse state of the connected database. Skipped (success) when the files under `modules_dir` at the base ref
+hour (left over by a killed run). `check consistency` reads no ModHouse state of the connected database. Skipped (success) when the files under `modules_dir` at the base ref
 and in the working tree are identical.
 
 Details:

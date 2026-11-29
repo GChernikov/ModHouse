@@ -1,8 +1,8 @@
-# modhouse — Vision
+# ModHouse — Vision
 
 **SQL-first data model engineering for ClickHouse.**
 
-Write SQL migrations and tests. modhouse handles the workflow: it builds the schema from
+Write SQL migrations and tests. ModHouse handles the workflow: it builds the schema from
 the migrations on a real server, checks it against the rules of the data model, tests
 it and deploys it.
 
@@ -11,7 +11,7 @@ it and deploys it.
 ## Problem
 
 Several workloads — reports, integrations, analytics — live in one ClickHouse-based
-system, with their own dependencies and shared data. modhouse lets each of them evolve
+system, with their own dependencies and shared data. ModHouse lets each of them evolve
 without breaking the parts that already work, and proves that every environment ends
 up in the declared state.
 
@@ -36,7 +36,7 @@ same places:
 ## Target users
 
 - **Data / analytics engineers** — primary users; work in SQL and YAML only.
-- **Platform / backend engineers** — wire modhouse into CI/CD, extend it, embed it.
+- **Platform / backend engineers** — wire ModHouse into CI/CD, extend it, embed it.
 
 Typical setting: self-hosted ClickHouse, several environments, often several teams or
 domains in one database — whatever the ingestion technology.
@@ -57,19 +57,19 @@ single binary configured by `modhouse.yaml`.
 Principles:
 
 - **Analyse and warn; never generate migrations.** On ClickHouse an innocent-looking
-  change can rewrite a huge table. Engineers write migrations; modhouse verifies them.
-- **Ingestion-agnostic.** modhouse manages objects and their order, not pipelines.
+  change can rewrite a huge table. Engineers write migrations; ModHouse verifies them.
+- **Ingestion-agnostic.** ModHouse manages objects and their order, not pipelines.
   Kafka, RabbitMQ, NATS, S3Queue, CDC or batch inserts from a service are all fine.
 - **No vendor specifics.** Conventions of a particular company (folder names, prefixes,
-  naming patterns) are configuration in the consuming repository, not code in modhouse.
+  naming patterns) are configuration in the consuming repository, not code in ModHouse.
 - **Progressive adoption.** Level 0 is a plain directory of SQL migrations with zero
   configuration; schema, modules and tests are added when needed.
-- **Small core, configuration over code.** modhouse is a binary; what a project adds
+- **Small core, configuration over code.** ModHouse is a binary; what a project adds
   (naming, layers, the exceptions of its objects, its own rules in v0.2) is
   configuration. A Go API is opened only
   when a use needs it (ROADMAP, "Public API").
-- **The server knows, modhouse records.** ClickHouse is the authority on DDL, on the
-  dependencies it tracks and on what is valid; modhouse adds what it does not keep: the
+- **The server knows, ModHouse records.** ClickHouse is the authority on DDL, on the
+  dependencies it tracks and on what is valid; ModHouse adds what it does not keep: the
   record of the result, the order of creation, which objects start data flows, the
   boundaries between modules and a reproducible install. `schema.lock` is a
   versioned **build artifact**: `schema refresh` compiles `schema/` on a real server
@@ -127,9 +127,9 @@ Out of scope (not planned):
 
 ## Use cases
 
-Typical modules in a ClickHouse-based system and how modhouse protects them:
+Typical modules in a ClickHouse-based system and how ModHouse protects them:
 
-| Module | Typical breakage | How modhouse helps |
+| Module | Typical breakage | How ModHouse helps |
 |---|---|---|
 | Ingest / core | raw parsing changed, every consumer breaks silently | `single_consumer`, contracts on canonical tables, dependants' tests |
 | Reference data (dictionaries) | dictionary layout changed, `dictGet` breaks elsewhere | contracts on dictionaries, dependants' tests |
@@ -147,14 +147,14 @@ Typical modules in a ClickHouse-based system and how modhouse protects them:
 
 SQL-first: everything a data engineer writes is SQL (migrations, schema files, the
 queries of tests) with CSV, JSONL and YAML around it; no general-purpose language. Data
-model engineering: modhouse checks the model, not only the migrations, against the facts
+model engineering: ModHouse checks the model, not only the migrations, against the facts
 the server gives.
 
 Young ClickHouse-native tools (housekeeper, chkit, chschema) and Atlas go the
 declarative / auto-diff way; classic migrators (goose, golang-migrate,
 clickhouse-migrations) know nothing about desired state, modules or tests. Atlas Pro has
 drift detection, lint, data tests and an author-based (GitHub) ownership policy, but no
-module model. modhouse's niche: module-based ownership of reads and writes with a
+module model. ModHouse's niche: module-based ownership of reads and writes with a
 dependency graph, human-written migrations proven against a desired state, external
 engines as first-class objects, a lock compiled by the server instead of guessed from
 the text, data-engineer-friendly tests — free and open source

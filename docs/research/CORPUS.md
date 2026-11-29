@@ -1,13 +1,13 @@
 # Foreign schemas corpus
 
 Stage H9 of the hardening ([ROADMAP.md](../ROADMAP.md)): open-source ClickHouse schemas
-that modhouse was not written for go through it as a team adopting modhouse would take
+that ModHouse was not written for go through it as a team adopting ModHouse would take
 them. The test is `TestCorpus` (`corpus_integration_test.go`, build tags
 `integration,corpus`, `make test-corpus`), part of every environment of the CI matrix with
 the default server configuration (`ci-env`, the jobs `integration`, nightly). Not on
 the server configurations `odd` / `eager`: the schemas assume a default profile — with
 `flatten_nested = 0` and `compatibility = '24.8'` (which allows an MV whose `SELECT`
-does not match its target) Highlight's own migrations create such an MV, which modhouse
+does not match its target) Highlight's own migrations create such an MV, which ModHouse
 refuses by design (`allow_materialized_view_with_bad_select = 0`). The files are fetched
 from GitHub at a pinned commit into `MODHOUSE_CORPUS_CACHE` (default: the user cache
 directory), never vendored; the file lists come from the tree of the commit.
@@ -18,9 +18,9 @@ directory), never vendored; the file lists come from the tree of the commit.
    order its own tool runs them.
 2. `dump` of A writes `schema/` of module `c`, whose migrations are those of the schema
    (the database name written as `${CH_DB}` where the schema names it).
-3. `schema refresh` from an empty base (modhouse replays the migrations) writes the files
+3. `schema refresh` from an empty base (ModHouse replays the migrations) writes the files
    of the dump byte for byte, and `schema.lock`.
-4. `check consistency`: the migrations replayed by modhouse equal a fresh install of
+4. `check consistency`: the migrations replayed by ModHouse equal a fresh install of
    `schema/`.
 5. A fresh install into database B equals A (`diff`: the DDL and the tables each view
    fires on).
@@ -53,7 +53,7 @@ directory), never vendored; the file lists come from the tree of the commit.
    `warning` (the model checks included, without layers), the findings logged
    (`FINDING <rule> <file>:<line>`) for review; the step fails only when lint cannot run.
 
-The history of a schema was written without the policy of modhouse: rule
+The history of a schema was written without the policy of ModHouse: rule
 `idempotent_ddl` is off for the corpus (its migrations create without `IF NOT EXISTS`).
 
 ### The findings of the rules (review of 2026-11-26, ClickHouse 26.3)
@@ -80,11 +80,11 @@ they pass).
 | schema | licence | commit | files | runs on |
 |---|---|---|---|---|
 | [Langfuse](https://github.com/langfuse/langfuse) — LLM tracing | MIT (the migrations are outside `ee/`) | `b9529a9` | `packages/shared/clickhouse/migrations/canonical/*.up.sql` (56), rendered like `prepare-migrations.mjs`: unclustered on single, `ON CLUSTER '{cluster}'` and `Replicated*` on cluster | 26.3+ (0039 needs a text index with tokenizer arguments: code 80 on 25.5) |
-| [Highlight](https://github.com/highlight/highlight) — logs, traces, sessions | Apache-2.0 (the migrations are outside `enterprise/`) | `3bf0021` | `backend/clickhouse/migrations/*.up.sql` (144 of 146: the two `_readonly_` migrations create a user, a role and grants, which modhouse does not manage) | single, every release |
+| [Highlight](https://github.com/highlight/highlight) — logs, traces, sessions | Apache-2.0 (the migrations are outside `enterprise/`) | `3bf0021` | `backend/clickhouse/migrations/*.up.sql` (144 of 146: the two `_readonly_` migrations create a user, a role and grants, which ModHouse does not manage) | single, every release |
 | [Plausible](https://github.com/plausible/analytics) — web analytics | AGPL-3.0 (fetched at test time, not distributed) | `31fc191` | `priv/ingest_repo/structure.sql`, an Ecto dump of the live schema: the dictionary created once (the dump has it twice) and moved before the tables whose `ALIAS` columns call it (26.x checks them), credentials added to its source (the test server has a password) | single, every release |
 | [Umami](https://github.com/umami-software/umami) — web analytics | MIT | `559e3c6` | `db/clickhouse/schema.sql`, `umami.` replaced by the database | single, up to 26.3 (26.8+ refuses `website_event_stats_hourly`: plain columns outside the sorting key of an AggregatingMergeTree need `allow_dimensions_outside_sorting_key`) |
 | [Trench](https://github.com/FrigadeHQ/trench) — event pipeline | MIT | `43add90` | `apps/trench/src/resources/migrations/v*.sql` (5), its `{kafka_*}` placeholders filled | single, every release |
-| [Laminar](https://github.com/lmnr-ai/lmnr) — LLM observability | Apache-2.0 | `dc5f238` | `frontend/lib/clickhouse/migrations/<n>_*.sql` 1–72 of 78 in the order of the number (clickhouse-migrations), `default.` replaced by the database; from 73 on the views read the database of the PostgreSQL engine the application creates at boot, directly or through dictionaries over it (another database). The five dictionaries the application creates at boot over its own tables (`frontend/instrumentation.ts`) added as statements of the migration where a view first needs them (45, 46, 66), with credentials and the tables of their `QUERY` qualified. The four `CREATE FUNCTION` of 66 run in its own tool only: `schema refresh` refuses a function in a migration (global, not an object of the database; M0a, 2026-11-24), so a team taking it over creates them outside the migrations of modhouse | single, 26.3+ (7 calls `dateTimeToUUIDv7`, not on 25.5) |
+| [Laminar](https://github.com/lmnr-ai/lmnr) — LLM observability | Apache-2.0 | `dc5f238` | `frontend/lib/clickhouse/migrations/<n>_*.sql` 1–72 of 78 in the order of the number (clickhouse-migrations), `default.` replaced by the database; from 73 on the views read the database of the PostgreSQL engine the application creates at boot, directly or through dictionaries over it (another database). The five dictionaries the application creates at boot over its own tables (`frontend/instrumentation.ts`) added as statements of the migration where a view first needs them (45, 46, 66), with credentials and the tables of their `QUERY` qualified. The four `CREATE FUNCTION` of 66 run in its own tool only: `schema refresh` refuses a function in a migration (global, not an object of the database; M0a, 2026-11-24), so a team taking it over creates them outside the migrations of ModHouse | single, 26.3+ (7 calls `dateTimeToUUIDv7`, not on 25.5) |
 | [Uptrace](https://github.com/uptrace/uptrace) — tracing, metrics, logs | AGPL-3.0 (fetched at test time, not distributed) | `060d1cf` | `pkg/bunapp/chmigrations/*.up.sql` (8; the one Go migration drops the span metric views of its config, none by default), rendered like its migrator (`cmd/uptrace/command/ch.go`, defaults of `config/uptrace.yml`): unclustered on single, `ON CLUSTER '{cluster}'` and `Replicated*` on cluster, `--migration:split` as `;`; `tracing_data` (`Merge` over a regex) declared opaque; `all_keys` dropped from the three service graph MVs (their target has no such column: refused by default) and those MVs dropped after the last migration, which drops the table they read | single and cluster, up to 26.3 (26.8+ refuses `datapoint_minutes`, as Umami) |
 | [GitLab](https://gitlab.com/gitlab-org/gitlab) — DevOps analytics | MIT (the dump is outside `ee/`) | `83dd573` | `db/click_house/main.sql`, a dump of the live schema (its migrations are Ruby: `db/click_house/migrate`), written for a `Replicated` database (no `ON CLUSTER`, no Keeper arguments, plain `*MergeTree` engines); the placeholders of its Rake task filled, one table of a dictionary `QUERY` qualified (rule `dict_query_qualified`); fetched from gitlab.com | replicated (two shards of two replicas), 26.3 (25.x: the refreshable views need the Keeper flag `create_if_not_exists`; 26.8+ refuses plain columns outside the sorting key of an `AggregatingMergeTree`, as Umami) |
 
@@ -94,7 +94,7 @@ Uptrace were taken on 2026-11-13):
 - **SigNoz, Sentry Snuba, PostHog** — the DDL is generated by Go / Python code, not SQL
   files.
 - **OpenReplay** — two databases and SQL functions (global objects): outside the one
-  database a project of modhouse manages; functions are a v0.2 topic.
+  database a project of ModHouse manages; functions are a v0.2 topic.
 - **OpenTelemetry clickhouseexporter, Helicone** — Go templates; users, roles and row
   policies.
 - **ClickHouse docs datasets, ClickBench** — SQL inside Markdown, or one table.
@@ -144,7 +144,7 @@ it instead.
   replica, and the proof of order of refresh named them (code 630 on `ch2`).
 
 - **Data (H13b), 26.3:** no difference of data between the database of a schema's own
-  tool and modhouse's fresh install but one: Plausible's `schema_migrations`, the journal
+  tool and ModHouse's fresh install but one: Plausible's `schema_migrations`, the journal
   of its own migrator, which the dump inserts — a fresh install runs no `INSERT` of a
   migration (reference data belongs in `schema/`, as a view over `VALUES`). Roots filled / objects compared
   with rows: Highlight 13 / 31, Langfuse 9 / 10 (two topic tables refuse random rows by

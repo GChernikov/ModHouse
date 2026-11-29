@@ -1,6 +1,6 @@
-# starter — a modhouse project to start from
+# starter — a ModHouse project to start from
 
-The smallest project laid out as modhouse recommends: copy this folder into the
+The smallest project laid out as ModHouse recommends: copy this folder into the
 repository of your application (or make it a repository of its own) and replace the
 objects with yours. It runs on one ClickHouse server; [`../shop`](../shop) shows a cluster
 and every kind of object.

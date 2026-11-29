@@ -357,7 +357,7 @@ was down when it returns. Preflight refuses this mode on a database of another e
 and the other modes on a `Replicated` database.
 
 - **No `ON CLUSTER`.** The database refuses it (code 80): the rule `on_cluster` reports
-  every statement that has it, and modhouse sends none. A `Replicated*MergeTree` is
+  every statement that has it, and ModHouse sends none. A `Replicated*MergeTree` is
   written without Keeper arguments, the database chooses the path; preflight refuses
   arguments while `database_replicated_allow_replicated_engine_arguments` is 0.
 - **Every object on every replica.** No placement applies: a refreshable view is
@@ -429,7 +429,7 @@ adopt:
 ```
 
 Without a freeze, when the previous migrator keeps getting migrations until each
-environment switches: every one of its migrations is a migration of modhouse with its
+environment switches: every one of its migrations is a migration of ModHouse with its
 name as alias, and `previous` lists what it applied:
 
 ```yaml

@@ -1,6 +1,6 @@
-# What ClickHouse tells modhouse: facts of the server
+# What ClickHouse tells ModHouse: facts of the server
 
-The facts modhouse rests on, by topic: what the server exposes, probed from the outside on
+The facts ModHouse rests on, by topic: what the server exposes, probed from the outside on
 the releases of the matrix, and what its source says (read at one commit, probed where a
 stage used it). A section keeps the date of its research and the stage it served; a
 remaining guess is in [GUESSES.md](GUESSES.md). Code and tests cite a section by its title.
@@ -11,15 +11,15 @@ remaining guess is in [GUESSES.md](GUESSES.md). Code and tests cite a section by
 4. [Applying DDL and data flows](#4-applying-ddl-and-data-flows)
 5. [Clusters, replication, Keeper](#5-clusters-replication-keeper)
 6. [Releases and tests](#6-releases-and-tests)
-7. [Defects of modhouse found in the source](#7-defects-of-modhouse-found-in-the-source)
+7. [Defects of ModHouse found in the source](#7-defects-of-modhouse-found-in-the-source)
 8. [Not verified](#8-not-verified)
 
 ## 1. Method
 
 ### The question of the probes (2026-11-04/05)
 
-The question: can the server be the oracle for modhouse in place of its own guesses? Then
-modhouse guessed in three places:
+The question: can the server be the oracle for ModHouse in place of its own guesses? Then
+ModHouse guessed in three places:
 
 - it orders objects alphabetically within a phase;
 - it regex-parses `EXPLAIN QUERY TREE` text to find view/MV dependencies (`internal/ddl/deps.go`);
@@ -112,7 +112,7 @@ Research of 2026-11-08/09, reading only. The source is ClickHouse/ClickHouse mas
 of the sections "What the source says …" and of section 7 is **not verified by a probe**
 unless it says otherwise; the probes belong to the stage that uses the item
 ([ROADMAP.md](../ROADMAP.md), H10–H14). Items marked *checked* were compared with
-modhouse's code or ClickHouse's source during the research. Section 7 was probed and
+ModHouse's code or ClickHouse's source during the research. Section 7 was probed and
 fixed in H10 (2026-11-09): the probes are in "The probes of H10" (section 2), the outcome
 in its Status column and in [GUESSES.md](GUESSES.md) #50–55.
 
@@ -253,7 +253,7 @@ Conclusion for Q2: `DESCRIBE (SELECT ...)`, `EXPLAIN PLAN` and `SELECT ... LIMIT
 
 ### Q3. EXPLAIN variants as a source of referenced objects
 
-These ran on the raw view text, the way modhouse would pass it:
+These ran on the raw view text, the way ModHouse would pass it:
 
 | query | 24.8 | 25.3 | 25.8 | 26.10 |
 |---|---|---|---|---|
@@ -509,7 +509,7 @@ of the matrix (`clickhouse local` of each image, the single and cluster environm
   (`programs/server/schema.html:991-1032`). Confirms "no single server source".
 - **`dependencies_table` may come to list plain views** (open PR #92472, 2026-11-11:
   `getAllDependentViews` instead of `getDependentViews`): today it lists exactly the MVs
-  an insert fires. modhouse takes `fires_on` only from dependents with engine
+  an insert fires. ModHouse takes `fires_on` only from dependents with engine
   `MaterializedView` (`ddl.firesOn`), so a plain view never gets an edge. Review comment
   and follow-up: [upstream/01](../upstream/01-dependencies-table-semantics.md). New.
 - **On head (≈ 26.11) dependency arrays are filtered by grants** (no `SHOW TABLES` → the
@@ -518,7 +518,7 @@ of the matrix (`clickhouse local` of each image, the single and cluster environm
   edge is unknown, not absent. New.
 - **Teardown by the server:** `DROP DATABASE` drops in reverse topological order —
   loading dependencies from 26.2, referential ones from 26.8 (`CHANGELOG.md:5834`,
-  `:2498`). On 25.5 modhouse keeps its own reverse order. A table read by a scalar subquery
+  `:2498`). On 25.5 ModHouse keeps its own reverse order. A table read by a scalar subquery
   in a `CONSTRAINT` is a loading dependency from 26.10. New.
 - **Lazy load per dictionary** (`dictionary_lazy_load` setting of a dictionary, 26.7) and
   `system.dictionaries.is_lazy` (26.10): the eager refusal looks at the dictionary first
@@ -708,7 +708,7 @@ Asked of 25.5 and 26.10 (clickhouse-local, `formatQuery`):
   `formatQuerySingleLine` (23.10) for the canonical DDL of the lock; multi-line for files
   a person reads (H11). Refines "idempotent". Done (H11): canonical DDL on one line,
   diffs multi-line.
-- **The settings that change the printed DDL are exactly those modhouse pins**
+- **The settings that change the printed DDL are exactly those ModHouse pins**
   (`ddl.readSettings`): `print_pretty_type_names`,
   `show_table_uuid_in_table_create_query_if_not_nil`,
   `show_create_query_identifier_quoting_rule` / `_style` (24.10),
@@ -889,7 +889,7 @@ Asked on 26.10 (single); the test runs on every release of the matrix.
   'caf\xe9'` (Latin-1) succeeds and `hex(comment)` is `636166E9`. Rule `file_encoding`
   is a warning, not a project error (`TestMigrationsTheFileRulesWarnOf`).
 - **A migration with no statement in its Up section is journaled as executed**, like any
-  other (modhouse, not the server; rule `empty_migration`, same test).
+  other (ModHouse, not the server; rule `empty_migration`, same test).
 - **A materialized view on the target of a refreshable view without `APPEND` receives
   nothing**: the refresh writes a new table and exchanges it with the target. After the
   first refresh of `REFRESH EVERY 1 HOUR TO snap` the target has the rows and the
@@ -1020,7 +1020,7 @@ matrix).
 
 ### A replica down during ON CLUSTER DDL, a Kafka backlog (2026-11-07)
 
-On 25.5 (cluster of two; modhouse `TestPartialOnCluster`):
+On 25.5 (cluster of two; ModHouse `TestPartialOnCluster`):
 
 - With one replica stopped, an `ON CLUSTER` statement runs on the other one and the
   initiator fails after `distributed_ddl_task_timeout` with code 159 ("is not finished
@@ -1052,11 +1052,11 @@ statements while another read the queue in a loop.
   do not help (ci-local: the same tests failed on the same node for minutes).
 - **`system.zookeeper` reads past it**: in the same runs no read of the entries
   (`path = '/clickhouse/task_queue/ddl'`, with values) or of their `finished` children
-  failed while `system.distributed_ddl_queue` failed 20 times. modhouse reads the queue
+  failed while `system.distributed_ddl_queue` failed 20 times. ModHouse reads the queue
   there (STATE_TABLES.md, "Unknown outcome"); with the queue failing in 8 of 14 reads,
   the tests that had failed passed eight times in a row.
 - **An entry** (format version 5): `query:` (escaped), `hosts: ['ch1:9000','ch2:9000']`,
-  `initiator:`, `settings:` with the `log_comment` modhouse sends, `initial_query_id:`;
+  `initiator:`, `settings:` with the `log_comment` ModHouse sends, `initial_query_id:`;
   under it `active/<host>` while a host runs it and `finished/<host>` once done.
   `distributed_ddl_output_mode = 'none'` still waits for the hosts;
   `distributed_ddl_task_timeout = 0` returns at once.
@@ -1119,7 +1119,7 @@ What follows for a project: APPEND RMVs need no single-replica placement if they
 a `Replicated` database of their own; the main database stays Atomic. The restore
 runbook needs `SYSTEM DROP DATABASE REPLICA` next to `SYSTEM DROP REPLICA` when a replica
 is reinstalled with Keeper kept, and the post-restore check becomes "the RMV on every
-replica, `exception` empty in `system.view_refreshes`". modhouse does not support it yet:
+replica, `exception` empty in `system.view_refreshes`". ModHouse does not support it yet:
 one database per project, and a `Replicated` database is refused by preflight (ROADMAP,
 Later).
 
@@ -1151,7 +1151,7 @@ place of the `UPDATE`.
 ### A `Replicated` database on two shards (M7, 2026-11-25)
 
 Probed on 25.5.11, 26.3.62 and 26.8.36, `docker/shards` (two shards of two replicas,
-ClickHouse Keeper of the same release). `CREATE DATABASE r ON CLUSTER modhouse ENGINE =
+ClickHouse Keeper of the same release). `CREATE DATABASE r ON CLUSTER ModHouse ENGINE =
 Replicated('/clickhouse/databases/r', '{shard}', '{replica}')`; the schema of GitLab
 (`db/click_house/main.sql`, MIT: 149 tables, 60 MVs of which 3 `APPEND` RMVs, 7
 dictionaries, no `ON CLUSTER`, no Keeper arguments, plain `*MergeTree` engines) applied
@@ -1227,7 +1227,7 @@ answers nothing), `TestFaults` (`e2e/fault_e2e_test.go`).
   `ALL_CONNECTION_TRIES_FAILED` (279) after about 25 s (three tries of 5 and 10 s):
   preflight reads every replica, so a run refuses before it applies anything: K15.
 - **A quorum insert into a replicated table while Keeper is paused** does not answer
-  within 90 s; a write of the journal is bounded by modhouse (as long as the lock holds,
+  within 90 s; a write of the journal is bounded by ModHouse (as long as the lock holds,
   revised 2026-11-26 from 30 s): K16.
 - **A strict `ALTER TABLE … DELETE` of a KeeperMap table while Keeper is paused** does
   not answer within 30 s: the release of the lock is bounded (10 s, repeated while the
@@ -1251,20 +1251,20 @@ and one second later a quick one in database `pb` (`CREATE TABLE pb.quick ON CLU
 |---|---|---|
 | cluster, 26.10 | 1 (the default of the server) | 6 s: it waited for `pa` |
 | cluster, 25.5 | 1 | 5 s: it waited for `pa` |
-| cluster, 26.10 | 8 (the test bed of modhouse) | 0 s |
+| cluster, 26.10 | 8 (the test bed of ModHouse) | 0 s |
 | `Replicated` databases, 26.10 | 1 | 0 s, while `pa` took 12 s |
 
 - The queue of distributed DDL is one per cluster and each host runs `pool_size` of its
   tasks at a time, 1 by default (`config.xml`: `<!-- <pool_size>1</pool_size> -->`).
   With the default, the `ON CLUSTER` statements of the databases of one cluster run one
   after another on every host: a long statement of one stand delays the others, which
-  may then hit `distributed_ddl_task_timeout`. modhouse sends the next statement of a
+  may then hit `distributed_ddl_task_timeout`. ModHouse sends the next statement of a
   run only after the previous one finished on every host, so the order within a run
   does not depend on `pool_size`.
 - A `Replicated` database applies its DDL through its own log, not through the queue of
   the cluster: its stands do not wait for each other.
 - `distributed_ddl.*` is listed in `system.server_settings` on 26.10, not on 25.5.
-- The clusters of the test bed of modhouse set `pool_size` 8 (`docker/*/cluster.xml`),
+- The clusters of the test bed of ModHouse set `pool_size` 8 (`docker/*/cluster.xml`),
   so that tests in parallel databases do not wait for each other.
 
 ## 6. Releases and tests
@@ -1310,7 +1310,7 @@ DESIGN.md, "Support").
   version. New.
 - **`system.settings_changes`** (`type` Session / MergeTree, `version`, `changes`) is the
   public form of the settings history (the source now keeps it next to each setting, so
-  read the table, not `SettingsChangesHistory.cpp`). modhouse can list the defaults changed
+  read the table, not `SettingsChangesHistory.cpp`). ModHouse can list the defaults changed
   between the release a schema was written on and the server. `compatibility` covers
   MergeTree table settings too (`MergeTreeSettings.cpp:909-919`), so `compatibility='24.8'`
   in the `odd` profile changes table defaults. New.
@@ -1357,14 +1357,14 @@ DESIGN.md, "Support").
   needs `SHOW NAMED COLLECTIONS SECRETS`; 26.8: `disable_insertion_and_mutation` stops
   Kafka consumption. New.
 
-## 7. Defects of modhouse found in the source
+## 7. Defects of ModHouse found in the source
 
 Read in the source on 2026-11-08; each one was a part of stage H10, which probed and fixed it.
 
 | # | Defect | Evidence | Status |
 |---|---|---|---|
-| A1 | **The migration lock is not atomic.** Only the `INSERT` of the lock row sets `keeper_map_strict_mode = 1` (`internal/state/lock.go:132`); the stale-row delete, the heartbeat `UPDATE` and the release `DELETE` (`:164`, `:195`, `:217`) do not. Without strict mode KeeperMap scans the row, then writes or removes it with no version check (`src/Storages/StorageKeeperMap.cpp:268-331`, `:1773-1868`; engine docs `:2038-2066`). Races: B scans the stale row of C, A deletes it and inserts its own, B's delete removes A's row — two installs at once; a heartbeat of an owner that already lost the lock writes back over the new holder's row. A strict `DELETE` is fully atomic from 26.8 only (#112777): before it a missing node fell back to unversioned per-key removes | *checked* (modhouse code and the ClickHouse source) | fixed in H10 (probed: two holders without strict mode) |
-| A2 | **`ALTER … ON CLUSTER` of a `Replicated*` table runs on one replica per shard**; the other replicas get it through replication. With the default `alter_sync = 1` the initiator waits for its own replica only, so "finished on all hosts" does not mean replica 2 has the column. Same for `OPTIMIZE`, `TRUNCATE`, mutations, index DDL; `DROP`, settings and comment ALTERs run on every host. `alter_sync = 2` waits for all replicas, `3` for the active ones (`replication_wait_for_inactive_replica_timeout`, 120 s). modhouse sets neither `alter_sync` nor `mutations_sync` | `src/Interpreters/DDLWorker.cpp:835-870` (*checked*), `src/Core/Settings.cpp:1217-1230` | fixed in H10 |
+| A1 | **The migration lock is not atomic.** Only the `INSERT` of the lock row sets `keeper_map_strict_mode = 1` (`internal/state/lock.go:132`); the stale-row delete, the heartbeat `UPDATE` and the release `DELETE` (`:164`, `:195`, `:217`) do not. Without strict mode KeeperMap scans the row, then writes or removes it with no version check (`src/Storages/StorageKeeperMap.cpp:268-331`, `:1773-1868`; engine docs `:2038-2066`). Races: B scans the stale row of C, A deletes it and inserts its own, B's delete removes A's row — two installs at once; a heartbeat of an owner that already lost the lock writes back over the new holder's row. A strict `DELETE` is fully atomic from 26.8 only (#112777): before it a missing node fell back to unversioned per-key removes | *checked* (ModHouse code and the ClickHouse source) | fixed in H10 (probed: two holders without strict mode) |
+| A2 | **`ALTER … ON CLUSTER` of a `Replicated*` table runs on one replica per shard**; the other replicas get it through replication. With the default `alter_sync = 1` the initiator waits for its own replica only, so "finished on all hosts" does not mean replica 2 has the column. Same for `OPTIMIZE`, `TRUNCATE`, mutations, index DDL; `DROP`, settings and comment ALTERs run on every host. `alter_sync = 2` waits for all replicas, `3` for the active ones (`replication_wait_for_inactive_replica_timeout`, 120 s). ModHouse sets neither `alter_sync` nor `mutations_sync` | `src/Interpreters/DDLWorker.cpp:835-870` (*checked*), `src/Core/Settings.cpp:1217-1230` | fixed in H10 |
 | A3 | **The lexer does not know `//` comments.** The server reads `//` as a comment to the end of the line (`src/Parsers/Lexer.cpp:344-353`, `docs/reference/syntax.mdx:65`); `sqlfile.commentLen` knows `--`, `# `, `#!`, `/* */`. `// don't; ok` opens a string at the apostrophe or splits at `;`. The first release that accepts `//` is not verified (one probe: `SELECT 1 // x` on 25.5) | *checked* (both sources) | fixed in H10 (every release of the matrix accepts `//`; goose gets the statements of the lexer) |
 | A4 | **Hidden secrets are more than `PASSWORD '…'`, and can be part of a literal.** `SHOW CREATE` hides `kafka_sasl_password`, credentials in URLs (`'https://[HIDDEN]@host/x?X-Amz-Signature=[HIDDEN]'`), JDBC / ODBC / NATS (26.4), DataLakeCatalog (26.7), s3 credentials (26.8), setting values (26.9), HTTP dictionary headers, S3Queue legacy settings, URL passwords (26.10); the server's `query_masking_rules` also rewrite the text, and no session setting turns them off except the display-secrets path. `internal/ddl/canonical.go` treats only `PASSWORD` as hidden: a lock written on 25.5 for such an object does not match on 26.10 (a gap of H6). Proposed token rule: a literal with `[HIDDEN]` matches a literal equal to it with each `[HIDDEN]` as a wildcard | `src/Parsers/IAST.cpp:215-237`, `src/Common/SensitiveDataMasker.cpp:254`; tests `04648_url_secret_masking_forms`, `04510…`, `05233_broker_and_xdbc_credential_masking`, `04628…` | fixed in H10 (26.10 hides URL passwords, 25.5 does not) |
 | A5 | **`data_type_default_nullable` applied by `CREATE` but not by `ALTER ADD / MODIFY COLUMN` before 26.10** (#124597): on 25.5–26.9 with that setting, migrations replayed and a fresh install give different types, and `check consistency` reports a false difference. Before 26.6 (#97572) `NOT NULL` columns became Nullable under `ON CLUSTER` or in a Replicated database. Contradicts DESIGN "what `CREATE` does is the environment's (the same on every install)" | `CHANGELOG.md:42` (*checked*), `:4089` | H10: reproduced on 26.8, named a server fact by `check consistency` |

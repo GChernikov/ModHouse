@@ -24,7 +24,7 @@ connection:
 That is enough for a single node: topology `single`, modules in `modules/`, default
 rules. `modhouse lint` does not connect to ClickHouse.
 
-modhouse looks for the file in `--config`, then `MODHOUSE_CONFIG`, then
+ModHouse looks for the file in `--config`, then `MODHOUSE_CONFIG`, then
 `./modhouse.yaml`. `modules_dir` is relative to the file. The environment variables
 `MODHOUSE_DSN`, `MODHOUSE_MODULES_DIR` (relative to the working directory),
 `MODHOUSE_LOG_LEVEL` and `MODHOUSE_LOG_FORMAT` override the file; the flags `--dsn`,
@@ -70,7 +70,7 @@ another host, so a failed migration could be recorded as executed.
 
 `password` fills in the password of a DSN that has none, wherever the DSN comes from
 (`--dsn`, `MODHOUSE_DSN` or the file); a DSN with a password keeps it. `settings` are set
-on every query of modhouse, the statements of your SQL included, e.g.
+on every query of ModHouse, the statements of your SQL included, e.g.
 `distributed_ddl_task_timeout` or `max_execution_time`. `dial_timeout` (default 5s) bounds
 connecting.
 
@@ -96,10 +96,10 @@ and `state: {insert_quorum: 2}`: the replicas that confirm every state write.
 with `connection.settings: {distributed_ddl_task_timeout: "600"}` for long `ON CLUSTER`
 statements.
 
-What modhouse expects from the cluster:
+What ModHouse expects from the cluster:
 
 - `ON CLUSTER` DDL works: ClickHouse Keeper (or ZooKeeper) and the cluster in
-  `remote_servers`. modhouse waits until every host has executed a statement
+  `remote_servers`. ModHouse waits until every host has executed a statement
   before it starts the next one. A host that fails, or misses
   `distributed_ddl_task_timeout`, fails the migration.
 - The macros your SQL uses (`{cluster}`, `{shard}`, `{replica}`, …) are defined on
@@ -136,7 +136,7 @@ topology:
 The project's SQL is written for it: no `ON CLUSTER` (the database refuses it, and rule
 `on_cluster` reports it) and `Replicated*` engines without arguments (the database
 chooses the path). Every object is on every replica, so nothing places an object on
-one replica. modhouse keeps one journal for all shards, waits for the active replicas
+one replica. ModHouse keeps one journal for all shards, waits for the active replicas
 only (an inactive one is a warning, and catches up from the log of the database), and
 creates the scratch databases of `check` and `schema refresh` with the same engine. A
 refreshable view on more than one shard needs `APPEND`, and on the Keeper of 25.x the
@@ -150,7 +150,7 @@ below, with the database created as
 ### Cluster of one
 
 A cluster project needs a cluster wherever it runs, including laptops and CI, because
-modhouse does not rewrite SQL per environment. One ClickHouse server can be that cluster:
+ModHouse does not rewrite SQL per environment. One ClickHouse server can be that cluster:
 it runs Keeper in-process and lists itself as the only replica.
 
 ```xml
@@ -306,13 +306,13 @@ A development cluster often holds one database per stand, each with the same sch
 project serves them all: a run manages the database of its connection, so a stand is a
 DSN (`MODHOUSE_DSN`, or `${…}` in `connection.dsn`) and its variables.
 
-Kept apart per database by modhouse:
+Kept apart per database by ModHouse:
 
 - the journal: the state tables live in the database (STATE_TABLES.md);
 - the lock: on a cluster its KeeperMap path is `lock.keeper_path_prefix` plus the
   database, on a single server its tables are in the database, so stands deploy at the
   same time;
-- the wait for unfinished `ON CLUSTER` DDL: only the entries modhouse sent for this
+- the wait for unfinished `ON CLUSTER` DDL: only the entries ModHouse sent for this
   database count, though the queue of the cluster is one.
 
 Kept apart by the project, or the stands collide:
@@ -449,7 +449,7 @@ of the DDL, checks it against the server and records it in `schema.lock`, with t
 order class of every object: *passive* (receives data only through `INSERT`),
 *trigger* (an MV on a passive table) or *initiator* (anything that can write data by
 itself: refreshable views, MVs on Kafka and other streaming engines, tables of an
-engine modhouse does not know). `modhouse plan --explain` shows it. The defaults cover
+engine ModHouse does not know). `modhouse plan --explain` shows it. The defaults cover
 the engines of ClickHouse; the `graph` section extends them:
 
 ```yaml
@@ -466,5 +466,5 @@ then an initiator.
 
 ## Keys for your own use
 
-Keys starting with `x-` are ignored by modhouse: notes or settings of your own tooling
+Keys starting with `x-` are ignored by ModHouse: notes or settings of your own tooling
 may live in the same file.

@@ -1,6 +1,6 @@
 # Alternatives
 
-How modhouse relates to existing migration and schema-as-code tools. Facts about other
+How ModHouse relates to existing migration and schema-as-code tools. Facts about other
 tools come from their documentation and repositories (see Sources); Atlas was studied
 from documentation only, without a trial run.
 
@@ -23,7 +23,7 @@ from documentation only, without a trial run.
 
 **Market observation.** The young ClickHouse-native tools all go the declarative /
 auto-diff way. None offers multi-team ownership with layer checks, migrations proven
-against a desired state, or data scenario tests. That is the gap modhouse targets.
+against a desired state, or data scenario tests. That is the gap ModHouse targets.
 
 **Position.** Open-source, ClickHouse-native, hybrid model: declared desired state plus
 human-written migrations that the tool proves equivalent, with modules, cluster awareness
@@ -100,9 +100,9 @@ run), November 2026.
   further and assert — i.e. it tests data migrations between versions.
 - **No lock on ClickHouse:** deployments must be serialised outside Atlas.
 
-### What modhouse does that Atlas does not
+### What ModHouse does that Atlas does not
 
-| Area | modhouse | Atlas |
+| Area | ModHouse | Atlas |
 |---|---|---|
 | License / cost | Apache-2.0 incl. ClickHouse; no login | ClickHouse and safety features in paid Pro |
 | Ownership model | **module-based**: which module may write *and read* which objects (`no_foreign_writes`, module dependencies, `depends_on`, private modules), unique names, prefixes; any CI | **author-based**: which GitHub user / team may change matching objects; writes only; GitHub only |
@@ -114,7 +114,7 @@ run), November 2026.
 | Embedding | Go library, extension points | CLI, Terraform provider, Kubernetes operator |
 | Takeover | `dump` + `adopt` with SQL preconditions | `schema inspect` + baseline |
 
-### What Atlas does that modhouse does not
+### What Atlas does that ModHouse does not
 
 Automatic migration planning; down migrations; HCL schema language; access control
 (users, roles, grants) as code; ClickHouse-specific lint of risky changes; column-level
@@ -124,17 +124,17 @@ data migrations between versions; many databases besides ClickHouse.
 ### Corrections to earlier assumptions
 
 - "Atlas has no ownership model" — wrong: it has an author-based ownership policy (Pro,
-  GitHub). modhouse's difference is module-based read/write boundaries in any CI.
+  GitHub). ModHouse's difference is module-based read/write boundaries in any CI.
 - "Atlas does not estimate migration risk" — partly wrong: CH301–CH303 flag risky change
   categories; what is missing is weighting by real table sizes.
 - "Atlas has no data tests" — wrong: `schema test` / `migrate test` exist (Pro).
-- Drift gate and object-level lineage exist in Atlas (Pro); modhouse's drift gate (v0.2)
+- Drift gate and object-level lineage exist in Atlas (Pro); ModHouse's drift gate (v0.2)
   and planned dependency graph are on par in idea, not ahead.
 
 ### Conclusion
 
-Atlas Pro covers most migration mechanics and several of modhouse's planned features
-(drift gate, lineage, lint, data tests). modhouse remains justified by:
+Atlas Pro covers most migration mechanics and several of ModHouse's planned features
+(drift gate, lineage, lint, data tests). ModHouse remains justified by:
 
 1. **Free and open source for ClickHouse**, no login or per-seat licence in CI.
 2. **Module model**: ownership of reads *and* writes, dependency graph, private modules,
@@ -151,9 +151,9 @@ Marketing must not claim that Atlas lacks ownership, drift detection, lint or te
 
 - **Data migration tests** (seed at the base version → apply migrations → assert):
   extends `check consistency` with fixtures; valuable for backfills. Later.
-- **Risk categories** CH301–CH303 as the first step of modhouse's risk analysis, before
+- **Risk categories** CH301–CH303 as the first step of ModHouse's risk analysis, before
   size weighting. Later.
-- **Out-of-order migrations** (Atlas "non-linear changes" analyzer): modhouse must define
+- **Out-of-order migrations** (Atlas "non-linear changes" analyzer): ModHouse must define
   behaviour when a migration with an older timestamp arrives after newer ones were applied
   — see open question in ROADMAP.
 
@@ -162,7 +162,7 @@ Marketing must not claim that Atlas lacks ownership, drift detection, lint or te
 The two ClickHouse-native schema tools closest in spirit. Studied from repositories and
 documentation (no trial run), November 2026 (chkit facts updated 2026-11-13 to beta.16, see
 TOOLS_SURVEY section 14): chkit `0.2.0-beta.11`, housekeeper
-`v0.1.10`. Question asked: could a modular DWH project use one of them instead of modhouse?
+`v0.1.10`. Question asked: could a modular DWH project use one of them instead of ModHouse?
 
 ### Facts
 
@@ -187,7 +187,7 @@ TOOLS_SURVEY section 14): chkit `0.2.0-beta.11`, housekeeper
 | Concurrency lock | since 2026-11-11 (#716): claim rows in the journal, read back through `clusterAllReplicas`, heartbeat, validity checked before every request, `--break-lock` | no |
 | Extras | codegen of TS types / Zod / Pydantic; some features need ObsessionDB cloud (managed backfills, engine rewriting) | SQL formatter, parser |
 
-### Using one of them instead of modhouse
+### Using one of them instead of ModHouse
 
 Lost:
 
@@ -206,10 +206,10 @@ Gained: no own tool to maintain; generated migrations for simple changes; chkit'
 apply engine (statement resume, retry / abandon, replica wait, destructive guard), type
 codegen and drift; housekeeper's formatter and `bootstrap`.
 
-Neither can serve as an engine under modhouse: housekeeper's GPL is incompatible with
+Neither can serve as an engine under ModHouse: housekeeper's GPL is incompatible with
 embedding into an Apache-2.0 library, chkit is not a Go library.
 
-**Conclusion:** neither replaces modhouse; four ideas are taken (below).
+**Conclusion:** neither replaces ModHouse; four ideas are taken (below).
 
 ### Ideas taken from chkit
 
@@ -241,7 +241,7 @@ embedding into an Apache-2.0 library, chkit is not a Go library.
 | py-clickhouse-migrator | best-effort lock in a `ReplacingMergeTree` table |
 
 Usually the problem is solved one level up: a single migration job, GitLab
-`resource_group`, GitHub Actions `concurrency`, a Kubernetes Job. modhouse adds a Keeper
+`resource_group`, GitHub Actions `concurrency`, a Kubernetes Job. ModHouse adds a Keeper
 lock, on by default in cluster topology, to serialize deployments when multiple
 container entrypoints can start together (see `DESIGN.md`).
 
@@ -253,7 +253,7 @@ goose is library-first: the core is `goose.Provider` (a `*sql.DB` plus an `fs.FS
 usually `embed`), the `goose` binary is a thin wrapper, and teams with Go migrations are
 expected to build their own binary.
 
-modhouse follows the same layering — the CLI is a thin wrapper over the public library —
+ModHouse follows the same layering — the CLI is a thin wrapper over the public library —
 with a different default:
 
 - **CLI / Docker image is the primary way.** Migrations are SQL only, so a released

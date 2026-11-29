@@ -8,7 +8,7 @@ migration is run again from its first statement
 ([POLICY.md](POLICY.md#versioned-migrations)).
 
 The names come from [`examples/shop`](https://github.com/gchernikov/modhouse/tree/main/examples/shop), and a template with a path
-above it is a migration of its history, as it is: the CI of modhouse runs every one of
+above it is a migration of its history, as it is: the CI of ModHouse runs every one of
 them down and up again on each change and compares the result with a fresh install
 (`go test .` checks that the text here is the file). The other blocks illustrate.
 
@@ -53,12 +53,12 @@ ORDER BY id;
 
 ## Distributed tables
 
-A `Distributed` table and its local tables are your design: modhouse adds no rule about
+A `Distributed` table and its local tables are your design: ModHouse adds no rule about
 them, and its probes never write through a `Distributed` table into another database
 (such a table is not probed). Look after by hand:
 
 - **The columns of the two tables.** A column added to the local tables is added to the
-  `Distributed` table too, in the same migration. modhouse does not compare them: an
+  `Distributed` table too, in the same migration. ModHouse does not compare them: an
   `ALIAS` only on the `Distributed` table, a subset of columns or a wider type are valid.
 - **Pending inserts before a column is dropped or changed.** Inserts waiting in the queue
   of the `Distributed` table fail with `No such column` after the change (they stay in
@@ -547,7 +547,7 @@ qualify them (`${CH_DB}.customers`).
 
 ## Keep secrets out of SQL
 
-A password substituted from `${CH_PASSWORD}` ends up in the text of the statement. modhouse
+A password substituted from `${CH_PASSWORD}` ends up in the text of the statement. ModHouse
 hides the values of variables in what it writes itself (MODULE_FORMAT.md, "SQL file
 processing"), but the statement also reaches the server, and an error can repeat a cut
 fragment of it. Keep credentials in a **named collection** of the server configuration
@@ -591,7 +591,7 @@ not the secret. The user that runs the migrations needs access to the collection
 ## Refreshable materialized views
 
 Refreshable MVs live on one replica (built in for kind `rmv`): they are created
-without `ON CLUSTER`, on the server modhouse is connected to, one copy in the cluster. An
+without `ON CLUSTER`, on the server ModHouse is connected to, one copy in the cluster. An
 RMV that reads local tables of a sharded cluster needs one copy per shard:
 `replicas: one_per_shard` for it in `objects` of its module.yaml, and a DDL that places it
 so.
@@ -615,7 +615,7 @@ so.
   ```
 - These statements, and `SYSTEM REFRESH VIEW`, only work on the server that has the
   RMV. `SYSTEM REFRESH VIEW` has no `ON CLUSTER`. A migration reaches that server only
-  if modhouse connects to it, e.g. as the first host of `connection.dsn`. Otherwise
+  if ModHouse connects to it, e.g. as the first host of `connection.dsn`. Otherwise
   recreate the RMV: `DROP TABLE IF EXISTS … ON CLUSTER '{cluster}'` removes it wherever
   it is, and `CREATE MATERIALIZED VIEW IF NOT EXISTS …` without `ON CLUSTER` creates it
   on the connected server. An `APPEND` RMV loses no data that way.
@@ -631,7 +631,7 @@ so.
   refreshes are coordinated (once per shard), and a dump of any replica has it; there it
   needs `APPEND` on more than one shard. An RMV in a `Replicated` database of its own
   next to an `Atomic` one (probed in [SERVER_FACTS](../research/SERVER_FACTS.md), "RMVs
-  in a separate `Replicated` database") needs two databases per project, which modhouse
+  in a separate `Replicated` database") needs two databases per project, which ModHouse
   does not support yet.
 
 ## Drop an object
@@ -705,7 +705,7 @@ orchestrator) and alert on a failed deploy rather than letting a migration that 
 the same way run again and again.
 
 **1. Find the run.** The error prints `run: <run_id>`, and `modhouse status` names it
-next to the failed event (`run_id` in `modhouse_versions`). Every statement modhouse
+next to the failed event (`run_id` in `modhouse_versions`). Every statement ModHouse
 sends carries it in its `log_comment`:
 `{"tool":"modhouse","database":"…","run":"…","file":"…","section":"up","statement":3}`.
 A run killed before it recorded anything has no event: on a cluster the next `install`
@@ -762,7 +762,7 @@ ORDER BY file, section, statement, event_time_microseconds
   failed there. `QueryStart` alone still runs, or the server stopped: the outcome is
   unknown.
 - A statement with no row was not run, unless the log has no data: a profile with
-  `log_queries = 0` (modhouse does not force it), no grant on `system.query_log`, a
+  `log_queries = 0` (ModHouse does not force it), no grant on `system.query_log`, a
   host that does not answer, rows older than the TTL of the log.
 - An `ALTER` of a replicated table `ON CLUSTER` is run by one replica of each shard,
   a different one from run to run. The other replicas have no row and still get the

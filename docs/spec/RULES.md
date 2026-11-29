@@ -7,7 +7,7 @@ What a check does, its default level and its parameters are in
 Each check has a section here, with an example: a small project in a `txtar` block (its
 files after `-- <path> --` lines, `base/` the state of the base branch) and, before them, the
 commands as in a terminal: each `$ modhouse …` followed by what it prints on stdout, and
-`[exit N]` when its exit code is not 0. The CI of modhouse runs every example as it is
+`[exit N]` when its exit code is not 0. The CI of ModHouse runs every example as it is
 written (`e2e/examples_e2e_test.go`): in a git repository whose branch `main` holds `base/`
 (or the project itself), on a database of its own (`MODHOUSE_DSN`), on every ClickHouse
 release of the matrix in the topology of its `modhouse.yaml` (single unless it says

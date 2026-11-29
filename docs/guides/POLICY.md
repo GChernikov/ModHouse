@@ -1,7 +1,7 @@
 # Schema policy
 
-Rules for changing a ClickHouse schema managed by modhouse. They are what the checks of
-modhouse assume; a project may add its own (naming, review) on top.
+Rules for changing a ClickHouse schema managed by ModHouse. They are what the checks of
+ModHouse assume; a project may add its own (naming, review) on top.
 
 Reference: [module format](../spec/MODULE_FORMAT.md), [CLI](../spec/CLI.md).
 Templates for hard changes: [MIGRATION_PLAYBOOK.md](MIGRATION_PLAYBOOK.md).
@@ -13,14 +13,14 @@ Templates for hard changes: [MIGRATION_PLAYBOOK.md](MIGRATION_PLAYBOOK.md).
 1. **The repository is the source of truth.** Every environment can be rebuilt from
    `schema/` and reaches the same state by applying the migrations. Nobody changes a
    managed database by hand.
-2. **People write migrations.** modhouse never generates them; it checks that they lead
+2. **People write migrations.** ModHouse never generates them; it checks that they lead
    to `schema/` (`check consistency`).
 3. **Applied migrations do not change.** A fix is a new migration.
 4. **A module owns its objects.** It changes only its own objects and reads only from
    itself and its declared dependencies.
 5. **The SQL is written for production's topology.** On a cluster, every
    environment, including a laptop, runs a cluster (a "cluster of one",
-   [CONFIGURATION.md](CONFIGURATION.md#cluster-of-one)). modhouse never rewrites SQL.
+   [CONFIGURATION.md](CONFIGURATION.md#cluster-of-one)). ModHouse never rewrites SQL.
 
 ## What goes where
 
@@ -100,7 +100,7 @@ that in CI, and the [workflow below](#changing-an-installed-module) keeps it tru
 ## Naming
 
 Without phase folders the path no longer shows what an object is, so let the name
-show it. Recommended (modhouse works without it):
+show it. Recommended (ModHouse works without it):
 
 | Kind | Name | Example |
 |---|---|---|
@@ -154,7 +154,7 @@ without renaming its history.
 Whatever the convention, `lint` refuses names that would break on some machine or
 collide: two objects whose names differ only in case (`Orders`, `orders`: one file on a
 case-insensitive file system), a name a file cannot have (a space, `/`, `:`, a leading
-dot, …), the same name in two folders, and the name of a modhouse state table.
+dot, …), the same name in two folders, and the name of a ModHouse state table.
 
 ## Layers and model checks
 

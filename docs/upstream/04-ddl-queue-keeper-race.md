@@ -2,9 +2,9 @@
 
 Read [README.md](README.md) first. Kind of work: verification. The bug is already fixed
 upstream; the expected outcome is **no PR**, a confirmation run, and a note for
-modhouse.
+ModHouse.
 
-## The problem as modhouse saw it
+## The problem as ModHouse saw it
 
 Probed on 25.5.11 (a cluster of two replicas with Keeper), on 2026-11-11:
 
@@ -25,7 +25,7 @@ Probed on 25.5.11 (a cluster of two replicas with Keeper), on 2026-11-11:
 - **`system.zookeeper` reads were unaffected.** Reading the same nodes through
   `system.zookeeper` never failed in the same runs.
 
-modhouse now reads the queue from `system.zookeeper`, which depends on the format of a
+ModHouse now reads the queue from `system.zookeeper`, which depends on the format of a
 queue entry (version 5: `query:`, `hosts:`, `settings:` with `log_comment`,
 `initial_query_id:`; children `active/<host>` and `finished/<host>`).
 
@@ -89,7 +89,7 @@ A short note to the user:
   numbers per release.
 - **Or** the bug-fix statement, if errors appear on a supported release.
 
-The modhouse side is not part of this task. After the confirmation it may read
+The ModHouse side is not part of this task. After the confirmation it may read
 `system.distributed_ddl_queue` again on releases with the fix (it gives the status per
 host without parsing the entry format), and keep `system.zookeeper` for 25.5 until 25.5
 leaves the matrix.

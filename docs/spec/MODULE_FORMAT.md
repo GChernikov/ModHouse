@@ -113,7 +113,7 @@ exactly **one copy in the cluster**, as `install` creates it. `replicas: one_per
 `objects` of `module.yaml` is for an RMV that reads local tables: one copy on every shard
 (the shard of a replica is the row of `system.clusters` it marks `is_local`), placed so by
 its own DDL (e.g. `ON CLUSTER` of a cluster of one replica per shard). Which of the two
-is the author's design: modhouse does not guess it. In replicated topology (a
+is the author's design: ModHouse does not guess it. In replicated topology (a
 `Replicated` database) every object is on every replica: no placement applies, and an
 RMV is not allowed `on_cluster` (CONFIG.md, "Replicated mode"); an `APPEND` RMV
 refreshes once per shard there.
@@ -135,7 +135,7 @@ into a skipped Kafka table is skipped with it. Tags and placement never define o
   end. Such an object is of kind `other`, an initiator, and goes to the tail of a
   bootstrap. A file without a `CREATE` of its object is an error. `schema refresh` fails
   on a file whose object `system.tables` does not list after it is created (a function,
-  a global object such as a user or a workload): modhouse manages the objects of the
+  a global object such as a user or a workload): ModHouse manages the objects of the
   database.
 - Names that cannot be file names on every file system — a path separator, one of
   `\ : * ? " < > |`, a control character, a space, a leading dot, a file name longer than
@@ -343,7 +343,7 @@ diff of the two canonical texts (`-` schema.lock, `+` live).
 
 ### Aliases
 
-A migration that a migrator used before modhouse applied under another name names it in a
+A migration that a migrator used before ModHouse applied under another name names it in a
 line of its own:
 
 ```sql
@@ -352,9 +352,9 @@ ALTER TABLE ...
 ```
 
 - The name is opaque: one word, compared as is with the names the previous migrator
-  applied (`adopt.previous`, CONFIG.md); modhouse knows nothing of that migrator's format.
+  applied (`adopt.previous`, CONFIG.md); ModHouse knows nothing of that migrator's format.
 - No two migrations of the project share an alias (rule `migration_aliases`): each name
-  of the previous migrator is one migration of modhouse. A migration may have several,
+  of the previous migrator is one migration of ModHouse. A migration may have several,
   one per line: it squashes them (e.g. the baseline that stands for the history of the
   previous migrator before its own dump). It is done only when the previous migrator
   applied all of them; some but not all refuse the adopt.
@@ -413,7 +413,7 @@ Applied to every `.sql` file (schema, migrations) before execution:
      literal inside the `QUERY` of a dictionary (`\'${NAME}\'`) is escaped twice.
      Outside literals and inside `$tag$…$tag$` heredocs the value is inserted as is.
      A password with a quote works as written; a value escaped by hand is escaped again.
-   - Values do not leave modhouse in what it writes:
+   - Values do not leave ModHouse in what it writes:
      - SQL it shows itself (the debug log of the executed statements, the SQL of a
        dry run) is printed from the source, placeholders as written; `--show-values`
        prints the substituted SQL of a dry run. When a value changes how the file
@@ -494,5 +494,5 @@ clause of the statement or `connection.settings`.
 An object name is declared once in the project (rule `unique_object_names`): not by two
 modules, not by two files of a module (in different folders), not in a spelling that
 differs only in case (a case-insensitive file system would mix the files), and not as
-a state table of modhouse. With `naming` in the config, names match the pattern of their
+a state table of ModHouse. With `naming` in the config, names match the pattern of their
 engine, role or kind after the module prefix (rule `naming`; CONFIG.md).

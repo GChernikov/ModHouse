@@ -1,13 +1,13 @@
-# Splitting modhouse into parts
+# Splitting ModHouse into parts
 
-Research of 2026-11-15: could modhouse be split into parts that people use on their own,
+Research of 2026-11-15: could ModHouse be split into parts that people use on their own,
 which split is worth it, and what it costs. Outcome: no split into libraries now; new
 entry points into the one binary, and one internal boundary (`catalog`) that they all
 need. Decisions are in the [roadmap](../ROADMAP.md) (v0.2, Later).
 
 ## The question
 
-The starting proposal split modhouse into three parts:
+The starting proposal split ModHouse into three parts:
 
 1. a module that talks to the ClickHouse server and builds the object model of the
    database (tables, dependencies, chains: everything the checks need);
@@ -18,7 +18,7 @@ The starting proposal split modhouse into three parts:
 
 ## What exists
 
-The three parts exist today as packages under `internal/` (modhouse is a binary only,
+The three parts exist today as packages under `internal/` (ModHouse is a binary only,
 decided 2026-11-14), with import rules enforced by `architecture_test.go`:
 
 | Part | Today |
@@ -55,13 +55,13 @@ It does not replace 2a:
   the history (`ddl.Template`);
 - nothing about `ON CLUSTER`, `Replicated*` paths or a change of topology;
 - no late start of streams: a Kafka table and its MV created in dependency order start
-  consuming on the target before the chain is complete (modhouse creates initiators
+  consuming on the target before the chain is complete (ModHouse creates initiators
   last, DESIGN.md "Order");
 - its minimal `SET` lines may change types on replay (the review's main concern).
 
-Where it helps once merged: an oracle of order to compare modhouse's with on 26.6+, a
+Where it helps once merged: an oracle of order to compare ModHouse's with on 26.6+, a
 backend of the dump of a live database (adopt, 2a), its list of needed settings next to
-the ones modhouse pins.
+the ones ModHouse pins.
 
 ## The candidates and how they would be used
 
@@ -87,7 +87,7 @@ the ones modhouse pins.
 - **Use:** a pre-commit or CI step over a folder of SQL: `ON CLUSTER` in every DDL,
   `IF NOT EXISTS`, no `SET`, no `RENAME` of a table MVs fire on, `ADD INDEX` without
   `MATERIALIZE`, no `[HIDDEN]` passwords.
-- **Reality:** the rules useful without modhouse's layout are `on_cluster`,
+- **Reality:** the rules useful without ModHouse's layout are `on_cluster`,
   `idempotent_ddl`, `no_set`, `hidden_secret`, `materialize_after_add`, partly
   `rename_of_view_source`; the others need modules or a lock. Little competition
   (sqlfluff knows the dialect poorly, Atlas lint for ClickHouse is paid). No separate
@@ -103,7 +103,7 @@ the ones modhouse pins.
   their COMMENT and columns, the impact of a change.
 - **Dependencies:** builds on H15 (layers, `public`, `public_documented`) and reads
   the lock without a server connection.
-- **Verdict:** needed, a command of modhouse (it extends "Impact analysis and lineage
+- **Verdict:** needed, a command of ModHouse (it extends "Impact analysis and lineage
   export" of Later).
 
 ### Own rules as configuration
@@ -126,7 +126,7 @@ the ones modhouse pins.
   diff` of source and target.
 - **Reality:** episodic (a move a year, not a daily task); today `BACKUP` /
   clickhouse-backup (schema and data, no parameters) or `SHOW CREATE` with `sed`, and
-  `--dump-schema` for the order on 26.6+ once merged. modhouse would add placeholders, a
+  `--dump-schema` for the order on 26.6+ once merged. ModHouse would add placeholders, a
   late start of streams (staging that starts reading the production topic is a real
   incident) and the proof by diff: a real pain, a narrow one. Missing besides the
   commands: dump and apply without a project, secrets (`[HIDDEN]` without
@@ -138,9 +138,9 @@ the ones modhouse pins.
 
 ### The test framework (`modtest`) on its own
 
-- **Who:** teams testing MV logic on ClickHouse without modhouse.
+- **Who:** teams testing MV logic on ClickHouse without ModHouse.
 - **Reality:** scenarios depend on installing the schema, cleaning the declared tables
-  and modules; without modhouse something else must install it. dbt tests and pytest
+  and modules; without ModHouse something else must install it. dbt tests and pytest
   cover the need.
 - **Verdict:** not needed.
 
@@ -153,7 +153,7 @@ the ones modhouse pins.
 ### The corpus and the version matrix
 
 - **Who:** ClickHouse maintainers, tool authors.
-- **Reality:** modhouse's own test bench; an idea to offer upstream (with
+- **Reality:** ModHouse's own test bench; an idea to offer upstream (with
   `--dump-schema`), not a product.
 - **Verdict:** not needed as a part.
 

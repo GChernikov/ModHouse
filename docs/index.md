@@ -1,5 +1,5 @@
 ---
-title: modhouse
+title: ModHouse
 template: home.html
 hide: [navigation, toc]
 ---

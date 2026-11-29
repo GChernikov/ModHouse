@@ -1,4 +1,4 @@
-# modhouse — Design
+# ModHouse — Design
 
 Architecture and decisions. Formats are specified in [spec/](spec/); the release plan is
 in [ROADMAP.md](ROADMAP.md).
@@ -14,15 +14,15 @@ in [ROADMAP.md](ROADMAP.md).
 | Go version | 1.26+ (the oldest Go release still supported upstream) |
 | ClickHouse versions | 25.5 and newer (`server.MinVersion`); the tested releases and the rule of the CI matrix: [CONTRIBUTING.md](https://github.com/gchernikov/modhouse/blob/main/CONTRIBUTING.md#supported-clickhouse-versions), whose table a test keeps equal to `server.Tested` |
 | API stability | `v0.x` — the CLI and file formats may change until `v1.0`; stated in README |
-| Public packages | none: modhouse is a binary, every package is under `internal/` (decided 2026-11-14); a Go API is opened later, part by part, when a use needs it ([Public API](#public-api)) |
+| Public packages | none: ModHouse is a binary, every package is under `internal/` (decided 2026-11-14); a Go API is opened later, part by part, when a use needs it ([Public API](#public-api)) |
 | CLI framework | `spf13/cobra` |
-| Migration engine | Own, in `internal/runner` (markers `-- +modhouse up/down`, goose's `-- +goose Up/Down` still read; not `pressly/goose`: research/GOOSE_REMOVAL.md): the statements of the lexer (`sqlfile.Statements`) of a section, one `ExecContext` each, in the order of modhouse's plan (linear order and out-of-order are decided by the plan); the journal event after the last statement (`executed` / `reapply` with the content, `rollback`); on failure a `failed` event whose error names the statement (`statement 2 of 3 (line 14): …`, `down: ` for Down); schema files and repeatables run the same way without an event; no transactions; `rollback` / `reapply` run the applied `content`; per-query ClickHouse settings (`distributed_ddl_output_mode`, `connection.settings`) and the `log_comment` marker in the context; every statement logged at debug level |
+| Migration engine | Own, in `internal/runner` (markers `-- +modhouse up/down`, goose's `-- +goose Up/Down` still read; not `pressly/goose`: research/GOOSE_REMOVAL.md): the statements of the lexer (`sqlfile.Statements`) of a section, one `ExecContext` each, in the order of ModHouse's plan (linear order and out-of-order are decided by the plan); the journal event after the last statement (`executed` / `reapply` with the content, `rollback`); on failure a `failed` event whose error names the statement (`statement 2 of 3 (line 14): …`, `down: ` for Down); schema files and repeatables run the same way without an event; no transactions; `rollback` / `reapply` run the applied `content`; per-query ClickHouse settings (`distributed_ddl_output_mode`, `connection.settings`) and the `log_comment` marker in the context; every statement logged at debug level |
 | Logging | `log/slog`, logger injected by the caller |
 | Configuration | `modhouse.yaml` with `${VAR}` expansion; precedence flags > `MODHOUSE_*` env > file > defaults; the library itself reads no env or files |
 | State tables | own schema, default names `modhouse_versions`, `modhouse_lock`; no compatibility with earlier tools required |
 | Topology | `single` and `cluster` |
 | Layout | no phases: `schema/` flat or in any folders; kind from the server; a folder is a tag of what is below it and, named like a layer, its layer; tags propagate along references; what is special about an object in `objects` of its `module.yaml`; order of a fresh install from `schema.lock` ([Layout without phases](#layout-without-phases), [Order](#order)) |
-| Variables | `${NAME}` from `vars` in config only; substituted by modhouse before the statements are split; `$${` escapes; inside a string literal a value is escaped once per level of literals (H9: a password with a quote); goose ENVSUB is not used (it reads only the process env, blanks undefined variables and expands `$NAME` and `${X:-default}`) |
+| Variables | `${NAME}` from `vars` in config only; substituted by ModHouse before the statements are split; `$${` escapes; inside a string literal a value is escaped once per level of literals (H9: a password with a quote); goose ENVSUB is not used (it reads only the process env, blanks undefined variables and expands `$NAME` and `${X:-default}`) |
 | Migration versions | UTC timestamps (up to 14 digits; shorter numbers for ported migrations), globally unique |
 | Migration order | linear per module: out-of-order pending migration → `install` fails (`--allow-out-of-order` for dev); `migration_order` rule in CI; the errors name the version to exceed, the author renames the file |
 | Section markers | `-- +modhouse up` / `down`, optional (a file without them is all Up); `+goose` still read, not mixed in one file; a malformed marker is a project error (MODULE_FORMAT, "SQL file processing") |
@@ -41,11 +41,11 @@ in [ROADMAP.md](ROADMAP.md).
 | `.inner*` tables | excluded from consistency, `diff`, `verify` extras |
 | Rollback scope | `rollback --to V`: every version newer than V in every module, newest first, V kept (as `goose down-to`, symmetric with `install --to`); `--module` adds the modules that depend on the selected ones |
 | Module selection | `--module` list, may be built from env (empty items ignored) — v0.1; `module_sets` — v0.2 |
-| First adoption | inside the repository of an existing service (`dwh/`), flow unchanged; modhouse makes no assumption about where modules live |
+| First adoption | inside the repository of an existing service (`dwh/`), flow unchanged; ModHouse makes no assumption about where modules live |
 | Edited applied migration | error (checksum mismatch); `install` refuses |
 | Version history | append-only event journal (`action`: bootstrap, adopt, executed, failed, rollback, reapply); state derived from the latest event; applied content stored for Down |
 | Adopt safety | live objects compared with committed `schema.lock` (canonical DDL, [Comparison](#comparison)); a mismatch is shown as a diff |
-| Partial failure | `failed` event; re-run from the first statement; statements must be idempotent (`idempotent_ddl` extended to ALTER ADD/DROP); on a cluster a statement is done only when all hosts executed it (`distributed_ddl_output_mode = 'throw'`, timeout = failure); no rollback of a run: a failed deploy goes forward, read back from the server by the `run_id` in the marker of every statement (guides/MIGRATION_PLAYBOOK.md, "If a deploy fails"), not by a report or a table of statements of modhouse |
+| Partial failure | `failed` event; re-run from the first statement; statements must be idempotent (`idempotent_ddl` extended to ALTER ADD/DROP); on a cluster a statement is done only when all hosts executed it (`distributed_ddl_output_mode = 'throw'`, timeout = failure); no rollback of a run: a failed deploy goes forward, read back from the server by the `run_id` in the marker of every statement (guides/MIGRATION_PLAYBOOK.md, "If a deploy fails"), not by a report or a table of statements of ModHouse |
 | Migration-only module | fresh install executes all migrations |
 | Implementation | clean implementation from the spec; no code copied from the previous migrator |
 | JSON checks in tests | over the ClickHouse HTTP interface (`connection.http_url`) |
@@ -106,7 +106,7 @@ Guards:
 - **Unmanaged schema guard:** no state tables but `schema/` objects already exist →
   `install` refuses and suggests `adopt`.
 - **Drift gate (v0.2):** before applying, `install` compares installed modules with the
-  schema fingerprint recorded after the last successful modhouse operation; differences stop the install (`--allow-drift` to override).
+  schema fingerprint recorded after the last successful ModHouse operation; differences stop the install (`--allow-drift` to override).
 - **Verify after install / adopt** (`--no-verify` to skip).
 
 ### Topology
@@ -250,7 +250,7 @@ Every hard-coded guess of the current code, with the stage that removes it, is l
 
 ### Principle
 
-Every fact modhouse needs about the server or the data model is, in this
+Every fact ModHouse needs about the server or the data model is, in this
 order of preference:
 
 1. **asked from the server** — catalog, engines, dependencies, macros, clusters,
@@ -288,7 +288,7 @@ missing grants, unknown macro) is detected before anything is applied.
   `log_query_views` off, `asterisk_include_*` on; MergeTree defaults of the server:
   a default codec picked with a seed) and
   `docker/eager` (the same, and `dictionaries_lazy_load = 0`); CI: `odd` on 25.5
-  cluster, `eager` on 26.10 single. What modhouse reads is pinned (display settings on
+  cluster, `eager` on 26.10 single. What ModHouse reads is pinned (display settings on
   every read of DDL, logging on its probes, `data_type_default_nullable = 0` on the state
   tables) or dropped (the implicit indexes the server prints, H10); what `CREATE` does is
   the environment's, the same on every install against it — except that `ALTER ADD /
@@ -445,7 +445,7 @@ an RMV whose watermark is time-based must tolerate an empty first refresh; rows 
 migration inserts (reference data, a backfill) are not in a fresh install, which runs no
 migration — reference data belongs in `schema/` as a view over `VALUES` (found by the data step of the
 corpus, H13b: Plausible's journal of its own migrator); databases
-with a replicating engine (`MaterializedPostgreSQL`, `MaterializedMySQL`) — modhouse
+with a replicating engine (`MaterializedPostgreSQL`, `MaterializedMySQL`) — ModHouse
 does not create the database; **upgrades**: order C holds for a fresh install (and for
 the objects a run creates); a hand-written migration that creates an initiator before
 the trigger that should see its data is the author's responsibility: the order of
@@ -457,10 +457,10 @@ it starts with the first of its views in the tail, and the views created after i
 what it read (on 25.5 a view created 0.5 s after the first got nothing of 100 000
 rows); a view is never created before its source. Rule `one_view_per_stream` refuses it
 with the advice of the playbook (one view into a table, the others attached to that
-table). Considered: a *gate* — a modhouse view on the source whose target is dropped,
+table). Considered: a *gate* — a ModHouse view on the source whose target is dropped,
 which holds the stream until every view exists (the server reads no stream while one
 of its views lacks its target; verified on 25.5 – 26.10) — no schema change, but a
-temporary object of modhouse in the user's database, left holding the stream by a run
+temporary object of ModHouse in the user's database, left holding the stream by a run
 that stops between; v0.2 if a schema cannot take the fan-out table.
 
 **Proof** (H13a, `flow_integration_test.go`): a backlog of JSONEachRow files waits in a
@@ -578,7 +578,7 @@ placeholder):
 
 ### Unknown object kinds
 
-Any `CREATE` modhouse does not model is an opaque
+Any `CREATE` ModHouse does not model is an opaque
 object (ordered, verified for presence where the server lists it, an initiator unless
 proven passive) instead of a rejection — `WINDOW VIEW` and `LIVE VIEW` included:
 experimental, gone in 26.10, where the parser instead knows `MASKING POLICY`,
@@ -617,7 +617,7 @@ of scope until v0.2 (several projects meanwhile).
   node: not ordered, its existence checked before applying;
 - **collisions refused by `lint`:** the same name twice in a namespace (across
   modules and folders; `unique_object_names`), names differing only in case
-  (case-insensitive file systems), a schema object named like a modhouse state table;
+  (case-insensitive file systems), a schema object named like a ModHouse state table;
 - **names that cannot be file names** (`/`, `:`, spaces, a leading dot, longer than
   255 bytes) are refused by `lint` with a clear message (percent-encoding the stem
   comes in v0.2);
@@ -683,15 +683,15 @@ Verified on 24.8 / 25.3 / 25.8 / 26.10 ([SERVER_FACTS.md](research/SERVER_FACTS.
   `NOT NULL` under `ON CLUSTER` became Nullable before 26.6): on such a profile replayed
   migrations and a fresh install differ, which `check consistency` names a fact of the
   server. An `ALTER ON CLUSTER` of a `Replicated*` table runs on one replica per shard:
-  modhouse waits for all (`alter_sync = 2`; mutations stay asynchronous: a synchronous one
+  ModHouse waits for all (`alter_sync = 2`; mutations stay asynchronous: a synchronous one
   would hold the distributed DDL queue of the cluster). An MV dropped without `SYNC` and
   created again loses its source edge on 25.5 under load (#86413, Highlight's migrations
-  in the corpus): every `DROP` of modhouse is synchronous
+  in the corpus): every `DROP` of ModHouse is synchronous
   (`database_atomic_wait_for_drop_and_detach_synchronously = 1`). Which secrets
   `SHOW CREATE` hides grows with the releases (26.10: the password of a URL): a literal
   with `[HIDDEN]` matches with each `[HIDDEN]` as any text. 25.5–25.8 print the implicit
   `auto_minmax_index_*` indexes after an `ALTER`, which a `CREATE` refuses: they are
-  dropped from what modhouse reads. A `DROP` with `check_referential_table_dependencies`
+  dropped from what ModHouse reads. A `DROP` with `check_referential_table_dependencies`
   refuses an object a view, an MV or a dictionary depends on: `schema refresh` drops its
   scratch objects in the reverse of the lock order to prove that order.
 
@@ -870,7 +870,7 @@ interfaces are defined next to their consumer and kept minimal.
 
 ### Public API
 
-None yet (decided 2026-11-14): modhouse is used as a binary, and an API published before
+None yet (decided 2026-11-14): ModHouse is used as a binary, and an API published before
 its users is an API frozen before it is understood. Moving a package out of `internal/`
 later breaks no one; hiding a published one does. When a use needs Go, a thin public
 package in front of `internal/engine` (own types, the engine behind them) is opened, in
@@ -899,13 +899,13 @@ The checks split by who runs them and why (decided 2026-11-08, H12):
 
 | Zone | Who runs it | What it checks | Commands |
 |---|---|---|---|
-| **1. Library CI** | this repository | modhouse against ClickHouse across many schemas: unit, integration, fault, cross-version, the server-config matrix, mutation tests, the corpus | `go run ./internal/ci` (`make ci-library`; jobs `library: …`) |
+| **1. Library CI** | this repository | ModHouse against ClickHouse across many schemas: unit, integration, fault, cross-version, the server-config matrix, mutation tests, the corpus | `go run ./internal/ci` (`make ci-library`; jobs `library: …`) |
 | **2. Project CI** | every pull request of a project | its migrations and data model | `modhouse check --base-ref REF` |
 | **3. Before a deploy, on production** | the deploy of a project | read-only: what will change, what is there | `plan` / `plan --adopt`, `test --no-scenarios`, `verify` |
 
 **The rule of the boundary:** a check that depends on the user's schema belongs to zone
-2 or 3; a check of modhouse against the server across schemas belongs to zone 1. Zone 1
-never needs a user's schema; zones 2 and 3 never test modhouse itself.
+2 or 3; a check of ModHouse against the server across schemas belongs to zone 1. Zone 1
+never needs a user's schema; zones 2 and 3 never test ModHouse itself.
 
 **`modhouse check`** runs zone 2 in one command, in order: `lint --base-ref`, `check
 consistency` (the proof `schema refresh` ends with: CI does not rely on the author
@@ -940,6 +940,6 @@ corpus met it: umami on 26.8).
 Results in the consuming repository: the JSON document is the one machine format; a
 pipeline turns its `messages` into GitLab Code Quality or GitHub annotations with `jq`
 (TESTING.md, "Findings in the merge request"). Formats of their own (JUnit, Code
-Quality, GitHub) and a markdown plan are v0.2 (ROADMAP, M5). modhouse needs no CI tokens. Cluster-topology projects use a
+Quality, GitHub) and a markdown plan are v0.2 (ROADMAP, M5). ModHouse needs no CI tokens. Cluster-topology projects use a
 "cluster of one" ClickHouse with macros and embedded Keeper in CI; `modhouse init` and
 the examples ship this config.

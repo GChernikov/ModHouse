@@ -1,6 +1,6 @@
 # Testing a project
 
-What modhouse checks, how to write contracts and scenarios, and how to wire it all into
+What ModHouse checks, how to write contracts and scenarios, and how to wire it all into
 CI. The full format is in [spec/TESTS_FORMAT.md](../spec/TESTS_FORMAT.md).
 
 ---
@@ -19,7 +19,7 @@ The checks run in two places: on every pull request against a disposable ClickHo
 ([CI pipeline](#ci-pipeline): `modhouse check`), and before a deploy against the target
 environment, read-only ([Before a deploy](#before-a-deploy)).
 
-`test` reads no modhouse state. It can also test a schema created by another tool, and
+`test` reads no ModHouse state. It can also test a schema created by another tool, and
 with `--no-scenarios` it is read-only and safe on any database, e.g. after a
 production deploy.
 
@@ -70,7 +70,7 @@ request of the schema that breaks a query of billing fails, before billing break
 production.
 
 How the folder comes in is yours: a git submodule (`git submodule add <url>
-consumers/billing`, CI checks out with submodules), a subtree, a copy by CI. modhouse
+consumers/billing`, CI checks out with submodules), a subtree, a copy by CI. ModHouse
 follows the symlink inside the repository only, and a symlink to nothing — a submodule
 not checked out — fails `lint` and `test` with that reason instead of testing nothing:
 every job that runs them, the one of a deploy with `test --no-scenarios` included,
@@ -103,7 +103,7 @@ production. A `.sql` file is executed, statement by statement. A column the tabl
 not have fails the load: a typo never silently drops data.
 
 Each query of `expect/` is a case. The server prints its result as CSV with a header,
-and modhouse compares the text with the `.csv` next to it:
+and ModHouse compares the text with the `.csv` next to it:
 
 ```csv
 "id","customer_name","country","status"
@@ -128,7 +128,7 @@ never truncated. Scenarios run over the HTTP interface, so they need
 Tips:
 
 - Always `ORDER BY`: rows are compared by position.
-- The output is fixed by modhouse (TESTS_FORMAT.md, "Output"), so a result reads the
+- The output is fixed by ModHouse (TESTS_FORMAT.md, "Output"), so a result reads the
   same on every ClickHouse release. What still differs between releases you settle in
   the query: `-Merge` or `finalizeAggregation` for aggregate states, `round` for floats,
   `hex` for binary strings, `arraySort` for `groupArray`.
@@ -221,14 +221,14 @@ The CI of a pull request for GitHub
 ([`schema.yml`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/.github/workflows/schema.yml): ClickHouse from the
 project's compose file) and GitLab
 ([`.gitlab-ci.yml`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/.gitlab-ci.yml): ClickHouse as a service) is in
-[`examples/starter`](https://github.com/gchernikov/modhouse/tree/main/examples/starter), whose walkthrough the CI of modhouse runs.
+[`examples/starter`](https://github.com/gchernikov/modhouse/tree/main/examples/starter), whose walkthrough the CI of ModHouse runs.
 Its `modhouse.yaml` takes everything that differs between environments from the
 environment: `MODHOUSE_DSN`, `test_environment: "${MODHOUSE_TEST_ENVIRONMENT}"`, the
 HTTP endpoint of the scenarios.
 
 ### Findings in the merge request
 
-modhouse writes text and its JSON document (CLI.md, "Output"); `--report json=PATH`
+ModHouse writes text and its JSON document (CLI.md, "Output"); `--report json=PATH`
 writes the document on a failure too. Its `messages` carry the level, code, file and
 line of every finding, which `jq` turns into the formats a CI shows on the lines of a
 change: [`ci/codequality.jq`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/ci/codequality.jq) (GitLab Code
@@ -261,6 +261,6 @@ modhouse test --no-scenarios  # smoke, contracts, module dependencies; no data t
 
 ## Assertions beyond the formats
 
-modhouse is a binary with no Go API yet: assertions go into scenarios
+ModHouse is a binary with no Go API yet: assertions go into scenarios
 ([TESTS_FORMAT](../spec/TESTS_FORMAT.md)), whose checks are SQL queries with expected
 rows. A tool of your own can read the results with `--format json`.

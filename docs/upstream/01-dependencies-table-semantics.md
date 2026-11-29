@@ -47,7 +47,7 @@ Tools that need to know what an insert triggers:
 - data lineage;
 - "is it safe to drop / change this table".
 
-modhouse reads the column into the `fires_on` edges of an MV (Go,
+ModHouse reads the column into the `fires_on` edges of an MV (Go,
 `internal/ddl/catalog.go` `FiresOn` and `internal/ddl/graph.go` `ReadGraph`). It does
 not filter by the engine of the dependent: every name in the array becomes "this object
 fires on that table". The edges are used for:
@@ -58,7 +58,7 @@ fires on that table". The edges are used for:
   is reported even when its DDL is equal.
 - **Rule `one_view_per_stream`.** A streaming table (Kafka, FileLog, S3Queue, …) starts
   consuming as soon as its *first* view is ready, so later views miss what was read.
-  modhouse refuses a stream with more than one view and counts the views from these
+  ModHouse refuses a stream with more than one view and counts the views from these
   edges.
 
 ### What PR #92472 changes
@@ -75,7 +75,7 @@ PR #92472 "Show views in dependencies in `system.tables`" (open, AI review appro
 - **Its test `03760_view_in_system_tables` expects** `['mview1','view1','view2']` on a
   source table, which mixes an MV and plain views in one array.
 
-After it, a consumer cannot tell from the column which dependents fire. For modhouse
+After it, a consumer cannot tell from the column which dependents fire. For ModHouse
 concretely:
 
 - **False `fires_on` edges for plain views.** A plain view over a Kafka table would
@@ -83,14 +83,14 @@ concretely:
 - **Locks no longer match across releases.** A lock written on 26.10 does not match on
   the first release with the PR (every plain view gains `fires_on` edges).
 
-The extra edges themselves are welcome: view → table is one of the gaps modhouse fills
+The extra edges themselves are welcome: view → table is one of the gaps ModHouse fills
 with probes today. The problem is only that they share a column that had a narrower
 meaning.
 
 The PR's changelog category is "Improvement", which does not flag a change of meaning of
-an existing column. modhouse filters by engine on its side since 2026-11-11 (`fires_on`
+an existing column. ModHouse filters by engine on its side since 2026-11-11 (`fires_on`
 only from dependents with engine `MaterializedView`, `internal/ddl/catalog.go`
-`firesOn`), so the PR no longer breaks modhouse. The comment is for the other consumers
+`firesOn`), so the PR no longer breaks ModHouse. The comment is for the other consumers
 of the column; it asks for the least: a changelog note. The approved text is in
 [drafts/01-92472-review-comment.md](drafts/01-92472-review-comment.md).
 
@@ -137,7 +137,7 @@ Evidence to include:
 - the use case: tools need "what does an insert into this table fire", and
   `getDependentViews` is exactly that set.
 
-Do not mention modhouse: it no longer depends on the outcome.
+Do not mention ModHouse: it no longer depends on the outcome.
 
 ## Step B: RFC issue, a typed dependency table
 
@@ -187,7 +187,7 @@ The issue must also cover:
 - **Grants.** On master the `dependencies_*` arrays are filtered by grants
   (`StorageSystemTables.cpp`, test `05055_…`). The new table should do the same, and
   document that a missing edge may be a missing grant.
-- **Not tracked today**, said explicitly (SERVER_FACTS of modhouse, from
+- **Not tracked today**, said explicitly (SERVER_FACTS of ModHouse, from
   `DDLDependencyVisitor.cpp`):
   - `Merge` / `merge()`;
   - RMV `DEPENDS ON` in the referential graph;

@@ -1,7 +1,7 @@
 # Tools survey: ordering, comparison, clusters, env values
 
 How other tools that manage ClickHouse schemas, or have to recreate ClickHouse objects, deal
-with the problems where modhouse is fragile today: alphabetical order inside a phase, hashing
+with the problems where ModHouse is fragile today: alphabetical order inside a phase, hashing
 `SHOW CREATE` text, regex-parsing `EXPLAIN QUERY TREE` for dependencies, closed lists of object
 kinds and "external" engines, regex stripping of database prefixes, and reverse substitution of
 `${VAR}` values.
@@ -143,7 +143,7 @@ server stores, including access entities, UDFs and named collections.
 **Kinds.** Anything `system.tables` returns, plus RBAC, configs and named collections as
 separate restore steps [src: flags of `Restore()`].
 
-**Takeaway.** An engine-priority list plus retry works for a backup tool, but modhouse already
+**Takeaway.** An engine-priority list plus retry works for a backup tool, but ModHouse already
 has this fragility: a closed regex list of engines.
 
 ---
@@ -314,7 +314,7 @@ named collections or RBAC in the core model [inf: not found in `core/src`].
 - Names inside a kind are `sort.Strings` ordered
   ([`pkg/schema/view.go`](https://github.com/Noibu/housekeeper/blob/HEAD/pkg/schema/view.go)).
 - Views and MVs share one bucket, so a view over an MV, or an MV over a view, is ordered
-  alphabetically. **This is modhouse's current problem.**
+  alphabetically. **This is ModHouse's current problem.**
 - The source files are concatenated through `-- housekeeper:import` directives
   ([`compile.go`](https://github.com/Noibu/housekeeper/blob/HEAD/pkg/schema/compile.go)), so
   file order is user-declared.
@@ -347,7 +347,7 @@ roles, grants. No `REFRESH` in the view grammar, so no RMVs.
 
 ## 7. clickhouse-migrations (zifter, Python)
 
-Not on the original list, but the closest in spirit to modhouse's `dump` and `refresh`.
+Not on the original list, but the closest in spirit to ModHouse's `dump` and `refresh`.
 
 **Ordering of a dump [src].**
 [`schema_dump.py`](https://github.com/zifter/clickhouse-migrations/blob/HEAD/src/clickhouse_migrations/schema_dump.py)
@@ -394,7 +394,7 @@ reports cycles as errors:
 ## 7a. clickhouse-migrations (VVVi, npm)
 
 A different project under the same name (TypeScript, npm `clickhouse-migrations`). A plain
-migrator; listed for two details modhouse lacks. All facts are from the README [docs].
+migrator; listed for two details ModHouse lacks. All facts are from the README [docs].
 
 - Numbered files (`1_init.sql`), applied in order; a `_migrations` table with checksums; an
   applied file may not change.
@@ -675,7 +675,7 @@ diff-only: no apply, state or lock.
 **Plain runners [src]** (sections 7, 7a, 12).
 - **zifter's Keeper lock** is opt-in.
   - It takes over a stale lock by a non-strict `DELETE` and a new insert: the race of
-    modhouse's `TestStaleLockRace`.
+    ModHouse's `TestStaleLockRace`.
   - Its heartbeat keeps the migration running when the lock is lost ("a half-applied
     migration is worse than a loud log line").
   - Its logs show the raw text with placeholders, never substituted values
@@ -714,21 +714,21 @@ diff-only: no apply, state or lock.
   - sync classifies MVs and dictionaries as tables, and dump is in `system.tables` order;
   - no ClickHouse SQL-review rules.
 
-**Where modhouse stands.**
+**Where ModHouse stands.**
 - **Plain runners and general-purpose tools.** They put `ON CLUSTER` on their own table
   only. They have no lock or an unsound one, and no object order.
 - **zifter** is the closest in spirit (scratch-database diff, KeeperMap lock, offline
   validation, a wide version matrix). Its lock is unsound in the takeover and when lost.
 - **Declarative tools** (Atlas, chkit, housekeeper, chschema, Ptah) generate migrations from
-  a desired state. modhouse goes the other way: human migrations, proven equal to the
+  a desired state. ModHouse goes the other way: human migrations, proven equal to the
   schema files.
-- **Only in modhouse:**
+- **Only in ModHouse:**
   - the consistency proof;
   - order by data flow (trigger / initiator);
   - probes on a live server (first refresh, dictionary load, data flow);
   - modules with ownership;
   - a corpus of real schemas.
-- **Missing in modhouse:**
+- **Missing in ModHouse:**
   - generation from a diff (by design);
   - the outcome of a killed long statement;
   - a destructive-change guard (v0.2).
@@ -748,13 +748,13 @@ The rest is in ROADMAP v0.2 ("From the tools survey of 2026-11-13").
 
 ---
 
-## Feature comparison: modhouse and the two clickhouse-migrations
+## Feature comparison: ModHouse and the two clickhouse-migrations
 
-★ marks a feature essential to modhouse (its reason to exist). ✓ present · ~ partial or
+★ marks a feature essential to ModHouse (its reason to exist). ✓ present · ~ partial or
 assembled by hand · ✗ absent. zifter and VVVi columns from their READMEs; zifter's dump,
 diff and substitution also checked in source. State of 2026-11-05.
 
-| Feature | ★ | modhouse | zifter (Python) | VVVi (npm) |
+| Feature | ★ | ModHouse | zifter (Python) | VVVi (npm) |
 |---|---|---|---|---|
 | Modules: `depends_on`, prefixes, ownership | ★ | ✓ | ✗ one flat folder | ✗ |
 | Versioned migrations, journal, re-run after failure | ★ | ✓ event journal | ✓ `schema_versions`, md5; a failed migration stays `pending` | ✓ `_migrations`, checksum |
@@ -779,9 +779,9 @@ diff and substitution also checked in source. State of 2026-11-05.
 
 Conclusions:
 
-- **zifter is the closest tool to modhouse:** migrations, a text snapshot and a dump ordered by
+- **zifter is the closest tool to ModHouse:** migrations, a text snapshot and a dump ordered by
   the graph. For a one-module project "`dump` + `baseline` + `dump --check` in CI" gives about
-  two thirds of modhouse. Missing: modules and ownership, tests, `verify`, comparison on adopt,
+  two thirds of ModHouse. Missing: modules and ownership, tests, `verify`, comparison on adopt,
   waiting for DDL on every host.
 - **Worth taking:** CI over every supported LTS (H9); destructive statements commented out
   until an explicit flag (v0.2, with drift); VVVi's `SET` semantics — the last assignment
@@ -828,7 +828,7 @@ Conclusions:
 
 ---
 
-## Lessons for modhouse
+## Lessons for ModHouse
 
 ### (a) Correct object order once, without manual `depends_on`
 
@@ -849,13 +849,13 @@ Conclusions:
 
    chkit (~370 lines TS) and clickhouse-migrations (Python) show this is tractable without a
    full grammar. Treat unknown references as "external" rather than errors.
-3. **Cross-check against the server after a scratch install.** modhouse already installs into a
+3. **Cross-check against the server after a scratch install.** ModHouse already installs into a
    scratch DB (`InstallScratch`). After the install, read `system.tables`
    (`dependencies_*`, `loading_dependencies_*`) and assert that every edge the server reports is
    honoured by the computed order. Disagreement is a bug report, not a silent reorder. This uses
    the server's truth where it exists (24.1+) without depending on it.
 4. **Persist the derived order once (optional).** Atlas's `inspect | split` writes
-   `atlas:import` lines generated from the graph. modhouse could record the computed order or
+   `atlas:import` lines generated from the graph. ModHouse could record the computed order or
    edges in `schema.lock` (e.g. `after: [...]` per object), so that review shows order changes
    and install does not need to recompute them on every run. That is "derive once", not
    "declare manually".
@@ -880,7 +880,7 @@ Conclusions:
      (implicit defaults, `INTERVAL` → `toInterval*`, added `SETTINGS index_granularity`).
    - **Scratch replay (Atlas, clickhouse-migrations):** apply the desired files to a scratch
      database *on the same server or version* and compare the scratch `SHOW CREATE` (or
-     structured fields) with the target. Both sides then carry the same server rewrites. modhouse
+     structured fields) with the target. Both sides then carry the same server rewrites. ModHouse
      already has scratch install; reusing it for `verify` and `adopt` instead of a
      lock-file-only hash is the main technique to adopt. The lock can stay as an offline cache,
      keyed by server major version.
@@ -938,7 +938,7 @@ Conclusions:
 - `system.table_engines` capability columns differ between versions. Check them before using
   them for classification.
 - How stable `formatQuery` output is across major versions is not documented. It removes
-  whitespace and quoting differences, but modhouse should test it on the LTS versions it
+  whitespace and quoting differences, but ModHouse should test it on the LTS versions it
   supports.
 
 ---

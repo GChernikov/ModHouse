@@ -1,8 +1,8 @@
-# Moving an existing database to modhouse
+# Moving an existing database to ModHouse
 
-How to put a running ClickHouse schema under modhouse, whether nobody manages it today or
+How to put a running ClickHouse schema under ModHouse, whether nobody manages it today or
 another migration tool does. The idea: describe the schema as modules, prove that a
-fresh install reproduces it, then let modhouse **adopt** each environment. Adopting
+fresh install reproduces it, then let ModHouse **adopt** each environment. Adopting
 records the state without changing a single object.
 
 ---
@@ -48,7 +48,7 @@ modhouse schema dump --module reports                            # prefix report
   write the placeholder there (`lint` refuses `'[HIDDEN]'`). Values of variables
   (broker lists, topic prefixes) are written as they are on the server: put the
   placeholders into the files once, then `schema refresh` keeps them.
-- Objects of other modules (their `schema/`), modhouse's state tables and `.inner*`
+- Objects of other modules (their `schema/`), ModHouse's state tables and `.inner*`
   tables are skipped. Tables of the old migrator are not: exclude them with `--objects`.
 - Files land in `schema/<object>.sql`; move them into folders as you like (folders do
   not change the order). `schema.lock` records what each object references, and an
@@ -115,14 +115,14 @@ The steps above hold. In addition:
 2. **Align `schema/` with production at X** (steps 2–3).
 3. **Guard with a precondition** on the old tool's version table (above). An
    environment that is behind X refuses adoption instead of being recorded wrongly.
-4. **Keep the old table** as history. modhouse never changes, truncates or drops tables
+4. **Keep the old table** as history. ModHouse never changes, truncates or drops tables
    that no module declares (`schema dump` and `diff` do read them; exclude it there).
 5. **Port, don't replay.** The old migrations are not copied: `schema/` already
-   contains their result. New changes are modhouse migrations. Logic that the old tool
+   contains their result. New changes are ModHouse migrations. Logic that the old tool
    computed at run time becomes `vars`, e.g. a `CLUSTER_HOST_COUNT` variable for an
    `insert_quorum` that was computed from the host list.
 6. **Admin endpoints.** Tools that apply or roll back migrations through an HTTP API
-   or console can call modhouse instead:
+   or console can call ModHouse instead:
    - list → `modhouse status --format json`
    - up → `modhouse install`
    - down → `modhouse rollback` (the latest applied migration) or `modhouse rollback --to
@@ -130,7 +130,7 @@ The steps above hold. In addition:
      revert passes the one applied before it, from `status --format json`)
 
    Rollback needs `allow_rollback: true` and migrations with a Down section. The old
-   tool's migrations are not in modhouse, so they cannot be rolled back through it.
+   tool's migrations are not in ModHouse, so they cannot be rolled back through it.
 7. Remove the old tool after every environment has been adopted.
 
 ### Without a freeze: a migration for each of the old tool's
@@ -138,14 +138,14 @@ The steps above hold. In addition:
 When the old tool keeps getting migrations while the environments switch one by one, or
 the environments are at different versions of it, mirror it instead of freezing it:
 
-1. The old tool's history before some base (a squashed dump, an archive) is one modhouse
+1. The old tool's history before some base (a squashed dump, an archive) is one ModHouse
    migration, the first of its module, with every name of that history as an alias:
    it is done only where the old tool applied all of them.
-2. Every migration of the old tool after the base is one modhouse migration, in the same
+2. Every migration of the old tool after the base is one ModHouse migration, in the same
    order within a module, its name in the old tool as alias:
    `-- +modhouse alias <name>` (MODULE_FORMAT.md, "Aliases"); a new migration of the old
-   tool gets its modhouse twin in the same change. A check in the repository that every
-   migration of the old tool has exactly one alias keeps them paired: modhouse does not
+   tool gets its ModHouse twin in the same change. A check in the repository that every
+   migration of the old tool has exactly one alias keeps them paired: ModHouse does not
    read the old tool's files.
 3. `adopt.previous` lists what the old tool applied:
 
@@ -172,19 +172,19 @@ the environments are at different versions of it, mirror it instead of freezing 
    On a cluster whose history is sharded, read the `Distributed` table: one host holds
    only its part.
 
-   On the first `install` of an environment modhouse records the migrations the old tool
+   On the first `install` of an environment ModHouse records the migrations the old tool
    applied, executes the others and compares the result with `schema.lock` (CLI.md,
    "adopt"). It refuses before any change when the old tool applied a migration that has
    no twin or left a gap.
 4. Ship the switch in a release without new migrations: the environments it reaches are
    at the head, and the comparison runs before anything is changed.
-5. Once modhouse ran on an environment, the old tool must not: it does not see what
-   modhouse executed. The migrations ported with their Down sections roll back through
-   modhouse, the old tool's included.
+5. Once ModHouse ran on an environment, the old tool must not: it does not see what
+   ModHouse executed. The migrations ported with their Down sections roll back through
+   ModHouse, the old tool's included.
 
 ### From goose or a goose-based layout
 
-modhouse reads goose's markers (`-- +goose Up`, `-- +goose Down`,
+ModHouse reads goose's markers (`-- +goose Up`, `-- +goose Down`,
 `StatementBegin/End`) unchanged, so the files keep their checksums; new migrations use
 `-- +modhouse up` / `down`. State, order, variables and commands differ.
 [FROM_GOOSE.md](FROM_GOOSE.md) maps them. In short:
@@ -193,8 +193,8 @@ modhouse reads goose's markers (`-- +goose Up`, `-- +goose Down`,
   `-- +goose ENVSUB ON` is ignored; only `${UPPER_CASE}` is substituted.
 - Versions are numbers of up to 14 digits, unique across the project; new ones are
   timestamps.
-- modhouse does not read `goose_db_version`. Adopt as above.
-- Migrations run in modhouse's plan order: modules by dependency, linear history per
+- ModHouse does not read `goose_db_version`. Adopt as above.
+- Migrations run in ModHouse's plan order: modules by dependency, linear history per
   module (`--allow-out-of-order` for development databases only).
 
 If the project already has `schema/` next to its migrations, check it against

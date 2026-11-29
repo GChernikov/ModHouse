@@ -20,7 +20,7 @@ SELECT * FROM t1;
 | release | edge in `system.tables.dependencies_table` after the rename | (a) reaches `t1` | (b) reaches `t1` |
 |---|---|---|---|
 | 25.5, 26.3 LTS, 26.4 | stays on the name `s` | no | **yes** |
-| 26.5 – head (26.10 probed by modhouse, 26.5 / 26.8 / 26.9 in #124177) | moves to `s_old` | **no, silently** | no |
+| 26.5 – head (26.10 probed by ModHouse, 26.5 / 26.8 / 26.9 in #124177) | moves to `s_old` | **no, silently** | no |
 
 From 26.5 on, the state is inconsistent:
 
@@ -94,7 +94,7 @@ from either table.
   `REPLACE` and system-log rotation bind the edge to the name; only plain `RENAME`
   moves it.
 
-modhouse refuses `RENAME` of an MV source in migrations (rule `rename_of_view_source`),
+ModHouse refuses `RENAME` of an MV source in migrations (rule `rename_of_view_source`),
 but ClickHouse users at large do not have that rule.
 
 ## Phase 0: review the statement

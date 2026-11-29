@@ -1,6 +1,6 @@
 # Layers and model checks of a DWH
 
-Research and decisions of 2026-11-15: how DWHs split their models by name, what modhouse
+Research and decisions of 2026-11-15: how DWHs split their models by name, what ModHouse
 checks of it in v0.1 (stage H15 of the [roadmap](../ROADMAP.md)), and what is left for
 later.
 
@@ -10,7 +10,7 @@ Rule `naming` checks names against the kind of an object (`v_`, `mv_`, `dict_`),
 role (`raw_`, a stream) and its engine. A name alone is cosmetics. What keeps a DWH from
 sprawling is the promise a name makes — this object is in this layer, has this role, has
 this shape — checked in CI: a mart that reads raw, a fact that reads a mart, an
-aggregate written into a plain MergeTree. modhouse already has what such checks need: the
+aggregate written into a plain MergeTree. ModHouse already has what such checks need: the
 object graph of `schema.lock` (references, `fires_on`, `TO`), kinds, engines and roles.
 
 ## Practices
@@ -32,7 +32,7 @@ reads only itself and earlier layers:
   `load_ts`, hash diff), `pit_`, `brg_`.
 
 **By source or domain:** `stg_kafka__orders` (dbt: the source after two underscores),
-`finance__`, `marketing__` — modhouse's module prefix (`reports__`).
+`finance__`, `marketing__` — ModHouse's module prefix (`reports__`).
 
 **By grain and time, usually a suffix:** `_daily`, `_hourly`, `_snapshot`, `_history` /
 `_scd2`, `_latest`, `_v2` (`exchange_rates_history_v3`, `kafka_orders_v1`).
@@ -81,14 +81,14 @@ reference):
   golden case `internal/rules/testdata/layers` reproduces the pitfalls found on a real schema.
 
 Decided with the user on 2026-11-15: layers **by prefix only** (folders and tags later);
-model checks **built in and switched on** by configuration — modhouse is used as a binary,
+model checks **built in and switched on** by configuration — ModHouse is used as a binary,
 configured by `modhouse.yaml` and env (`${VAR}` in the config); the
 `_local` / Distributed pair later.
 
 ### The server is the oracle
 
 The checks follow [the principle](../DESIGN.md#the-server-is-the-oracle): **every fact
-about an object comes from the server, never from modhouse reading SQL.** The rules are
+about an object comes from the server, never from ModHouse reading SQL.** The rules are
 static — they run in `validate` without a database — because they read `schema.lock`,
 and what they use of it was told or confirmed by the server during `schema refresh`
 (scratch install): kind and engine, the edges, the canonical DDL from `formatQuery`.
@@ -288,8 +288,8 @@ need the role prefixes of a standard first (see Later).
   cannot tell them from a mistake ([roadmap](../ROADMAP.md), M0).
 - **Own model checks** as configuration (v0.2 "Own rules"): a query over the catalog of
   the scratch install or a pattern of the SQL, for the checks a project wants and
-  modhouse does not ship.
+  ModHouse does not ship.
 - **Lineage by layers:** a command that draws the graph of `schema.lock` grouped by
   layer (Mermaid / HTML) and answers "what depends on this raw table" (extends "Impact
   analysis and lineage export" of Later).
-- Data freshness and SLAs: out of modhouse (monitoring).
+- Data freshness and SLAs: out of ModHouse (monitoring).

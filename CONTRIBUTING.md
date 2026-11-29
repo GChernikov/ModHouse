@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest in modhouse. The project is in early development; please open an
+Thanks for your interest in ModHouse. The project is in early development; please open an
 issue to discuss a change before sending a large pull request.
 
 ## Ground rules
@@ -10,7 +10,9 @@ issue to discuss a change before sending a large pull request.
   they describe it, in the same pull request. The spec describes behaviour only;
   reasons and history belong in `docs/DESIGN.md`, `docs/ROADMAP.md` and git.
 - No vendor specifics in code: conventions of a particular company are configuration.
-- Migrations are never generated; modhouse analyses and warns.
+- Migrations are never generated; ModHouse analyses and warns.
+- The product is **ModHouse** in prose (pages, headings, descriptions); `modhouse` stays
+  for the wordmark, the binary, commands, file names, paths, URLs and configuration.
 - Package boundaries in [`docs/DESIGN.md`](docs/DESIGN.md#dependency-boundaries) are
   enforced by `architecture_test.go`: a new package goes into a layer there, and
   `go test -update .` redraws the diagram of the layers in DESIGN.md.
@@ -57,7 +59,7 @@ issue to discuss a change before sending a large pull request.
    framework.
 5. Commit messages: imperative mood, short summary line.
 
-CI jobs are named by check zone (DESIGN.md, "Check zones"): `library: …` check modhouse
+CI jobs are named by check zone (DESIGN.md, "Check zones"): `library: …` check ModHouse
 against ClickHouse across schemas, `project: examples` runs a project's CI on the examples.
 Every job of the library calls `go run ./internal/ci` (the environments, the suites,
 the matrix of releases; `go run ./internal/ci` lists its commands); the Makefile has
@@ -101,7 +103,7 @@ support it moves to nightly for one more LTS cycle, then out. The list lives in 
 place, `internal/ci/matrix.go` (the workflows read it through `go run ./internal/ci
 matrix`, `local` runs it); a change updates `server.Tested` / `server.MinVersion`
 (`internal/server/version.go`) with it — `TestTestedIsTheMatrix` fails otherwise — and adds the probes of the new release to
-`docs/research/SERVER_FACTS.md`. modhouse refuses a server older than `MinVersion` and
+`docs/research/SERVER_FACTS.md`. ModHouse refuses a server older than `MinVersion` and
 warns on a release not in `Tested`.
 
 ### The cluster of two shards

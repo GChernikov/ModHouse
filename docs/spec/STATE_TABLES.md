@@ -27,7 +27,7 @@ All state tables live in the connection database. Names are configurable
   of them in replicated topology (a replica may be down there). With a
   quorum, reads use `select_sequential_consistency = 1`, so a run connected to another
   replica sees every quorum write.
-- Every statement modhouse sends (state writes and DDL, user SQL) carries
+- Every statement ModHouse sends (state writes and DDL, user SQL) carries
   `log_comment = {"tool":"modhouse","database":"<db>","run":"<run_id>"[,"file":"<path>"[,"section":"up|down"],"statement":<n>]}`:
   the run (`run_id` of the JSON document, CLI.md) and, for user SQL, the file, the
   section of a migration (none for a schema file) and the number of the statement in
@@ -151,7 +151,7 @@ Derived state (what all commands use):
 - **Cluster: a statement is done only when every host has executed it.** `ON CLUSTER`
   statements (schema files, migrations, state DDL) run with
   `distributed_ddl_output_mode = 'throw'`, set explicitly per query so that a server or
-  profile default (`never_throw`, `null_status_on_timeout`) cannot make modhouse continue
+  profile default (`never_throw`, `null_status_on_timeout`) cannot make ModHouse continue
   while hosts lag (`none` still throws; only the result set is suppressed). Verified by an
   integration test: with a user profile of `never_throw`, a statement failing on another
   host fails the migration. An error on any host or `distributed_ddl_task_timeout` = failure of that
@@ -184,10 +184,10 @@ Derived state (what all commands use):
   `TIMEOUT_EXCEEDED` (159, a mutation) — ClickHouse **keeps executing the task in the
   background**: `unknown` as well. Therefore, in cluster topology, before applying anything (under the
   lock) `install`, `adopt`, `rollback` and `reapply` check the distributed DDL queue
-  for unfinished entries that modhouse sent for the connection database, wait for them
+  for unfinished entries that ModHouse sent for the connection database, wait for them
   up to `lock.timeout`, and otherwise refuse (exit 1, entries listed). An entry is the
   database's when the `log_comment` of its settings (the query settings the initiator
-  sent, kept per entry on 25.3 / 26.10) is the modhouse marker of the database (`tool` =
+  sent, kept per entry on 25.3 / 26.10) is the ModHouse marker of the database (`tool` =
   `modhouse`, `database` = the current database); it is unfinished on every host of its
   `hosts` without a node under `finished` (Active: under `active` too). The queue has no
   database column, and its query text is formatted by the initiator, so neither

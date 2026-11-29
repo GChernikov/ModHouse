@@ -1,4 +1,4 @@
-# shop — a modhouse project for a ClickHouse cluster
+# shop — a ModHouse project for a ClickHouse cluster
 
 Two modules of an online shop:
 
@@ -210,7 +210,7 @@ are:
 | `reports/…20260320100000_customer_snapshots_hourly` | change the schedule of a refreshable view |
 | `shop/…20260401100000_dict_customers_lifetime` | change a dictionary (`CREATE OR REPLACE`) |
 
-Every one has Down: the CI of modhouse rolls the whole history back to the first
+Every one has Down: the CI of ModHouse rolls the whole history back to the first
 migration, installs it again and compares the database with a fresh install.
 
 ## What is in `schema/`

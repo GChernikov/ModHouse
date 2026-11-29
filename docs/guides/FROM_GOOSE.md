@@ -1,8 +1,8 @@
 # For goose users
 
-modhouse reads goose's SQL file format, so migrations written for goose move over
+ModHouse reads goose's SQL file format, so migrations written for goose move over
 mostly as they are. Everything around the files differs: state, order, variables,
-commands. This page maps what you know from goose to modhouse. Moving a database that
+commands. This page maps what you know from goose to ModHouse. Moving a database that
 goose manages today follows [MIGRATING.md](MIGRATING.md) (lay out modules, prove,
 adopt).
 
@@ -24,11 +24,11 @@ ALTER TABLE orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS status;
   statement.
 - `-- +goose NO TRANSACTION` is ignored: ClickHouse has no transactions, every statement
   runs on its own.
-- `-- +goose ENVSUB ON|OFF` is ignored: substitution is always on, with modhouse's rules
+- `-- +goose ENVSUB ON|OFF` is ignored: substitution is always on, with ModHouse's rules
   (below).
 - The last statement of a section needs no `;`.
 - Keep your goose files as they are: rewriting a marker changes the checksum, and an
-  applied migration would count as edited. New migrations use modhouse's own markers,
+  applied migration would count as edited. New migrations use ModHouse's own markers,
   `-- +modhouse up`, `-- +modhouse down`, `-- +modhouse statement begin` / `end`. The two
   families are not mixed in one file.
 - A malformed marker stops every command before any statement, where goose may read the
@@ -44,12 +44,12 @@ line are two statements. goose ends a statement at a line whose last word ends w
 ## Versions
 
 - A version is a number of up to 14 digits, `YYYYMMDDHHMMSS_description.sql` for the
-  migrations modhouse creates, unique across the whole project (all modules).
+  migrations ModHouse creates, unique across the whole project (all modules).
   Sequential numbers (`00001_init.sql`) are kept as they are: they are older than every
   timestamp, so new migrations come after them.
 - A migration is a file you create yourself, named by the current UTC time:
   `$(date -u +%Y%m%d%H%M%S)_add_status.sql` (goose `create`).
-- goose `fix` turns timestamps into sequential numbers for release; modhouse keeps the
+- goose `fix` turns timestamps into sequential numbers for release; ModHouse keeps the
   timestamps. When the target branch has moved on, rename the files of your branch to
   versions above its latest: `lint --base-ref` and an out-of-order `install` name the
   version to exceed.
@@ -57,7 +57,7 @@ line are two statements. goose ends a statement at a line whose last word ends w
 ## Order
 
 goose applies pending versions of one directory in order and refuses an older pending
-version unless `-allow-missing`. modhouse:
+version unless `-allow-missing`. ModHouse:
 
 - applies modules in dependency order (`depends_on`), each module's migrations in
   version order;
@@ -69,7 +69,7 @@ version unless `-allow-missing`. modhouse:
 
 ## Variables
 
-goose ENVSUB substitutes from the process environment. modhouse substitutes `${NAME}`
+goose ENVSUB substitutes from the process environment. ModHouse substitutes `${NAME}`
 from `vars` in `modhouse.yaml`, whose values may come from the environment:
 
 ```yaml
@@ -78,7 +78,7 @@ vars:
   TOPIC_PREFIX: "prod_"               # a constant
 ```
 
-| In the file | goose ENVSUB | modhouse |
+| In the file | goose ENVSUB | ModHouse |
 |---|---|---|
 | `${NAME}`, defined | value | value (escaped inside a string literal) |
 | `${NAME}`, not defined | `''`, silently | error before anything runs |
@@ -94,11 +94,11 @@ in `vars`.
 
 ## State
 
-- goose keeps `goose_db_version` (`version_id`, `is_applied`, `tstamp`). modhouse keeps a
+- goose keeps `goose_db_version` (`version_id`, `is_applied`, `tstamp`). ModHouse keeps a
   journal, `modhouse_versions`: one event per change (executed, bootstrap, rollback,
   reapply, failed) with the module, file, checksum, content, error, duration and author
   (docs/spec/STATE_TABLES.md).
-- modhouse does not read `goose_db_version`. A database goose manages is taken over with
+- ModHouse does not read `goose_db_version`. A database goose manages is taken over with
   `modhouse adopt` (MIGRATING.md); after that goose must not run on it.
 - An applied migration whose file changed is an error (`install` reports it as
   **edited**): goose does not notice. Fix it with a new migration, or with
@@ -109,7 +109,7 @@ in `vars`.
 
 ## Commands
 
-| goose | modhouse |
+| goose | ModHouse |
 |---|---|
 | `goose up` | `modhouse install` (also schema objects and the tail; `modhouse plan` shows it first) |
 | `goose up-to VERSION` | `modhouse install --to VERSION` (pending migrations up to and including VERSION, every module) |

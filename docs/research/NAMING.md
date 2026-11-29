@@ -7,7 +7,7 @@
 config `modhouse.yaml`, env prefix `MODHOUSE_`, state tables `modhouse_*`, directives
 `-- +modhouse …`.
 
-Tagline: **"modhouse — modules for your ClickHouse schema."**
+Tagline: **"ModHouse — modules for your ClickHouse schema."**
 
 The headline of README and VISION is the positioning, "SQL-first data model engineering for
 ClickHouse" (ROADMAP, stage S, 2026-11-28); the tagline explains the name.

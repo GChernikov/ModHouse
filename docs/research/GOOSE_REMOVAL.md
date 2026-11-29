@@ -5,27 +5,27 @@ in ROADMAP ("Removing goose"); the guide for goose users is
 [guides/FROM_GOOSE.md](../guides/FROM_GOOSE.md). "Today" below is the state before the
 removal.
 
-modhouse keeps goose's **file format** (`-- +goose Up`, `-- +goose Down`,
+ModHouse keeps goose's **file format** (`-- +goose Up`, `-- +goose Down`,
 `StatementBegin/End`) and stops depending on `pressly/goose` to **run** the files: a
 loop of its own executes the statements its lexer already found.
 
 ---
 
-## What goose does in modhouse today
+## What goose does in ModHouse today
 
 `internal/goose` (≈300 lines) creates a goose `Provider` per file and calls
-`ApplyVersion` for one version. Everything around that call is modhouse's own:
+`ApplyVersion` for one version. Everything around that call is ModHouse's own:
 
 | Work | Who does it |
 |---|---|
-| Which migrations are pending, in which order (modules by dependency, linear per module, the tail) | the plan of modhouse |
+| Which migrations are pending, in which order (modules by dependency, linear per module, the tail) | the plan of ModHouse |
 | Out-of-order guard | the plan (`OutOfOrderError`, `--allow-out-of-order`), rule `migration_order` in CI; goose's own check (`allowMissing`) is not on this path |
-| Edited applied migrations | modhouse (checksum and content in the journal) |
-| State | modhouse's journal (`modhouse_versions`, `modhouse_repeatables`); goose sees it through `journalStore`, a `database.Store` with stubs (`CreateVersionTable` does nothing, `ListMigrations` adds a fake version 0) |
-| Splitting a file into statements | modhouse's lexer (`sqlfile.Statements`); `blocks.go` wraps every statement in its own `StatementBegin/End` block so that goose does not split again |
-| `${NAME}` substitution | modhouse (`sqlfile.Prepare`); `-- +goose ENVSUB` lines are blanked |
+| Edited applied migrations | ModHouse (checksum and content in the journal) |
+| State | ModHouse's journal (`modhouse_versions`, `modhouse_repeatables`); goose sees it through `journalStore`, a `database.Store` with stubs (`CreateVersionTable` does nothing, `ListMigrations` adds a fake version 0) |
+| Splitting a file into statements | ModHouse's lexer (`sqlfile.Statements`); `blocks.go` wraps every statement in its own `StatementBegin/End` block so that goose does not split again |
+| `${NAME}` substitution | ModHouse (`sqlfile.Prepare`); `-- +goose ENVSUB` lines are blanked |
 | Transactions | none (`WithIsolateDDL`; ClickHouse has none) |
-| Rollback, reapply planning, `NoDownError` | modhouse |
+| Rollback, reapply planning, `NoDownError` | ModHouse |
 | **Executing the statements one by one and calling the store on success** | **goose** |
 
 So goose is a loop over statements plus a store callback, reached through an adapter
@@ -33,9 +33,9 @@ that disables or works around the rest of it.
 
 ## Why not use goose more, as its predecessor does
 
-The predecessor of modhouse calls `Provider.Up()` per module, lets goose read the files, find pending
+The predecessor of ModHouse calls `Provider.Up()` per module, lets goose read the files, find pending
 versions in a `goose_db_version`-like table and guard the order, and uses goose
-ENVSUB. modhouse moved each of these out of goose for a reason:
+ENVSUB. ModHouse moved each of these out of goose for a reason:
 
 1. **Statement splitting.** goose ends a statement at a line whose last
    whitespace-separated word ends with `;`, ignoring words after one starting with `--`
@@ -53,17 +53,17 @@ ENVSUB. modhouse moved each of these out of goose for a reason:
    Validation and execution must see the same statements (H10, SERVER_FACTS
    "Addendum (2026-11-09)").
 2. **Order across modules.** `Up()` works per module: an out-of-order version in the
-   second module is found after the first module was applied. modhouse checks every
+   second module is found after the first module was applied. ModHouse checks every
    selected module in the plan before the first DDL; versions are unique project-wide.
 3. **A plan without executing.** `plan`, `install --dry-run` show every module, object
    and the tail; goose has `HasPending` / `Status` per provider only.
 4. **Edited migrations, rollback as applied.** goose stores no checksum or content;
-   modhouse detects an edited applied file and runs Down of the content as applied.
+   ModHouse detects an edited applied file and runs Down of the content as applied.
 5. **Variables.** goose ENVSUB (`mfridman/interpolate`) reads the process environment,
    blanks unset variables and expands `$NAME`, `$$` and `${X:-default}`. Probed
    2026-11-13 with `CH_DB=prod`:
 
-   | Input | interpolate (goose) | modhouse |
+   | Input | interpolate (goose) | ModHouse |
    |---|---|---|
    | `match(s, '^a$')`, `JSONExtract(j, '$.a')`, `'$1'` | error "Expected identifier" | unchanged |
    | `SELECT $$heredoc$$` | `$heredoc$` | unchanged |
@@ -73,7 +73,7 @@ ENVSUB. modhouse moved each of these out of goose for a reason:
 
    `drone/envsubst` behaves the same on unset variables and `$$`.
 6. **A journal, not a flag.** goose's model is applied / not applied (`is_applied`);
-   modhouse records executed, bootstrap, rollback, reapply and failed events with error,
+   ModHouse records executed, bootstrap, rollback, reapply and failed events with error,
    duration, author and content (`status`, adopt, incidents).
 
 Using goose more means bringing back 1–5. The remaining choice is between keeping the
@@ -99,7 +99,7 @@ thin use and dropping it.
 | Loss | Cover |
 |---|---|
 | "Statements run by a well-known library" | The driver runs them; the loop is sequential `ExecContext`. Covered by the integration tests (install, rollback, reapply, partial migrations), `TestPartialOnCluster`, e2e |
-| Familiarity: "it is goose" | It already is not: own state tables, order, lock, out-of-order rule, repeatables, `schema/`. What users know of goose is the file format, which stays. [FROM_GOOSE.md](../guides/FROM_GOOSE.md) maps goose commands and behaviour to modhouse |
+| Familiarity: "it is goose" | It already is not: own state tables, order, lock, out-of-order rule, repeatables, `schema/`. What users know of goose is the file format, which stays. [FROM_GOOSE.md](../guides/FROM_GOOSE.md) maps goose commands and behaviour to ModHouse |
 | Implicit goose behaviour | Listed and pinned by tests in the plan: an empty section is a no-op that is still recorded, the event is written after the last statement, Down without a section is refused by the plan (`NoDownError`) |
 | A debug line per statement from goose | Logged by the loop (file, index, line, statement) |
 

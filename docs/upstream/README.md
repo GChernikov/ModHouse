@@ -5,14 +5,14 @@ user posted the review comment on #92472 (inline, `StorageSystemTables.cpp`, the
 description of `dependencies_table`; text in [drafts/](drafts/)). The other tasks are on
 hold until the user starts them. Each file in this folder is one piece of work in the
 ClickHouse repository (an issue, a review comment, a pull request) with the context an
-agent needs to do it without the rest of modhouse's docs.
+agent needs to do it without the rest of ModHouse's docs.
 Read this file first, then the task file.
 
 | # | File | Kind | Priority | Expected outcome |
 |---|---|---|---|---|
 | 1 | [01-dependencies-table-semantics.md](01-dependencies-table-semantics.md) | review of an open PR, then an RFC issue | **urgent**: PR #92472 is close to merge | `dependencies_table` keeps meaning "views an insert fires", or the change is announced; an RFC for typed edges |
 | 2 | [02-rename-mv-source.md](02-rename-mv-source.md) | issue + bug-fix PR | high | `RENAME TABLE` of an MV source no longer loses data silently |
-| 3 | [03-contract-tests.md](03-contract-tests.md) | PR with stateless tests only | medium | the server behaviour modhouse relies on is pinned by ClickHouse's own CI |
+| 3 | [03-contract-tests.md](03-contract-tests.md) | PR with stateless tests only | medium | the server behaviour ModHouse relies on is pinned by ClickHouse's own CI |
 | 4 | [04-ddl-queue-keeper-race.md](04-ddl-queue-keeper-race.md) | verification, probably no PR | low | already fixed by #86848 (25.10, backported to 25.8 LTS): a confirmation run, no PR |
 
 Candidates 05–07 (a stream created paused, an offline schema through `clickhouse-local`,
@@ -20,19 +20,19 @@ an atomic MV backfill), recorded 2026-11-14 and not decided:
 [research/SERVER_AND_RULES_IDEAS.md](../research/SERVER_AND_RULES_IDEAS.md).
 
 Not taken (decided 2026-11-11): a stable "canonical DDL" format (printing changes between
-releases by design), a server-side statement splitter (modhouse needs its own lexer
+releases by design), a server-side statement splitter (ModHouse needs its own lexer
 offline anyway; `parseQueryToJSON` exists from 26.8), the migration lock (atomic
 `KeeperMap` delete exists from 26.8), a persistent `SYSTEM PAUSE` for streams (v0.2;
 watch #125235 / #125247).
 
-## Who the work is for: modhouse
+## Who the work is for: ModHouse
 
-modhouse (`github.com/gchernikov/modhouse`, Go) installs and migrates ClickHouse schemas:
+ModHouse (`github.com/gchernikov/modhouse`, Go) installs and migrates ClickHouse schemas:
 
 - **Modules of SQL files.** A project is a set of modules with `CREATE` statements
   (tables, views, MVs, refreshable MVs, dictionaries, Kafka / FileLog / S3Queue tables)
   and goose-style migrations.
-- **Fresh install in dependency order.** modhouse orders the objects by their
+- **Fresh install in dependency order.** ModHouse orders the objects by their
   dependencies: passive objects first, then the MVs that fire on inserts, then one tail
   of streaming sources and their views.
 - **Lock files.** It records the objects and their edges in `schema.lock`. The edges
@@ -48,7 +48,7 @@ The design principle is "the server is the oracle". Every fact about the server 
 2. otherwise a config default;
 3. otherwise a guess pinned by a test against every release of the version matrix.
 
-Because ClickHouse has no complete source for the dependency graph, modhouse:
+Because ClickHouse has no complete source for the dependency graph, ModHouse:
 
 - **probes the server:** `DESCRIBE (SELECT …)` with `system.query_log.tables`, test
   inserts with `system.query_views_log`, and `DROP` with
@@ -67,7 +67,7 @@ Keeper):
 
 Nightly runs also cover `head`.
 
-**What follows from the matrix.** An upstream feature never removes modhouse code before
+**What follows from the matrix.** An upstream feature never removes ModHouse code before
 the oldest release of the matrix has it, which is late 2027 at best. The value of this
 work is:
 
@@ -94,7 +94,7 @@ state may have changed since.
 | #122826 | open PR | forbid renaming the source of an incremental refreshable MV (#120082) |
 | #117784 | open PR | `--dump-schema` of `clickhouse-client` in dependency order |
 | #86848 | merged 2025-09-09 | `system.distributed_ddl_queue` tolerates nodes removed while it reads (25.10, 25.8 LTS); 25.5 lacks it |
-| #95963 | open issue | idempotency key for DDL (modhouse's "unknown outcome" of a lost connection) |
+| #95963 | open issue | idempotency key for DDL (ModHouse's "unknown outcome" of a lost connection) |
 | #125235 / #125247 | open | show `SYSTEM STOP` / `PAUSE` state in `system.tables` |
 
 ## Rules for the agent
