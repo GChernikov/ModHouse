@@ -70,7 +70,7 @@ table, which exists only on production. Then run `modhouse test` and write the f
 contracts for the objects others rely on ([TESTING.md](TESTING.md)).
 
 Commit `modhouse.yaml`, `modules/` and the CI pipeline. From now on CI proves every change
-([TESTING.md](TESTING.md#ci-pipeline)).
+([CI](CI.md)).
 
 ## 4. Adopt every environment
 

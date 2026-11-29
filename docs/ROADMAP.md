@@ -1722,6 +1722,28 @@ what consumers need; both depend on the contract the consumer declares).
     for the wordmark, the binary, commands (also in prose without code formatting),
     file names, paths, URLs, configuration and the code blocks. The rule is in
     CONTRIBUTING.md.
+  - **Pages done 2026-11-29** (point 7, in T mode at the owner's word; the outlines were
+    not shown one by one): Get started (`docs/GET_STARTED.md`: the three paths, then a
+    project from one migration to a deploy, every command and output run on 26.8;
+    `schema refresh --module` the first time, when a module has no `schema/`),
+    Concepts (`docs/CONCEPTS.md`), CI (`docs/guides/CI.md`: the pull request in the
+    order of `check`, the files of `examples/starter` included as they are by
+    `pymdownx.snippets`, before a deploy, the deploy; moved from TESTING.md, whose order
+    of the steps was wrong), Contracts of consumers (`docs/guides/CONTRACTS.md`), Rules
+    (`docs/spec/RULES.md`: an introduction, every check grouped by what it protects:
+    migrations, the cluster and streams, boundaries of modules, the data model, the
+    project; its default level, where it runs, what it checks, why, parameters and
+    exceptions as the code applies them, no exception for a violation of a whole file
+    or module), Supported versions (`docs/spec/VERSIONS.md`, the table moved from
+    CONTRIBUTING.md), FAQ and Comparison. The levels live in `RULES.md` only:
+    `TestRulesReference` reads them there, CONFIG.md keeps the syntax of `rules:`, the
+    table of DESIGN.md lost its column of levels; `TestTestedIsDocumented` reads
+    VERSIONS.md. The site's navigation: Get started, Concepts, Guides, Operations,
+    Rules, Reference, FAQ, Comparison; the header's Get started and Docs lead to their
+    pages. Open: the four rules still without an example (`schema_lock_current`,
+    `alter_of_templated_object`, `rename_of_view_source`, `dict_query_qualified`) keep
+    "Example coming soon"; links to folders in DESIGN.md, ROADMAP.md and
+    `upstream/` (pages out of the navigation) are not pages on the site.
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
     install, tests; commands with `--base-ref main`);

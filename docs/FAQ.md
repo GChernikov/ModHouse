@@ -1,0 +1,90 @@
+# FAQ
+
+## Does ModHouse generate migrations?
+
+No. You write every migration by hand, in SQL. On ClickHouse an innocent-looking change
+can rewrite a huge table, stop a stream or drop data a view was collecting; the right
+migration depends on the data and on the moment, which a diff of two schemas does not
+know. ModHouse checks what you wrote instead: it proves that the migrations give the
+schema of `schema/`, runs the rules, and tests the result. See
+[Migration playbook](guides/MIGRATION_PLAYBOOK.md) for patterns.
+
+## Why both migrations and `schema/`?
+
+They answer different questions. Migrations change the databases that already run, in
+order. `schema/` is the schema as it is now, readable without replaying the history, and
+what a fresh database is installed from. ModHouse writes `schema/` from the migrations
+(`schema refresh`) and proves on every pull request that both ways give the same
+database, so the two never drift apart.
+
+## Can I edit a file in `schema/`?
+
+No: `schema refresh` and `check` report a schema file edited by hand as edited without a
+migration. Write a migration, then run `schema refresh`.
+
+## Does it need a ClickHouse to run?
+
+`lint` reads files only. `schema refresh`, `check` and `check consistency` need a
+ClickHouse on which they may create scratch databases (`test_environment: true`): your
+laptop or the CI, never production. `install`, `plan`, `verify` and `status` run against
+the environment you deploy to.
+
+## Does it support ClickHouse Cloud?
+
+Not yet: `install` refuses a server in Cloud mode before it changes anything. ModHouse
+supports self-hosted ClickHouse 25.5 and newer; the tested releases are in
+[Supported versions](spec/VERSIONS.md).
+
+## What does it keep in my database?
+
+Two tables, next to your objects: `modhouse_versions`, the journal of what was applied,
+and `modhouse_lock`, the lock of a deploy. See [State tables](spec/STATE_TABLES.md).
+ModHouse runs no service: there is nothing else to install or keep running.
+
+## Can two deploys run at the same time?
+
+They run one at a time: a deploy that changes something takes a lock, and the others
+wait, plan again and find nothing left to do. A cluster locks in Keeper, a single server
+with a table.
+
+## Can a rule stop a deploy?
+
+No. Rules run in `lint` and `modhouse check`, on the pull request; `install` never runs
+them. It stops before any change on a project error (something certain to fail) or
+when its preflight finds the environment unfit (grants, macros, topology). See
+[Rules](spec/RULES.md).
+
+## Can I take over a database that already exists?
+
+Yes. `schema dump` writes the modules from the live database, `check consistency` proves
+that a fresh install reproduces it, and `adopt` records each environment as managed
+without running anything. See [Moving to ModHouse](guides/MIGRATING.md).
+
+## I use goose. What happens to my migrations?
+
+ModHouse reads goose's SQL file format, so the migrations move over mostly as they are.
+It does not read goose's history table: `adopt` records the current state instead, and
+goose must not run on the database afterwards. See [From goose](guides/FROM_GOOSE.md).
+
+## Are Down migrations required?
+
+No. A Down section is optional. `rollback` runs it where the configuration allows
+rollback (`allow_rollback`, off by default: meant for development and test databases),
+and rule `down_roundtrip` checks that the Down sections of the new migrations bring the
+schema back.
+
+## Does it replace dbt?
+
+No, they cover different ground. dbt builds `SELECT` models in batches; ModHouse manages
+the objects of a ClickHouse database and their changes: tables, materialized views,
+streaming engines, dictionaries, refreshable views, with the order of an install and
+the cluster. A project can use both.
+
+## Is there a Go library?
+
+No: ModHouse is a binary with text and JSON output. A Go API opens only when a use needs
+it.
+
+## How stable is it?
+
+ModHouse is under development (v0.x): commands and file formats may change until v1.0.

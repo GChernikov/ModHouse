@@ -185,7 +185,7 @@ the server records nowhere (`dictGet` in a view, `DEPENDS ON`, the destination o
 Buffer) is skipped and named in a note: an unchecked edge, never a false violation.
 Restrict a layer further with `reads` (`mart: [core, mart]`: marts do not read raw).
 
-The **model checks** are disabled until turned on (CONFIG.md, "Rules"). Choose by what hurts:
+The **model checks** are disabled until turned on ([RULES.md](../spec/RULES.md#the-data-model)). Choose by what hurts:
 
 | If you have | Turn on |
 |---|---|
@@ -264,7 +264,7 @@ change is a migration. A schema file edited by hand fails `schema refresh` and t
 changes too is overwritten by the refresh (the file comes from the migrations), a
 comment included. A module installed nowhere yet may have its schema files written by
 hand.
-4. Open the pull request. CI runs the [pipeline](TESTING.md#ci-pipeline).
+4. Open the pull request. CI runs `modhouse check` ([CI](CI.md)).
 
 ## Review checklist
 

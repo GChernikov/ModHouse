@@ -1,5 +1,5 @@
-# modhouse check on every merge request: lint, a fresh install, the tests and the
-# consistency of schema/ with the migrations, against a ClickHouse service. Findings are
+# modhouse check on every merge request: lint, the consistency of schema/ with the
+# migrations, a fresh install and the tests, against a ClickHouse service. Findings are
 # shown in the merge request (Code Quality).
 schema:
   image: golang:1.26

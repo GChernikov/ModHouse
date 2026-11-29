@@ -16,8 +16,8 @@ CI. The full format is in [spec/TESTS_FORMAT.md](../spec/TESTS_FORMAT.md).
 | `modhouse check --base-ref REF` | ClickHouse, git history, `test_environment: true` | all of the above in one run, on scratch databases: `lint`, `check consistency`, a fresh install, `test` |
 
 The checks run in two places: on every pull request against a disposable ClickHouse
-([CI pipeline](#ci-pipeline): `modhouse check`), and before a deploy against the target
-environment, read-only ([Before a deploy](#before-a-deploy)).
+([CI](CI.md): `modhouse check`), and before a deploy against the target environment,
+read-only ([CI](CI.md#before-a-deploy)).
 
 `test` reads no ModHouse state. It can also test a schema created by another tool, and
 with `--no-scenarios` it is read-only and safe on any database, e.g. after a
@@ -51,33 +51,11 @@ services.
 
 ### Contracts of consumers
 
-The strongest contract is the query a reader runs, written by the reader. An application
-keeps its queries as files in its own repository, and your project brings that folder in
-as `tests/contracts/<consumer>/`:
-
-```text
-modules/reports/tests/contracts/billing -> ../../../../consumers/billing/queries
-consumers/billing/                      a git submodule: the repository of billing
-  queries/revenue_by_country.sql        the query, as billing runs it
-  queries/revenue_by_country.csv        optional: the columns billing reads (name,type)
-```
-
-`modhouse test` describes each query (`DESCRIBE (<query>)`): it compiles on your schema,
-and with a `.csv` its columns have exactly those types. Parameters such as
-`{from:Date}` get the default value of their type; a `<name>.params` file (`name,value`)
-gives values where a value changes a type or names a table (`{t:Identifier}`). A pull
-request of the schema that breaks a query of billing fails, before billing breaks in
-production.
-
-How the folder comes in is yours: a git submodule (`git submodule add <url>
-consumers/billing`, CI checks out with submodules), a subtree, a copy by CI. ModHouse
-follows the symlink inside the repository only, and a symlink to nothing — a submodule
-not checked out — fails `lint` and `test` with that reason instead of testing nothing:
-every job that runs them, the one of a deploy with `test --no-scenarios` included,
-checks out with submodules (`install` does not read tests and does not need them).
-In `modhouse check` the server also tells what each query reads: a query that reads a
-module its module does not depend on fails, and rule `public_tested` counts every public
-object some query reads. See [examples/shop](https://github.com/gchernikov/modhouse/blob/main/examples/shop/README.md#an-application-that-reads-the-mart).
+The strongest contract is the query a reader runs, written by the reader: an application
+keeps its queries as files in its own repository, your project brings that folder in as
+`tests/contracts/<consumer>/`, and `modhouse test` compiles each query on your schema
+(with a `.csv`, the types of the columns it reads too). How to set it up and what to do
+when a change breaks a reader: [Contracts](CONTRACTS.md).
 
 ## Scenarios
 
@@ -191,73 +169,11 @@ migration, waits for the mutations it started, and compares `expect/`.
 `check consistency --update` writes the results. The test runs while the migration is
 new in the branch; after the merge it stays as documentation.
 
-## CI pipeline
+## In CI and before a deploy
 
-Run `modhouse check` on every pull request, against a disposable ClickHouse with the
-production topology (a [cluster of one](CONFIGURATION.md#cluster-of-one) for a cluster
-project) and the ClickHouse release of production:
-
-```bash
-modhouse check --base-ref "$BASE"      # --skip-tag external when no broker is available
-```
-
-It runs `lint --base-ref`, a fresh install into a scratch database, `test` there
-and `check consistency`, in that order, stops at the first step that does not pass,
-and names it (`== install: error`, `did not pass: test`). Exit 2 means the project has
-problems (violations, failed cases, inconsistencies), exit 1 that a step could not run,
-e.g. a migration the server refuses; an error of the server with a known code comes
-with a `hint:` line. Before an upgrade of ClickHouse, run it on the target release too:
-newer releases refuse some `CREATE`s older ones accepted. The steps are also commands of
-their own, for a pipeline that wants them separately:
-
-```bash
-modhouse lint --base-ref "$BASE"
-modhouse install
-modhouse test
-modhouse check consistency --base-ref "$BASE"
-```
-
-The CI of a pull request for GitHub
-([`schema.yml`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/.github/workflows/schema.yml): ClickHouse from the
-project's compose file) and GitLab
-([`.gitlab-ci.yml`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/.gitlab-ci.yml): ClickHouse as a service) is in
-[`examples/starter`](https://github.com/gchernikov/modhouse/tree/main/examples/starter), whose walkthrough the CI of ModHouse runs.
-Its `modhouse.yaml` takes everything that differs between environments from the
-environment: `MODHOUSE_DSN`, `test_environment: "${MODHOUSE_TEST_ENVIRONMENT}"`, the
-HTTP endpoint of the scenarios.
-
-### Findings in the merge request
-
-ModHouse writes text and its JSON document (CLI.md, "Output"); `--report json=PATH`
-writes the document on a failure too. Its `messages` carry the level, code, file and
-line of every finding, which `jq` turns into the formats a CI shows on the lines of a
-change: [`ci/codequality.jq`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/ci/codequality.jq) (GitLab Code
-Quality) and [`ci/annotations.jq`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/ci/annotations.jq) (GitHub
-annotations), used by the CI files of the starter. Their `$dir` is `modules_dir` from the
-root of the repository: the `file` of a message is relative to `modules_dir`.
-
-- A finding without a file (a difference of `check consistency`, of `verify`, the final
-  error) is no Code Quality entry and an annotation without a line; all of them stay
-  in the log and the document.
-- The fingerprint has the line: two equal findings in one file stay two, and a finding
-  whose line moved counts as new.
-- GitHub shows a limited number of annotations per step and job; the rest are in the
-  log.
-- Results of tests stay in the log and the document: there is no JUnit report.
-
-## Before a deploy
-
-Against the target environment, read-only (no `test_environment` needed):
-
-```bash
-modhouse plan                 # what install will do; plan --adopt for a database modhouse does not manage yet
-modhouse install
-modhouse verify               # every object of schema/ is there, on every replica
-modhouse test --no-scenarios  # smoke, contracts, module dependencies; no data touched
-```
-
-`--format json` gives one machine-readable document for every command and outcome
-([CLI](../spec/CLI.md), "Output").
+`modhouse check` runs all of the above on every pull request; before a deploy the
+read-only checks run against the target environment. Both, with the CI files to copy:
+[CI](CI.md).
 
 ## Assertions beyond the formats
 

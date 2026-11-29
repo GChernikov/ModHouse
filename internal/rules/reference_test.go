@@ -10,52 +10,40 @@ import (
 	"github.com/gchernikov/modhouse/internal/project"
 )
 
-// backquoted matches a name in backquotes.
-var backquoted = regexp.MustCompile("`([a-z_]+)`")
-
-// TestRulesReference: docs/spec/CONFIG.md, "Rules", lists exactly the checks of the
-// registry: the project errors, every rule in the row of its default level, and the model
-// checks in their table (the rules disabled by default but naming and layer_order). A
-// rule added, removed or given another default level changes the reference with it.
+// TestRulesReference: docs/spec/RULES.md gives every check its default level, the line
+// "**Default level:**" under its heading: "project error" for the project errors of the
+// registry, else the default level of the rule. A rule added, removed or given another
+// default level changes the reference with it (TestRuleExamplesCover holds the sections
+// to the registry).
 func TestRulesReference(t *testing.T) {
-	spec, err := os.ReadFile("../../docs/spec/CONFIG.md")
+	spec, err := os.ReadFile("../../docs/spec/RULES.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(spec), "\n### Rules\n")
-	if !ok {
-		t.Fatal(`docs/spec/CONFIG.md: no section "Rules"`)
-	}
-	section, _, _ = strings.Cut(section, "\n### ")
+	levels := regexp.MustCompile("(?m)^### `([a-z_]+)`\n\n\\*\\*Default level:\\*\\* (project error|`([a-z]+)`)").
+		FindAllStringSubmatch(string(spec), -1)
+	var errorsGot []string
+	byLevel := map[Level][]string{}
+	for _, m := range levels {
+		if m[2] == "project error" {
+			errorsGot = append(errorsGot, m[1])
 
-	_, errorsText, _ := strings.Cut(section, "- **Project errors**")
-	errorsText, _, _ = strings.Cut(errorsText, "\n- ")
-	_, errorsText, _ = strings.Cut(errorsText, "They are ")
+			continue
+		}
+		byLevel[Level(m[3])] = append(byLevel[Level(m[3])], m[1])
+	}
 	want := make([]string, 0, len(ProjectErrors()))
 	for _, r := range ProjectErrors() {
 		want = append(want, r.Name())
 	}
-	equalNames(t, "project errors", names(errorsText), want)
+	equalNames(t, "project errors", errorsGot, want)
 
-	byLevel := map[Level][]string{}
+	wantByLevel := map[Level][]string{}
 	for _, name := range append(ruleNames(), project.RuleModuleDependencies) {
-		byLevel[DefaultLevel(name)] = append(byLevel[DefaultLevel(name)], name)
+		wantByLevel[DefaultLevel(name)] = append(wantByLevel[DefaultLevel(name)], name)
 	}
 	for _, level := range Levels {
-		row := regexp.MustCompile("(?m)^\\| `" + string(level) + "` \\| (.*) \\|$").FindStringSubmatch(section)
-		if row == nil {
-			t.Errorf("docs/spec/CONFIG.md, Rules: no row of level %s", level)
-
-			continue
-		}
-		got := names(row[1])
-		if level == LevelDisabled {
-			_, model, _ := strings.Cut(section, "**Model checks**")
-			for _, m := range regexp.MustCompile("(?m)^\\| `([a-z_]+)` \\|").FindAllStringSubmatch(model, -1) {
-				got = append(got, m[1])
-			}
-		}
-		equalNames(t, "rules of default level "+string(level), got, byLevel[level])
+		equalNames(t, "rules of default level "+string(level), byLevel[level], wantByLevel[level])
 	}
 }
 
@@ -68,21 +56,11 @@ func ruleNames() []string {
 	return out
 }
 
-func names(text string) []string {
-	found := backquoted.FindAllStringSubmatch(text, -1)
-	out := make([]string, 0, len(found))
-	for _, m := range found {
-		out = append(out, m[1])
-	}
-
-	return out
-}
-
 func equalNames(t *testing.T, what string, got, want []string) {
 	t.Helper()
 	got, want = slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))
 	if !slices.Equal(got, want) {
-		t.Errorf("docs/spec/CONFIG.md, Rules: %s %v, the registry %v", what, got, want)
+		t.Errorf("docs/spec/RULES.md: %s %v, the registry %v", what, got, want)
 	}
 }
 

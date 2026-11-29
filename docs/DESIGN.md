@@ -12,7 +12,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Module path / binary / image | `github.com/gchernikov/modhouse`, `modhouse`, `ghcr.io/gchernikov/modhouse` |
 | License | Apache-2.0 |
 | Go version | 1.26+ (the oldest Go release still supported upstream) |
-| ClickHouse versions | 25.5 and newer (`server.MinVersion`); the tested releases and the rule of the CI matrix: [CONTRIBUTING.md](https://github.com/gchernikov/modhouse/blob/main/CONTRIBUTING.md#supported-clickhouse-versions), whose table a test keeps equal to `server.Tested` |
+| ClickHouse versions | 25.5 and newer (`server.MinVersion`); the tested releases and the rule of the CI matrix: [spec/VERSIONS.md](spec/VERSIONS.md), whose table a test keeps equal to `server.Tested` |
 | API stability | `v0.x` — the CLI and file formats may change until `v1.0`; stated in README |
 | Public packages | none: ModHouse is a binary, every package is under `internal/` (decided 2026-11-14); a Go API is opened later, part by part, when a use needs it ([Public API](#public-api)) |
 | CLI framework | `spf13/cobra` |
@@ -133,7 +133,7 @@ config (`config.Options`).
 
 ### Validation rules
 
-Static (no database), of two kinds ([spec/CONFIG.md](spec/CONFIG.md), "Rules").
+Static (no database), of two kinds ([spec/RULES.md](spec/RULES.md)).
 
 A **project error** is what is certain to fail or to give a wrong result: always
 checked, no settings (naming one under `rules:` is a config error). `lint`, `check`,
@@ -165,34 +165,33 @@ an object in `objects` of its `module.yaml`, `-- +modhouse allow <rule>: <reason
 (MODULE_FORMAT.md, "Exceptions"); there is no level per object. Rules never run in `install` or another command that changes the database, so a
 rule never stops a deploy.
 
-| Rule | Default level | Checks |
-|---|---|---|
-| `migration_order` | error | with `--base-ref`: migrations added since the ref are newer than the module's latest migration at the ref |
-| `schema_lock_current` | error | every migration of a module is included by its `schema.lock` (`migration`, the newest one the schema includes): a newer one is a forgotten `schema refresh`, found without a database; `install` does not refuse it |
-| `on_cluster` | error | statements of schema files and migrations whose verb accepts `ON CLUSTER` have it (cluster topology; an RMV or an object allowed it in `objects` of its module, also for a statement of a migration about such an object; the commands of a refreshable view take none; verbs pinned by a test against the server, clause found by the lexer) |
-| `idempotent_ddl` | error | `CREATE` / `DROP` of tables, views, MVs, dictionaries and `ALTER ... ADD/DROP COLUMN, INDEX, PROJECTION` use `IF [NOT] EXISTS` |
-| `non_idempotent_statement` | warning | no `RENAME`, `EXCHANGE` or `INSERT`: they have no idempotent form, and a re-run from the first statement after a failure fails, swaps the tables back or duplicates rows |
-| `hidden_secret` | error | no `'[HIDDEN]'` in a string of a `CREATE` or an `ALTER`: what the server shows instead of a password or another secret, written by the dump of a live database |
-| `file_encoding` | warning | every SQL file of a module is valid UTF-8: the server executes a statement with invalid UTF-8 in a literal and stores the bytes (SERVER_FACTS addendum 2026-11-24), so it is not a project error |
-| `empty_migration` | warning | a migration has a statement in its Up section: one without is journaled as applied and does nothing (a forgotten body). An empty or missing Down is not reported: such a migration stops a `rollback` |
-| `alter_of_templated_object` | error | with `--base-ref`: in an object the new migrations change, no placeholder `schema refresh` cannot put back by position: in a `CREATE … AS`, `REPLACE TABLE` or `ATTACH`, or neither in a string literal nor the value of a setting (`INTERVAL ${N} DAY`) ([Schema refresh](#schema-refresh)) |
-| `rename_of_view_source` | error | with `--base-ref`: the Up sections of the migrations added since the ref do not `RENAME TABLE` a table that materialized views fire on (`fires_on` of `schema.lock` at the ref or now): up to 26.3 the views stay with the name, on 26.10 neither table fires them and the inserts are lost with no error (SERVER_FACTS addendum 2026-11-10); `EXCHANGE TABLES` / `CREATE OR REPLACE TABLE` keep the views at the name. A view created on a table and the table renamed within the new migrations is not seen (the lock knows the names of now) |
-| `materialize_after_add` | warning | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table allowed the rule in `objects` of its module, or one that the new migrations create (no old parts), is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
-| `one_view_per_stream` | warning | a lazy streaming source (Kafka, FileLog, S3Queue, …: `graph.streaming_engines`) is read by at most one materialized view, by the `fires_on` edges of `schema.lock`: the source reads as soon as one view is ready, so the views created later miss a backlog on a fresh install, and a view dropped and re-created by a migration misses what the others consume meanwhile ([Order](#order); read it with one view into a table, attach the others to that table) |
-| `mv_on_replace_rmv` | error | no materialized view fires on the target of a refreshable view without `APPEND` (`fires_on` and `to` of `schema.lock`): the refresh exchanges a new table with the target, so the inserts never reach it and the view receives nothing (SERVER_FACTS addendum 2026-11-24) |
-| `duplicate_stream_group` | warning | two Kafka tables do not read one topic of one broker list in one consumer group (`SETTINGS` or the arguments of the engine, from the canonical DDL, `${VAR}` substituted when defined; a named collection is not read): Kafka gives each message of a group to one consumer, so the tables silently share the messages. During a move to a new table it can be on purpose |
-| `dict_query_qualified` | warning | every table in the `QUERY` of a ClickHouse source of a dictionary names its database (the schema files: the canonical DDL drops the own database): the server looks an unqualified one up in the default database of the user of the source, also with `DB`, so the dictionary loads only for a user whose default database matches (SERVER_FACTS addendum 2026-11-24). `TABLE` without `DB` is the dictionary's database |
-| `naming` | disabled | names match the pattern of `naming` in the config for their engine, else role (stream, raw), else kind, after the module prefix; a name with the pattern of something the object is not is refused; the built-in standard (`recommended`) or own patterns (nothing without patterns; not applied to the base of a scratch install) |
-| `layer_order` | disabled | with `layers` in the config: an object reads only the layers its own may read (its own and earlier ones, or `reads`), by the references of `schema.lock` the server confirmed; the layer from the role (source, sink, pass-through: from the engine and the confirmed writes), the confirmed target of a view, else the hint: the layer prefix after the kind prefix, else a folder named like a layer; a hint that says another layer, and a layer folder inside another, are violations; unconfirmed references skipped with a note (docs/research/DWH_LAYERS.md) |
-| `module_visibility` | error | the `exposes` list and the entries of `objects` of a module name its own objects (an opaque entry none of another module), and nobody depends on a module with `exposes: []` (a closed module); `module_dependencies` checks the references against the lists |
-| `no_foreign_writes` | error | the statements of a module (schema files and migrations) do not `CREATE`, `CREATE ... TO`, `ALTER`, `DROP`, `TRUNCATE`, `INSERT`, `DELETE`, `UPDATE`, `RENAME`, `EXCHANGE`, `ATTACH` / `DETACH` objects of other modules (of their schema files, else created by their migrations); other databases are not checked |
-| `destructive_change` | error | with `--base-ref`: the Up sections of the migrations added since the ref that drop a table (not a view), drop a column, truncate or create a table again carry `-- +modhouse allow destructive_change: <reason>`; `install` does not refuse, `plan` lists them |
+| Rule | Checks (the levels and the reasons: [spec/RULES.md](spec/RULES.md)) |
+|---|---|
+| `migration_order` | with `--base-ref`: migrations added since the ref are newer than the module's latest migration at the ref |
+| `schema_lock_current` | every migration of a module is included by its `schema.lock` (`migration`, the newest one the schema includes): a newer one is a forgotten `schema refresh`, found without a database; `install` does not refuse it |
+| `on_cluster` | statements of schema files and migrations whose verb accepts `ON CLUSTER` have it (cluster topology; an RMV or an object allowed it in `objects` of its module, also for a statement of a migration about such an object; the commands of a refreshable view take none; verbs pinned by a test against the server, clause found by the lexer) |
+| `idempotent_ddl` | `CREATE` / `DROP` of tables, views, MVs, dictionaries and `ALTER ... ADD/DROP COLUMN, INDEX, PROJECTION` use `IF [NOT] EXISTS` |
+| `non_idempotent_statement` | no `RENAME`, `EXCHANGE` or `INSERT`: they have no idempotent form, and a re-run from the first statement after a failure fails, swaps the tables back or duplicates rows |
+| `hidden_secret` | no `'[HIDDEN]'` in a string of a `CREATE` or an `ALTER`: what the server shows instead of a password or another secret, written by the dump of a live database |
+| `file_encoding` | every SQL file of a module is valid UTF-8: the server executes a statement with invalid UTF-8 in a literal and stores the bytes (SERVER_FACTS addendum 2026-11-24), so it is not a project error |
+| `empty_migration` | a migration has a statement in its Up section: one without is journaled as applied and does nothing (a forgotten body). An empty or missing Down is not reported: such a migration stops a `rollback` |
+| `alter_of_templated_object` | with `--base-ref`: in an object the new migrations change, no placeholder `schema refresh` cannot put back by position: in a `CREATE … AS`, `REPLACE TABLE` or `ATTACH`, or neither in a string literal nor the value of a setting (`INTERVAL ${N} DAY`) ([Schema refresh](#schema-refresh)) |
+| `rename_of_view_source` | with `--base-ref`: the Up sections of the migrations added since the ref do not `RENAME TABLE` a table that materialized views fire on (`fires_on` of `schema.lock` at the ref or now): up to 26.3 the views stay with the name, on 26.10 neither table fires them and the inserts are lost with no error (SERVER_FACTS addendum 2026-11-10); `EXCHANGE TABLES` / `CREATE OR REPLACE TABLE` keep the views at the name. A view created on a table and the table renamed within the new migrations is not seen (the lock knows the names of now) |
+| `materialize_after_add` | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table allowed the rule in `objects` of its module, or one that the new migrations create (no old parts), is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
+| `one_view_per_stream` | a lazy streaming source (Kafka, FileLog, S3Queue, …: `graph.streaming_engines`) is read by at most one materialized view, by the `fires_on` edges of `schema.lock`: the source reads as soon as one view is ready, so the views created later miss a backlog on a fresh install, and a view dropped and re-created by a migration misses what the others consume meanwhile ([Order](#order); read it with one view into a table, attach the others to that table) |
+| `mv_on_replace_rmv` | no materialized view fires on the target of a refreshable view without `APPEND` (`fires_on` and `to` of `schema.lock`): the refresh exchanges a new table with the target, so the inserts never reach it and the view receives nothing (SERVER_FACTS addendum 2026-11-24) |
+| `duplicate_stream_group` | two Kafka tables do not read one topic of one broker list in one consumer group (`SETTINGS` or the arguments of the engine, from the canonical DDL, `${VAR}` substituted when defined; a named collection is not read): Kafka gives each message of a group to one consumer, so the tables silently share the messages. During a move to a new table it can be on purpose |
+| `dict_query_qualified` | every table in the `QUERY` of a ClickHouse source of a dictionary names its database (the schema files: the canonical DDL drops the own database): the server looks an unqualified one up in the default database of the user of the source, also with `DB`, so the dictionary loads only for a user whose default database matches (SERVER_FACTS addendum 2026-11-24). `TABLE` without `DB` is the dictionary's database |
+| `naming` | names match the pattern of `naming` in the config for their engine, else role (stream, raw), else kind, after the module prefix; a name with the pattern of something the object is not is refused; the built-in standard (`recommended`) or own patterns (nothing without patterns; not applied to the base of a scratch install) |
+| `layer_order` | with `layers` in the config: an object reads only the layers its own may read (its own and earlier ones, or `reads`), by the references of `schema.lock` the server confirmed; the layer from the role (source, sink, pass-through: from the engine and the confirmed writes), the confirmed target of a view, else the hint: the layer prefix after the kind prefix, else a folder named like a layer; a hint that says another layer, and a layer folder inside another, are violations; unconfirmed references skipped with a note (docs/research/DWH_LAYERS.md) |
+| `module_visibility` | the `exposes` list and the entries of `objects` of a module name its own objects (an opaque entry none of another module), and nobody depends on a module with `exposes: []` (a closed module); `module_dependencies` checks the references against the lists |
+| `no_foreign_writes` | the statements of a module (schema files and migrations) do not `CREATE`, `CREATE ... TO`, `ALTER`, `DROP`, `TRUNCATE`, `INSERT`, `DELETE`, `UPDATE`, `RENAME`, `EXCHANGE`, `ATTACH` / `DETACH` objects of other modules (of their schema files, else created by their migrations); other databases are not checked |
+| `destructive_change` | with `--base-ref`: the Up sections of the migrations added since the ref that drop a table (not a view), drop a column, truncate or create a table again carry `-- +modhouse allow destructive_change: <reason>`; `install` does not refuse, `plan` lists them |
 
-Model checks (static from `schema.lock`, disabled by default, turned on in `rules:`; CONFIG.md
-"Rules"): `aggregate_target`, `stream_consumed`, `single_writer` (`scope: all | raw`),
+Model checks (static from `schema.lock`, disabled by default, turned on in `rules:`;
+[spec/RULES.md](spec/RULES.md#the-data-model)): `aggregate_target`, `stream_consumed`, `single_writer` (`scope: all | raw`),
 `unread_objects`, `stream_errors`,
-`public_documented`; `public_contract` and `down_roundtrip` (default
-level warning: the new migrations that all have Down go back to the base and forward to
+`public_documented`; `public_contract` and `down_roundtrip` (the new migrations that all have Down go back to the base and forward to
 HEAD, TESTS_FORMAT.md) run in `check consistency`
 (columns of public objects at the base and now, from `system.columns`), `public_tested`
 in the tests of `modhouse check` (what the contracts read, from `system.query_log`: the
@@ -201,8 +200,7 @@ find a reference: what they use of an object is what the server told `schema ref
 (kind, engine, confirmed references, `aggregates`, `table_functions`) or a clause of its
 canonical DDL (TTL, engine settings, COMMENT).
 
-Database-level (run by `modhouse test` after install): `module_dependencies` (default
-level error), objects depend only on their own module and declared dependencies, and of
+Database-level (run by `modhouse test` after install): `module_dependencies`: objects depend only on their own module and declared dependencies, and of
 those only on the objects their `exposes` list names. `layer_order`
 checks the layers.
 

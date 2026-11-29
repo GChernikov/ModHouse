@@ -1,5 +1,5 @@
-# modhouse check on every pull request: lint, a fresh install, the tests and the
-# consistency of schema/ with the migrations, against the ClickHouse of compose.yml.
+# modhouse check on every pull request: lint, the consistency of schema/ with the
+# migrations, a fresh install and the tests, against the ClickHouse of compose.yml.
 # Findings are shown on the lines of the pull request.
 name: schema
 on: pull_request

@@ -234,7 +234,7 @@ a wrong result (a malformed section marker, a version used twice, a cycle of mod
 it has no settings, and `install` stops on one before any change. A **rule** has one
 setting, its level, set once for the project: `error` fails `lint` and `check`,
 `warning` is reported only, `disabled` turns it off. Rules never run in `install`, so
-none of them stops a deploy. The defaults are in [CONFIG.md](../spec/CONFIG.md#rules):
+none of them stops a deploy. The defaults are in [RULES.md](../spec/RULES.md):
 the rules of the data model (`naming`, `layer_order`, the model checks) are disabled
 until a project turns them on.
 

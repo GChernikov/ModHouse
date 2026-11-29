@@ -83,15 +83,9 @@ After changing the example, regenerate `schema/` with `modhouse schema refresh` 
 
 ### Supported ClickHouse versions
 
-| release | why | where |
-|---|---|---|
-| 26.3 | previous LTS | group `full` |
-| 26.8 | current LTS; default of `make up` and of the example | group `full`; the example and cross-version on every pull request |
-| 26.10 | latest stable (an exact tag, never `latest`) | every group |
-| 25.5 | oldest supported release, still run in production (unsupported upstream) | groups `commit` and `full` |
-| 26.9 | stable, still supported upstream | nightly (`.github/workflows/nightly.yml`) |
-| 25.8 | previous LTS, out of upstream support, still common in production | nightly |
-| `head` | early warning | nightly, failures do not fail the run |
+The tested releases are listed in
+[docs/spec/VERSIONS.md](docs/spec/VERSIONS.md), with the CI group that runs each.
+
 
 The rule: the matrix follows ClickHouse's support table
 ([SECURITY.md](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md)) — the

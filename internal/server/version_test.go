@@ -67,18 +67,18 @@ func TestTestedIsTheMatrix(t *testing.T) {
 	}
 }
 
-// TestTestedIsDocumented: the table of CONTRIBUTING.md, "Supported ClickHouse versions",
-// and the section "Tested on" of the landing of the site (theme/home.html) list the
+// TestTestedIsDocumented: the table of docs/spec/VERSIONS.md, "Tested releases", and the
+// section "Tested on" of the landing of the site (theme/home.html) list the
 // releases of Tested (and head), so the documentation cannot disagree with what the CI
 // runs.
 func TestTestedIsDocumented(t *testing.T) {
-	doc, err := os.ReadFile("../../CONTRIBUTING.md")
+	doc, err := os.ReadFile("../../docs/spec/VERSIONS.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(doc), "### Supported ClickHouse versions\n")
+	_, section, ok := strings.Cut(string(doc), "## Tested releases\n")
 	if !ok {
-		t.Fatal(`CONTRIBUTING.md: no section "Supported ClickHouse versions"`)
+		t.Fatal(`docs/spec/VERSIONS.md: no section "Tested releases"`)
 	}
 	section, _, _ = strings.Cut(section, "\n#")
 	rows := regexp.MustCompile(`(?m)^\| (\d+\.\d+) \|`).FindAllStringSubmatch(section, -1)
@@ -89,7 +89,7 @@ func TestTestedIsDocumented(t *testing.T) {
 	slices.Sort(got)
 	want := slices.Sorted(slices.Values(Tested))
 	if !slices.Equal(got, want) {
-		t.Errorf("CONTRIBUTING.md lists %v, server.Tested %v", got, want)
+		t.Errorf("docs/spec/VERSIONS.md lists %v, server.Tested %v", got, want)
 	}
 
 	landing, err := os.ReadFile("../../theme/home.html")

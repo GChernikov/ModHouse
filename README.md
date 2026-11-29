@@ -88,22 +88,32 @@ locally on one container, with every kind of object.
 
 ## Documentation
 
-Guides:
+The documentation is the Markdown of [`docs/`](docs/), also built as a site
+(`make site SERVE=1`).
 
+- [Get started](docs/GET_STARTED.md) — from an empty folder to a first deploy; the
+  three ways to start
+- [Concepts](docs/CONCEPTS.md) — how it works, modules and layers, tests, contracts,
+  topologies
+- [CI](docs/guides/CI.md) — the pull request and the deploy, with files to copy
+- [Testing](docs/guides/TESTING.md) — contracts, scenarios, tests of migrations,
+  consistency
+- [Contracts of consumers](docs/guides/CONTRACTS.md) — the queries of applications as
+  contracts of the schema
 - [Configuring a project](docs/guides/CONFIGURATION.md) — single node, cluster, cluster
   of one, environments, `schema dump`
-- [Schema policy](docs/guides/POLICY.md) — what goes where, migrations, module
-  boundaries, review checklist
+- [Moving an existing database](docs/guides/MIGRATING.md) — dump, prove, adopt; from
+  [goose](docs/guides/FROM_GOOSE.md)
 - [Migration playbook](docs/guides/MIGRATION_PLAYBOOK.md) — SQL templates for columns,
   MV queries, table recreation, backfills, Kafka tables, refreshable MVs
-- [Testing](docs/guides/TESTING.md) — contracts, scenarios, consistency, CI pipeline,
-  Go tests
-- [Moving an existing database](docs/guides/MIGRATING.md) — dump, diff, adopt; from
-  another migration tool
+- [Schema policy](docs/guides/POLICY.md) — what goes where, module boundaries, review
+  checklist
+- [Rules](docs/spec/RULES.md) — every check, why it exists, how to configure it
+- [FAQ](docs/FAQ.md) and [comparison](docs/COMPARISON.md) with other tools
 
-Reference: [module format](docs/spec/MODULE_FORMAT.md),
-[configuration](docs/spec/CONFIG.md), [CLI](docs/spec/CLI.md),
-[tests](docs/spec/TESTS_FORMAT.md), [state tables](docs/spec/STATE_TABLES.md).
+Reference: [CLI](docs/spec/CLI.md), [configuration](docs/spec/CONFIG.md),
+[module format](docs/spec/MODULE_FORMAT.md), [tests](docs/spec/TESTS_FORMAT.md),
+[state tables](docs/spec/STATE_TABLES.md), [supported versions](docs/spec/VERSIONS.md).
 
 Background: [vision](docs/VISION.md), [design](docs/DESIGN.md),
 [roadmap](docs/ROADMAP.md).

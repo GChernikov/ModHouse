@@ -202,7 +202,7 @@ modhouse lint [--module ...] [--base-ref REF] [--format text|json]
   new.
 
 - Runs the project errors and the rules whose level is not `disabled` (MODULE_FORMAT.md,
-  CONFIG.md "Rules"). A violation of level `warning` is printed with `warning:` before
+  RULES.md). A violation of level `warning` is printed with `warning:` before
   its message and does not fail: exit 2 only for an `error`. The last line counts both:
   `1 error(s), 2 warning(s) in 3 module(s)`. In JSON every violation has `level`
   (`error` or `warning`).
@@ -250,7 +250,7 @@ module`, `trigger: …`, `initiator: flows start after every module is built`,
 modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-values]] [--no-verify] [--allow-out-of-order] [--no-lock] [--format text|json]
 ```
 
-1. The project errors (CONFIG.md, "Rules") of the selected modules; one → exit 2 before
+1. The project errors (RULES.md) of the selected modules; one → exit 2 before
    any change. The rules do not run: they never stop a deploy. `plan`, `adopt` and
    `reapply` check the same.
 2. Variables of the selected modules are checked against `vars`.

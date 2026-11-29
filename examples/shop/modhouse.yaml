@@ -54,7 +54,7 @@ layers:
 # stream that loses no message (error mode stream, its view reads _error), public_tested
 # for the mart, which the contracts of reports and the queries of the application
 # billing read (consumers/billing; `modhouse check` takes what they read from the server).
-# The others are listed in docs/spec/CONFIG.md (public_documented, …).
+# The others are listed in docs/spec/RULES.md (public_documented, …).
 rules:
   naming: error
   layer_order: error

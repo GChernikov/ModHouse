@@ -17,7 +17,7 @@ naming:
 layers:
   standard: recommended
 
-# The checks of the data model (docs/spec/CONFIG.md, "Model checks"): off by default, so
+# The checks of the data model (docs/spec/RULES.md, "The data model"): off by default, so
 # that a takeover of an existing schema is not noisy; a new project turns them on.
 rules:
   naming: error

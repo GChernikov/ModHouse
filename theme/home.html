@@ -23,7 +23,7 @@
   <p class="lead"><strong>ModHouse</strong> is an open-source CLI for developing, testing, and deploying modular ClickHouse data models. It derives the target schema on a real ClickHouse database, verifies schema consistency, and checks architectural boundaries through configurable rules.</p>
   <p class="badges"><span>Open source, Apache 2.0</span><span>A single binary</span><span>No service to run: its state lives in ClickHouse</span><span>CI-friendly: text and JSON output</span></p>
   <div class="actions">
-    <a class="button primary" href="https://github.com/gchernikov/modhouse/tree/main/examples/starter#readme">Get started</a>
+    <a class="button primary" href="{{ 'GET_STARTED/' | url }}">Get started</a>
     <a class="button" href="https://github.com/gchernikov/modhouse">GitHub</a>
   </div>
   </div>
@@ -163,7 +163,7 @@
     <h2 class="blockhead">One database. Clear ownership.</h2>
     <p>Split a shared ClickHouse model into modules with their own migrations, schema and tests. Declare dependencies and expose only the objects other modules should read.</p>
     <p>Configurable rules detect undeclared dependencies, reads of private objects, writes into another module and reads against the order of layers. Layers give the direction of data; modules give the boundaries of ownership.</p>
-    <a class="storylink" href="{{ 'spec/MODULE_FORMAT/' | url }}">Explore modules and layers →</a>
+    <a class="storylink" href="{{ 'CONCEPTS/#modules-and-layers' | url }}">Explore modules and layers →</a>
   </div>
 </section>
 
@@ -173,7 +173,7 @@
     {{ feature("Module ownership",
       "Several teams share one ClickHouse; who may read or change what is a convention.",
       "Modules with <code>depends_on</code>, exposed objects and unique names; rules detect writes into objects owned by other modules; a set of modules per environment.",
-      "spec/MODULE_FORMAT/") }}
+      "CONCEPTS/#modules-and-layers") }}
     {{ feature("Verifiable migrations",
       "The current schema is spread over an old dump and dozens of migrations; nothing proves a fresh install equals an upgraded one.",
       "<code>schema/</code> is the readable current state, and <code>modhouse check</code> proves base + migrations = <code>schema/</code>. Migrations are written by people, never generated.",
@@ -181,7 +181,7 @@
     {{ feature("ClickHouse as the oracle",
       "The text of SQL does not show everything a schema depends on: the tables a view fires on, the dictionaries a query looks up.",
       "<code>schema refresh</code> derives the schema on a real ClickHouse and records the canonical DDL, the references the server confirms and the order of an install in <code>schema.lock</code>.",
-      "spec/CLI/#schema-refresh") }}
+      "CONCEPTS/#the-server-is-the-oracle") }}
     {{ feature("Data model governance",
       "An aggregation into a plain MergeTree, a stream that drops broken messages, a table nobody reads: valid SQL, a broken model.",
       "Layers and what each may read, naming, and checks on the facts the server gives. Turn them on in a new project, or one by one when adopting an existing database.",
@@ -230,11 +230,11 @@
     <span class="version"><strong>{{ v }}</strong>{{ why }}</span>
     {% endfor %}
   </div>
-  <p class="more">Single servers, clusters and <code>Replicated</code> databases. An older server is refused, a newer one is warned about. <a href="https://github.com/gchernikov/modhouse/blob/main/CONTRIBUTING.md#supported-clickhouse-versions">The matrix</a></p>
+  <p class="more">Single servers, clusters and <code>Replicated</code> databases. An older server is refused, a newer one is warned about. <a href="{{ 'spec/VERSIONS/' | url }}">Supported versions</a></p>
 </section>
 </div>
 <footer class="mh-footer">
   <span>ModHouse · Apache License 2.0 · under development, v0.x</span>
-  <span><a href="{{ 'guides/CONFIGURATION/' | url }}">Docs</a><a href="https://github.com/gchernikov/modhouse">GitHub</a></span>
+  <span><a href="{{ 'CONCEPTS/' | url }}">Docs</a><a href="https://github.com/gchernikov/modhouse">GitHub</a></span>
 </footer>
 {% endblock %}

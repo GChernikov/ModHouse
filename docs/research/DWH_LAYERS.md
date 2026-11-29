@@ -51,7 +51,7 @@ of manual changes.
 ## Decisions for v0.1 (H15)
 
 **Implemented on 2026-11-15** as decided below, with these choices made in the
-implementation (CONFIG.md "Rules" and MODULE_FORMAT.md "schema.lock" are the
+implementation (RULES.md and MODULE_FORMAT.md "schema.lock" are the
 reference):
 
 - the lock (version 5) lists what the server did not confirm in **`unconfirmed`** (a

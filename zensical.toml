@@ -16,30 +16,38 @@ design/
 # The palette, the font and the header of the design on every page (theme/).
 extra_css = ["assets/modhouse.css"]
 nav = [
+  { "Get started" = "GET_STARTED.md" },
+  { "Concepts" = "CONCEPTS.md" },
   { "Guides" = [
-    { "Configuration" = "guides/CONFIGURATION.md" },
+    { "CI" = "guides/CI.md" },
     { "Testing" = "guides/TESTING.md" },
-    { "Policy" = "guides/POLICY.md" },
-    { "Migration playbook" = "guides/MIGRATION_PLAYBOOK.md" },
-    { "Moving to modhouse" = "guides/MIGRATING.md" },
+    { "Contracts of consumers" = "guides/CONTRACTS.md" },
+    { "Configuration" = "guides/CONFIGURATION.md" },
+    { "Moving to ModHouse" = "guides/MIGRATING.md" },
     { "From goose" = "guides/FROM_GOOSE.md" },
   ] },
+  { "Operations" = [
+    { "Migration playbook" = "guides/MIGRATION_PLAYBOOK.md" },
+    { "Policy" = "guides/POLICY.md" },
+  ] },
+  { "Rules" = "spec/RULES.md" },
   { "Reference" = [
     { "Commands" = "spec/CLI.md" },
     { "Configuration" = "spec/CONFIG.md" },
-    { "Rules" = "spec/RULES.md" },
     { "Module format" = "spec/MODULE_FORMAT.md" },
     { "Tests format" = "spec/TESTS_FORMAT.md" },
     { "State tables" = "spec/STATE_TABLES.md" },
+    { "Supported versions" = "spec/VERSIONS.md" },
   ] },
+  { "FAQ" = "FAQ.md" },
+  { "Comparison" = "COMPARISON.md" },
 ]
 
-# The links of the header (theme/partials/header.html). Get started points to the starter
-# until the page of its own is written.
+# The links of the header (theme/partials/header.html).
 [project.extra]
 header_links = [
-  { name = "Get started", url = "https://github.com/gchernikov/modhouse/tree/main/examples/starter#readme" },
-  { name = "Docs", url = "guides/CONFIGURATION/" },
+  { name = "Get started", url = "GET_STARTED/" },
+  { name = "Docs", url = "CONCEPTS/" },
   { name = "GitHub", url = "https://github.com/gchernikov/modhouse" },
 ]
 
@@ -69,6 +77,9 @@ md_in_html = {}
 tables = {}
 pymdownx.superfences = {}
 pymdownx.highlight = {}
+# The files of the examples shown as they are (docs/guides/CI.md), read from the root of
+# the repository; a missing file fails the build.
+pymdownx.snippets = { base_path = ["."], check_paths = true }
 # The anchors of GitHub (`## check consistency` → #check-consistency): the links between the
 # pages are written for GitHub and must hold on the site.
 toc.permalink = true

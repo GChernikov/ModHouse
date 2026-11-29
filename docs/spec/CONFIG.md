@@ -212,46 +212,14 @@ project tables that a migration may recreate, `{uuid}` is the safer path
 
 ### Rules
 
-Two kinds of checks (docs/DESIGN.md, "Validation rules"):
-
-- **Project errors**: what is certain to fail or to give a wrong result. They have no
-  settings: `lint`, `check`, `plan`, `install`, `adopt` and `reapply` stop on one
-  before any change, and naming one under `rules:` is a config error. Only the selected
-  modules and their dependencies are checked. They are `section_markers`,
-  `unclosed_quote_or_comment`, `module_graph`, `schema_lock`, `migration_names`,
-  `unique_versions`, `migration_aliases`, `file_object_name`, `module_prefix`,
-  `variables`, `unique_object_names`, `no_set` and `module_objects` (MODULE_FORMAT.md).
-- **Rules**: everything else. Each has one setting, its `level`: `error` fails
-  `lint` and `check` (exit 2), `warning` is reported and does not fail them,
-  `disabled` turns it off (not `off`: YAML 1.1 tools read it as `false`). Rules never
-  run in `install` or another command that changes the database, so they never stop a
-  deploy.
-
-| Default level | Rules |
-|---|---|
-| `error` | `migration_order`, `schema_lock_current`, `destructive_change`, `module_visibility`, `no_foreign_writes`, `on_cluster`, `idempotent_ddl`, `test_layout`, `hidden_secret`, `alter_of_templated_object`, `rename_of_view_source`, `mv_on_replace_rmv`, `module_dependencies` |
-| `warning` | `non_idempotent_statement`, `materialize_after_add`, `one_view_per_stream`, `file_encoding`, `empty_migration`, `duplicate_stream_group`, `dict_query_qualified`, `down_roundtrip` |
-| `disabled` | the data model, turned on by a project: `naming`, `layer_order` and the model checks (below) |
-
-`on_cluster` is active only in cluster topology. `migration_order`,
-`alter_of_templated_object`, `rename_of_view_source` and `materialize_after_add` run only
-with `lint --base-ref` (and `modhouse check`). `naming` checks nothing without
-`naming` patterns, except its parameter `forbidden`: no name, after the module prefix,
-matches a pattern of a leftover (path.Match; default `tmp_*`, `bak_*`, `*_old`,
-`*_copy`, `*_bak`, `*_tmp`; schema files only, a migration may use such names on the
-way). `one_view_per_stream` reads the `fires_on` edges of `schema.lock`
-(nothing for a module without one). `module_dependencies` is run by `modhouse test`;
-`disabled` drops its cases, `warning` reports them as `WARN` without failing.
-`public_contract` and `down_roundtrip` of level `warning` list their findings as
-warnings of `check consistency`, and the module stays consistent. `destructive_change` runs only with
-`lint --base-ref` (and `modhouse check`). A rule name that is not built in,
-a level other than the three and a key other than `level` and the rule's parameters are
-config errors; `enabled` is refused with the hint to use `level`. A rule is not
-checked where an exception says so: `allow` of an object in `objects` of its
-`module.yaml`, or `-- +modhouse allow <rule>: <reason>` on a statement of a migration
-(MODULE_FORMAT.md, "Exceptions"); a rule name there that does not exist, or a project
-error, is an error. modhouse.yaml names no object and no module: what is special about
-an object is said by its module.
+`rules:` sets the level of a rule (`error`, `warning`, `disabled`) and its parameters, as
+`<rule>: <level>` or `<rule>: {level: <level>, <parameter>: …}`; a value may come from the
+environment. Every check, its default level, what it checks, its parameters and its
+exceptions are listed in [RULES.md](RULES.md). A name that is not a rule, a project error
+named here (it has no level), a level other than the three, and a key other than `level`
+and the rule's parameters are config errors; `enabled` is refused with the hint to use
+`level`. modhouse.yaml names no object and no module: what is special about an object is
+said by its module (`objects` of `module.yaml`).
 
 **Layers** (`layers`, docs/research/DWH_LAYERS.md). The layer of an object comes from
 what the server told `schema refresh` (`schema.lock`) and from its **hint**: the layer
@@ -289,20 +257,10 @@ target is not a read (an incremental view reads what it wrote). References the s
 did not confirm are skipped and named in a note of `lint`. An object without a layer
 is not checked, or a violation with `require: true`.
 
-**Model checks** — built in, disabled by default, each turned on with a level (a value
-may come from env: `aggregate_target: "${MODHOUSE_MODEL_CHECKS}"`). They read `schema.lock`
-(modules without one are not checked) and the configuration:
-
-| Rule | Checks | Parameters (default) |
-|---|---|---|
-| `aggregate_target` | an MV whose outer query aggregates (`aggregates` of the lock) writes into an aggregating engine, or into a `*ReplacingMergeTree` when it only picks rows (`picks_rows`: the latest state per key, deduplication); RMVs, sinks, pass-throughs and Distributed targets are not checked | `engines`: added to `*AggregatingMergeTree`, `*SummingMergeTree` |
-| `stream_consumed` | a stream that is a source is read by a materialized view | — |
-| `single_writer` | a table (not a sink or pass-through) is the target of at most one view; a deliberate union is allowed in `objects` of its module. With `scope: raw` only a raw table: written by a view over a stream, it is written by no other view | `scope`: `all` or `raw` (`all`) |
-| `unread_objects` | a table or dictionary of a layer before the last and not public, not a source, sink or pass-through, is read by something of the project (a confirmed reference; the destination of a `Distributed` or `Buffer` table is read through it); needs a lock in every module; an object read from outside (the application) is allowed in `objects` of its module | — |
-| `stream_errors` | a stream that is a source sets its error mode (`kafka_handle_error_mode`, `rabbitmq_handle_error_mode`, `nats_handle_error_mode`, `handle_error_mode` of FileLog) to anything but `default`; a number of broken messages to skip (`kafka_skip_broken_messages`, `rabbitmq_skip_broken_messages`, `nats_skip_broken_messages`) other than 0 is a violation of its own: those messages are dropped and kept nowhere (a stream that may lose them is allowed in `objects` of its module). In mode `stream` a bad message reaches every view as a row of defaults with the error in `_error` (`String` of Kafka, empty for a good message; `Nullable(String)` of FileLog, `NULL`), so each view of the stream reads `_error` (e.g. `WHERE coalesce(_error, '') = ''`) | `engines` (`Kafka`, `RabbitMQ`, `NATS`, `FileLog`) |
-| `public_documented` | a table, view or dictionary of a public layer has a `COMMENT`, and each of its columns too | `columns` (`true`) |
-| `public_tested` | `modhouse check` (its tests): a table, view or dictionary of a public layer has a contract by its name (`tests/contracts/<object>.csv`) or a contract reads it, as `system.query_log` of its `DESCRIBE` says (the queries of consumers, TESTS_FORMAT.md, "Contracts of consumers"); `lint` checks nothing and notes it | — |
-| `public_contract` | `modhouse check` (`check consistency`): a public object keeps its columns — none dropped or renamed, no type changed except to `Nullable(T)`, to or from `LowCardinality(T)` or a change in `allow` — and is not dropped, unless a migration added since the base marks it: `-- +modhouse breaking <object>[, <object>…]: <reason>`; read from `system.columns` of the base, installed before the migrations, and of the fresh install | `allow`: `"<from> -> <to>"` type patterns (path.Match), e.g. `"UInt32 -> UInt64"` |
+**Model checks** (`aggregate_target`, `stream_consumed`, `single_writer`, `unread_objects`,
+`stream_errors`, `public_documented`, `public_tested`, `public_contract`): built in,
+disabled by default, each turned on with a level; they read `schema.lock` and the
+configuration. What each checks and its parameters: [RULES.md](RULES.md#the-data-model).
 
 ### Module selection
 
