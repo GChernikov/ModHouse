@@ -1781,6 +1781,15 @@ what consumers need; both depend on the contract the consumer declares).
     `check`, a fresh install, a second change and its upgrade. Left for later: search
     and a sitemap with the publication (stage 10); a single template per command of
     the CLI spec.
+  - **The landing on the owner's layout (2026-11-29):** `theme/home.html` and
+    `landing.css` follow the owner's file: the workflow under its own heading, each step
+    linked to its section; the two diagrams; the rules, testing (an illustrative figure
+    of a scenario), deployment and the project in git as sections; the audience and
+    CI; adoption; the tested versions; a closing call. The grid of eight features and
+    the bar of the result left with it. Kept from the site: the illustration of the
+    hero (the layout's rule that hid it is not taken), the links to the pages of today,
+    the versions as a Jinja list (`TestTestedIsDocumented`); smoke tests "check that
+    every object exists" (the layout said "basic model behavior").
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
     install, tests; commands with `--base-ref main`);

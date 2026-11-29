@@ -190,3 +190,70 @@ body{background:linear-gradient(#fff,#fbfcff)}
   .mh-home .panel.framed{padding:18px 16px}
   .mh-footer{padding:20px 16px 26px}
 }
+
+/* The owner's layout of 2026-11-29: the workflow linked to its sections, the narrative
+   below it (story, compact lists, the test figure, the tree of the project), a closing
+   call. Taken from the layout as it is, without its page resets and without the rule
+   that hid the illustration of the hero. */
+html{scroll-behavior:smooth}section[id]{scroll-margin-top:20px}.step{display:flex;flex-direction:column}.stepnav{margin:auto 18px 18px;font-size:14px;font-weight:600}.stepnav:hover,.storylink:hover{text-decoration:underline}.mh-home .bridge{color:#52647d;line-height:1.6}.compact{padding:26px 0}.mini-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin:22px 0}.deploy-grid{grid-template-columns:repeat(2,1fr)}.mini-grid>div{border-left:2px solid #e0e7f0;padding-left:16px}.mini-grid h3{margin:0 0 7px;font-size:17px}.mini-grid p,.compact p{line-height:1.55;color:#4c5e7a;font-size:16px}.eyebrow{font-size:12px;text-transform:uppercase;letter-spacing:1.3px;color:#647ba7;margin-bottom:8px}.test-types{margin:16px 0}.test-types dt{font-weight:700;margin-top:11px}.test-types dd{margin:4px 0 0;color:#4c5e7a;font-size:14px}.test-figure,.tree{margin:0;border:1px solid #dde6f3;border-radius:14px;background:#f6f8fc;padding:24px}.test-figure{max-width:480px;width:100%;justify-self:start}.test-input,.test-engine,.test-compare>div{background:white;border:1px solid #d9e2ef;border-radius:8px;padding:12px}.test-input table{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}.test-input td,.test-input th{text-align:left;border-top:1px solid #e2e8f0;padding:5px}.test-input td:last-child,.test-input th:last-child{text-align:right}.down{text-align:center;color:#647ba7;font-size:24px}.test-engine{text-align:center;background:#fff4ce;font-weight:700}.test-engine small{display:block;font-weight:400;color:#52647d}.test-compare{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}.test-compare>div{background:#edf7ef}.test-compare p{margin:8px 0 0;font-family:monospace}.test-figure figcaption,.tree figcaption{font-size:13px;color:#52647d;margin-top:14px;line-height:1.5}.tree pre{font-size:15px;line-height:1.7;overflow:auto;margin:0}.authored{color:#946b00}.generated{color:#245e97}.closing{text-align:center}.closing .actions{justify-content:center;margin:18px 0 0}.mh-home .block{scroll-margin-top:20px}@media(max-width:760px){.mini-grid,.deploy-grid{grid-template-columns:1fr}.test-figure{padding:16px}.tree{padding:16px}}
+/* Story refinement: compact linked sections and a readable illustrative pipeline. */
+.mh-home .compact{padding:8px 0 0}
+.mh-home .blockhead{margin-bottom:14px}
+.mh-home .test-figure{max-width:560px;padding:18px}
+.test-pipeline{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:10px;font-size:12px;font-weight:500}
+.test-pipeline span:nth-child(odd){background:#fff;border:1px solid #e6cf87;padding:6px;border-radius:5px}
+.mh-home .ci-intro{margin:0 0 14px}
+
+@media(max-width:1024px){.mh-home .story.reverse .storytext{order:-1}}
+@media(max-width:700px){.mh-home .block{margin-top:32px}.mh-home .story{gap:18px}.mh-home .test-figure,.mh-home .tree{padding:12px}.mh-home .test-input,.mh-home .test-engine,.mh-home .test-compare>div{padding:8px}.mh-home .test-compare{gap:6px}.test-pipeline{font-size:10px;gap:4px}.test-pipeline span:nth-child(odd){padding:4px}.mh-home .tree pre{font-size:13px}.mh-home .mini-grid{gap:12px;margin:12px 0}.mh-home .point{margin-bottom:14px}.mh-home .flow{gap:30px}.mh-home .arrow,.mh-home .holder:nth-child(2) .arrow{bottom:-30px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+/* Editorial freeze: keep alternating desktop layout with logical DOM reading order. */
+.mh-home .story-links{display:flex;flex-wrap:wrap;gap:4px 20px}
+.mh-home .test-compare small{display:block;color:var(--text-2);font-size:12px;margin-top:3px}
+.mh-home .test-compare p{font-size:13px;white-space:nowrap}
+.mh-footer{--fs-secondary:14px;--text-3:#5d6f91;--link:#1d4fa8;color:var(--text-3)}
+.mh-header a:focus-visible,.mh-home a:focus-visible,.mh-footer a:focus-visible{outline:3px solid #1d4fa8;outline-offset:3px}
+@media(min-width:1201px){.mh-home .story.reverse .storytext{grid-column:2;grid-row:1}.mh-home .story.reverse figure{grid-column:1;grid-row:1}}
+@media(max-width:380px){.mh-home .test-compare p{font-size:11px}.test-pipeline{flex-wrap:wrap}}
+/* Reading scale for the narrative below the archived workflow. */
+.mh-home .block{--fs-section:28px;--fs-sub:16px;--fs-body:16px;--fs-secondary:14px;--fs-caption:14px}
+.mh-home .block .storytext p,.mh-home .block.compact>p{max-width:68ch;line-height:1.55}
+.mh-home .block .bridge{font-size:16px;font-weight:400;color:var(--text-2)}
+.mh-home .block figcaption{font-size:14px;line-height:1.5}
+
+.mh-home .hero .lead{max-width:850px}
+
+.mh-home>.block{width:100%;max-width:1200px;margin-inline:auto;--fs-section:28px;--fs-body:16px;--fs-secondary:14px;--fs-caption:14px}
+.mh-home .block .blockhead{font-size:28px;line-height:1.2;letter-spacing:-.6px}
+.mh-home .story,.mh-home .story.reverse{grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);align-items:start;gap:28px 40px}
+.mh-home .story.reverse .storytext,.mh-home .story.reverse figure{grid-column:auto;grid-row:auto;order:0}
+.mh-home .storytext,.mh-home .story figure{min-width:0}
+.mh-home .block .storytext p,.mh-home .block.compact>p,.mh-home .architecture-rules p,.mh-home .reading-list{max-width:60ch}
+.mh-home .block p,.mh-home .reading-list{line-height:1.55}
+.mh-home .reading-list{margin:16px 0 20px;padding:0}
+.mh-home .story .diagram,.mh-home .story .test-figure{width:100%;margin:0;padding:clamp(12px,1.55vw,22px);background:var(--figure-fill);border:1px solid var(--line);border-radius:16px}
+
+.mh-home .story .tree{width:100%;max-width:420px;justify-self:start;margin:0;padding:18px 20px;border:1px solid #dee2e8;background:#f7f8fa;border-radius:10px}
+.mh-home .tree pre{font-size:14px;line-height:1.55}
+.mh-home .block figcaption{font-size:14px;line-height:1.5}
+.mh-home .closing{text-align:left}.mh-home .closing .actions{justify-content:flex-start}
+@media(max-width:880px){.mh-home .story,.mh-home .story.reverse,.mh-home .two{grid-template-columns:minmax(0,1fr);gap:20px}.mh-home .story.reverse .storytext,.mh-home .story.reverse figure{grid-column:1;grid-row:auto}.mh-home .story figure{max-width:680px}}
+@media(max-width:520px){.mh-home .block .blockhead{font-size:24px}.mh-home .story .tree{padding:14px}.mh-home .block .test-compare p{white-space:normal}}
+.mh-home{--figure-fill:#f5f8fd}/* Shared page edges; prose and illustrations have their own reading widths. */
+.mh-home{max-width:1520px}
+.mh-home>.block{max-width:none}
+.mh-home .workflow-intro{margin:0 0 16px}
+.mh-home .workflow-intro h2{font-size:28px;margin:0 0 6px}
+.mh-home .workflow-intro p{font-size:16px;line-height:1.55;color:var(--text-2);margin:0}
+.mh-home .story .diagram,.mh-home .story .test-figure{width:100%;max-width:none;box-sizing:border-box;justify-self:stretch}
+@media(min-width:881px){
+ .mh-home #rules,.mh-home #deployment{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:0 40px;align-items:start}
+
+ .mh-home #rules>.reading-list,.mh-home #deployment>.reading-list{margin:0}
+}
+@media(max-width:520px){.mh-home .workflow-intro h2{font-size:24px}}
+.mh-home .reading-list{list-style:none}.mh-home .test-input :is(th,td):first-child{padding-inline-start:0}.mh-home .test-input :is(th,td):last-child{padding-inline-end:0}
+/* On the site: the links under the steps in the colour of links, and a section reached
+   by its anchor below the sticky header (68 px). */
+.mh-home .stepnav{color:var(--link)}
+.mh-home .block,.mh-home section[id]{scroll-margin-top:88px}
