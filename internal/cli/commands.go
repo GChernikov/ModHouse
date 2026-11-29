@@ -23,12 +23,12 @@ func (a *app) lintCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(false, func(cmd *cobra.Command, eng *engine.Engine) error {
 			opts := sel.options()
-			if baseRef != "" {
-				c, err := a.config()
-				if err != nil {
-					return err
-				}
-				base, err := gitref.FS(cmd.Context(), c.ModulesPath(), baseRef)
+			c, err := a.config()
+			if err != nil {
+				return err
+			}
+			if ref := baseRefOf(baseRef, c); ref != "" {
+				base, err := gitref.FS(cmd.Context(), c.ModulesPath(), ref)
 				if err != nil {
 					return err
 				}
@@ -47,7 +47,8 @@ func (a *app) lintCommand() *cobra.Command {
 		}),
 	}
 	sel.add(cmd, false)
-	cmd.Flags().StringVar(&baseRef, "base-ref", "", "also check migration_order against this git ref")
+	cmd.Flags().StringVar(&baseRef, "base-ref", "",
+		"also check the rules that compare with a git ref against this one (default: base_ref of the config)")
 
 	return cmd
 }

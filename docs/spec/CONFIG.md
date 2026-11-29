@@ -24,6 +24,7 @@ files and no environment.
 | `MODHOUSE_CONFIG` | config file path |
 | `MODHOUSE_DSN` | `connection.dsn` |
 | `MODHOUSE_MODULES_DIR` | `modules_dir` |
+| `MODHOUSE_BASE_REF` | `base_ref` |
 
 Plus `MODHOUSE_LOG_LEVEL` / `MODHOUSE_LOG_FORMAT` for the global flags (CLI.md).
 
@@ -83,6 +84,10 @@ state:                   # the state tables modhouse_versions and modhouse_lock 
                          # replicated mode; 0 turns it off
 
 modules_dir: string      # default "modules"
+
+base_ref: string         # optional, no default; the git ref of the base revision when
+                         # lint, check, check consistency or schema refresh get no
+                         # --base-ref, e.g. main (CLI.md, "Base revision")
 
 naming:                  # optional; rule naming: patterns (path.Match) of the names, checked
                          # after the module prefix; an empty pattern drops one of the standard

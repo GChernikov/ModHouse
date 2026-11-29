@@ -115,16 +115,29 @@ func TestLogLevels(t *testing.T) {
 	}
 }
 
-// TestCheckNeedsBaseRefAndTestEnvironment: modhouse check refuses to run without
-// --base-ref, and without test_environment before it connects anywhere.
+// TestCheckNeedsBaseRefAndTestEnvironment: modhouse check, check consistency and schema
+// refresh refuse to run without a base revision (--base-ref, else base_ref of the config,
+// MODHOUSE_BASE_REF over the file), and check without test_environment, before they
+// connect anywhere.
 func TestCheckNeedsBaseRefAndTestEnvironment(t *testing.T) {
 	cfg := project(t, shop)
-	if code, _, errOut := run(t, "--config", cfg, "check"); code != cli.ExitCodeError ||
-		!strings.Contains(errOut, "base-ref") {
-		t.Errorf("without --base-ref: %d %s", code, errOut)
+	dsn := "clickhouse://localhost:1/x"
+	for _, args := range [][]string{{"check"}, {"check", "consistency"}, {"schema", "refresh"}} {
+		if code, _, errOut := run(t, append([]string{"--config", cfg, "--dsn", dsn}, args...)...); code != cli.ExitCodeError ||
+			!strings.Contains(errOut, "no base revision: pass --base-ref, or set base_ref") {
+			t.Errorf("%v without a base: %d %s", args, code, errOut)
+		}
 	}
-	if code, _, errOut := run(t, "--config", cfg, "--dsn", "clickhouse://localhost:1/x", "check", "--base-ref",
-		"HEAD"); code != cli.ExitCodeError || !strings.Contains(errOut, "not a test environment") {
-		t.Errorf("without test_environment: %d %s", code, errOut)
+	notTest := func(name string, cfg string, args ...string) {
+		t.Helper()
+		if code, _, errOut := run(t, append([]string{"--config", cfg, "--dsn", dsn, "check"}, args...)...); code != cli.ExitCodeError ||
+			!strings.Contains(errOut, "not a test environment") {
+			t.Errorf("%s: %d %s", name, code, errOut)
+		}
 	}
+	notTest("--base-ref", cfg, "--base-ref", "HEAD")
+	withBase := project(t, map[string]string{"modhouse.yaml": "modules_dir: modules\nbase_ref: main\n"})
+	notTest("base_ref of the config", withBase)
+	t.Setenv("MODHOUSE_BASE_REF", "main")
+	notTest("MODHOUSE_BASE_REF", cfg)
 }

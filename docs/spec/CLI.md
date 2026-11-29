@@ -178,6 +178,18 @@ that references a skipped one, in `plan`, `install`, `adopt`, `verify`, `test`, 
 consistency`. It affects **schema objects only** (bootstrap, verify, smoke); migrations
 always run.
 
+## Base revision
+
+`lint`, `check`, `check consistency` and `schema refresh` compare the working tree with a
+base revision of git: the branch a change will be merged into, or the commit a pull
+request is based on. `--base-ref REF` names it; without the flag, `base_ref` of the
+configuration does (CONFIG.md; `MODHOUSE_BASE_REF` over the file), e.g. `base_ref: main`
+for local runs while CI passes the exact commit with the flag. The ref is read as it is
+(`git archive REF`), not as the merge base of `HEAD` and REF: a branch behind its base is
+rebased first. `check`, `check consistency` and `schema refresh` refuse to run with
+neither (exit 1, `usage`) before they connect; `lint` without one skips the rules that
+compare with a base.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -196,7 +208,8 @@ Static checks without a database.
 modhouse lint [--module ...] [--base-ref REF] [--format text|json]
 ```
 
-- `--base-ref REF`: also runs rule `migration_order` against REF (migrations added since
+- `--base-ref REF` ([Base revision](#base-revision); default `base_ref` of the
+  configuration): also runs rule `migration_order` against REF (migrations added since
   REF must be newer than every migration of the same module at REF). A REF without
   modules (the change that adds the first ones) is an empty project: every module is
   new.
@@ -505,7 +518,7 @@ every skipped case (`SKIP <module>/<case>` and the reason),
 ## check
 
 ```
-modhouse check --base-ref REF [selection] [--skip-tag T] [--timeout D] [--format text|json]
+modhouse check [--base-ref REF] [selection] [--skip-tag T] [--timeout D] [--format text|json]
 ```
 
 The checks of a project's CI in one run (DESIGN.md, "Check zones", zone 2), in order:
@@ -540,7 +553,7 @@ its command prints it in json; empty fields omitted).
 ## check consistency
 
 ```
-modhouse check consistency --base-ref REF [selection] [--skip-tag T] [--isolated [--parallel N]] [--update] [--format text|json]
+modhouse check consistency [--base-ref REF] [selection] [--skip-tag T] [--isolated [--parallel N]] [--update] [--format text|json]
 ```
 
 `schema(REF) + migrations(HEAD) == schema(HEAD)`, reported per module (TESTS_FORMAT.md):
@@ -633,7 +646,7 @@ subfolders first (folders left empty are removed), so dropped objects disappear;
 ## schema refresh
 
 ```
-modhouse schema refresh [--module M]... --base-ref REF [--format text|json]
+modhouse schema refresh [--module M]... [--base-ref REF] [--format text|json]
 ```
 
 `--module` is repeatable (or comma-separated); without it every module with `schema/` is

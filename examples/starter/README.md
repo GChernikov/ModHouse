@@ -45,8 +45,8 @@ ALTER TABLE events ADD COLUMN IF NOT EXISTS source LowCardinality(String) DEFAUL
 ALTER TABLE events DROP COLUMN IF EXISTS source;
 SQL
 modhouse install                     # applies the migration
-modhouse schema refresh --module events --base-ref main
-modhouse check --base-ref main       # what CI runs on the pull request
+modhouse schema refresh --module events   # against base_ref of modhouse.yaml: main
+modhouse check                       # what CI runs on the pull request
 ```
 
 Commit the migration with `schema/` and `schema.lock`. `docker compose down -v` removes the

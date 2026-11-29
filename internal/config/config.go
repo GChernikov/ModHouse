@@ -29,10 +29,12 @@ var ErrInvalid = errcode.New("config_invalid", "invalid config")
 
 // Config is the content of modhouse.yaml with defaults applied.
 type Config struct {
-	Connection      Connection        `yaml:"connection"`
-	Topology        Topology          `yaml:"topology"`
-	State           State             `yaml:"state"`
-	ModulesDir      string            `yaml:"modules_dir"`
+	Connection Connection `yaml:"connection"`
+	Topology   Topology   `yaml:"topology"`
+	State      State      `yaml:"state"`
+	ModulesDir string     `yaml:"modules_dir"`
+	// BaseRef is the git ref of the base revision when a command gets no --base-ref.
+	BaseRef         string            `yaml:"base_ref"`
 	Naming          Naming            `yaml:"naming"`
 	Layers          Layers            `yaml:"layers"`
 	Rules           map[string]Rule   `yaml:"rules"`
@@ -575,7 +577,8 @@ func badParams(
 	return bad
 }
 
-// ApplyEnv applies the MODHOUSE_* overrides (MODHOUSE_DSN, MODHOUSE_MODULES_DIR).
+// ApplyEnv applies the MODHOUSE_* overrides (MODHOUSE_DSN, MODHOUSE_MODULES_DIR,
+// MODHOUSE_BASE_REF).
 func (c *Config) ApplyEnv(lookup Lookup) {
 	if lookup == nil {
 		lookup = os.LookupEnv
@@ -585,6 +588,9 @@ func (c *Config) ApplyEnv(lookup Lookup) {
 	}
 	if v, ok := lookup("MODHOUSE_MODULES_DIR"); ok && v != "" {
 		c.SetModulesDir(v)
+	}
+	if v, ok := lookup("MODHOUSE_BASE_REF"); ok && v != "" {
+		c.BaseRef = v
 	}
 }
 

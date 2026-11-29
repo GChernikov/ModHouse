@@ -1748,6 +1748,14 @@ what consumers need; both depend on the contract the consumer declares).
     colour file, thinner and wider than before (bars 8 on a pitch of 14, short 37, long
     80; red `#f2382b`, yellow `#f6be00`), in the master, `logo-16`, `-32`, `-48`, the
     icons, the header and the hero's slabs; the site's name is ModHouse (header, titles).
+  - **`base_ref` in the configuration (the owner, 2026-11-29):** `lint`, `check`, `check
+    consistency` and `schema refresh` take the base revision from `--base-ref`, else
+    `base_ref` of `modhouse.yaml` (`MODHOUSE_BASE_REF` over the file), so local runs
+    need no flag; the CI files keep passing the exact commit. Decided: no built-in
+    default (`main` or `master` is the project's choice, not a guess); the ref is read
+    as it is, like the flag, not as the merge base; without a base the three commands
+    that need one stop before they connect (`usage`). The starter and Get started set
+    `base_ref: main`.
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
     install, tests; commands with `--base-ref main`);

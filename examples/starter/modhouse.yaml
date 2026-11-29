@@ -10,6 +10,10 @@ connection:
 
 test_environment: "${MODHOUSE_TEST_ENVIRONMENT}"
 
+# The branch a change is merged into: lint, check and schema refresh compare with it when
+# they get no --base-ref. The CI files pass the exact base commit with the flag.
+base_ref: main
+
 # Names carry their kind and layer (docs/guides/POLICY.md): v_, mv_, raw_ … A name without
 # a layer prefix takes the layer of its folder (schema/core/, schema/mart/).
 naming:

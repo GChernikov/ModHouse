@@ -41,7 +41,7 @@ migrations. You write migrations by hand; ModHouse never generates them.
 
 ```bash
 mkdir shop && cd shop && git init -b main
-printf 'test_environment: "${MODHOUSE_TEST_ENVIRONMENT}"\n' > modhouse.yaml
+printf 'test_environment: "${MODHOUSE_TEST_ENVIRONMENT}"\nbase_ref: main\n' > modhouse.yaml
 mkdir -p modules/shop/migrations && touch modules/shop/module.yaml
 ```
 
@@ -135,8 +135,8 @@ ALTER TABLE orders DROP COLUMN IF EXISTS status;
 ```
 
 ```bash
-modhouse schema refresh --base-ref main   # rewrites schema/orders.sql with the column
-modhouse check --base-ref main            # what the pull request runs
+modhouse schema refresh   # against base_ref: rewrites schema/orders.sql with the column
+modhouse check            # what the pull request runs
 modhouse install                          # applies the new migration
 ```
 

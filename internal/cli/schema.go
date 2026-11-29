@@ -121,7 +121,7 @@ func (a *app) schemaCommand() *cobra.Command {
 		baseRef string
 	)
 	refresh := &cobra.Command{
-		Use:   "refresh [--module M]... --base-ref REF",
+		Use:   "refresh [--module M]... [--base-ref REF]",
 		Short: "Regenerate schema/ and schema.lock: schema of REF + HEAD migrations, dumped",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -129,7 +129,11 @@ func (a *app) schemaCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			base, err := gitref.FS(cmd.Context(), c.ModulesPath(), baseRef)
+			ref, err := requireBaseRef(baseRef, c)
+			if err != nil {
+				return err
+			}
+			base, err := gitref.FS(cmd.Context(), c.ModulesPath(), ref)
 			if err != nil {
 				return err
 			}
@@ -164,8 +168,8 @@ func (a *app) schemaCommand() *cobra.Command {
 	}
 	refresh.Flags().StringSliceVar(&modules, "module", nil,
 		"modules to refresh, repeatable or comma-separated (default: every module with schema/)")
-	refresh.Flags().StringVar(&baseRef, "base-ref", "", "git ref with the schema before the new migrations (required)")
-	_ = refresh.MarkFlagRequired("base-ref")
+	refresh.Flags().StringVar(&baseRef, "base-ref", "",
+		"git ref with the schema before the new migrations (default: base_ref of the config)")
 	cmd.AddCommand(refresh, a.dumpCommand())
 
 	return cmd

@@ -255,7 +255,7 @@ depends on its layer, not on `exposes`.
 1. Create `migrations/$(date -u +%Y%m%d%H%M%S)_<description>.sql` in the module and write the SQL (idempotent,
    `ON CLUSTER` on a cluster, Down where it makes sense).
 2. `modhouse install` on your local database; `modhouse test`.
-3. `modhouse schema refresh --module M --base-ref <target branch>` rewrites `schema/` and
+3. `modhouse schema refresh --module M` (against `base_ref`, the target branch) rewrites `schema/` and
    `schema.lock`. Commit them with the migration.
 
 `schema/` of an installed module is what `schema refresh` writes, not a source: every

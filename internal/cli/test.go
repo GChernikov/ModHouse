@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -117,6 +118,10 @@ func (a *app) openCheckEnv(ctx context.Context, baseRef string) (*checkEnv, func
 	if err != nil {
 		return nil, nil, err
 	}
+	ref, err := requireBaseRef(baseRef, c)
+	if err != nil {
+		return nil, nil, err
+	}
 	newDB, closeAdmin, err := c.ScratchDatabases(ctx, a.logger)
 	if err != nil {
 		return nil, nil, err
@@ -125,7 +130,7 @@ func (a *app) openCheckEnv(ctx context.Context, baseRef string) (*checkEnv, func
 	if err != nil {
 		return nil, nil, errors.Join(err, closeAdmin())
 	}
-	base, err := gitref.FS(ctx, c.ModulesPath(), baseRef)
+	base, err := gitref.FS(ctx, c.ModulesPath(), ref)
 	if err != nil {
 		return nil, nil, errors.Join(err, closeAdmin())
 	}
@@ -140,7 +145,7 @@ func (a *app) checkCommand() *cobra.Command {
 		timeout time.Duration
 	)
 	cmd := &cobra.Command{
-		Use: "check --base-ref REF",
+		Use: "check [--base-ref REF]",
 		Short: "The checks of a project's CI in one run: lint, install into a scratch database, test, " +
 			"check consistency",
 		Args: cobra.NoArgs,
@@ -167,9 +172,9 @@ func (a *app) checkCommand() *cobra.Command {
 		},
 	}
 	sel.add(cmd, true)
-	cmd.Flags().StringVar(&baseRef, "base-ref", "", "git ref of the base revision, e.g. origin/main (required)")
+	cmd.Flags().StringVar(&baseRef, "base-ref", "",
+		"git ref of the base revision, e.g. origin/main (default: base_ref of the config)")
 	cmd.Flags().DurationVar(&timeout, "timeout", modtest.DefaultTimeout, "time limit of the tests per module")
-	_ = cmd.MarkFlagRequired("base-ref")
 	cmd.AddCommand(a.consistencyCommand())
 
 	return cmd
@@ -184,7 +189,7 @@ func (a *app) consistencyCommand() *cobra.Command {
 		update   bool
 	)
 	cmd := &cobra.Command{
-		Use:   "consistency --base-ref REF",
+		Use:   "consistency [--base-ref REF]",
 		Short: "Check schema(REF) + migrations(HEAD) == schema(HEAD) and schema.lock, per module",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
@@ -212,14 +217,34 @@ func (a *app) consistencyCommand() *cobra.Command {
 		},
 	}
 	sel.add(cmd, true)
-	cmd.Flags().StringVar(&baseRef, "base-ref", "", "git ref to compare with, e.g. origin/main (required)")
+	cmd.Flags().StringVar(&baseRef, "base-ref", "",
+		"git ref to compare with, e.g. origin/main (default: base_ref of the config)")
 	cmd.Flags().BoolVar(&isolated, "isolated", false, "check every module in its own scratch databases "+
 		"with only its dependencies (slower; catches a dependency on a module not in depends_on)")
 	cmd.Flags().IntVar(&parallel, "parallel", check.DefaultParallel,
 		"modules checked at the same time with --isolated")
 	cmd.Flags().BoolVar(&update, "update", false, "write the result of each query of the tests of migrations "+
 		"into its .csv (each run twice, an unstable result refused)")
-	_ = cmd.MarkFlagRequired("base-ref")
 
 	return cmd
+}
+
+// baseRefOf is the git ref of the base revision: the flag, else base_ref of the config
+// (MODHOUSE_BASE_REF over the file); "" when neither names one.
+func baseRefOf(flag string, c *config.Config) string {
+	if flag != "" {
+		return flag
+	}
+
+	return c.BaseRef
+}
+
+// requireBaseRef is baseRefOf for a command that cannot run without a base.
+func requireBaseRef(flag string, c *config.Config) (string, error) {
+	if ref := baseRefOf(flag, c); ref != "" {
+		return ref, nil
+	}
+
+	return "", fmt.Errorf("%w: no base revision: pass --base-ref, or set base_ref in modhouse.yaml "+
+		"(MODHOUSE_BASE_REF)", errUsage)
 }

@@ -14,7 +14,9 @@ modhouse check --base-ref "$BASE"      # --skip-tag external when no broker is a
 ```
 
 `$BASE` is the commit the pull request is based on, so the CI needs the history of git
-(a full clone). `check` runs, in order, and stops at the first step that does not pass:
+(a full clone). Locally the commands take the base from `base_ref` of `modhouse.yaml`
+(`base_ref: main`) and need no flag ([CLI](../spec/CLI.md#base-revision)); in CI the
+flag passes the exact commit. `check` runs, in order, and stops at the first step that does not pass:
 
 1. **lint**: the rules, on the files and `schema.lock`, compared with the base;
 2. **consistency**: the base schema plus the new migrations equals `schema/` of the

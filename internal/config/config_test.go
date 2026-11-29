@@ -181,10 +181,13 @@ func TestLoadPathsAndEnv(t *testing.T) {
 	}
 	delete(c.Rules, "single_writer")
 
-	c.ApplyEnv(env(map[string]string{"MODHOUSE_DSN": "clickhouse://x:9000/db", "MODHOUSE_MODULES_DIR": "m"}))
+	c.ApplyEnv(env(map[string]string{
+		"MODHOUSE_DSN": "clickhouse://x:9000/db", "MODHOUSE_MODULES_DIR": "m", "MODHOUSE_BASE_REF": "origin/main",
+	}))
 	cwd, _ := os.Getwd()
-	if c.Connection.DSN != "clickhouse://x:9000/db" || c.ModulesPath() != filepath.Join(cwd, "m") {
-		t.Fatalf("env overrides: %q %q", c.Connection.DSN, c.ModulesPath())
+	if c.Connection.DSN != "clickhouse://x:9000/db" || c.ModulesPath() != filepath.Join(cwd, "m") ||
+		c.BaseRef != "origin/main" {
+		t.Fatalf("env overrides: %q %q %q", c.Connection.DSN, c.ModulesPath(), c.BaseRef)
 	}
 	o, err := c.Connection.ClickHouseOptions("scratch")
 	if err != nil || o.Auth.Database != "scratch" || o.DialTimeout != config.DefaultDialTimeout {

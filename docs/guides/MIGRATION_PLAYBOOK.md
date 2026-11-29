@@ -834,6 +834,6 @@ Make sure the holder is gone first: a run that still holds the lock stops with
 
 - The migration ran locally twice: `modhouse rollback` (or a failure halfway) and
   `modhouse install` again.
-- `modhouse check --base-ref <target>` passes (lint, consistency, install, test).
+- `modhouse check` against the target branch passes (lint, consistency, install, test).
 - Long mutations, copies and stream pauses are announced to the people who run the
   environments.
