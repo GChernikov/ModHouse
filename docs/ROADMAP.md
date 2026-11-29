@@ -1707,16 +1707,16 @@ what consumers need; both depend on the contract the consumer declares).
     `check consistency` on the upgrade path; "exposed" (`exposes`, read by other
     modules) and "public" (a public layer, read by applications) are different and the
     caption says so.
-  - **The hero illustration and the black mark (2026-11-29, the owner's brief):** the
+  - **The hero illustration and the black mark (2026-11-29, the owner's briefs):** the
     two short orange bars of the mark are black (`#000000`) in every source, the icons
-    rendered again. The approved illustration (`docs/design/hero-reference.png`, three
-    modules of layers, red and black depending on yellow, under planes of validation)
-    stands right of the text below the heading from 1360 px: WebP of 540 and 1080 px
-    (8 and 22 KB) in a `<picture>` whose source has the same media condition, so a
-    narrower screen loads none; it takes the height of the text (absolutely placed,
-    sized by its own ratio, edges faded by a mask), so the hero keeps its height and
-    the text its width. Below 1360 px the column would be under 360 px, and it is
-    hidden.
+    rendered again. The illustration is a flat isometric SVG drawn after the approved
+    reference (`theme/assets/hero/hero.svg`, about 5 KB, transparent, no mask, no check
+    marks): three modules of layers, red and black depending on yellow, under two
+    planes of validation. It stands right of the heading and the text from 1380 px, in
+    a `<picture>` whose source has the same media condition (a narrower screen loads
+    nothing), across the height of the hero and sized by its own ratio, so the hero
+    keeps its height and the text its width: about 590 x 345 px at 1920, 560 x 330 at
+    1600, 400 x 235 at 1440 (there the end of the heading limits its width).
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
     install, tests; commands with `--base-ref main`);

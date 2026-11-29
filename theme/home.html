@@ -18,7 +18,6 @@
 <a id="__skip" tabindex="-1"></a>
 <section class="hero">
   <h1>SQL-first data model engineering for <mark>ClickHouse</mark>.</h1>
-  <div class="herobody">
   <div class="herotext">
   <p>Write SQL migrations and tests. ModHouse handles the workflow.</p>
   <p class="lead"><strong>ModHouse</strong> is an open-source CLI for developing, testing, and deploying modular ClickHouse data models. It derives the target schema on a real ClickHouse database, verifies schema consistency, and checks architectural boundaries through configurable rules.</p>
@@ -29,13 +28,12 @@
   </div>
   </div>
   {#- Decorative: three modules of layers, red and black depending on yellow, under
-      planes of validation (docs/design/hero-reference.png). Loaded on wide screens
-      only: the fallback is an empty pixel. -#}
+      planes of validation (assets/hero/hero.svg). Loaded on wide screens only: the
+      fallback is an empty pixel. -#}
   <picture class="heroart" aria-hidden="true">
-    <source media="(min-width: 1360px)" type="image/webp" srcset="{{ 'assets/hero/hero-540.webp' | url }} 540w, {{ 'assets/hero/hero-1080.webp' | url }} 1080w" sizes="540px">
-    <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" width="1670" height="942" decoding="async">
+    <source media="(min-width: 1380px)" type="image/svg+xml" srcset="{{ 'assets/hero/hero.svg' | url }}">
+    <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" width="680" height="400" decoding="async">
   </picture>
-  </div>
 </section>
 <section class="flow">
   <div class="holder">
