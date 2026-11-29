@@ -1744,6 +1744,10 @@ what consumers need; both depend on the contract the consumer declares).
     `alter_of_templated_object`, `rename_of_view_source`, `dict_query_qualified`) keep
     "Example coming soon"; links to folders in DESIGN.md, ROADMAP.md and
     `upstream/` (pages out of the navigation) are not pages on the site.
+  - **The aligned mark (the owner's files, 2026-11-29):** the six bars of the owner's
+    colour file, thinner and wider than before (bars 8 on a pitch of 14, short 37, long
+    80; red `#f2382b`, yellow `#f6be00`), in the master, `logo-16`, `-32`, `-48`, the
+    icons, the header and the hero's slabs; the site's name is ModHouse (header, titles).
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
     install, tests; commands with `--base-ref main`);

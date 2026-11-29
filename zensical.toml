@@ -1,9 +1,9 @@
-# The documentation site of modhouse (docs/ROADMAP.md, stage S): Zensical, its version
+# The documentation site of ModHouse (docs/ROADMAP.md, stage S): Zensical, its version
 # pinned in internal/ci (site.go). `go run ./internal/ci site` builds it into .site/ and
 # fails on a broken link; `go run ./internal/ci site -serve` serves it locally. The pages
 # are the Markdown of docs/, one copy read the same on GitHub and on the site.
 [project]
-site_name = "modhouse"
+site_name = "ModHouse"
 site_description = "SQL-first data model engineering for ClickHouse"
 repo_url = "https://github.com/gchernikov/modhouse"
 repo_name = "gchernikov/modhouse"
