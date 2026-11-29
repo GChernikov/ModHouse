@@ -68,8 +68,9 @@ func TestTestedIsTheMatrix(t *testing.T) {
 }
 
 // TestTestedIsDocumented: the table of CONTRIBUTING.md, "Supported ClickHouse versions",
-// lists the releases of Tested (and head), so the documentation cannot disagree with
-// what the CI runs.
+// and the section "Tested on" of the landing of the site (theme/home.html) list the
+// releases of Tested (and head), so the documentation cannot disagree with what the CI
+// runs.
 func TestTestedIsDocumented(t *testing.T) {
 	doc, err := os.ReadFile("../../CONTRIBUTING.md")
 	if err != nil {
@@ -86,7 +87,23 @@ func TestTestedIsDocumented(t *testing.T) {
 		got = append(got, m[1])
 	}
 	slices.Sort(got)
-	if want := slices.Sorted(slices.Values(Tested)); !slices.Equal(got, want) {
+	want := slices.Sorted(slices.Values(Tested))
+	if !slices.Equal(got, want) {
 		t.Errorf("CONTRIBUTING.md lists %v, server.Tested %v", got, want)
+	}
+
+	landing, err := os.ReadFile("../../theme/home.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The releases of "Tested on" are a list of the template: ("25.5", "oldest supported").
+	shown := regexp.MustCompile(`\("(\d+\.\d+)", "`).FindAllStringSubmatch(string(landing), -1)
+	got = got[:0]
+	for _, m := range shown {
+		got = append(got, m[1])
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("theme/home.html shows %v, server.Tested %v", got, want)
 	}
 }

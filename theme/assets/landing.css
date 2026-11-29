@@ -72,3 +72,112 @@ body{background:linear-gradient(#fff,#fbfcff)}
   .mh-home .result strong{font-size:17px;line-height:1.35;display:block}
   .mh-home .result p{font-size:14px;line-height:1.45}
 }
+
+/* The sections below the steps: drawn in the style of the steps (not in the design). */
+.mh-home .block{margin-top:56px}
+.mh-home .blockhead{font-size:28px;letter-spacing:-.8px;font-weight:800;margin:0 0 20px;line-height:1.2}
+.mh-home .features{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
+.mh-home .feature{display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:18px;box-shadow:0 6px 18px #182c5e08;padding:20px 18px;color:inherit;transition:border-color .15s}
+.mh-home .feature:hover{border-color:#efb800}
+.mh-home .feature h3{font-size:18px;letter-spacing:-.3px;margin:0 0 10px;font-weight:700}
+.mh-home .feature p{margin:0;font-size:14px;line-height:1.42}
+.mh-home .feature .problem{color:#5d6f91;padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid #dfe7f4}
+.mh-home .feature .does{color:#2c3a57;flex:1}
+.mh-home .feature .link{margin-top:14px;font-size:14px;font-weight:600;color:#1d4fa8}
+.mh-home code{font-size:.9em;background:#eaf0f9;padding:1px 5px;border-radius:4px;color:inherit;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.mh-home .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:26px}
+.mh-home .panel{background:#fff;border:1px solid var(--line);border-radius:22px;box-shadow:0 6px 18px #182c5e08;padding:24px 22px}
+.mh-home .panel .point span{font-size:15px}
+.mh-home .ci{display:flex;align-items:stretch;gap:14px}
+.mh-home .cistep{flex:1;min-width:0;background:linear-gradient(120deg,#e8f0fd,#f6f9ff);border-radius:14px;padding:16px}
+.mh-home .cistep:last-child{background:linear-gradient(120deg,#ebf9ee,#f6fcf7)}
+.mh-home .cilabel{display:block;font-weight:700;font-size:15px;margin-bottom:10px}
+.mh-home .cistep .cmd{margin-bottom:10px}
+.mh-home .cinote{display:block;font-size:14px;color:#4c5e7a;line-height:1.4}
+.mh-home .ciarrow{align-self:center;font-size:24px;color:#647ba7}
+.mh-home .more{font-size:15px;color:#4c5e7a;margin:16px 0 0;line-height:1.45}
+.mh-home .more a,.mh-footer a{color:#1d4fa8;font-weight:600}
+.mh-home .versions{display:flex;flex-wrap:wrap;gap:12px}
+.mh-home .version{display:flex;flex-direction:column;gap:2px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 18px;font-size:13px;color:#5d6f91;min-width:120px}
+.mh-home .version strong{font-size:22px;color:var(--ink);letter-spacing:-.5px}
+.mh-footer{max-width:1900px;width:100%;margin:24px auto 0;padding:22px 42px 30px;border-top:1px solid #e7edf7;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;font-size:14px;color:#5d6f91}
+.mh-footer span:last-child{display:flex;gap:24px}
+@media (max-width:1200px){
+  .mh-home .features{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mh-home .two{grid-template-columns:minmax(0,1fr)}
+  .mh-footer{padding:22px 28px 28px}
+}
+@media (max-width:700px){
+  .mh-home .block{margin-top:40px}
+  .mh-home .blockhead{font-size:23px}
+  .mh-home .features{grid-template-columns:minmax(0,1fr)}
+  .mh-home .ci{flex-direction:column}
+  .mh-home .ciarrow{transform:rotate(90deg)}
+  .mh-home .panel{padding:18px 16px}
+  .mh-footer{padding:20px 16px 26px}
+}
+
+/* The hero below its heading: what modhouse is, its nature, the ways in. */
+.mh-home .hero .lead{font-size:17px;line-height:1.55;color:#2c3a57;max-width:860px;margin:-12px 0 18px}
+.mh-home .badges{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:20px}
+.mh-home .badge{display:inline-flex;align-items:baseline;gap:7px;background:#fff;border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:14px;color:#5d6f91}
+.mh-home .badge b{color:var(--ink);font-weight:700}
+.mh-home .actions{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:34px}
+.mh-home .button{display:inline-block;padding:11px 22px;border-radius:12px;font-weight:700;font-size:16px;border:1px solid #cbd6e7;background:#fff;color:var(--ink)}
+.mh-home .button.primary{background:linear-gradient(135deg,#ffdf6b,#ffbf00);border-color:#efb800;color:#0d1730}
+.mh-home .button:hover{border-color:#efb800}
+
+/* The two diagrams: text beside a figure. */
+.mh-home .story{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:40px;align-items:center}
+.mh-home .story.reverse{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
+.mh-home .eyebrow{display:block;font-size:14px;font-weight:700;color:#8a6a00;margin-bottom:8px}
+.mh-home .storytext p{font-size:16px;line-height:1.55;color:#4c5e7a;margin:0 0 12px}
+.mh-home .storylink{display:inline-block;margin-top:6px;font-weight:700;color:#1d4fa8}
+.mh-home .diagram{margin:0;background:#f5f8fd;border:1px solid var(--line);border-radius:22px;padding:26px}
+.mh-home .diagram figcaption{grid-area:cap;font-size:13px;line-height:1.5;color:#5d6f91;margin-top:18px}
+.mh-home .node{background:#fff;border:1px solid #cbd6e7;border-radius:14px;padding:14px 16px;text-align:center;display:flex;flex-direction:column;gap:4px}
+.mh-home .node strong{font-size:17px}
+.mh-home .node span{font-size:14px;color:#5d6f91}
+.mh-home .node.scratch{background:#fff6d6;border-color:#f0cc5a}
+.mh-home .node.verify{background:#ebf9ee;border-color:#b7dfc0;color:#17653e}
+.mh-home .down{text-align:center;font-size:22px;color:#647ba7;line-height:1;padding:6px 0}
+.mh-home .paths{display:grid;grid-template-columns:minmax(0,1fr) 90px minmax(0,1fr);grid-template-areas:"base . gen" "a1 derive b1" "a . b" "a2 . b2" "verify verify verify" "cap cap cap"}
+.mh-home .paths .base{grid-area:base}.mh-home .paths .gen{grid-area:gen}
+.mh-home .paths .a{grid-area:a}.mh-home .paths .b{grid-area:b}
+.mh-home .paths .a1{grid-area:a1}.mh-home .paths .b1{grid-area:b1}.mh-home .paths .a2{grid-area:a2}.mh-home .paths .b2{grid-area:b2}
+.mh-home .paths .verify{grid-area:verify;justify-self:center;min-width:60%}
+.mh-home .paths .derive{grid-area:derive;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;font-size:26px;line-height:1;color:#647ba7}
+.mh-home .paths .derive span{font-size:13px;color:#5d6f91;margin-bottom:2px}
+.mh-home .modules{display:grid;grid-template-columns:minmax(0,1fr) 110px minmax(0,1fr);grid-template-areas:"m1 mid m2" "cap cap cap";align-items:start}
+.mh-home .modules .module:first-child{grid-area:m1}.mh-home .modules .module:last-of-type{grid-area:m2}
+.mh-home .module{background:#fff;border:1px solid #cbd6e7;border-radius:14px;padding:14px}
+.mh-home .module>strong{display:block;font-size:16px;margin-bottom:10px}
+.mh-home .module p{font-size:13px;color:#5d6f91;margin:10px 0 0;line-height:1.45}
+.mh-home .layer{background:#eef3fb;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:4px}
+.mh-home .layer span{font-size:13px;color:#5d6f91}
+.mh-home .layer code{background:none;padding:0;font-size:14px;overflow-wrap:anywhere}
+.mh-home .layer.exposed{background:#fff3c4}
+.mh-home .module .down{font-size:16px;padding:4px 0}
+.mh-home .between{grid-area:mid;align-self:center;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;font-size:24px;color:#647ba7}
+.mh-home .between span{font-size:12px;color:#5d6f91;line-height:1.3}
+.mh-home .modules figcaption b{color:var(--ink)}
+.mh-home .modules figcaption span{display:inline-block;margin-top:6px}
+@media (max-width:1200px){
+  .mh-home .story,.mh-home .story.reverse{grid-template-columns:minmax(0,1fr);gap:24px}
+  .mh-home .story.reverse .storytext{grid-row:1}
+}
+@media (max-width:700px){
+  .mh-home .hero .lead{font-size:16px;margin-top:-8px}
+  .mh-home .badge{font-size:13px;padding:6px 12px}
+  .mh-home .diagram{padding:16px}
+  .mh-home .paths{grid-template-columns:minmax(0,1fr);grid-template-areas:"base" "a1" "a" "derive" "gen" "b1" "b" "b2" "verify" "cap"}
+  .mh-home .paths .a2{display:none}
+  .mh-home .paths .derive{flex-direction:row;justify-content:center;gap:8px;padding:6px 0}
+  .mh-home .paths .derive{font-size:0}
+  .mh-home .paths .derive::after{content:"↓";font-size:22px}
+  .mh-home .paths .derive span{font-size:13px;margin:0}
+  .mh-home .paths .verify{min-width:0;justify-self:stretch}
+  .mh-home .modules{grid-template-columns:minmax(0,1fr);grid-template-areas:"m1" "mid" "m2" "cap"}
+  .mh-home .between{flex-direction:row;justify-content:center;gap:8px;padding:8px 0;font-size:0}
+  .mh-home .between::after{content:"↓";font-size:22px}
+}

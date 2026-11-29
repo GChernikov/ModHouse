@@ -9,6 +9,8 @@ Two modules of an online shop:
   [Orders from Kafka](#orders-from-kafka).
   The payments come the same way and are deduplicated by a refreshable view:
   [Payments from Kafka, deduplicated](#payments-from-kafka-deduplicated).
+  It exposes `orders` and `dict_customers` to other modules; reading another of its
+  objects from `reports` fails `modhouse test` (rule `module_dependencies`).
 - **reports** (`depends_on: [shop]`, prefix `reports__`) — daily revenue per country (an MV
   into a SummingMergeTree table), a parameterised view over it, and a daily customer
   snapshot by a refreshable MV.
@@ -150,7 +152,8 @@ confirmed when `schema refresh` wrote `schema.lock`.
 modhouse.yaml                        connection, topology: cluster, vars, dump rules
 modules/
   shop/
-    module.yaml                     objects: payments is read by the application
+    module.yaml                     exposes: orders and dict_customers, what reports reads;
+                                    objects: payments is read by the application
     schema/                         desired state, one object per file; core/ and raw/ give
                                     the layer, kafka/ is a folder for people (and a tag)
     schema.lock                     kind, file, order class, references, canonical DDL (generated)

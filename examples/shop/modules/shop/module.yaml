@@ -1,6 +1,10 @@
 # The data of the shop. The layer of an object is the folder of its file (schema/core/,
 # schema/raw/) or the prefix of its name (raw_); kafka/ is a folder for people only.
 
+# The objects other modules may read: reports reads these two. Reading another one, a
+# raw table say, fails `modhouse test` (rule module_dependencies).
+exposes: [orders, dict_customers]
+
 objects:
   payments:
     allow:

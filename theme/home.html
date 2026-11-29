@@ -1,6 +1,7 @@
 {#-
   The landing of the site (docs/index.md), after docs/design/landing.html: the hero, the
-  four steps and the result. The text of the cards is checked against docs/spec/ (its
+  four steps and the result; below them, in the same style, the two diagrams, the
+  features, the audience, CI, the tested versions and a footer. The text of the cards is checked against docs/spec/ (its
   departures from the design: docs/ROADMAP.md, S); every command runs in the job
   examples of the CI.
 -#}
@@ -11,12 +12,24 @@
 {% block container %}{% endblock %}
 {% block footer %}{% endblock %}
 {% macro point(title, text) %}<div class="point"><span class="dot"></span><div><strong>{{ title }}</strong><span>{{ text }}</span></div></div>{% endmacro %}
+{% macro feature(title, problem, does, href) %}<a class="feature" href="{{ href | url }}"><h3>{{ title }}</h3><p class="problem">{{ problem }}</p><p class="does">{{ does }}</p><span class="link">Read more →</span></a>{% endmacro %}
 {% block hero %}
 <div class="mh-home">
 <a id="__skip" tabindex="-1"></a>
 <section class="hero">
   <h1>SQL-first data model engineering for <mark>ClickHouse</mark>.</h1>
   <p>Write SQL migrations and tests. modhouse handles the workflow.</p>
+  <p class="lead">modhouse is an open-source command-line tool for teams that keep their ClickHouse schema in git. You write SQL migrations and tests; modhouse builds the schema from them on a real ClickHouse, checks it against the rules of your data model, tests it and deploys it to single servers, clusters and Replicated databases.</p>
+  <div class="badges">
+    <span class="badge"><b>Open source</b> Apache 2.0</span>
+    <span class="badge"><b>Single binary</b> a CLI</span>
+    <span class="badge"><b>No service to run</b> its state lives in ClickHouse</span>
+    <span class="badge"><b>Any CI</b> text and JSON output</span>
+  </div>
+  <div class="actions">
+    <a class="button primary" href="https://github.com/gchernikov/modhouse/tree/main/examples/starter#readme">Get started</a>
+    <a class="button" href="https://github.com/gchernikov/modhouse">GitHub</a>
+  </div>
 </section>
 <section class="flow">
   <div class="holder">
@@ -34,7 +47,7 @@
     <article class="step blue">
       <div class="stephead"><span class="stepnum">02</span><svg class="ico" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg><div class="titlewrap"><h2>Build schema</h2><p>Generate and validate the target schema</p></div></div>
       <div class="stepbody">
-        <div class="cmd">$ modhouse schema refresh <span>--base-ref main</span></div>
+        <div class="cmd">$ modhouse schema refresh <span>--base-ref $BASE</span></div>
         <div class="point"><span class="dot"></span><div><strong>Generate target schema</strong><span>Derive <code>schema/</code> and <code>schema.lock</code> from migrations.</span></div></div>
         {{ point("Verify schema consistency", "Base schema + branch migrations = target schema.") }}
         {{ point("Resolve dependencies", "Compute a safe creation order for fresh installs, activating data flows last.") }}
@@ -46,7 +59,7 @@
     <article class="step violet">
       <div class="stephead"><span class="stepnum">03</span><svg class="ico" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg><div class="titlewrap"><h2>Validate</h2><p>Check engineering rules and data behavior</p></div></div>
       <div class="stepbody">
-        <div class="cmd">$ modhouse check <span>--base-ref main</span></div>
+        <div class="cmd">$ modhouse check <span>--base-ref $BASE</span></div>
         {{ point("Architecture boundaries", "Check module dependencies and restrictions between DWH layers.") }}
         {{ point("Engineering standards", "Apply naming conventions, migration safety and DWH best practices.") }}
         {{ point("Install and test", "Prove upgrade = fresh install, install as in production, run scenario tests and consumer contracts.") }}
@@ -61,11 +74,129 @@
         <div class="cmd">$ modhouse install</div>
         {{ point("Apply migrations", "Execute pending SQL changes in the correct order.") }}
         {{ point("Prevent concurrent deployments", "Ensure exclusive execution and track migration history.") }}
-        {{ point("Verify the environment", "Check topology, permissions, object presence and replica macros.") }}
+        {{ point("Verify the environment", "Check topology, permissions, object presence and replica placement.") }}
       </div>
     </article>
   </div>
 </section>
 <div class="result"><span class="check">✓</span><div><strong>Result: a validated schema change deployed.</strong><p>SQL migrations and tests → verified schema → controlled deployment.</p></div></div>
+
+<section class="block story">
+  <div class="storytext">
+    <span class="eyebrow">Schema consistency</span>
+    <h2 class="blockhead">Two paths. One schema.</h2>
+    <p>modhouse runs your migrations on a real ClickHouse database, derives the target schema from that state, then installs it into a separate scratch database.</p>
+    <p>It compares the resulting objects. If they differ, the refresh fails. You write migrations; modhouse never generates them.</p>
+    <a class="storylink" href="{{ 'spec/CLI/#schema-refresh' | url }}">Explore schema refresh →</a>
+  </div>
+  <figure class="diagram paths">
+    <div class="node base"><strong>Base schema</strong><span>+ SQL migrations</span></div>
+    <div class="down a1" aria-hidden="true">↓</div>
+    <div class="node scratch a"><strong>ClickHouse · scratch A</strong><span>Incremental upgrade</span></div>
+    <div class="derive" aria-hidden="true"><span>Derive</span>↗</div>
+    <div class="node gen"><strong>Generated schema</strong><span><code>schema/</code> · <code>schema.lock</code></span></div>
+    <div class="down b1" aria-hidden="true">↓</div>
+    <div class="node scratch b"><strong>ClickHouse · scratch B</strong><span>Fresh installation</span></div>
+    <div class="down a2" aria-hidden="true">↓</div>
+    <div class="down b2" aria-hidden="true">↓</div>
+    <div class="node verify"><strong>Verify schema equivalence</strong></div>
+    <figcaption>Two scratch databases on a real ClickHouse. The actual objects are compared, not the SQL text.</figcaption>
+  </figure>
+</section>
+
+<section class="block story reverse">
+  <figure class="diagram modules">
+    <div class="module">
+      <strong>Module <code>shop</code></strong>
+      <div class="layer"><span>Raw layer · private</span><code>raw_orders</code></div>
+      <div class="down" aria-hidden="true">↓</div>
+      <div class="layer exposed"><span>Core layer · exposed</span><code>orders</code></div>
+    </div>
+    <div class="between" aria-hidden="true"><span>exposed data</span>➜<span>reports reads shop</span></div>
+    <div class="module">
+      <strong>Module <code>reports</code></strong>
+      <div class="layer"><span>Mart layer · public</span><code>reports__daily_revenue</code></div>
+      <p>Read by the application billing. <code>depends_on: [shop]</code></p>
+    </div>
+    <figcaption><b>Allowed:</b> a declared dependency reading an exposed object.<br><b>Rejected by the rules:</b> a read of a private object (<code>module_dependencies</code>), a write into another module (<code>no_foreign_writes</code>), a read against the order of layers (<code>layer_order</code>).<br><span>From <code>examples/shop</code>; the arrow shows the flow of data.</span></figcaption>
+  </figure>
+  <div class="storytext">
+    <span class="eyebrow">Architecture</span>
+    <h2 class="blockhead">One database. Clear ownership.</h2>
+    <p>Split a shared ClickHouse model into modules with their own migrations, schema and tests. Declare dependencies and expose only the objects other modules should read.</p>
+    <p>Rules catch undeclared dependencies, reads of private objects, writes into another module and reads against the order of layers. Layers give the direction of data; modules give the boundaries of ownership.</p>
+    <a class="storylink" href="{{ 'spec/MODULE_FORMAT/' | url }}">Explore modules and layers →</a>
+  </div>
+</section>
+
+<section class="block">
+  <h2 class="blockhead">What modhouse solves</h2>
+  <div class="features">
+    {{ feature("Module ownership",
+      "Several teams share one ClickHouse; who may read or change what is a convention.",
+      "Modules with <code>depends_on</code>, public objects and unique names; no module writes into another's objects; a module set per environment.",
+      "spec/MODULE_FORMAT/") }}
+    {{ feature("Verifiable migrations",
+      "The current schema is spread over an old dump and dozens of migrations; nothing proves a fresh install equals an upgraded one.",
+      "<code>schema/</code> is the readable current state, and every check proves base + migrations = <code>schema/</code>. Migrations are written by people, never generated.",
+      "spec/CLI/#check-consistency") }}
+    {{ feature("ClickHouse as the oracle",
+      "Tools guess dependencies and the order of creation from the text of SQL.",
+      "<code>schema refresh</code> builds the schema on a real ClickHouse; canonical DDL, references and the order of an install are recorded in <code>schema.lock</code>.",
+      "spec/CLI/#schema-refresh") }}
+    {{ feature("Data model governance",
+      "An aggregation into a plain MergeTree, a stream that drops broken messages, a table nobody reads: valid SQL, a broken model.",
+      "Layers and what each may read, naming, and checks on the facts the server gives. On in a new project, off for a takeover.",
+      "spec/RULES/") }}
+    {{ feature("SQL-first testing",
+      "Tests of transformations live in an application's test suite, away from the SQL.",
+      "Smoke tests, contracts and scenarios as CSV, JSONL and SQL next to the module; the real queries of the applications as contracts.",
+      "guides/TESTING/") }}
+    {{ feature("Controlled deployments",
+      "A new environment on live flows loses messages when a consumer starts before its targets exist.",
+      "A fresh install ordered by the object graph, flows started last; a lock against concurrent deploys; grants and macros checked first, objects verified after.",
+      "spec/CLI/#install") }}
+    {{ feature("Cluster and replication support",
+      "<code>ON CLUSTER</code>, Replicated databases, refreshable views on one replica: handled anew in every project.",
+      "Three topologies, <code>single</code>, <code>cluster</code> and <code>replicated</code>, each tested; every replica checked.",
+      "guides/CONFIGURATION/#topology") }}
+    {{ feature("Adopt existing databases",
+      "A database already in production, its history in another migrator.",
+      "<code>schema dump</code> writes the modules from the server, <code>adopt</code> takes each environment over; migrations written for goose are read as they are.",
+      "guides/MIGRATING/") }}
+  </div>
+</section>
+
+<section class="block two">
+  <div class="panel">
+    <h2 class="blockhead">Who it is for</h2>
+    {{ point("Data and analytics engineers", "Write SQL and YAML only: migrations, tests, rules.") }}
+    {{ point("Platform and backend engineers", "Wire one binary into CI and deploys; JSON output for every command.") }}
+    {{ point("Self-hosted ClickHouse", "Several environments, often several teams in one database. ClickHouse Cloud is not supported yet.") }}
+  </div>
+  <div class="panel">
+    <h2 class="blockhead">Where it fits into CI</h2>
+    <div class="ci">
+      <div class="cistep"><span class="cilabel">Pull request</span><div class="cmd">$ modhouse check <span>--base-ref $BASE</span></div><span class="cinote">Lint, consistency, a fresh install, tests; findings on the lines of the change.</span></div>
+      <div class="ciarrow" aria-hidden="true">➜</div>
+      <div class="cistep"><span class="cilabel">Deploy, per environment</span><div class="cmd">$ modhouse install</div><span class="cinote">Applies what is pending, under a lock; verifies every replica.</span></div>
+    </div>
+    <p class="more">Ready files for <a href="https://github.com/gchernikov/modhouse/blob/main/examples/starter/.github/workflows/schema.yml">GitHub Actions</a> and <a href="https://github.com/gchernikov/modhouse/blob/main/examples/starter/.gitlab-ci.yml">GitLab CI</a> in <code>examples/starter</code>.</p>
+  </div>
+</section>
+
+<section class="block">
+  <h2 class="blockhead">Tested on</h2>
+  <div class="versions">
+    {% for v, why in [("25.5", "oldest supported"), ("25.8", "LTS"), ("26.3", "LTS"), ("26.8", "LTS"), ("26.9", "stable"), ("26.10", "latest stable")] %}
+    <span class="version"><strong>{{ v }}</strong>{{ why }}</span>
+    {% endfor %}
+  </div>
+  <p class="more">Single servers, clusters and <code>Replicated</code> databases. An older server is refused, a newer one is warned about. <a href="https://github.com/gchernikov/modhouse/blob/main/CONTRIBUTING.md#supported-clickhouse-versions">The matrix</a></p>
+</section>
 </div>
+<footer class="mh-footer">
+  <span>modhouse · Apache License 2.0 · under development, v0.x</span>
+  <span><a href="{{ 'guides/CONFIGURATION/' | url }}">Docs</a><a href="https://github.com/gchernikov/modhouse">GitHub</a></span>
+</footer>
 {% endblock %}
