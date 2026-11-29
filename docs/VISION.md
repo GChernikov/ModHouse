@@ -47,7 +47,7 @@ domains in one database — whatever the ingestion technology.
 |---|---|
 | **Ownership** (key feature) | modules with `depends_on`, unique object names, no writes to other modules' objects, layer dependency check, public objects of a module, optional prefixes, module sets per environment |
 | **Proof** | desired state (`schema/`) + human-written migrations; the tool proves `schema(base) + migrations(head) == schema(head)` |
-| **Reality** | `verify` (missing / extra / all replicas / DDL), drift gate before install, `dump` + `adopt` for existing databases |
+| **Reality** | `verify` (missing objects, replica placement), the objects to bootstrap compared with `schema.lock` before install, `dump` + `adopt` for existing databases |
 | **ClickHouse correctness** | cluster topology, replicated state, quorum, ordering by the object graph, idempotent DDL, external-engine handling, dry-run |
 | **Data model** | layers (raw → staging → core → mart) and what each may read, naming, checks of the model on the facts the server gives (an aggregation writes into an aggregating engine, a stream keeps its broken messages, one writer per table, nothing built and left unread, public objects documented and tested); turned on in a new project, off by default so that a takeover is not noisy |
 

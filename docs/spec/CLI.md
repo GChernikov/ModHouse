@@ -1,10 +1,7 @@
 # CLI (`modhouse`)
 
-Status: specification. Each command is marked with the release that introduces it.
-
-| Release | Commands / features |
-|---|---|
-| v0.1 | `lint` (incl. `--base-ref` / `migration_order`), `plan`, `install` (auto-adopt, auto-verify, `--dry-run`, `--skip-tag`, module lists from env, `--allow-out-of-order`), lock (on by default, `--no-lock`), `adopt` (+ preconditions), `rollback`, `reapply`, `verify` (missing objects, replicas), `status`, `test` (smoke, contracts, scenarios, module dependencies), `check consistency`, `schema dump`, `diff`, `schema refresh`, `version`; formats `text`, `json` |
+Status: specification. It describes the commands of the current release; what comes
+later is in [ROADMAP.md](../ROADMAP.md).
 
 ---
 
@@ -172,7 +169,7 @@ Used by `plan`, `install`, `adopt`, `verify`, `status`, `test`, `check consisten
 
 Dependencies of the selected modules are always included. `rollback` takes `--module`
 too, with the modules that depend on the selected ones instead of their dependencies
-([rollback](#rollback--v01)).
+([rollback](#rollback)).
 
 `--skip-tag T` (repeatable): skip the schema objects tagged `T` (`external`: the tables
 of streaming engines; any other tag: a folder of the schema file, MODULE_FORMAT.md) and
@@ -191,7 +188,7 @@ always run.
 
 ---
 
-## lint — v0.1
+## lint
 
 Static checks without a database.
 
@@ -213,7 +210,7 @@ modhouse lint [--module ...] [--base-ref REF] [--format text|json]
 - Deterministic: modules in install order (name as tie-breaker), all violations
   collected, output sorted by file and line.
 
-## plan — v0.1
+## plan
 
 What `install` (or `adopt`) would do. Read-only; never locks.
 
@@ -247,7 +244,7 @@ module, `tail <n>` or `skipped` — with the reason (`passive: before the trigge
 module`, `trigger: …`, `initiator: flows start after every module is built`,
 `references <objects> of the tail`, `tag external`, `references skipped <object>`).
 
-## install — v0.1
+## install
 
 ```
 modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-values]] [--no-verify] [--allow-out-of-order] [--no-lock] [--format text|json]
@@ -259,10 +256,10 @@ modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-va
 2. Variables of the selected modules are checked against `vars`.
 3. Mode detection. No state tables but `schema/` objects exist:
    - with `adopt.auto: true` (CONFIG.md) → **auto-adopt**: preconditions, then as
-     `adopt`, then continue with step 5 (v0.1; lets a deploy via container entrypoint
+     `adopt`, then continue with step 5 (lets a deploy via container entrypoint
      take over a database without a manual step);
    - otherwise unmanaged-schema guard → exit 2, suggests `adopt`.
-4. **Preflight** (v0.1), when the plan is not empty and not `--dry-run`, before the
+4. **Preflight**, when the plan is not empty and not `--dry-run`, before the
    lock and anything else is applied; every problem is listed, exit 1:
    - ClickHouse Cloud (`cloud_mode = 1`) is refused, and so are a database with engine
      `Replicated` outside `topology.mode: replicated` and that mode on a database of
@@ -349,13 +346,13 @@ modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-va
   recorded. The values of variables are printed as their placeholders
   (MODULE_FORMAT.md, "SQL file processing"); `--show-values` prints the values. The same
   holds for `rollback` and `reapply`.
-- Lock (v0.1; `lock.enabled`, default `true`: KeeperMap on a cluster, generations of a
+- Lock (`lock.enabled`, default `true`: KeeperMap on a cluster, generations of a
   table on a single server; `--no-lock` skips it for one run): protocol in
   STATE_TABLES.md. A run that waited for the lock
   re-plans and exits 0 when nothing is left.
 
 
-## adopt — v0.1
+## adopt
 
 Take over a database whose schema matches `schema/`.
 
@@ -402,7 +399,7 @@ them is *done* (some of the aliases of a squash but not all: exit 2 before any c
 - After that the previous migrator must not run on the database again: what modhouse
   executes it does not see.
 
-## rollback — v0.1
+## rollback
 
 ```
 modhouse rollback [--to VERSION] [--module a,b] [--dry-run [--show-values]] [--no-lock] [--format text|json]
@@ -432,7 +429,7 @@ modhouse rollback [--to VERSION] [--module a,b] [--dry-run [--show-values]] [--n
   applied before it ([MIGRATING.md](../guides/MIGRATING.md#from-another-migration-tool);
   `status --format json` lists the applied versions).
 
-## reapply — v0.1
+## reapply
 
 ```
 modhouse reapply VERSION [--module M] [--dry-run [--show-values]] [--no-lock] [--format text|json]
@@ -446,7 +443,7 @@ migration whose statements did not change (only comments, whitespace or the mark
 MODULE_FORMAT.md, "Versioned migrations") is refused before any statement, exit 2: its
 Down would run for nothing.
 
-## verify — v0.1
+## verify
 
 ```
 modhouse verify [selection] [--skip-tag T] [--format text|json]
@@ -456,7 +453,7 @@ Missing objects and replica placement (all replicas; exactly one replica of the
 cluster for RMVs and objects with `replicas: one` in `objects` of their module; one
 replica of every shard with `replicas: one_per_shard`). Differences → exit 2.
 
-## status — v0.1
+## status
 
 ```
 modhouse status [selection] [--format text|json]
@@ -475,7 +472,7 @@ pending: [{version,
 path, event}]}]}`. Version 0
 (the bootstrap marker) is not listed in `applied`; `installed` reflects it.
 
-## test — v0.1
+## test
 
 ```
 modhouse test [selection] [--skip-tag T] [--no-scenarios] [--update] [--timeout D] [--format text|json]
@@ -505,7 +502,7 @@ every skipped case (`SKIP <module>/<case>` and the reason),
 (`failure`, `skipped` and `updated` omitted when empty). Skipped cases do not fail the run. Bad test files, no connection and the scenario guard are errors
 (exit 1); the report printed up to that point is kept.
 
-## check — v0.1
+## check
 
 ```
 modhouse check --base-ref REF [selection] [--skip-tag T] [--timeout D] [--format text|json]
@@ -540,7 +537,7 @@ pass: <steps>`; json: `{"checks": [{"name", "status", "error", "lint",
 "install": {"plan", "settings"}, "tests", "consistency"}]}` (the report of each step as
 its command prints it in json; empty fields omitted).
 
-## check consistency — v0.1
+## check consistency
 
 ```
 modhouse check consistency --base-ref REF [selection] [--skip-tag T] [--isolated [--parallel N]] [--update] [--format text|json]
@@ -568,7 +565,7 @@ of migrations passed])` or the list of problems per module, `wrote <path>` per f
 "updated"}` (`diff` as in `diff --format json`, upgrade path = source, fresh install =
 target; `tests` as the cases of `test`).
 
-## schema dump — v0.1
+## schema dump
 
 Generate `schema/` files from a live database.
 
@@ -633,7 +630,7 @@ subfolders first (folders left empty are removed), so dropped objects disappear;
 `schema.lock`. `schema dump` also writes `schema.lock` of the module (with each object's
 `file`).
 
-## schema refresh — v0.1
+## schema refresh
 
 ```
 modhouse schema refresh [--module M]... --base-ref REF [--format text|json]
@@ -803,7 +800,7 @@ a refusal is an edge the lock lacks, which `install` could break, and refresh fa
 `*ddl.UnprovedOrderError` naming the object (exit 1; a defect of modhouse's graph, to be
 reported). The scratch database is empty afterwards.
 
-## diff — v0.1
+## diff
 
 ```
 modhouse diff --source DSN --target DSN [--format text|json]
@@ -816,7 +813,7 @@ and the tables each materialized view of both databases fires on
 without `SYNC` and re-created has been seen without it), `fires differently: …` per
 view. Differences → exit 2. `check consistency` and `modhouse check` compare the same.
 
-## version — v0.1
+## version
 
 ```
 modhouse version

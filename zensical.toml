@@ -69,7 +69,7 @@ md_in_html = {}
 tables = {}
 pymdownx.superfences = {}
 pymdownx.highlight = {}
-# The anchors of GitHub (`## rollback — v0.1` → #rollback--v01): the links between the
+# The anchors of GitHub (`## check consistency` → #check-consistency): the links between the
 # pages are written for GitHub and must hold on the site.
 toc.permalink = true
 toc.slugify = { object = "pymdownx.slugs.slugify", kwds = { case = "lower" } }

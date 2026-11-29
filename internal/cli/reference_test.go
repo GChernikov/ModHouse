@@ -9,15 +9,15 @@ import (
 	"github.com/gchernikov/modhouse/internal/cli"
 )
 
-// TestCommandsReference: the commands of docs/spec/CLI.md (a heading "## <command> —
-// <release>" each) are the commands of modhouse, so the reference neither misses one nor
+// TestCommandsReference: the commands of docs/spec/CLI.md (a heading "## <command>" each,
+// in lower case, unlike the other sections) are the commands of modhouse, so the reference neither misses one nor
 // describes one that does not exist.
 func TestCommandsReference(t *testing.T) {
 	spec, err := os.ReadFile("../../docs/spec/CLI.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	headings := regexp.MustCompile(`(?m)^## ([a-z][a-z ]*?) — v\d+\.\d+$`).FindAllStringSubmatch(string(spec), -1)
+	headings := regexp.MustCompile(`(?m)^## ([a-z][a-z ]*?)$`).FindAllStringSubmatch(string(spec), -1)
 	documented := make([]string, 0, len(headings))
 	for _, m := range headings {
 		documented = append(documented, m[1])

@@ -201,8 +201,12 @@ cluster of one.
 `schema/` has no phases: keep it flat or use any folders that help people find things
 (`kafka/`, `billing/`). Folders never change the order — `schema refresh` derives it from
 the references of the objects and records it in `schema.lock` (one per module, commit
-it). After adding or changing a schema file by hand, run `modhouse schema refresh`;
-`lint` refuses a file that the lock does not list.
+it). The files of `schema/` are written by `modhouse schema refresh` from the migrations
+(or by `modhouse schema dump` when a database is taken over), never by hand: a change is
+a migration followed by a refresh. A file edited by hand fails the refresh and
+`modhouse check consistency` as edited without a migration (revert it, or make the
+change a migration); when a migration changes the same object, the refresh rewrites the
+file from the migrations. `lint` refuses a file that the lock does not list.
 
 A folder says two things without any config. Its name is a **tag** of everything below
 it, and a folder named like a layer (`schema/core/`, `schema/mart/`) gives its layer
@@ -398,7 +402,7 @@ threads (default 1); a larger pool helps parallel installs further.
 look the same whatever the values of the variables where they were generated:
 `schema refresh` keeps the files of unchanged objects verbatim and writes a changed one
 from the statement that defined it, with its placeholders
-([CLI.md](../spec/CLI.md#schema-refresh--v01)). The `dump` section covers what is not a
+([CLI.md](../spec/CLI.md#schema-refresh)). The `dump` section covers what is not a
 variable:
 
 ```yaml

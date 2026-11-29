@@ -1643,8 +1643,9 @@ what consumers need; both depend on the contract the consumer declares).
       contracts read "Applications bring the queries they run, with the columns and types
       they read" (TESTS_FORMAT.md: the queries, the `.csv` of types optional); the third
       point of `check` is "Install and test: Prove upgrade = fresh install, install as in
-      production, run scenario tests and consumer contracts" (the order of `check`);
-      "replica placement" became "replica macros" (the preflight of `install`).
+      production, run scenario tests and consumer contracts" (the order of `check`).
+      "Replica placement" stays: the verify after `install` checks it (a change to
+      "replica macros" was reverted).
     - **Every page takes the header of the design** (the drawer button stays below the
       width of the sidebar, hidden on the landing); the widget of the repository is
       left out (it asks the API of GitHub from the reader's browser). `font = false`
@@ -1653,6 +1654,32 @@ what consumers need; both depend on the contract the consumer declares).
       `#1d4fa8`, not in the design). `Get started` points to the README of
       `examples/starter` and `Docs` to the guide of configuration until their pages are
       written.
+  - **The owner's notes of 2026-11-29** (decided, the choices after a discussion):
+    - **Landing:** the hero says what modhouse is (an open-source CLI, what it does) and
+      shows its nature: open source, Apache 2.0, a single binary, no service to run
+      (the state lives in tables of ClickHouse), works in any CI; buttons Get started
+      and GitHub. Two diagrams in HTML/SVG: "Two paths. One schema." (`schema refresh`
+      and its proof: base + migrations in one scratch database, the derived `schema/`
+      installed fresh in another, the objects compared) and modules and layers on
+      `examples/shop` (`shop`: `raw_orders` raw and private → `orders` core and exposed;
+      `reports`: `reports__daily_revenue` mart, read by the application billing; the
+      rules `module_dependencies`, `no_foreign_writes`, `layer_order`), for which
+      `examples/shop` gains `exposes`. No team on a module: `module.yaml` has no owner.
+      The headings of the features: Module ownership, Verifiable migrations, ClickHouse
+      as the oracle, Data model governance, SQL-first testing, Controlled deployments,
+      Cluster and replication support, Adopt existing databases (an eighth card, the
+      takeover). "ClickHouse Cloud is not supported yet" stays in "Who it is for". The
+      tested versions of the landing are checked by `TestTestedIsDocumented` too. The
+      cards show `--base-ref $BASE`; the documentation keeps `main` (the default branch
+      of new repositories on GitHub and GitLab, and of the examples).
+    - **Pages:** every text says what a thing is, why it is needed and how to work
+      with it, and where it helps how it works inside (the manner, not headings). The
+      minimal project of Get started writes a migration and runs `schema refresh`, the
+      heart of the flow. Pages on how to write tests and how to bring in contract
+      development. The commands of `CLI.md` lose their release marks (done).
+    - **Every rule is reviewed before the Rules page** (a document in `docs/research/`,
+      shown to the owner): whether it is worth having, at which level, whether its
+      check reduces to a query of SQL, where it helps. Its outcome may change rules.
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
     install, tests; commands with `--base-ref main`);
