@@ -26,6 +26,18 @@ body{background:linear-gradient(#fff,#fbfcff)}
 .mh-home .hero .lead{font-size:var(--fs-body);line-height:1.55;color:#2c3a57;max-width:860px;margin:-14px 0 14px}
 .mh-home .hero .badges{display:flex;flex-wrap:wrap;gap:4px 24px;font-size:var(--fs-secondary);color:var(--text-3);margin:0 0 20px;line-height:1.5}
 .mh-home .actions{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:34px}
+/* The illustration beside the text below the heading, on wide screens only: it takes
+   the height of the text (absolutely placed, contained), so the hero keeps its height;
+   its edges fade into the page (the mask is drawn on the image itself: no object-fit). Hidden below 1360 px, where the column would be too
+   narrow, and not loaded there (the <source> of home.html has the same width). */
+.mh-home .heroart{display:none}
+@media (min-width:1360px){
+  .mh-home .herobody{display:grid;grid-template-columns:minmax(0,860px) minmax(0,1fr);column-gap:40px}
+  .mh-home .heroart{display:block;position:relative;pointer-events:none;user-select:none}
+  .mh-home .heroart img{position:absolute;inset:0 0 34px;margin:auto;width:auto;height:auto;max-width:min(100%,540px);max-height:calc(100% - 34px);
+    -webkit-mask-image:linear-gradient(to right,transparent,#000 14%,#000 86%,transparent),linear-gradient(to bottom,transparent,#000 14%,#000 86%,transparent);
+    -webkit-mask-composite:source-in;mask-image:linear-gradient(to right,transparent,#000 14%,#000 86%,transparent),linear-gradient(to bottom,transparent,#000 14%,#000 86%,transparent);mask-composite:intersect}
+}
 .mh-home .button{display:inline-block;padding:11px 22px;border-radius:12px;font-weight:700;font-size:var(--fs-body);border:1px solid #cbd6e7;background:#fff;color:var(--ink)}
 .mh-home .button.primary{background:linear-gradient(135deg,#ffdf6b,#ffbf00);border-color:#efb800;color:#0d1730}
 .mh-home .button:hover{border-color:#efb800}

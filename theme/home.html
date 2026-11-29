@@ -18,12 +18,23 @@
 <a id="__skip" tabindex="-1"></a>
 <section class="hero">
   <h1>SQL-first data model engineering for <mark>ClickHouse</mark>.</h1>
+  <div class="herobody">
+  <div class="herotext">
   <p>Write SQL migrations and tests. ModHouse handles the workflow.</p>
   <p class="lead"><strong>ModHouse</strong> is an open-source CLI for developing, testing, and deploying modular ClickHouse data models. It derives the target schema on a real ClickHouse database, verifies schema consistency, and checks architectural boundaries through configurable rules.</p>
   <p class="badges"><span>Open source, Apache 2.0</span><span>A single binary</span><span>No service to run: its state lives in ClickHouse</span><span>CI-friendly: text and JSON output</span></p>
   <div class="actions">
     <a class="button primary" href="https://github.com/gchernikov/modhouse/tree/main/examples/starter#readme">Get started</a>
     <a class="button" href="https://github.com/gchernikov/modhouse">GitHub</a>
+  </div>
+  </div>
+  {#- Decorative: three modules of layers, red and black depending on yellow, under
+      planes of validation (docs/design/hero-reference.png). Loaded on wide screens
+      only: the fallback is an empty pixel. -#}
+  <picture class="heroart" aria-hidden="true">
+    <source media="(min-width: 1360px)" type="image/webp" srcset="{{ 'assets/hero/hero-540.webp' | url }} 540w, {{ 'assets/hero/hero-1080.webp' | url }} 1080w" sizes="540px">
+    <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" width="1670" height="942" decoding="async">
+  </picture>
   </div>
 </section>
 <section class="flow">
