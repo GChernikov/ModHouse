@@ -8,11 +8,14 @@ What ModHouse is made of, why each part exists, and how they work together. The
 ModHouse is a command-line tool. It keeps no server and no database of its own: its
 state is a few tables in your ClickHouse database, and everything else is files in git.
 
-```text
- migrations/ ──schema refresh──▶ schema/ + schema.lock ──check──▶ pull request ──install──▶ environments
- (you write)                     (written on a real ClickHouse)   (rules, proof, tests)        (pending migrations,
-                                                                                                lock, verify)
-```
+<picture>
+  <source media="(max-width: 700px)" srcset="images/how-it-works-narrow.svg">
+  <img src="images/how-it-works.svg" alt="How ModHouse works: on your machine you write migrations and tests and schema refresh derives schema/ and schema.lock; in the pull request your CI runs modhouse check; after merge, the deployment of each environment runs modhouse install.">
+</picture>
+
+Git and your CI carry the change from one stage to the next; ModHouse is the commands
+each stage runs, not a service that orchestrates them. No arrow goes from `schema/` to a
+migration: ModHouse never writes migrations.
 
 - **Migrations** are the changes you write by hand, in SQL, one file per change, with an
   optional Down section. They change the databases that already run.
@@ -23,10 +26,12 @@ state is a few tables in your ClickHouse database, and everything else is files 
   its kind, what it reads, and the order in which a fresh install creates it. It is a
   build artifact: generated, committed, checked in CI, replayed by every install.
 - **`check`** is what a pull request runs: the rules, the proof that the base branch plus
-  the new migrations gives exactly `schema/`, a fresh install as in production, and the
-  tests.
-- **`install`** deploys: a fresh database from `schema/`, an existing one by its pending
-  migrations, under a lock against concurrent deploys, verified afterwards.
+  the new migrations gives a schema equivalent to `schema/`, a fresh install as in
+  production, and the tests.
+- **`install`** deploys: a fresh database from `schema/` (the migrations are recorded as
+  applied, not run), an existing one by its pending migrations, under a lock against
+  concurrent deployments, verified afterwards. It runs neither the rules nor the tests:
+  those belong to the pull request.
 
 ### The server is the oracle
 
@@ -45,12 +50,19 @@ environment connected to live flows no consumer starts before its targets.
 ### Two paths, one schema
 
 The proof at the heart of ModHouse: the base schema plus the migrations of a branch
-(an incremental upgrade, as production gets) must give the same database as a fresh
-install of the `schema/` of the branch. Both are built in scratch databases and compared
-object by object: the canonical DDL, objects found on one side only, the tables each
-view fires on. `schema refresh` proves what it writes; `check` proves it again on the
-pull request. A schema file edited by hand fails the proof: changes go through
-migrations.
+(an incremental upgrade, as production gets) must give a schema equivalent to a fresh
+install of the `schema/` of the branch. Both are built in scratch databases on the
+ClickHouse you configure, with its release, topology and values of the variables, and
+compared object by object: the canonical DDL, objects found on one side only, the
+tables each view fires on. `schema refresh` proves what it writes; `check` proves it
+again on the pull request.
+
+This is the equivalence of schemas, not of data: the scratch databases hold no data,
+so the proof says nothing about the rows a backfill writes, the offsets of a stream or
+the contents of production. Tests check the data you give them
+([Testing](guides/TESTING.md)). Nor does it watch production: a change made there by
+hand is found by `verify` (an object missing on a replica) or `diff` (two databases
+compared), when you run them.
 
 ## Modules and layers
 
@@ -83,11 +95,14 @@ modules/
   data model can hold them to more: a `COMMENT` on every object and column, a contract,
   no column dropped without saying so.
 
-What keeps the boundaries are rules, checked in CI, not grants of ClickHouse:
-`no_foreign_writes` (a module changes only its own objects), `module_dependencies` (it
-reads only declared modules and their exposed objects, by the dependencies the server
-reports), `layer_order` (no read against the flow). See [Rules](spec/RULES.md) and
-[Policy](guides/POLICY.md).
+ModHouse checks these boundaries in CI; they are not ClickHouse access permissions. On by
+default: `no_foreign_writes` (a module changes only its own objects) and
+`module_dependencies` (it reads only declared modules and their exposed objects, by the
+dependencies the server reports). Off by default, so that taking over an existing
+schema is not noisy, and turned on in `rules:` of `modhouse.yaml`: the checks of the
+data model, such as `layer_order` (no read against the flow) and the checks of public
+objects, as [`examples/starter`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/modhouse.yaml)
+does. See [Rules](spec/RULES.md) and [Policy](guides/POLICY.md).
 
 ## Tests
 
@@ -108,13 +123,31 @@ Tests are files next to the SQL of a module, in `tests/`, run by `modhouse test`
 How to write each: [Testing](guides/TESTING.md); the formats:
 [TESTS_FORMAT.md](spec/TESTS_FORMAT.md).
 
+## What checks what
+
+Each mechanism answers one question; none of them alone is a guarantee that a change is
+correct.
+
+| Mechanism | What it checks | Where it runs | What it stops |
+|---|---|---|---|
+| Project errors | what ModHouse cannot work with: names of files, versions, variables, the graph of modules | `lint`, `check`, and before `plan`, `install`, `adopt`, `reapply` change anything | every command; no setting turns them off |
+| Rules | conventions of migrations, modules and the data model, at a level you configure | `lint`, `check` | the pull request, at level `error` |
+| Consistency | base + new migrations give a schema equivalent to `schema/`; the tests of the new migrations | `schema refresh`, `check consistency`, `check` | the refresh, the pull request |
+| Tests | smoke, contracts, scenarios, the dependencies between modules | `test`, `check` | the pull request |
+| Preflight | the environment: topology, grants, macros, objects of other databases | `install`, when it has something to apply | the deployment, before any change |
+| Verify | every object of `schema/` is there, on every replica | `verify`, the end of `install` | nothing: it reports (exit 2), the changes stay |
+
 ## Contracts of consumers
 
-The strongest contract of an object is the query its reader runs. An application keeps
-its queries in its own repository; the ModHouse project brings that folder in (a git
-submodule, a copy in CI) as `tests/contracts/<consumer>/`. `modhouse check` compiles each
-query against the new schema: a change that breaks a reader fails the pull request of
-the schema, not the deploy of the application. The reader states what it needs, the
+A contract by object is what the owner of the schema thinks readers use; the query a
+reader runs is what it actually uses. An application keeps its queries in its own
+repository; the ModHouse project brings that folder in (a git submodule, a copy in CI)
+as `tests/contracts/<consumer>/`. `modhouse check` compiles each query against the new
+schema and, where the reader lists them, checks the types of the columns it reads: a
+change that breaks a reader fails the pull request of the schema, not the deployment of
+the application. It checks that the queries compile and keep their types, with the
+parameter values given or defaulted; not their results, their speed, or the grants of
+the application. The reader states what it needs, the
 owner of the schema keeps it working: the dependency points from the schema to its
 readers' needs, not the other way. How to set it up: [Contracts](guides/CONTRACTS.md).
 
@@ -122,7 +155,7 @@ readers' needs, not the other way. How to set it up: [Contracts](guides/CONTRACT
 
 `topology.mode` in `modhouse.yaml` says how the database is deployed:
 
-- **`single`** (the default): one server. A deploy is locked by a table of the database.
+- **`single`** (the default): one server. A deployment is locked by a table of the database.
 - **`cluster`**: several servers, schema changes as `ON CLUSTER` statements in the SQL of
   the project (rule `on_cluster` checks them), `Replicated*` engines; the lock lives in
   Keeper; `verify` checks every replica.

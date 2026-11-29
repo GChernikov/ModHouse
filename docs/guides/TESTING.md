@@ -7,21 +7,34 @@ CI. The full format is in [spec/TESTS_FORMAT.md](../spec/TESTS_FORMAT.md).
 
 ## The checks
 
-| Command | Needs | Checks |
-|---|---|---|
-| `modhouse lint [--base-ref REF]` | nothing | the module graph, `schema.lock` covering every schema file, file and object names, unique versions, linear migration order since REF, `ON CLUSTER` in schema files, idempotent DDL, defined variables, prefixes |
-| `modhouse install` | ClickHouse | the schema installs; then `verify`: every object of `schema/` exists, on every replica (a refreshable MV on exactly one) |
-| `modhouse test` | installed modules | smoke (objects exist), contracts, scenarios, module dependencies |
-| `modhouse check consistency [--base-ref REF]` | ClickHouse, git history, `test_environment: true` | `schema/` at REF + the migrations of HEAD gives the same DDL as `schema/` of HEAD; `schema.lock` matches `schema/` |
-| `modhouse check [--base-ref REF]` | ClickHouse, git history, `test_environment: true` | all of the above in one run, on scratch databases: `lint`, `check consistency`, a fresh install, `test` |
+| Kind | What it answers | Runs in | On the database |
+|---|---|---|---|
+| Smoke | every object of `schema/` exists | `test`, `check` | reads |
+| Contract by object | an object keeps the columns and types readers rely on | `test`, `check` | reads |
+| Contract of a consumer | the queries of an application still compile and keep their types | `test`, `check` | reads |
+| Module dependencies | an object reads only its own module, its declared dependencies and what they expose (an architectural check, not a test of data) | `test`, `check` | reads |
+| Scenario | rows loaded into the real objects give the expected results | `test` (where `test_environment: true`), `check` | **truncates and loads** |
+| Test of a migration | the data of before a new migration comes out right after it | `check consistency`, `check`, while the migration is new | scratch databases only |
 
-The checks run in two places: on every pull request against a disposable ClickHouse
-([CI](CI.md): `modhouse check`), and before a deploy against the target environment,
-read-only ([CI](CI.md#before-a-deploy)).
+`check` runs all of them on scratch databases of its own, after the rules and the proof
+of `schema/`; `test` runs the first five against the database of the DSN, which must
+have the modules installed. [CI](CI.md) puts them into a pipeline: `check` on every pull
+request against a disposable ClickHouse, the reading ones before a deployment against
+the target environment.
 
-`test` reads no ModHouse state. It can also test a schema created by another tool, and
-with `--no-scenarios` it is read-only and safe on any database, e.g. after a
-production deploy.
+!!! warning "Scenarios empty the tables of the project"
+    A scenario truncates every non-empty MergeTree table declared in `schema/` of any
+    module of the project, not only the tables it fills, then loads its fixtures and
+    truncates again. Run `modhouse test` with scenarios only against a dedicated,
+    disposable database. `test_environment: true` is what allows it, and ModHouse cannot
+    tell whether the database behind the DSN is really disposable: never set it where
+    production data lives. `modhouse check` is different: it installs into scratch
+    databases of its own and never tests the database of the DSN.
+
+`test` reads no ModHouse state. It can also test a schema created by another tool.
+`--no-scenarios` leaves out the scenarios: smoke, contracts and module dependencies
+only read, so they can run against production after a deployment. They still run
+queries there (`DESCRIBE`, reads of `system` tables) and need the grants to do so.
 
 ## Contracts
 
@@ -97,8 +110,8 @@ is what the test will hold. If the two runs differ, it refuses and tells you: ad
 `.error` file with the name of the error instead, e.g. `UNKNOWN_TABLE`. You write it by
 hand, so a typo never becomes an expected error.
 
-Each scenario runs as follows: truncate the non-empty tables declared by the modules,
-run `given/`, run the queries of `expect/`, run `teardown.sql`, truncate again. The
+Each scenario runs as follows: truncate the non-empty MergeTree tables declared by the
+modules of the project, run `given/`, run the queries of `expect/`, run `teardown.sql`, truncate again. The
 cleanup runs also when a check fails. State tables and tables no module declares are
 never truncated. Scenarios run over the HTTP interface, so they need
 `connection.http_url`.
@@ -106,7 +119,14 @@ never truncated. Scenarios run over the HTTP interface, so they need
 Tips:
 
 - Always `ORDER BY`: rows are compared by position.
-- The output is fixed by ModHouse (TESTS_FORMAT.md, "Output"), so a result reads the
+- `--update` writes the result of each query into its `.csv`, after running it twice to
+  refuse an unstable one. Read the diff before committing it: it records what the query
+  gives now, right or wrong.
+- A scenario that inserts the messages into the raw table tests the views and tables
+  from there on, not the delivery of a broker: the stream itself is tagged `external`
+  and left out with `--skip-tag external` where no broker runs, and that coverage is
+  then missing.
+- The output is fixed by ModHouse ([TESTS_FORMAT.md, "Output"](../spec/TESTS_FORMAT.md#output)), so a result reads the
   same on every ClickHouse release. What still differs between releases you settle in
   the query: `-Merge` or `finalizeAggregation` for aggregate states, `round` for floats,
   `hex` for binary strings, `arraySort` for `groupArray`.
@@ -166,12 +186,15 @@ modules/shop/tests/migrations/20260115100000/
 
 `check consistency` loads `given/` before the migration on its upgrade path, runs the
 migration, waits for the mutations it started, and compares `expect/`.
-`check consistency --update` writes the results. The test runs while the migration is
-new in the branch; after the merge it stays as documentation.
+`check consistency --update` writes the results.
 
-## In CI and before a deploy
+The test runs only while the migration is new against the base ref: after the merge the
+upgrade path no longer contains it, so the test stays as documentation, not as a
+regression test. What must keep holding after the merge is a scenario.
 
-`modhouse check` runs all of the above on every pull request; before a deploy the
+## In CI and before a deployment
+
+`modhouse check` runs all of the above on every pull request; before a deployment the
 read-only checks run against the target environment. Both, with the CI files to copy:
 [CI](CI.md).
 

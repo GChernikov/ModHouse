@@ -1,7 +1,12 @@
-# Schema policy
+# Schema and migration policy
 
 Rules for changing a ClickHouse schema managed by ModHouse. They are what the checks of
-ModHouse assume; a project may add its own (naming, review) on top.
+ModHouse assume; a project may add its own (naming, review) on top. Not every rule here
+is enforced: some are project errors that stop every command, some are checks of
+`lint` and `check` at a level you configure ([Rules](../spec/RULES.md)), and the rest
+are practices of the team and the people who run the environments. None of them stops
+`install` except the project errors and its preflight. The repository is the source of
+truth for the schema, not for the data.
 
 Reference: [module format](../spec/MODULE_FORMAT.md), [CLI](../spec/CLI.md).
 Templates for hard changes: [MIGRATION_PLAYBOOK.md](MIGRATION_PLAYBOOK.md).
@@ -11,8 +16,8 @@ Templates for hard changes: [MIGRATION_PLAYBOOK.md](MIGRATION_PLAYBOOK.md).
 ## Principles
 
 1. **The repository is the source of truth.** Every environment can be rebuilt from
-   `schema/` and reaches the same state by applying the migrations. Nobody changes a
-   managed database by hand.
+   `schema/` and reaches an equivalent schema by applying the migrations. Nobody
+   changes a managed database by hand.
 2. **People write migrations.** ModHouse never generates them; it checks that they lead
    to `schema/` (`check consistency`).
 3. **Applied migrations do not change.** A fix is a new migration.
@@ -33,14 +38,16 @@ Templates for hard changes: [MIGRATION_PLAYBOOK.md](MIGRATION_PLAYBOOK.md).
 
 A fresh database gets `schema/` and records the migrations as applied without running
 them. A database where the module is already installed gets only the migrations it has
-not applied yet. Both paths must end in the same state. `check consistency` proves
-that in CI, and the [workflow below](#changing-an-installed-module) keeps it true.
+not applied yet. Both paths must end in equivalent schemas (the same objects, canonical
+DDL and tables views fire on; not the same data). `check consistency` proves that in CI, and the [workflow below](#changing-an-installed-module) keeps it true.
 
 ## Versioned migrations
 
-- Name: `YYYYMMDDHHMMSS_<description>.sql`, the current UTC time (ported migrations
-  may keep a shorter number). Versions are unique in the whole project. Create the file
-  yourself: `$(date -u +%Y%m%d%H%M%S)_<description>.sql` in `migrations/` of the module.
+- Name: `<version>_<description>.sql`, the version by convention the current UTC time
+  (ported migrations may keep a shorter number;
+  [Module format](../spec/MODULE_FORMAT.md#versioned-migrations)). Versions are unique
+  in the whole project. Create the file yourself:
+  `$(date -u +%Y%m%d%H%M%S)_<description>.sql` in `migrations/` of the module.
 - **Immutable once applied.** `install` refuses to run when the file of an applied
   migration changed. On an environment with `allow_rollback: true`, `reapply VERSION`
   runs the Down of the applied version and then the edited file. Everywhere else, write
@@ -57,6 +64,13 @@ that in CI, and the [workflow below](#changing-an-installed-module) keeps it tru
   `CREATE OR REPLACE VIEW`. `RENAME`, `EXCHANGE` and `INSERT` have no idempotent form:
   rule `non_idempotent_statement` warns of them, and backfills and other statements
   must be written to be repeatable ([playbook](MIGRATION_PLAYBOOK.md#backfills)).
+  Repeatable is not the same as checked: `ADD COLUMN IF NOT EXISTS status String` skips
+  a `status` that already exists with another type, and `CREATE TABLE IF NOT EXISTS`
+  keeps a table that differs from the statement. Such drift is not caught by the
+  re-run; `verify` sees only missing objects, `diff` compares two databases when you
+  run it. After a failure whose outcome is unknown (a timeout, a lost connection), first
+  find out what ran ([If a deployment fails](MIGRATION_PLAYBOOK.md#if-a-deployment-fails)),
+  then run `install` again.
 - **One concern per migration.** Smaller migrations fail and recover more clearly.
   Put a non-repeatable step, such as `EXCHANGE TABLES`, in a migration of its own.
 - **Down is optional.** A `-- +modhouse down` section lets environments with
@@ -243,7 +257,7 @@ depends on its layer, not on `exposes`.
   this on per environment, through an env variable.
 - A failed deploy goes forward, not back: read what ran by the `run_id` of the error,
   fix the migration if needed, run `install` again and check the result
-  ([playbook](MIGRATION_PLAYBOOK.md#if-a-deploy-fails)).
+  ([playbook](MIGRATION_PLAYBOOK.md#if-a-deployment-fails)).
 - Scenarios truncate tables and load data. `test_environment: true` belongs only to
   disposable databases (CI, local). Use `modhouse test --no-scenarios` on shared
   environments.

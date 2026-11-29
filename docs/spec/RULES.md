@@ -27,7 +27,7 @@ written.
       scope: raw
   ```
 
-- **Rules never stop a deploy.** They run in `lint` and `modhouse check`, never in
+- **Rules never stop a deployment.** They run in `lint` and `modhouse check`, never in
   `install` or another command that changes a database.
 - **The base branch.** Some rules compare with it and run only with `lint --base-ref` and
   `modhouse check`: `migration_order`, `destructive_change`, `alter_of_templated_object`,
@@ -37,7 +37,7 @@ written.
   wrote on a real ClickHouse; a reference the server did not confirm is skipped with a
   note.
 - **Exceptions** always carry a reason: `allow` of an object in `objects` of its
-  `module.yaml` (MODULE_FORMAT.md, "Exceptions"), or `-- +modhouse allow <rule>:
+  `module.yaml` ([MODULE_FORMAT.md, "Exceptions"](MODULE_FORMAT.md#exceptions)), or `-- +modhouse allow <rule>:
   <reason>` on a statement of a migration. There is no level per object. Only the
   selected modules and their dependencies are checked.
 
@@ -685,7 +685,7 @@ CREATE VIEW IF NOT EXISTS orders_by_day AS SELECT day, sum(amount) AS amount FRO
 
 **Why.** Data flows one way, from raw to marts: a read against it makes a layer depend on a later one, so a change downstream breaks upstream.
 
-**Parameters.** `layers` in `modhouse.yaml`: `standard: recommended`, or `order`, `prefixes`, `reads`, `require`, `public`, `other_databases` (CONFIG.md).
+**Parameters.** `layers` in `modhouse.yaml`: `standard: recommended`, or `order`, `prefixes`, `reads`, `require`, `public`, `other_databases` ([CONFIG.md](CONFIG.md)).
 
 **Exceptions.** Allowed for an object by `allow` in `objects` of its `module.yaml`.
 
@@ -1048,7 +1048,7 @@ The files of the project are what ModHouse can read: mostly project errors.
 
 **Checks.** The section markers of every SQL file (`-- +modhouse up`, `-- +goose Down`, …) are well formed, and its exceptions (`-- +modhouse allow <rule>: <reason>`) stand on a statement of a migration, name rules that exist and give a reason.
 
-**Why.** A mistyped Down marker is read as part of Up: the Down statements would run during a deploy.
+**Why.** A mistyped Down marker is read as part of Up: the Down statements would run during a deployment.
 
 **Exceptions.** No exception: a project error is always wrong.
 
@@ -1072,7 +1072,7 @@ DROP TABLE IF EXISTS orders;
 
 **Checks.** No string, quoted identifier, heredoc or block comment runs to the end of an SQL file.
 
-**Why.** The server would fail the statement in the middle of a deploy (code 62), after the statements before it were applied.
+**Why.** The server would fail the statement in the middle of a deployment (code 62), after the statements before it were applied.
 
 **Exceptions.** No exception: a project error is always wrong.
 
@@ -1372,7 +1372,7 @@ No example: a file that is not valid UTF-8 cannot be shown on this page.
 
 **Default level:** `error` · **Runs in:** `lint` and the first step of `modhouse check`
 
-**Checks.** The files of `tests/` are where the tests format expects them (TESTS_FORMAT.md): contracts, scenarios, the folders of consumers, the tests of migrations.
+**Checks.** The files of `tests/` are where the tests format expects them ([TESTS_FORMAT.md](TESTS_FORMAT.md)): contracts, scenarios, the folders of consumers, the tests of migrations.
 
 **Why.** A file in the wrong place is never run: a test that does not run looks like a test that passes.
 

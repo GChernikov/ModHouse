@@ -17,7 +17,7 @@ compiles every query against the new schema on each pull request. With an option
 Without it, the owner of the schema learns that a column was used from the incident:
 the schema is deployed, the application fails. A contract by object
 (`tests/contracts/<object>.csv`) helps, but it is written by the owner of the schema,
-who guesses what readers use. The query of a reader is not a guess: it is what the
+who guesses what readers use. The query of a reader is not a guess: it is the text the
 reader runs. The dependency is inverted: the schema depends on what its readers declare,
 and the owner sees it in review.
 
@@ -75,11 +75,19 @@ nothing (a submodule not checked out) fails with that reason instead of testing 
 
 `modhouse check` describes each query on the fresh install of the branch (`DESCRIBE
 (<query>)`): it must compile, and with a `.csv` every listed column must have exactly
-that type. On a server with query logging, it also learns from `system.query_log` what
-each query read:
+that type. It also learns from `system.query_log` what each query read (this needs
+query logging on the server, on by default, and the grant of `SYSTEM FLUSH LOGS`):
 
 - a query that reads a module its module does not depend on fails;
 - rule `public_tested` counts every public object some query reads as tested.
+
+### What it does not check
+
+A contract checks that the queries compile and keep the declared types, with the
+parameter values of the `.params` file or the defaults of their types. It does not run
+them for their results, try other values of the parameters, measure their speed, or
+check the grants of the application's user. Scenarios test results
+([Testing](TESTING.md#scenarios)).
 
 ## When a change breaks a reader
 
@@ -91,7 +99,8 @@ The pull request of the schema fails with the query and the reason. Then:
 - **The change is deliberate.** A migration that drops or retypes a column of a public
   object marks it with `-- +modhouse breaking <object>: <reason>` (rule
   `public_contract`), and the readers agree on the timing; the query is updated in the
-  same round.
+  same round. The marker satisfies `public_contract`, not the contract: a query that no
+  longer compiles keeps failing until the reader's folder holds the new query.
 
 Moving the submodule is a normal commit of the project of the schema: who does it, and
 when, is the arrangement between the two teams. ModHouse only makes the dependency

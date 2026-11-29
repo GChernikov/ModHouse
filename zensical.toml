@@ -9,9 +9,16 @@ repo_url = "https://github.com/gchernikov/modhouse"
 repo_name = "gchernikov/modhouse"
 docs_dir = "docs"
 site_dir = ".site"
-# The design of the landing is the reference of the site, not a page of it.
+# The site publishes the documentation for users only: the design of the landing is its
+# reference, and the notes of the project (vision, design, roadmap, research, drafts for
+# upstream) stay on GitHub, where the pages link to them.
 exclude_docs = """
 design/
+research/
+upstream/
+DESIGN.md
+ROADMAP.md
+VISION.md
 """
 # The palette, the font and the header of the design on every page (theme/).
 extra_css = ["assets/modhouse.css"]
@@ -22,18 +29,18 @@ nav = [
     { "CI" = "guides/CI.md" },
     { "Testing" = "guides/TESTING.md" },
     { "Contracts of consumers" = "guides/CONTRACTS.md" },
-    { "Configuration" = "guides/CONFIGURATION.md" },
+    { "Configuring a project" = "guides/CONFIGURATION.md" },
     { "Moving to ModHouse" = "guides/MIGRATING.md" },
     { "From goose" = "guides/FROM_GOOSE.md" },
   ] },
   { "Operations" = [
     { "Migration playbook" = "guides/MIGRATION_PLAYBOOK.md" },
-    { "Policy" = "guides/POLICY.md" },
+    { "Schema and migration policy" = "guides/POLICY.md" },
   ] },
   { "Rules" = "spec/RULES.md" },
   { "Reference" = [
     { "Commands" = "spec/CLI.md" },
-    { "Configuration" = "spec/CONFIG.md" },
+    { "Configuration reference" = "spec/CONFIG.md" },
     { "Module format" = "spec/MODULE_FORMAT.md" },
     { "Tests format" = "spec/TESTS_FORMAT.md" },
     { "State tables" = "spec/STATE_TABLES.md" },

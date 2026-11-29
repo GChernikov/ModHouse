@@ -548,7 +548,7 @@ qualify them (`${CH_DB}.customers`).
 ## Keep secrets out of SQL
 
 A password substituted from `${CH_PASSWORD}` ends up in the text of the statement. ModHouse
-hides the values of variables in what it writes itself (MODULE_FORMAT.md, "SQL file
+hides the values of variables in what it writes itself ([MODULE_FORMAT.md](../spec/MODULE_FORMAT.md), "SQL file
 processing"), but the statement also reaches the server, and an error can repeat a cut
 fragment of it. Keep credentials in a **named collection** of the server configuration
 instead, and name the collection in the SQL:
@@ -630,7 +630,7 @@ so.
   (`topology.mode: replicated`) there is no placement: the RMV is on every replica, its
   refreshes are coordinated (once per shard), and a dump of any replica has it; there it
   needs `APPEND` on more than one shard. An RMV in a `Replicated` database of its own
-  next to an `Atomic` one (probed in [SERVER_FACTS](../research/SERVER_FACTS.md), "RMVs
+  next to an `Atomic` one (probed in [SERVER_FACTS](https://github.com/gchernikov/modhouse/blob/main/docs/research/SERVER_FACTS.md), "RMVs
   in a separate `Replicated` database") needs two databases per project, which ModHouse
   does not support yet.
 
@@ -684,7 +684,7 @@ test. A migration that refers to an object a later migration of a module it depe
 creates (the timestamps of two branches merged out of order) passes a full install,
 where the dependency goes first and whole, but fails at a target between the two.
 
-## If a deploy fails
+## If a deployment fails
 
 A failed `install` leaves its migration pending with a `failed` event, or `unknown`
 when the answer of the server was lost: a timeout, a dropped connection, a killed
@@ -818,7 +818,7 @@ ALTER TABLE modhouse_lock DELETE WHERE name = 'migrate';
 ```
 
 On a single server, in the newest generation `modhouse_lock_g<N>` (mark it released;
-never drop it, STATE_TABLES.md, "Single server"):
+never drop it, [STATE_TABLES.md, "Single server"](../spec/STATE_TABLES.md#single-server)):
 
 ```sql
 SELECT name, comment FROM system.tables           -- comment: host:pid:run_id of the holder

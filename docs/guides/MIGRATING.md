@@ -64,7 +64,8 @@ MODHOUSE_DSN=clickhouse://…@localhost:9000/dwh modhouse install
 modhouse diff --source "$PROD_DSN" --target clickhouse://…@localhost:9000/dwh
 ```
 
-`diff` compares the canonical DDL of both databases and shows a line diff per object. Fix `schema/` (or the dump rules)
+`diff` compares the canonical DDL of both databases and shows a line diff per object:
+the schema, not the data. Fix `schema/` (or the dump rules)
 until the only differences are the ones you accept: typically the old migrator's own
 table, which exists only on production. Then run `modhouse test` and write the first
 contracts for the objects others rely on ([TESTING.md](TESTING.md)).
@@ -80,9 +81,12 @@ modhouse adopt
 ```
 
 `adopt` refuses unless every object of `schema/` exists and matches `schema.lock`. It
-creates the state tables, records all migration versions as applied and runs
-`verify`. The schema itself is
-not touched. A module without `schema/` but with migrations cannot be adopted: there
+creates the state tables (`modhouse_versions`, `modhouse_lock`), records all migration
+versions as applied and runs `verify`. Your objects and their data are not touched; the
+state tables are the only thing it writes. From then on ModHouse trusts that record:
+adopt an environment only when its schema really is what `schema/` describes, after the
+old tool has stopped (below) and with a backup of the environment as your usual
+practice requires. A module without `schema/` but with migrations cannot be adopted: there
 is nothing to compare with. An empty module (e.g. an integration without objects yet)
 is adopted along.
 
@@ -143,7 +147,7 @@ the environments are at different versions of it, mirror it instead of freezing 
    it is done only where the old tool applied all of them.
 2. Every migration of the old tool after the base is one ModHouse migration, in the same
    order within a module, its name in the old tool as alias:
-   `-- +modhouse alias <name>` (MODULE_FORMAT.md, "Aliases"); a new migration of the old
+   `-- +modhouse alias <name>` ([MODULE_FORMAT.md, "Aliases"](../spec/MODULE_FORMAT.md#aliases)); a new migration of the old
    tool gets its ModHouse twin in the same change. A check in the repository that every
    migration of the old tool has exactly one alias keeps them paired: ModHouse does not
    read the old tool's files.
@@ -173,7 +177,7 @@ the environments are at different versions of it, mirror it instead of freezing 
    only its part.
 
    On the first `install` of an environment ModHouse records the migrations the old tool
-   applied, executes the others and compares the result with `schema.lock` (CLI.md,
+   applied, executes the others and compares the result with `schema.lock` ([CLI.md](../spec/CLI.md),
    "adopt"). It refuses before any change when the old tool applied a migration that has
    no twin or left a gap.
 4. Ship the switch in a release without new migrations: the environments it reaches are
@@ -192,7 +196,8 @@ ModHouse reads goose's markers (`-- +goose Up`, `-- +goose Down`,
 - Variables come from `vars` in `modhouse.yaml`, not from the process environment;
   `-- +goose ENVSUB ON` is ignored; only `${UPPER_CASE}` is substituted.
 - Versions are numbers of up to 14 digits, unique across the project; new ones are
-  timestamps.
+  timestamps by convention
+  ([Module format](../spec/MODULE_FORMAT.md#versioned-migrations)).
 - ModHouse does not read `goose_db_version`. Adopt as above.
 - Migrations run in ModHouse's plan order: modules by dependency, linear history per
   module (`--allow-out-of-order` for development databases only).

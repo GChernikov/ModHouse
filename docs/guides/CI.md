@@ -1,7 +1,7 @@
 # CI
 
 ModHouse runs in two places of a pipeline: on every pull request, where `modhouse check`
-proves the change on a disposable ClickHouse, and in the deploy of each environment,
+proves the change on a disposable ClickHouse, and in the deployment of each environment,
 where `modhouse install` applies it. Both are one binary and plain commands, so they fit
 any CI; the files below are from
 [`examples/starter`](https://github.com/gchernikov/modhouse/tree/main/examples/starter),
@@ -39,9 +39,14 @@ The steps are also commands of their own, for a pipeline that wants them apart:
 ```bash
 modhouse lint --base-ref "$BASE"
 modhouse check consistency --base-ref "$BASE"
-modhouse install
-modhouse test
+modhouse install    # into the database of MODHOUSE_DSN: a disposable one of the CI
+modhouse test       # scenarios truncate its tables
 ```
+
+Unlike `check`, which works in scratch databases of its own, `install` and `test` here
+act on the database of the DSN: in this pipeline it must be a dedicated, disposable
+database of the CI, never an environment. The checks before a deployment, below, are
+the ones that only read.
 
 ### GitHub Actions
 
@@ -68,7 +73,7 @@ files is the path of `modules/` from the root of the repository.
 
 ### Findings on the lines of a change
 
-ModHouse writes text and a JSON document (CLI.md, "Output"); `--report json=PATH` writes
+ModHouse writes text and a JSON document ([CLI.md, "Output"](../spec/CLI.md#output)); `--report json=PATH` writes
 the document on a failure too. Its `messages` carry the level, code, file and line of
 every finding, which `jq` turns into the formats a CI shows on the lines of a change:
 [`ci/codequality.jq`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/ci/codequality.jq)
@@ -86,7 +91,7 @@ every finding, which `jq` turns into the formats a CI shows on the lines of a ch
   log.
 - Results of tests stay in the log and the document: there is no JUnit report.
 
-## Before a deploy
+## Before a deployment
 
 Against the target environment, read-only (no `test_environment` needed):
 
@@ -96,9 +101,9 @@ modhouse verify               # every object of schema/ is there, on every repli
 modhouse test --no-scenarios  # smoke, contracts, module dependencies; no data touched
 ```
 
-## The deploy
+## The deployment
 
-The deploy job of each environment runs one command with the connection of that
+The deployment job of each environment runs one command with the connection of that
 environment:
 
 ```bash
@@ -108,11 +113,15 @@ export CLICKHOUSE_HTTP_URL=           # the scenarios run in CI only
 modhouse install
 ```
 
-`install` checks the project errors, runs a preflight (topology, grants, macros, the
-objects of other databases a module needs), takes the lock (two deploys of one database
-run one at a time), applies the pending migrations in order, and verifies the objects
-afterwards. A deploy that has nothing to apply only verifies. An environment that
-installs a subset of modules selects them (CLI.md, "Module selection flags"). How to
+`install` checks the project errors, runs a preflight when it has something to apply
+(topology, grants, macros, the objects of other databases a module needs), takes the
+lock (two deployments of one database run one at a time), applies the pending migrations
+in order, and verifies the objects afterwards. A deployment that has nothing to apply
+only verifies. It runs neither the rules nor the tests: the version it deploys was
+checked by the CI of its pull request, so a deployment of a commit that skipped that CI
+skips the checks too. It does not make a migration safe or atomic: a migration that
+locks a table or loses data on a live database does so under `install` as well. An environment that
+installs a subset of modules selects them ([CLI.md, "Module selection flags"](../spec/CLI.md#module-selection-flags)). How to
 write a migration that is safe on a live database:
 [Migration playbook](MIGRATION_PLAYBOOK.md).
 

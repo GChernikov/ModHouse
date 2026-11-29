@@ -1,4 +1,4 @@
-# Configuration (`modhouse.yaml`)
+# Configuration reference (`modhouse.yaml`)
 
 Status: specification for v0.1.
 
@@ -15,7 +15,7 @@ files and no environment.
 - A relative `modules_dir` in the file is relative to the directory of the file;
   `MODHOUSE_MODULES_DIR` is relative to the working directory. Its files are read inside
   the repository, the nearest folder above it with `.git` (`modules_dir` itself without
-  one): a symlink is followed only there (TESTS_FORMAT.md, "Contracts of consumers").
+  one): a symlink is followed only there ([TESTS_FORMAT.md, "Contracts of consumers"](TESTS_FORMAT.md#contracts-of-consumers)).
 - Precedence per setting: **flags > `MODHOUSE_*` env > file > defaults.**
 - Environment overrides supported by the CLI:
 
@@ -26,7 +26,7 @@ files and no environment.
 | `MODHOUSE_MODULES_DIR` | `modules_dir` |
 | `MODHOUSE_BASE_REF` | `base_ref` |
 
-Plus `MODHOUSE_LOG_LEVEL` / `MODHOUSE_LOG_FORMAT` for the global flags (CLI.md).
+Plus `MODHOUSE_LOG_LEVEL` / `MODHOUSE_LOG_FORMAT` for the global flags ([CLI.md](CLI.md)).
 
 ## Variable expansion
 
@@ -200,7 +200,7 @@ text of a result, and a data file is the body of a request); it is required only
 selected modules have scenarios and `--no-scenarios` is not given, and `modhouse test`
 and `check` stop before any test without it (`config_invalid`). It authenticates with
 the user and password of the connection (basic auth) and queries the database the tests
-run in, with the settings of TESTS_FORMAT.md ("Output"). `install` and the deploy never
+run in, with the settings of [TESTS_FORMAT.md](TESTS_FORMAT.md) ("Output"). `install` and the deployment never
 use it.
 
 ### Defaults for `state.engine`

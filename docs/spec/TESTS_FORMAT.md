@@ -12,7 +12,7 @@ replicas), consistency, `diff`.
 For the selected modules, in install order, against a database where they are installed
 (`modhouse install` runs first in CI, but any other way of creating the schema works:
 `test` reads no ModHouse state tables). Scenarios are destructive and require
-`test_environment: true` (CONFIG.md); `--no-scenarios` runs checks 1, 2, 4 only:
+`test_environment: true` ([CONFIG.md](CONFIG.md)); `--no-scenarios` runs checks 1, 2, 4 only:
 
 | # | Check | Source |
 |---|---|---|
@@ -28,7 +28,7 @@ Objects skipped by `--skip-tag` (and what references them) are skipped consisten
 
 Every object declared in `schema/` of the module (not skipped by tag) exists in
 `system.tables` of the current database. Object names are extracted with the same
-`CREATE ...` recognition as in MODULE_FORMAT.md. Missing object → failure per object.
+`CREATE ...` recognition as in [MODULE_FORMAT.md](MODULE_FORMAT.md). Missing object → failure per object.
 
 (`verify` performs the same check plus replica placement; see below.)
 
@@ -36,7 +36,7 @@ Every object declared in `schema/` of the module (not skipped by tag) exists in
 
 Every file under `tests/` of a module has a place in the layout below; hidden files
 (`.gitkeep`) are skipped. A file outside it is reported by rule `test_layout` (level
-`error` by default: it fails `lint` and `check`, never a deploy): it would test
+`error` by default: it fails `lint` and `check`, never a deployment): it would test
 nothing, silently (a contract in the YAML of before, a typo in an extension).
 
 ```text
@@ -141,7 +141,7 @@ tests/contracts/billing/          # often a symlink to the folder of queries of 
 
 ### public_tested
 
-Rule `public_tested` (model check, off by default; CONFIG.md) runs in the tests of
+Rule `public_tested` (model check, off by default; [CONFIG.md](CONFIG.md)) runs in the tests of
 `modhouse check`: a case `public_tested/<object>` for every table, view and dictionary
 of a public layer of the selected modules (not skipped by tag). It fails (warns at level
 `warning`) when no contract names the object and no contract reads it, as the server
@@ -254,7 +254,7 @@ Rule `module_dependencies`, the boundaries of the modules (`depends_on`, `expose
 the layers of `layer_order`. Inventory: object name → owning module, from `schema/` of all modules.
 
 Real dependencies ("X reads or writes Y") are the references of the **object graph**
-(DESIGN.md, "Order"), read from the installed database, not from the SQL files of the
+([DESIGN.md, "Order"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#order)), read from the installed database, not from the SQL files of the
 project: a lexical scan of the DDL the server prints for every object
 (`system.tables.create_table_query`) — `FROM`, `JOIN`, `IN` (also of subqueries and
 CTEs; CTE names are not references), calls of parameterised views, the `TO` target and
@@ -265,7 +265,7 @@ dictionary source. The scan needs neither `EXPLAIN` nor parameter values, so it
 works the same for parameterised views and for queries that turn the analyzer off, on
 every version. `schema refresh` proves the same graph against the server
 (`loading_dependencies_*`, `dependencies_*`, `target_table`, `query_log` of a
-`DESCRIBE` probe, a data-flow probe; CLI.md); the test reads it without probes.
+`DESCRIBE` probe, a data-flow probe; [CLI.md](CLI.md)); the test reads it without probes.
 
 - Dependencies in other databases and objects not in the inventory are ignored. Objects
   that refer to their own database through a variable (`${CH_DB}`) are resolved to the
@@ -350,7 +350,7 @@ Details:
   dependencies (one install per path, the two paths at the same time); every
   difference is reported for the module of the object: the module whose `schema/`
   declares it, otherwise the module whose part of the install created it.
-- `--isolated` (library: `Consistency.Isolated`): every selected module is checked in a
+- `--isolated`: every selected module is checked in a
   pair of its own with only its dependencies, so a module that relies on objects of a
   module outside its `depends_on` fails; a difference in a dependency is reported for
   each module that installs it. Up to 4 modules run at the same time.

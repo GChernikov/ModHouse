@@ -58,7 +58,8 @@ func (r *Runner) exampleServer(ctx context.Context, name, version string, port, 
 }
 
 // starter runs examples/starter: `modhouse check` with the environment of its .env on
-// the ports of this run, then its e2e test, which runs the walkthrough of its README.
+// the ports of this run, then its e2e test, which runs the walkthrough of its README, and
+// the tutorial of docs/GET_STARTED.md on the same server.
 func (r *Runner) starter(ctx context.Context, bin, version string, offset int, suffix, base string) (err error) {
 	port, httpPort := 37000+offset, 36123+offset
 	stop, err := r.exampleServer(ctx, "starter", version, port, httpPort, suffix)
@@ -78,7 +79,8 @@ func (r *Runner) starter(ctx context.Context, bin, version string, offset int, s
 	if err := r.Run(ctx, []string{
 		"MODHOUSE_TEST_DSN=" + dsn, "MODHOUSE_TEST_TOPOLOGY=single", "MODHOUSE_TEST_HTTP_URL=" + httpURL,
 		"MODHOUSE_BIN=" + bin,
-	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleStarter", "./examples/"); err != nil {
+	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleStarter|TestGetStarted",
+		"./examples/"); err != nil {
 		errs = append(errs, err)
 	}
 

@@ -5,7 +5,7 @@ tooling may read these tables; after `v1.0` columns are only added, never rename
 removed, within a major version.
 
 All state tables live in the connection database. Names are configurable
-(`state.*` in CONFIG.md); defaults are used below.
+(`state.*` in [CONFIG.md](CONFIG.md)); defaults are used below.
 
 ---
 
@@ -18,7 +18,7 @@ All state tables live in the connection database. Names are configurable
   of the state engine is one for every shard, the path the database would choose is one
   per shard, and another shard would see no journal.
 - Engine: `state.engine` (`MergeTree` for single, `ReplicatedMergeTree(...)` for
-  cluster; see CONFIG.md). The lock uses `KeeperMap` on a cluster and tables of its own
+  cluster; see [CONFIG.md](CONFIG.md)). The lock uses `KeeperMap` on a cluster and tables of its own
   on a single server ("modhouse_lock").
 - Writes use `insert_quorum` in cluster topology, plus `connection.settings` (per-query
   settings). The quorum is `state.insert_quorum` when set (`0` turns it off),
@@ -29,7 +29,7 @@ All state tables live in the connection database. Names are configurable
   replica sees every quorum write.
 - Every statement ModHouse sends (state writes and DDL, user SQL) carries
   `log_comment = {"tool":"modhouse","database":"<db>","run":"<run_id>"[,"file":"<path>"[,"section":"up|down"],"statement":<n>]}`:
-  the run (`run_id` of the JSON document, CLI.md) and, for user SQL, the file, the
+  the run (`run_id` of the JSON document, [CLI.md](CLI.md)) and, for user SQL, the file, the
   section of a migration (none for a schema file) and the number of the statement in
   it, from 1. It shows in `system.query_log` of every host that ran the statement and
   in the queue of distributed DDL (below), which is how a failed run is read back from
@@ -121,7 +121,7 @@ Derived state (what all commands use):
   action `failed` / `rollback`).
 - A module is **installed** iff version 0 is applied.
 - **Edited applied migration**: file checksum ≠ `checksum` of the latest applying event →
-  error (CLI.md `install`), fixed with `reapply` where rollback is allowed.
+  error ([CLI.md](CLI.md) `install`), fixed with `reapply` where rollback is allowed.
 - `status` shows the derived state plus the last `failed` or `unknown` event of every pending
   version.
 
@@ -147,7 +147,12 @@ Derived state (what all commands use):
   `ADD / DROP COLUMN`, `ADD / DROP INDEX`, `ADD / DROP PROJECTION`;
   `non_idempotent_statement` warns of `RENAME`, `EXCHANGE` and `INSERT`; other statements
   (e.g. `INSERT ... SELECT` backfills) must be written idempotently by the author
-  ([migration playbook](../guides/MIGRATION_PLAYBOOK.md#backfills)).
+  ([migration playbook](../guides/MIGRATION_PLAYBOOK.md#backfills)). `IF [NOT] EXISTS`
+  makes a statement safe to repeat, not right: it does not check that an existing
+  object is the one the statement describes. A `failed` event means the server refused
+  the statement; an `unknown` one that its answer was lost and the statement may have
+  run or still be running: find out first
+  ([If a deployment fails](../guides/MIGRATION_PLAYBOOK.md#if-a-deployment-fails)).
 - **Cluster: a statement is done only when every host has executed it.** `ON CLUSTER`
   statements (schema files, migrations, state DDL) run with
   `distributed_ddl_output_mode = 'throw'`, set explicitly per query so that a server or
@@ -176,7 +181,7 @@ Derived state (what all commands use):
   lost the lock writes nothing to the journal, which the run that took the lock over
   holds (the event is still a step of its report); the migration is still pending and
   is re-run from its first statement (idempotency as above); the error of the run has
-  the code `outcome_unknown` (CLI.md). The statements of a file run on a connection of
+  the code `outcome_unknown` ([CLI.md](CLI.md)). The statements of a file run on a connection of
   their own, so a statement whose connection broke after it was sent is never sent
   again within the run (from the pool, database/sql would resend it on another
   connection: clickhouse-go answers `driver.ErrBadConn` for a broken connection); (2) an
@@ -301,7 +306,7 @@ its lock as in "Single server" below (steps 2 and 4–7).
    servers apart, `lock.timeout` below `lock.ttl`): `ALTER TABLE modhouse_lock DELETE
    WHERE name = 'migrate'` deletes the row
    unconditionally; a run that still holds it stops with `lock_lost`
-   (MIGRATION_PLAYBOOK.md, "A lock left behind").
+   ([MIGRATION_PLAYBOOK.md, "A lock left behind"](../guides/MIGRATION_PLAYBOOK.md#a-lock-left-behind)).
 
 Statements (verified on 25.3, 25.8 and latest by the integration tests): the strict
 insert fails with `KEEPER_EXCEPTION` "Node exists"; the run then reads the row to tell a

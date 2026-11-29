@@ -1,6 +1,6 @@
 # For goose users
 
-ModHouse reads goose's SQL file format, so migrations written for goose move over
+ModHouse supports Goose SQL migration files, so migrations written for goose move over
 mostly as they are. Everything around the files differs: state, order, variables,
 commands. This page maps what you know from goose to ModHouse. Moving a database that
 goose manages today follows [MIGRATING.md](MIGRATING.md) (lay out modules, prove,
@@ -8,7 +8,7 @@ adopt).
 
 ---
 
-## The file format: read as it is
+## The file format
 
 ```sql
 -- +goose Up
@@ -27,10 +27,12 @@ ALTER TABLE orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS status;
 - `-- +goose ENVSUB ON|OFF` is ignored: substitution is always on, with ModHouse's rules
   (below).
 - The last statement of a section needs no `;`.
-- Keep your goose files as they are: rewriting a marker changes the checksum, and an
-  applied migration would count as edited. New migrations use ModHouse's own markers,
-  `-- +modhouse up`, `-- +modhouse down`, `-- +modhouse statement begin` / `end`. The two
-  families are not mixed in one file.
+- New migrations use ModHouse's own markers, `-- +modhouse up`, `-- +modhouse down`,
+  `-- +modhouse statement begin` / `end`. The two families are not mixed in one file.
+  There is no need to rewrite the markers of applied files: rewriting `-- +goose` as
+  `-- +modhouse` is a cosmetic edit, which `install` accepts (the statements are
+  compared token by token, [Module format](../spec/MODULE_FORMAT.md#versioned-migrations)),
+  but every rewritten file is a change to review for nothing.
 - A malformed marker stops every command before any statement, where goose may read the
   Down section as Up: `-- +goose Dwon`, `-- +Goose Down`, `-- + goose Down`,
   `# +goose Down`, a comment of only `goose down`.
@@ -39,16 +41,18 @@ ALTER TABLE orders ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS status;
 **Statements are split as the server reads them**: a `;` inside a string literal or a
 comment (`--`, `//`, `# `, `/* */`) does not end a statement, and two statements on one
 line are two statements. goose ends a statement at a line whose last word ends with
-`;`, so a file that worked with goose works here; the reverse may not hold.
+`;`, so the statements of a file goose ran split the same here; the reverse may not
+hold. ModHouse supports goose SQL migration files, not all of goose: the markers it
+ignores and the Go migrations are above, the state, order and variables below.
 
 ## Versions
 
-- A version is a number of up to 14 digits, `YYYYMMDDHHMMSS_description.sql` for the
-  migrations ModHouse creates, unique across the whole project (all modules).
-  Sequential numbers (`00001_init.sql`) are kept as they are: they are older than every
-  timestamp, so new migrations come after them.
-- A migration is a file you create yourself, named by the current UTC time:
-  `$(date -u +%Y%m%d%H%M%S)_add_status.sql` (goose `create`).
+- A version is a number of up to 14 digits, unique across the whole project (all
+  modules) ([Module format](../spec/MODULE_FORMAT.md#versioned-migrations)). Sequential
+  numbers (`00001_init.sql`) are kept as they are: versions compare as numbers, so new
+  migrations named by a timestamp come after them.
+- A migration is a file you create yourself; by convention it is named by the current
+  UTC time: `$(date -u +%Y%m%d%H%M%S)_add_status.sql` (goose `create`).
 - goose `fix` turns timestamps into sequential numbers for release; ModHouse keeps the
   timestamps. When the target branch has moved on, rename the files of your branch to
   versions above its latest: `lint --base-ref` and an out-of-order `install` name the
@@ -99,7 +103,7 @@ in `vars`.
   reapply, failed) with the module, file, checksum, content, error, duration and author
   (docs/spec/STATE_TABLES.md).
 - ModHouse does not read `goose_db_version`. A database goose manages is taken over with
-  `modhouse adopt` (MIGRATING.md); after that goose must not run on it.
+  `modhouse adopt` ([MIGRATING.md](MIGRATING.md)); after that goose must not run on it.
 - An applied migration whose file changed is an error (`install` reports it as
   **edited**): goose does not notice. Fix it with a new migration, or with
   `modhouse reapply VERSION` where rollback is allowed.
@@ -135,5 +139,5 @@ for development and staging, not production).
   installed from them, not by replaying every migration; `modhouse check consistency`
   proves that `schema(base) + migrations == schema(HEAD)`.
 - **Cluster awareness**: `ON CLUSTER` checks, macros, `verify` of objects on every
-  replica, a lock so that parallel deploys do not race.
+  replica, a lock so that parallel deployments do not race.
 - **Tests** of modules (`modhouse test`) and one CI command (`modhouse check`).

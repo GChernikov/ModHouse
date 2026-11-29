@@ -3,7 +3,7 @@
 ModHouse supports **ClickHouse 25.5 and newer**, self-hosted. It refuses an older server
 before it changes anything (exit 1), and it logs a warning for a release it was not
 tested on, then goes on. **ClickHouse Cloud is not supported:** `install` refuses a
-server with `cloud_mode = 1` before any change (CLI.md, "install").
+server with `cloud_mode = 1` before any change ([CLI.md, "install"](CLI.md#install)).
 
 ## Tested releases
 
@@ -32,6 +32,6 @@ releases run nightly. The rule for updating it is in
 ## What changes between releases
 
 - A module's `schema.lock` records the version of the server that wrote it; a lock of
-  another major version is logged as a warning (CLI.md, "install").
+  another major version is logged as a warning ([CLI.md, "install"](CLI.md#install)).
 - Facts of ClickHouse that differ between releases, and how ModHouse handles each, are
-  kept in [research/SERVER_FACTS.md](../research/SERVER_FACTS.md).
+  kept in [research/SERVER_FACTS.md](https://github.com/gchernikov/modhouse/blob/main/docs/research/SERVER_FACTS.md).

@@ -22,7 +22,7 @@ in the declared state:
 - **ClickHouse correctness**: cluster topology, replicated state, `ON CLUSTER`, a fresh
   install ordered by the object graph that starts flows (Kafka MVs, refreshable views)
   only when everything is built, refreshable MVs on one replica, external engines, a
-  lock against concurrent deploys (Keeper on a cluster, a table on a single server).
+  lock against concurrent deployments (Keeper on a cluster, a table on a single server).
 - **`schema.lock` as a build artifact**: compiled on a real ClickHouse by
   `schema refresh` (canonical DDL, kind, order class, references proven against the
   server), checked in CI, replayed by every install; the server stays the authority,
@@ -91,11 +91,11 @@ locally on one container, with every kind of object.
 The documentation is the Markdown of [`docs/`](docs/), also built as a site
 (`make site SERVE=1`).
 
-- [Get started](docs/GET_STARTED.md) — from an empty folder to a first deploy; the
+- [Get started](docs/GET_STARTED.md) — from an empty folder to a first deployment; the
   three ways to start
 - [Concepts](docs/CONCEPTS.md) — how it works, modules and layers, tests, contracts,
   topologies
-- [CI](docs/guides/CI.md) — the pull request and the deploy, with files to copy
+- [CI](docs/guides/CI.md) — the pull request and the deployment, with files to copy
 - [Testing](docs/guides/TESTING.md) — contracts, scenarios, tests of migrations,
   consistency
 - [Contracts of consumers](docs/guides/CONTRACTS.md) — the queries of applications as
@@ -106,7 +106,7 @@ The documentation is the Markdown of [`docs/`](docs/), also built as a site
   [goose](docs/guides/FROM_GOOSE.md)
 - [Migration playbook](docs/guides/MIGRATION_PLAYBOOK.md) — SQL templates for columns,
   MV queries, table recreation, backfills, Kafka tables, refreshable MVs
-- [Schema policy](docs/guides/POLICY.md) — what goes where, module boundaries, review
+- [Schema and migration policy](docs/guides/POLICY.md) — what goes where, module boundaries, review
   checklist
 - [Rules](docs/spec/RULES.md) — every check, why it exists, how to configure it
 - [FAQ](docs/FAQ.md) and [comparison](docs/COMPARISON.md) with other tools

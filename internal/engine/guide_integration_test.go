@@ -19,7 +19,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/engine"
 )
 
-// guideQueries returns the SQL blocks of the section "If a deploy fails" of the playbook
+// guideQueries returns the SQL blocks of the section "If a deployment fails" of the playbook
 // by the word of their first line (-- journal: …).
 func guideQueries(t *testing.T) map[string]string {
 	t.Helper()
@@ -27,9 +27,9 @@ func guideQueries(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(data), "\n## If a deploy fails\n")
+	_, section, ok := strings.Cut(string(data), "\n## If a deployment fails\n")
 	if !ok {
-		t.Fatal("no section If a deploy fails")
+		t.Fatal("no section If a deployment fails")
 	}
 	section, _, _ = strings.Cut(section, "\n## ")
 	out := map[string]string{}
@@ -130,7 +130,7 @@ func deref(v any) any {
 	return v
 }
 
-// TestDeployFailureGuide: the queries of the playbook ("If a deploy fails"), given the
+// TestDeployFailureGuide: the queries of the playbook ("If a deployment fails"), given the
 // run of a failed install, find its failed event, every statement on the hosts that ran
 // it (the queue per host, on a cluster), the failed statement and its unfinished
 // mutation; a statement never sent has no row. It is the test of the facts of the

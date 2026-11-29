@@ -234,7 +234,7 @@ a wrong result (a malformed section marker, a version used twice, a cycle of mod
 it has no settings, and `install` stops on one before any change. A **rule** has one
 setting, its level, set once for the project: `error` fails `lint` and `check`,
 `warning` is reported only, `disabled` turns it off. Rules never run in `install`, so
-none of them stops a deploy. The defaults are in [RULES.md](../spec/RULES.md):
+none of them stops a deployment. The defaults are in [RULES.md](../spec/RULES.md):
 the rules of the data model (`naming`, `layer_order`, the model checks) are disabled
 until a project turns them on.
 
@@ -276,7 +276,7 @@ An exception names rules that exist and has a reason; a project error cannot be
 allowed. Adding one to an applied migration is not an edit of it.
 
 Rule `naming`, once turned on, checks nothing until the config gives patterns, matched
-against the name after the module prefix (POLICY.md, "Naming"): a built-in standard,
+against the name after the module prefix ([POLICY.md, "Naming"](POLICY.md#naming)): a built-in standard,
 patterns by kind, role (`stream`, `raw`) and engine, or both:
 
 ```yaml
@@ -294,10 +294,12 @@ naming:
 | `adopt.auto` | — | — | when taking over (see [MIGRATING.md](MIGRATING.md)) | when taking over |
 | `lock.enabled` | true | true | true | true |
 
-- `test_environment: true` allows the destructive operations: scenario data
-  (truncate + insert), and scratch databases for `check consistency` and
-  `schema refresh`. Without it, `test` refuses when a module has scenarios, and
-  `test --no-scenarios` runs only the read-only checks.
+- `test_environment: true` allows the destructive operations: scenario data (truncate
+  of every non-empty MergeTree table of the project's modules, then insert), and
+  scratch databases for `check`, `check consistency` and `schema refresh`. ModHouse
+  takes the setting on trust: set it only where the database of the DSN is disposable,
+  never in production. Without it, `test` refuses when a module has scenarios, and
+  `test --no-scenarios` runs only the checks that read.
 - `allow_rollback: true` allows `rollback` and `reapply`.
 
 ## Stands: one database each on a shared cluster
@@ -308,7 +310,7 @@ DSN (`MODHOUSE_DSN`, or `${…}` in `connection.dsn`) and its variables.
 
 Kept apart per database by ModHouse:
 
-- the journal: the state tables live in the database (STATE_TABLES.md);
+- the journal: the state tables live in the database ([STATE_TABLES.md](../spec/STATE_TABLES.md));
 - the lock: on a cluster its KeeperMap path is `lock.keeper_path_prefix` plus the
   database, on a single server its tables are in the database, so stands deploy at the
   same time;
@@ -338,7 +340,7 @@ Shared by the server, whatever the project does: in `topology.mode: cluster` the
 of distributed DDL is one per cluster, and each host runs `distributed_ddl.pool_size`
 of its tasks at a time — **one** by default. Stands that deploy at the same time then
 run their `ON CLUSTER` statements one after another: a long statement of one stand
-delays the others (SERVER_FACTS.md, "Databases of one cluster share the queue"). Keep
+delays the others ([SERVER_FACTS.md, "Databases of one cluster share the queue"](https://github.com/gchernikov/modhouse/blob/main/docs/research/SERVER_FACTS.md#databases-of-one-cluster-share-the-queue-of-distributed-ddl-stands-2026-11-26)). Keep
 `distributed_ddl_task_timeout` above the longest statement plus what other stands may
 queue before it, or a stand ends with `outcome_unknown` while its task waits; or raise
 `pool_size` in the server configuration (`<distributed_ddl>`, see the ClickHouse
@@ -349,7 +351,7 @@ its own log: the stands do not wait for each other.
 
 `install`, `adopt`, `rollback` and `reapply` take a lock when they have something to
 do: a row in `KeeperMap` on a cluster, a generation of the table `modhouse_lock_g<N>`
-on a single server, which needs no Keeper (STATE_TABLES.md). Containers that run `install` on start can
+on a single server, which needs no Keeper ([STATE_TABLES.md](../spec/STATE_TABLES.md)). Containers that run `install` on start can
 then share a database: one applies the migrations, the others wait, plan again and
 exit 0 — or, when the one they waited for failed, stop with `failed_meanwhile` without
 running its migration again.
@@ -374,7 +376,7 @@ Keep the bounds in step: `lock.timeout` above `lock.ttl` (the next run takes ove
 lock of a run that died), `distributed_ddl_task_timeout` above the longest `ON CLUSTER`
 statement and what other stands may queue before it, and the grace period of a pod
 (`terminationGracePeriodSeconds`) at 30 s or more, the time a stopped run takes to
-record its outcome and release the lock. The other bounds are fixed (STATE_TABLES.md,
+record its outcome and release the lock. The other bounds are fixed ([STATE_TABLES.md](../spec/STATE_TABLES.md),
 "Timeouts").
 
 `--no-lock` skips it for one run. The lock of a run that died is taken over by the next

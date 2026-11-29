@@ -107,7 +107,7 @@ func (a *app) printError(w io.Writer, err error) {
 
 // sent reports whether err is the failure of a statement sent to the server: its run
 // is then read back from the server by the marker of its statements
-// (docs/guides/MIGRATION_PLAYBOOK.md, "If a deploy fails").
+// (docs/guides/MIGRATION_PLAYBOOK.md, "If a deployment fails").
 func sent(err error) bool { return errcode.PlaceOf(err).Statement > 0 }
 
 // document is the JSON document of the outcome of cmd.

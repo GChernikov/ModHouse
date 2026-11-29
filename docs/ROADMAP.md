@@ -1756,6 +1756,31 @@ what consumers need; both depend on the contract the consumer declares).
     as it is, like the flag, not as the merge base; without a base the three commands
     that need one stop before they connect (`usage`). The starter and Get started set
     `base_ref: main`.
+  - **The owner's review of the documentation (2026-11-29), done in T mode:** checked
+    against the code first. Kept as decided: the fixed grammar of migration names (a
+    number of up to 14 digits, the timestamp a convention; no setting) and the re-run
+    of a failed migration from its first statement (DESIGN, "Partial failure"); the
+    pages now say what `IF [NOT] EXISTS` does not check and what to do after an
+    unknown outcome. Done: the site publishes the 19 pages for users only (research,
+    upstream, DESIGN, ROADMAP and VISION excluded, linked on GitHub); equivalence of
+    schemas, not of data or production, wherever "the same database" stood; the scope
+    of the truncation of scenarios and the trust in `test_environment` before the
+    first command; one normative section of migration names; goose markers rewritten
+    are a cosmetic edit (From goose said otherwise); hand edits of `schema/` with
+    their two exceptions; Concepts with a drawn diagram of the three stages (wide and
+    narrow SVG, no external runtime) and a table of what checks what, the rules on and
+    off by default; Testing as a map of kinds (reads or truncates, where they run, the
+    lifecycle of tests of migrations); what a contract of a consumer does not check;
+    adopt writes the state tables; deployment as the word of the prose; the labels
+    "Configuring a project", "Configuration reference", "Schema and migration policy";
+    the bare page names of the prose as links (anchors checked by the strict build);
+    the library notes left the CLI spec; Comparison with links to the tools and less
+    sweeping claims. Get started is a tutorial the CI runs from the page itself
+    (`examples/get_started_e2e_test.go`, with the starter's server): a project on
+    `main`, a branch, a migration with a view, a scenario, a passing and a failing
+    `check`, a fresh install, a second change and its upgrade. Left for later: search
+    and a sitemap with the publication (stage 10); a single template per command of
+    the CLI spec.
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
     install, tests; commands with `--base-ref main`);
