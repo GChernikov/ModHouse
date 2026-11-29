@@ -1680,6 +1680,20 @@ what consumers need; both depend on the contract the consumer declares).
     - **Every rule is reviewed before the Rules page** (a document in `docs/research/`,
       shown to the owner): whether it is worth having, at which level, whether its
       check reduces to a query of SQL, where it helps. Its outcome may change rules.
+  - **The owner's review of the landing (2026-11-29), done:** the diagram of refresh in
+    SVG with connectors bound to the nodes, a layout of its own on a phone, scratch A
+    and B both joined to the comparison, the caption says what is compared (one server,
+    two scratch databases; the schema, not the data); the modules diagram shows a
+    rejected read (dashed, crossed, labelled: not only colour) beside the allowed one,
+    says that the arrows are the flow of data and that the rules are checks of CI, not
+    grants, and that the layer is per object; the texts checked against the spec
+    (consumer contracts: columns and types or the queries; tests of migrations; rules
+    "detect"; "dependency-aware" order; verify of the deployed objects and replica
+    placement; no claim about other tools); the steps as high as the tallest of their
+    row; a few sizes of text; the features and "Who it is for" lighter; focus visible.
+    Checked at 320, 390, 768, 1024, 1200, 1201 and 1440 px in Chromium (no overflow) and
+    every link of the landing; not checked in Safari. Kept for the owner: the eight
+    cards (P2), no final call to action.
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
     install, tests; commands with `--base-ref main`);
