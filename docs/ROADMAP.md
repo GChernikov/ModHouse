@@ -1790,6 +1790,14 @@ what consumers need; both depend on the contract the consumer declares).
     hero (the layout's rule that hid it is not taken), the links to the pages of today,
     the versions as a Jinja list (`TestTestedIsDocumented`); smoke tests "check that
     every object exists" (the layout said "basic model behavior").
+  - **The owner's second layout (2026-11-30):** two lead paragraphs in the hero (the
+    schema derived from the migrations, boundaries and tests in CI) and one button; the
+    steps numbered in plain figures, each linked to its section and back ("Back to
+    workflow" shows on the target); shorter captions of the two diagrams; "Faster fresh
+    installs" in deployment; the adoption section became the closing call (starter,
+    adoption, another migrator); one page width for the header, the page and the
+    footer. The header of the site lost Get started (Docs and GitHub, as the layout);
+    the page stays first in the navigation. FAQ: ModHouse alongside Airflow.
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
     install, tests; commands with `--base-ref main`);

@@ -1,8 +1,8 @@
 {#-
-  The landing of the site (docs/index.md), after the owner's layout of 2026-11-29: the
-  hero, the workflow of four steps, each linked to its section; the two diagrams, the
-  rules, testing, deployment, the project in git, the audience and CI, adoption, the
-  tested versions, a closing call and a footer. The text of the cards is checked against docs/spec/ (its
+  The landing of the site (docs/index.md), after the owner's layout of 2026-11-30: the
+  hero, the workflow of four steps, linked to their sections and back; the two diagrams,
+  the rules, testing, deployment, the project in git, the audience and CI, the
+  tested versions, a closing call (starter, adoption, another migrator). The text of the cards is checked against docs/spec/ (its
   departures from the design: docs/ROADMAP.md, S); every command runs in the job
   examples of the CI.
 -#}
@@ -19,12 +19,12 @@
 <section class="hero">
   <h1>SQL-first data model engineering for <mark>ClickHouse</mark>.</h1>
   <div class="herotext">
-  <p>Write SQL migrations and tests. ModHouse handles the workflow.</p>
-  <p class="lead"><strong>ModHouse</strong> is an open-source CLI for teams that regularly change their ClickHouse data models. The same SQL migrations and tests travel with a change from a developer’s branch to deployment.</p>
+  <p class="lead">ModHouse is an open-source CLI for teams that regularly change their ClickHouse data models. You write SQL migrations and tests. ModHouse derives the current schema from your migrations so you can set up a new environment without replaying the full migration history.</p>
+  <p class="lead">You define which tables and views other parts of your model can depend on. In CI, ModHouse checks those boundaries, runs your tests on real ClickHouse, and verifies that a fresh install and an upgrade produce the same schema.</p>
   <p class="badges"><span>Open source, Apache 2.0</span><span>Single binary</span><span>No service to run: its state lives in ClickHouse</span><span>CI-friendly: text and JSON output</span></p>
   <div class="actions">
     <a class="button primary" href="{{ 'GET_STARTED/' | url }}">Get started</a>
-    <a class="button" href="https://github.com/gchernikov/modhouse">GitHub</a>
+    
   </div>
   </div>
   {#- Decorative: three modules of layers, red and black depending on yellow, under
@@ -38,18 +38,18 @@
 <div class="workflow-intro"><h2 class="blockhead" id="workflow-title">The schema change workflow</h2><p>Follow a SQL migration from development to deployment. Explore each step below.</p></div>
 <section class="flow" aria-labelledby="workflow-title">
   <div class="holder">
-    <article class="step warm">
+    <article id="step-project" tabindex="-1" class="step warm">
       <div class="stephead"><span class="stepnum">01</span><svg class="ico" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8 4 12l4 4M16 8l4 4-4 4M14 4l-4 16"></path></svg><div class="titlewrap"><h2>Define changes</h2><p>Describe the changes and expectations</p></div></div>
       <div class="stepbody">
         <div class="point"><span class="dot"></span><div><strong>SQL migrations</strong><span>Write SQL changes manually; use variables from project configuration.</span></div></div>
         <div class="point"><span class="dot"></span><div><strong>Data tests</strong><span>Describe input data and expected results for transformations.</span></div></div>
         <div class="point"><span class="dot"></span><div><strong>Consumer contracts</strong><span>Pin the columns and types consumers rely on, or bring the queries they run.</span></div></div>
       </div>
-    <a class="stepnav" href="#project">Project structure ↓</a></article>
+    <a class="stepnav" href="#workflow-to-project">Project files in Git ↓</a></article>
     <div class="arrow" aria-hidden="true">➜</div>
   </div>
   <div class="holder">
-    <article class="step blue">
+    <article id="step-schema" tabindex="-1" class="step blue">
       <div class="stephead"><span class="stepnum">02</span><svg class="ico" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"></path></svg><div class="titlewrap"><h2>Build schema</h2><p>Generate and validate the target schema</p></div></div>
       <div class="stepbody">
         <div class="cmd">$ modhouse schema refresh</div>
@@ -57,11 +57,11 @@
         <div class="point"><span class="dot"></span><div><strong>Verify schema consistency</strong><span>Base schema + branch migrations = target schema.</span></div></div>
         <div class="point"><span class="dot"></span><div><strong>Resolve dependencies</strong><span>Compute a dependency-aware creation order for fresh installs, activating data flows last.</span></div></div>
       </div>
-    <a class="stepnav" href="#schema">Schema building ↓</a></article>
+    <a class="stepnav" href="#workflow-to-schema">Schema building ↓</a></article>
     <div class="arrow" aria-hidden="true">➜</div>
   </div>
   <div class="holder">
-    <article class="step violet">
+    <article id="step-architecture" tabindex="-1" class="step violet">
       <div class="stephead"><span class="stepnum">03</span><svg class="ico" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path><path d="m9 12 2 2 4-4"></path></svg><div class="titlewrap"><h2>Validate</h2><p>Check engineering rules and data behavior</p></div></div>
       <div class="stepbody">
         <div class="cmd">$ modhouse check</div>
@@ -69,11 +69,11 @@
         <div class="point"><span class="dot"></span><div><strong>Engineering standards</strong><span>Apply naming conventions, migration safety and DWH best practices.</span></div></div>
         <div class="point"><span class="dot"></span><div><strong>Install and test</strong><span>Recheck schema consistency with the tests of new migrations, perform a fresh install, and run scenario tests and consumer contracts.</span></div></div>
       </div>
-    <a class="stepnav" href="#architecture">Model validation ↓</a></article>
+    <a class="stepnav" href="#workflow-to-architecture">Modules and ownership ↓</a></article>
     <div class="arrow" aria-hidden="true">➜</div>
   </div>
   <div class="holder">
-    <article class="step green">
+    <article id="step-deployment" tabindex="-1" class="step green">
       <div class="stephead"><span class="stepnum">04</span><svg class="ico" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5M3 12c0 1.7 4 3 9 3s9-1.3 9-3"></path></svg><div class="titlewrap"><h2>Deploy</h2><p>Apply the verified changes</p></div></div>
       <div class="stepbody">
         <div class="cmd">$ modhouse install</div>
@@ -81,16 +81,16 @@
         <div class="point"><span class="dot"></span><div><strong>Prevent concurrent deployments</strong><span>Ensure exclusive execution and track migration history.</span></div></div>
         <div class="point"><span class="dot"></span><div><strong>Verify the environment</strong><span>Check topology, permissions, object presence and replica placement.</span></div></div>
       </div>
-    <a class="stepnav" href="#deployment">Deployment ↓</a></article>
+    <a class="stepnav" href="#workflow-to-deployment">Deployment ↓</a></article>
   </div>
 </section>
 
 <section class="block story" id="schema">
 <div class="storytext">
-<h2 class="blockhead">Two paths. One schema.</h2><p class="bridge">When a branch adds a migration, will a database installed from scratch have the same objects as one upgraded from the base schema? ModHouse builds both on the same ClickHouse server.</p>
+<div class="section-heading" id="workflow-to-schema"><h2 class="blockhead">Two paths. One schema</h2><a class="workflow-return" href="#step-schema">↑ Back to workflow</a></div><p class="bridge">When a branch adds a migration, will a database installed from scratch have the same objects as one upgraded from the base schema? ModHouse builds both on the same ClickHouse server.</p>
 <p>You write the migration. ModHouse applies it to the base schema in scratch A, derives <code>schema/</code> from that database, then installs the result in scratch B.</p>
 <p>SQL text alone does not reveal every dependency, such as the tables a view fires on or dictionaries a query looks up. ModHouse captures canonical DDL and server-confirmed references, and records the installation order in <code>schema.lock</code>.</p>
-<p>In CI, <code>modhouse check</code> verifies that the base schema plus branch migrations matches the committed target schema.</p>
+<p>With each model change, you refresh the schema and commit it alongside the migration. In CI, <code>modhouse check</code> verifies that applying the branch migrations to the base schema reproduces that committed target.</p>
 <div class="story-links"><a class="storylink" href="{{ 'spec/CLI/#schema-refresh' | url }}">Explore schema refresh →</a><a class="storylink" href="{{ 'spec/CLI/#check-consistency' | url }}">Consistency checks →</a></div></div>
 <figure class="diagram paths">
     <svg class="wide" viewBox="0 0 640 336" role="img" aria-labelledby="paths-title paths-desc">
@@ -117,12 +117,12 @@
       <rect class="box scratch" x="40" y="340" width="262" height="58" rx="12"></rect><text class="t" x="171" y="364" text-anchor="middle">ClickHouse · scratch B</text><text class="s" x="171" y="385" text-anchor="middle">Fresh installation</text>
       <rect class="box verify" x="40" y="462" width="262" height="50" rx="12"></rect><text class="t ok" x="171" y="492" text-anchor="middle">Compare the objects</text>
     </svg>
-    <figcaption>Two scratch databases on the ClickHouse server you configure, not two servers. Compared: the canonical DDL of every object, the objects found on one side only, the tables each view fires on. If the schemas differ, the refresh fails without updating the generated schema files. This checks schema equivalence, not data equivalence.</figcaption>
+    <figcaption>ModHouse compares the objects present, their canonical DDL and the tables that trigger each view. If the schemas differ, refresh stops before writing the generated files.</figcaption>
   </figure>
 </section>
 <section class="block story reverse" id="architecture">
 <div class="storytext">
-<h2 class="blockhead">One database. Clear ownership.</h2><p class="bridge">Once teams can reproduce a shared database, they still need to know which objects they can change and which ones other teams rely on.</p>
+<div class="section-heading" id="workflow-to-architecture"><h2 class="blockhead">One database. Clear ownership</h2><a class="workflow-return" href="#step-architecture">↑ Back to workflow</a></div><p class="bridge">Once teams can reproduce a shared database, they still need to know which objects they can change and which ones other teams rely on.</p>
 <p>Group related objects into modules, each with its own migrations, schema and tests. Within a module, layers organize objects by their role in data processing.</p><p>Use unique names, declare dependencies between modules and expose only the objects other modules may read. Choose the set of modules for each environment.</p>
 <p>Layers give the direction of data; modules give the boundaries of ownership.</p>
 <a class="storylink" href="{{ 'CONCEPTS/#modules-and-layers' | url }}">Explore modules and layers →</a>
@@ -163,10 +163,10 @@
       <circle class="cross" cx="284" cy="227" r="9"></circle><path class="crossmark" d="M280 223l8 8M288 223l-8 8"></path>
       <text class="s bad" x="270" y="232" text-anchor="end">not exposed</text>
     </svg>
-    <figcaption>The layer of each object comes from its folder or the prefix of its name, so one module holds several. <b>Exposed:</b> other modules may read it (<code>exposes</code>); <b>public:</b> applications read it (a public layer). <b>Arrows show the flow of data</b>; <code>reports</code> depends on <code>shop</code>. <b>Solid:</b> allowed, a declared dependency reading an exposed object. <b>Dashed, crossed:</b> rejected by rule <code>module_dependencies</code>. ModHouse checks these rules in CI; they are not ClickHouse access permissions. They also reject a write into another module (<code>no_foreign_writes</code>) and a read against the order of layers (<code>layer_order</code>). From <code>examples/shop</code>.</figcaption>
+    <figcaption>Arrows show data flow. The solid arrow between modules shows an allowed read from <code>orders</code>. The crossed arrow shows a read from private <code>raw_orders</code> that CI rejects.</figcaption>
   </figure>
-</section><section class="block compact" id="rules"><div class="storytext"><h2 class="blockhead">Check the boundaries in CI.</h2><p class="bridge">ModHouse checks these architectural decisions automatically. Its configurable rules also detect model design problems that valid SQL alone cannot reveal.</p><p>Enable rules in a new project or introduce them gradually when adopting an existing one.</p><a class="storylink" href="{{ 'spec/RULES/' | url }}">Explore model rules →</a></div><ul class="reading-list"><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Architecture</strong><span>Check declared dependencies, visibility, ownership and layer order.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Naming and storage</strong><span>Naming conventions and aggregation into an inappropriate table engine, such as a plain MergeTree.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Streaming and hygiene</strong><span>Streaming inputs that discard malformed messages and tables that nobody reads.</span></div></li></ul></section>
-<section class="block story" id="testing"><div class="storytext"><h2 class="blockhead">Does the model return the expected data?</h2><p class="bridge">A daily revenue report can read the right table and still count an order twice. Give the transformation a small set of orders and check the total it produces.</p><p>Transformation tests often live in application test suites, away from the SQL they exercise. Keep expectations alongside the model and verify them on real ClickHouse before deployment.</p><ul class="reading-list"><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Smoke tests</strong><span>Check that every object of the schema exists.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Scenario tests</strong><span>Verify transformations using fixtures and expected results.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Migration tests</strong><span>Verify the effects of changes on existing data.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Consumer contracts</strong><span>Pin the columns and types consumers rely on, or bring the queries they run.</span></div></li></ul><p>Use CSV or JSONL fixtures and SQL assertions alongside the model.</p><a class="storylink" href="{{ 'guides/TESTING/' | url }}">Explore testing →</a></div><figure class="test-figure"><div class="test-input"><strong>Order fixtures</strong><table><thead><tr><th scope="col">Day</th><th scope="col">Amount</th></tr></thead><tbody><tr><td>Day 1</td><td>100</td></tr><tr><td>Day 2</td><td>200</td></tr><tr><td>Day 1</td><td>150</td></tr></tbody></table></div><div class="down" aria-hidden="true">↓</div><div class="test-engine">Real ClickHouse <div class="test-pipeline"><span>Orders</span><span aria-hidden="true">→</span><span>Materialized view</span><span aria-hidden="true">→</span><span>Daily revenue</span></div></div><div class="down" aria-hidden="true">↓</div><div class="test-compare"><div><strong>Expected</strong><small>Test assertion</small><p>Day 1: 250<br/>Day 2: 200</p></div><b aria-label="equals">=</b><div><strong>Actual</strong><small>Query result</small><p>Day 1: 250<br/>Day 2: 200</p></div></div><figcaption>Illustrative scenario, not a repository test: insert orders, let a materialized view populate daily revenue, and compare the query result with independently defined expectations.</figcaption></figure></section><section class="block compact" id="deployment"><div class="storytext"><h2 class="blockhead">Verified changes. Controlled deployments.</h2><p class="bridge">A verified change still needs to reach its target environment, where object creation order, permissions and active data flows matter.</p><div class="story-links"><a class="storylink" href="{{ 'spec/CLI/#install' | url }}">Installation and deployment →</a><a class="storylink" href="{{ 'guides/CONFIGURATION/#topology' | url }}">Supported topologies →</a></div></div><ul class="reading-list"><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Controlled changes</strong><span>Apply pending migrations under a lock and track migration history.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Live data flows</strong><span>On fresh installations, create downstream objects before activating data flows. A consumer started before its targets exist can lose messages.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Clusters and replication</strong><span>Distributed DDL, Replicated databases and refreshable views introduce topology-specific concerns. Three topologies — single, cluster and replicated — are tested.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Environment checks</strong><span>Check grants and macros before installation; verify deployed objects and replica placement afterward.</span></div></li></ul></section><section class="block story reverse" id="project"><div class="storytext"><h2 class="blockhead">Your data model in Git.</h2><p class="bridge">Keep migrations, test expectations, module definitions and the generated schema together in version control.</p><p>Review changes to the model and its expected behavior alongside application code. The same files drive verification and deployment.</p><div class="story-links"><a class="storylink" href="https://github.com/gchernikov/modhouse/tree/main/examples/shop">Explore example project →</a><a class="storylink" href="{{ 'guides/CONFIGURATION/' | url }}">Project configuration →</a></div></div>
+</section><section class="block compact" id="rules"><div class="storytext"><h2 class="blockhead">Check the boundaries in CI</h2><p class="bridge">ModHouse checks these architectural decisions automatically. Its configurable rules also detect model design problems that valid SQL alone cannot reveal.</p><p>Enable rules in a new project or introduce them gradually when adopting an existing one.</p><a class="storylink" href="{{ 'spec/RULES/' | url }}">Explore model rules →</a></div><ul class="reading-list"><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Architecture</strong><span>Check declared dependencies, visibility, ownership and layer order.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Naming and storage</strong><span>Naming conventions and aggregation into an inappropriate table engine, such as a plain MergeTree.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Streaming and hygiene</strong><span>Streaming inputs that discard malformed messages and tables that nobody reads.</span></div></li></ul></section>
+<section class="block story" id="testing"><div class="storytext"><h2 class="blockhead">Does the model return the expected data?</h2><p class="bridge">A daily revenue report can read the right table and still count an order twice. Give the transformation a small set of orders and check the total it produces.</p><p>Transformation tests often live in application test suites, away from the SQL they exercise. Keep expectations alongside the model and verify them on real ClickHouse before deployment.</p><ul class="reading-list"><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Smoke tests</strong><span>Check that every object of the schema exists.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Scenario tests</strong><span>Verify transformations using fixtures and expected results.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Migration tests</strong><span>Verify the effects of changes on existing data.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Consumer contracts</strong><span>Pin the columns and types consumers rely on, or bring the queries they run.</span></div></li></ul><p>Use CSV or JSONL fixtures and SQL assertions alongside the model.</p><a class="storylink" href="{{ 'guides/TESTING/' | url }}">Explore testing →</a></div><figure class="test-figure"><div class="test-input"><strong>Order fixtures</strong><table><thead><tr><th scope="col">Day</th><th scope="col">Amount</th></tr></thead><tbody><tr><td>Day 1</td><td>100</td></tr><tr><td>Day 2</td><td>200</td></tr><tr><td>Day 1</td><td>150</td></tr></tbody></table></div><div class="down" aria-hidden="true">↓</div><div class="test-engine">Real ClickHouse <div class="test-pipeline"><span>Orders</span><span aria-hidden="true">→</span><span>Materialized view</span><span aria-hidden="true">→</span><span>Daily revenue</span></div></div><div class="down" aria-hidden="true">↓</div><div class="test-compare"><div><strong>Expected</strong><small>Test assertion</small><p>Day 1: 250<br/>Day 2: 200</p></div><b aria-label="equals">=</b><div><strong>Actual</strong><small>Query result</small><p>Day 1: 250<br/>Day 2: 200</p></div></div><figcaption>Illustrative scenario, not a repository test: insert orders, let a materialized view populate daily revenue, and compare the query result with independently defined expectations.</figcaption></figure></section><section class="block compact" id="deployment"><div class="storytext"><div class="section-heading" id="workflow-to-deployment"><h2 class="blockhead">Verified changes. Controlled deployments</h2><a class="workflow-return" href="#step-deployment">↑ Back to workflow</a></div><p class="bridge">A verified change still needs to reach its target environment, where object creation order, permissions and active data flows matter.</p><div class="story-links"><a class="storylink" href="{{ 'spec/CLI/#install' | url }}">Installation and deployment →</a><a class="storylink" href="{{ 'guides/CONFIGURATION/#topology' | url }}">Supported topologies →</a></div></div><ul class="reading-list"><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Controlled changes</strong><span>Apply pending migrations to existing environments under a lock and track migration history.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Faster fresh installs</strong><span>New environments install the verified schema directly, skipping the time spent replaying the migration history. An old migration that has become incompatible with ClickHouse can no longer block a fresh install.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Live data flows</strong><span>On fresh installations, create downstream objects before activating data flows. A consumer started before its targets exist can lose messages.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Clusters and replication</strong><span>Distributed DDL, Replicated databases and refreshable views introduce topology-specific concerns. Three topologies — single, cluster and replicated — are tested.</span></div></li><li class="point"><span class="dot" aria-hidden="true"></span><div><strong>Environment checks</strong><span>Check grants and macros before installation; verify deployed objects and replica placement afterward.</span></div></li></ul></section><section class="block story reverse" id="project"><div class="storytext"><div class="section-heading" id="workflow-to-project"><h2 class="blockhead">Your data model in Git</h2><a class="workflow-return" href="#step-project">↑ Back to workflow</a></div><p class="bridge">Keep migrations, test expectations, module definitions and the generated schema together in version control.</p><p>In each pull request, you can see both the migration and the changes it makes to table and view definitions. The same files drive verification and deployment.</p><div class="story-links"><a class="storylink" href="https://github.com/gchernikov/modhouse/tree/main/examples/shop">Explore example project →</a><a class="storylink" href="{{ 'guides/CONFIGURATION/' | url }}">Project configuration →</a></div></div>
 <figure class="tree"><pre>project/
 └── modules/
     ├── shop/
@@ -191,7 +191,7 @@
 </div>
 <p class="more">Ready files for <a href="https://github.com/gchernikov/modhouse/blob/main/examples/starter/.github/workflows/schema.yml">GitHub Actions</a> and <a href="https://github.com/gchernikov/modhouse/blob/main/examples/starter/.gitlab-ci.yml">GitLab CI</a> in <code>examples/starter</code>.</p>
 </div>
-</section><section class="block compact" id="adoption"><h2 class="blockhead">Start with the database you already have.</h2><p>You do not need a new database to adopt this workflow. Capture existing object definitions with <code>schema dump</code>, bring environments under management with <code>adopt</code>, and introduce rules gradually. Compatible Goose SQL migration files can be reused.</p><a class="storylink" href="{{ 'guides/MIGRATING/' | url }}">Migrating to ModHouse →</a></section>
+</section>
 <section class="block">
 <h2 class="blockhead">Tested on</h2>
 <div class="versions">
@@ -200,7 +200,7 @@
 {% endfor %}
 </div>
 <p class="more">Single servers, clusters and <code>Replicated</code> databases. An older server is refused, a newer one is warned about. <a href="{{ 'spec/VERSIONS/' | url }}">Supported versions</a></p>
-</section><section class="block closing"><h2 class="blockhead">Try the starter project.</h2><div class="actions"><a class="button primary" href="https://github.com/gchernikov/modhouse/tree/main/examples/starter#readme">Get started</a><a class="button" href="https://github.com/gchernikov/modhouse">GitHub</a></div></section>
+</section><section class="block closing"><h2 class="blockhead">Get started with ModHouse</h2><div class="actions"><a class="button primary" href="https://github.com/gchernikov/modhouse/tree/main/examples/starter#readme">Try the starter project</a><a class="button" href="{{ 'guides/MIGRATING/' | url }}">Adopt an existing database</a><a class="button" href="{{ 'guides/MIGRATING/#from-another-migration-tool' | url }}">Switch from another migrator</a></div></section>
 </div>
 <footer class="mh-footer">
   <span>ModHouse · Apache License 2.0 · under development, v0.x</span>

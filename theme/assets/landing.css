@@ -49,7 +49,6 @@ body{background:linear-gradient(#fff,#fbfcff)}
 .mh-home .holder{position:relative;display:flex}
 .mh-home .step{flex:1;min-width:0;background:#fff;border:1px solid var(--line);border-radius:22px;box-shadow:0 6px 18px #182c5e08;overflow:hidden}
 .mh-home .ico{flex:none}
-.mh-home .stepnum{display:grid;place-items:center;flex:none;border-radius:13px;background:linear-gradient(135deg,#ffdf6b,#ffbf00);height:51px;width:55px;font-size:26px;font-weight:800;color:#0d1730}
 .mh-home .cmd{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#e7eefb;display:inline-block;padding:7px 13px;border-radius:8px;color:#172641;letter-spacing:-.45px;font-size:14px;font-weight:750;max-width:100%;white-space:normal;margin-bottom:19px}
 /* A flag and its value move to the next line together. */
 .mh-home .cmd span{white-space:nowrap}
@@ -166,7 +165,6 @@ body{background:linear-gradient(#fff,#fbfcff)}
   .mh-home .holder{min-width:0}
   .mh-home .step{border-radius:17px}
   .mh-home .stephead{height:auto;min-height:0;padding:16px;gap:10px}
-  .mh-home .stepnum{width:42px;height:42px;font-size:21px;border-radius:10px}
   .mh-home .stephead .ico{width:25px;height:25px}
   .mh-home .stephead h2{font-size:20px}
   .mh-home .stephead p{line-height:1.4}
@@ -191,10 +189,9 @@ body{background:linear-gradient(#fff,#fbfcff)}
   .mh-footer{padding:20px 16px 26px}
 }
 
-/* The owner's layout of 2026-11-29: the workflow linked to its sections, the narrative
-   below it (story, compact lists, the test figure, the tree of the project), a closing
-   call. Taken from the layout as it is, without its page resets and without the rule
-   that hid the illustration of the hero. */
+/* The owner's layout of 2026-11-30: the workflow linked to its sections and back, the
+   narrative below it, a closing call. Taken from the layout as it is, without its page
+   resets and without the rule that hid the illustration of the hero. */
 html{scroll-behavior:smooth}section[id]{scroll-margin-top:20px}.step{display:flex;flex-direction:column}.stepnav{margin:auto 18px 18px;font-size:14px;font-weight:600}.stepnav:hover,.storylink:hover{text-decoration:underline}.mh-home .bridge{color:#52647d;line-height:1.6}.compact{padding:26px 0}.mini-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin:22px 0}.deploy-grid{grid-template-columns:repeat(2,1fr)}.mini-grid>div{border-left:2px solid #e0e7f0;padding-left:16px}.mini-grid h3{margin:0 0 7px;font-size:17px}.mini-grid p,.compact p{line-height:1.55;color:#4c5e7a;font-size:16px}.eyebrow{font-size:12px;text-transform:uppercase;letter-spacing:1.3px;color:#647ba7;margin-bottom:8px}.test-types{margin:16px 0}.test-types dt{font-weight:700;margin-top:11px}.test-types dd{margin:4px 0 0;color:#4c5e7a;font-size:14px}.test-figure,.tree{margin:0;border:1px solid #dde6f3;border-radius:14px;background:#f6f8fc;padding:24px}.test-figure{max-width:480px;width:100%;justify-self:start}.test-input,.test-engine,.test-compare>div{background:white;border:1px solid #d9e2ef;border-radius:8px;padding:12px}.test-input table{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}.test-input td,.test-input th{text-align:left;border-top:1px solid #e2e8f0;padding:5px}.test-input td:last-child,.test-input th:last-child{text-align:right}.down{text-align:center;color:#647ba7;font-size:24px}.test-engine{text-align:center;background:#fff4ce;font-weight:700}.test-engine small{display:block;font-weight:400;color:#52647d}.test-compare{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}.test-compare>div{background:#edf7ef}.test-compare p{margin:8px 0 0;font-family:monospace}.test-figure figcaption,.tree figcaption{font-size:13px;color:#52647d;margin-top:14px;line-height:1.5}.tree pre{font-size:15px;line-height:1.7;overflow:auto;margin:0}.authored{color:#946b00}.generated{color:#245e97}.closing{text-align:center}.closing .actions{justify-content:center;margin:18px 0 0}.mh-home .block{scroll-margin-top:20px}@media(max-width:760px){.mini-grid,.deploy-grid{grid-template-columns:1fr}.test-figure{padding:16px}.tree{padding:16px}}
 /* Story refinement: compact linked sections and a readable illustrative pipeline. */
 .mh-home .compact{padding:8px 0 0}
@@ -221,7 +218,7 @@ html{scroll-behavior:smooth}section[id]{scroll-margin-top:20px}.step{display:fle
 .mh-home .block .bridge{font-size:16px;font-weight:400;color:var(--text-2)}
 .mh-home .block figcaption{font-size:14px;line-height:1.5}
 
-.mh-home .hero .lead{max-width:850px}
+.mh-home .hero .lead{max-width:875px}
 
 .mh-home>.block{width:100%;max-width:1200px;margin-inline:auto;--fs-section:28px;--fs-body:16px;--fs-secondary:14px;--fs-caption:14px}
 .mh-home .block .blockhead{font-size:28px;line-height:1.2;letter-spacing:-.6px}
@@ -253,7 +250,34 @@ html{scroll-behavior:smooth}section[id]{scroll-margin-top:20px}.step{display:fle
 }
 @media(max-width:520px){.mh-home .workflow-intro h2{font-size:24px}}
 .mh-home .reading-list{list-style:none}.mh-home .test-input :is(th,td):first-child{padding-inline-start:0}.mh-home .test-input :is(th,td):last-child{padding-inline-end:0}
-/* On the site: the links under the steps in the colour of links, and a section reached
-   by its anchor below the sticky header (68 px). */
+/* Reading text follows the hero introduction; metadata shares one smaller size. */
+.mh-home{--reading-ink:#2c3a57;--reading-line:1.55;--fs-caption:14px;--fs-lead:20px}
+.mh-home .hero .lead,.mh-home .workflow-intro p,.mh-home .block .storytext p,.mh-home .block p.bridge,.mh-home .point div>span,.mh-home .block .ci-intro,.mh-home .cinote{
+ font-family:inherit;font-size:16px;font-weight:400;line-height:var(--reading-line);color:var(--reading-ink)
+}
+.mh-home .stephead h2{font-size:20px}
+.mh-home .stephead p,.mh-home .cmd,.mh-home .stepnav,.mh-home .block figcaption,.mh-home .hero .badges{font-size:14px}
+.mh-home .closing .actions{align-items:baseline;gap:10px 16px}
+.mh-home .closing .button:not(.primary){background:transparent;border-color:transparent;color:var(--link);padding-inline:4px}
+.mh-home .closing .button:not(.primary):hover{text-decoration:underline;text-underline-offset:3px}
+
+:root{--page-width:1520px;--page-gutter:42px;--story-columns:minmax(0,.85fr) minmax(0,1.15fr)}
+.mh-header__inner,.mh-home,.mh-footer{box-sizing:border-box;width:100%;max-width:var(--page-width);margin-inline:auto;padding-inline:var(--page-gutter)}
+.mh-home .stepnum{flex:none;color:#58657d;line-height:1.55;font-family:inherit;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.mh-home .blockhead,.mh-home .stephead h2{font-weight:700}
+.mh-home .point strong{font-size:16px;font-weight:600}
+.mh-links{flex-wrap:wrap}
+@media(min-width:881px){.mh-home .story,.mh-home .story.reverse,.mh-home .two,.mh-home #rules,.mh-home #deployment{grid-template-columns:var(--story-columns);column-gap:40px}}
+@media(max-width:1200px){:root{--page-gutter:28px}}
+@media(max-width:700px){:root{--page-gutter:16px}}
+/* A workflow jump exposes the return link for that step. */
+.section-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 16px;margin-bottom:14px;scroll-margin-top:20px}
+.mh-home .section-heading .blockhead{margin:0}
+.workflow-return{display:none;color:var(--link);font-size:14px;line-height:1.5;font-weight:600}
+.section-heading:target .workflow-return{display:inline-block}
+.mh-home article[id^="step-"]{scroll-margin-top:20px}
+.mh-home .hero .lead{margin:12px 0 14px}
+/* On the site: the links under the steps in the colour of links, and what an anchor
+   reaches below the sticky header (68 px). */
 .mh-home .stepnav{color:var(--link)}
-.mh-home .block,.mh-home section[id]{scroll-margin-top:88px}
+.mh-home .block,.mh-home section[id],.mh-home .section-heading,.mh-home article[id^="step-"]{scroll-margin-top:88px}

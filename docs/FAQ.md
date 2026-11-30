@@ -91,6 +91,11 @@ the objects of a ClickHouse database and their changes: tables, materialized vie
 streaming engines, dictionaries, refreshable views, with the order of an install and
 the cluster. A project can use both.
 
+## Can I use ModHouse alongside Airflow?
+
+Yes. ModHouse verifies and deploys changes to your ClickHouse data model. Airflow can
+continue to schedule and run the data pipelines that use it.
+
 ## Is there a Go library?
 
 No: ModHouse is a binary with text and JSON output. A Go API opens only when a use needs

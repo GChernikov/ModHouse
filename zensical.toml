@@ -53,7 +53,6 @@ nav = [
 # The links of the header (theme/partials/header.html).
 [project.extra]
 header_links = [
-  { name = "Get started", url = "GET_STARTED/" },
   { name = "Docs", url = "CONCEPTS/" },
   { name = "GitHub", url = "https://github.com/gchernikov/modhouse" },
 ]
