@@ -181,7 +181,6 @@
 <h2 class="blockhead">Who it is for</h2>
 <div class="point"><span class="dot"></span><div><strong>Data and analytics engineers</strong><span>Write SQL migrations, configure model rules, and keep tests alongside the modules.</span></div></div>
 <div class="point"><span class="dot"></span><div><strong>Platform and backend engineers</strong><span>Integrate one binary into CI and deployments; JSON output for every command.</span></div></div>
-<div class="point"><span class="dot"></span><div><strong>Self-hosted ClickHouse</strong><span>Several environments, often several teams in one database. ClickHouse Cloud is not supported yet.</span></div></div>
 </div>
 <div class="panel">
 <h2 class="blockhead">Where it fits into CI</h2><p class="more ci-intro">With changes in Git, verification and deployment fit into your existing pipelines.</p>
@@ -194,7 +193,8 @@
 </div>
 </section>
 <section class="block">
-<h2 class="blockhead">Tested on</h2>
+<h2 class="blockhead">ClickHouse compatibility</h2>
+  <p>ModHouse supports self-hosted ClickHouse. ClickHouse Cloud is not yet supported.</p>
 <div class="versions">
 {% for v, why in [("25.5", "oldest supported"), ("25.8", "LTS"), ("26.3", "LTS"), ("26.8", "LTS"), ("26.9", "stable"), ("26.10", "latest stable")] %}
 <span class="version"><strong>{{ v }}</strong>{{ why }}</span>
