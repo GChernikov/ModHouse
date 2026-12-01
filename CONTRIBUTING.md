@@ -139,5 +139,9 @@ concurrent `ON CLUSTER` queries per host (`distributed_ddl.pool_size`).
 
 ## License
 
+Release archives include the licenses and notices of their dependencies in
+[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). Update that file when the Go
+toolchain, dependency versions, or release targets change.
+
 By contributing you agree that your contributions are licensed under the
 [Apache License 2.0](LICENSE).
