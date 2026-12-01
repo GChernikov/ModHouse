@@ -74,6 +74,9 @@ func TestGetStarted(t *testing.T) {
 		"GIT_COMMITTER_NAME=e2e", "GIT_COMMITTER_EMAIL=e2e@example.com",
 		"GIT_CONFIG_GLOBAL=/dev/null", "HOME=" + t.TempDir(),
 	}
+	if coverageDir, ok := os.LookupEnv("GOCOVERDIR"); ok {
+		cmd.Env = append(cmd.Env, "GOCOVERDIR="+coverageDir)
+	}
 	for _, kv := range os.Environ() {
 		if path, ok := strings.CutPrefix(kv, "PATH="); ok {
 			cmd.Env = append(cmd.Env, "PATH="+bin+string(os.PathListSeparator)+path)

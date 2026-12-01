@@ -181,11 +181,16 @@ func (r *Runner) Cover(ctx context.Context, version string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "e2e"), 0o750); err != nil {
+	e2eDir := filepath.Join(dir, "e2e")
+	if err := os.MkdirAll(e2eDir, 0o750); err != nil {
 		return err
 	}
 	bin := filepath.Join(dir, "modhouse")
 	if err := r.Build(ctx, bin, true); err != nil {
+		return err
+	}
+	// Initialize the binary's shared coverage metadata before concurrent e2e processes.
+	if err := r.Run(ctx, []string{"GOCOVERDIR=" + e2eDir}, bin, "version"); err != nil {
 		return err
 	}
 	var errs []error
@@ -194,7 +199,7 @@ func (r *Runner) Cover(ctx context.Context, version string) error {
 		errs = append(errs, r.RunEnv(ctx, e, defaultSuites(e), Tests{Bin: bin, CoverDir: dir}))
 	}
 	e2e := filepath.Join(dir, "e2e.out")
-	err := r.Run(ctx, nil, "go", "tool", "covdata", "textfmt", "-i="+filepath.Join(dir, "e2e"), "-o="+e2e)
+	err := r.Run(ctx, nil, "go", "tool", "covdata", "textfmt", "-i="+e2eDir, "-o="+e2e)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}

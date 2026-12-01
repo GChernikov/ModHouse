@@ -5,6 +5,10 @@ VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo d
 LD_FLAGS   := -s -w -X github.com/gchernikov/modhouse/internal/engine.Version=$(VERSION)
 
 GORELEASER_VERSION ?= v2.12.0
+GOVULNCHECK_VERSION ?= v1.10.0
+GITLEAKS_VERSION ?= v8.30.1
+ACTIONLINT_VERSION ?= v1.7.12
+COVER_PROFILE ?=
 
 # The environments of the library CI (ClickHouse in Docker, the suites of go test against
 # it, the matrix of releases) are run by internal/ci: `go run ./internal/ci` lists its
@@ -20,7 +24,7 @@ ENV_FLAGS  = -version $(CH_VERSION) -topology $(TOPOLOGY) -offset $(PORT_OFFSET)
 
 .DEFAULT_GOAL := build
 
-.PHONY: build clean deps lint test snapshot
+.PHONY: build clean deps lint test security snapshot
 build:
 	$(V)CGO_ENABLED=0 go build -ldflags "$(LD_FLAGS)" -o $(OUT_DIR)/modhouse ./cmd/modhouse
 clean:
@@ -31,7 +35,13 @@ lint:
 	$(V)golangci-lint run
 	$(V)$(CI) deadcode
 test:
-	$(V)go test -race ./...
+	$(V)go test -race $(if $(COVER_PROFILE),-coverpkg=./... -coverprofile=$(COVER_PROFILE)) ./...
+security:
+	$(V)go mod verify
+	$(V)CGO_ENABLED=0 go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./cmd/modhouse
+	$(V)go run github.com/zricethezav/gitleaks/v8@$(GITLEAKS_VERSION) git --redact=100 --no-banner --log-opts='--all --full-history -m' .
+	$(V)go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
+	$(V)go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION) examples/starter/.github/workflows/schema.yml
 snapshot:
 	$(V)go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION) release --snapshot --clean
 

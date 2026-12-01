@@ -94,7 +94,13 @@ func (c *consistencyEnv) tryRefresh(t *testing.T, dir, base string) error {
 		return err
 	}
 
-	return d.Write(filepath.Join(dir, "core", "schema"), filepath.Join(dir, "core", "schema.lock"))
+	root, err := os.OpenRoot(filepath.Join(dir, "core"))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	return d.Write(root, "schema")
 }
 
 func (c *consistencyEnv) check(t *testing.T, base, head string, isolated ...bool) *check.ConsistencyReport {

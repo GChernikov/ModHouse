@@ -4,7 +4,7 @@ The binary notices cover the four Linux and macOS targets in .goreleaser.yaml.
 The Laminar notice covers the SQL adapted for the source-only test corpus.
 
 The Go Authors
-Go toolchain (go1.26.1), LICENSE
+Go toolchain (go1.26.11), LICENSE
 ========================================================================
 
 Copyright 2009 The Go Authors.
@@ -713,7 +713,7 @@ Copyright 2016-2023 ClickHouse, Inc.
    See the License for the specific language governing permissions and
    limitations under the License.
 
-github.com/andybalholm/brotli v1.2.6, LICENSE
+github.com/andybalholm/brotli v1.2.7, LICENSE
 License or notice from the distributed source
 ========================================================================
 
@@ -738,7 +738,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 github.com/cespare/xxhash/v2 v2.3.0, LICENSE.txt
-github.com/klauspost/compress v1.20.1, zstd/internal/xxhash/LICENSE.txt
+github.com/klauspost/compress v1.20.2, zstd/internal/xxhash/LICENSE.txt
 License or notice from the distributed source
 ========================================================================
 
@@ -855,7 +855,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-github.com/klauspost/compress v1.20.1, LICENSE
+github.com/klauspost/compress v1.20.2, LICENSE
 License or notice from the distributed source
 ========================================================================
 
@@ -1164,7 +1164,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-github.com/klauspost/compress v1.20.1, internal/snapref/LICENSE
+github.com/klauspost/compress v1.20.2, internal/snapref/LICENSE
 License or notice from the distributed source
 ========================================================================
 

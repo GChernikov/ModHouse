@@ -16,7 +16,7 @@ an empty folder to a tested change and two deployments.
 ## Install
 
 ModHouse is a single binary. Until the first release, install the current development
-build from source (Go 1.26 or newer); after the release, pin a version instead of
+build from source (Go 1.26.11 or newer); after the release, pin a version instead of
 `@latest`:
 
 ```bash

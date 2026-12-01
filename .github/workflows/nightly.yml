@@ -21,6 +21,38 @@ env:
   MODHOUSE_CORPUS_RANDOM_DATA: "1"
 
 jobs:
+  security:
+    uses: ./.github/workflows/security.yml
+
+  coverage:
+    name: "library: ClickHouse coverage (single and cluster)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - run: make cover CH_VERSION=26.8
+      - name: Report ClickHouse coverage
+        run: |
+          go tool cover -func=coverage.out > coverage-clickhouse.txt
+          go tool cover -html=coverage.out -o coverage-clickhouse.html
+          coverage=$(awk '$1 == "total:" { print $NF }' coverage-clickhouse.txt)
+          test -n "$coverage"
+          printf '## Coverage with ClickHouse 26.8\n\n**%s** of Go statements. Includes unit, integration, fault and CLI end-to-end tests on single and cluster.\n' "$coverage" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: clickhouse-coverage
+          path: |
+            coverage.out
+            coverage-clickhouse.txt
+            coverage-clickhouse.html
+          if-no-files-found: error
+
   matrix:
     name: "library: matrix"
     runs-on: ubuntu-latest
@@ -30,8 +62,10 @@ jobs:
       server_config: ${{ steps.matrix.outputs.server_config }}
       cross: ${{ steps.matrix.outputs.cross }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - id: matrix
@@ -50,10 +84,11 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.integration) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0 # consistency tests resolve git refs
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - run: go run ./internal/ci ${{ matrix.args }}
@@ -67,8 +102,10 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.corpus) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - run: go run ./internal/ci ${{ matrix.args }}
@@ -81,10 +118,11 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.server_config) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0 # consistency tests resolve git refs
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - run: go run ./internal/ci ${{ matrix.args }}
@@ -98,8 +136,10 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.cross) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - run: go run ./internal/ci ${{ matrix.args }}
@@ -108,10 +148,11 @@ jobs:
     name: "project: examples"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - run: go run ./internal/ci examples
@@ -120,8 +161,10 @@ jobs:
     name: "library: fuzz"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - run: go run ./internal/ci fuzz

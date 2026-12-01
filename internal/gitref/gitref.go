@@ -32,10 +32,11 @@ func FS(ctx context.Context, dir, ref string) (fs.FS, error) {
 		return nil, err
 	}
 	prefix := strings.TrimSuffix(strings.TrimSpace(string(out)), "/")
-	if _, err := git(ctx, dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+	commit, err := git(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
+	if err != nil {
 		return nil, fmt.Errorf("%w %q (CI needs the full history, e.g. fetch-depth: 0)", errUnknownRef, ref)
 	}
-	spec := ref + ":" + prefix
+	spec := strings.TrimSpace(string(commit)) + ":" + prefix
 	if _, err := git(ctx, dir, "cat-file", "-e", spec); err != nil {
 		return fstest.MapFS{}, nil //nolint:nilerr // absent at ref = empty
 	}

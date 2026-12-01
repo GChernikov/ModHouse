@@ -19,6 +19,10 @@ issue to discuss a change before sending a large pull request.
 
 ## Workflow
 
+Run `make security` to verify Go modules, check the CLI for known vulnerabilities,
+scan Git history for secrets, and validate the Actions workflow files. CI repeats
+these checks on changes, nightly, and before publishing a tag.
+
 1. `make lint test` must pass. The groups of the CI also build the documentation site,
    which needs [uv](https://docs.astral.sh/uv/) (`uvx`).
 2. Code touching ClickHouse has integration tests (build tag `integration`); run them

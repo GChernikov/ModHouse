@@ -45,6 +45,11 @@ func TestRefusals(t *testing.T) {
 // schema.lock; a full dump replaces both.
 func TestDumpWrite(t *testing.T) {
 	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
 	schema, lockPath := filepath.Join(dir, "schema"), filepath.Join(dir, "schema.lock")
 	entry := func(ddl string) mhproject.LockObject {
 		return mhproject.LockObject{Kind: "table", File: "x.sql", DDL: ddl}
@@ -53,14 +58,14 @@ func TestDumpWrite(t *testing.T) {
 		Files: []engine.DumpFile{{Path: "a.sql", Content: []byte("a")}, {Path: "b.sql", Content: []byte("b")}},
 		Lock:  &engine.SchemaLock{Objects: map[string]mhproject.LockObject{"a": entry("A"), "b": entry("B")}},
 	}
-	if err := full.Write(schema, lockPath); err != nil {
+	if err := full.Write(root, "schema"); err != nil {
 		t.Fatal(err)
 	}
 	partial := &engine.Dump{
 		Partial: true, Files: []engine.DumpFile{{Path: "b.sql", Content: []byte("b2")}},
 		Lock: &engine.SchemaLock{ServerVersion: "26.10", Objects: map[string]mhproject.LockObject{"b": entry("B2")}},
 	}
-	if err := partial.Write(schema, lockPath); err != nil {
+	if err := partial.Write(root, "schema"); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(lockPath)
@@ -77,10 +82,32 @@ func TestDumpWrite(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(schema, "a.sql")); err != nil {
 		t.Errorf("a partial dump removed a.sql: %v", err)
 	}
-	if err := full.Write(schema, lockPath); err != nil {
+	if err := full.Write(root, "schema"); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(schema, "b.sql")); string(b) != "b" {
 		t.Errorf("b.sql after a full dump: %q", b)
+	}
+}
+
+func TestDumpRequiresOrdinaryOutputPaths(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"schema", "schema.lock"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.Symlink(".", filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = root.Close() })
+			dump := &engine.Dump{Lock: &engine.SchemaLock{}}
+			if err := dump.Write(root, "schema"); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+				t.Errorf("expected an output path diagnostic for %s, got %v", name, err)
+			}
+		})
 	}
 }

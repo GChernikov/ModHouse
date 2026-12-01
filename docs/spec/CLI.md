@@ -507,7 +507,7 @@ the same way (`config_invalid`).
 
 `--update` writes the result of each query of `expect/` without an `.error` into its
 `.csv`, each run twice and an unstable result refused ([TESTS_FORMAT.md](TESTS_FORMAT.md), "modhouse test
---update"); text output lists `wrote <path>` for each file written.
+--update"); text output lists `wrote <path>` for each file written. Updated snapshots stay within `modules_dir`.
 Failures → exit 2.
 
 Output: text prints every failed case (`FAIL <module>/<case>` and the failure) and
@@ -581,6 +581,9 @@ of migrations passed])` or the list of problems per module, `wrote <path>` per f
 target; `tests` as the cases of `test`).
 
 ## schema dump
+
+The generated SQL stays inside the selected schema directory. The directory and its
+adjacent `schema.lock` must be ordinary paths rather than symbolic links.
 
 Generate `schema/` files from a live database.
 

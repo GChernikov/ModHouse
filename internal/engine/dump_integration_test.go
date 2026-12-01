@@ -192,7 +192,12 @@ func TestDumpReproducesSchema(t *testing.T) {
 	if err := os.WriteFile(stale, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Write(filepath.Join(dir, "schema"), filepath.Join(dir, "schema.lock")); err != nil {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := d.Write(root, "schema"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Dir(stale)); !os.IsNotExist(err) {

@@ -1,5 +1,8 @@
 # ModHouse
 
+[![CI](https://github.com/gchernikov/modhouse/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/gchernikov/modhouse/actions/workflows/ci.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+
 **SQL-first data model engineering for ClickHouse.**
 
 Write SQL migrations and tests. ModHouse handles the workflow: it builds the schema from
@@ -62,7 +65,7 @@ an insert probe included. None of the tools we surveyed
 ## Quick start
 
 ```bash
-go install github.com/gchernikov/modhouse/cmd/modhouse@latest   # Go 1.26+; or `make build` in a clone
+go install github.com/gchernikov/modhouse/cmd/modhouse@latest   # Go 1.26.11+; or `make build` in a clone
 ```
 
 A project is a `modhouse.yaml` and a directory of modules:
@@ -120,7 +123,15 @@ Background: [vision](docs/VISION.md), [design](docs/DESIGN.md),
 
 ## Development
 
-Requirements: Go 1.26+, Docker with Compose, golangci-lint v2.
+The [nightly coverage report](https://github.com/gchernikov/modhouse/actions/workflows/nightly.yml)
+includes integration, fault and CLI end-to-end tests against single-node and clustered
+ClickHouse. It is available as `clickhouse-coverage`. Run `make cover` to reproduce it.
+The [CI workflow](https://github.com/gchernikov/modhouse/actions/workflows/ci.yml)
+also reports unit-test coverage as `unit-coverage`.
+
+See the [security policy](SECURITY.md) for safe deployment and private reporting.
+
+Requirements: Go 1.26.11+, Docker with Compose, golangci-lint v2.
 
 ```bash
 make build                 # ./bin/modhouse

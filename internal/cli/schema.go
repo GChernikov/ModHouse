@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -56,15 +57,37 @@ func (a *app) dumpCommand() *cobra.Command {
 // saveDump writes the dump into out (default: schema/ of the module) and schema.lock
 // next to it; it returns the schema directory written.
 func saveDump(c *config.Config, eng *engine.Engine, d *engine.Dump, out string) (string, error) {
-	if out == "" {
-		p, err := eng.Load()
+	if out != "" {
+		parent := filepath.Dir(out)
+		if err := os.MkdirAll(parent, 0o755); err != nil { //nolint:gosec // the operator's output directory
+			return "", err
+		}
+		root, err := os.OpenRoot(parent)
 		if err != nil {
 			return "", err
 		}
-		out = filepath.Join(c.ModulesPath(), p.Module(d.Module).Dir, project.SchemaDir)
-	}
+		defer root.Close()
 
-	return out, d.Write(out, filepath.Join(filepath.Dir(out), project.LockFile))
+		return out, d.Write(root, filepath.Base(out))
+	}
+	p, err := eng.Load()
+	if err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(c.ModulesPath())
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	moduleDir := filepath.Clean(p.Module(d.Module).Dir)
+	module, err := root.OpenRoot(moduleDir)
+	if err != nil {
+		return "", err
+	}
+	defer module.Close()
+	out = filepath.Join(c.ModulesPath(), moduleDir, project.SchemaDir)
+
+	return out, d.Write(module, project.SchemaDir)
 }
 
 func (a *app) diffCommand() *cobra.Command {

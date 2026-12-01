@@ -20,7 +20,7 @@ type HTTP struct {
 	URL      string
 	User     string
 	Password string
-	// Client defaults to http.DefaultClient.
+	// Client defaults to http.DefaultClient. Requests always stay at the configured endpoint.
 	Client *http.Client
 }
 
@@ -110,11 +110,17 @@ func (h *HTTP) post(ctx context.Context, database, query, body string) ([]byte, 
 	if client == nil {
 		client = http.DefaultClient
 	}
-	resp, err := client.Do(req)
+	requestClient := *client
+	requestClient.CheckRedirect = refuseRedirect
+	resp, err := requestClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest {
+		message := fmt.Sprintf("ClickHouse HTTP endpoint returned status %d. Configure its final URL.", resp.StatusCode)
+		return nil, &serverError{Message: message}
+	}
 	out, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
@@ -130,6 +136,10 @@ func (h *HTTP) post(ctx context.Context, database, query, body string) ([]byte, 
 	}
 
 	return out, nil
+}
+
+func refuseRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 // errorNumber returns the code of a refusal of the server, 0 for another error.

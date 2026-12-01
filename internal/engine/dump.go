@@ -2,12 +2,8 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"maps"
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -353,93 +349,6 @@ func schemaFile(m *Module, name string) *File {
 	}
 
 	return nil
-}
-
-// Write writes the files under schemaDir and the lock to lockPath ("" skips it). A full
-// dump first removes the .sql files of schemaDir and its subfolders (and subfolders left
-// empty); a partial dump keeps them and merges its objects into the existing lock.
-func (d *Dump) Write(schemaDir, lockPath string) error {
-	if !d.Partial {
-		if err := clearSchemaDir(schemaDir); err != nil {
-			return err
-		}
-	}
-	for _, f := range d.Files {
-		p := filepath.Join(schemaDir, filepath.FromSlash(f.Path))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // directories of the repository
-			return err
-		}
-		if err := os.WriteFile(p, f.Content, 0o644); err != nil { //nolint:gosec // schema files are not secret
-			return err
-		}
-	}
-	if lockPath == "" {
-		return nil
-	}
-	lock := d.Lock
-	if d.Partial {
-		merged, err := mergeLock(lockPath, d.Lock)
-		if err != nil {
-			return err
-		}
-		lock = merged
-	}
-
-	return os.WriteFile(lockPath, lock.Marshal(), 0o644) //nolint:gosec // schema.lock is not secret
-}
-
-func clearSchemaDir(dir string) error {
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	var dirs []string
-	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return err
-		case d.IsDir() && p != dir && strings.HasPrefix(d.Name(), "."):
-			return filepath.SkipDir
-		case d.IsDir():
-			dirs = append(dirs, p)
-		case filepath.Ext(p) == ".sql":
-			return os.Remove(p) //nolint:gosec // the schema directory of the repository
-		}
-
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	for _, d := range slices.Backward(dirs) {
-		if d == dir {
-			continue
-		}
-		if entries, err := os.ReadDir(d); err == nil && len(entries) == 0 {
-			if err := os.Remove(d); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-func mergeLock(lockPath string, l *SchemaLock) (*SchemaLock, error) {
-	data, err := os.ReadFile(lockPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return l, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	old, err := project.ParseLock(data)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", lockPath, err)
-	}
-	maps.Copy(old.Objects, l.Objects)
-	old.ServerVersion = l.ServerVersion
-
-	return old, nil
 }
 
 // keepConfirmed keeps in the entry of an unchanged object what the server that wrote its

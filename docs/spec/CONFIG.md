@@ -195,7 +195,8 @@ x-<anything>: any        # ignored by modhouse
 
 Unknown top-level keys that do not start with `x-` → error.
 
-`connection.http_url`: the scenarios run over the HTTP interface (the server prints the
+`connection.http_url`: use the final endpoint, since the client refuses redirects. The
+scenarios run over the HTTP interface (the server prints the
 text of a result, and a data file is the body of a request); it is required only when
 selected modules have scenarios and `--no-scenarios` is not given, and `modhouse test`
 and `check` stop before any test without it (`config_invalid`). It authenticates with

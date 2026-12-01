@@ -96,14 +96,14 @@ func (r *Runner) RunSuite(ctx context.Context, e Env, suite string, t Tests) err
 			cover(e.Topology), only, []string{"./..."})
 	case SuiteFault:
 		if e.Topology == topoReplicated {
-			args = slices.Concat([]string{"test", "-tags", "integration,fault", "-count=1"}, cover("fault"),
+			args = slices.Concat([]string{"test", "-tags", "integration,fault", "-count=1"}, cover(e.Topology+"-fault"),
 				[]string{"-run", "^TestReplicaDown$", "./internal/engine"})
 
 			break
 		}
 		r.Logf("--- suite fault on %s", e.Name())
 		err := r.Run(ctx, env, "go", slices.Concat([]string{"test", "-tags", "integration,fault", "-count=1"},
-			cover("fault"), []string{"-run", "^TestPartialOnCluster$", "./internal/engine"})...)
+			cover(e.Topology+"-fault"), []string{"-run", "^TestPartialOnCluster$", "./internal/engine"})...)
 		if t.Bin == "" {
 			return errors.Join(err, fmt.Errorf("%w: suite fault: no modhouse binary (Tests.Bin)", errUsage))
 		}

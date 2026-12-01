@@ -81,9 +81,13 @@ func (a *app) testCommand() *cobra.Command {
 // of --update).
 func projectWriter(c *config.Config) func(string, []byte) error {
 	return func(p string, data []byte) error {
-		path := filepath.Join(c.ModulesPath(), filepath.FromSlash(p))
+		root, err := os.OpenRoot(c.ModulesPath())
+		if err != nil {
+			return err
+		}
+		defer root.Close()
 
-		return os.WriteFile(path, data, 0o644) //nolint:gosec // a file of the project, read by people
+		return root.WriteFile(filepath.FromSlash(p), data, 0o644)
 	}
 }
 
