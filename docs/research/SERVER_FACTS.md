@@ -782,7 +782,7 @@ reproduced with a minimal schema (plain / CTE / subquery-on-target MVs, an `ALTE
 the target between, a second MV dropped without `SYNC` and its target dropped with
 `SYNC`). `ALTER TABLE … MODIFY QUERY` with the same query does not restore the edge;
 `DROP TABLE … SYNC` + `CREATE` does, and the edge survives a later `DROP … SYNC`.
-Consequences: the refresh check "an MV that fires on no table" (CLI.md); the playbook
+Consequences: the refresh check "an MV that fires on no table" (SCHEMA_REFRESH.md); the playbook
 drops an MV with `SYNC` before re-creating it.
 
 ### Streams and their views (H13a, 2026-11-10)

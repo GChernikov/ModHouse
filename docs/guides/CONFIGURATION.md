@@ -402,7 +402,7 @@ threads (default 1); a larger pool helps parallel installs further.
 look the same whatever the values of the variables where they were generated:
 `schema refresh` keeps the files of unchanged objects verbatim and writes a changed one
 from the statement that defined it, with its placeholders
-([CLI.md](../spec/CLI.md#schema-refresh)). The `dump` section covers what is not a
+([How schema refresh works](../spec/SCHEMA_REFRESH.md#files-from-the-history)). The `dump` section covers what is not a
 variable:
 
 ```yaml

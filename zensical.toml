@@ -41,6 +41,7 @@ nav = [
   { "Reference" = [
     { "Commands" = "spec/CLI.md" },
     { "Output and exit codes" = "spec/OUTPUT.md" },
+    { "How schema refresh works" = "spec/SCHEMA_REFRESH.md" },
     { "Configuration reference" = "spec/CONFIG.md" },
     { "Module format" = "spec/MODULE_FORMAT.md" },
     { "Tests format" = "spec/TESTS_FORMAT.md" },

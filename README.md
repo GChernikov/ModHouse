@@ -107,7 +107,7 @@ The documentation is the Markdown of [`docs/`](docs/), also built as a site
 - [FAQ](docs/FAQ.md) and [comparison](docs/COMPARISON.md) with other tools
 
 Reference: [CLI](docs/spec/CLI.md), [output and exit codes](docs/spec/OUTPUT.md),
-[configuration](docs/spec/CONFIG.md),
+[schema refresh](docs/spec/SCHEMA_REFRESH.md), [configuration](docs/spec/CONFIG.md),
 [module format](docs/spec/MODULE_FORMAT.md), [tests](docs/spec/TESTS_FORMAT.md),
 [state tables](docs/spec/STATE_TABLES.md), [supported versions](docs/spec/VERSIONS.md).
 
