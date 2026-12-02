@@ -29,6 +29,11 @@ checksum:
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
+release:
+  draft: true
+  use_existing_draft: true
+  replace_existing_artifacts: true
+
 changelog:
   use: github
   sort: asc

@@ -141,6 +141,31 @@ is also a flag of `local`. Integration tests run
 with `t.Parallel()`: each test uses its own database; the test cluster allows 8
 concurrent `ON CLUSTER` queries per host (`distributed_ddl.pool_size`).
 
+## GitHub repository setup
+
+After the first push of `main`, confirm that the CI workflow succeeds on GitHub.
+Where available, require pull requests and the **CI passed** status on `main`
+and block force pushes. This status includes the Security workflow, the
+ClickHouse test matrices, the examples, the site and the snapshot build. Enable
+[private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)
+so that the link in [SECURITY.md](SECURITY.md) works.
+
+Run **Nightly** on `main` after the first push if you want the coverage badge to
+populate before the scheduled run. It reflects the commit measured by
+`make cover` with ClickHouse 26.8 on single and cluster. The workflow records
+that percentage in the `coverage/clickhouse` commit status.
+
+## Publishing a release
+
+Push the release tag after the full CI suite and the adoption rehearsal pass.
+The release workflow runs Security, uploads the archives as a draft, attests
+the archives and checksums on the public repository, then publishes the draft.
+If attestation fails, rerun the workflow to finish the draft before publishing it.
+
+To verify a downloaded public release archive, run
+`gh attestation verify PATH_TO_ARCHIVE --repo gchernikov/modhouse`. The release
+also includes `checksums.txt` and the third-party notices.
+
 ## License
 
 Release archives include the licenses and notices of their dependencies in

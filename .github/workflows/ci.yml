@@ -211,3 +211,15 @@ jobs:
         with:
           version: v2.12.0
           args: release --snapshot --clean
+
+  required:
+    name: CI passed
+    if: ${{ always() }}
+    needs: [security, matrix, lint, unit, integration, corpus, server-config, cross, examples, site, snapshot]
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every CI job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: jq -e 'length > 0 and all(.[]; . == "success")' <<< "$RESULTS"
