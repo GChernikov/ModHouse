@@ -70,18 +70,18 @@ migration of HEAD (`migration`, [MODULE_FORMAT.md](MODULE_FORMAT.md)).
 
 - `REF` is no base for the migrations of HEAD, in the refreshed modules and their
   dependencies:
-  - a module whose `schema.lock` at `REF` records an older `migration` than its newest
-    migration at `REF`: its schema leaves that migration out, which would then not run.
-    Pick an earlier ref. A lock at `REF` that cannot be read is not checked;
-  - a migration at `REF` that HEAD does not have: its change would be written into
-    `schema/` of HEAD without it. Rebase the branch first.
+    - a module whose `schema.lock` at `REF` records an older `migration` than its newest
+      migration at `REF`: its schema leaves that migration out, which would then not run.
+      Pick an earlier ref. A lock at `REF` that cannot be read is not checked;
+    - a migration at `REF` that HEAD does not have: its change would be written into
+      `schema/` of HEAD without it. Rebase the branch first.
 - What refresh cannot write into `schema/`, in the migrations the install runs (those
   `REF` does not have):
-  - `CREATE FUNCTION`: a function is global, it would stay on the test server, and a
-    fresh install of `schema/` does not create it;
-  - with `--module`, a new migration of a module that is installed as a dependency but
-    not refreshed, or a statement that changes an object of such a module: its change
-    would be in no schema file. Refresh that module too.
+    - `CREATE FUNCTION`: a function is global, it would stay on the test server, and a
+      fresh install of `schema/` does not create it;
+    - with `--module`, a new migration of a module that is installed as a dependency but
+      not refreshed, or a statement that changes an object of such a module: its change
+      would be in no schema file. Refresh that module too.
 
 **The scratch install.** Every object is installed, `external` ones included, so that
 the dump is complete. The order is C, by the references of the schema files: the locks
@@ -250,12 +250,14 @@ modhouse check consistency --isolated --module shop
 
 **Details**
 
-It checks `schema(REF) + migrations(HEAD) == schema(HEAD)`, reported per module
-([TESTS_FORMAT.md](TESTS_FORMAT.md)). By default one pair of scratch databases holds
-the selected modules with their dependencies; `--isolated` checks every selected module
-in a pair of its own with only its dependencies (slower), `--parallel` modules at the
-same time (default 4). In CI the history of `REF` needs a full clone. No ModHouse state
-of the connected database is read or required.
+It checks `schema(REF) + migrations(HEAD) == schema(HEAD)`, reported per module. How the
+two databases are built and compared, the Down roundtrip and the module a difference is
+reported for: [TESTS_FORMAT.md, "check consistency"](TESTS_FORMAT.md#check-consistency).
+By default one pair of scratch databases holds the selected modules with their
+dependencies; `--isolated` checks every selected module in a pair of its own with only its
+dependencies (slower), `--parallel` modules at the same time (default 4). In CI the
+history of `REF` needs a full clone. No ModHouse state of the connected database is read
+or required.
 
 **It also fails when:**
 
@@ -460,50 +462,50 @@ modhouse install --dry-run   # print the statements only
    `plan`, `adopt` and `reapply` check the same.
 2. **Variables** of the selected modules are checked against `vars`.
 3. **Mode.** When the database has no state tables but objects of `schema/` exist:
-   - with `adopt.auto: true` ([CONFIG.md](CONFIG.md)), **auto-adopt**: the
-     preconditions, then as `adopt`, then on to step 5. A deployment through a container
-     entrypoint takes a database over without a manual step;
-   - otherwise the run stops (exit 2) and suggests `adopt`.
+    - with `adopt.auto: true` ([CONFIG.md](CONFIG.md)), **auto-adopt**: the
+      preconditions, then as `adopt`, then on to step 5. A deployment through a container
+      entrypoint takes a database over without a manual step;
+    - otherwise the run stops (exit 2) and suggests `adopt`.
 4. **Preflight**, when the plan is not empty and not `--dry-run`, before the lock and
    before anything is applied. Every problem is listed; exit 1. It refuses:
-   - ClickHouse Cloud (`cloud_mode = 1`); a database with engine `Replicated` outside
-     `topology.mode: replicated`; that mode on a database of another engine;
-   - in replicated mode ([CONFIG.md, "Replicated mode"](CONFIG.md#replicated-mode)):
-     a refreshable view without `APPEND` in a database of more than one shard
-     (`system.clusters`, the cluster named after the database); a refreshable view when
-     Keeper lacks the feature flag `create_if_not_exists`
-     (`system.zookeeper_connection.enabled_feature_flags`); a `Replicated*MergeTree`
-     with Keeper arguments while `database_replicated_allow_replicated_engine_arguments`
-     is 0, unless `connection.settings` sets it. Tables of an engine that does not
-     replicate (`system.table_engines`: a sorting key, no replication) are only the
-     warning `engine_not_replicated`. A read of every replica skips an unreachable one;
-   - a macro the run needs that is missing on a replica (`clusterAllReplicas(<cluster>,
-     system.macros)`; the server itself in single topology). Checked are the macros in
-     the string arguments of `ENGINE = …(…)` and in `ON CLUSTER` of the statements to
-     run, and in the state engine; the server fills in `{database}`, `{table}` and
-     `{uuid}`;
-   - when a `CREATE` to run has a `Replicated*MergeTree` without its Keeper path and
-     replica name: `default_replica_path` or `default_replica_name` that differ between
-     replicas (`clusterAllReplicas(<cluster>, system.server_settings)`); their macros are
-     checked as above;
-   - missing grants, by `CHECK GRANT` (skipped on a server without it): `CREATE TABLE`,
-     `SELECT`, `INSERT` on the state tables; `CREATE TABLE`, `SELECT`, `INSERT`,
-     `ALTER UPDATE`, `ALTER DELETE` on the lock table, when locking; for each statement
-     to run, `CREATE TABLE | VIEW | DICTIONARY`, `DROP …` or `INSERT` on its object.
-     `ALTER` is not checked: its privileges are per action;
-   - a missing object of another database that a module to bootstrap references
-     (`schema.lock`, `after: {db.name: …}`).
+    - ClickHouse Cloud (`cloud_mode = 1`); a database with engine `Replicated` outside
+      `topology.mode: replicated`; that mode on a database of another engine;
+    - in replicated mode ([CONFIG.md, "Replicated mode"](CONFIG.md#replicated-mode)):
+      a refreshable view without `APPEND` in a database of more than one shard
+      (`system.clusters`, the cluster named after the database); a refreshable view when
+      Keeper lacks the feature flag `create_if_not_exists`
+      (`system.zookeeper_connection.enabled_feature_flags`); a `Replicated*MergeTree`
+      with Keeper arguments while `database_replicated_allow_replicated_engine_arguments`
+      is 0, unless `connection.settings` sets it. Tables of an engine that does not
+      replicate (`system.table_engines`: a sorting key, no replication) are only the
+      warning `engine_not_replicated`. A read of every replica skips an unreachable one;
+    - a macro the run needs that is missing on a replica (`clusterAllReplicas(<cluster>,
+      system.macros)`; the server itself in single topology). Checked are the macros in
+      the string arguments of `ENGINE = …(…)` and in `ON CLUSTER` of the statements to
+      run, and in the state engine; the server fills in `{database}`, `{table}` and
+      `{uuid}`;
+    - when a `CREATE` to run has a `Replicated*MergeTree` without its Keeper path and
+      replica name: `default_replica_path` or `default_replica_name` that differ between
+      replicas (`clusterAllReplicas(<cluster>, system.server_settings)`); their macros are
+      checked as above;
+    - missing grants, by `CHECK GRANT` (skipped on a server without it): `CREATE TABLE`,
+      `SELECT`, `INSERT` on the state tables; `CREATE TABLE`, `SELECT`, `INSERT`,
+      `ALTER UPDATE`, `ALTER DELETE` on the lock table, when locking; for each statement
+      to run, `CREATE TABLE | VIEW | DICTIONARY`, `DROP …` or `INSERT` on its object.
+      `ALTER` is not checked: its privileges are per action;
+    - a missing object of another database that a module to bootstrap references
+      (`schema.lock`, `after: {db.name: …}`).
 
-   `rollback` and `reapply` run the same preflight on the statements they execute.
+    `rollback` and `reapply` run the same preflight on the statements they execute.
 
-   **The facts of the server** are read once, before that, by every operation with a
-   database: the version, the database engine, the settings the server knows,
-   `cloud_mode`; in cluster topology also `system.macros` (to expand macros anywhere in
-   the name of `topology.cluster`) and `system.clusters`. A server older than the oldest
-   supported release, 25.5, is refused (exit 1); a release outside the tested matrix is
-   a warning. A cluster that does not exist fails (exit 1). A module whose `schema.lock`
-   was written by another major version of ClickHouse is a warning. A user without
-   access to those tables gets an error that names the grants to add.
+    **The facts of the server** are read once, before that, by every operation with a
+    database: the version, the database engine, the settings the server knows,
+    `cloud_mode`; in cluster topology also `system.macros` (to expand macros anywhere in
+    the name of `topology.cluster`) and `system.clusters`. A server older than the oldest
+    supported release, 25.5, is refused (exit 1); a release outside the tested matrix is
+    a warning. A cluster that does not exist fails (exit 1). A module whose `schema.lock`
+    was written by another major version of ClickHouse is a warning. A user without
+    access to those tables gets an error that names the grants to add.
 5. **Before any change**, every object that already exists in a module to bootstrap
    (one with schema files, on a managed database) is compared with its `schema.lock`
    entry, as `adopt` does. A difference stops the run with the diff (exit 2): the
@@ -512,23 +514,23 @@ modhouse install --dry-run   # print the statements only
    database has nothing to compare; what an interrupted bootstrap created matches the
    lock; a module removed on purpose stops nothing.
 
-   **Then, per module in order:**
-   - not installed: **bootstrap** — its passive objects and triggers in the order of
-     `schema.lock`, by levels of the graph, `install.parallel` at a time
-     ([DESIGN.md, "Order"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#order)),
-     and its migrations recorded as applied;
-   - installed: its pending migrations are applied.
+    **Then, per module in order:**
+    - not installed: **bootstrap** — its passive objects and triggers in the order of
+      `schema.lock`, by levels of the graph, `install.parallel` at a time
+      ([DESIGN.md, "Order"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#order)),
+      and its migrations recorded as applied;
+    - installed: its pending migrations are applied.
 
-   **The tail** of the run follows: the initiators of the bootstrapped modules and what
-   references them; then the bootstrapped modules are recorded installed
-   ([MODULE_FORMAT.md, "Order of a fresh install"](MODULE_FORMAT.md)). A run that fails
-   before that leaves them not installed, and a re-run completes them.
+    **The tail** of the run follows: the initiators of the bootstrapped modules and what
+    references them; then the bootstrapped modules are recorded installed
+    ([MODULE_FORMAT.md, "Order of a fresh install"](MODULE_FORMAT.md)). A run that fails
+    before that leaves them not installed, and a re-run completes them.
 
-   A pending migration older than the latest applied one of its module stops the run
-   (exit 2), unless `--allow-out-of-order` (development databases only). So does an
-   applied migration whose statements changed (exit 2): fix it with `reapply` where
-   rollback is allowed, otherwise with a new migration. A cosmetic edit (comments,
-   whitespace, the markers) is not a change.
+    A pending migration older than the latest applied one of its module stops the run
+    (exit 2), unless `--allow-out-of-order` (development databases only). So does an
+    applied migration whose statements changed (exit 2): fix it with `reapply` where
+    rollback is allowed, otherwise with a new migration. A cosmetic edit (comments,
+    whitespace, the markers) is not a change.
 6. **Verification** after applying, unless `--no-verify`, also after a run that had
    nothing to apply: it is one catalog query and catches objects dropped by hand. A
    failure exits 2, after the plan was applied. In cluster topology it reads
@@ -705,32 +707,32 @@ kind).
    queries with `\n` escapes. The value is the same; an escaped backslash `\\n` is kept.
 3. The dumped database is stripped outside string literals where it qualifies an object
    of that database, on the tokens, as canonical DDL does ([TESTS_FORMAT.md](TESTS_FORMAT.md)):
-   - `db.x` of a column `x` of a Nested `db`, or of a table alias named like the
-     database, stays; other databases may be referenced on purpose;
-   - before a call (a parameterised view) it becomes `${<dump.database_var>}`, and is
-     kept without it;
-   - inside literals — dictionary `DB '...'`, qualified names in dictionary queries, a
-     literal equal to the database name inside a dictionary query, e.g.
-     `WHERE database = ''db''` — the database name is replaced by
-     `${<dump.database_var>}` when configured and kept otherwise. It must not be
-     stripped there: a dictionary query does not resolve unqualified names in its `DB`.
+    - `db.x` of a column `x` of a Nested `db`, or of a table alias named like the
+      database, stays; other databases may be referenced on purpose;
+    - before a call (a parameterised view) it becomes `${<dump.database_var>}`, and is
+      kept without it;
+    - inside literals — dictionary `DB '...'`, qualified names in dictionary queries, a
+      literal equal to the database name inside a dictionary query, e.g.
+      `WHERE database = ''db''` — the database name is replaced by
+      `${<dump.database_var>}` when configured and kept otherwise. It must not be
+      stripped there: a dictionary query does not resolve unqualified names in its `DB`.
 4. `CREATE TABLE | DICTIONARY | MATERIALIZED VIEW` → add `IF NOT EXISTS`;
    `CREATE VIEW` → `CREATE OR REPLACE VIEW`.
 5. Add `ON CLUSTER '<cluster>'` in cluster topology, except for objects allowed
    `on_cluster` (RMVs, `objects` of the module).
 6. Remove `DEFINER = ... SQL SECURITY DEFINER`.
 7. The path and replica arguments of replicated engines:
-   - as the statement that defined the object wrote them, when there is one (schema
-     refresh): left out when it left them out (`Engine('p', 'r')` → `Engine`,
-     `Engine('p', 'r', v)` → `Engine(v)`);
-   - otherwise by `dump.replicated_args`: `omit` leaves out the arguments equal to the
-     server's `default_replica_path` / `default_replica_name` (`{database}` and
-     `{table}` in them expanded), a template replaces them;
-   - when unset or not equal, they are kept as reported, with the database name in the
-     path turned back into `{database}`: ClickHouse keeps macros such as `{uuid}`,
-     `{shard}`, `{replica}` but expands `{database}`.
+    - as the statement that defined the object wrote them, when there is one (schema
+      refresh): left out when it left them out (`Engine('p', 'r')` → `Engine`,
+      `Engine('p', 'r', v)` → `Engine(v)`);
+    - otherwise by `dump.replicated_args`: `omit` leaves out the arguments equal to the
+      server's `default_replica_path` / `default_replica_name` (`{database}` and
+      `{table}` in them expanded), a template replaces them;
+    - when unset or not equal, they are kept as reported, with the database name in the
+      path turned back into `{database}`: ClickHouse keeps macros such as `{uuid}`,
+      `{shard}`, `{replica}` but expands `{database}`.
 
-   Other engine arguments are kept.
+    Other engine arguments are kept.
 
 **Passwords.** A live database has no history: a password is written as the server
 shows it, `PASSWORD '[HIDDEN]'`, which rule `hidden_secret` refuses until the author
@@ -926,7 +928,7 @@ is refused before any statement (exit 2): its Down would run for nothing.
 
 Compare the schemas of two databases.
 
-For example a stand and production, or a database before and after a change.
+For example a staging database and production, or a database before and after a change.
 
 ```
 modhouse diff --source DSN --target DSN [--format text|json]

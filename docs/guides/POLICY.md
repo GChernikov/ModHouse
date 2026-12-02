@@ -1,12 +1,17 @@
 # Schema and migration policy
 
 Rules for changing a ClickHouse schema managed by ModHouse. They are what the checks of
-ModHouse assume; a project may add its own (naming, review) on top. Not every rule here
-is enforced: some are project errors that stop every command, some are checks of
-`lint` and `check` at a level you configure ([Rules](../spec/RULES.md)), and the rest
-are practices of the team and the people who run the environments. None of them stops
-`install` except the project errors and its preflight. The repository is the source of
-truth for the schema, not for the data.
+ModHouse assume; a project may add its own (naming, review) on top.
+
+Not every rule here is enforced:
+
+- some are project errors that stop every command;
+- some are checks of `lint` and `check` at a level you configure
+  ([Rules](../spec/RULES.md));
+- the rest are practices of the team and the people who run the environments.
+
+None of them stops `install` except the project errors and its preflight. The repository
+is the source of truth for the schema, not for the data.
 
 Reference: [module format](../spec/MODULE_FORMAT.md), [CLI](../spec/CLI.md).
 Templates for hard changes: [MIGRATION_PLAYBOOK.md](MIGRATION_PLAYBOOK.md).
@@ -56,21 +61,24 @@ DDL and tables views fire on; not the same data). `check consistency` proves tha
   on the target branch. `lint --base-ref` enforces this in CI. When the target
   branch has moved on, rename your files to versions above its latest (the error names
   the version).
-- **Every statement can run twice.** ClickHouse DDL is not transactional. After a
-  failure, `install` runs the migration again from its first statement. Rule
-  `idempotent_ddl` requires `IF [NOT] EXISTS` (or `CREATE OR REPLACE`) for `CREATE` /
-  `DROP` of tables, views, materialized views and dictionaries, and for
-  `ALTER … ADD / DROP COLUMN | INDEX | PROJECTION`; write views as
-  `CREATE OR REPLACE VIEW`. `RENAME`, `EXCHANGE` and `INSERT` have no idempotent form:
-  rule `non_idempotent_statement` warns of them, and backfills and other statements
-  must be written to be repeatable ([playbook](MIGRATION_PLAYBOOK.md#backfills)).
-  Repeatable is not the same as checked: `ADD COLUMN IF NOT EXISTS status String` skips
-  a `status` that already exists with another type, and `CREATE TABLE IF NOT EXISTS`
-  keeps a table that differs from the statement. Such drift is not caught by the
-  re-run; `verify` sees only missing objects, `diff` compares two databases when you
-  run it. After a failure whose outcome is unknown (a timeout, a lost connection), first
-  find out what ran ([If a deployment fails](MIGRATION_PLAYBOOK.md#if-a-deployment-fails)),
-  then run `install` again.
+- **Every statement can run twice.** ClickHouse DDL is not transactional. After a failure,
+  `install` runs the migration again from its first statement.
+
+    Rule `idempotent_ddl` requires `IF [NOT] EXISTS` (or `CREATE OR REPLACE`) for `CREATE` /
+    `DROP` of tables, views, materialized views and dictionaries, and for
+    `ALTER … ADD / DROP COLUMN | INDEX | PROJECTION`; write views as
+    `CREATE OR REPLACE VIEW`. `RENAME`, `EXCHANGE` and `INSERT` have no idempotent form:
+    rule `non_idempotent_statement` warns of them, and backfills and other statements must
+    be written to be repeatable ([playbook](MIGRATION_PLAYBOOK.md#backfills)).
+
+    Repeatable is not the same as checked: `ADD COLUMN IF NOT EXISTS status String` skips a
+    `status` that already exists with another type, and `CREATE TABLE IF NOT EXISTS` keeps a
+    table that differs from the statement. Such drift is not caught by the re-run; `verify`
+    sees only missing objects, `diff` compares two databases when you run it.
+
+    After a failure whose outcome is unknown (a timeout, a lost connection), first find out
+    what ran ([If a deployment fails](MIGRATION_PLAYBOOK.md#if-a-deployment-fails)), then
+    run `install` again.
 - **One concern per migration.** Smaller migrations fail and recover more clearly.
   Put a non-repeatable step, such as `EXCHANGE TABLES`, in a migration of its own.
 - **Down is optional.** A `-- +modhouse down` section lets environments with
@@ -155,15 +163,20 @@ naming:
 ```
 
 The pattern of an object is the most specific that applies: of its engine, else of its
-role, else of its kind; without one the name is free. Roles come from the graph, not
-the name: a **stream** is a table of a streaming engine (Kafka, RabbitMQ, NATS, FileLog,
-S3Queue, AzureQueue and `graph.streaming_engines`), so `{engine}_*` covers every broker,
-also one added to the graph; a **raw** table is the target (`TO`) of a materialized view
-that fires on a stream (`schema.lock`). A name with the pattern of something the object
-is not is refused as well: a table `v_snapshot`, a MergeTree table `kafka_archive`, a
-`raw_manual` that no view over a stream writes into. The rule
-is not applied to the base revision of `check consistency`: a project turns it on
-without renaming its history.
+role, else of its kind; without one the name is free.
+
+Roles come from the graph, not the name:
+
+- a **stream** is a table of a streaming engine (Kafka, RabbitMQ, NATS, FileLog, S3Queue,
+  AzureQueue and `graph.streaming_engines`), so `{engine}_*` covers every broker, also one
+  added to the graph;
+- a **raw** table is the target (`TO`) of a materialized view that fires on a stream
+  (`schema.lock`).
+
+A name with the pattern of something the object is not is refused as well: a table
+`v_snapshot`, a MergeTree table `kafka_archive`, a `raw_manual` that no view over a stream
+writes into. The rule is not applied to the base revision of `check consistency`: a
+project turns it on without renaming its history.
 
 Whatever the convention, `lint` refuses names that would break on some machine or
 collide: two objects whose names differ only in case (`Orders`, `orders`: one file on a
@@ -181,16 +194,20 @@ layers:
   standard: recommended   # source → raw → staging → core → mart; raw_, stg_, fct_ / dim_, mart_
 ```
 
-The layer prefix follows the kind prefix: `v_stg_orders` (a staging view),
-`fct_orders` (tables have no kind prefix), `mv_fct_orders` (the view into it),
-`dict_dim_customers`, `raw_orders` and `mv_raw_orders`. A name without a layer prefix
-takes the layer of its folder: a file in `schema/core/` (or below it) is of layer core.
-A project whose modules are each one layer needs no prefixes at all, only the folder of
-the layer in every module. A prefix and a folder that say different layers, a view
-whose name or folder is not the layer of the table it writes into, and a layer folder
-inside another are violations: a name and a place promise a layer. Sources
-need neither: a Kafka table, a MySQL table or a dictionary over HTTP is a source by its
-engine, and a Kafka table a view writes into is a sink of the layer of its writer.
+The layer prefix follows the kind prefix: `v_stg_orders` (a staging view), `fct_orders`
+(tables have no kind prefix), `mv_fct_orders` (the view into it), `dict_dim_customers`,
+`raw_orders` and `mv_raw_orders`.
+
+A name without a layer prefix takes the layer of its folder: a file in `schema/core/` (or
+below it) is of layer core. A project whose modules are each one layer needs no prefixes
+at all, only the folder of the layer in every module.
+
+A prefix and a folder that say different layers, a view whose name or folder is not the
+layer of the table it writes into, and a layer folder inside another are violations: a
+name and a place promise a layer.
+
+Sources need neither: a Kafka table, a MySQL table or a dictionary over HTTP is a source
+by its engine, and a Kafka table a view writes into is a sink of the layer of its writer.
 
 Rule `layer_order` compares the layer a name declares with what the object does by the
 **references the server confirmed** when `schema refresh` wrote `schema.lock` — never by
@@ -286,7 +303,7 @@ hand.
 - [ ] `schema/` and `schema.lock` were regenerated by `schema refresh`, not edited.
 - [ ] Readers of a changed or dropped object were changed in the same pull request.
 - [ ] Large backfills and table recreations have a plan: duration, stream pause,
-      disk space.
+  disk space.
 - [ ] New views / MVs read only from their module and its dependencies.
 - [ ] Contracts or scenarios cover new objects of public layers.
 - [ ] CI passed: `lint --base-ref`, `check consistency`, `install`, `test`.

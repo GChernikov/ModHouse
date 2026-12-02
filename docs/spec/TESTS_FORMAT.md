@@ -105,14 +105,16 @@ tests/contracts/billing/          # often a symlink to the folder of queries of 
   only has to compile. The query is one statement, as `expect/<query>.sql` is.
 - **Parameters.** A `{name:Type}` of the query (found by the lexer, not in strings or
   comments) gets the default value of its type, as the server gives it
-  (`defaultValueOfTypeName`); `<name>.params` (`name,value`) gives a value instead. A value
-  matters where it changes a type (`toDecimal64(x, {s:UInt8})`, a tuple index); a name
-  (`{t:Identifier}`) has no default and fails the case without a value. A value of
-  `.params` the query does not use fails the case (a typo). The server decides the rest:
-  with the analyzer off, a query parameter as an argument of a parameterised view
-  (`v(from = {from:Date})`) is refused (code 38 on 25.5), and on 25.5 the native protocol
-  refuses a parameter named like a setting (`{limit:UInt32}`, code 26, also in
-  `SELECT 1`); the contract fails there, as the application would.
+  (`defaultValueOfTypeName`); `<name>.params` (`name,value`) gives a value instead.
+
+    A value matters where it changes a type (`toDecimal64(x, {s:UInt8})`, a tuple index); a
+    name (`{t:Identifier}`) has no default and fails the case without a value. A value of
+    `.params` the query does not use fails the case (a typo).
+
+    The server decides the rest: with the analyzer off, a query parameter as an argument of
+    a parameterised view (`v(from = {from:Date})`) is refused (code 38 on 25.5), and on 25.5
+    the native protocol refuses a parameter named like a setting (`{limit:UInt32}`, code 26,
+    also in `SELECT 1`); the contract fails there, as the application would.
 - **The folder is brought in by the project**, by any means: a git submodule, a subtree,
   a copy by CI. ModHouse reads only the tree. A symlink is followed: the files of
   `modules_dir` are read inside the repository (the nearest folder above it with `.git`,
@@ -131,11 +133,13 @@ tests/contracts/billing/          # often a symlink to the folder of queries of 
   analyzer pinned (the old one logs no table of a `DESCRIBE`; as the profile has it when
   the analyzer refuses the query), and the objects are read back from
   `system.query_log.tables` (the tables under a view included). The verdict of the
-  contract is the `DESCRIBE` as the profile has it. A query that reads an object of a module that is neither its own module nor
-  in its transitive `depends_on` fails its case, with the advice to add the dependency
-  (`check` installs the selected modules with their dependencies, so the case never
-  needs skipping); objects of other databases are the consumer's business. The same
-  reads count for `public_tested` (below).
+  contract is the `DESCRIBE` as the profile has it.
+
+    A query that reads an object of a module that is neither its own module nor in its
+    transitive `depends_on` fails its case, with the advice to add the dependency (`check`
+    installs the selected modules with their dependencies, so the case never needs
+    skipping); objects of other databases are the consumer's business. The same reads count
+    for `public_tested` (below).
 - `modhouse test` runs them on any database; `modhouse test --no-scenarios` before a
   deploy shows that the queries of the applications still compile on production.
 - The base revision (`git archive`) holds neither symlinks nor the content of
@@ -183,12 +187,14 @@ tests/scenarios/enrichment/
   refused: over HTTP without a session it acts on its own request only (put the setting
   into `SETTINGS` of the statement).
 - **`expect/<query>.sql`** is one statement, split as `given/` is: comments and a final
-  `;` are allowed; a file of no statement or of more than one is an invalid test (exit
-  1, `project_invalid`). The server prints its result as
-  `CSVWithNames` with the settings of "Output", and the text is compared **as is** with
-  `<query>.csv`: row count and order count, so a query needs `ORDER BY`. A failure shows
-  a line diff (`-` expected, `+` actual); when only CRLF line ends, a byte order mark or
-  the line end after the last row differ, it says so (nothing is normalised).
+  `;` are allowed; a file of no statement or of more than one is an invalid test (exit 1,
+  `project_invalid`). The server prints its result as `CSVWithNames` with the settings of
+  "Output", and the text is compared **as is** with `<query>.csv`: row count and order
+  count, so a query needs `ORDER BY`.
+
+    A failure shows a line diff (`-` expected, `+` actual); when only CRLF line ends, a byte
+    order mark or the line end after the last row differ, it says so (nothing is
+    normalised).
 - **`<query>.error`** holds the name of the error the query must fail with
   (`errorCodeToName` of the code in `X-ClickHouse-Exception-Code`); a trailing line end
   is ignored. A query that succeeds, or fails with another error, fails the case.
@@ -256,18 +262,24 @@ Rule `module_dependencies`, the boundaries of the modules (`depends_on`, `expose
 the layers of `layer_order`. Inventory: object name → owning module, from `schema/` of all modules.
 
 Real dependencies ("X reads or writes Y") are the references of the **object graph**
-([DESIGN.md, "Order"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#order)), read from the installed database, not from the SQL files of the
-project: a lexical scan of the DDL the server prints for every object
-(`system.tables.create_table_query`) — `FROM`, `JOIN`, `IN` (also of subqueries and
-CTEs; CTE names are not references), calls of parameterised views, the `TO` target and
-`DEPENDS ON` of (refreshable) materialized views, the first argument of `dictGet*`,
-`dictHas`, `dictIsIn`, `joinGet*` and `dictionary()`, the destination of `Buffer` /
-`Distributed`, the `Dictionary` engine, the `TABLE` / `QUERY` of a `CLICKHOUSE`
-dictionary source. The scan needs neither `EXPLAIN` nor parameter values, so it
-works the same for parameterised views and for queries that turn the analyzer off, on
-every version. `schema refresh` proves the same graph against the server
-(`loading_dependencies_*`, `dependencies_*`, `target_table`, `query_log` of a
-`DESCRIBE` probe, a data-flow probe; [CLI.md](CLI.md)); the test reads it without probes.
+([DESIGN.md,
+"Order"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#order)), read
+from the installed database, not from the SQL files of the project: a lexical scan of the
+DDL the server prints for every object (`system.tables.create_table_query`). The
+references are:
+
+- `FROM`, `JOIN`, `IN`, also of subqueries and CTEs (CTE names are not references);
+- calls of parameterised views;
+- the `TO` target and `DEPENDS ON` of (refreshable) materialized views;
+- the first argument of `dictGet*`, `dictHas`, `dictIsIn`, `joinGet*` and `dictionary()`;
+- the destination of `Buffer` / `Distributed`, the `Dictionary` engine;
+- the `TABLE` / `QUERY` of a `CLICKHOUSE` dictionary source.
+
+The scan needs neither `EXPLAIN` nor parameter values, so it works the same for
+parameterised views and for queries that turn the analyzer off, on every version.
+`schema refresh` proves the same graph against the server (`loading_dependencies_*`,
+`dependencies_*`, `target_table`, `query_log` of a `DESCRIBE` probe, a data-flow probe;
+[CLI.md](CLI.md)); the test reads it without probes.
 
 - Dependencies in other databases and objects not in the inventory are ignored. Objects
   that refer to their own database through a variable (`${CH_DB}`) are resolved to the
@@ -331,20 +343,27 @@ diff of the two canonical texts formatted for a person (`formatQuery`, multi-lin
 
 ## check consistency
 
-For the selected modules (and their dependencies): database A gets `schema/` from the base ref, then
-migrations from HEAD; database B gets a fresh install from HEAD. All
-objects except state tables and `.inner*` tables (UUID-dependent names; the MV DDL itself
-is compared) are compared as canonical DDL; an object present on only
-one side, or with different DDL, is a failure; when the schema file of such an object
-changed since the base ref, the failure also says that the file was edited without a
-migration (`schema/` is written by `schema refresh`). Objects tagged `external` are included by default;
-`--skip-tag` can exclude them. No data is inserted, but external-engine tables with their
-MVs **do connect to brokers** when those are reachable (Kafka consumers start on
-creation), so scratch databases are allowed only with `test_environment: true`. Scratch
-databases are named `modhouse_scratch_<UTC time>_<random>`; a run drops only the
-databases it created, also after a failure or a signal, and warns of those older than an
-hour (left over by a killed run). `check consistency` reads no ModHouse state of the connected database. Skipped (success) when the files under `modules_dir` at the base ref
-and in the working tree are identical.
+The command, its flags and what it needs: [`check consistency`](CLI.md#check-consistency).
+This section is how it compares.
+
+For the selected modules and their dependencies, database A gets `schema/` from the base
+ref, then the migrations from HEAD; database B gets a fresh install from HEAD.
+
+- All objects except the state tables and `.inner*` tables are compared as canonical DDL
+  (the `.inner*` names depend on UUIDs; the MV DDL itself is compared). An object present
+  on only one side, or with different DDL, is a failure.
+- When the schema file of such an object changed since the base ref, the failure also says
+  that the file was edited without a migration (`schema/` is written by `schema refresh`).
+- Objects tagged `external` are included by default; `--skip-tag` can exclude them.
+- No data is inserted, but external-engine tables with their MVs **do connect to brokers**
+  when those are reachable (Kafka consumers start on creation), so scratch databases are
+  allowed only with `test_environment: true`.
+- Scratch databases are named `modhouse_scratch_<UTC time>_<random>`. A run drops only the
+  databases it created, also after a failure or a signal, and warns of those older than an
+  hour (left over by a killed run).
+- `check consistency` reads no ModHouse state of the connected database.
+- It is skipped (success) when the files under `modules_dir` at the base ref and in the
+  working tree are identical.
 
 Details:
 
@@ -387,13 +406,16 @@ tests/migrations/20260201000000/
   expect/backfilled.csv
 ```
 
-- `check consistency` runs it on its upgrade path, in one pass over the new migrations
-  in order: before a migration with a test the declared tables are truncated, as before a
-  scenario, and `given/` runs; then the migration; then `modhouse` waits until the
-  database has applied it (no unfinished mutation of the database: `alter_sync = 2`
-  does not wait for the mutations a migration starts; `SYSTEM SYNC REPLICA` of each
-  Replicated table); then `expect/`, `teardown.sql` and the truncation. Its cases are
-  `migration/<version>/<query>`, in the `tests` of the module.
+- `check consistency` runs it on its upgrade path, in one pass over the new migrations in
+  order. For a migration with a test:
+    1. the declared tables are truncated, as before a scenario, and `given/` runs;
+    2. the migration runs;
+    3. `modhouse` waits until the database has applied it: no unfinished mutation of the
+       database (`alter_sync = 2` does not wait for the mutations a migration starts), and
+       `SYSTEM SYNC REPLICA` of each Replicated table;
+    4. `expect/`, `teardown.sql` and the truncation.
+
+    Its cases are `migration/<version>/<query>`, in the `tests` of the module.
 - A test runs while its migration is new relative to the base ref and executed on the
   upgrade path (a module new at HEAD is bootstrapped from `schema/`: its migrations are
   recorded, not executed, and their tests do not run). After the merge the folder stays

@@ -134,14 +134,16 @@ topology:
 ```
 
 The project's SQL is written for it: no `ON CLUSTER` (the database refuses it, and rule
-`on_cluster` reports it) and `Replicated*` engines without arguments (the database
-chooses the path). Every object is on every replica, so nothing places an object on
-one replica. ModHouse keeps one journal for all shards, waits for the active replicas
-only (an inactive one is a warning, and catches up from the log of the database), and
-creates the scratch databases of `check` and `schema refresh` with the same engine. A
-refreshable view on more than one shard needs `APPEND`, and on the Keeper of 25.x the
-feature flag `create_if_not_exists`; preflight says so before anything is applied.
-The details: [CONFIG.md, "Replicated mode"](../spec/CONFIG.md#replicated-mode).
+`on_cluster` reports it) and `Replicated*` engines without arguments (the database chooses
+the path). Every object is on every replica, so nothing places an object on one replica.
+
+ModHouse keeps one journal for all shards, waits for the active replicas only (an inactive
+one is a warning, and catches up from the log of the database), and creates the scratch
+databases of `check` and `schema refresh` with the same engine.
+
+A refreshable view on more than one shard needs `APPEND`, and on the Keeper of 25.x the
+feature flag `create_if_not_exists`; preflight says so before anything is applied. The
+details: [CONFIG.md, "Replicated mode"](../spec/CONFIG.md#replicated-mode).
 
 Development and CI need a `Replicated` database too, on Keeper: the cluster of one
 below, with the database created as
@@ -200,13 +202,16 @@ cluster of one.
 
 `schema/` has no phases: keep it flat or use any folders that help people find things
 (`kafka/`, `billing/`). Folders never change the order — `schema refresh` derives it from
-the references of the objects and records it in `schema.lock` (one per module, commit
-it). The files of `schema/` are written by `modhouse schema refresh` from the migrations
-(or by `modhouse schema dump` when a database is taken over), never by hand: a change is
-a migration followed by a refresh. A file edited by hand fails the refresh and
-`modhouse check consistency` as edited without a migration (revert it, or make the
-change a migration); when a migration changes the same object, the refresh rewrites the
-file from the migrations. `lint` refuses a file that the lock does not list.
+the references of the objects and records it in `schema.lock` (one per module, commit it).
+
+The files of `schema/` are written by `modhouse schema refresh` from the migrations (or by
+`modhouse schema dump` when a database is taken over), never by hand: a change is a
+migration followed by a refresh. A file edited by hand fails the refresh and
+`modhouse check consistency` as edited without a migration (revert it, or make the change
+a migration); when a migration changes the same object, the refresh rewrites the file from
+the migrations.
+
+`lint` refuses a file that the lock does not list.
 
 A folder says two things without any config. Its name is a **tag** of everything below
 it, and a folder named like a layer (`schema/core/`, `schema/mart/`) gives its layer
@@ -229,14 +234,17 @@ get the skipped objects from a later `install` without the flag.
 
 ## Rules
 
-Two kinds of checks run on the files. A **project error** is certain to fail or to give
-a wrong result (a malformed section marker, a version used twice, a cycle of modules):
-it has no settings, and `install` stops on one before any change. A **rule** has one
-setting, its level, set once for the project: `error` fails `lint` and `check`,
-`warning` is reported only, `disabled` turns it off. Rules never run in `install`, so
-none of them stops a deployment. The defaults are in [RULES.md](../spec/RULES.md):
-the rules of the data model (`naming`, `layer_order`, the model checks) are disabled
-until a project turns them on.
+Two kinds of checks run on the files:
+
+- A **project error** is certain to fail or to give a wrong result (a malformed section
+  marker, a version used twice, a cycle of modules). It has no settings, and `install`
+  stops on one before any change.
+- A **rule** has one setting, its level, set once for the project: `error` fails `lint`
+  and `check`, `warning` is reported only, `disabled` turns it off. Rules never run in
+  `install`, so none of them stops a deployment.
+
+The defaults are in [RULES.md](../spec/RULES.md): the rules of the data model (`naming`,
+`layer_order`, the model checks) are disabled until a project turns them on.
 
 ```yaml
 rules:
@@ -337,11 +345,13 @@ Configure these settings separately for each development environment.
   servers and a database of the same name: their locks are one. Give each cluster its
   own `lock.keeper_path_prefix`.
 
-In `topology.mode: cluster`, the distributed DDL queue is shared across the cluster.
-Each host runs one task at a time by default, so a long `ON CLUSTER` statement in one
-environment can delay the others. Set `distributed_ddl_task_timeout` high enough to
-cover both the longest statement and its time in the queue. A timeout while a task is
-queued can leave the deployment with `outcome_unknown`. You can also increase
+In `topology.mode: cluster`, the distributed DDL queue is shared across the cluster. Each
+host runs one task at a time by default, so a long `ON CLUSTER` statement in one
+environment can delay the others. Set `distributed_ddl_task_timeout` high enough to cover
+both the longest statement and its time in the queue. A timeout while a task is queued can
+leave the deployment with `outcome_unknown`.
+
+You can also increase
 `distributed_ddl.pool_size` in the server configuration. In `topology.mode: replicated`,
 each database applies DDL through its own log. See [the shared DDL queue in the server notes](https://github.com/gchernikov/modhouse/blob/main/docs/research/SERVER_FACTS.md#databases-of-one-cluster-share-the-queue-of-distributed-ddl-stands-2026-11-26).
 
@@ -362,13 +372,15 @@ lock:
 
 The heartbeat renews the lock every `ttl / 3` while a statement runs, so `ttl` does not
 depend on how long a migration takes: it is how long the lock of a run that died (killed,
-out of memory, its node lost) blocks the database. With `timeout` above `ttl` the next
-run waits, takes that lock over and goes on; below it, the next runs fail with
-`lock_conflict` until the lock is older than `ttl`. The age is measured by the clocks of
-the servers (`now64()` of the one that wrote the heartbeat and of the one that reads
-it): keep them synchronized (NTP). A long `ON CLUSTER` statement needs
-`distributed_ddl_task_timeout` above its duration (`connection.settings`), or it
-ends as `outcome_unknown` while its task keeps running.
+out of memory, its node lost) blocks the database.
+
+- With `timeout` above `ttl`, the next run waits, takes that lock over and goes on.
+- Below it, the next runs fail with `lock_conflict` until the lock is older than `ttl`.
+
+The age is measured by the clocks of the servers (`now64()` of the one that wrote the
+heartbeat and of the one that reads it): keep them synchronized (NTP). A long `ON CLUSTER`
+statement needs `distributed_ddl_task_timeout` above its duration (`connection.settings`),
+or it ends as `outcome_unknown` while its task keeps running.
 
 Keep the bounds in step: `lock.timeout` above `lock.ttl` (the next run takes over the
 lock of a run that died), `distributed_ddl_task_timeout` above the longest `ON CLUSTER`
@@ -412,15 +424,18 @@ dump:
 ```
 
 - An object with placeholders that the server can `ALTER` (a MergeTree table with a
-  `DEFAULT '${…}'`, a materialized view) can be changed by `ALTER`: refresh writes the
-  DDL of the server with each placeholder where its statement wrote it last, the
-  `ALTER` included. A placeholder must be in a string literal or the value of a setting;
-  one written as code (`INTERVAL ${DAYS} DAY`) is refused once such an object is changed
-  (`lint --base-ref` reports it, rule `alter_of_templated_object`). A Kafka table and a
-  dictionary have no `ALTER` (the server refuses it): define them again with a full
-  `CREATE` in a migration (after `DROP`, or under another name and `RENAME`). Values that
-  differ between environments are best kept in named collections, which the schema only
-  names.
+  `DEFAULT '${…}'`, a materialized view) can be changed by `ALTER`: refresh writes the DDL
+  of the server with each placeholder where its statement wrote it last, the `ALTER`
+  included.
+
+    A placeholder must be in a string literal or the value of a setting; one written as code
+    (`INTERVAL ${DAYS} DAY`) is refused once such an object is changed (`lint --base-ref`
+    reports it, rule `alter_of_templated_object`).
+
+    A Kafka table and a dictionary have no `ALTER` (the server refuses it): define them
+    again with a full `CREATE` in a migration (after `DROP`, or under another name and
+    `RENAME`). Values that differ between environments are best kept in named collections,
+    which the schema only names.
 - The variables of the test server may have any values, empty or equal to each other:
   refresh finds where a placeholder goes in `schema.lock` by its position in the
   statement, not by its value.
@@ -432,25 +447,29 @@ dump:
   (whose file comes from the server): left out stays left out, an explicit path stays
   as written. `dump.replicated_args` applies to `schema dump` of a live database and to
   objects without such a statement:
-  - `omit` leaves out the arguments equal to the server's `default_replica_path` and
-    `default_replica_name` (`ENGINE = ReplicatedMergeTree`, `…(updated_at)`) and keeps
-    the others as reported; the recommended form
-    ([MIGRATION_PLAYBOOK.md](MIGRATION_PLAYBOOK.md#replicated-tables));
-  - a template such as `"'/clickhouse/tables/{uuid}/{shard}', '{replica}'"` replaces
-    them: use `{uuid}` (tables recreated with `EXCHANGE TABLES` keep their own Keeper
-    paths) and `{shard}` (each shard its own path);
-  - unset keeps them as ClickHouse reports them, with the database name in the path
-    turned back into `{database}`.
+    - `omit` leaves out the arguments equal to the server's `default_replica_path` and
+      `default_replica_name` (`ENGINE = ReplicatedMergeTree`, `…(updated_at)`) and keeps
+      the others as reported; the recommended form
+      ([MIGRATION_PLAYBOOK.md](MIGRATION_PLAYBOOK.md#replicated-tables));
+    - a template such as `"'/clickhouse/tables/{uuid}/{shard}', '{replica}'"` replaces
+      them: use `{uuid}` (tables recreated with `EXCHANGE TABLES` keep their own Keeper
+      paths) and `{shard}` (each shard its own path);
+    - unset keeps them as ClickHouse reports them, with the database name in the path
+      turned back into `{database}`.
 
 ## graph
 
-`schema refresh` builds the graph of your objects (what references what) from a scan
-of the DDL, checks it against the server and records it in `schema.lock`, with the
-order class of every object: *passive* (receives data only through `INSERT`),
-*trigger* (an MV on a passive table) or *initiator* (anything that can write data by
-itself: refreshable views, MVs on Kafka and other streaming engines, tables of an
-engine ModHouse does not know). `modhouse plan --explain` shows it. The defaults cover
-the engines of ClickHouse; the `graph` section extends them:
+`schema refresh` builds the graph of your objects (what references what) from a scan of
+the DDL, checks it against the server and records it in `schema.lock`, with the order
+class of every object:
+
+- *passive*: receives data only through `INSERT`;
+- *trigger*: an MV on a passive table;
+- *initiator*: anything that can write data by itself — refreshable views, MVs on Kafka
+  and other streaming engines, tables of an engine ModHouse does not know.
+
+`modhouse plan --explain` shows it. The defaults cover the engines of ClickHouse; the
+`graph` section extends them:
 
 ```yaml
 graph:

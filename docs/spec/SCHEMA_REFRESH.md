@@ -151,13 +151,13 @@ each).
   (`name = ${N}`), in any command.
 - **Refused** (exit 2, `refresh_refused`, naming the object and the file and line of
   the statement; "redefine the object with a full CREATE in a migration"):
-  - a placeholder in a `CREATE … AS`, `REPLACE TABLE` or `ATTACH`;
-  - a placeholder the server shows as code: `INTERVAL ${N} DAY`, `Decimal(${P}, 2)`,
-    an identifier;
-  - a value the server shows where no statement writes it.
+    - a placeholder in a `CREATE … AS`, `REPLACE TABLE` or `ATTACH`;
+    - a placeholder the server shows as code: `INTERVAL ${N} DAY`, `Decimal(${P}, 2)`,
+      an identifier;
+    - a value the server shows where no statement writes it.
 
-  Rule `alter_of_templated_object` of `lint --base-ref` finds the first two kinds
-  before.
+    Rule `alter_of_templated_object` of `lint --base-ref` finds the first two kinds
+    before.
 
 ## The order of the lock
 

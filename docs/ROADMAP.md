@@ -1812,7 +1812,13 @@ what consumers need; both depend on the contract the consumer declares).
     a time: the wording of the details (done 2026-12-02: every Details in labelled
     paragraphs and lists, and the page of schema refresh in the order it runs; no fact
     dropped, checked by a list of facts and by every code token and link of the old text;
-    the Go type names of errors gone, the codes stay). The landing keeps its links (the headings of the
+    the Go type names of errors gone, the codes stay).
+  - **Walls of text on the other pages (the owner, 2026-12-02):** the playbook, the
+    policy, the state tables, the module format, the tests format, the configuration
+    guide and CONTRIBUTING in labelled paragraphs and lists, no fact dropped. History in
+    the spec (stage codes, dates of probes, the reasons of the driver) replaced by links
+    to `research/` where it was already recorded; the SQL of the playbook byte for byte.
+    `check consistency` keeps its mechanics in TESTS_FORMAT, linked from its card. The landing keeps its links (the headings of the
     commands stay).
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh

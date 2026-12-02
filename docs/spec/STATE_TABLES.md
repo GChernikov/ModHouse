@@ -135,101 +135,126 @@ Derived state (what all commands use):
 
 ### Partial failure (ClickHouse DDL is not transactional)
 
-- A migration is executed statement by statement. On the first failing statement the
-  tool stops, writes a `failed` event and exits 1; earlier statements of that migration
-  stay applied. The error of the event starts with the index of the failed statement,
-  the number of statements of the section and its line in the file: `statement 2 of 3
-  (line 14): …` (`down: statement …` for Down). The debug log (`--log-level debug`)
-  prints every executed statement.
-- Recovery = run `install` again: the migration is still pending and is executed **from
-  its first statement**. Therefore every statement must be safe to repeat; rule
-  `idempotent_ddl` enforces `IF [NOT] EXISTS` for `CREATE` / `DROP` and
+**A failed statement.** A migration is executed statement by statement. On the first
+failing statement the tool stops, writes a `failed` event and exits 1; earlier statements
+of that migration stay applied. The error of the event starts with the index of the failed
+statement, the number of statements of the section and its line in the file:
+`statement 2 of 3 (line 14): …` (`down: statement …` for Down). The debug log
+(`--log-level debug`) prints every executed statement.
+
+**Recovery** is to run `install` again: the migration is still pending and is executed
+**from its first statement**. Therefore every statement must be safe to repeat:
+
+- rule `idempotent_ddl` enforces `IF [NOT] EXISTS` for `CREATE` / `DROP` and
   `ADD / DROP COLUMN`, `ADD / DROP INDEX`, `ADD / DROP PROJECTION`;
-  `non_idempotent_statement` warns of `RENAME`, `EXCHANGE` and `INSERT`; other statements
-  (e.g. `INSERT ... SELECT` backfills) must be written idempotently by the author
-  ([migration playbook](../guides/MIGRATION_PLAYBOOK.md#backfills)). `IF [NOT] EXISTS`
-  makes a statement safe to repeat, not right: it does not check that an existing
-  object is the one the statement describes. A `failed` event means the server refused
-  the statement; an `unknown` one that its answer was lost and the statement may have
-  run or still be running: find out first
-  ([If a deployment fails](../guides/MIGRATION_PLAYBOOK.md#if-a-deployment-fails)).
-- **Cluster: a statement is done only when every host has executed it.** `ON CLUSTER`
-  statements (schema files, migrations, state DDL) run with
-  `distributed_ddl_output_mode = 'throw'`, set explicitly per query so that a server or
-  profile default (`never_throw`, `null_status_on_timeout`) cannot make ModHouse continue
-  while hosts lag (`none` still throws; only the result set is suppressed). Verified by an
-  integration test: with a user profile of `never_throw`, a statement failing on another
-  host fails the migration. An error on any host or `distributed_ddl_task_timeout` = failure of that
-  statement (`failed` event); the next statement (e.g. an MV after its target table)
-  never starts against a host that has not caught up. The timeout may be raised via
-  `connection.settings`; overriding the output mode is rejected. **Replicated topology:**
-  `'throw_only_active'`, a statement is done when every active replica has executed it;
-  an inactive replica applies the log of the database in its order when it is back
-  (SERVER_FACTS, "A Replicated database on two shards"). A replica that has just
-  stopped counts as active until its Keeper session expires: the statement then hits
-  the timeout, as on a cluster.
-- **Unknown outcome.** Two cases leave the result of a statement unknown:
-  (1) the client dies, or the answer to a statement it sent is lost: the connection
-  breaks, the run is canceled (a signal, a lost lock), the statement is killed
-  (`QUERY_WAS_CANCELLED`, 394), the server lost Keeper while running it
-  (`KEEPER_EXCEPTION`, 999) or could not reach another server it needed
-  (`ALL_CONNECTION_TRIES_FAILED`, 279: a part may have reached the others), or the statements ran and the journal did not take their
-  event (a write of the journal under the lock waits as long as the lock holds — a quorum
-  insert waits for the slowest replica, and for Keeper as long as Keeper does not answer
-  — and at most 30 s without a lock: "Timeouts"). A client that lives writes an `unknown` event (best effort, at most 10 s: the
-  journal may be out of reach too), never `failed`, unless it lost the lock: a run that
-  lost the lock writes nothing to the journal, which the run that took the lock over
-  holds (the event is still a step of its report); the migration is still pending and
-  is re-run from its first statement (idempotency as above); the error of the run has
-  the code `outcome_unknown` ([OUTPUT.md](OUTPUT.md#error-codes)). The statements of a file run on a connection of
-  their own, so a statement whose connection broke after it was sent is never sent
-  again within the run (from the pool, database/sql would resend it on another
-  connection: clickhouse-go answers `driver.ErrBadConn` for a broken connection); (2) an
-  `ON CLUSTER` statement hit `distributed_ddl_task_timeout`, or another statement
-  `TIMEOUT_EXCEEDED` (159, a mutation) — ClickHouse **keeps executing the task in the
-  background**: `unknown` as well. Therefore, in cluster topology, before applying anything (under the
-  lock) `install`, `adopt`, `rollback` and `reapply` check the distributed DDL queue
-  for unfinished entries that ModHouse sent for the connection database, wait for them
-  up to `lock.timeout`, and otherwise refuse (exit 1, entries listed). An entry is the
-  database's when the `log_comment` of its settings (the query settings the initiator
-  sent, kept per entry on 25.3 / 26.10) is the ModHouse marker of the database (`tool` =
-  `modhouse`, `database` = the current database); it is unfinished on every host of its
-  `hosts` without a node under `finished` (Active: under `active` too). The queue has no
-  database column, and its query text is formatted by the initiator, so neither
-  identifies the database reliably; distributed DDL sent by other tools is not waited
-  for. **Replicated topology:** user SQL has no `ON CLUSTER` and does not use the queue;
-  unfinished DDL is an active replica behind the log of the database (`system.clusters`,
-  the cluster ClickHouse names after the database: `is_active`, `replication_lag`),
-  waited for up to `lock.timeout`, then `ddl_pending` with the replicas and their lag.
-  An inactive replica is not waited for (the warning `replica_inactive`): a statement
-  sent later does not overtake an earlier one on it.
-  The queue is read in Keeper through `system.zookeeper` at `topology.ddl_queue_path`
+- `non_idempotent_statement` warns of `RENAME`, `EXCHANGE` and `INSERT`;
+- other statements (e.g. `INSERT ... SELECT` backfills) must be written idempotently by
+  the author ([migration playbook](../guides/MIGRATION_PLAYBOOK.md#backfills)).
+
+`IF [NOT] EXISTS` makes a statement safe to repeat, not right: it does not check that an
+existing object is the one the statement describes. A `failed` event means the server
+refused the statement; an `unknown` one that its answer was lost and the statement may
+have run or still be running: find out first ([If a deployment
+fails](../guides/MIGRATION_PLAYBOOK.md#if-a-deployment-fails)). The file of a failed (not
+applied) migration may be edited before the re-run.
+
+**Cluster: a statement is done only when every host has executed it.** `ON CLUSTER`
+statements (schema files, migrations, state DDL) run with
+`distributed_ddl_output_mode = 'throw'`, set explicitly per query, so that a server or
+profile default (`never_throw`, `null_status_on_timeout`) cannot make ModHouse continue
+while hosts lag (`none` still throws; only the result set is suppressed): with a user
+profile of `never_throw`, a statement failing on another host fails the migration.
+
+- An error on any host, or `distributed_ddl_task_timeout`, is a failure of that statement
+  (`failed` event). The next statement (e.g. an MV after its target table) never starts
+  against a host that has not caught up.
+- The timeout may be raised via `connection.settings`; overriding the output mode is
+  rejected.
+- **Replicated topology:** `'throw_only_active'`. A statement is done when every active
+  replica has executed it; an inactive replica applies the log of the database in its
+  order when it is back ([SERVER_FACTS, "A `Replicated` database on two
+  shards"](https://github.com/gchernikov/modhouse/blob/main/docs/research/SERVER_FACTS.md#a-replicated-database-on-two-shards-m7-2026-11-25)).
+  A replica that has just stopped counts as active until its Keeper session expires: the
+  statement then hits the timeout, as on a cluster.
+
+**Unknown outcome.** Two cases leave the result of a statement unknown.
+
+1. The client dies, or the answer to a statement it sent is lost:
+    - the connection breaks;
+    - the run is canceled (a signal, a lost lock);
+    - the statement is killed (`QUERY_WAS_CANCELLED`, 394);
+    - the server lost Keeper while running it (`KEEPER_EXCEPTION`, 999), or could not reach
+      another server it needed (`ALL_CONNECTION_TRIES_FAILED`, 279: a part may have reached
+      the others);
+    - the statements ran and the journal did not take their event. A write of the journal
+      under the lock waits as long as the lock holds — a quorum insert waits for the
+      slowest replica, and for Keeper as long as Keeper does not answer — and at most 30 s
+      without a lock ("Timeouts").
+2. An `ON CLUSTER` statement hit `distributed_ddl_task_timeout`, or another statement
+   `TIMEOUT_EXCEEDED` (159, a mutation): ClickHouse **keeps executing the task in the
+   background**.
+
+Then:
+
+- A client that lives writes an `unknown` event (best effort, at most 10 s: the journal
+  may be out of reach too), never `failed`, unless it lost the lock: a run that lost the
+  lock writes nothing to the journal, which the run that took the lock over holds; the
+  event is still a step of its report.
+- The migration is still pending and is re-run from its first statement (idempotency as
+  above). The error of the run has the code `outcome_unknown`
+  ([OUTPUT.md](OUTPUT.md#error-codes)).
+- The statements of a file run on a connection of their own, so a statement whose
+  connection broke after it was sent is never sent again within the run.
+
+**Unfinished DDL before a run.** Because of case 2, in cluster topology, before applying
+anything (under the lock), `install`, `adopt`, `rollback` and `reapply` check the
+distributed DDL queue for unfinished entries that ModHouse sent for the connection
+database. They wait for them up to `lock.timeout`, and otherwise refuse (exit 1, entries
+listed).
+
+- An entry is the database's when the `log_comment` of its settings (the query settings
+  the initiator sent, kept per entry on 25.3 / 26.10) is the ModHouse marker of the
+  database (`tool` = `modhouse`, `database` = the current database). The queue has no
+  database column, and its query text is formatted by the initiator, so neither identifies
+  the database reliably. Distributed DDL sent by other tools is not waited for.
+- An entry is unfinished on every host of its `hosts` without a node under `finished`
+  (Active: under `active` too).
+- The queue is read in Keeper through `system.zookeeper` at `topology.ddl_queue_path`
   (`distributed_ddl.path` of the server, default `/clickhouse/task_queue/ddl`; a path not
-  in Keeper is an error), not through `system.distributed_ddl_queue`: up to 25.x that
-  table reads every node of the queue in one Keeper transaction and fails with `No
-  node` whenever ClickHouse removes old tasks meanwhile (more than
-  `distributed_ddl.max_tasks_in_queue`, default 1000: any long-lived cluster) — on 25.5
-  under DDL load 8 of 14 reads failed and a cleanup lasted minutes (H13b, 2026-11-11);
+  in Keeper is an error), not through `system.distributed_ddl_queue`, which up to 25.x
+  fails with `No node` while ClickHouse removes old tasks ([SERVER_FACTS, "Reading the
+  distributed DDL
+  queue"](https://github.com/gchernikov/modhouse/blob/main/docs/research/SERVER_FACTS.md#reading-the-distributed-ddl-queue-h13b-2026-11-11)).
   `system.zookeeper` skips a vanished node. Other Keeper errors are retried for up to a
   minute.
-- **Failed meanwhile.** A run plans before it takes the lock and again under it. When
-  the plan under the lock finds, as the latest event of a version of the modules of the
-  run (`install`, `adopt`: the selection with its dependencies; `rollback`, `reapply`:
-  every module of the journal), a `failed` or `unknown` event of another
-  run that the plan before the lock did not have, that run failed while this one waited:
-  `install`, `adopt`, `rollback` and `reapply` stop before any statement with the code
-  `failed_meanwhile` (exit 1, the versions with the run and the error of their event)
-  instead of running the migration again — or, for `rollback`, the version before it,
-  which is now the latest applied. Events are told apart by run, action and `event_at`,
-  not by the clock of the client. A run started after the failure plans with its event
-  and runs the migration again, as after any failure. A run that died wrote no event:
-  the run that takes its lock over runs the migration again.
-- The file of a failed (not applied) migration may be edited before the re-run.
-- Bootstrap of a module with `schema/` and adopt write the version-0 event **last**, so a
-  module interrupted during bootstrap is still "not installed" and is bootstrapped again
-  on the next run (schema files are idempotent by `idempotent_ddl`). A migration-only
-  module writes version 0 first; its migrations are then recorded one by one as they
-  succeed, and an interrupted run continues with the pending ones.
+- **Replicated topology:** user SQL has no `ON CLUSTER` and does not use the queue.
+  Unfinished DDL is an active replica behind the log of the database (`system.clusters`,
+  the cluster ClickHouse names after the database: `is_active`, `replication_lag`), waited
+  for up to `lock.timeout`, then `ddl_pending` with the replicas and their lag. An
+  inactive replica is not waited for (the warning `replica_inactive`): a statement sent
+  later does not overtake an earlier one on it.
+
+**Failed meanwhile.** A run plans before it takes the lock and again under it. When the
+plan under the lock finds, as the latest event of a version of the modules of the run, a
+`failed` or `unknown` event of another run that the plan before the lock did not have,
+that run failed while this one waited. The modules of the run are, for `install` and
+`adopt`, the selection with its dependencies; for `rollback` and `reapply`, every module
+of the journal.
+
+- `install`, `adopt`, `rollback` and `reapply` then stop before any statement with the
+  code `failed_meanwhile` (exit 1, the versions with the run and the error of their
+  event), instead of running the migration again — or, for `rollback`, the version before
+  it, which is now the latest applied.
+- Events are told apart by run, action and `event_at`, not by the clock of the client.
+- A run started after the failure plans with its event and runs the migration again, as
+  after any failure. A run that died wrote no event: the run that takes its lock over runs
+  the migration again.
+
+**Bootstrap** of a module with `schema/`, and adopt, write the version-0 event **last**,
+so a module interrupted during bootstrap is still "not installed" and is bootstrapped
+again on the next run (schema files are idempotent by `idempotent_ddl`). A migration-only
+module writes version 0 first; its migrations are then recorded one by one as they
+succeed, and an interrupted run continues with the pending ones.
 
 ## modhouse_lock
 
@@ -237,13 +262,17 @@ When every starting instance of a service runs `install` (deploy via a container
 entrypoint), several runs start at the same time; without a lock, auto-adopt and
 non-idempotent statements such as backfills could run twice.
 
-`lock.enabled`: `true` (default) or `false`; `--no-lock` turns it off for one run. One
-mechanism per topology, never a fallback: a cluster (`cluster`, `replicated`) locks with a
-row of a `KeeperMap` table, which needs ClickHouse Keeper and `keeper_map_path_prefix` in
-the server configuration (when `KeeperMap` is unusable the command fails with a clear
-error); a single server, which has no Keeper by default (without it `KeeperMap` cannot
-be created at all), locks with generations of a table ("Single server" below). The
-waiting, the heartbeat, the fencing of statements and the release are the same.
+`lock.enabled`: `true` (default) or `false`; `--no-lock` turns it off for one run.
+
+One mechanism per topology, never a fallback:
+
+- a cluster (`cluster`, `replicated`) locks with a row of a `KeeperMap` table, which needs
+  ClickHouse Keeper and `keeper_map_path_prefix` in the server configuration (when
+  `KeeperMap` is unusable the command fails with a clear error);
+- a single server, which has no Keeper by default (without it `KeeperMap` cannot be
+  created at all), locks with generations of a table ("Single server" below).
+
+The waiting, the heartbeat, the fencing of statements and the release are the same.
 
 ### Cluster
 
@@ -308,19 +337,23 @@ its lock as in "Single server" below (steps 2 and 4–7).
    unconditionally; a run that still holds it stops with `lock_lost`
    ([MIGRATION_PLAYBOOK.md, "A lock left behind"](../guides/MIGRATION_PLAYBOOK.md#a-lock-left-behind)).
 
-Statements (verified on 25.3, 25.8 and latest by the integration tests): the strict
-insert fails with `KEEPER_EXCEPTION` "Node exists"; the run then reads the row to tell a
-held lock from an unusable KeeperMap ("Node exists" and no row: released meanwhile, try
-again). Heartbeat, takeover and release are `ALTER TABLE modhouse_lock UPDATE / DELETE
-WHERE ...` (KeeperMap mutations are synchronous), all with `keeper_map_strict_mode = 1`:
-without it KeeperMap reads the row and then writes or removes it with no version check,
-so a contender that read a stale row could remove the row another run had just taken,
-and the heartbeat of a lost owner could write over the new one. The takeover updates the
-row instead of deleting it and inserting a new one: a row created again starts at the
-same Keeper version, so a contender's versioned delete of the stale row could remove it
-(two runs held the lock at once on 25.5 in the race test of H10, `TestStaleLockRace`,
-also with a strict delete); an update raises the version, so one update applies. `heartbeat_at` is compared as
-`toString(heartbeat_at)`.
+**Statements:**
+
+- The strict insert fails with `KEEPER_EXCEPTION` "Node exists"; the run then reads the
+  row to tell a held lock from an unusable KeeperMap ("Node exists" and no row: released
+  meanwhile, try again).
+- Heartbeat, takeover and release are
+  `ALTER TABLE modhouse_lock UPDATE / DELETE WHERE ...` (KeeperMap mutations are
+  synchronous), all with `keeper_map_strict_mode = 1`: without it KeeperMap reads the row
+  and then writes or removes it with no version check, so a contender that read a stale
+  row could remove the row another run had just taken, and the heartbeat of a lost owner
+  could write over the new one.
+- The takeover updates the row instead of deleting it and inserting a new one: a row
+  created again starts at the same Keeper version, so a contender's versioned delete of
+  the stale row could remove it; an update raises the version, so one update applies
+  ([GUESSES.md](https://github.com/gchernikov/modhouse/blob/main/docs/research/GUESSES.md),
+  50).
+- `heartbeat_at` is compared as `toString(heartbeat_at)`.
 
 ### Single server
 
@@ -368,15 +401,17 @@ younger than `lock.ttl`.
    dropped by hand: the numbers would go back, and a run that read them before could
    take a number that is in use.
 
-Facts (25.5 and 26.10, probed 2026-11-28): a `CREATE TABLE` without `IF NOT EXISTS` of one
-name by 8 concurrent connections, 20 rounds, has exactly one winner each time (the others
-`TABLE_ALREADY_EXISTS`); a table and its comment are visible to another connection in
-`system.tables` as soon as the `CREATE` returns, and gone after `DROP`; the tables of the
-lock, their comments and their rows survive a restart of the server;
-`metadata_modification_time` has whole seconds. The run needs `CREATE TABLE`,
-`DROP TABLE`, `SELECT` and `INSERT` on the database (preflight checks them), as the names
-of the generations change. A schema object may not be named like a generation (rule
-`unique_object_names`).
+What the server guarantees, and the lock relies on
+([GUESSES.md](https://github.com/gchernikov/modhouse/blob/main/docs/research/GUESSES.md),
+K21): a `CREATE TABLE` without `IF NOT EXISTS` of one name has exactly one winner (the
+others `TABLE_ALREADY_EXISTS`); a table and its comment are visible to another connection
+in `system.tables` as soon as the `CREATE` returns, and gone after `DROP`; the tables of
+the lock, their comments and their rows survive a restart of the server;
+`metadata_modification_time` has whole seconds.
+
+The run needs `CREATE TABLE`, `DROP TABLE`, `SELECT` and `INSERT` on the database
+(preflight checks them), as the names of the generations change. A schema object may not
+be named like a generation (rule `unique_object_names`).
 
 Commands that take the lock: `install` (incl. auto-adopt), `adopt`, `rollback`,
 `reapply` (when there is something to apply). `plan`, `status`, `verify`, `test`,

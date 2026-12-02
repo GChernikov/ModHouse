@@ -217,12 +217,13 @@ ALTER TABLE orders ON CLUSTER '{cluster}' DROP INDEX IF EXISTS idx_customer;
 ```
 
 `MATERIALIZE PROJECTION` works the same way. Both are mutations: they rewrite the parts,
-so plan for the time on a large table, and a re-run materializes again. Rule
-`materialize_after_add` (`lint --base-ref`, `modhouse check`; a warning by default)
+so plan for the time on a large table, and a re-run materializes again.
+
+Rule `materialize_after_add` (`lint --base-ref`, `modhouse check`; a warning by default)
 names an `ADD` without its `MATERIALIZE` in the new migrations, unless they create the
-table too. Allow the rule for the table in `objects` of its module.yaml, or for the statement with
-`-- +modhouse allow materialize_after_add: <reason>`, when leaving the old data unindexed is
-deliberate.
+table too. Allow the rule for the table in `objects` of its module.yaml, or for the
+statement with `-- +modhouse allow materialize_after_add: <reason>`, when leaving the old
+data unindexed is deliberate.
 
 ## Change the query of a materialized view
 
@@ -603,7 +604,7 @@ so.
 - **Change the query:** `ALTER TABLE reports__rmv_customer_snapshots MODIFY QUERY …`.
   **Change the schedule:** repeat the mode; ClickHouse refuses to add or remove `APPEND`:
 
-  <!-- examples/shop/modules/reports/migrations/20260320100000_customer_snapshots_hourly.sql -->
+    <!-- examples/shop/modules/reports/migrations/20260320100000_customer_snapshots_hourly.sql -->
   ```sql
   -- +modhouse up
   -- Snapshots every hour. A refreshable view lives on one replica, the one modhouse
@@ -623,16 +624,18 @@ so.
   To refresh now, run `SYSTEM REFRESH VIEW <rmv>` and `SYSTEM WAIT VIEW <rmv>` on its
   server. In a scenario, put both in a `.sql` file of `given/` after the data
   ([TESTING.md](TESTING.md)).
-- **Restoring a cluster bypasses this placement.** A schema dump of one replica misses
-  an RMV that lives on another; a dump applied to every replica creates the RMV on each,
-  and each refreshes. After a restore, `modhouse verify` checks the placement (exactly one
-  replica per shard). In a project whose database has engine `Replicated`
-  (`topology.mode: replicated`) there is no placement: the RMV is on every replica, its
-  refreshes are coordinated (once per shard), and a dump of any replica has it; there it
-  needs `APPEND` on more than one shard. An RMV in a `Replicated` database of its own
-  next to an `Atomic` one (probed in [SERVER_FACTS](https://github.com/gchernikov/modhouse/blob/main/docs/research/SERVER_FACTS.md), "RMVs
-  in a separate `Replicated` database") needs two databases per project, which ModHouse
-  does not support yet.
+- **Restoring a cluster bypasses this placement.** A schema dump of one replica misses an
+  RMV that lives on another; a dump applied to every replica creates the RMV on each, and
+  each refreshes. After a restore, `modhouse verify` checks the placement (exactly one
+  replica per shard).
+- **In a project whose database has engine `Replicated`** (`topology.mode: replicated`)
+  there is no placement: the RMV is on every replica, its refreshes are coordinated (once
+  per shard), and a dump of any replica has it; there it needs `APPEND` on more than one
+  shard.
+- **An RMV in a `Replicated` database of its own** next to an `Atomic` one (probed in
+  [SERVER_FACTS](https://github.com/gchernikov/modhouse/blob/main/docs/research/SERVER_FACTS.md),
+  "RMVs in a separate `Replicated` database") needs two databases per project, which
+  ModHouse does not support yet.
 
 ## Drop an object
 
@@ -671,31 +674,36 @@ modhouse install --to 20260310120000   # add and fill status_code
 modhouse install                       # the rest: drop status
 ```
 
-The target is a version of a migration file. Every selected module goes as far as that
-version (the history of the project as of it); `--module` narrows the run. Each module
-must be installed: the error names the installed ones to select. The run only goes
-forward: a database past the target is refused. After a step with migrations left, the
-verification checks where the present objects are, not that every object exists, and
-says so. A mutation queued by a backfill runs after `install` returns: wait for it
-(`system.mutations`) before the step that drops what it reads.
+The target is a version of a migration file.
 
-The same command walks a stand migration by migration to find the one that breaks a
-test. A migration that refers to an object a later migration of a module it depends on
-creates (the timestamps of two branches merged out of order) passes a full install,
-where the dependency goes first and whole, but fails at a target between the two.
+- Every selected module goes as far as that version (the history of the project as of it);
+  `--module` narrows the run.
+- Each module must be installed: the error names the installed ones to select.
+- The run only goes forward: a database past the target is refused.
+- After a step with migrations left, the verification checks where the present objects
+  are, not that every object exists, and says so.
+- A mutation queued by a backfill runs after `install` returns: wait for it
+  (`system.mutations`) before the step that drops what it reads.
+
+The same command walks a staging database migration by migration to find the one that
+breaks a test. A migration that refers to an object a later migration of a module it
+depends on creates (the timestamps of two branches merged out of order) passes a full
+install, where the dependency goes first and whole, but fails at a target between the two.
 
 ## If a deployment fails
 
-A failed `install` leaves its migration pending with a `failed` event, or `unknown`
-when the answer of the server was lost: a timeout, a dropped connection, a killed
-client. ClickHouse DDL is not transactional. The statements before the failed one stay
-applied, on a cluster perhaps on some hosts only, and after a timeout the server may
-still finish the statement. Do not roll the schema back: a Down was written for a
-whole migration, not half of one, and the Down of an `ADD COLUMN` drops what the new
-release wrote. Go forward: read what ran, fix the migration if needed, run `install`
-again, check the result. The application can go back to its previous release while
-the schema stays: a column is dropped or renamed only after its readers changed
-([POLICY.md](POLICY.md#changes-by-risk)), so the previous release still reads it.
+A failed `install` leaves its migration pending with a `failed` event, or `unknown` when
+the answer of the server was lost: a timeout, a dropped connection, a killed client.
+ClickHouse DDL is not transactional. The statements before the failed one stay applied, on
+a cluster perhaps on some hosts only, and after a timeout the server may still finish the
+statement.
+
+Do not roll the schema back: a Down was written for a whole migration, not half of one,
+and the Down of an `ADD COLUMN` drops what the new release wrote. Go forward: read what
+ran, fix the migration if needed, run `install` again, check the result. The application
+can go back to its previous release while the schema stays: a column is dropped or renamed
+only after its readers changed ([POLICY.md](POLICY.md#changes-by-risk)), so the previous
+release still reads it.
 
 Runs that waited for the lock of the failed one stop with `failed_meanwhile` and run
 nothing: one failure, not one per waiting container. A run started later runs the
@@ -736,14 +744,16 @@ WHERE JSONExtractString(settings['log_comment'], 'database') = {database:String}
 ORDER BY file, statement, host
 ```
 
-`Finished` with `exception_code` 0 is applied on that host, another code failed there;
-`Active` still runs; `Inactive` was not taken (the host is down or busy). This is the
-most exact source of a statement `ON CLUSTER`; a single server has no queue (the table
-answers "There is no Zookeeper configuration"). Its entries expire
+- `Finished` with `exception_code` 0 is applied on that host, another code failed there.
+- `Active` still runs.
+- `Inactive` was not taken: the host is down or busy.
+
+This is the most exact source of a statement `ON CLUSTER`; a single server has no queue
+(the table answers "There is no Zookeeper configuration"). Its entries expire
 (`distributed_ddl.task_max_lifetime`, a week by default). Up to 25.x the table can fail
-with `No node` on a busy cluster while the server removes old tasks: run it again; on
-a queue past `distributed_ddl.max_tasks_in_queue` that can last minutes, then read the
-hosts from `query_log` below.
+with `No node` on a busy cluster while the server removes old tasks: run it again; on a
+queue past `distributed_ddl.max_tasks_in_queue` that can last minutes, then read the hosts
+from `query_log` below.
 
 ```sql
 -- logs: every statement, on every host that ran it
@@ -788,13 +798,15 @@ runs in the background. A mutation that fails retries forever: `latest_fail_reas
 says why, `KILL MUTATION WHERE database = '…' AND mutation_id = '…'` stops it.
 
 **3. Decide.** `install` runs the migration again from its first statement; after an
-`unknown` event it first waits for the distributed DDL of the database to finish.
-When every statement that ran is idempotent ([POLICY.md](POLICY.md#versioned-migrations)),
-run it. When a statement without an idempotent form already ran (`INSERT … SELECT`,
-`RENAME`, `EXCHANGE`, a backfill without a guard in its `WHERE`), fix the migration
-first: a pending migration may be edited, its checksum counts once it is applied.
-Remove the statements that ran, or guard them. Where the migration is already applied
-(a stand), `install` then refuses the edited file: `reapply` where rollback is allowed.
+`unknown` event it first waits for the distributed DDL of the database to finish. When
+every statement that ran is idempotent ([POLICY.md](POLICY.md#versioned-migrations)), run
+it.
+
+When a statement without an idempotent form already ran (`INSERT … SELECT`, `RENAME`,
+`EXCHANGE`, a backfill without a guard in its `WHERE`), fix the migration first: a pending
+migration may be edited, its checksum counts once it is applied. Remove the statements
+that ran, or guard them. Where the migration is already applied (a staging database),
+`install` then refuses the edited file: `reapply` where rollback is allowed.
 
 **4. Run `install` again.**
 

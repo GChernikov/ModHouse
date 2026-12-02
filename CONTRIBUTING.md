@@ -27,40 +27,43 @@ these checks on changes, nightly, and before publishing a tag.
 
 1. `make lint test` must pass. The groups of the CI also build the documentation site,
    which needs [uv](https://docs.astral.sh/uv/) (`uvx`).
-2. Code touching ClickHouse has integration tests (build tag `integration`); run them
-   against the single and the cluster topology:
-   `make up-single test-integration down-single` and
-   `make up-cluster test-integration TOPOLOGY=cluster down-cluster`, or one command per
-   environment: `go run ./internal/ci env -topology cluster -version 26.8` (up, the
-   suites, down). The fault tests stop or pause servers and run alone
-   (`make test-fault TOPOLOGY=cluster`; `env` runs them after the other integration
-   tests): the partial `ON CLUSTER` test (build tags `integration,fault`) and the faults
-   of a run of the binary, `TestFaults` (build tags `e2e,fault`: a signal, Keeper or a
-   server paused, the lock taken over from a frozen run, a statement killed, the server
-   restarted). A single server runs the faults of its lock (`make test-fault`): those of
-   Keeper and replicas skip. The replicated topology (a `Replicated`
-   database, CONFIG.md "Replicated mode") runs its own tests only: `TestReplicated…`
-   and the fault test `TestReplicaDown`
-   (`go run ./internal/ci env -topology replicated -version 26.10`).
-3. CLI behaviour has e2e tests in `e2e/` (build tag `e2e`): scripts in
-   `e2e/testdata/*.txtar` (testscript: the commands, the files of the project and the
-   expected output in one file; its own commands are listed in `script_e2e_test.go`);
-   `go test -tags e2e ./e2e/ -run TestScripts -args -update` rewrites the expected
-   output of `cmp`. Faults that need control of the server or the cluster stay Go tests.
-   The JSON document is a contract: `internal/cli/testdata/document.golden` lists its
-   paths and types from the Go types (`TestDocumentShape`; `go test ./internal/cli -run
-   TestDocumentShape -update` after a change, which is an addition or increments
-   `format_version`), and `TestCommands` runs every command with every outcome against
-   it; a new command is added to the tables of both. `TestSecrets` runs the commands
-   with a marker value as the password and as a variable, on success and the failure
-   paths, and requires it in no output, report, written file or state table.
-   The examples of the rules in `docs/spec/RULES.md` run as such scripts too
-   (`TestRuleExamples`, `e2e/examples_e2e_test.go`): a txtar block per rule, its terminal
-   session compared with what the binary prints; a changed message fails it and prints
-   the actual output, the example is updated by hand.
-   The examples have their e2e tests next to them, in `examples/*_e2e_test.go` (build
-   tag `e2e`): the suite e2e runs them with `e2e/`, `make test-examples` on the ClickHouse
-   of each example.
+2. Code touching ClickHouse has integration tests (build tag `integration`).
+   - Run them against the single and the cluster topology:
+     `make up-single test-integration down-single` and
+     `make up-cluster test-integration TOPOLOGY=cluster down-cluster`, or one command per
+     environment: `go run ./internal/ci env -topology cluster -version 26.8` (up, the
+     suites, down).
+   - The fault tests stop or pause servers and run alone
+     (`make test-fault TOPOLOGY=cluster`; `env` runs them after the other integration
+     tests): the partial `ON CLUSTER` test (build tags `integration,fault`) and the faults
+     of a run of the binary, `TestFaults` (build tags `e2e,fault`: a signal, Keeper or a
+     server paused, the lock taken over from a frozen run, a statement killed, the server
+     restarted). A single server runs the faults of its lock (`make test-fault`): those of
+     Keeper and replicas skip.
+   - The replicated topology (a `Replicated` database, CONFIG.md "Replicated mode") runs
+     its own tests only: `TestReplicated…` and the fault test `TestReplicaDown`
+     (`go run ./internal/ci env -topology replicated -version 26.10`).
+3. CLI behaviour has e2e tests in `e2e/` (build tag `e2e`).
+   - Scripts in `e2e/testdata/*.txtar` (testscript: the commands, the files of the project
+     and the expected output in one file; its own commands are listed in
+     `script_e2e_test.go`); `go test -tags e2e ./e2e/ -run TestScripts -args -update`
+     rewrites the expected output of `cmp`. Faults that need control of the server or the
+     cluster stay Go tests.
+   - The JSON document is a contract: `internal/cli/testdata/document.golden` lists its
+     paths and types from the Go types (`TestDocumentShape`;
+     `go test ./internal/cli -run TestDocumentShape -update` after a change, which is an
+     addition or increments `format_version`), and `TestCommands` runs every command with
+     every outcome against it; a new command is added to the tables of both.
+   - `TestSecrets` runs the commands with a marker value as the password and as a
+     variable, on success and the failure paths, and requires it in no output, report,
+     written file or state table.
+   - The examples of the rules in `docs/spec/RULES.md` run as such scripts too
+     (`TestRuleExamples`, `e2e/examples_e2e_test.go`): a txtar block per rule, its
+     terminal session compared with what the binary prints; a changed message fails it and
+     prints the actual output, the example is updated by hand.
+   - The examples have their e2e tests next to them, in `examples/*_e2e_test.go` (build
+     tag `e2e`): the suite e2e runs them with `e2e/`, `make test-examples` on the
+     ClickHouse of each example.
 4. Unit tests build real module layouts with `t.TempDir()` or `fstest.MapFS`; no mock
    framework.
 5. Commit messages: imperative mood, short summary line.
@@ -94,17 +97,21 @@ The tested releases are listed in
 
 
 The rule: the matrix follows ClickHouse's support table
-([SECURITY.md](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md)) — the
-main releases (group `full`) are the two supported LTS releases, the latest stable and
-the oldest supported release; nightly adds the other supported stable releases, the LTS
-before them and `head`. When a stable release comes out it replaces the latest main one
-(the previous one moves to nightly while supported); when an LTS leaves upstream
-support it moves to nightly for one more LTS cycle, then out. The list lives in one
-place, `internal/ci/matrix.go` (the workflows read it through `go run ./internal/ci
-matrix`, `local` runs it); a change updates `server.Tested` / `server.MinVersion`
-(`internal/server/version.go`) with it — `TestTestedIsTheMatrix` fails otherwise — and adds the probes of the new release to
-`docs/research/SERVER_FACTS.md`. ModHouse refuses a server older than `MinVersion` and
-warns on a release not in `Tested`.
+([SECURITY.md](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md)).
+
+- The main releases (group `full`) are the two supported LTS releases, the latest stable
+  and the oldest supported release.
+- Nightly adds the other supported stable releases, the LTS before them and `head`.
+- When a stable release comes out, it replaces the latest main one; the previous one moves
+  to nightly while supported.
+- When an LTS leaves upstream support, it moves to nightly for one more LTS cycle, then
+  out.
+
+The list lives in one place, `internal/ci/matrix.go` (the workflows read it through
+`go run ./internal/ci matrix`, `local` runs it); a change updates `server.Tested` /
+`server.MinVersion` (`internal/server/version.go`) with it — `TestTestedIsTheMatrix` fails
+otherwise — and adds the probes of the new release to `docs/research/SERVER_FACTS.md`.
+ModHouse refuses a server older than `MinVersion` and warns on a release not in `Tested`.
 
 ### The cluster of two shards
 
@@ -133,15 +140,17 @@ suite takes `-race` in one environment of a group (26.10 cluster, or the first
 environment of a narrowed run): races are in the Go code, not in the release.
 
 Environments run in parallel, `CI_JOBS` (default 8; lower it on a small machine) at a
-time, each with its own compose project and ports, logs in `.ci-local/`. The longest
-start first, and clusters alternate with single servers: four clusters at once overload a
-laptop. The ports start at offset 10, so `make up` can run beside a group. Narrow a group
-while debugging: `CI_VERSIONS` and `CI_TOPOLOGIES` (e.g. `make ci-commit CI_VERSIONS=26.10
-CI_TOPOLOGIES=single`; the nightly releases: `CI_VERSIONS="25.8 26.9 head"`), `CI_CONFIGS`
-and `CI_CORPUS` (an empty value skips them), `CI_EXAMPLES=0`, `CI_CROSS=0`; every variable
-is also a flag of `local`. Integration tests run
-with `t.Parallel()`: each test uses its own database; the test cluster allows 8
-concurrent `ON CLUSTER` queries per host (`distributed_ddl.pool_size`).
+time, each with its own compose project and ports, logs in `.ci-local/`. The longest start
+first, and clusters alternate with single servers: four clusters at once overload a
+laptop. The ports start at offset 10, so `make up` can run beside a group.
+
+Narrow a group while debugging: `CI_VERSIONS` and `CI_TOPOLOGIES` (e.g.
+`make ci-commit CI_VERSIONS=26.10 CI_TOPOLOGIES=single`; the nightly releases:
+`CI_VERSIONS="25.8 26.9 head"`), `CI_CONFIGS` and `CI_CORPUS` (an empty value skips them),
+`CI_EXAMPLES=0`, `CI_CROSS=0`; every variable is also a flag of `local`.
+
+Integration tests run with `t.Parallel()`: each test uses its own database; the test
+cluster allows 8 concurrent `ON CLUSTER` queries per host (`distributed_ddl.pool_size`).
 
 ## GitHub repository setup
 
