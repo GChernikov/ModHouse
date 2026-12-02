@@ -132,6 +132,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go run ./internal/ci ${{ matrix.args }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   server-config:
     name: "library: integration (${{ matrix.name }})"

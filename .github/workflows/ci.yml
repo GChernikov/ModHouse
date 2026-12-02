@@ -125,6 +125,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go run ./internal/ci ${{ matrix.args }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   server-config:
     # The server-config matrix (docs/DESIGN.md, "The server is the oracle"): the suite on
