@@ -1809,7 +1809,10 @@ what consumers need; both depend on the contract the consumer declares).
     parse (done: in T mode at the owner's word, every card at once); (3) the mechanics of `schema refresh` to a page of their own (done); (4) the `Short`
     of every command equal to the first line of its card, by a test (done; the `Short` of
     `check` had named its steps out of order, and `test` said layer dependencies). Later, a command at
-    a time: the wording of the details. The landing keeps its links (the headings of the
+    a time: the wording of the details (done 2026-12-02: every Details in labelled
+    paragraphs and lists, and the page of schema refresh in the order it runs; no fact
+    dropped, checked by a list of facts and by every code token and link of the old text;
+    the Go type names of errors gone, the codes stay). The landing keeps its links (the headings of the
     commands stay).
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
