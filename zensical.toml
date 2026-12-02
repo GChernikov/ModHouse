@@ -28,10 +28,10 @@ nav = [
   { "Guides" = [
     { "CI" = "guides/CI.md" },
     { "Testing" = "guides/TESTING.md" },
-    { "Contracts of consumers" = "guides/CONTRACTS.md" },
+    { "Consumer contracts" = "guides/CONTRACTS.md" },
     { "Configuring a project" = "guides/CONFIGURATION.md" },
     { "Moving to ModHouse" = "guides/MIGRATING.md" },
-    { "From goose" = "guides/FROM_GOOSE.md" },
+    { "From Goose" = "guides/FROM_GOOSE.md" },
   ] },
   { "Operations" = [
     { "Migration playbook" = "guides/MIGRATION_PLAYBOOK.md" },

@@ -17,8 +17,9 @@ Git and your CI carry the change from one stage to the next; ModHouse is the com
 each stage runs, not a service that orchestrates them. No arrow goes from `schema/` to a
 migration: ModHouse never writes migrations.
 
-- **Migrations** are the changes you write by hand, in SQL, one file per change, with an
-  optional Down section. They change the databases that already run.
+- **Migrations** are versioned SQL files you write to update existing databases.
+  Each file has its own version and can contain multiple SQL statements and an optional
+  `Down` section.
 - **`schema/`** is the schema as it is now, one file per object. You read it to know what
   a table looks like today, without replaying dozens of migrations; a fresh database is
   installed from it. `schema refresh` writes it.
@@ -106,19 +107,20 @@ does. See [Rules](spec/RULES.md) and [Policy](guides/POLICY.md).
 
 ## Tests
 
-Tests are files next to the SQL of a module, in `tests/`, run by `modhouse test` and by
-`check`:
+Keep your test files alongside the module’s SQL in `tests/`. `modhouse test` runs
+smoke checks, contracts, and scenarios against an installed schema. `modhouse check`
+includes those checks and runs migration tests as part of its consistency step.
 
 - **Smoke**: every object of `schema/` exists. Always on.
 - **Contracts**: what readers rely on. A contract by object
-  (`tests/contracts/<object>.csv`) lists the columns and types an object must keep; a
-  contract of a consumer is the queries an application runs (below).
+  (`tests/contracts/<object>.csv`) lists the columns and types an object must keep.
+  A [consumer contract](#consumer-contracts) checks the queries an application runs.
 - **Scenarios**: input rows (`given/`, JSONL or CSV) go through the real objects, and
   the result is compared with the expected rows (`expect/`). They test what a
   materialized view computes, not just that it exists.
-- **Tests of a migration** (`tests/migrations/<version>/`): a scenario around one
-  migration, rows in the schema before it and the expected rows after it, run on the
-  upgrade path while the migration is new. It catches a wrong backfill or lost rows.
+- **Migration tests** (`tests/migrations/<version>/`) load data before a migration and
+  check the results after it. `check consistency` runs them for new migrations that run
+  on the upgrade path.
 
 How to write each: [Testing](guides/TESTING.md); the formats:
 [TESTS_FORMAT.md](spec/TESTS_FORMAT.md).
@@ -137,7 +139,9 @@ correct.
 | Preflight | the environment: topology, grants, macros, objects of other databases | `install`, when it has something to apply | the deployment, before any change |
 | Verify | every object of `schema/` is there, on every replica | `verify`, the end of `install` | nothing: it reports (exit 2), the changes stay |
 
-## Contracts of consumers
+<a id="contracts-of-consumers"></a>
+
+## Consumer contracts
 
 A contract by object is what the owner of the schema thinks readers use; the query a
 reader runs is what it actually uses. An application keeps its queries in its own

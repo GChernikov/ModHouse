@@ -48,7 +48,7 @@ connection:
 vars:
   CH_DB: "${CLICKHOUSE_DB}"
   KAFKA_BROKERS: "${KAFKA_BROKERS}"
-allow_rollback: "${MODHOUSE_ALLOW_ROLLBACK}"       # "true" on stands, "false" on production
+allow_rollback: "${MODHOUSE_ALLOW_ROLLBACK}"       # "true" in development, "false" in production
 test_environment: "${MODHOUSE_TEST_ENVIRONMENT}"   # "true" only in CI and locally
 ```
 
@@ -287,7 +287,7 @@ naming:
 
 ## Settings per environment
 
-| Setting | Local | CI | Shared stand | Production |
+| Setting | Local | CI | Shared development environment | Production |
 |---|---|---|---|---|
 | `test_environment` | true | true | false | false |
 | `allow_rollback` | true | true | true (if the team wants it) | false |
@@ -302,50 +302,48 @@ naming:
   `test --no-scenarios` runs only the checks that read.
 - `allow_rollback: true` allows `rollback` and `reapply`.
 
-## Stands: one database each on a shared cluster
+<a id="stands-one-database-each-on-a-shared-cluster"></a>
 
-A development cluster often holds one database per stand, each with the same schema. One
-project serves them all: a run manages the database of its connection, so a stand is a
-DSN (`MODHOUSE_DSN`, or `${…}` in `connection.dsn`) and its variables.
+## Development environments on a shared cluster
 
-Kept apart per database by ModHouse:
+A shared cluster can host a separate database for each development environment. They
+can all use the same ModHouse project. Choose the target database with `MODHOUSE_DSN`
+or a variable in `connection.dsn`, and set the variables for that environment.
 
-- the journal: the state tables live in the database ([STATE_TABLES.md](../spec/STATE_TABLES.md));
-- the lock: on a cluster its KeeperMap path is `lock.keeper_path_prefix` plus the
-  database, on a single server its tables are in the database, so stands deploy at the
-  same time;
-- the wait for unfinished `ON CLUSTER` DDL: only the entries ModHouse sent for this
-  database count, though the queue of the cluster is one.
+ModHouse isolates the following per database.
 
-Kept apart by the project, or the stands collide:
+- **Journal.** The [state tables](../spec/STATE_TABLES.md) live in the target database.
+- **Lock.** On a cluster, the KeeperMap path combines `lock.keeper_path_prefix` with
+  the database name. On a single server, the lock tables live in the target database.
+- **Unfinished `ON CLUSTER` DDL.** ModHouse waits for entries it sent for the target
+  database.
 
-- **The Keeper path of a replicated table.** Two stands that create `t` with the same
+Configure these settings separately for each development environment.
+
+- **The Keeper path of a replicated table.** Two databases that create `t` with the same
   path fail ("Replica … already exists") or share data. Leave out the arguments
   (`ReplicatedMergeTree`, with `dump.replicated_args: omit`) so that the server's
   `default_replica_path` (`/clickhouse/tables/{uuid}/{shard}`) applies, or put
   `{database}` in the path.
 - **Names of the database inside literals:** the `DB` of a dictionary source, a
   `Distributed` table, a `QUERY`. Use `currentDatabase()` where the server accepts it,
-  else a variable per stand (`dump.database_var`).
+  else a variable per environment (`dump.database_var`).
 - **What lives outside the database:** Kafka topics and consumer groups, users, named
-  collections, files of a `FileLog`. A variable per stand (`TOPIC_PREFIX`).
+  collections, files of a `FileLog`. A variable per environment (`TOPIC_PREFIX`).
 - **Scratch databases** of `check consistency` and `schema refresh` are created on the
   same cluster, named `modhouse_scratch_*`, and need `test_environment: true`: run them
-  in CI, not against a stand.
+  in CI against a disposable ClickHouse server.
 - **Clusters that share a Keeper**, with the same `keeper_map_path_prefix` on their
   servers and a database of the same name: their locks are one. Give each cluster its
   own `lock.keeper_path_prefix`.
 
-Shared by the server, whatever the project does: in `topology.mode: cluster` the queue
-of distributed DDL is one per cluster, and each host runs `distributed_ddl.pool_size`
-of its tasks at a time — **one** by default. Stands that deploy at the same time then
-run their `ON CLUSTER` statements one after another: a long statement of one stand
-delays the others ([SERVER_FACTS.md, "Databases of one cluster share the queue"](https://github.com/gchernikov/modhouse/blob/main/docs/research/SERVER_FACTS.md#databases-of-one-cluster-share-the-queue-of-distributed-ddl-stands-2026-11-26)). Keep
-`distributed_ddl_task_timeout` above the longest statement plus what other stands may
-queue before it, or a stand ends with `outcome_unknown` while its task waits; or raise
-`pool_size` in the server configuration (`<distributed_ddl>`, see the ClickHouse
-documentation). In `topology.mode: replicated` each database applies its DDL through
-its own log: the stands do not wait for each other.
+In `topology.mode: cluster`, the distributed DDL queue is shared across the cluster.
+Each host runs one task at a time by default, so a long `ON CLUSTER` statement in one
+environment can delay the others. Set `distributed_ddl_task_timeout` high enough to
+cover both the longest statement and its time in the queue. A timeout while a task is
+queued can leave the deployment with `outcome_unknown`. You can also increase
+`distributed_ddl.pool_size` in the server configuration. In `topology.mode: replicated`,
+each database applies DDL through its own log. See [the shared DDL queue in the server notes](https://github.com/gchernikov/modhouse/blob/main/docs/research/SERVER_FACTS.md#databases-of-one-cluster-share-the-queue-of-distributed-ddl-stands-2026-11-26).
 
 ## Lock
 
@@ -374,7 +372,7 @@ ends as `outcome_unknown` while its task keeps running.
 
 Keep the bounds in step: `lock.timeout` above `lock.ttl` (the next run takes over the
 lock of a run that died), `distributed_ddl_task_timeout` above the longest `ON CLUSTER`
-statement and what other stands may queue before it, and the grace period of a pod
+statement and any work other environments may queue before it, and the grace period of a pod
 (`terminationGracePeriodSeconds`) at 30 s or more, the time a stopped run takes to
 record its outcome and release the lock. The other bounds are fixed ([STATE_TABLES.md](../spec/STATE_TABLES.md),
 "Timeouts").

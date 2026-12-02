@@ -6,27 +6,26 @@
 
 **SQL-first data model engineering for ClickHouse.**
 
-Write SQL migrations and tests. ModHouse handles the workflow: it builds the schema from
-the migrations on a real server, checks it against the rules of the data model, tests
-it and deploys it.
+You write SQL migrations and tests. ModHouse builds the current schema from your
+migrations and checks data transformations on a real ClickHouse server. It installs
+the schema directly in new environments and applies pending migrations to existing ones.
 
 > **Status: under development (v0.x).** Nothing is released yet; the CLI and file formats
 > may change until v1.0. ModHouse is a binary: it has no public Go API yet.
 
-Several workloads — reports, integrations, analytics — often live in one ClickHouse-based
-system, with their own dependencies and shared data. ModHouse lets each of them evolve
-without breaking the parts that already work, and proves that every environment ends up
-in the declared state:
+Reports, integrations, and other workloads often share a ClickHouse database. ModHouse
+lets you define what each workload owns and check how a schema change affects the others.
 
 - **Modules** with `depends_on`, ownership boundaries and per-environment selection.
-- **Desired state** (`schema/`) plus **human-written SQL migrations**, proven equivalent
-  to it (`check consistency`). Migrations are never generated.
-- **Verification** of live databases on every replica; `schema dump` and `adopt` to take over
-  existing databases.
-- **ClickHouse correctness**: cluster topology, replicated state, `ON CLUSTER`, a fresh
-  install ordered by the object graph that starts flows (Kafka MVs, refreshable views)
-  only when everything is built, refreshable MVs on one replica, external engines, a
-  lock against concurrent deployments (Keeper on a cluster, a table on a single server).
+- **Schema consistency.** `check consistency` compares a fresh install of `schema/`
+  with an upgrade using your migrations. Both run in scratch databases.
+- **Existing databases.** `verify` checks object presence and replica placement.
+  Use `schema dump` and `adopt` to bring an existing database under ModHouse management.
+- **ClickHouse topologies.** Support for single servers, clusters with `ON CLUSTER`,
+  and `Replicated` databases, including external engines and refreshable materialized
+  views that run on one replica.
+- **Deployment locks.** By default, a lock serializes deployments to the same database.
+  It uses Keeper on a cluster and a table on a single server.
 - **`schema.lock` as a build artifact**: compiled on a real ClickHouse by
   `schema refresh` (canonical DDL, kind, order class, references proven against the
   server), checked in CI, replayed by every install; the server stays the authority,
@@ -42,26 +41,18 @@ in the declared state:
   schema, brought in from their repositories, as contracts.
 - **A single binary** with JSON output; works in any CI.
 
-## A fresh install that loses no data
+## Start data flows after their targets are ready
 
-Picture a new environment — a staging copy, a new region, a disaster-recovery cluster —
-connected to **live flows** from the first minute: Kafka topics already full of
-messages, a refreshable view due to run, a source that pushes rows. In ClickHouse a
-flow starts the moment its object exists: a Kafka table with a materialized view
-starts consuming, a refreshable view runs its first refresh. A migration tool that
-creates objects in file order, or in the order that merely lets each `CREATE`
-succeed, lets the consumer start while the tables and views downstream are still
-missing: the messages are committed and never reach them, and the first refresh
-reads half-built sources.
+A new environment may connect to live Kafka topics or run scheduled refreshes as
+soon as it comes online. If a consumer starts before its downstream tables and views
+exist, those objects can miss messages. A refreshable view can also run before its
+sources are ready.
 
-ModHouse orders a fresh install by the object graph it proved on a real server
-(`schema.lock`): every table, view and dictionary first, then the materialized views
-that only react to inserts, and **the objects that start flows — Kafka and other
-streaming consumers, refreshable views — in one tail at the very end, when everything
-they write into exists.** Every `schema refresh` checks the graph against the server,
-an insert probe included. None of the tools we surveyed
-([TOOLS_SURVEY](docs/research/TOOLS_SURVEY.md)) does this; they order objects so that
-`CREATE` succeeds.
+On a fresh install, ModHouse uses the dependency order in `schema.lock` to build the
+schema before activating streaming consumers and refreshable materialized views.
+`schema refresh` validates the object dependencies on ClickHouse, including an insert
+probe for materialized views. See [Concepts](docs/CONCEPTS.md#the-server-is-the-oracle)
+and the [tool survey](docs/research/TOOLS_SURVEY.md).
 
 ## Quick start
 
@@ -95,19 +86,19 @@ locally on one container, with every kind of object.
 The documentation is the Markdown of [`docs/`](docs/), also built as a site
 (`make site SERVE=1`).
 
-- [Get started](docs/GET_STARTED.md) — from an empty folder to a first deployment; the
-  three ways to start
+- [Get started](docs/GET_STARTED.md) — create a project, install the schema, and test and
+  apply a migration
 - [Concepts](docs/CONCEPTS.md) — how it works, modules and layers, tests, contracts,
   topologies
 - [CI](docs/guides/CI.md) — the pull request and the deployment, with files to copy
 - [Testing](docs/guides/TESTING.md) — contracts, scenarios, tests of migrations,
   consistency
-- [Contracts of consumers](docs/guides/CONTRACTS.md) — the queries of applications as
-  contracts of the schema
+- [Consumer contracts](docs/guides/CONTRACTS.md) — check application queries against
+  schema changes
 - [Configuring a project](docs/guides/CONFIGURATION.md) — single node, cluster, cluster
   of one, environments, `schema dump`
 - [Moving an existing database](docs/guides/MIGRATING.md) — dump, prove, adopt; from
-  [goose](docs/guides/FROM_GOOSE.md)
+  [Goose](docs/guides/FROM_GOOSE.md)
 - [Migration playbook](docs/guides/MIGRATION_PLAYBOOK.md) — SQL templates for columns,
   MV queries, table recreation, backfills, Kafka tables, refreshable MVs
 - [Schema and migration policy](docs/guides/POLICY.md) — what goes where, module boundaries, review

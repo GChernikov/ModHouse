@@ -24,7 +24,7 @@ flag passes the exact commit. `check` runs, in order, and stops at the first ste
 3. **install**: a fresh install of the branch into a scratch database, as production
    gets it (plan, state tables, lock, verify);
 4. **test**: smoke, contracts, scenarios, the dependencies between modules, and the
-   contracts of consumers.
+   consumer contracts.
 
 It needs a ClickHouse it may create scratch databases on (`test_environment: true`),
 best with the topology and the release of production (a

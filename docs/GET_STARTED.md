@@ -1,17 +1,16 @@
 # Get started
 
-ModHouse keeps a ClickHouse schema in git as SQL migrations and builds the rest from
-them: the current schema in `schema/`, a record of what the server said about it in
-`schema.lock`, the checks of a pull request and the deployment. This page takes you from
-an empty folder to a tested change and two deployments.
+ModHouse uses your SQL migrations to build the current ClickHouse schema. This walkthrough
+starts with an empty folder. You’ll create a project, deploy its initial schema, then
+test and apply a migration to the same database.
 
-**Which path is yours:**
+**Choose a starting point**
 
 | You have | Start with |
 |---|---|
 | a new project, no database yet | [From scratch](#from-scratch), below; then [`examples/starter`](https://github.com/gchernikov/modhouse/tree/main/examples/starter), a project with tests and CI files to copy |
 | a ClickHouse database built by hand or by scripts, no migration tool | [Moving to ModHouse](guides/MIGRATING.md): `schema dump` writes the modules from the server, `adopt` takes each environment over |
-| a database managed by goose or another migration tool | [From goose](guides/FROM_GOOSE.md), then [Moving to ModHouse](guides/MIGRATING.md): ModHouse supports Goose SQL migration files, but not its history table; `adopt` records the current state instead |
+| a database managed by Goose or another migration tool | [Moving to ModHouse](guides/MIGRATING.md#from-another-migration-tool) explains how to take over the database. [From Goose](guides/FROM_GOOSE.md) covers SQL file compatibility. |
 
 ## Install
 
@@ -23,8 +22,8 @@ build from source (Go 1.26.11 or newer); after the release, pin a version instea
 go install github.com/gchernikov/modhouse/cmd/modhouse@latest
 ```
 
-The steps below need git and a ClickHouse to work on. A disposable one in Docker, with
-the native port for ModHouse and the HTTP port for the tests:
+You’ll need Git and a disposable ClickHouse server. The following command starts a
+server in Docker with a native port for ModHouse and an HTTP port for tests.
 
 ```bash
 docker run -d --name modhouse-get-started -p 9000:9000 -p 8123:8123 \
@@ -177,11 +176,13 @@ shop: 4 passed, 0 failed
 all checks passed
 ```
 
-`check` works in scratch databases of its own: the rules, the proof that `main` plus the
-new migrations gives `schema/`, a fresh install as on production, then the tests (smoke,
-which finds every object, and the scenario). The lines that start with `time=` are the
-log, on stderr; this page shows what goes to stdout. Exit 0 means every step passed.
-To see a test fail, expect the wrong revenue:
+`check` runs the project rules and confirms that applying the new migrations to the
+schema on `main` produces the schema in `schema/`. It also tests a fresh install in a
+scratch database. This example runs smoke checks and the revenue scenario. Exit code
+`0` means all steps passed. The example shows stdout. Log lines beginning with `time=`
+go to stderr.
+
+To see a test fail, change the expected revenue.
 
 <!-- e2e exit=2 -->
 ```bash
@@ -235,7 +236,7 @@ is applied.
 
 ### 6. Change the schema
 
-Every change is a new migration on a branch, then a refresh:
+To change the installed schema, write a new migration on a branch and run `schema refresh`.
 
 <!-- e2e -->
 ```bash
@@ -264,11 +265,10 @@ shop: migrate
   migration shop/migrations/20260102000000_orders_status.sql (execute)
 ```
 
-The database that is installed already gets only its pending migrations, under a lock
-against concurrent deployments, and is verified afterwards. Commit a migration together
-with the refreshed `schema/` and `schema.lock`. Once a module is installed, its schema
-files change only through migrations: a file edited by hand fails the refresh and
-`check` as edited without a migration ([FAQ](FAQ.md#can-i-edit-a-file-in-schema)).
+The second `install` applies the pending migration to the same database. It takes a
+deployment lock and verifies the schema objects afterwards. Commit the migration with
+both `schema/` and `schema.lock`. After installing a module, change its schema through
+[migrations](FAQ.md#can-i-edit-a-file-in-schema).
 
 ## Next
 

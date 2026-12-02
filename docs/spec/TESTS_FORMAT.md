@@ -44,7 +44,7 @@ tests/
   contracts/
     <object>.csv     # name,type: the columns required
     <object>.sql     # optional: the query of a parameterised view
-    <consumer>/      # a folder or a symlink to one: see Contracts of consumers
+    <consumer>/      # a folder or a symlink to one: see Consumer contracts
       <name>.sql     # the query the consumer runs
       <name>.csv     # optional: name,type, the columns it reads
       <name>.params  # optional: name,value, values of its parameters
@@ -83,7 +83,9 @@ amount,"Decimal(18, 2)"
   invalid test (exit 1, `project_invalid`); `<object>.sql` without `<object>.csv` is
   reported by `test_layout`.
 
-## Contracts of consumers
+<a id="contracts-of-consumers"></a>
+
+## Consumer contracts
 
 A contract is the part of the schema a reader relies on, so its strongest form comes
 from the reader: the query an application runs. A folder `tests/contracts/<consumer>/`
@@ -137,7 +139,7 @@ tests/contracts/billing/          # often a symlink to the folder of queries of 
 - `modhouse test` runs them on any database; `modhouse test --no-scenarios` before a
   deploy shows that the queries of the applications still compile on production.
 - The base revision (`git archive`) holds neither symlinks nor the content of
-  submodules: the contracts of consumers run on the head.
+  submodules: the consumer contracts run on the head.
 
 ### public_tested
 
@@ -380,7 +382,7 @@ cast that fails on real values, for the data its author put into `given/`.
 
 ```text
 tests/migrations/20260201000000/
-  given/01_orders.csv        # rows in the schema of before the migration
+  given/01_orders.csv        # rows in the schema before the migration
   expect/backfilled.sql
   expect/backfilled.csv
 ```

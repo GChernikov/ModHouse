@@ -71,11 +71,11 @@ Yes. `schema dump` writes the modules from the live database, `check consistency
 that a fresh install reproduces it, and `adopt` records each environment as managed
 without running anything. See [Moving to ModHouse](guides/MIGRATING.md).
 
-## I use goose. What happens to my migrations?
+## I use Goose. What happens to my migrations?
 
-ModHouse supports Goose SQL migration files, so the migrations move over mostly as they are.
-It does not read goose's history table: `adopt` records the current state instead, and
-goose must not run on the database afterwards. See [From goose](guides/FROM_GOOSE.md).
+You can reuse compatible [Goose SQL migration files](guides/FROM_GOOSE.md#the-file-format).
+Follow [Moving to ModHouse](guides/MIGRATING.md#from-another-migration-tool) to switch an
+existing database.
 
 ## Are Down migrations required?
 

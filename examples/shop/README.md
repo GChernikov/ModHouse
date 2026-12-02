@@ -116,7 +116,7 @@ Kafka ─► kafka_payments ─► raw_payments ─► v_raw_payments_parsed ─
 
 The application billing reads the revenue from the mart with queries of its own:
 `consumers/billing/queries/` stands for its repository. Each query is a contract of
-`reports` (docs/spec/TESTS_FORMAT.md, "Contracts of consumers"):
+`reports` (docs/spec/TESTS_FORMAT.md, "Consumer contracts"):
 `modules/reports/tests/contracts/billing` is a symlink to that folder, so `modhouse test`
 describes `revenue_by_country.sql` and `top_customers.sql` on the installed schema and
 compares their columns with the `.csv` next to them. Their parameters (`{from:Date}`,

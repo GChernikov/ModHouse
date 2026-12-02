@@ -186,21 +186,17 @@ the environments are at different versions of it, mirror it instead of freezing 
    ModHouse executed. The migrations ported with their Down sections roll back through
    ModHouse, the old tool's included.
 
-### From goose or a goose-based layout
+### From Goose or a Goose-based layout
 
-ModHouse reads goose's markers (`-- +goose Up`, `-- +goose Down`,
-`StatementBegin/End`) unchanged, so the files keep their checksums; new migrations use
-`-- +modhouse up` / `down`. State, order, variables and commands differ.
-[FROM_GOOSE.md](FROM_GOOSE.md) maps them. In short:
+Choose the takeover procedure above based on whether you can freeze Goose. With a
+freeze, you can use an `adopt.preconditions` query against `goose_db_version` to check
+that Goose reached the freeze version. Without a freeze, configure `adopt.previous`
+to return the Goose migrations that are currently applied. Give the corresponding
+ModHouse migrations matching aliases. ModHouse tracks its own history in `modhouse_versions`.
+Stop running Goose against an environment after ModHouse takes it over.
 
-- Variables come from `vars` in `modhouse.yaml`, not from the process environment;
-  `-- +goose ENVSUB ON` is ignored; only `${UPPER_CASE}` is substituted.
-- Versions are numbers of up to 14 digits, unique across the project; new ones are
-  timestamps by convention
-  ([Module format](../spec/MODULE_FORMAT.md#versioned-migrations)).
-- ModHouse does not read `goose_db_version`. Adopt as above.
-- Migrations run in ModHouse's plan order: modules by dependency, linear history per
-  module (`--allow-out-of-order` for development databases only).
+If you are porting SQL files, see [From Goose](FROM_GOOSE.md) for file format,
+versioning, and variable substitution.
 
 If the project already has `schema/` next to its migrations, check it against
 production with step 3. Running `modhouse schema refresh` once rewrites it in the

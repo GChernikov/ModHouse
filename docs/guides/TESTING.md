@@ -11,16 +11,15 @@ CI. The full format is in [spec/TESTS_FORMAT.md](../spec/TESTS_FORMAT.md).
 |---|---|---|---|
 | Smoke | every object of `schema/` exists | `test`, `check` | reads |
 | Contract by object | an object keeps the columns and types readers rely on | `test`, `check` | reads |
-| Contract of a consumer | the queries of an application still compile and keep their types | `test`, `check` | reads |
+| Consumer contract | the queries of an application still compile and keep their types | `test`, `check` | reads |
 | Module dependencies | an object reads only its own module, its declared dependencies and what they expose (an architectural check, not a test of data) | `test`, `check` | reads |
 | Scenario | rows loaded into the real objects give the expected results | `test` (where `test_environment: true`), `check` | **truncates and loads** |
-| Test of a migration | the data of before a new migration comes out right after it | `check consistency`, `check`, while the migration is new | scratch databases only |
+| Migration test | a migration produces the expected results from existing data | `check consistency`, `check`, while the migration is new | scratch databases only |
 
-`check` runs all of them on scratch databases of its own, after the rules and the proof
-of `schema/`; `test` runs the first five against the database of the DSN, which must
-have the modules installed. [CI](CI.md) puts them into a pipeline: `check` on every pull
-request against a disposable ClickHouse, the reading ones before a deployment against
-the target environment.
+`check` runs the rules and performs the database checks in scratch databases. It runs
+migration tests during the consistency step. `test` runs the other checks against the
+installed schema in the database specified by the DSN. See [CI](CI.md) for pull request
+checks and read-only checks before deployment.
 
 !!! warning "Scenarios empty the tables of the project"
     A scenario truncates every non-empty MergeTree table declared in `schema/` of any
@@ -62,7 +61,9 @@ SELECT * FROM reports__v_revenue_by_period(from = '2026-01-01', to = '2026-01-31
 Write contracts for objects read outside the module, by other modules, BI tools or
 services.
 
-### Contracts of consumers
+<a id="contracts-of-consumers"></a>
+
+### Consumer contracts
 
 The strongest contract is the query a reader runs, written by the reader: an application
 keeps its queries as files in its own repository, your project brings that folder in as
@@ -175,7 +176,8 @@ succeeds without installing anything.
 
 A migration that changes data deserves a test of the data: a wrong backfill expression
 or a cast that fails on real values passes every schema check. Put a scenario next to it
-in `tests/migrations/<version>/`, with rows in the schema of before the migration:
+in `tests/migrations/<version>/`. Write the input rows for the schema as it exists
+before the migration.
 
 ```text
 modules/shop/tests/migrations/20260115100000/

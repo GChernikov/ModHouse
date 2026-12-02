@@ -15,7 +15,7 @@ files and no environment.
 - A relative `modules_dir` in the file is relative to the directory of the file;
   `MODHOUSE_MODULES_DIR` is relative to the working directory. Its files are read inside
   the repository, the nearest folder above it with `.git` (`modules_dir` itself without
-  one): a symlink is followed only there ([TESTS_FORMAT.md, "Contracts of consumers"](TESTS_FORMAT.md#contracts-of-consumers)).
+  one): a symlink is followed only there ([TESTS_FORMAT.md, "Consumer contracts"](TESTS_FORMAT.md#consumer-contracts)).
 - Precedence per setting: **flags > `MODHOUSE_*` env > file > defaults.**
 - Environment overrides supported by the CLI:
 

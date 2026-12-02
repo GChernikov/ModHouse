@@ -1,16 +1,15 @@
-# Contracts of consumers
+# Consumer contracts
 
-How to let the applications that read your ClickHouse state what they need, so that a
-change of the schema that breaks one of them fails its own pull request instead of a
-production release. The format is in
-[TESTS_FORMAT.md](../spec/TESTS_FORMAT.md#contracts-of-consumers).
+Use application queries to catch incompatible schema changes in pull request checks.
+The format is in
+[TESTS_FORMAT.md](../spec/TESTS_FORMAT.md#consumer-contracts).
 
 ## What it is
 
-A contract of a consumer is the set of queries an application runs against your schema,
-as files, kept by the application. Your project brings them in, and `modhouse check`
-compiles every query against the new schema on each pull request. With an optional
-`.csv` next to a query, the columns it reads must also keep their exact types.
+A consumer contract is a set of queries that an application keeps in its own repository.
+Your ModHouse project imports those files. `modhouse check` compiles each query against
+the proposed schema. An optional CSV alongside a query lists the exact column types
+that the query must return.
 
 ## Why
 

@@ -534,7 +534,7 @@ The checks of a project's CI in one run ([DESIGN.md, "Check zones"](https://gith
 4. `test` on that database, scenarios included (`--timeout` per module, default
    10m), with what the contracts read taken from `system.query_log`: a query of a
    consumer reads only its module and its dependencies, and rule `public_tested` runs
-   ([TESTS_FORMAT.md, "Contracts of consumers"](TESTS_FORMAT.md#contracts-of-consumers); needs `SYSTEM FLUSH LOGS` and query
+   ([TESTS_FORMAT.md, "Consumer contracts"](TESTS_FORMAT.md#consumer-contracts); needs `SYSTEM FLUSH LOGS` and query
    logging on the server).
 
 A step runs only when the steps before it passed; the later ones are reported as not
