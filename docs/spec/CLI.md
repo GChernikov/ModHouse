@@ -902,13 +902,15 @@ modhouse reapply 20260102000000 --dry-run
 
 **Details**
 
-`Down` of VERSION as applied (`content`), then `Up` of the current file; writes a
-`reapply` event with the new checksum and content. Only VERSION is affected (newer
-versions stay applied — the author is responsible for compatibility). For fixing a
-migration on a stand after merge. Allowed only when `allow_rollback: true`. A
-migration whose statements did not change (only comments, whitespace or the markers;
-[MODULE_FORMAT.md, "Versioned migrations"](MODULE_FORMAT.md#versioned-migrations)) is refused before any statement, exit 2: its
-Down would run for nothing.
+It runs `Down` of VERSION as applied (`content`), then `Up` of the current file, and
+writes a `reapply` event with the new checksum and content. Only VERSION is affected:
+newer versions stay applied, and the author is responsible for compatibility. It is
+for fixing a migration on a staging database after merge, and allowed only when
+`allow_rollback: true`.
+
+A migration whose statements did not change — only comments, whitespace or the markers
+([MODULE_FORMAT.md, "Versioned migrations"](MODULE_FORMAT.md#versioned-migrations)) —
+is refused before any statement (exit 2): its Down would run for nothing.
 
 ---
 
