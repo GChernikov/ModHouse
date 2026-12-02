@@ -173,34 +173,38 @@ modhouse check --base-ref origin/main   # in CI: the base of the pull request
 
 **Details**
 
-The checks of a project's CI in one run ([DESIGN.md, "Check zones"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#check-zones), zone 2), in order:
+The checks of a project's CI in one run
+([DESIGN.md, "Check zones"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#check-zones),
+zone 2). `test_environment` is checked before anything else.
 
-1. `lint --base-ref REF`;
+**Steps,** in this order; a step runs only when the steps before it passed, and the
+later ones are reported as not run:
+
+1. `lint --base-ref REF`.
 2. `check consistency --base-ref REF`: the proof of `schema/`, the comparison `schema
-   refresh` ends with;
-3. `install`: a fresh install of HEAD into a new scratch database, as `install` does on
-   production (plan, state tables, lock, verify), with `dump.database_var` set to the
-   scratch database;
-4. `test` on that database, scenarios included (`--timeout` per module, default
-   10m), with what the contracts read taken from `system.query_log`: a query of a
-   consumer reads only its module and its dependencies, and rule `public_tested` runs
-   ([TESTS_FORMAT.md, "Consumer contracts"](TESTS_FORMAT.md#consumer-contracts); needs `SYSTEM FLUSH LOGS` and query
-   logging on the server).
+   refresh` ends with.
+3. `install` of HEAD into a new scratch database, as `install` does on production:
+   plan, state tables, lock, verify. `dump.database_var` is set to the scratch database.
+4. `test` on that database, scenarios included. What the contracts read is taken from
+   `system.query_log`: a query of a consumer reads only its module and its
+   dependencies, and rule `public_tested` runs
+   ([TESTS_FORMAT.md, "Consumer contracts"](TESTS_FORMAT.md#consumer-contracts)). This
+   needs `SYSTEM FLUSH LOGS` and query logging on the server.
 
-A step runs only when the steps before it passed; the later ones are reported as not
-run. The tests run on a proven schema only, so that a failure names its real cause (a
-schema file edited by hand fails `consistency`, not a test). Needs what the steps need: `test_environment: true` (checked before anything
-else), permission to create scratch databases, the git history of `REF`; every scratch
-database is dropped afterwards. The error of the run is the error of the step that did
-not pass: its own (e.g. `sql_failed` for a migration the server refuses in the upgrade
-path, `database_unavailable`), or the verdict of its report (`lint_failed`,
-`inconsistent`, `tests_failed`); its code gives the exit code, 0 when all passed. An error of the server with a known code gets a `hint:` line
-([DESIGN.md, "Check zones"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#check-zones); every command prints it). Text output: `== <step>: ok |
-failed | error | not run` and the output of the step's command, the settings of the
-session not of tier Production after the install, then `all checks passed` or `did not
-pass: <steps>`; json: `{"checks": [{"name", "status", "error", "lint",
-"install": {"plan", "settings"}, "tests", "consistency"}]}` (the report of each step as
-its command prints it in json; empty fields omitted).
+The tests run on a proven schema only, so that a failure names its real cause: a schema
+file edited by hand fails `consistency`, not a test.
+
+**Errors.** The error of the run is the error of the step that did not pass: its own
+(e.g. `sql_failed` for a migration the server refuses in the upgrade path,
+`database_unavailable`), or the verdict of its report (`lint_failed`, `inconsistent`,
+`tests_failed`). Its code gives the exit code; 0 when every step passed. An error of the
+server with a known code gets a `hint:` line, as with every command.
+
+**Output.** Text: `== <step>: ok | failed | error | not run` and the output of the
+step's command; after the install, the settings of the session not of tier Production;
+then `all checks passed` or `did not pass: <steps>`. JSON: `{"checks": [{"name",
+"status", "error", "lint", "install": {"plan", "settings"}, "tests", "consistency"}]}`,
+the report of each step as its command prints it in JSON, empty fields omitted.
 
 ---
 
