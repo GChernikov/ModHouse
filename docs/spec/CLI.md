@@ -123,20 +123,20 @@ modhouse lint --module shop --base-ref origin/main
 
 **Details**
 
-- `--base-ref REF` ([Base revision](#base-revision); default `base_ref` of the
-  configuration): also runs rule `migration_order` against REF (migrations added since
-  REF must be newer than every migration of the same module at REF). A REF without
-  modules (the change that adds the first ones) is an empty project: every module is
-  new.
+It runs the project errors and the rules whose level is not `disabled`
+([MODULE_FORMAT.md](MODULE_FORMAT.md), [RULES.md](RULES.md)). With `--module`, only the
+selected modules and their dependencies.
 
-- Runs the project errors and the rules whose level is not `disabled` ([MODULE_FORMAT.md](MODULE_FORMAT.md),
-  [RULES.md](RULES.md)). A violation of level `warning` is printed with `warning:` before
-  its message and does not fail: exit 2 only for an `error`. The last line counts both:
-  `1 error(s), 2 warning(s) in 3 module(s)`. In JSON every violation has `level`
-  (`error` or `warning`).
-- With `--module`, checks the selected modules and their dependencies only.
-- Deterministic: modules in install order (name as tie-breaker), all violations
-  collected, output sorted by file and line.
+**`--base-ref REF`** ([Base revision](#base-revision); default `base_ref` of the
+configuration) also runs rule `migration_order` against REF: migrations added since REF
+must be newer than every migration of the same module at REF. A REF without modules (the
+change that adds the first ones) is an empty project: every module is new.
+
+**Output.** A violation of level `warning` is printed with `warning:` before its message
+and does not fail: exit 2 only for an `error`. The last line counts both:
+`1 error(s), 2 warning(s) in 3 module(s)`. In JSON every violation has `level` (`error`
+or `warning`). The output is deterministic: modules in install order (name as
+tie-breaker), all violations collected, sorted by file and line.
 
 ---
 
