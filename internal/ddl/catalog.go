@@ -1,6 +1,6 @@
 // Package ddl reads the ClickHouse catalog (objects, dependencies, replicas), collects
 // SHOW CREATE output, turns DDL into canonical DDL for comparison and transforms it into
-// schema files (docs/spec/TESTS_FORMAT.md, "Canonical DDL"; docs/spec/CLI.md, "dump").
+// schema files (docs/spec/TESTS_FORMAT.md, "Canonical DDL"; docs/spec/CLI.md, "schema dump").
 package ddl
 
 import (

@@ -38,7 +38,7 @@ type DumpFile struct {
 }
 
 // Dump generates schema files and schema.lock of a module from the live database
-// (docs/spec/CLI.md, "dump"). It takes the objects of the current database that no
+// (docs/spec/CLI.md, "schema dump"). It takes the objects of the current database that no
 // other module declares (and that start with the module prefix, if it has one),
 // skipping state tables and .inner tables; Objects narrows them further. An object
 // keeps the schema file it has in the module (any folder); a new one goes to the root

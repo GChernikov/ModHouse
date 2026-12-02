@@ -50,7 +50,7 @@ type TransformOptions struct {
 }
 
 // Transform turns SHOW CREATE output into the content of a schema file
-// (docs/spec/CLI.md, "dump", built-in transforms), on the tokens of the DDL by the rules
+// (docs/spec/CLI.md, "schema dump", built-in transforms), on the tokens of the DDL by the rules
 // of Normalise: a qualifier is the database only where it qualifies an object of the
 // database.
 func Transform(raw string, o TransformOptions) string {
