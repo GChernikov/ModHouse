@@ -417,106 +417,120 @@ modhouse install --dry-run   # print the statements only
 
 **Details**
 
-1. The project errors ([RULES.md](RULES.md)) of the selected modules; one → exit 2 before
-   any change. The rules do not run: they never stop a deployment. `plan`, `adopt` and
-   `reapply` check the same.
-2. Variables of the selected modules are checked against `vars`.
-3. Mode detection. No state tables but `schema/` objects exist:
-   - with `adopt.auto: true` ([CONFIG.md](CONFIG.md)) → **auto-adopt**: preconditions, then as
-     `adopt`, then continue with step 5 (lets a deployment via container entrypoint
-     take over a database without a manual step);
-   - otherwise unmanaged-schema guard → exit 2, suggests `adopt`.
-4. **Preflight**, when the plan is not empty and not `--dry-run`, before the
-   lock and anything else is applied; every problem is listed, exit 1:
-   - ClickHouse Cloud (`cloud_mode = 1`) is refused, and so are a database with engine
-     `Replicated` outside `topology.mode: replicated` and that mode on a database of
-     another engine;
-   - in replicated mode ([CONFIG.md, "Replicated mode"](CONFIG.md#replicated-mode)): a refreshable view without
-     `APPEND` in a database of more than one shard (`system.clusters`, the cluster named
-     after the database), a refreshable view when Keeper lacks the feature flag
-     `create_if_not_exists` (`system.zookeeper_connection.enabled_feature_flags`), a
-     `Replicated*MergeTree` with Keeper arguments while
-     `database_replicated_allow_replicated_engine_arguments` is 0 (unless
-     `connection.settings` set it); tables of an engine that does not replicate
-     (`system.table_engines`: a sorting key, no replication) are the warning
-     `engine_not_replicated`; a read of every replica skips an unreachable one;
-   - every macro the run needs exists on every replica (`clusterAllReplicas(<cluster>,
-     system.macros)`; on the server in single topology): macros in string arguments of
-     `ENGINE = …(…)` and in `ON CLUSTER` of the statements to run, and in the state
-     engine; `{database}`, `{table}`, `{uuid}` are filled in by the server;
-   - when a `CREATE` to run has a `Replicated*MergeTree` without its Keeper path and
-     replica name, `default_replica_path` and `default_replica_name` are equal on every
-     replica (`clusterAllReplicas(<cluster>, system.server_settings)`), and their macros
-     are checked as above;
-   - grants, with `CHECK GRANT` (skipped on a server without it): `CREATE TABLE`,
-     `SELECT`, `INSERT` on the state tables, `CREATE TABLE`, `SELECT`, `INSERT`,
-     `ALTER UPDATE`, `ALTER DELETE` on the lock table (when locking), and per statement
-     to run `CREATE TABLE | VIEW | DICTIONARY`, `DROP …` and `INSERT` on its object.
-     `ALTER` is not checked (its privileges are per action);
-   - objects of other databases referenced by the modules to bootstrap
-     (`schema.lock`, `after: {db.name: …}`) exist.
+**Steps,** in this order:
 
-   Before that, every operation with a database reads the facts of the server once:
-   version (a server older than the oldest supported release, 25.5, is refused with
-   exit 1; a release outside the tested matrix is logged as a warning), database engine, the settings it knows, `cloud_mode`; in cluster topology
-   also `system.macros` (to expand macros in `topology.cluster`, anywhere in the name)
-   and `system.clusters`: a cluster that does not exist fails with exit 1. A module
-   whose `schema.lock` was written by another major version of ClickHouse is logged as
-   a warning. A user
-   without access to those tables gets the error with the grants to add. `rollback`
-   and `reapply` run the same preflight on the statements they execute.
+1. **Project errors** ([RULES.md](RULES.md)) of the selected modules: one stops the run
+   before any change (exit 2). The rules do not run: they never stop a deployment.
+   `plan`, `adopt` and `reapply` check the same.
+2. **Variables** of the selected modules are checked against `vars`.
+3. **Mode.** When the database has no state tables but objects of `schema/` exist:
+   - with `adopt.auto: true` ([CONFIG.md](CONFIG.md)), **auto-adopt**: the
+     preconditions, then as `adopt`, then on to step 5. A deployment through a container
+     entrypoint takes a database over without a manual step;
+   - otherwise the run stops (exit 2) and suggests `adopt`.
+4. **Preflight**, when the plan is not empty and not `--dry-run`, before the lock and
+   before anything is applied. Every problem is listed; exit 1. It refuses:
+   - ClickHouse Cloud (`cloud_mode = 1`); a database with engine `Replicated` outside
+     `topology.mode: replicated`; that mode on a database of another engine;
+   - in replicated mode ([CONFIG.md, "Replicated mode"](CONFIG.md#replicated-mode)):
+     a refreshable view without `APPEND` in a database of more than one shard
+     (`system.clusters`, the cluster named after the database); a refreshable view when
+     Keeper lacks the feature flag `create_if_not_exists`
+     (`system.zookeeper_connection.enabled_feature_flags`); a `Replicated*MergeTree`
+     with Keeper arguments while `database_replicated_allow_replicated_engine_arguments`
+     is 0, unless `connection.settings` sets it. Tables of an engine that does not
+     replicate (`system.table_engines`: a sorting key, no replication) are only the
+     warning `engine_not_replicated`. A read of every replica skips an unreachable one;
+   - a macro the run needs that is missing on a replica (`clusterAllReplicas(<cluster>,
+     system.macros)`; the server itself in single topology). Checked are the macros in
+     the string arguments of `ENGINE = …(…)` and in `ON CLUSTER` of the statements to
+     run, and in the state engine; the server fills in `{database}`, `{table}` and
+     `{uuid}`;
+   - when a `CREATE` to run has a `Replicated*MergeTree` without its Keeper path and
+     replica name: `default_replica_path` or `default_replica_name` that differ between
+     replicas (`clusterAllReplicas(<cluster>, system.server_settings)`); their macros are
+     checked as above;
+   - missing grants, by `CHECK GRANT` (skipped on a server without it): `CREATE TABLE`,
+     `SELECT`, `INSERT` on the state tables; `CREATE TABLE`, `SELECT`, `INSERT`,
+     `ALTER UPDATE`, `ALTER DELETE` on the lock table, when locking; for each statement
+     to run, `CREATE TABLE | VIEW | DICTIONARY`, `DROP …` or `INSERT` on its object.
+     `ALTER` is not checked: its privileges are per action;
+   - a missing object of another database that a module to bootstrap references
+     (`schema.lock`, `after: {db.name: …}`).
+
+   `rollback` and `reapply` run the same preflight on the statements they execute.
+
+   **The facts of the server** are read once, before that, by every operation with a
+   database: the version, the database engine, the settings the server knows,
+   `cloud_mode`; in cluster topology also `system.macros` (to expand macros anywhere in
+   the name of `topology.cluster`) and `system.clusters`. A server older than the oldest
+   supported release, 25.5, is refused (exit 1); a release outside the tested matrix is
+   a warning. A cluster that does not exist fails (exit 1). A module whose `schema.lock`
+   was written by another major version of ClickHouse is a warning. A user without
+   access to those tables gets an error that names the grants to add.
 5. **Before any change**, every object that already exists in a module to bootstrap
    (one with schema files, on a managed database) is compared with its `schema.lock`
-   entry, as `adopt` does: a difference → exit 2 with the diff, because the bootstrap
-   records the migrations without running them. When the journal holds an installed
-   module that has no files, the error names it as a likely rename. A fresh database has
-   nothing to compare; what an interrupted bootstrap created matches the lock; a module
-   removed on purpose stops nothing.
+   entry, as `adopt` does. A difference stops the run with the diff (exit 2): the
+   bootstrap records the migrations without running them. When the journal holds an
+   installed module that has no files, the error names it as a likely rename. A fresh
+   database has nothing to compare; what an interrupted bootstrap created matches the
+   lock; a module removed on purpose stops nothing.
 
-   Per module in order: bootstrap (not installed): its passive objects and triggers in
-   the order of `schema.lock` (by levels of the graph, `install.parallel` at a time:
-   [DESIGN.md, "Order"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#order)), its migrations recorded; or apply pending migrations
-   (installed). Then **the tail** of the run: the initiators of the bootstrapped modules
-   and what references them; then the bootstrapped modules are
-   recorded installed ([MODULE_FORMAT.md, "Order of a fresh install"](MODULE_FORMAT.md)). A run that fails
-   before leaves them not installed, and a re-run completes them. A pending migration older than the
-   latest applied one of the same module → exit 2, unless `--allow-out-of-order`
-   (dev databases only). An applied migration whose statements changed → exit 2 (fix
-   with `reapply` where rollback is allowed, otherwise with a new migration); a cosmetic
-   edit (comments, whitespace, the markers) is not a change.
-6. **Auto-verify** after applying, unless `--no-verify`: also after a run that had
-   nothing to apply (it is one catalog query and catches objects dropped by hand);
-   a failure is exit 2 after the plan was applied. In cluster topology it reads
-   `clusterAllReplicas(<cluster>, system.tables)`, so the user needs the privileges for
-   that table function and every replica must be reachable.
+   **Then, per module in order:**
+   - not installed: **bootstrap** — its passive objects and triggers in the order of
+     `schema.lock`, by levels of the graph, `install.parallel` at a time
+     ([DESIGN.md, "Order"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#order)),
+     and its migrations recorded as applied;
+   - installed: its pending migrations are applied.
 
-- `--to VERSION`: the pending migrations of the selected modules (dependencies included)
-  with a version up to and including VERSION, in the usual order; the later ones stay
-  pending and are not out of order (staged rollouts from one release, bisecting a
-  failure, rehearsals of a takeover). Versions are unique in the project, and with
-  timestamps as versions this is the history of every module as of VERSION; `--module` narrows it. It only goes
-  forward: on a stand, `rollback --to` goes back. Refused before any change:
-  - VERSION is no migration of a selected module (`usage`);
-  - `target_refused`: the database is not managed (a first install, and an adopt,
-    install the last version of the schema), a selected module is not installed (the
-    error names the installed ones for `--module`), or VERSION and a newer version of
-    its module are applied (the database is past the target).
+   **The tail** of the run follows: the initiators of the bootstrapped modules and what
+   references them; then the bootstrapped modules are recorded installed
+   ([MODULE_FORMAT.md, "Order of a fresh install"](MODULE_FORMAT.md)). A run that fails
+   before that leaves them not installed, and a re-run completes them.
 
-  A target already reached is a no-op. When migrations after VERSION stay pending, the
-  verification checks where the present objects are but not that every object exists
-  (those migrations may create the missing ones; where an object should be is taken
-  from its schema file, as written for the last version: [research/GUESSES.md](https://github.com/gchernikov/modhouse/blob/main/docs/research/GUESSES.md)); the
-  result says so (`partly_verified`, JSON `partly_verified: true`). The plan has `to`
-  and, per module, `after_target`: the pending migrations left; the text says `after
-  VERSION: <n> migration(s) stay pending`.
-- `--dry-run`: print the statements that would be executed; nothing is executed or
-  recorded. The values of variables are printed as their placeholders
-  ([MODULE_FORMAT.md, "SQL file processing"](MODULE_FORMAT.md#sql-file-processing)); `--show-values` prints the values. The same
-  holds for `rollback` and `reapply`.
-- Lock (`lock.enabled`, default `true`: KeeperMap on a cluster, generations of a
-  table on a single server; `--no-lock` skips it for one run): protocol in
-  [STATE_TABLES.md](STATE_TABLES.md). A run that waited for the lock
-  re-plans and exits 0 when nothing is left.
+   A pending migration older than the latest applied one of its module stops the run
+   (exit 2), unless `--allow-out-of-order` (development databases only). So does an
+   applied migration whose statements changed (exit 2): fix it with `reapply` where
+   rollback is allowed, otherwise with a new migration. A cosmetic edit (comments,
+   whitespace, the markers) is not a change.
+6. **Verification** after applying, unless `--no-verify`, also after a run that had
+   nothing to apply: it is one catalog query and catches objects dropped by hand. A
+   failure exits 2, after the plan was applied. In cluster topology it reads
+   `clusterAllReplicas(<cluster>, system.tables)`: the user needs the privileges for that
+   table function, and every replica must be reachable.
+
+**`--to VERSION`** applies the pending migrations of the selected modules (dependencies
+included) up to and including VERSION, in the usual order; the later ones stay pending
+and are not out of order. It serves staged rollouts from one release, bisecting a
+failure and rehearsals of a takeover. Versions are unique in the project; with
+timestamps as versions, this is the history of every module as of VERSION, and
+`--module` narrows it. It only goes forward: on a staging database, `rollback --to`
+goes back. Refused before any change:
+
+- VERSION is no migration of a selected module (`usage`);
+- `target_refused`: the database is not managed (a first install and an adopt install
+  the last version of the schema); a selected module is not installed (for `--module`,
+  the error names the installed ones); or VERSION and a newer version of its module are
+  applied (the database is past the target).
+
+A target already reached is a no-op. While migrations after VERSION stay pending, the
+verification checks where the present objects are, but not that every object exists:
+those migrations may create the missing ones. Where an object should be is taken from
+its schema file, as written for the last version
+([research/GUESSES.md](https://github.com/gchernikov/modhouse/blob/main/docs/research/GUESSES.md)).
+The result says so: `partly_verified`, JSON `partly_verified: true`. The plan has `to`
+and, per module, `after_target` (the pending migrations left); the text says
+`after VERSION: <n> migration(s) stay pending`.
+
+**`--dry-run`** prints the statements that would be executed; nothing is executed or
+recorded. The values of variables are printed as their placeholders
+([MODULE_FORMAT.md, "SQL file processing"](MODULE_FORMAT.md#sql-file-processing));
+`--show-values` prints the values. The same holds for `rollback` and `reapply`.
+
+**The lock** (`lock.enabled`, default `true`) is KeeperMap on a cluster and generations
+of a table on a single server; `--no-lock` skips it for one run. Its protocol is in
+[STATE_TABLES.md](STATE_TABLES.md). A run that waited for the lock plans again and exits
+0 when nothing is left.
 
 ---
 
