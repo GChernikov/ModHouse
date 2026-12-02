@@ -250,27 +250,35 @@ modhouse check consistency --isolated --module shop
 
 **Details**
 
-`schema(REF) + migrations(HEAD) == schema(HEAD)`, reported per module ([TESTS_FORMAT.md](TESTS_FORMAT.md)):
-by default one pair of scratch databases holds the selected modules with their
-dependencies; `--isolated` checks every selected module in a pair of its own with only
-its dependencies (slower), `--parallel` modules at the same time (default 4). Needs
-the git history of `REF` (CI: full clone), permission to create scratch databases and
-`test_environment: true`; scratch databases are dropped afterwards; no ModHouse state of
-the connected database is read or required. Also fails when `schema.lock` of a module does
-not match a fresh install of its `schema/`, or is missing for a module with `schema/`.
-An object that differs whose schema file changed since `REF` gets one more problem:
-the file does not create what the migrations give, so it was edited without a
-migration (`schema/` is written by `schema refresh`: change the object with a
-migration and run `schema refresh`, or revert the edit; json `edited`, object → file).
-The tests of the new migrations (`tests/migrations/<version>/`, [TESTS_FORMAT.md](TESTS_FORMAT.md)) run on
-the upgrade path; they need `connection.http_url`, and `--update` writes their results
-as `test --update` does (`modhouse check` has no such flag).
-Differences → exit 2 (`inconsistent`); otherwise a failed test of a migration → exit 2
-(`tests_failed`). Text output: `<module>: consistent (N object(s)[, M case(s) of tests
-of migrations passed])` or the list of problems per module, `wrote <path>` per file of
-`--update`; json: `{"unchanged", "modules": [{"name", "diff", "schema_lock", "tests"}],
-"updated"}` (`diff` as in `diff --format json`, upgrade path = source, fresh install =
-target; `tests` as the cases of `test`).
+It checks `schema(REF) + migrations(HEAD) == schema(HEAD)`, reported per module
+([TESTS_FORMAT.md](TESTS_FORMAT.md)). By default one pair of scratch databases holds
+the selected modules with their dependencies; `--isolated` checks every selected module
+in a pair of its own with only its dependencies (slower), `--parallel` modules at the
+same time (default 4). In CI the history of `REF` needs a full clone. No ModHouse state
+of the connected database is read or required.
+
+**It also fails when:**
+
+- `schema.lock` of a module does not match a fresh install of its `schema/`, or is
+  missing for a module with `schema/`;
+- an object differs and its schema file changed since `REF`. This is one more problem:
+  the file does not create what the migrations give, so it was edited without a
+  migration. `schema/` is written by `schema refresh`: change the object with a
+  migration and run `schema refresh`, or revert the edit. JSON `edited`, object → file.
+
+**Tests of the new migrations** (`tests/migrations/<version>/`,
+[TESTS_FORMAT.md](TESTS_FORMAT.md)) run on the upgrade path. They need
+`connection.http_url`; `--update` writes their results as `test --update` does
+(`modhouse check` has no such flag).
+
+**Exit:** differences exit 2 (`inconsistent`); otherwise a failed test of a migration
+exits 2 (`tests_failed`).
+
+**Output.** Text: `<module>: consistent (N object(s)[, M case(s) of tests of migrations passed])`
+or the list of problems per module, and `wrote <path>` per file of `--update`. JSON:
+`{"unchanged", "modules": [{"name", "diff", "schema_lock", "tests"}], "updated"}`, with
+`diff` as in `diff --format json` (upgrade path = source, fresh install = target) and
+`tests` as the cases of `test`.
 
 ---
 
