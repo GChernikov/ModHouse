@@ -16,7 +16,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/server"
 )
 
-// Exit codes of the CLI (docs/spec/CLI.md).
+// Exit codes of the CLI (docs/spec/OUTPUT.md).
 const (
 	ExitCodeOK       = 0
 	ExitCodeError    = 1
@@ -41,7 +41,7 @@ type settings struct {
 	stderr io.Writer
 }
 
-// Execute runs the command of args, prints its outcome (docs/spec/CLI.md, "Output") and
+// Execute runs the command of args, prints its outcome (docs/spec/OUTPUT.md, "Output") and
 // returns the exit code, which follows from the code of the error (exitCode).
 func Execute(ctx context.Context, args []string, opts ...Option) int {
 	root, a := newRoot(opts...) //nolint:contextcheck // the commands take ctx from ExecuteContextC

@@ -64,7 +64,7 @@ const downDSN = "clickhouse://127.0.0.1:1/x?dial_timeout=1s"
 
 // TestCommands: every command of the binary crossed with the outcomes success, findings,
 // a refusal, an SQL failure, bad usage, a bad config and an unavailable server, in both
-// formats, on a real ClickHouse (docs/spec/CLI.md, "Output"). With --format json stdout
+// formats, on a real ClickHouse (docs/spec/OUTPUT.md, "Output"). With --format json stdout
 // is one document whose paths are those of the golden file, the report the same
 // document, every line of stderr with --log-format json a record; with --format text
 // the same exit code and the error on stderr.

@@ -41,7 +41,7 @@ var results = map[string]any{
 	"check consistency": check.ConsistencyReport{},
 }
 
-// TestDocumentShape pins the JSON document of every command (docs/spec/CLI.md,
+// TestDocumentShape pins the JSON document of every command (docs/spec/OUTPUT.md,
 // "Output"): its paths and their JSON types, from the Go types, in
 // testdata/document.golden. A change of it is a change of the format: an addition, or
 // format_version incremented. The e2e test TestCommands checks the documents of the
@@ -66,7 +66,7 @@ func TestDocumentShape(t *testing.T) {
 	}
 
 	var b strings.Builder
-	b.WriteString("# The JSON document of every command (docs/spec/CLI.md, \"Output\"): a path, its JSON\n" +
+	b.WriteString("# The JSON document of every command (docs/spec/OUTPUT.md, \"Output\"): a path, its JSON\n" +
 		"# type, omitempty when an empty value is left out; [] an item of an array, {} a value of\n" +
 		"# an object of any keys. From the Go types: go test ./internal/cli -run TestDocumentShape -update\n")
 	section(&b, "document", reflect.TypeFor[document](), "")

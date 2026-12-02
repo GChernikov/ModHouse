@@ -94,7 +94,7 @@ type InstallReport struct {
 	Settings []string `json:"settings,omitempty"`
 }
 
-// The verdicts of the steps that fail by their report (docs/spec/CLI.md, "Error codes"):
+// The verdicts of the steps that fail by their report (docs/spec/OUTPUT.md, "Error codes"):
 // the error of modhouse check and of the command of the step.
 var (
 	ErrLintFailed   = errcode.New("lint_failed", "lint found errors")

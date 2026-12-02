@@ -29,7 +29,7 @@ All state tables live in the connection database. Names are configurable
   replica sees every quorum write.
 - Every statement ModHouse sends (state writes and DDL, user SQL) carries
   `log_comment = {"tool":"modhouse","database":"<db>","run":"<run_id>"[,"file":"<path>"[,"section":"up|down"],"statement":<n>]}`:
-  the run (`run_id` of the JSON document, [CLI.md](CLI.md)) and, for user SQL, the file, the
+  the run (`run_id` of the JSON document, [OUTPUT.md](OUTPUT.md#output)) and, for user SQL, the file, the
   section of a migration (none for a schema file) and the number of the statement in
   it, from 1. It shows in `system.query_log` of every host that ran the statement and
   in the queue of distributed DDL (below), which is how a failed run is read back from
@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS modhouse_versions ON CLUSTER '{cluster}'   -- ON CLUS
                                              -- its names in the previous migrator, separated by
                                              -- spaces; NULL without one
     run_id       String                      -- the run that wrote the event: run_id of the JSON document
-                                             -- (CLI.md) and of the marker of its statements; '' for an
+                                             -- (OUTPUT.md) and of the marker of its statements; '' for an
                                              -- event written before the column
 )
 ENGINE = ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/modhouse_versions', '{replica}')  -- single: MergeTree
@@ -181,7 +181,7 @@ Derived state (what all commands use):
   lost the lock writes nothing to the journal, which the run that took the lock over
   holds (the event is still a step of its report); the migration is still pending and
   is re-run from its first statement (idempotency as above); the error of the run has
-  the code `outcome_unknown` ([CLI.md](CLI.md)). The statements of a file run on a connection of
+  the code `outcome_unknown` ([OUTPUT.md](OUTPUT.md#error-codes)). The statements of a file run on a connection of
   their own, so a statement whose connection broke after it was sent is never sent
   again within the run (from the pool, database/sql would resend it on another
   connection: clickhouse-go answers `driver.ErrBadConn` for a broken connection); (2) an

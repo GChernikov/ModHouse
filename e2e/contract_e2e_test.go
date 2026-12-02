@@ -22,7 +22,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/chtest"
 )
 
-// contractDoc is the part of the JSON document a wrapper reads (docs/spec/CLI.md,
+// contractDoc is the part of the JSON document a wrapper reads (docs/spec/OUTPUT.md,
 // "Output").
 type contractDoc struct {
 	OK    bool `json:"ok"`
@@ -132,7 +132,7 @@ func (c *contract) expect(exit int, code, dsn string, args ...string) contractDo
 // TestContract: the codes of the JSON document beyond the outcomes of TestCommands, on a
 // real ClickHouse: credentials the server refuses, the place of a failed statement, the
 // order of migrations, the connection cut in the middle of a migration, applied versions
-// without a file, the lock held by another run (docs/spec/CLI.md, "Error codes").
+// without a file, the lock held by another run (docs/spec/OUTPUT.md, "Error codes").
 func TestContract(t *testing.T) {
 	c := newContract(t)
 	dsn := c.env.DSN

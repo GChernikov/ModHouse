@@ -11,7 +11,7 @@ import (
 	mhproject "github.com/gchernikov/modhouse/internal/project"
 )
 
-// The code of each refusal is part of the JSON contract (docs/spec/CLI.md, "Codes"),
+// The code of each refusal is part of the JSON contract (docs/spec/OUTPUT.md, "Error codes"),
 // and its message names what it refuses: the refusals no test of a run reaches.
 func TestRefusals(t *testing.T) {
 	for _, tc := range []struct {

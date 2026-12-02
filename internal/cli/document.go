@@ -20,7 +20,7 @@ import (
 // increments it.
 const formatVersion = 1
 
-// document is the outcome of a command in JSON (docs/spec/CLI.md, "Output"): one per
+// document is the outcome of a command in JSON (docs/spec/OUTPUT.md, "Output"): one per
 // run, for every outcome.
 type document struct {
 	FormatVersion int               `json:"format_version"`

@@ -1798,6 +1798,18 @@ what consumers need; both depend on the contract the consumer declares).
     adoption, another migrator); one page width for the header, the page and the
     footer. The header of the site lost Get started (Docs and GitHub, as the layout);
     the page stays first in the navigation. FAQ: ModHouse alongside Airflow.
+  - **The reference of the commands (the owner, 2026-12-02; decided after three review
+    iterations):** the page of the commands began with 200 lines of output and codes, and
+    each command with its algorithm. The plan, a commit per step: (1) the JSON document,
+    the error, warning and exit codes to `spec/OUTPUT.md` (done); (2) an overview of the
+    commands by task and a card per command — its purpose in one line, the synopsis, what
+    it changes, what it needs, an example, a table of flags, then the details as they
+    were — first three cards (`install`, `check`, `status`) for the owner to see, then
+    the rest, with tests that the overview lists every command and that the examples
+    parse; (3) the mechanics of `schema refresh` to a page of their own; (4) the `Short`
+    of every command equal to the first line of its card, by a test. Later, a command at
+    a time: the wording of the details. The landing keeps its links (the headings of the
+    commands stay).
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh
     install, tests; commands with `--base-ref main`);

@@ -40,6 +40,7 @@ nav = [
   { "Rules" = "spec/RULES.md" },
   { "Reference" = [
     { "Commands" = "spec/CLI.md" },
+    { "Output and exit codes" = "spec/OUTPUT.md" },
     { "Configuration reference" = "spec/CONFIG.md" },
     { "Module format" = "spec/MODULE_FORMAT.md" },
     { "Tests format" = "spec/TESTS_FORMAT.md" },

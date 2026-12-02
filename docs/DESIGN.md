@@ -700,7 +700,7 @@ cmd/modhouse/            main.go: cli.Execute(ctx, os.Args[1:])
 
 internal/
   cli/                  the root cobra command, all commands, the document of the
-                        outcome (CLI.md, "Output"), exit codes
+                        outcome (OUTPUT.md), exit codes
   errcode/              the codes of errors and their registry (finding or error)
   config/               modhouse.yaml loading, env expansion, conversion to engine options,
                         the scratch databases of the project (ScratchDatabases)

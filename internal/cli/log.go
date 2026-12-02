@@ -80,7 +80,7 @@ func (a *app) initLogger(w io.Writer) error {
 	return nil
 }
 
-// message is an entry of messages of the document (docs/spec/CLI.md, "Output").
+// message is an entry of messages of the document (docs/spec/OUTPUT.md, "Output").
 type message struct {
 	Level   string `json:"level"`
 	Code    string `json:"code"`

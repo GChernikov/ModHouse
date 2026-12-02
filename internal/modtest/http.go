@@ -61,7 +61,7 @@ type serverError struct {
 
 func (e *serverError) Error() string { return e.Message }
 
-// Code is the code of the error for a program (docs/spec/CLI.md, "Error codes").
+// Code is the code of the error for a program (docs/spec/OUTPUT.md, "Error codes").
 func (e *serverError) Code() string { return "sql_failed" }
 
 // text runs query in database and returns its result as CSVWithNames.

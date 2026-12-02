@@ -1,4 +1,4 @@
-// Package errcode gives the errors of modhouse stable codes (docs/spec/CLI.md, "Error
+// Package errcode gives the errors of modhouse stable codes (docs/spec/OUTPUT.md, "Error
 // codes"): a program that runs modhouse tells the causes apart by the code alone, and the
 // exit code follows from it. A sentinel error is created with New; an error type has a
 // method Code; the registry Codes lists every code and whether it is a finding.
@@ -86,7 +86,7 @@ func Codes() []string { return slices.Sorted(maps.Keys(codes)) }
 func WarningCodes() []string { return slices.Sorted(maps.Keys(warnings)) }
 
 // Warning logs a warning of the run with its code (one of WarningCodes): the document of
-// the run lists it in messages whatever the level of the log (docs/spec/CLI.md).
+// the run lists it in messages whatever the level of the log (docs/spec/OUTPUT.md).
 func Warning(ctx context.Context, log *slog.Logger, code, msg string, args ...any) {
 	log.WarnContext(ctx, msg, append([]any{"code", code}, args...)...) //nolint:forbidigo // the one place
 }

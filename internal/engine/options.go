@@ -217,7 +217,7 @@ func WithAllowRollback(allow bool) Option { return func(o *options) { o.allowRol
 func WithRunID(id string) Option { return func(o *options) { o.runID = id } }
 
 // WithSteps calls fn with every journal event the Engine records, also one whose write
-// fails: the steps of the run (docs/spec/CLI.md, "Output"). Not for scratch databases.
+// fails: the steps of the run (docs/spec/OUTPUT.md, "Output"). Not for scratch databases.
 func WithSteps(fn func(RunStep)) Option { return func(o *options) { o.steps = fn } }
 
 // recorded is the state.Config.Recorded of the steps, nil without WithSteps.

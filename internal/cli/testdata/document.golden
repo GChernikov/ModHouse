@@ -1,4 +1,4 @@
-# The JSON document of every command (docs/spec/CLI.md, "Output"): a path, its JSON
+# The JSON document of every command (docs/spec/OUTPUT.md, "Output"): a path, its JSON
 # type, omitempty when an empty value is left out; [] an item of an array, {} a value of
 # an object of any keys. From the Go types: go test ./internal/cli -run TestDocumentShape -update
 

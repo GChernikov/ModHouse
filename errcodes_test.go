@@ -48,7 +48,7 @@ func errorFiles(t *testing.T) map[string][]*ast.File {
 }
 
 // TestErrorCodes: every error of the binary has a code of the registry of errcode, so a
-// program tells the causes apart by the code alone (docs/spec/CLI.md, "Error codes"). An
+// program tells the causes apart by the code alone (docs/spec/OUTPUT.md, "Error codes"). An
 // error type has a method Code, or Unwrap (a wrapper passes the code of its cause); a
 // sentinel is made by errcode.New, not errors.New; every code is in the registry, every
 // code of the registry is used, and the table of the spec lists exactly the registry.
@@ -95,7 +95,7 @@ func TestErrorCodes(t *testing.T) {
 		}
 	}
 	if spec := specCodes(t, "Error codes"); !slices.Equal(spec, registry) {
-		t.Errorf("the table of codes in docs/spec/CLI.md:\n%v\nthe registry:\n%v", spec, registry)
+		t.Errorf("the table of codes in docs/spec/OUTPUT.md:\n%v\nthe registry:\n%v", spec, registry)
 	}
 	// A warning of the log goes through errcode.Warning; one of a result is a literal of
 	// its projection (cli).
@@ -111,7 +111,7 @@ func TestErrorCodes(t *testing.T) {
 		}
 	}
 	if spec := specCodes(t, "Warning codes"); !slices.Equal(spec, warnings) {
-		t.Errorf("the table of warning codes in docs/spec/CLI.md:\n%v\nthe registry:\n%v", spec, warnings)
+		t.Errorf("the table of warning codes in docs/spec/OUTPUT.md:\n%v\nthe registry:\n%v", spec, warnings)
 	}
 }
 
@@ -220,16 +220,16 @@ func receiverType(d *ast.FuncDecl) string {
 	return ""
 }
 
-// specCodes are the codes of the table of a section of docs/spec/CLI.md.
+// specCodes are the codes of the table of a section of docs/spec/OUTPUT.md.
 func specCodes(t *testing.T, title string) []string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("docs", "spec", "CLI.md"))
+	data, err := os.ReadFile(filepath.Join("docs", "spec", "OUTPUT.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, section, ok := strings.Cut(string(data), "\n### "+title+"\n")
 	if !ok {
-		t.Fatalf("docs/spec/CLI.md has no section ### %s", title)
+		t.Fatalf("docs/spec/OUTPUT.md has no section ### %s", title)
 	}
 	section, _, _ = strings.Cut(section, "\n#")
 	codes := make(map[string]bool)

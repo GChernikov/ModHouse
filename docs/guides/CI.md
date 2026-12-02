@@ -73,7 +73,7 @@ files is the path of `modules/` from the root of the repository.
 
 ### Findings on the lines of a change
 
-ModHouse writes text and a JSON document ([CLI.md, "Output"](../spec/CLI.md#output)); `--report json=PATH` writes
+ModHouse writes text and a JSON document ([Output](../spec/OUTPUT.md#output)); `--report json=PATH` writes
 the document on a failure too. Its `messages` carry the level, code, file and line of
 every finding, which `jq` turns into the formats a CI shows on the lines of a change:
 [`ci/codequality.jq`](https://github.com/gchernikov/modhouse/blob/main/examples/starter/ci/codequality.jq)
@@ -126,4 +126,4 @@ write a migration that is safe on a live database:
 [Migration playbook](MIGRATION_PLAYBOOK.md).
 
 `--format json` gives one machine-readable document for every command and outcome
-([CLI](../spec/CLI.md#output)).
+([Output](../spec/OUTPUT.md#output)).

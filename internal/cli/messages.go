@@ -13,7 +13,7 @@ import (
 )
 
 // reportMessages projects the findings of the result of a command into messages
-// (docs/spec/CLI.md, "Output"): the only code that knows the reports, so the renderers
+// (docs/spec/OUTPUT.md, "Output"): the only code that knows the reports, so the renderers
 // of the document know messages only. A fact of a result is never logged as well.
 func reportMessages(result any) []message {
 	switch r := result.(type) {

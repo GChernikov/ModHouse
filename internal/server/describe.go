@@ -13,7 +13,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
-// ErrorInfo is an error as a program reads it (docs/spec/CLI.md, "Error codes"): its
+// ErrorInfo is an error as a program reads it (docs/spec/OUTPUT.md, "Error codes"): its
 // code, its text, the hint of the code of the server, and where it happened.
 type ErrorInfo struct {
 	Code    string `json:"code"`
