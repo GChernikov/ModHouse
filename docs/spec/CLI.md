@@ -313,31 +313,35 @@ modhouse test --no-scenarios   # after a production deployment: reads only
 
 **Details**
 
-Smoke, contracts (by object and the queries of consumers), scenarios, module dependencies. Runs against the connected database (modules must be installed).
-`--timeout`: per module, default 10m. Smoke and contracts run for every selected module,
-with or without scenarios. `test` reads no ModHouse state: the schema may have been
-installed by `modhouse install` or by any other means.
+It runs smoke, contracts (by object and the queries of consumers), scenarios and module
+dependencies against the connected database; the modules must be installed. Smoke and
+contracts run for every selected module, with or without scenarios. `test` reads no
+ModHouse state: the schema may have been installed by `modhouse install` or by any other
+means. `--timeout` is per module, default 10m.
 
-**Safety:** scenarios truncate the non-empty MergeTree tables declared by every module of
-the project ([TESTS_FORMAT.md, "Lifecycle"](TESTS_FORMAT.md#lifecycle-per-scenario)) and load data. Unless
-`test_environment: true` ([CONFIG.md](CONFIG.md)), `test` refuses before touching anything (exit 1)
-when a selected module has scenarios; the setting is a statement of whoever configures
-the environment, which ModHouse cannot check. `--no-scenarios` runs only the checks
-that read (smoke, contracts, module dependencies), e.g. after a production
-deployment. Scenarios run over `connection.http_url`; without it `test` refuses
-the same way (`config_invalid`).
+**Safety.** Scenarios truncate the non-empty MergeTree tables declared by every module
+of the project ([TESTS_FORMAT.md, "Lifecycle"](TESTS_FORMAT.md#lifecycle-per-scenario))
+and load data. Unless `test_environment: true` ([CONFIG.md](CONFIG.md)), `test` refuses
+before touching anything (exit 1) when a selected module has scenarios. The setting is
+a statement of whoever configures the environment, which ModHouse cannot check.
+`--no-scenarios` runs only the checks that read (smoke, contracts, module
+dependencies), e.g. after a production deployment. Scenarios run over
+`connection.http_url`; without it `test` refuses the same way (`config_invalid`).
 
-`--update` writes the result of each query of `expect/` without an `.error` into its
-`.csv`, each run twice and an unstable result refused ([TESTS_FORMAT.md](TESTS_FORMAT.md), "modhouse test
---update"); text output lists `wrote <path>` for each file written. Updated snapshots stay within `modules_dir`.
-Failures → exit 2.
+**`--update`** writes the result of each query of `expect/` without an `.error` into its
+`.csv`; each query runs twice, and an unstable result is refused
+([TESTS_FORMAT.md](TESTS_FORMAT.md), "modhouse test --update"). The text output lists
+`wrote <path>` for each file written. Updated snapshots stay within `modules_dir`.
 
-Output: text prints every failed case (`FAIL <module>/<case>` and the failure) and
+**Exit.** Failures exit 2; skipped cases do not fail the run. Bad test files, no
+connection and the scenario guard are errors (exit 1); the report printed up to that
+point is kept.
+
+**Output.** Text prints every failed case (`FAIL <module>/<case>` and the failure),
 every skipped case (`SKIP <module>/<case>` and the reason),
-`<module>: N passed, M failed[, K skipped]` per module and a total; json is the report
-`{"modules": [{"name", "cases": [{"name", "failure", "skipped"}]}], "updated": [path]}`
-(`failure`, `skipped` and `updated` omitted when empty). Skipped cases do not fail the run. Bad test files, no connection and the scenario guard are errors
-(exit 1); the report printed up to that point is kept.
+`<module>: N passed, M failed[, K skipped]` per module and a total. JSON is the report
+`{"modules": [{"name", "cases": [{"name", "failure", "skipped"}]}], "updated": [path]}`;
+`failure`, `skipped` and `updated` are omitted when empty.
 
 ---
 
