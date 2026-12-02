@@ -157,9 +157,8 @@ func stopMerges(t *testing.T, env chtest.Env, db *sql.DB, g *ddl.Graph) {
 
 // fixtures generates the rows of the roots. Every row takes one of dateAnchors as its
 // slot: its dates are near that point of time and the other columns of the partition
-// key take one of len(dateAnchors) generated values, so an insert writes a few parts
-// per table (a part per partition: hundreds of them made an insert into a replicated
-// table take seconds), and the slots are the cases worth having.
+// key take one of len(dateAnchors) generated values. Limiting partitions keeps
+// inserts into replicated tables fast. Each write to a partition can create a part.
 type fixtures struct {
 	g     *ddl.Graph
 	types map[string]bool // the types generateRandom can generate
@@ -197,8 +196,7 @@ const slotColumn = "_modhouse_slot"
 // seed of the name of the table, one insert of one thread (the blocks the MVs see are
 // the same). Both databases must take the rows or both refuse them (a CHECK constraint,
 // an MV that cannot cast them: the rows written before the refusal stay in both). An
-// insert that writes more parts than its slots explain is an error: a partition key
-// the generator does not narrow.
+// insert that exceeds the partition or part budget fails the test.
 func (f *fixtures) insert(t *testing.T, dbs []*sql.DB, table string) bool {
 	t.Helper()
 	a, b := dbs[0], dbs[1]
@@ -257,7 +255,7 @@ func (f *fixtures) insert(t *testing.T, dbs []*sql.DB, table string) bool {
 
 		return errA, errB
 	}
-	before, inserts := parts(t, a), 1
+	before, inserts := partsByPartition(t, a), 1
 	errA, errB := run("")
 	if errA != nil && errB != nil {
 		t.Logf("%s: both databases refuse the rows of all the slots, inserted again without the slots %v: %v",
@@ -276,12 +274,7 @@ func (f *fixtures) insert(t *testing.T, dbs []*sql.DB, table string) bool {
 		t.Errorf("%s: the generated rows are refused by one database only: schema's own tool: %v; "+
 			"modhouse's fresh install: %v", table, errA, errB)
 	}
-	// A slot gives a partition, the end of a year two; every table the insert reaches
-	// gets a part per partition.
-	if n, most := parts(t, a)-before, inserts*(len(dateAnchors)+1)*f.reach(table); n > most {
-		t.Errorf("%s: one insert wrote %d parts, more than %d (%d slots, %d tables it reaches): a partition "+
-			"key the generator does not narrow", table, n, most, len(dateAnchors), f.reach(table))
-	}
+	f.checkPartBudget(t, a, table, inserts, before)
 
 	return errA == nil
 }
@@ -317,41 +310,93 @@ func (f *fixtures) anchors(typ string) string {
 	return "[" + strings.Join(out, ", ") + "]"
 }
 
-// reach is the number of tables an insert into table writes: the table, and the targets
-// (or inner tables) of the views it fires, transitively.
-func (f *fixtures) reach(table string) int {
-	seen := map[string]bool{table: true}
-	queue := []string{table}
-	for len(queue) > 0 {
-		from := queue[0]
-		queue = queue[1:]
-		for _, name := range f.g.Names() {
-			o := f.g.Objects[name]
-			if !o.IsMV() || !slices.Contains(o.FiresOn, from) {
-				continue
-			}
-			to := o.WritesInto()
-			if len(to) == 0 {
-				to = []string{name}
-			}
-			for _, w := range to {
-				if !seen[w] {
-					seen[w] = true
-					queue = append(queue, w)
-				}
-			}
+// writeFanout counts distinct tables and writes from the root. A write into a
+// shared MV target contributes to its own fanout for each path that reaches it.
+func (f *fixtures) writeFanout(t *testing.T, root string) (int, int) {
+	t.Helper()
+	next := make(map[string][]string)
+	for name, view := range f.g.Objects {
+		if !view.IsMV() {
+			continue
+		}
+		targets := view.WritesInto()
+		if len(targets) == 0 {
+			targets = []string{name} // the MV's inner table
+		}
+		for _, source := range view.FiresOn {
+			next[source] = append(next[source], targets...)
 		}
 	}
 
-	return len(seen)
+	tables := make(map[string]bool)
+	path := make(map[string]bool)
+	var visit func(string) int
+	visit = func(table string) int {
+		if path[table] {
+			t.Fatalf("materialized view write cycle from %s reaches %s again", root, table)
+		}
+		path[table], tables[table] = true, true
+		writes := 1
+		for _, target := range next[table] {
+			writes += visit(target)
+		}
+		delete(path, table)
+
+		return writes
+	}
+	writes := visit(root)
+
+	return len(tables), writes
 }
 
-// parts is the number of parts of the database of db, active or not (merges are
-// stopped).
-func parts(t *testing.T, db *sql.DB) int {
-	t.Helper()
+type fixturePartition struct {
+	table, id string
+}
 
-	return int(chtest.Scalar[uint64](t, db, "SELECT count() FROM system.parts WHERE database = currentDatabase()"))
+// partsByPartition includes active and inactive parts. Merges are stopped during
+// the data comparison, so an increase in a partition's part count means a write.
+func partsByPartition(t *testing.T, db *sql.DB) map[fixturePartition]int {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), "SELECT table, partition_id, count() FROM system.parts "+
+		"WHERE database = currentDatabase() GROUP BY table, partition_id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	counts := make(map[fixturePartition]int)
+	for rows.Next() {
+		var p fixturePartition
+		var count uint64
+		if err := rows.Scan(&p.table, &p.id, &count); err != nil {
+			t.Fatal(err)
+		}
+		counts[p] = int(count)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	return counts
+}
+
+func (f *fixtures) checkPartBudget(t *testing.T, db *sql.DB, table string, inserts int, before map[fixturePartition]int) {
+	t.Helper()
+	partitions, parts := 0, 0
+	for p, count := range partsByPartition(t, db) {
+		if added := count - before[p]; added > 0 {
+			partitions++
+			parts += added
+		}
+	}
+	tables, writes := f.writeFanout(t, table)
+	// The slot at the end of a year can cross a partition boundary.
+	slots := inserts * (len(dateAnchors) + 1)
+	if maxPartitions := slots * tables; partitions > maxPartitions {
+		t.Errorf("%s: wrote to %d table partitions, more than %d across %d tables", table, partitions, maxPartitions, tables)
+	}
+	if maxParts := slots * writes; parts > maxParts {
+		t.Errorf("%s: wrote %d parts, more than %d across %d write paths", table, parts, maxParts, writes)
+	}
 }
 
 // column is a column the fixtures fill.
@@ -435,16 +480,4 @@ func refreshDerived(t *testing.T, db *sql.DB, g *ddl.Graph) {
 		}
 	}
 	reload()
-}
-
-// cut returns the number of migrations of the base of the consistency check from the
-// middle of a history of n (H13b): half of them, or with MODHOUSE_CORPUS_RANDOM_CUT=1 (the
-// nightly run) a random number from 1 to n-1, repeated with the logged MODHOUSE_TEST_SEED.
-func cut(t *testing.T, n int) int {
-	t.Helper()
-	if os.Getenv("MODHOUSE_CORPUS_RANDOM_CUT") != "1" {
-		return n / 2
-	}
-
-	return 1 + int(seed(t)%uint64(n-1))
 }

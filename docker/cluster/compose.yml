@@ -29,7 +29,7 @@ services:
     volumes:
       - ./config/keeper.xml:/etc/clickhouse-keeper/keeper.xml:ro
     healthcheck:
-      test: ["CMD-SHELL", "clickhouse keeper-client --host localhost --port 9181 --query 'ls /' >/dev/null"]
+      test: ["CMD", "clickhouse", "keeper-client", "--host", "localhost", "--port", "9181", "--query", "ls /"]
       start_period: 5s
       interval: 2s
       timeout: 2s
