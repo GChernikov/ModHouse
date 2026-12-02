@@ -1818,7 +1818,14 @@ what consumers need; both depend on the contract the consumer declares).
     guide and CONTRIBUTING in labelled paragraphs and lists, no fact dropped. History in
     the spec (stage codes, dates of probes, the reasons of the driver) replaced by links
     to `research/` where it was already recorded; the SQL of the playbook byte for byte.
-    `check consistency` keeps its mechanics in TESTS_FORMAT, linked from its card. The landing keeps its links (the headings of the
+    `check consistency` keeps its mechanics in TESTS_FORMAT, linked from its card.
+  - **The comparison by feature (the owner, 2026-12-02):** a table of 18 features in
+    groups (changes, deployment, ClickHouse, quality, operations, platform) over ModHouse,
+    goose / golang-migrate, Flyway, Atlas (Pro), chkit and clickhouse-migrations, with
+    the honest gaps of ModHouse (generated migrations, a review interface, Cloud, drift
+    in part); a marked cell links to the notes on its tool, a `?` to how the table was
+    checked; maturity is a case of "When another tool fits better", not a row. The
+    commands overview takes the same groups instead of its column "When". The landing keeps its links (the headings of the
     commands stay).
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
     against the spec (the order of `check`: rules, `Upgrade = fresh install`, fresh

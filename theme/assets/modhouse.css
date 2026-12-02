@@ -31,3 +31,9 @@ body{-webkit-font-smoothing:antialiased}
   .mh-brand{font-size:25px}
   .mh-links{gap:24px;font-size:14px;flex-wrap:wrap;flex-basis:100%}
 }
+
+/* The table of docs/COMPARISON.md: seven columns of short words fit the column of text
+   with narrower cells, so it does not scroll (a scrolled table loses a side of its frame). */
+.mh-compare table:not([class]) th,.mh-compare table:not([class]) td{padding:.7em .6em}
+.mh-compare .md-typeset__table{display:block}
+@media screen and (min-width:60em){.mh-compare table:not([class]){display:table;width:100%}}
