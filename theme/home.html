@@ -92,7 +92,7 @@
 <p>You write the migration. ModHouse applies it to the base schema in scratch A, derives <code>schema/</code> from that database, then installs the result in scratch B.</p>
 <p>SQL text alone does not reveal every dependency, such as the tables a view fires on or dictionaries a query looks up. ModHouse captures canonical DDL and server-confirmed references, and records the installation order in <code>schema.lock</code>.</p>
 <p>With each model change, you refresh the schema and commit it alongside the migration. In CI, <code>modhouse check</code> verifies that applying the branch migrations to the base schema reproduces that committed target.</p>
-<div class="story-links"><a class="storylink" href="{{ 'spec/CLI/#schema-refresh' | url }}">Explore schema refresh →</a><a class="storylink" href="{{ 'spec/CLI/#check-consistency' | url }}">Consistency checks →</a></div></div>
+<div class="story-links"><a class="storylink" href="{{ 'spec/SCHEMA_REFRESH/' | url }}">Explore schema refresh →</a><a class="storylink" href="{{ 'spec/CLI/#check-consistency' | url }}">Consistency checks →</a></div></div>
 <figure class="diagram paths">
     <svg class="wide" viewBox="0 0 640 336" role="img" aria-labelledby="paths-title paths-desc">
       <title id="paths-title">Two paths to one schema</title>
