@@ -1,11 +1,26 @@
 package main
 
 import (
+	"bytes"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func TestOutputSeparatesDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	var log bytes.Buffer
+	runner := Runner{Root: t.TempDir(), Out: &log}
+	out, err := runner.output(t.Context(), "sh", "-c", `
+printf '%s\n' 'dead function'
+printf '%s\n' 'go: downloading example.com/tool' >&2
+`)
+	if err != nil || out != "dead function" || log.String() != "go: downloading example.com/tool\n" {
+		t.Fatalf("stdout %q, diagnostics %q, error %v", out, log.String(), err)
+	}
+}
 
 func TestEnvPortsAndProject(t *testing.T) {
 	for _, tc := range []struct {

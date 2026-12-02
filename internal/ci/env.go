@@ -272,10 +272,14 @@ func (r *Runner) Logf(format string, args ...any) {
 
 // Run runs a command with extra environment variables.
 func (r *Runner) Run(ctx context.Context, env []string, name string, args ...string) error {
+	return r.run(ctx, env, r.Out, name, args...)
+}
+
+func (r *Runner) run(ctx context.Context, env []string, stdout io.Writer, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = r.Root
 	cmd.Env = append(os.Environ(), env...)
-	cmd.Stdout, cmd.Stderr = r.Out, r.Out
+	cmd.Stdout, cmd.Stderr = stdout, r.Out
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}
