@@ -595,18 +595,20 @@ modhouse status --format json
 
 **Details**
 
-Per module: installed or not, applied versions with their latest event (`action`,
-`event_at`, `applied_by`, `tool_version`, `run_id`), pending migrations with the last `failed` /
-`unknown` / `rollback` event (the text names the run of a `failed` or `unknown` one),
-applied migrations whose
-file checksum changed, migrations recorded in the database but missing in files.
-`--format json` is meant for tools, e.g. an admin API listing migrations. Read-only; works on a database without state tables (`mode: fresh`).
+Per module:
 
-JSON: `{mode, modules: [{name, installed, applied: [{version, file, event: {action,
-event_at, applied_by, tool_version, run_id, error}, edited, missing_file, newer_than_files}],
-pending: [{version,
-path, event}]}]}`. Version 0
-(the bootstrap marker) is not listed in `applied`; `installed` reflects it.
+- installed or not;
+- the applied versions, each with its latest event (`action`, `event_at`, `applied_by`,
+  `tool_version`, `run_id`);
+- the pending migrations, with the last `failed` / `unknown` / `rollback` event; the
+  text names the run of a `failed` or `unknown` one;
+- the applied migrations whose file checksum changed;
+- the migrations recorded in the database but missing in files.
+
+It is read-only and works on a database without state tables (`mode: fresh`).
+`--format json` is meant for tools, e.g. an admin API listing migrations:
+`{mode, modules: [{name, installed, applied: [{version, file, event: {action, event_at, applied_by, tool_version, run_id, error}, edited, missing_file, newer_than_files}], pending: [{version, path, event}]}]}`.
+Version 0 (the bootstrap marker) is not listed in `applied`; `installed` reflects it.
 
 ---
 
