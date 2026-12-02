@@ -155,7 +155,7 @@ so that the link in [SECURITY.md](SECURITY.md) works.
 Run **Nightly** on `main` after the first push if you want the coverage badge to
 populate before the scheduled run. It reflects the commit measured by
 `make cover` with ClickHouse 26.8 on single and cluster. The workflow records
-that percentage in the `coverage/clickhouse` commit status.
+that percentage in the `coverage/clickhouse` check run for that commit.
 
 ## Publishing a release
 
