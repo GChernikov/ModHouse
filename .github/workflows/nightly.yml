@@ -57,15 +57,18 @@ jobs:
             coverage-clickhouse.html
           if-no-files-found: error
 
-  coverage-check:
+  # The badge of README.md reads the last measured percentage from the branch badges, so
+  # it keeps showing it after newer commits of main. The branch holds one commit, replaced
+  # every night. This job runs no code of the repository: the only one with write access.
+  coverage-badge:
     name: Publish ClickHouse coverage
     if: github.ref == 'refs/heads/main'
     needs: coverage
     runs-on: ubuntu-latest
     permissions:
-      checks: write
+      contents: write
     steps:
-      - name: Publish the measured percentage for this commit
+      - name: Write the measured percentage to the branch badges
         env:
           GH_TOKEN: ${{ github.token }}
           COVERAGE: ${{ needs.coverage.outputs.percent }}
@@ -74,12 +77,16 @@ jobs:
             echo "Expected a coverage percentage with one decimal place" >&2
             exit 1
           fi
-          report_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          jq -n --arg sha "$GITHUB_SHA" --arg percent "$COVERAGE" --arg url "$report_url" '
-            {name: "coverage/clickhouse", head_sha: $sha, status: "completed",
-             conclusion: "success", details_url: $url,
-             output: {title: $percent, summary: "Go statement coverage measured on ClickHouse 26.8 (single and cluster)."}}
-          ' | gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq '.html_url'
+          git init -q -b badges badges
+          cd badges
+          jq -n --arg percent "$COVERAGE" \
+            '{schemaVersion: 1, label: "ClickHouse coverage", message: $percent, color: "blue"}' \
+            > coverage-clickhouse.json
+          git add coverage-clickhouse.json
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "ClickHouse coverage $COVERAGE of $GITHUB_SHA"
+          git push -q --force "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/badges
 
   matrix:
     name: "library: matrix"

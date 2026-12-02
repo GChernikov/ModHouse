@@ -162,9 +162,10 @@ ClickHouse test matrices, the examples, the site and the snapshot build. Enable
 so that the link in [SECURITY.md](SECURITY.md) works.
 
 Run **Nightly** on `main` after the first push if you want the coverage badge to
-populate before the scheduled run. It reflects the commit measured by
-`make cover` with ClickHouse 26.8 on single and cluster. The workflow records
-that percentage in the `coverage/clickhouse` check run for that commit.
+populate before the scheduled run. It shows the last percentage measured by
+`make cover` with ClickHouse 26.8 on single and cluster. The workflow writes it to
+`coverage-clickhouse.json` on the branch `badges` (one commit, replaced every night),
+which the badge reads through shields.io; newer commits of `main` keep the last value.
 
 ## Publishing a release
 

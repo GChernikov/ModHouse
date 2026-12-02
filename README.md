@@ -1,7 +1,7 @@
 # ModHouse
 
 [![CI](https://github.com/gchernikov/modhouse/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/gchernikov/modhouse/actions/workflows/ci.yml)
-[![ClickHouse coverage](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FGChernikov%2FModHouse%2Fcommits%2Fmain%2Fcheck-runs%3Fcheck_name%3Dcoverage%252Fclickhouse%26status%3Dcompleted&query=%24.check_runs%5B0%5D.output.title&label=ClickHouse+coverage&color=blue)](https://github.com/GChernikov/ModHouse/actions/workflows/nightly.yml)
+[![ClickHouse coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FGChernikov%2FModHouse%2Fbadges%2Fcoverage-clickhouse.json)](https://github.com/GChernikov/ModHouse/actions/workflows/nightly.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
 **SQL-first data model engineering for ClickHouse.**
@@ -118,8 +118,8 @@ Background: [vision](docs/VISION.md), [design](docs/DESIGN.md),
 
 The [nightly coverage report](https://github.com/gchernikov/modhouse/actions/workflows/nightly.yml)
 combines unit tests with integration, fault and CLI end-to-end tests on single-node
-and clustered ClickHouse. The badge shows the result for the current `main` commit after it
-has been measured. Download the `clickhouse-coverage` artifact for the HTML report
+and clustered ClickHouse. The badge shows the last nightly measurement of `main`.
+Download the `clickhouse-coverage` artifact for the HTML report
 or run `make cover` to reproduce it.
 The [CI workflow](https://github.com/gchernikov/modhouse/actions/workflows/ci.yml)
 also reports unit-test coverage as `unit-coverage`.
