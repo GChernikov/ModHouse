@@ -354,31 +354,46 @@ modhouse plan --explain --module shop
 
 **Details**
 
-`--to VERSION` plans `install --to VERSION`, with its refusals.
+`--to VERSION` plans `install --to VERSION`, with its refusals. Adopt preconditions are
+evaluated: a failed one is an error (exit 2), passed ones are logged.
 
-Output: cluster mode (fresh / managed), module order, per module: install state, the
-number of schema objects before the tail (bootstrap; skipped ones counted), pending
-migrations, each with the statements of its Up that destroy data (`destructive, line N:
-DROP TABLE t drops its data`; JSON `destructive: [{line, what}]`; rule
-`destructive_change`, which `install` does not apply); then the tail and its objects ([MODULE_FORMAT.md](MODULE_FORMAT.md), "Order of a fresh
-install"); with
-`--adopt`: the rows that would be recorded. Applied versions of an installed module
-without a file are a warning of `plan`, `install` and `status`, never a refusal (rolling
-an application back to its previous release must stay possible), named apart: newer
-than every file of the module (`applied_newer_than_files`: an older release over a newer
-database) or missing from the middle of its history (`applied_file_missing`: a lost
-file); text `<module>: warning: applied <version> (<file>) has no file …`, JSON
-`applied_without_file: [{version, file, newer_than_files}]` per module, and in
-`messages`. Adopt preconditions are evaluated: a failed
-one is an error (exit 2), passed ones are logged. `--explain`: for every module the plan
-bootstraps, every object of its `schema.lock` with its order class and why (e.g.
-`initiator, fires on kafka_orders (streaming engine Kafka)`, `passive, engine
-ReplicatedMergeTree is passive`) and its references (`after`); the class is computed
-from the locks of the project with the `graph` config ([CONFIG.md](CONFIG.md)), and a class that
-differs from the lock says so (run `schema refresh`); and its position — `<n>` in its
-module, `tail <n>` or `skipped` — with the reason (`passive: before the triggers of the
-module`, `trigger: …`, `initiator: flows start after every module is built`,
-`references <objects> of the tail`, `tag external`, `references skipped <object>`).
+**Output:**
+
+- the cluster mode (fresh or managed) and the order of the modules;
+- per module: its install state; the number of schema objects before the tail
+  (bootstrap; skipped ones counted); the pending migrations;
+- for each pending migration, the statements of its Up that destroy data:
+  `destructive, line N: DROP TABLE t drops its data`, JSON
+  `destructive: [{line, what}]`. This is rule `destructive_change`, which `install`
+  does not apply;
+- then the tail and its objects ([MODULE_FORMAT.md](MODULE_FORMAT.md), "Order of a fresh
+  install");
+- with `--adopt`: the rows that would be recorded.
+
+**Applied versions without a file** of an installed module are a warning of `plan`,
+`install` and `status`, never a refusal: rolling an application back to its previous
+release must stay possible. The two cases are named apart:
+
+- `applied_newer_than_files`: newer than every file of the module, an older release over
+  a newer database;
+- `applied_file_missing`: missing from the middle of its history, a lost file.
+
+Text: `<module>: warning: applied <version> (<file>) has no file …`; JSON, per module,
+`applied_without_file: [{version, file, newer_than_files}]`; both in `messages` too.
+
+**`--explain`** shows, for every module the plan bootstraps, every object of its
+`schema.lock`:
+
+- its order class and why, e.g.
+  `initiator, fires on kafka_orders (streaming engine Kafka)`,
+  `passive, engine ReplicatedMergeTree is passive`. The class is computed from
+  the locks of the project with the `graph` config ([CONFIG.md](CONFIG.md)); a class
+  that differs from the lock says so (run `schema refresh`);
+- its references (`after`);
+- its position — `<n>` in its module, `tail <n>` or `skipped` — with the reason:
+  `passive: before the triggers of the module`, `trigger: …`,
+  `initiator: flows start after every module is built`,
+  `references <objects> of the tail`, `tag external`, `references skipped <object>`.
 
 ---
 
