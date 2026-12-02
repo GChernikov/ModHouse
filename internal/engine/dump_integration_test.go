@@ -100,8 +100,8 @@ func diffOK(t *testing.T, a, b *sql.DB) {
 		t.Fatal(err)
 	}
 	if !rep.OK() {
-		t.Fatalf("databases differ: only source %v, only target %v, different %+v", rep.OnlySource, rep.OnlyTarget,
-			rep.Different)
+		t.Fatalf("databases differ: only source %v, only target %v, different %+v, view triggers %+v",
+			rep.OnlySource, rep.OnlyTarget, rep.Different, rep.Fires)
 	}
 }
 

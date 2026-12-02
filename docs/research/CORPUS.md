@@ -33,21 +33,27 @@ directory), never vendored; the file lists come from the tree of the commit.
    0 or 1, one insert of one thread. Every row takes one of six slots: its dates are
    within a minute of an anchor (the epoch, 1900 for `Date32` / `DateTime64`, a leap
    day, the end of a year, today, the end of `DateTime`), the other columns of the
-   partition key one of six generated values. An insert thus writes a few parts per
-   table: a part per partition, and hundreds of them made an insert into a replicated
-   table take seconds. More parts than the slots explain fail the test (a partition
-   key the generator does not narrow); rows refused by both databases are inserted
-   again without the slots at the ends of the ranges;
-   merges and TTL merges stopped, dictionaries reloaded, RMVs refreshed; then every
-   object that holds data is compared (finalized aggregates, `FINAL`, sorted rows).
+   partition key one of six generated values. The test counts touched partitions and
+   physical parts separately. The partition budget uses the number of reachable tables.
+   The part budget counts each write through an MV, including multiple writes into the
+   same target or through a chain of views. Rows refused by both databases are inserted
+   again without the slots at the ends of the ranges. The comparison runs with
+   merges and TTL merges stopped. The test reloads dictionaries, refreshes RMVs, and
+   compares every object that holds data (finalized aggregates, `FINAL`, sorted rows).
    Both databases must take the rows or both refuse them (a `CHECK` constraint, an MV
    that cannot cast them). A control — a third fresh install with the views on the roots
    detached — must differ from A. Known differences are listed with their reason
    (`corpusDataDiffs`).
-8. **Consistency from the middle of the history** (H13b): `schema/` written by `schema
-   refresh` from the first half of the migrations is the base, the whole history the
-   head. The nightly run takes a random cut (`MODHOUSE_CORPUS_RANDOM_CUT=1`, repeated with
-   the logged `MODHOUSE_TEST_SEED`); a cut that fails there becomes a fixed one here.
+8. **Consistency from the middle of the history** (H13b). The base contains a prefix
+   of the migrations and the module configuration. The test builds a snapshot of the
+   base, applies the remaining migrations, and compares the result with a fresh install
+   of the full history. Nightly chooses a prefix using `MODHOUSE_CORPUS_RANDOM_CUT=1` and
+   logs `MODHOUSE_TEST_SEED` for replay. For Highlight, it chooses among four prefixes
+   validated on all six tested ClickHouse releases: 24, 49, 72, and 108 applied migrations.
+   Separate cases assert the expected refusal at 65 on 26.8 (`logs_sampling_mv` needs
+   `Environment` in its target) and at 112 on 25.5 (`sessions_joined_vw` references the
+   dropped `Fingerprint` column). At 96, recreating `sessions_joined_vw` expands its
+   projection with `HasComments` and `State`, which the equivalence check detects.
 
 9. **Rules** (H16): `lint --base-ref` of the head against the empty base, every rule at
    `warning` (the model checks included, without layers), the findings logged
@@ -84,7 +90,7 @@ they pass).
 | [Plausible](https://github.com/plausible/analytics) — web analytics | AGPL-3.0 (fetched at test time, not distributed) | `31fc191` | `priv/ingest_repo/structure.sql`, an Ecto dump of the live schema: the dictionary created once (the dump has it twice) and moved before the tables whose `ALIAS` columns call it (26.x checks them), credentials added to its source (the test server has a password) | single, every release |
 | [Umami](https://github.com/umami-software/umami) — web analytics | MIT | `559e3c6` | `db/clickhouse/schema.sql`, `umami.` replaced by the database | single, up to 26.3 (26.8+ refuses `website_event_stats_hourly`: plain columns outside the sorting key of an AggregatingMergeTree need `allow_dimensions_outside_sorting_key`) |
 | [Trench](https://github.com/FrigadeHQ/trench) — event pipeline | MIT | `43add90` | `apps/trench/src/resources/migrations/v*.sql` (5), its `{kafka_*}` placeholders filled | single, every release |
-| [Laminar](https://github.com/lmnr-ai/lmnr) — LLM observability | Apache-2.0 | `dc5f238` | `frontend/lib/clickhouse/migrations/<n>_*.sql` 1–72 of 78 in the order of the number (clickhouse-migrations), `default.` replaced by the database; from 73 on the views read the database of the PostgreSQL engine the application creates at boot, directly or through dictionaries over it (another database). The five dictionaries the application creates at boot over its own tables (`frontend/instrumentation.ts`) added as statements of the migration where a view first needs them (45, 46, 66), with credentials and the tables of their `QUERY` qualified. The four `CREATE FUNCTION` of 66 run in its own tool only: `schema refresh` refuses a function in a migration (global, not an object of the database; M0a, 2026-11-24), so a team taking it over creates them outside the migrations of ModHouse | single, 26.3+ (7 calls `dateTimeToUUIDv7`, not on 25.5) |
+| [Laminar](https://github.com/lmnr-ai/lmnr) — LLM observability | Apache-2.0 | `dc5f238` | `frontend/lib/clickhouse/migrations/<n>_*.sql` 1–72 of 78 in the order of the number (clickhouse-migrations), `default.` replaced by the database; from 73 on the views read the database of the PostgreSQL engine the application creates at boot, directly or through dictionaries over it (another database). The five dictionaries the application creates at boot over its own tables (`frontend/instrumentation.ts`) added as statements of the migration where a view first needs them (45, 46, 66), with credentials and the tables of their `QUERY` qualified. The four `CREATE FUNCTION` of 66 run in its own tool only: `schema refresh` refuses a function in a migration (global, not an object of the database; M0a, 2026-11-24), so a team taking it over creates them outside the migrations of ModHouse | single, 26.3 through 26.10 in the matrix. Migration 7 needs `dateTimeToUUIDv7`. On 26.12.1.1370, migration 28 fails with code 344 because it creates a vector similarity index on a `ReplacingMergeTree` table |
 | [Uptrace](https://github.com/uptrace/uptrace) — tracing, metrics, logs | AGPL-3.0 (fetched at test time, not distributed) | `060d1cf` | `pkg/bunapp/chmigrations/*.up.sql` (8; the one Go migration drops the span metric views of its config, none by default), rendered like its migrator (`cmd/uptrace/command/ch.go`, defaults of `config/uptrace.yml`): unclustered on single, `ON CLUSTER '{cluster}'` and `Replicated*` on cluster, `--migration:split` as `;`; `tracing_data` (`Merge` over a regex) declared opaque; `all_keys` dropped from the three service graph MVs (their target has no such column: refused by default) and those MVs dropped after the last migration, which drops the table they read | single and cluster, up to 26.3 (26.8+ refuses `datapoint_minutes`, as Umami) |
 | [GitLab](https://gitlab.com/gitlab-org/gitlab) — DevOps analytics | MIT (the dump is outside `ee/`) | `83dd573` | `db/click_house/main.sql`, a dump of the live schema (its migrations are Ruby: `db/click_house/migrate`), written for a `Replicated` database (no `ON CLUSTER`, no Keeper arguments, plain `*MergeTree` engines); the placeholders of its Rake task filled, one table of a dictionary `QUERY` qualified (rule `dict_query_qualified`); fetched from gitlab.com | replicated (two shards of two replicas), 26.3 (25.x: the refreshable views need the Keeper flag `create_if_not_exists`; 26.8+ refuses plain columns outside the sorting key of an `AggregatingMergeTree`, as Umami) |
 

@@ -52,6 +52,9 @@ type corpusSchema struct {
 	// since is the first release the schema runs on, refusedFrom the first that
 	// refuses it (and why): limits of the schema, not of modhouse.
 	since, refusedFrom, why string
+	// checkpoints are installable prefixes of this pinned history for the nightly cut.
+	checkpoints  []int
+	rejectedCuts []corpusRejectedCut
 	// prepare turns a migration into SQL for a database and a password of the server
 	// (the schema's own templating, statements a test server cannot run).
 	prepare func(sql string, v corpusVars) string
@@ -68,6 +71,15 @@ type corpusSchema struct {
 	// team taking the schema over writes where its application creates objects outside
 	// the migrations, or where the history forgot a drop.
 	after map[string]func(corpusVars) string
+}
+
+// corpusRejectedCut is a prefix that the source schema cannot reproduce from a
+// snapshot on the given ClickHouse release.
+type corpusRejectedCut struct {
+	release string
+	count   int
+	object  string
+	reason  string
 }
 
 // corpusVars are the values a migration of the corpus is prepared with: real ones for
@@ -437,26 +449,67 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 
 	// 8. check consistency from the middle of the history: schema/ written from the first
 	// k migrations is the base.
-	paths := sortedPaths(migrations)
+	paths := slices.DeleteFunc(sortedPaths(migrations), func(path string) bool {
+		return !strings.HasPrefix(path, "c/migrations/")
+	})
 	if len(paths) < 4 {
 		return
 	}
-	k := cut(t, len(paths))
+	refreshPrefix := func(t *testing.T, k int) (fstest.MapFS, *engine.Dump, error) {
+		t.Helper()
+		if k < 1 || k >= len(paths) {
+			t.Fatalf("invalid migration cut %d of %d", k, len(paths))
+		}
+		prefix := maps.Clone(migrations)
+		for _, path := range paths[k:] {
+			delete(prefix, path)
+		}
+		dump, err := one(install(t, chtest.Database(t, env), prefix).RefreshSchemas(t.Context(),
+			engine.BaseFS(base), engine.Modules("c")))
+
+		return prefix, dump, err
+	}
+	k := s.cut(t, len(paths))
 	step("8 consistency from the middle", func(t *testing.T) {
 		t.Helper()
-		ctx := context.Background()
-		half := fstest.MapFS{}
-		for _, p := range paths[:k] {
-			half[p] = migrations[p]
-		}
-		middle, err := one(install(t, chtest.Database(t, env), half).RefreshSchemas(ctx, engine.BaseFS(base),
-			engine.Modules("c")))
+		prefix, middle, err := refreshPrefix(t, k)
 		if err != nil {
 			t.Fatalf("schema refresh of the first %d of %d migrations: %v", k, len(paths), explain(err))
 		}
 		t.Logf("consistency from migration %d of %d (%s)", k, len(paths), paths[k-1])
-		consistency(t, withDump(half, middle))
+		consistency(t, withDump(prefix, middle))
 	})
+	for _, cut := range s.rejectedCuts {
+		if !strings.HasPrefix(version, cut.release+".") {
+			continue
+		}
+		step(fmt.Sprintf("8 rejects cut %d", cut.count), func(t *testing.T) {
+			t.Helper()
+			_, _, err := refreshPrefix(t, cut.count)
+			if err == nil {
+				t.Fatalf("schema refresh accepted cut %d, want a refusal for %s", cut.count, cut.object)
+			}
+			detail := explain(err)
+			if !strings.Contains(detail, cut.object) || !strings.Contains(detail, cut.reason) {
+				t.Fatalf("schema refresh at cut %d: want %s (%s), got %s", cut.count, cut.object, cut.reason, detail)
+			}
+			t.Logf("schema refresh refused cut %d as expected: %s", cut.count, cut.reason)
+		})
+	}
+}
+
+// cut selects the midpoint locally and a reproducible random prefix in Nightly.
+func (s corpusSchema) cut(t *testing.T, n int) int {
+	t.Helper()
+	if os.Getenv("MODHOUSE_CORPUS_RANDOM_CUT") != "1" {
+		return n / 2
+	}
+	value := seed(t)
+	if len(s.checkpoints) > 0 {
+		return s.checkpoints[value%uint64(len(s.checkpoints))]
+	}
+
+	return 1 + int(value%uint64(n-1))
 }
 
 // explain lists the violations of a ValidationError.
@@ -490,8 +543,13 @@ var corpus = []corpusSchema{
 	},
 	{
 		name: "highlight", repo: "highlight/highlight", commit: "3bf002113e555d1ba3d4df648ed44e3503a27e96",
-		match: regexp.MustCompile(`^backend/clickhouse/migrations/\d+_[^/]*\.up\.sql$`),
-		skip:  regexp.MustCompile(`_readonly_`), // a user, a role and grants
+		match:       regexp.MustCompile(`^backend/clickhouse/migrations/\d+_[^/]*\.up\.sql$`),
+		skip:        regexp.MustCompile(`_readonly_`), // a user, a role and grants
+		checkpoints: []int{24, 49, 72, 108},
+		rejectedCuts: []corpusRejectedCut{
+			{release: "26.8", count: 65, object: "logs_sampling_mv", reason: "column with name 'Environment'"},
+			{release: "25.5", count: 112, object: "sessions_joined_vw", reason: "Unknown expression identifier `Fingerprint`"},
+		},
 	},
 	{
 		name: "umami", repo: "umami-software/umami", commit: "559e3c607c23d2c72d9bd4f6481bda428255323c",
@@ -540,7 +598,9 @@ var corpus = []corpusSchema{
 		name: "laminar", repo: "lmnr-ai/lmnr", commit: "dc5f238c06f9f35caf07a2b4b17d5ce05fdef8bc",
 		match:    regexp.MustCompile(`^frontend/lib/clickhouse/migrations/\d+_[^/]*\.sql$`),
 		byNumber: true, skip: laminarPostgres, after: laminarBoot,
-		since: "26.3", why: "7_versioned_datasets: dateTimeToUUIDv7 (not on 25.5)",
+		since: "26.3", refusedFrom: "26.12",
+		why: "before 26.3, 7_versioned_datasets needs dateTimeToUUIDv7. From 26.12, 28_indexed_clusters " +
+			"tries to create a vector similarity index on ReplacingMergeTree (code 344)",
 		prepare: func(sql string, v corpusVars) string {
 			// The migrations name the database default.
 			sql = laminarDefault.ReplaceAllLiteralString(sql, v.db+".")
