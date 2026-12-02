@@ -88,7 +88,7 @@ func TestCommandExamples(t *testing.T) {
 }
 
 // TestCommandsPurpose: the first line of the card of a command in docs/spec/CLI.md is the
-// description --help shows, with a full stop.
+// description --help shows, with a full stop and names in backquotes.
 func TestCommandsPurpose(t *testing.T) {
 	spec, err := os.ReadFile("../../docs/spec/CLI.md")
 	if err != nil {
@@ -96,7 +96,7 @@ func TestCommandsPurpose(t *testing.T) {
 	}
 	first := map[string]string{}
 	for _, m := range regexp.MustCompile(`(?m)^## ([a-z][a-z ]*?)\n\n(.+)$`).FindAllStringSubmatch(string(spec), -1) {
-		first[m[1]] = m[2]
+		first[m[1]] = strings.ReplaceAll(m[2], "`", "")
 	}
 	for name, short := range cli.Shorts() {
 		if first[name] != short+"." {

@@ -7,21 +7,21 @@ details. What the commands print and how they exit: [Output and exit codes](OUTP
 
 | When | Command | What it does | What it changes |
 |---|---|---|---|
-| While you write a change | [`schema refresh`](#schema-refresh) | rewrite schema/ and schema.lock of the modules from their migrations | files; scratch databases |
+| While you write a change | [`schema refresh`](#schema-refresh) | rewrite `schema/` and `schema.lock` of the modules from their migrations | files; scratch databases |
 |  | [`lint`](#lint) | check the files of the project against the rules, without a database | nothing |
 |  | [`check`](#check) | run the checks of a pull request: lint, consistency, a fresh install and the tests | scratch databases |
-|  | [`check consistency`](#check-consistency) | prove that the base schema plus the new migrations gives schema/ | scratch databases |
+|  | [`check consistency`](#check-consistency) | prove that the base schema plus the new migrations gives `schema/` | scratch databases |
 |  | [`test`](#test) | run the tests of the modules against an installed database | reads the database; scenarios replace its data |
-| Deploying | [`plan`](#plan) | show what install would do, without changing anything | nothing |
+| Deploying | [`plan`](#plan) | show what `install` would do, without changing anything | nothing |
 |  | [`install`](#install) | install new modules and apply pending migrations to a database | the database |
 |  | [`status`](#status) | show the installed modules and their applied and pending migrations | nothing |
-|  | [`verify`](#verify) | check that every object of schema/ exists where it should | nothing |
-| Taking a database over | [`schema dump`](#schema-dump) | write schema/ and schema.lock of a module from a live database | files |
-|  | [`adopt`](#adopt) | take over a database that already has the schema of the modules | the state tables |
-| Fixing a stand | [`rollback`](#rollback) | roll back applied migrations on a database where rollback is allowed | the database |
+|  | [`verify`](#verify) | check that every object of `schema/` exists where it should | nothing |
+| Taking a database over | [`schema dump`](#schema-dump) | write `schema/` and `schema.lock` of a module from a live database | files |
+|  | [`adopt`](#adopt) | take over a database that already has the schema of the modules | the state tables; from a previous migrator, the migrations it missed |
+| Undoing a migration | [`rollback`](#rollback) | roll back applied migrations on a database where rollback is allowed | the database |
 |  | [`reapply`](#reapply) | run a changed migration again: its Down as applied, then its new Up | the database |
 | Other | [`diff`](#diff) | compare the schemas of two databases | nothing |
-|  | [`version`](#version) | print the version of modhouse | nothing |
+|  | [`version`](#version) | print the version of `modhouse` | nothing |
 
 The flags every command takes: [Global flags](#global-flags).
 
@@ -29,29 +29,34 @@ The flags every command takes: [Global flags](#global-flags).
 
 ## schema refresh
 
-Rewrite schema/ and schema.lock of the modules from their migrations.
+Rewrite `schema/` and `schema.lock` of the modules from their migrations.
 
-Run it after you write or change a migration, and commit what it writes together with the migration. You never edit `schema/` by hand.
+Run it after you write or change a migration, and commit what it writes together with the
+migration. You never edit `schema/` by hand.
 
 ```
 modhouse schema refresh [--module M]... [--base-ref REF] [--format text|json]
 ```
 
-- **Changes:** the files `schema/` and `schema.lock` of the refreshed modules; scratch databases on the server, dropped afterwards.
-- **Needs:** `test_environment: true`; a [base revision](#base-revision) with its git history.
-- **Exit 2 on:** the schema cannot be written from the history, or the written files do not give what the migrations give (nothing is written then).
+- **Changes:** the files `schema/` and `schema.lock` of the refreshed modules; scratch
+  databases on the server, dropped afterwards.
+- **Needs:** `test_environment: true`; permission to create databases; a [base
+  revision](#base-revision) with its git history.
+- **Exit 2 on:** a base revision that is no base for the branch; a migration whose result
+  cannot be written into `schema/`; written files that do not give what the migrations
+  give. Nothing is written then.
 
 ```bash
 modhouse schema refresh
 modhouse schema refresh --module shop   # the first time, before schema/ exists
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
 | `--module M` | refresh only these modules (repeatable); needed the first time, when the module has no `schema/` yet |
 | `--base-ref REF` | compare with REF instead of `base_ref` of the configuration |
 
-### Details
+**Details**
 
 `--module` is repeatable (or comma-separated); without it every module with `schema/` is
 refreshed. One scratch install serves all of them: install `schema/` of `REF` into a scratch database (requires `test_environment: true`;
@@ -102,7 +107,8 @@ modhouse lint [--module ...] [--base-ref REF] [--format text|json]
 ```
 
 - **Changes:** nothing.
-- **Needs:** nothing but the files; a [base revision](#base-revision) only for the rules that compare with one.
+- **Needs:** nothing but the files; a [base revision](#base-revision) only for the rules
+  that compare with one.
 - **Exit 2 on:** a project error or a violation of a rule of level `error`.
 
 ```bash
@@ -110,12 +116,12 @@ modhouse lint
 modhouse lint --module shop --base-ref origin/main
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
 | `--module a,b` | check these modules and their dependencies |
 | `--base-ref REF` | also run the rules that compare with REF (`migration_order`) |
 
-### Details
+**Details**
 
 - `--base-ref REF` ([Base revision](#base-revision); default `base_ref` of the
   configuration): also runs rule `migration_order` against REF (migrations added since
@@ -138,29 +144,34 @@ modhouse lint --module shop --base-ref origin/main
 
 Run the checks of a pull request: lint, consistency, a fresh install and the tests.
 
-Run it before you push and in the CI of every pull request. A step runs only when the steps before it passed.
+Run it before you push and in the CI of every pull request. A step runs only when the
+steps before it passed.
 
 ```
 modhouse check [--base-ref REF] [selection] [--skip-tag T] [--timeout D] [--format text|json]
 ```
 
-- **Changes:** nothing on the connected database; scratch databases on its server, dropped afterwards.
-- **Needs:** `test_environment: true`; permission to create databases; a [base revision](#base-revision) with its git history; `connection.http_url` when there are scenarios.
-- **Exit 2 on:** the finding of the step that failed: a rule, an inconsistent schema, a failed verification or test.
+- **Changes:** nothing on the connected database; scratch databases on its server, dropped
+  afterwards.
+- **Needs:** `test_environment: true`; permission to create databases; a [base
+  revision](#base-revision) with its git history; `connection.http_url` when there are
+  scenarios.
+- **Exit 2 on:** the finding of the step that failed: a rule, an inconsistent schema, a
+  failed verification or test.
 
 ```bash
 modhouse check
 modhouse check --base-ref origin/main   # in CI: the base of the pull request
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
 | `--base-ref REF` | compare with REF instead of `base_ref` of the configuration |
 | `--module a,b` | check these modules and their dependencies |
 | `--skip-tag T` | leave out the objects tagged T ([Module selection flags](#module-selection-flags)) |
 | `--timeout D` | time limit of the tests per module (default 10m) |
 
-### Details
+**Details**
 
 The checks of a project's CI in one run ([DESIGN.md, "Check zones"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#check-zones), zone 2), in order:
 
@@ -195,31 +206,36 @@ its command prints it in json; empty fields omitted).
 
 ## check consistency
 
-Prove that the base schema plus the new migrations gives schema/.
+Prove that the base schema plus the new migrations gives `schema/`.
 
-The second step of `check`, on its own: run it to see only this proof, or to write the expected results of the tests of new migrations.
+The second step of `check`, on its own: run it to see only this proof, or to write the
+expected results of the tests of new migrations.
 
 ```
 modhouse check consistency [--base-ref REF] [selection] [--skip-tag T] [--isolated [--parallel N]] [--update] [--format text|json]
 ```
 
-- **Changes:** scratch databases on the server, dropped afterwards; with `--update`, the expected results of the tests of migrations.
-- **Needs:** `test_environment: true`; a [base revision](#base-revision) with its git history; `connection.http_url` for the tests of migrations.
-- **Exit 2 on:** a module whose `schema/` or `schema.lock` differs from what its migrations give, or a failed test of a migration.
+- **Changes:** scratch databases on the server, dropped afterwards; with `--update`, the
+  expected results of the tests of migrations.
+- **Needs:** `test_environment: true`; permission to create databases; a [base
+  revision](#base-revision) with its git history; `connection.http_url` for the tests of
+  migrations.
+- **Exit 2 on:** a module whose `schema/` or `schema.lock` differs from what its
+  migrations give, or a failed test of a migration.
 
 ```bash
 modhouse check consistency
 modhouse check consistency --isolated --module shop
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
 | `--base-ref REF` | compare with REF instead of `base_ref` of the configuration |
 | `--isolated` | check every module in databases of its own, with only its dependencies (slower) |
 | `--parallel N` | modules checked at the same time with `--isolated` (default 4) |
 | `--update` | write the results of the tests of migrations into their `.csv` |
 
-### Details
+**Details**
 
 `schema(REF) + migrations(HEAD) == schema(HEAD)`, reported per module ([TESTS_FORMAT.md](TESTS_FORMAT.md)):
 by default one pair of scratch databases holds the selected modules with their
@@ -249,14 +265,17 @@ target; `tests` as the cases of `test`).
 
 Run the tests of the modules against an installed database.
 
-`check` runs them on a fresh install; run `test` on its own on a database you installed, or with `--no-scenarios` after a deployment.
+`check` runs them on a fresh install; run `test` on its own on a database you installed,
+or with `--no-scenarios` after a deployment.
 
 ```
 modhouse test [selection] [--skip-tag T] [--no-scenarios] [--update] [--timeout D] [--format text|json]
 ```
 
-- **Changes:** with scenarios, the data of the connected database: the non-empty MergeTree tables of the project are truncated and loaded; with `--update`, the expected results.
-- **Needs:** the modules installed; for scenarios `test_environment: true` and `connection.http_url`.
+- **Changes:** with scenarios, the data of the connected database: the non-empty MergeTree
+  tables of the project are truncated and loaded; with `--update`, the expected results.
+- **Needs:** the modules installed; for scenarios `test_environment: true` and
+  `connection.http_url`.
 - **Exit 2 on:** a failed test.
 
 ```bash
@@ -264,14 +283,14 @@ modhouse test
 modhouse test --no-scenarios   # after a production deployment: reads only
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
 | `--no-scenarios` | run only the checks that read: smoke, contracts, module dependencies |
 | `--update` | write the result of each query into its expected `.csv` |
 | `--module a,b` | test these modules and their dependencies |
 | `--timeout D` | time limit per module (default 10m) |
 
-### Details
+**Details**
 
 Smoke, contracts (by object and the queries of consumers), scenarios, module dependencies. Runs against the connected database (modules must be installed).
 `--timeout`: per module, default 10m. Smoke and contracts run for every selected module,
@@ -303,9 +322,10 @@ every skipped case (`SKIP <module>/<case>` and the reason),
 
 ## plan
 
-Show what install would do, without changing anything.
+Show what `install` would do, without changing anything.
 
-Read it before a deployment: the order, the migrations to run and the statements that destroy data.
+Read it before a deployment: the order, the migrations to run and the statements that
+destroy data.
 
 ```
 modhouse plan [selection] [--skip-tag T] [--to VERSION | --adopt] [--explain] [--format text|json]
@@ -313,20 +333,22 @@ modhouse plan [selection] [--skip-tag T] [--to VERSION | --adopt] [--explain] [-
 
 - **Changes:** nothing; takes no lock.
 - **Needs:** a connection to the database.
-- **Exit 2 on:** a project error, or a failed precondition of `--adopt`.
+- **Exit 2 on:** what would stop `install` before any change: a project error, a database
+  not taken over yet, an edited or out-of-order migration; with `--adopt`, a failed
+  precondition.
 
 ```bash
 modhouse plan
 modhouse plan --explain --module shop
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
 | `--to VERSION` | plan `install --to VERSION` |
 | `--adopt` | plan `adopt` instead of `install` |
 | `--explain` | for every object to install, its place in the order and why |
 
-### Details
+**Details**
 
 `--to VERSION` plans `install --to VERSION`, with its refusals.
 
@@ -360,7 +382,8 @@ module`, `trigger: …`, `initiator: flows start after every module is built`,
 
 Install new modules and apply pending migrations to a database.
 
-The one command of a deployment job. A fresh database is installed from `schema/`; an installed one gets its pending migrations. Then the result is verified.
+The one command of a deployment job. A fresh database is installed from `schema/`; an
+installed one gets its pending migrations. Then the result is verified.
 
 ```
 modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-values]] [--no-verify] [--allow-out-of-order] [--no-lock] [--format text|json]
@@ -368,7 +391,9 @@ modhouse install [selection] [--skip-tag T] [--to VERSION] [--dry-run [--show-va
 
 - **Changes:** the database: its objects and the state tables; takes the lock.
 - **Needs:** the privileges of the statements to run (checked before anything is applied).
-- **Exit 2 on:** a project error; a database not taken over yet (`adopt`); an edited or out-of-order migration; existing objects that differ from `schema.lock`; a failed verification.
+- **Exit 2 on:** a project error; a database not taken over yet (`adopt`); an edited or
+  out-of-order migration; existing objects that differ from `schema.lock`; a failed
+  verification.
 
 ```bash
 modhouse plan      # read it first
@@ -376,7 +401,7 @@ modhouse install
 modhouse install --dry-run   # print the statements only
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
 | `--module a,b` | install these modules and their dependencies |
 | `--to VERSION` | stop at VERSION; the later migrations stay pending |
@@ -386,7 +411,7 @@ modhouse install --dry-run   # print the statements only
 | `--no-lock` | do not take the lock |
 | `--skip-tag T` | leave out the objects tagged T |
 
-### Details
+**Details**
 
 1. The project errors ([RULES.md](RULES.md)) of the selected modules; one → exit 2 before
    any change. The rules do not run: they never stop a deployment. `plan`, `adopt` and
@@ -495,7 +520,8 @@ modhouse install --dry-run   # print the statements only
 
 Show the installed modules and their applied and pending migrations.
 
-What a database has: also edited migrations and applied ones without a file. Its JSON is meant for tools, such as an admin API.
+What a database has: also edited migrations and applied ones without a file. Its JSON is
+meant for tools, such as an admin API.
 
 ```
 modhouse status [selection] [--format text|json]
@@ -509,11 +535,11 @@ modhouse status
 modhouse status --format json
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
-| `--module a,b` | these modules and their dependencies |
+| `--module a,b` | only these modules and their dependencies |
 
-### Details
+**Details**
 
 Per module: installed or not, applied versions with their latest event (`action`,
 `event_at`, `applied_by`, `tool_version`, `run_id`), pending migrations with the last `failed` /
@@ -532,9 +558,10 @@ path, event}]}]}`. Version 0
 
 ## verify
 
-Check that every object of schema/ exists where it should.
+Check that every object of `schema/` exists where it should.
 
-`install` and `adopt` run it at the end; run it on its own to find an object dropped by hand or missing on a replica.
+`install` and `adopt` run it at the end; run it on its own to find an object dropped by
+hand or missing on a replica.
 
 ```
 modhouse verify [selection] [--skip-tag T] [--format text|json]
@@ -548,12 +575,12 @@ modhouse verify [selection] [--skip-tag T] [--format text|json]
 modhouse verify
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
-| `--module a,b` | these modules and their dependencies |
+| `--module a,b` | only these modules and their dependencies |
 | `--skip-tag T` | leave out the objects tagged T |
 
-### Details
+**Details**
 
 Missing objects and replica placement (all replicas; exactly one replica of the
 cluster for RMVs and objects with `replicas: one` in `objects` of their module; one
@@ -563,15 +590,17 @@ replica of every shard with `replicas: one_per_shard`). Differences → exit 2.
 
 ## schema dump
 
-Write schema/ and schema.lock of a module from a live database.
+Write `schema/` and `schema.lock` of a module from a live database.
 
-The first step of taking an existing database over: it describes what is there. Afterwards `schema/` changes only through migrations and `schema refresh`.
+The first step of taking an existing database over: it describes what is there. Afterwards
+`schema/` changes only through migrations and `schema refresh`.
 
 ```
 modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--format text|json]
 ```
 
-- **Changes:** the files `schema/` and `schema.lock` of the module: a full dump removes the schema files of objects that are gone.
+- **Changes:** the files `schema/` and `schema.lock` of the module: a full dump removes
+  the schema files of objects that are gone.
 - **Needs:** a connection to the database to describe.
 
 ```bash
@@ -579,13 +608,13 @@ modhouse schema dump --module shop
 modhouse schema dump --module shop --objects 'orders*'
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
 | `--module M` | the module to write (required) |
 | `--objects PATTERN` | only the objects matching these glob patterns; other files kept |
 | `--out DIR` | write into DIR instead of `schema/` of the module |
 
-### Details
+**Details**
 
 - One file per object (`<name>.sql`); an object keeps the file it has in the module (in
   whatever folder), a new one goes to the root of the output directory; default output
@@ -653,29 +682,35 @@ adjacent `schema.lock` must be ordinary paths rather than symbolic links.
 
 Take over a database that already has the schema of the modules.
 
-Run it once per environment when you move to ModHouse; afterwards `install` manages the database. With `adopt.auto: true`, `install` does it itself.
+Run it once per environment when you move to ModHouse; afterwards `install` manages the
+database. With `adopt.auto: true`, `install` does it itself.
 
 ```
 modhouse adopt [selection] [--skip-tag T] [--no-verify] [--no-lock] [--format text|json]
 ```
 
-- **Changes:** the state tables: the migrations are recorded as applied; the objects are not touched, except that, coming from a previous migrator, the migrations it had not applied are run; takes the lock.
-- **Needs:** the objects of `schema/` in the database and equal to `schema.lock` (coming from a previous migrator: once the migrations it had not applied have run); the preconditions of `adopt` in the configuration.
-- **Exit 2 on:** a failed precondition; a missing or different object; a module already installed.
+- **Changes:** the state tables, where the migrations are recorded as applied; the objects
+  are left as they are. Coming from a previous migrator, the migrations it had not applied
+  are run. Takes the lock.
+- **Needs:** the objects of `schema/` in the database and equal to `schema.lock` (coming
+  from a previous migrator: once the migrations it had not applied have run); the
+  preconditions of `adopt` in the configuration.
+- **Exit 2 on:** a failed precondition; a missing or different object; a module already
+  installed.
 
 ```bash
 modhouse plan --adopt
 modhouse adopt
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
 | `--module a,b` | adopt these modules and their dependencies |
 | `--no-verify` | skip the verification afterwards |
 | `--no-lock` | do not take the lock |
 | `--skip-tag T` | leave out the objects tagged T |
 
-### Details
+**Details**
 
 1. Refuse if a selected module is already installed (`adopt_refused`, exit 2).
 2. Preconditions: each `adopt.preconditions[].query` must return true; failure → exit 2
@@ -722,13 +757,15 @@ them is *done* (some of the aliases of a squash but not all: exit 2 before any c
 
 Roll back applied migrations on a database where rollback is allowed.
 
-For a stand or a development database: runs the Down of each migration, newest first. Production is fixed with a new migration instead.
+For a staging or development database: runs the Down of each migration, newest first.
+Production is fixed with a new migration instead.
 
 ```
 modhouse rollback [--to VERSION] [--module a,b] [--dry-run [--show-values]] [--no-lock] [--format text|json]
 ```
 
-- **Changes:** the database: the Down sections run, the versions become pending; takes the lock.
+- **Changes:** the database: the Down sections run, the versions become pending; takes the
+  lock.
 - **Needs:** `allow_rollback: true`; a Down section in every migration to roll back.
 - **Exit 2 on:** a migration to roll back without a Down.
 
@@ -737,14 +774,14 @@ modhouse rollback                              # the latest applied migration
 modhouse rollback --to 20260101000000 --dry-run
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
 | `--to VERSION` | roll back every applied version newer than VERSION |
-| `--module a,b` | these modules and the modules that depend on them |
+| `--module a,b` | only these modules and the modules that depend on them |
 | `--dry-run` | print what would run (`--show-values` with the values) |
 | `--no-lock` | do not take the lock |
 
-### Details
+**Details**
 
 - With `--to VERSION`: rolls back **every applied version newer than VERSION**, newest
   first; VERSION stays applied, as with `goose down-to` and `install --to`. Versions are
@@ -776,7 +813,8 @@ modhouse rollback --to 20260101000000 --dry-run
 
 Run a changed migration again: its Down as applied, then its new Up.
 
-For a migration fixed after it was applied on a stand. Newer migrations stay applied.
+For a migration fixed after it was applied on a staging database. Newer migrations stay
+applied.
 
 ```
 modhouse reapply VERSION [--module M] [--dry-run [--show-values]] [--no-lock] [--format text|json]
@@ -790,13 +828,13 @@ modhouse reapply VERSION [--module M] [--dry-run [--show-values]] [--no-lock] [-
 modhouse reapply 20260102000000 --dry-run
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
 | `--module M` | the module of VERSION, as a cross-check |
 | `--dry-run` | print what would run (`--show-values` with the values) |
 | `--no-lock` | do not take the lock |
 
-### Details
+**Details**
 
 `Down` of VERSION as applied (`content`), then `Up` of the current file; writes a
 `reapply` event with the new checksum and content. Only VERSION is affected (newer
@@ -826,12 +864,12 @@ modhouse diff --source DSN --target DSN [--format text|json]
 modhouse diff --source "$STAND_DSN" --target "$PROD_DSN"
 ```
 
-| Flag | Use it to |
+| Flag | What it does |
 |---|---|
 | `--source DSN` | the first database (required) |
 | `--target DSN` | the second database (required) |
 
-### Details
+**Details**
 
 Canonical DDL diff of two databases ([TESTS_FORMAT.md](TESTS_FORMAT.md); both formatted by the source
 server; state tables and `.inner*` tables excluded), a line diff per different object,
@@ -844,7 +882,7 @@ view. Differences → exit 2. `check consistency` and `modhouse check` compare t
 
 ## version
 
-Print the version of modhouse.
+Print the version of `modhouse`.
 
 ```
 modhouse version
@@ -854,7 +892,7 @@ modhouse version
 modhouse version
 ```
 
-### Details
+**Details**
 
 Prints the version of the binary (`dev` for a build without release metadata); JSON
 `{version}`.
