@@ -141,7 +141,7 @@ var (
 func (a *app) versionCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
-		Short: "Print the modhouse version",
+		Short: "Print the version of modhouse",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			v := versionResult{engine.Version}

@@ -60,3 +60,21 @@ func ParseCommand(args []string) (string, error) {
 
 	return strings.TrimPrefix(cmd.CommandPath(), root.Name()+" "), nil
 }
+
+// Shorts returns the one-line description of every command of Commands, by its path.
+func Shorts() map[string]string {
+	root, _ := newRoot()
+	out := map[string]string{}
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		if c != root && !plain(c) {
+			out[strings.TrimPrefix(c.CommandPath(), root.Name()+" ")] = c.Short
+		}
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(root)
+
+	return out
+}

@@ -23,7 +23,7 @@ func (a *app) dumpCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "dump --module M",
-		Short: "Generate schema/ and schema.lock of a module from the live database",
+		Short: "Write schema/ and schema.lock of a module from a live database",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			c, err := a.config()
@@ -94,7 +94,7 @@ func (a *app) diffCommand() *cobra.Command {
 	var source, target string
 	cmd := &cobra.Command{
 		Use:   "diff --source DSN --target DSN",
-		Short: "Compare the normalised DDL of two databases",
+		Short: "Compare the schemas of two databases",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.config()
@@ -145,7 +145,7 @@ func (a *app) schemaCommand() *cobra.Command {
 	)
 	refresh := &cobra.Command{
 		Use:   "refresh [--module M]... [--base-ref REF]",
-		Short: "Regenerate schema/ and schema.lock: schema of REF + HEAD migrations, dumped",
+		Short: "Rewrite schema/ and schema.lock of the modules from their migrations",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.config()

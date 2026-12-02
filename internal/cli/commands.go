@@ -19,7 +19,7 @@ func (a *app) lintCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "lint",
-		Short: "Check the files: project errors and rules (no database)",
+		Short: "Check the files of the project against the rules, without a database",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(false, func(cmd *cobra.Command, eng *engine.Engine) error {
 			opts := sel.options()
@@ -61,7 +61,7 @@ func (a *app) planCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "plan",
-		Short: "Show what install (or adopt) would do; read-only",
+		Short: "Show what install would do, without changing anything",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			opts, err := withTarget(appendIf(sel.options(), explain, engine.Explain()), to)
@@ -105,7 +105,7 @@ func (a *app) installCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Install modules and apply pending migrations",
+		Short: "Install new modules and apply pending migrations to a database",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			opts, err := withTarget(sel.options(), to)
@@ -179,7 +179,7 @@ func (a *app) adoptCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "adopt",
-		Short: "Take over a database whose schema matches schema/ and schema.lock",
+		Short: "Take over a database that already has the schema of the modules",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			opts := sel.options()
@@ -206,7 +206,7 @@ func (a *app) rollbackCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "rollback [--to VERSION]",
-		Short: "Roll back the versions newer than VERSION (default: the latest applied migration)",
+		Short: "Roll back applied migrations on a database where rollback is allowed",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var version int64
@@ -253,7 +253,7 @@ func (a *app) reapplyCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "reapply VERSION",
-		Short: "Run Down of VERSION as applied, then Up of its current file",
+		Short: "Run a changed migration again: its Down as applied, then its new Up",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			version, err := parseVersion(args[0])
@@ -291,7 +291,7 @@ func (a *app) verifyCommand() *cobra.Command {
 	var sel selection
 	cmd := &cobra.Command{
 		Use:   "verify",
-		Short: "Check that the objects of schema/ exist on the expected replicas",
+		Short: "Check that every object of schema/ exists where it should",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			rep, err := eng.Verify(cmd.Context(), sel.options()...)
@@ -315,7 +315,7 @@ func (a *app) statusCommand() *cobra.Command {
 	var sel selection
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show installed modules, applied and pending migrations",
+		Short: "Show the installed modules and their applied and pending migrations",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			st, err := eng.Status(cmd.Context(), sel.options()...)

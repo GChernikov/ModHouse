@@ -86,3 +86,21 @@ func TestCommandExamples(t *testing.T) {
 		t.Errorf("docs/spec/CLI.md: %d example(s), fewer than the commands", n)
 	}
 }
+
+// TestCommandsPurpose: the first line of the card of a command in docs/spec/CLI.md is the
+// description --help shows, with a full stop.
+func TestCommandsPurpose(t *testing.T) {
+	spec, err := os.ReadFile("../../docs/spec/CLI.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := map[string]string{}
+	for _, m := range regexp.MustCompile(`(?m)^## ([a-z][a-z ]*?)\n\n(.+)$`).FindAllStringSubmatch(string(spec), -1) {
+		first[m[1]] = m[2]
+	}
+	for name, short := range cli.Shorts() {
+		if first[name] != short+"." {
+			t.Errorf("docs/spec/CLI.md, %s: the card begins %q, --help says %q", name, first[name], short)
+		}
+	}
+}

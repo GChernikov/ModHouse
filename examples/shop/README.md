@@ -32,7 +32,7 @@ modhouse lint                   # static rules, no database
 modhouse plan --explain             # what install would do, and why in this order
 modhouse install                    # fresh install from schema/
 modhouse verify                     # every object present (the RMV on one replica)
-modhouse test                       # smoke, contracts, scenarios, layer dependencies
+modhouse test                       # smoke, contracts, scenarios, module dependencies
 modhouse status
 
 docker compose down -v

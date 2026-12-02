@@ -28,7 +28,7 @@ func (a *app) testCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "test",
-		Short: "Run smoke, contracts, scenarios and layer dependency checks against the installed modules",
+		Short: "Run the tests of the modules against an installed database",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.config()
@@ -69,7 +69,7 @@ func (a *app) testCommand() *cobra.Command {
 	}
 	sel.add(cmd, true)
 	cmd.Flags().BoolVar(&noScenarios, "no-scenarios", false,
-		"run only the read-only checks (smoke, contracts, layer dependencies); safe on any database")
+		"run only the read-only checks (smoke, contracts, module dependencies); safe on any database")
 	cmd.Flags().BoolVar(&update, "update", false,
 		"write the result of each query of expect/ into its .csv (each run twice, an unstable result refused)")
 	cmd.Flags().DurationVar(&timeout, "timeout", modtest.DefaultTimeout, "time limit per module")
@@ -149,10 +149,9 @@ func (a *app) checkCommand() *cobra.Command {
 		timeout time.Duration
 	)
 	cmd := &cobra.Command{
-		Use: "check [--base-ref REF]",
-		Short: "The checks of a project's CI in one run: lint, install into a scratch database, test, " +
-			"check consistency",
-		Args: cobra.NoArgs,
+		Use:   "check [--base-ref REF]",
+		Short: "Run the checks of a pull request: lint, consistency, a fresh install and the tests",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
 			env, closeAdmin, err := a.openCheckEnv(cmd.Context(), baseRef)
 			if err != nil {
@@ -194,7 +193,7 @@ func (a *app) consistencyCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "consistency [--base-ref REF]",
-		Short: "Check schema(REF) + migrations(HEAD) == schema(HEAD) and schema.lock, per module",
+		Short: "Prove that the base schema plus the new migrations gives schema/",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
 			env, closeAdmin, err := a.openCheckEnv(cmd.Context(), baseRef)

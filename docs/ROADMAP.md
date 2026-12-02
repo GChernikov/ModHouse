@@ -1807,7 +1807,8 @@ what consumers need; both depend on the contract the consumer declares).
     were — first three cards (`install`, `check`, `status`) for the owner to see, then
     the rest, with tests that the overview lists every command and that the examples
     parse (done: in T mode at the owner's word, every card at once); (3) the mechanics of `schema refresh` to a page of their own (done); (4) the `Short`
-    of every command equal to the first line of its card, by a test. Later, a command at
+    of every command equal to the first line of its card, by a test (done; the `Short` of
+    `check` had named its steps out of order, and `test` said layer dependencies). Later, a command at
     a time: the wording of the details. The landing keeps its links (the headings of the
     commands stay).
   - **Landing (HTML):** the hero; the four steps and the result, their text checked
