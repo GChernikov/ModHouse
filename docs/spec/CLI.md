@@ -649,65 +649,71 @@ modhouse schema dump --module shop --objects 'orders*'
 
 **Details**
 
-- One file per object (`<name>.sql`); an object keeps the file it has in the module (in
-  whatever folder), a new one goes to the root of the output directory; default output
-  `modules_dir/M/schema`; `schema.lock` is written next to the output
-  directory (`--out DIR` → `DIR/../schema.lock`).
-- Objects of other modules (inventory), state tables and `.inner*` tables are skipped,
-  and so are objects without the module's `prefix` when it has one. The inventory is
-  `schema/` of the other modules, so tables created by the migrations of a
-  migration-only module (or by another tool) are taken as well; use a prefix or
-  `--objects` (comma-separated glob patterns) to exclude them.
+**Files.** One file per object, `<name>.sql`. An object keeps the file it has in the
+module, in whatever folder; a new one goes to the root of the output directory. The
+default output is `modules_dir/M/schema`. `schema.lock` of the module, with each
+object's `file`, is written next to the output directory (`--out DIR` →
+`DIR/../schema.lock`).
 
-Object kind (`schema.lock`, [MODULE_FORMAT.md](MODULE_FORMAT.md)): what the server says — `dict` (created
-by `CREATE DICTIONARY`), `view`, `rmv` (materialized view with `REFRESH`), `mv`,
-`table` (also a table with the `Dictionary` engine), `other` (any other kind).
-
-Built-in transforms, in order:
-
-1. A literal `${` in the DDL is escaped as `$${`, so that it survives variable
-   substitution.
-2. Inside string literals: unescape `\n` (ClickHouse prints multi-line dictionary
-   queries with `\n` escapes; the value is the same, an escaped backslash `\\n` is
-   kept).
-3. Strip the dumped database outside string literals where it qualifies an object of
-   that database, on the tokens as canonical DDL does ([TESTS_FORMAT.md](TESTS_FORMAT.md)): `db.x` of a
-   column `x` of a Nested `db`, or of a table alias named like the database, stays;
-   other databases may be referenced on purpose. Before a call (a parameterised view) it
-   becomes `${<dump.database_var>}` (kept without it). Inside literals (dictionary `DB '...'`, qualified names in
-   dictionary queries, a literal equal to the database name inside a dictionary query,
-   e.g. `WHERE database = ''db''`) the database name is replaced by `${<dump.database_var>}` when
-   configured and kept otherwise: it must not be stripped there, because a dictionary
-   query does not resolve unqualified names in its `DB`.
-4. `CREATE TABLE | DICTIONARY | MATERIALIZED VIEW` → add `IF NOT EXISTS`;
-   `CREATE VIEW` → `CREATE OR REPLACE VIEW`.
-5. Add `ON CLUSTER '<cluster>'` in cluster topology, except objects allowed
-   `on_cluster` (RMVs, `objects` of the module).
-6. Remove `DEFINER = ... SQL SECURITY DEFINER`.
-7. Replicated engines: the path / replica arguments as the statement that defined the
-   object wrote them, when there is one (schema refresh): left out when it left them
-   out (`Engine('p', 'r')` → `Engine`, `Engine('p', 'r', v)` → `Engine(v)`). Otherwise
-   by `dump.replicated_args`: `omit` leaves out the arguments equal to the server's
-   `default_replica_path` / `default_replica_name` (`{database}` and `{table}` in them
-   expanded), a template replaces them; when unset or not equal, keep them as reported
-   (ClickHouse keeps macros such as `{uuid}`, `{shard}`, `{replica}` but expands
-   `{database}`), with the database name in the path turned back into `{database}`.
-   Other engine arguments are kept.
-
-A live database has no history: a password is written as the server shows it,
-`PASSWORD '[HIDDEN]'`, which rule `hidden_secret` refuses until the author writes the
-placeholder. `schema refresh` writes files from the history of each object instead
-([How schema refresh works](SCHEMA_REFRESH.md)); it uses these transforms only for an object whose definition is not one
-statement.
-
-Writing a full dump removes the `.sql` files under the output directory and its
-subfolders first (folders left empty are removed), so dropped objects disappear; with
-`--objects` other files are kept and the objects are merged into the existing
-`schema.lock`. `schema dump` also writes `schema.lock` of the module (with each object's
-`file`).
+A full dump first removes the `.sql` files under the output directory and its
+subfolders (folders left empty are removed), so dropped objects disappear. With
+`--objects` the other files are kept and the objects are merged into the existing
+`schema.lock`.
 
 The generated SQL stays inside the selected schema directory. The directory and its
 adjacent `schema.lock` must be ordinary paths rather than symbolic links.
+
+**What is dumped.** Objects of other modules (the inventory), the state tables and
+`.inner*` tables are skipped, and so are objects without the module's `prefix` when it
+has one. The inventory is `schema/` of the other modules, so tables created by the
+migrations of a migration-only module, or by another tool, are taken as well: use a
+prefix or `--objects` (comma-separated glob patterns) to exclude them.
+
+**Object kind** (`schema.lock`, [MODULE_FORMAT.md](MODULE_FORMAT.md)) is what the server
+says: `dict` (created by `CREATE DICTIONARY`), `view`, `rmv` (materialized view with
+`REFRESH`), `mv`, `table` (also a table with the `Dictionary` engine), `other` (any other
+kind).
+
+**Built-in transforms,** in order:
+
+1. A literal `${` in the DDL is escaped as `$${`, so that it survives variable
+   substitution.
+2. Inside string literals, `\n` is unescaped: ClickHouse prints multi-line dictionary
+   queries with `\n` escapes. The value is the same; an escaped backslash `\\n` is kept.
+3. The dumped database is stripped outside string literals where it qualifies an object
+   of that database, on the tokens, as canonical DDL does ([TESTS_FORMAT.md](TESTS_FORMAT.md)):
+   - `db.x` of a column `x` of a Nested `db`, or of a table alias named like the
+     database, stays; other databases may be referenced on purpose;
+   - before a call (a parameterised view) it becomes `${<dump.database_var>}`, and is
+     kept without it;
+   - inside literals — dictionary `DB '...'`, qualified names in dictionary queries, a
+     literal equal to the database name inside a dictionary query, e.g.
+     `WHERE database = ''db''` — the database name is replaced by
+     `${<dump.database_var>}` when configured and kept otherwise. It must not be
+     stripped there: a dictionary query does not resolve unqualified names in its `DB`.
+4. `CREATE TABLE | DICTIONARY | MATERIALIZED VIEW` → add `IF NOT EXISTS`;
+   `CREATE VIEW` → `CREATE OR REPLACE VIEW`.
+5. Add `ON CLUSTER '<cluster>'` in cluster topology, except for objects allowed
+   `on_cluster` (RMVs, `objects` of the module).
+6. Remove `DEFINER = ... SQL SECURITY DEFINER`.
+7. The path and replica arguments of replicated engines:
+   - as the statement that defined the object wrote them, when there is one (schema
+     refresh): left out when it left them out (`Engine('p', 'r')` → `Engine`,
+     `Engine('p', 'r', v)` → `Engine(v)`);
+   - otherwise by `dump.replicated_args`: `omit` leaves out the arguments equal to the
+     server's `default_replica_path` / `default_replica_name` (`{database}` and
+     `{table}` in them expanded), a template replaces them;
+   - when unset or not equal, they are kept as reported, with the database name in the
+     path turned back into `{database}`: ClickHouse keeps macros such as `{uuid}`,
+     `{shard}`, `{replica}` but expands `{database}`.
+
+   Other engine arguments are kept.
+
+**Passwords.** A live database has no history: a password is written as the server
+shows it, `PASSWORD '[HIDDEN]'`, which rule `hidden_secret` refuses until the author
+writes the placeholder. `schema refresh` writes files from the history of each object
+instead ([How schema refresh works](SCHEMA_REFRESH.md)); it uses these transforms only
+for an object whose definition is not one statement.
 
 ---
 
