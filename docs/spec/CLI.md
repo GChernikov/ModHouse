@@ -5,23 +5,28 @@ details. What the commands print and how they exit: [Output and exit codes](OUTP
 
 ## Overview
 
-| When | Command | What it does | What it changes |
-|---|---|---|---|
-| While you write a change | [`schema refresh`](#schema-refresh) | rewrite `schema/` and `schema.lock` of the modules from their migrations | files; scratch databases |
-|  | [`lint`](#lint) | check the files of the project against the rules, without a database | nothing |
-|  | [`check`](#check) | run the checks of a pull request: lint, consistency, a fresh install and the tests | scratch databases |
-|  | [`check consistency`](#check-consistency) | prove that the base schema plus the new migrations gives `schema/` | scratch databases |
-|  | [`test`](#test) | run the tests of the modules against an installed database | reads the database; scenarios replace its data |
-| Deploying | [`plan`](#plan) | show what `install` would do, without changing anything | nothing |
-|  | [`install`](#install) | install new modules and apply pending migrations to a database | the database |
-|  | [`status`](#status) | show the installed modules and their applied and pending migrations | nothing |
-|  | [`verify`](#verify) | check that every object of `schema/` exists where it should | nothing |
-| Taking a database over | [`schema dump`](#schema-dump) | write `schema/` and `schema.lock` of a module from a live database | files |
-|  | [`adopt`](#adopt) | take over a database that already has the schema of the modules | the state tables; from a previous migrator, the migrations it missed |
-| Undoing a migration | [`rollback`](#rollback) | roll back applied migrations on a database where rollback is allowed | the database |
-|  | [`reapply`](#reapply) | run a changed migration again: its Down as applied, then its new Up | the database |
-| Other | [`diff`](#diff) | compare the schemas of two databases | nothing |
-|  | [`version`](#version) | print the version of `modhouse` | nothing |
+| Command | What it does | What it changes |
+|---|---|---|
+| **Changes** | | |
+| [`schema refresh`](#schema-refresh) | rewrite `schema/` and `schema.lock` of the modules from their migrations | files; scratch databases |
+| [`lint`](#lint) | check the files of the project against the rules, without a database | nothing |
+| [`check`](#check) | run the checks of a pull request: lint, consistency, a fresh install and the tests | scratch databases |
+| [`check consistency`](#check-consistency) | prove that the base schema plus the new migrations gives `schema/` | scratch databases |
+| [`test`](#test) | run the tests of the modules against an installed database | reads the database; scenarios replace its data |
+| **Deployment** | | |
+| [`plan`](#plan) | show what `install` would do, without changing anything | nothing |
+| [`install`](#install) | install new modules and apply pending migrations to a database | the database |
+| [`status`](#status) | show the installed modules and their applied and pending migrations | nothing |
+| [`verify`](#verify) | check that every object of `schema/` exists where it should | nothing |
+| **Takeover** | | |
+| [`schema dump`](#schema-dump) | write `schema/` and `schema.lock` of a module from a live database | files |
+| [`adopt`](#adopt) | take over a database that already has the schema of the modules | the state tables; from a previous migrator, the migrations it missed |
+| **Rollback** | | |
+| [`rollback`](#rollback) | roll back applied migrations on a database where rollback is allowed | the database |
+| [`reapply`](#reapply) | run a changed migration again: its Down as applied, then its new Up | the database |
+| **Other** | | |
+| [`diff`](#diff) | compare the schemas of two databases | nothing |
+| [`version`](#version) | print the version of `modhouse` | nothing |
 
 The flags every command takes: [Global flags](#global-flags).
 

@@ -42,7 +42,7 @@ func TestCommandsOverview(t *testing.T) {
 		t.Fatal("docs/spec/CLI.md has no section ## Overview")
 	}
 	overview, _, _ = strings.Cut(overview, "\n## ")
-	rows := regexp.MustCompile("(?m)^\\|[^|]*\\| \\[`([a-z ]+)`\\]\\(#([a-z-]+)\\) \\|").
+	rows := regexp.MustCompile("(?m)^\\| \\[`([a-z ]+)`\\]\\(#([a-z-]+)\\) \\|").
 		FindAllStringSubmatch(overview, -1)
 	listed := make([]string, 0, len(rows))
 	for _, m := range rows {
