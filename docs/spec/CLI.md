@@ -58,39 +58,48 @@ modhouse schema refresh --module shop   # the first time, before schema/ exists
 
 **Details**
 
-`--module` is repeatable (or comma-separated); without it every module with `schema/` is
-refreshed. One scratch install serves all of them: install `schema/` of `REF` into a scratch database (requires `test_environment: true`;
-usually a local ClickHouse), apply HEAD migrations, `schema dump` the result into `schema/` of HEAD and regenerate `schema.lock`.
-The engineer writes only the migration and commits the refreshed `schema/` +
-`schema.lock`. Before anything is installed, `REF` must be a base for the migrations of
-HEAD, in the refreshed modules and their dependencies; otherwise refresh fails (exit 2, `refresh_refused`,
-`BaseRefError`): a module whose `schema.lock` at `REF` records an older `migration` than
-its newest migration at `REF` (its schema leaves that migration out, which would then
-not run: pick an earlier ref; a lock at `REF` that cannot be read is not checked), and a
-migration at `REF` that HEAD does not have (its change would be written into `schema/`
-of HEAD without it: rebase the branch first). The written `schema.lock` records the
-newest migration of HEAD (`migration`, [MODULE_FORMAT.md](MODULE_FORMAT.md)). What refresh cannot write
-into `schema/` is refused before anything is installed too (exit 2, `UnmodeledError`),
-in the migrations the install runs (those `REF` does not have): `CREATE FUNCTION` (a
-function is global: it would stay on the test server, and a fresh install of `schema/`
-does not create it), and with `--module` a new migration of a
-module that is installed as a dependency but not refreshed, or a statement that changes
-an object of such a module (its change would be in no schema file: refresh that module
-too). Every object is installed (including `external` ones) so that the dump is
-complete, in order C by the references of the schema files (the locks of `REF` and HEAD
-may be missing or stale; [the proof](SCHEMA_REFRESH.md#the-proof) checks the result); the scratch database must
-be empty. Each module gets the objects of its
-`schema/`, and an object that no `schema/` declares yet (a new migration) goes to the
-module whose migrations created it, also when another module has no prefix. Text output
-lists the files per module; json is the list of dumps. Refresh creates the scratch
-database `modhouse_scratch_<UTC time>_<random>` (`ON CLUSTER` in cluster topology) on the
-configured server, drops it afterwards (bounded by 2 minutes, also after a failure and
-after Ctrl+C or SIGTERM), warns of the scratch databases older than an hour that a
-killed run left over (it drops none: another run could use one) and reads `REF` from
-git (`git archive` of `modules_dir`; a `modules_dir` absent at `REF` is empty). With
-`dump.database_var`, that variable is set to the scratch database during the installs,
-so that dictionaries resolve their tables and the dump turns the name back into the
-variable.
+`--module` is repeatable or comma-separated; without it every module with `schema/` is
+refreshed. One scratch install serves all of them: `schema/` of `REF` is installed into
+a scratch database (it requires `test_environment: true`; usually a local ClickHouse),
+the migrations of HEAD are applied, the result is dumped into `schema/` of HEAD, and
+`schema.lock` is generated again. The engineer writes only the migration and commits
+the refreshed `schema/` and `schema.lock`. The written `schema.lock` records the newest
+migration of HEAD (`migration`, [MODULE_FORMAT.md](MODULE_FORMAT.md)).
+
+**Refused before anything is installed** (exit 2, `refresh_refused`):
+
+- `REF` is no base for the migrations of HEAD, in the refreshed modules and their
+  dependencies:
+  - a module whose `schema.lock` at `REF` records an older `migration` than its newest
+    migration at `REF`: its schema leaves that migration out, which would then not run.
+    Pick an earlier ref. A lock at `REF` that cannot be read is not checked;
+  - a migration at `REF` that HEAD does not have: its change would be written into
+    `schema/` of HEAD without it. Rebase the branch first.
+- What refresh cannot write into `schema/`, in the migrations the install runs (those
+  `REF` does not have):
+  - `CREATE FUNCTION`: a function is global, it would stay on the test server, and a
+    fresh install of `schema/` does not create it;
+  - with `--module`, a new migration of a module that is installed as a dependency but
+    not refreshed, or a statement that changes an object of such a module: its change
+    would be in no schema file. Refresh that module too.
+
+**The scratch install.** Every object is installed, `external` ones included, so that
+the dump is complete. The order is C, by the references of the schema files: the locks
+of `REF` and HEAD may be missing or stale, and [the proof](SCHEMA_REFRESH.md#the-proof)
+checks the result. The scratch database must be empty. Each module gets the objects of
+its `schema/`; an object that no `schema/` declares yet (a new migration) goes to the
+module whose migrations created it, also when another module has no prefix.
+
+Refresh creates the scratch database `modhouse_scratch_<UTC time>_<random>` (`ON CLUSTER`
+in cluster topology) on the configured server and drops it afterwards, within 2
+minutes, also after a failure and after Ctrl+C or SIGTERM. It warns of the scratch
+databases older than an hour that a killed run left over, and drops none: another run
+could use one. It reads `REF` from git (`git archive` of `modules_dir`; a `modules_dir`
+absent at `REF` is empty). With `dump.database_var`, that variable is set to the
+scratch database during the installs, so that dictionaries resolve their tables and the
+dump turns the name back into the variable.
+
+**Output.** Text lists the files per module; JSON is the list of dumps.
 
 How refresh writes the files and proves them: [How schema refresh works](SCHEMA_REFRESH.md).
 
