@@ -15,7 +15,7 @@ const buildTags = "integration,e2e,cross,fault,corpus"
 
 // Deadcode fails when a function is called by no code, not even a test (go tool
 // deadcode -test, the version of go.mod): unused of golangci-lint does not see an
-// exported one. deadcode exits 0 with findings, so its output decides.
+// exported one. deadcode exits 0 with findings, so its stdout decides.
 func (r *Runner) Deadcode(ctx context.Context) error {
 	out, err := r.output(ctx, "go", "tool", "deadcode", "-test", "-tags", buildTags, "./...")
 	if err != nil {
@@ -67,10 +67,10 @@ func (r *Runner) Fuzz(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// output runs a command and returns its output; on a failure the output goes to r.Out.
+// output captures stdout and sends diagnostics to r.Out. On failure it logs stdout too.
 func (r *Runner) output(ctx context.Context, name string, args ...string) (string, error) {
 	var b bytes.Buffer
-	if err := (&Runner{Root: r.Root, Out: &b}).Run(ctx, nil, name, args...); err != nil {
+	if err := r.run(ctx, nil, &b, name, args...); err != nil {
 		_, _ = r.Out.Write(b.Bytes())
 
 		return "", err

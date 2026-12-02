@@ -298,7 +298,7 @@ infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
-github.com/ClickHouse/ch-go v0.74.0, LICENSE
+github.com/ClickHouse/ch-go v0.75.0, LICENSE
 License or notice from the distributed source
 ========================================================================
 
@@ -505,7 +505,7 @@ Copyright 2016-2023 ClickHouse, Inc.
    See the License for the specific language governing permissions and
    limitations under the License.
 
-github.com/ClickHouse/clickhouse-go/v2 v2.49.0, LICENSE
+github.com/ClickHouse/clickhouse-go/v2 v2.51.0, LICENSE
 License or notice from the distributed source
 ========================================================================
 
@@ -738,7 +738,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 github.com/cespare/xxhash/v2 v2.3.0, LICENSE.txt
-github.com/klauspost/compress v1.20.2, zstd/internal/xxhash/LICENSE.txt
+github.com/klauspost/compress v1.20.3, zstd/internal/xxhash/LICENSE.txt
 License or notice from the distributed source
 ========================================================================
 
@@ -855,7 +855,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-github.com/klauspost/compress v1.20.2, LICENSE
+github.com/klauspost/compress v1.20.3, LICENSE
 License or notice from the distributed source
 ========================================================================
 
@@ -1164,7 +1164,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-github.com/klauspost/compress v1.20.2, internal/snapref/LICENSE
+github.com/klauspost/compress v1.20.3, internal/snapref/LICENSE
 License or notice from the distributed source
 ========================================================================
 
@@ -1196,7 +1196,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-github.com/paulmach/orb v0.13.0, LICENSE.md
+github.com/paulmach/orb v0.14.0, LICENSE.md
 License or notice from the distributed source
 ========================================================================
 
@@ -1274,7 +1274,7 @@ HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTIO
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-github.com/shopspring/decimal v1.5.0, LICENSE
+github.com/shopspring/decimal v1.6.0, LICENSE
 License or notice from the distributed source
 ========================================================================
 

@@ -11,6 +11,7 @@ const (
 	kwIf       = "IF"
 	kwNot      = "NOT"
 	kwExists   = "EXISTS"
+	kwAdd      = "ADD"
 	kwDrop     = "DROP"
 	kwCreate   = "CREATE"
 	kwTable    = "TABLE"
@@ -284,7 +285,7 @@ func alterHeader(s Statement) (string, int, bool) {
 func (a *Alter) addAction(s Statement, from, to int) {
 	for i := from; i < to-1; i++ {
 		verb := s.Keyword(i)
-		if verb != "ADD" && verb != kwDrop && verb != "MATERIALIZE" {
+		if verb != kwAdd && verb != kwDrop && verb != "MATERIALIZE" {
 			continue
 		}
 		target := s.Keyword(i + 1)
@@ -295,7 +296,7 @@ func (a *Alter) addAction(s Statement, from, to int) {
 		act := AlterAction{Verb: verb, Target: target, Line: s.Tokens[i].Line}
 		n := i + 2
 		switch {
-		case verb == "ADD" && s.Keyword(n) == kwIf && s.Keyword(n+1) == kwNot && s.Keyword(n+2) == kwExists:
+		case verb == kwAdd && s.Keyword(n) == kwIf && s.Keyword(n+1) == kwNot && s.Keyword(n+2) == kwExists:
 			act.Guarded, n = true, n+3
 		case verb == kwDrop && s.Keyword(n) == kwIf && s.Keyword(n+1) == kwExists:
 			act.Guarded, n = true, n+2
