@@ -939,12 +939,17 @@ modhouse diff --source "$STAND_DSN" --target "$PROD_DSN"
 
 **Details**
 
-Canonical DDL diff of two databases ([TESTS_FORMAT.md](TESTS_FORMAT.md); both formatted by the source
-server; state tables and `.inner*` tables excluded), a line diff per different object,
-and the tables each materialized view of both databases fires on
-(`system.tables.dependencies_table`: an edge the DDL does not show; a view dropped
-without `SYNC` and re-created has been seen without it), `fires differently: …` per
-view. Differences → exit 2. `check consistency` and `modhouse check` compare the same.
+It compares:
+
+- the canonical DDL of the two databases ([TESTS_FORMAT.md](TESTS_FORMAT.md)), both
+  formatted by the source server, the state tables and `.inner*` tables excluded: a
+  line diff per object that differs;
+- the tables each materialized view of both databases fires on
+  (`system.tables.dependencies_table`): an edge the DDL does not show. A view dropped
+  without `SYNC` and created again has been seen without it. Each such view is
+  reported as `fires differently: …`.
+
+Differences exit 2. `check consistency` and `modhouse check` compare the same.
 
 ---
 
