@@ -1,7 +1,7 @@
 # ModHouse
 
 [![CI](https://github.com/gchernikov/modhouse/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/gchernikov/modhouse/actions/workflows/ci.yml)
-[![ClickHouse coverage](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2Fgchernikov%2Fmodhouse%2Fcommits%2Fmain%2Fstatus&query=%24.statuses%5B%3F%28%40.context%3D%3D%27coverage%2Fclickhouse%27%29%5D.description&label=ClickHouse+coverage&color=blue)](https://github.com/gchernikov/modhouse/actions/workflows/nightly.yml)
+[![ClickHouse coverage](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FGChernikov%2FModHouse%2Fcommits%2Fmain%2Fcheck-runs%3Fcheck_name%3Dcoverage%252Fclickhouse%26status%3Dcompleted&query=%24.check_runs%5B0%5D.output.title&label=ClickHouse+coverage&color=blue)](https://github.com/GChernikov/ModHouse/actions/workflows/nightly.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
 **SQL-first data model engineering for ClickHouse.**
