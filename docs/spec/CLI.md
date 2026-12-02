@@ -745,44 +745,48 @@ modhouse adopt
 
 **Details**
 
-1. Refuse if a selected module is already installed (`adopt_refused`, exit 2).
-2. Preconditions: each `adopt.preconditions[].query` must return true; failure → exit 2
-   with the precondition name.
-3. Every object from `schema/` of the selected modules must exist (missing → exit 2 with
-   the list) **and match `schema.lock`** of its module (canonical DDL, [MODULE_FORMAT.md](MODULE_FORMAT.md);
-   mismatch → exit 2 with a diff per object). Modules without `schema/` cannot be adopted (nothing to compare
-   with) → `adopt_refused`, exit 2. An empty module (no schema or migrations) is adopted
+**Steps,** in this order:
+
+1. A selected module that is already installed is refused (`adopt_refused`, exit 2).
+2. **Preconditions:** each `adopt.preconditions[].query` must return true; a failure
+   exits 2 with the name of the precondition.
+3. **Every object** of `schema/` of the selected modules must exist and **match
+   `schema.lock`** of its module (canonical DDL, [MODULE_FORMAT.md](MODULE_FORMAT.md)).
+   Missing objects exit 2 with the list; a mismatch exits 2 with a diff per object. A
+   module without `schema/` cannot be adopted, it has nothing to compare with
+   (`adopt_refused`, exit 2). An empty module (no schema or migrations) is adopted
    along: it has nothing to compare and needs no `schema.lock`.
-4. Create state tables; write `adopt` events for all migration versions, then version 0
-   last.
-5. Schema objects are not touched. Auto-verify unless `--no-verify`.
+4. The state tables are created; `adopt` events are written for every migration
+   version, then version 0 last.
+5. The schema objects are not touched. Then the verification, unless `--no-verify`.
 
-`modhouse plan --adopt` shows the same without changes. `install` performs the same steps
-automatically when `adopt.auto: true`.
+`modhouse plan --adopt` shows the same without changes. `install` performs the same
+steps by itself when `adopt.auto: true`.
 
-**From a previous migrator** (`adopt.previous`, [CONFIG.md](CONFIG.md)): the database may be at any
-migration of that migrator, not only at the head of `schema/`. The query returns the
-names it applied; a migration whose aliases ([MODULE_FORMAT.md, "Aliases"](MODULE_FORMAT.md#aliases)) are all among
-them is *done* (some of the aliases of a squash but not all: exit 2 before any change).
+**From a previous migrator** (`adopt.previous`, [CONFIG.md](CONFIG.md)) the database
+may be at any migration of that migrator, not only at the head of `schema/`. The query
+returns the names it applied. A migration whose aliases
+([MODULE_FORMAT.md, "Aliases"](MODULE_FORMAT.md#aliases)) are all among them is *done*;
+some of the aliases of a squash but not all exit 2 before any change.
 
-- Before any change (exit 2, nothing created): every name the query returns is the alias
-  of a migration of the project (of any module, selected or not), otherwise a migration
-  of the previous migrator would be lost; and in each module the done migrations come
-  first in version order (a done one after one that is not is a gap the previous
-  migrator left).
-- A module whose migrations are all done is checked as in step 3 before any change.
-- In a module with migrations left, step 3 is skipped; the done ones are recorded
-  (`adopt` with `alias`), the others executed (`executed`) in order, then every object
-  of the module must exist and match `schema.lock`; version 0 is recorded only then. On
-  a difference (exit 2 with the diff) the module stays not installed and its events stay
-  recorded: the next run executes nothing again and compares again.
-- An adopt that stopped half-way is completed by the next `install` (the module has
-  `adopt` events but no version 0): the migrations recorded are kept, the rest as above.
-  In a managed database that was adopted, a module not installed whose migrations the
-  previous migrator applied (one not selected at the time) is adopted the same way
-  (with `adopt.auto`; otherwise exit 2, suggests `adopt --module`), never bootstrapped.
-- After that the previous migrator must not run on the database again: what ModHouse
-  executes it does not see.
+- **Before any change** (exit 2, nothing created): every name the query returns must be
+  the alias of a migration of the project, of any module, selected or not; otherwise a
+  migration of the previous migrator would be lost. In each module the done migrations
+  must come first in version order: a done one after one that is not is a gap the
+  previous migrator left.
+- A module whose migrations are all done is checked as in step 3, before any change.
+- In a module with migrations left, step 3 is skipped. The done ones are recorded
+  (`adopt` with `alias`), the others executed (`executed`) in order; then every object
+  of the module must exist and match `schema.lock`, and only then is version 0
+  recorded. On a difference (exit 2 with the diff) the module stays not installed and
+  its events stay recorded: the next run executes nothing again and compares again.
+- An adopt that stopped half-way (the module has `adopt` events but no version 0) is
+  completed by the next `install`: the migrations recorded are kept, the rest as above.
+- In a managed database that was adopted, a module not installed whose migrations the
+  previous migrator applied (one not selected at the time) is adopted the same way,
+  never bootstrapped: with `adopt.auto`; otherwise exit 2, suggesting `adopt --module`.
+- Afterwards the previous migrator must not run on the database again: it does not see
+  what ModHouse executes.
 
 ---
 
