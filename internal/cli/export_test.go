@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"strings"
 
@@ -34,4 +35,28 @@ func Commands() []string {
 	walk(root)
 
 	return out
+}
+
+// ParseCommand finds the command of args (without "modhouse") and checks its flags and
+// arguments as a run would, without running it; it returns the path of the command.
+func ParseCommand(args []string) (string, error) {
+	root, _ := newRoot()
+	cmd, rest, err := root.Find(args)
+	if err != nil {
+		return "", err
+	}
+	if cmd == root || plain(cmd) || !cmd.Runnable() {
+		return "", errors.New("no command that runs")
+	}
+	if err := cmd.ParseFlags(rest); err != nil {
+		return "", err
+	}
+	if err := cmd.ValidateArgs(cmd.Flags().Args()); err != nil {
+		return "", err
+	}
+	if err := cmd.ValidateRequiredFlags(); err != nil {
+		return "", err
+	}
+
+	return strings.TrimPrefix(cmd.CommandPath(), root.Name()+" "), nil
 }

@@ -8,7 +8,9 @@ issue to discuss a change before sending a large pull request.
 - Behaviour follows the specification in [`docs/spec/`](docs/spec/). A change of
   behaviour changes the spec, and the guides in [`docs/guides/`](docs/guides/) where
   they describe it, in the same pull request. The spec describes behaviour only;
-  reasons and history belong in `docs/DESIGN.md`, `docs/ROADMAP.md` and git.
+  reasons and history belong in `docs/DESIGN.md`, `docs/ROADMAP.md` and git. A change
+  of a command changes its card in `docs/spec/CLI.md` too: what it changes, what it
+  needs and its flags (a test checks the overview and the examples, not these lines).
 - No vendor specifics in code: conventions of a particular company are configuration.
 - Migrations are never generated; ModHouse analyses and warns.
 - The product is **ModHouse** in prose (pages, headings, descriptions); `modhouse` stays

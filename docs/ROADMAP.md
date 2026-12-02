@@ -1806,7 +1806,7 @@ what consumers need; both depend on the contract the consumer declares).
     it changes, what it needs, an example, a table of flags, then the details as they
     were — first three cards (`install`, `check`, `status`) for the owner to see, then
     the rest, with tests that the overview lists every command and that the examples
-    parse; (3) the mechanics of `schema refresh` to a page of their own; (4) the `Short`
+    parse (done: in T mode at the owner's word, every card at once); (3) the mechanics of `schema refresh` to a page of their own; (4) the `Short`
     of every command equal to the first line of its card, by a test. Later, a command at
     a time: the wording of the details. The landing keeps its links (the headings of the
     commands stay).

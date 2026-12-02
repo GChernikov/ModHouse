@@ -54,7 +54,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Engine settings / external resource naming | not checked |
 | Examples | `examples/` in this repo, run by CI; `modhouse init` generates projects from the same templates |
 | Template repository, reusable CI components | later |
-| Documentation | English, in `docs/`; versioned with git: `guides/` (how to use), `spec/` (reference: behaviour only), VISION / DESIGN / ROADMAP (why and when) |
+| Documentation | English, in `docs/`; versioned with git: `guides/` (how to use), `spec/` (reference: behaviour; a command starts with what it is for, as a card), VISION / DESIGN / ROADMAP (why and when) |
 
 ---
 
