@@ -849,29 +849,37 @@ modhouse rollback --to 20260101000000 --dry-run
 
 **Details**
 
-- With `--to VERSION`: rolls back **every applied version newer than VERSION**, newest
-  first; VERSION stays applied, as with `goose down-to` and `install --to`. Versions are
-  unique in the project, and with timestamps as versions this is the history of every
-  module as of VERSION. VERSION must be a migration of the selected modules, applied or with a file
-  (`usage` otherwise); nothing newer applied is a no-op. It does not apply what is
-  pending below VERSION: that is `install --to VERSION`.
-- Without `--to`: rolls back the most recently applied migration (latest applying
-  event; a bootstrap records its migrations at one time, the highest version among them
-  is the latest), as `goose down`.
-- Modules: every module of the journal; `--module a,b` selects these **and the modules
-  that depend on them** (the reverse of `install`, which adds the dependencies): a
-  dependent's newer migration may use what is rolled back.
-- Runs the `Down` section of each migration **as applied** (`content` in
-  `modhouse_versions`), writes a `rollback` event per version ([STATE_TABLES.md](STATE_TABLES.md)). Rows are
-  never deleted.
-- A migration without a `Down` section (or a version recorded by `bootstrap` / `adopt`,
-  whose content has no Down) stops the rollback before anything is executed: exit 2,
-  lists the versions.
-- After a rollback the versions are pending again; `install` re-applies them.
-- Allowed only when `allow_rollback: true` ([CONFIG.md](CONFIG.md)), otherwise exit 1.
-- An admin API whose "down" endpoint takes the version to revert passes the version
-  applied before it ([MIGRATING.md](../guides/MIGRATING.md#from-another-migration-tool);
-  `status --format json` lists the applied versions).
+**What is rolled back:**
+
+- with `--to VERSION`, **every applied version newer than VERSION**, newest first;
+  VERSION stays applied, as with `goose down-to` and `install --to`. Versions are unique
+  in the project; with timestamps as versions, this is the history of every module as
+  of VERSION. VERSION must be a migration of the selected modules, applied or with a
+  file (`usage` otherwise); nothing newer applied is a no-op. It does not apply what is
+  pending below VERSION: that is `install --to VERSION`;
+- without `--to`, the most recently applied migration, as `goose down`: the latest
+  applying event. A bootstrap records its migrations at one time; the highest version
+  among them is the latest.
+
+**Modules:** every module of the journal. `--module a,b` selects these **and the modules
+that depend on them**, the reverse of `install`, which adds the dependencies: a
+dependent's newer migration may use what is rolled back.
+
+**How:** it runs the `Down` section of each migration **as applied** (`content` in
+`modhouse_versions`) and writes a `rollback` event per version
+([STATE_TABLES.md](STATE_TABLES.md)); rows are never deleted. Afterwards the versions are
+pending again, and `install` applies them again.
+
+**Refused:**
+
+- a migration without a `Down` section, or a version recorded by `bootstrap` / `adopt`,
+  whose content has no Down: the rollback stops before anything is executed (exit 2)
+  and lists the versions;
+- without `allow_rollback: true` ([CONFIG.md](CONFIG.md)): exit 1.
+
+An admin API whose "down" endpoint takes the version to revert passes the version
+applied before it ([MIGRATING.md](../guides/MIGRATING.md#from-another-migration-tool);
+`status --format json` lists the applied versions).
 
 ---
 
