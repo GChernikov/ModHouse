@@ -285,12 +285,12 @@ that the one statement that cannot be repeated, `EXCHANGE TABLES`, is alone:
 -- +modhouse up
 -- orders gets a new ORDER BY, which needs a new table (20260301100000-100300).
 -- First the stream pauses: messages wait in the broker until its MV is attached again.
--- The view of the Kafka table pauses, not mv_orders: a message written into raw_orders
--- while mv_orders is detached would never reach orders.
-DETACH TABLE IF EXISTS mv_raw_orders ON CLUSTER '{cluster}';
+-- The view of the Kafka table pauses, not mv_orders: a message written into
+-- raw_order_v1_event while mv_orders is detached would never reach orders.
+DETACH TABLE IF EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}';
 
 -- +modhouse down
-ATTACH TABLE IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}';
+ATTACH TABLE IF NOT EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}';
 ```
 
 <!-- examples/shop/modules/shop/migrations/20260301100100_orders_new.sql -->
@@ -340,12 +340,12 @@ EXCHANGE TABLES orders_new AND orders ON CLUSTER '{cluster}';
 -- +modhouse allow destructive_change: the old table holds a copy of orders
 DROP TABLE IF EXISTS orders_new ON CLUSTER '{cluster}' SYNC;
 
-ATTACH TABLE IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}';
+ATTACH TABLE IF NOT EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}';
 
 -- +modhouse down
 -- The old table again, as a copy of the current one: the exchange of its Down swaps
 -- them back with every row.
-DETACH TABLE IF EXISTS mv_raw_orders ON CLUSTER '{cluster}';
+DETACH TABLE IF EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}';
 
 CREATE TABLE IF NOT EXISTS orders_new ON CLUSTER '{cluster}'
 (
@@ -397,9 +397,9 @@ attached to it. Detach the MV, and messages wait in the broker, with offsets kep
 the MV is attached again:
 
 ```sql
-DETACH TABLE IF EXISTS mv_raw_orders ON CLUSTER '{cluster}';
+DETACH TABLE IF EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}';
 -- … the change …
-ATTACH TABLE IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}';
+ATTACH TABLE IF NOT EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}';
 ```
 
 Both statements are no-ops when repeated. `DETACH` without `PERMANENTLY` lasts until
@@ -430,80 +430,80 @@ other views to that table:
 
 ```sql
 -- the only view of the stream
-CREATE MATERIALIZED VIEW IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}' TO raw_orders AS
-SELECT … FROM kafka_orders;
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}' TO raw_order_v1_event AS
+SELECT … FROM kafka_order_v1_event;
 
 -- the others read the table
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_orders ON CLUSTER '{cluster}' TO orders AS
-SELECT … FROM raw_orders WHERE parse_error = '';
+SELECT … FROM raw_order_v1_event;
 ```
 
 If the rows only pass through, the table can have the `Null` engine: it keeps nothing,
-and the views attached to it still fire. Order C creates `mv_raw_orders` last, after
-every view of `raw_orders`, so a backlog reaches all of them.
+and the views attached to it still fire. Order C creates `mv_raw_order_v1_event` last,
+after every view of `raw_order_v1_event`, so a backlog reaches all of them.
 
 ## Change a Kafka table
 
 External-engine tables cannot be altered (`MODIFY SETTING` is not supported by the Kafka
 engine). Recreate the table and its MV. The example turns on error mode `stream`: a
 message the format cannot read comes on with its text in `_raw_message` and the error in
-`_error`, and the raw table keeps it among the rejected. A number of broken messages to
-skip (`kafka_skip_broken_messages`) would drop them, kept nowhere: rule `stream_errors`
+`_error`, and the raw table keeps it. A number of broken messages to skip
+(`kafka_skip_broken_messages`) would drop them, kept nowhere: rule `stream_errors`
 refuses it.
 
-<!-- examples/shop/modules/shop/migrations/20260315100000_kafka_orders_error_stream.sql -->
+<!-- examples/shop/modules/shop/migrations/20260315100000_kafka_order_v1_event_error_stream.sql -->
 ```sql
 -- +modhouse up
 -- A message that was no JSON stopped the stream: in the default error mode the Kafka
 -- engine stops at a message its format cannot read, until someone moves the offset past
 -- it, and the message is lost. In mode stream it comes on as a row with its text in
--- _raw_message and the error in _error: raw_orders keeps it, rejected (parse_error).
+-- _raw_message and the error in _error: raw_order_v1_event keeps it, mv_orders skips it.
 -- A number of broken messages to skip would drop them, kept nowhere (rule stream_errors).
 -- The Kafka engine has no MODIFY SETTING: the table and its MV are recreated, the MV
 -- first; kafka_group_name stays, so consumption continues from the committed offsets.
-DROP TABLE IF EXISTS mv_raw_orders ON CLUSTER '{cluster}' SYNC;
+DROP TABLE IF EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}' SYNC;
 
 -- +modhouse allow destructive_change: a Kafka table keeps no rows, the messages stay in the broker
-DROP TABLE IF EXISTS kafka_orders ON CLUSTER '{cluster}' SYNC;
+DROP TABLE IF EXISTS kafka_order_v1_event ON CLUSTER '{cluster}' SYNC;
 
-CREATE TABLE IF NOT EXISTS kafka_orders ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS kafka_order_v1_event ON CLUSTER '{cluster}'
 (
     `json_message` String
 )
 ENGINE = Kafka
-SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders',
+SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}order_v1_event',
     kafka_group_name = 'shop', kafka_format = 'JSONAsString', kafka_handle_error_mode = 'stream';
 
 -- _error is String of Kafka, empty for a good message.
-CREATE MATERIALIZED VIEW IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}' TO raw_orders AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}' TO raw_order_v1_event AS
 SELECT
     if(_error = '', json_message, _raw_message) AS json_message,
     _error AS kafka_error,
     _partition AS kafka_partition,
     _offset AS kafka_offset,
     _timestamp AS kafka_timestamp
-FROM kafka_orders;
+FROM kafka_order_v1_event;
 
 -- +modhouse down
-DROP TABLE IF EXISTS mv_raw_orders ON CLUSTER '{cluster}' SYNC;
+DROP TABLE IF EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}' SYNC;
 
-DROP TABLE IF EXISTS kafka_orders ON CLUSTER '{cluster}' SYNC;
+DROP TABLE IF EXISTS kafka_order_v1_event ON CLUSTER '{cluster}' SYNC;
 
-CREATE TABLE IF NOT EXISTS kafka_orders ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS kafka_order_v1_event ON CLUSTER '{cluster}'
 (
     `json_message` String
 )
 ENGINE = Kafka
-SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}orders',
+SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${TOPIC_PREFIX}order_v1_event',
     kafka_group_name = 'shop', kafka_format = 'JSONAsString';
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS mv_raw_orders ON CLUSTER '{cluster}' TO raw_orders AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}' TO raw_order_v1_event AS
 SELECT
     json_message,
     _partition AS kafka_partition,
     _offset AS kafka_offset,
     _timestamp AS kafka_timestamp
-FROM kafka_orders;
+FROM kafka_order_v1_event;
 ```
 
 Keep `kafka_group_name`, and consumption continues from the committed offsets. A new

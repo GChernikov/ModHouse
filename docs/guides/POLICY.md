@@ -127,12 +127,24 @@ show it. Recommended (ModHouse works without it):
 | Kind | Name | Example |
 |---|---|---|
 | table | the entity | `customers`, `reports__daily_revenue` |
-| streaming table | the engine in lower case + `_` + topic or entity | `kafka_orders`, `nats_events`, `rabbitmq_payments` |
-| raw table: what a view over a stream writes into | `raw_` | `raw_orders` |
+| streaming table | the engine in lower case + `_` + the topic | `kafka_order_v1_event`, `nats_events`, `rabbitmq_payments` |
+| raw table: what a view over a stream writes into | `raw_` + the topic | `raw_order_v1_event` |
 | view, parameterised view | `v_` | `v_orders_enriched` |
-| materialized view | `mv_` | `mv_raw_orders` |
+| materialized view | `mv_` + its target | `mv_raw_order_v1_event`, `mv_orders` |
 | refreshable materialized view | `rmv_` | `reports__rmv_customer_snapshots` |
 | dictionary | `dict_` | `dict_customers` |
+
+A stream, its view and its raw table are named by the topic (queue, subject), not by
+the table its data ends in: one topic can feed several tables, and a new version of a
+topic (`order_v2_event`) gets objects of its own beside the old ones while the readers
+move. The prefix of an environment (`${TOPIC_PREFIX}`) is left out, and a character that
+needs quoting in a name (`.`, `-`) becomes `_`: the topic `dev.order-v1.event` gives
+`kafka_order_v1_event`. Rule `naming` checks the prefixes only, not the topic.
+
+A table fed from several topics names each view into it by its source too
+(`mv_orders_from_order_v2_event`). The raw table keeps each message as it came, and the
+view out of it parses what it needs; when many tables read one topic, parse it once into
+a staging table (`stg_`) instead.
 
 The module prefix comes first and ends with two underscores, so that it never reads
 as part of the name: `reports__` + `mv_daily_revenue`; set it as `prefix: reports__` in
@@ -196,7 +208,7 @@ layers:
 
 The layer prefix follows the kind prefix: `v_stg_orders` (a staging view), `fct_orders`
 (tables have no kind prefix), `mv_fct_orders` (the view into it), `dict_dim_customers`,
-`raw_orders` and `mv_raw_orders`.
+`raw_order_v1_event` and `mv_raw_order_v1_event`.
 
 A name without a layer prefix takes the layer of its folder: a file in `schema/core/` (or
 below it) is of layer core. A project whose modules are each one layer needs no prefixes

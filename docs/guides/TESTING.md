@@ -80,13 +80,13 @@ must give. There is no format to learn.
 modules/shop/tests/scenarios/enrichment/
   given/
     01_customers.jsonl          # rows of table customers
-    02_raw_orders.sql           # INSERT of the messages from Kafka, good and broken
+    02_raw_order_v1_event.sql   # INSERT of the messages from Kafka, good and broken
     03_reload_dictionary.sql    # SYSTEM RELOAD DICTIONARY dict_customers
   expect/
     enriched_rows.sql           # SELECT id, customer_name, country, state
                                 #   FROM v_orders_enriched ORDER BY id
     enriched_rows.csv           # the result it must give
-    nothing_lost.sql            # orders + rejected = every message of raw_orders
+    not_in_orders.sql           # the messages kept in raw only: they did not parse
 ```
 
 `given/` runs in the order of the numbers. A `.csv` (with a header) or `.jsonl` file is

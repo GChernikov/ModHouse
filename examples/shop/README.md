@@ -2,10 +2,11 @@
 
 Two modules of an online shop:
 
-- **shop** — `customers` (ReplacingMergeTree), the orders from Kafka (`kafka_orders` and
-  its MV in the folder `kafka/`; the table is tagged `external` by its engine, the MV
-  through its reference) into `raw_orders` as they came, parsed into `orders`, the
-  dictionary `dict_customers` and the view `v_orders_enriched`. No message is lost:
+- **shop** — `customers` (ReplacingMergeTree), the orders from the Kafka topic
+  `order_v1_event` (`kafka_order_v1_event` and its MV in the folder `kafka/`; the table
+  is tagged `external` by its engine, the MV through its reference) into
+  `raw_order_v1_event` as they came, parsed into `orders`, the dictionary
+  `dict_customers` and the view `v_orders_enriched`. Every message is kept:
   [Orders from Kafka](#orders-from-kafka).
   The payments come the same way and are deduplicated by a refreshable view:
   [Payments from Kafka, deduplicated](#payments-from-kafka-deduplicated).
@@ -52,31 +53,41 @@ both modules are built, so the daily revenue sees every order the Kafka MV bring
 
 ## Orders from Kafka
 
-Every message is kept, and every one that does not parse is shown with the reason:
+Every message is kept in raw as it came; the view into `orders` parses it:
 
 ```text
-Kafka ─► kafka_orders ─► raw_orders ─┬─► orders                  parsed (mv_orders)
-         (mv_raw_orders)  each message└─► v_raw_orders_rejected   not parsed, with why
-                          as it came
+Kafka ─► kafka_order_v1_event ─► raw_order_v1_event ─► orders
+         (mv_raw_order_v1_event)  each message         parsed (mv_orders); a message
+                                  as it came           that does not parse is only in raw
 ```
 
-- `kafka_orders` reads each message whole into one `json_message String`
+- The objects of a stream are named by its topic, not by the table its data ends in:
+  `kafka_`, `mv_raw_` and `raw_` + `order_v1_event`. A new version of the topic gets
+  objects of its own beside the old ones ([POLICY.md](../../docs/guides/POLICY.md#naming)).
+- `kafka_order_v1_event` reads each message whole into one `json_message String`
   (`JSONAsString`), in error mode `stream`: a message that is no JSON object does not stop
   the stream, it comes on with its text in `_raw_message` and the error in `_error`.
   `JSONAsString` only matches braces: `{"amount": }` is a good message to it.
-- `raw_orders` keeps the text, the Kafka error, partition, offset and time. Its
-  `MATERIALIZED` columns parse the message when it is inserted (`JSONExtract` into
-  `Nullable`: a missing field or a wrong type is `NULL`, never a silent 0) and give the
-  verdict in `parse_error`, empty when every field parsed. The table computes them for
-  whatever inserts — the MV of Kafka, or a test — and they stay as they were computed: a
-  new parser (`ALTER … MODIFY COLUMN … MATERIALIZED`) applies to new messages, and
-  `MATERIALIZE COLUMN` parses the old ones again when you decide to.
-- `mv_orders` writes the messages with an empty `parse_error` into the typed `orders`;
-  `v_raw_orders_rejected` shows the others. One verdict, so a message is in one of them
-  or the other, never in neither: the scenario `enrichment` checks
-  `orders + rejected = raw_orders`.
+- `raw_order_v1_event` keeps the text, the Kafka error, partition, offset and time, and
+  parses nothing.
+- `mv_orders` parses (`JSONExtract` into `Nullable`: a missing field or a wrong type is
+  `NULL`, never a silent 0) and writes into the typed `orders` only the messages whose
+  every field parsed. The others stay in raw only. A new parser (`MODIFY QUERY` of the
+  view) applies to new messages; old ones are moved again by an `INSERT … SELECT` from
+  raw in a migration. The scenario `enrichment` checks which messages reached `orders`.
+- Nothing in the schema says that a message was skipped: watch it with a query, e.g. the
+  messages of the last day whose order is not in `orders` (a message without an `id`
+  included):
+
+  ```sql
+  WITH JSONExtract(json_message, 'id', 'Nullable(UInt64)') AS message_id
+  SELECT kafka_partition, kafka_offset, kafka_error, json_message
+  FROM raw_order_v1_event
+  WHERE clickhouse_created_date >= now() - INTERVAL 1 DAY
+      AND (message_id IS NULL OR message_id NOT IN (SELECT id FROM orders))
+  ```
 - Kafka delivers at least once: after a failure a message can come twice, and an MV
-  keeps both, in `raw_orders` (the same partition and offset) and in `orders`.
+  keeps both, in `raw_order_v1_event` (the same partition and offset) and in `orders`.
 - Not `kafka_skip_broken_messages`: it drops up to N messages of a block that do not
   parse, kept nowhere (rule `stream_errors` refuses it).
 
@@ -86,13 +97,13 @@ The payments come the same way as the orders, but a payment counted twice is mon
 counted twice: they are deduplicated by a refreshable view.
 
 ```text
-Kafka ─► kafka_payments ─► raw_payments ─► v_raw_payments_parsed ─┬─► rmv_payments ─► payments
-         (mv_raw_payments)  each message    parse on read          │   every 10 s, on one replica:
-                            as it came, with                       │   new payment_id only
-                            duplicates                             └─► v_raw_payments_rejected
+Kafka ─► kafka_payment_v1_event ─► raw_payment_v1_event ─► rmv_payments ─► payments
+         (mv_raw_payment_v1_event)  each message as it      every 10 s, on one replica:
+                                    came, with duplicates   parsed, new payment_id only
 ```
 
-- `rmv_payments` appends every 10 seconds the payments of the tail of `raw_payments` that
+- `rmv_payments` parses the messages as `mv_orders` does and appends every 10 seconds
+  the payments of the tail of `raw_payment_v1_event` that
   `payments` does not have: a window of reading (from the newest moved row minus 1 hour),
   an anti-join on `payment_id` over a window of checking (1 day), `LIMIT 1 BY payment_id`
   within one refresh, and `is_deleted` to exclude a row by hand. `payments` is clean at
@@ -102,9 +113,6 @@ Kafka ─► kafka_payments ─► raw_payments ─► v_raw_payments_parsed ─
   moved), a duplicate that comes more than 1 day later or a reset of the offsets of the
   group (appended again), one shard, one copy of the view, `DEFINER`. The scenario
   `payments_dedup` checks each boundary.
-- The parse is a view, read by the refresh: a new parser applies to every row the next
-  refresh reads, no message is loaded again. The orders parse when a row is inserted
-  (`MATERIALIZED` columns): an MV fires on the inserted block and cannot read a view.
 
 |  | orders | payments |
 |---|---|---|
@@ -142,8 +150,8 @@ the module prefix `reports__` (module, two underscores, kind), as recommended in
 what tells a view from a table.
 
 The objects are in layers of a DWH (`layers: {standard: recommended}` in
-`modhouse.yaml`): `kafka_orders` is a source by its engine, `mv_raw_orders` writes the raw
-layer, the folder of a file gives the layer of the others (`schema/raw/`, `schema/core/`
+`modhouse.yaml`): `kafka_order_v1_event` is a source by its engine,
+`mv_raw_order_v1_event` writes the raw layer, the folder of a file gives the layer of the others (`schema/raw/`, `schema/core/`
 of shop, `schema/mart/` of reports). Rule `layer_order` checks that
 nothing reads a later layer, and the model checks of `rules:` are on, by what the server
 confirmed when `schema refresh` wrote `schema.lock`.
@@ -206,12 +214,16 @@ are:
 | `shop/…20260210100000_v_orders_daily`, `…20260415100000_drop_v_orders_daily` | create a view, drop it |
 | `shop/…20260215100000_orders_status_to_state` | rename a column, recreate the view |
 | `shop/…20260301100000` to `…100300` | recreate `orders` with another `ORDER BY`: pause the stream (the view of the Kafka table), copy, `EXCHANGE TABLES`, drop the old table, resume |
-| `shop/…20260315100000_kafka_orders_error_stream` | change a Kafka table (recreate it and its MV): error mode `stream`, so a message that is no JSON no longer stops the stream |
+| `shop/…20260315100000_kafka_order_v1_event_error_stream` | change a Kafka table (recreate it and its MV): error mode `stream`, so a message that is no JSON no longer stops the stream |
 | `reports/…20260320100000_customer_snapshots_hourly` | change the schedule of a refreshable view |
 | `shop/…20260401100000_dict_customers_lifetime` | change a dictionary (`CREATE OR REPLACE`) |
 
 Every one has Down: the CI of ModHouse rolls the whole history back to the first
 migration, installs it again and compares the database with a fresh install.
+
+No database was ever installed from this history, so it is rewritten while the example
+is improved. A real project never edits an applied migration: `install` refuses an
+edited one, and a change is a new migration.
 
 ## What is in `schema/`
 

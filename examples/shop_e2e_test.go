@@ -55,11 +55,11 @@ func TestExampleShop(t *testing.T) {
 	contains(t, d.ok("plan"), "mode: fresh", "shop: bootstrap", "reports: bootstrap", "tail: 4 object(s)")
 	d.ok("install")
 	contains(t, d.ok("install"), "nothing to do")
-	contains(t, d.ok("verify"), "shop: 17 present", "reports: 5 present")
+	contains(t, d.ok("verify"), "shop: 14 present", "reports: 5 present")
 	contains(t, d.ok("status"), "shop: installed", "reports: installed")
 	// Twice: the scenarios clean up after themselves.
-	contains(t, d.ok("test"), "shop: 35 passed, 0 failed", "reports: 14 passed, 0 failed", "49 case(s), 0 failed")
-	contains(t, d.ok("test"), "49 case(s), 0 failed")
+	contains(t, d.ok("test"), "shop: 27 passed, 0 failed", "reports: 14 passed, 0 failed", "41 case(s), 0 failed")
+	contains(t, d.ok("test"), "41 case(s), 0 failed")
 
 	// The Down sections of the migrations work.
 	contains(t, d.ok("rollback"), "rollback reports/20260320100000_customer_snapshots_hourly.sql")
@@ -87,7 +87,7 @@ func TestExampleShop(t *testing.T) {
 	before := exampleFiles(t, copyDir)
 	example := d.config
 	d.config = exampleConfig(t, dir, filepath.Join(copyDir, "modules"), d)
-	contains(t, d.ok("schema", "refresh", "--base-ref", "HEAD"), "17 unchanged kept verbatim", "5 unchanged kept verbatim")
+	contains(t, d.ok("schema", "refresh", "--base-ref", "HEAD"), "14 unchanged kept verbatim", "5 unchanged kept verbatim")
 	d.config = example
 	after := exampleFiles(t, copyDir)
 	for path, data := range before {

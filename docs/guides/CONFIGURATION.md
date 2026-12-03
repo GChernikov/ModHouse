@@ -221,9 +221,9 @@ are created without `ON CLUSTER`, and tables of streaming engines (`Kafka`, `Rab
 
 ```text
 modules/shop/schema/
-  kafka/kafka_orders.sql        # tags external (its engine) and kafka
-  partners/partner_feed.sql     # a URL table: tag partners
-  core/customers.sql            # tag core, layer core
+  kafka/kafka_order_v1_event.sql  # tags external (its engine) and kafka
+  partners/partner_feed.sql       # a URL table: tag partners
+  core/customers.sql              # tag core, layer core
 ```
 
 `--skip-tag partners` leaves out the tagged objects **and everything that references

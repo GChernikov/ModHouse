@@ -76,8 +76,8 @@ The example below is [`examples/shop`](https://github.com/gchernikov/modhouse/tr
 modules/
   shop/                 the data of the shop
     module.yaml         exposes: [orders, dict_customers]
-    schema/kafka/       kafka_orders: the stream (layer source, by its engine)
-    schema/raw/         raw_orders: the messages as they came (layer raw)
+    schema/kafka/       kafka_order_v1_event: the stream (layer source, by its engine)
+    schema/raw/         raw_order_v1_event: the messages as they came (layer raw)
     schema/core/        orders, customers, dict_customers (layer core)
   reports/              daily revenue, read by the application billing
     module.yaml         depends_on: [shop], prefix: reports__
