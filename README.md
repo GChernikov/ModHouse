@@ -12,84 +12,62 @@ Turn your migrations into an up-to-date schema, preserving variable placeholders
 pending migrations to existing databases and deploy new ones without replaying migration
 history.
 
-Beyond migrations, you can test data transformations on real ClickHouse and enforce
-architectural boundaries within your data model. Start with SQL migrations and add tests,
-consumer contracts, and model rules as needed.
+Beyond migrations, ModHouse lets you test data transformations on real ClickHouse and
+enforce architectural boundaries within your data model. Start with SQL migrations and
+add tests, consumer contracts, and model rules as needed.
 
 [Website and documentation](https://modhouse.chernikovg.workers.dev/) ·
 [Get started](docs/GET_STARTED.md) ·
 [Switch from another migrator](docs/guides/MIGRATING.md#from-another-migration-tool)
 
-> **Status: under development (v0.x).** Nothing is released yet; the CLI and file formats
-> may change until v1.0. ModHouse is a single binary with text and JSON output, not a
-> service. It has no public Go API.
+> **Status: under development (v0.x).** No release yet; the CLI and file formats
+> may change until v1.0. ModHouse is a single binary with text and JSON output.
+> No service to run and no public Go API.
 
-## How it works
+## From migrations to schema
 
-You write SQL migrations by hand. ModHouse derives the current schema; it does not
-generate migrations.
+You write SQL migrations by hand:
 
-1. **Define changes.** Write SQL migrations and, optionally, tests and consumer contracts.
-2. **Build the schema** (`modhouse schema refresh`). Derive `schema/` and `schema.lock`
-   from migrations on real ClickHouse.
-3. **Validate** (`modhouse check`). Check schema consistency, run enabled model rules,
-   verify a fresh install, and run tests and contracts when defined.
-4. **Deploy** (`modhouse install`). Apply pending migrations to existing databases or
-   install the generated schema directly into new ones.
+```sql
+-- 20260101000000_create_events.sql
+-- +modhouse up
+CREATE TABLE IF NOT EXISTS events
+(
+    id UInt64,
+    source String DEFAULT '${SOURCE}'
+)
+ENGINE = MergeTree
+ORDER BY id;
+```
 
-Keep migrations and the generated schema together in Git to review both the changes
-and the resulting schema in a pull request.
+```sql
+-- 20260102000000_add_event_type.sql
+-- +modhouse up
+ALTER TABLE events ADD COLUMN IF NOT EXISTS event_type UInt8;
+```
 
-## Two paths. One schema
+Run `modhouse schema refresh` to derive the current schema:
 
-An incremental upgrade and a fresh install should produce the same schema.
-`schema refresh` applies new migrations to the base schema in a scratch database,
-derives the target schema, installs it in a second scratch database and compares
-the resulting objects. A refresh that cannot prove its result writes nothing.
+```sql
+-- schema/events.sql
+CREATE TABLE IF NOT EXISTS events
+(
+    id UInt64,
+    source String DEFAULT '${SOURCE}',
+    event_type UInt8
+)
+ENGINE = MergeTree
+ORDER BY id;
+```
 
-- **`schema/`** — current DDL, one file per object, used for fresh installations.
-- **`schema.lock`** — canonical DDL, object kinds, server-confirmed references and
-  dependency-aware installation order.
-- **Variable placeholders** — preserved in generated DDL so the same schema can be
-  deployed with environment-specific values. See the
-  [supported placeholder forms and limitations](docs/spec/SCHEMA_REFRESH.md#files-from-the-history).
+The generated schema retains the variable placeholder, so the same files can be deployed
+with different values in each environment. `schema.lock` records canonical DDL,
+server-confirmed dependencies and installation order.
 
-## Beyond migrations
-
-- **Data tests on real ClickHouse.** Verify object presence, test migrations against
-  existing data, and test transformations with CSV or JSONL fixtures and SQL assertions.
-- **Consumer contracts.** Check the columns and types that consumers depend on,
-  including queries brought in from application repositories.
-- **Modules and layers.** Define ownership, exposed objects, module dependencies and
-  allowed dependencies between DWH layers.
-- **Configurable model rules.** Check naming, migration safety and ClickHouse-specific
-  engineering practices. Model rules are off by default and can be introduced gradually.
-- **CI integration.** A single command checks a proposed change on a disposable
-  ClickHouse server. [GitHub Actions](examples/starter/.github/workflows/schema.yml)
-  and [GitLab CI](examples/starter/.gitlab-ci.yml) examples include diagnostics in
-  pull and merge requests.
-
-## Deployment
-
-- **Existing databases.** Apply pending migrations, track migration history, and
-  prevent concurrent deployments to the same database with a lock by default.
-- **New databases.** Install the current schema without replaying migration history.
-  Streaming consumers and refreshable materialized views are activated after their
-  downstream objects are ready, using the dependency order in `schema.lock`.
-- **Adoption.** Use `schema dump` and `adopt` to bring an existing database under
-  ModHouse management, including databases managed by another migrator.
-- **Environment checks.** Verify deployed objects and replica placement.
-
-`schema refresh` validates object dependencies on ClickHouse, including an insert
-probe for materialized views. See [Concepts](docs/CONCEPTS.md#the-server-is-the-oracle)
-and the [tool survey](docs/research/TOOLS_SURVEY.md).
-
-## ClickHouse compatibility
-
-Self-hosted ClickHouse **25.5 and newer**: single servers, clusters with `ON CLUSTER`,
-and `Replicated` databases. ClickHouse Cloud is not yet supported.
-
-See [supported and tested versions](docs/spec/VERSIONS.md) for the compatibility matrix.
+The output above is simplified for readability. ModHouse derives the schema on real
+ClickHouse, not by combining SQL strings. It preserves supported placeholders by their
+position in the original statements, rather than by replacing matching values in the
+server's DDL. See [placeholder support and limitations](docs/spec/SCHEMA_REFRESH.md#files-from-the-history).
 
 ## Quick start
 
@@ -99,36 +77,117 @@ Install the current development build (Go 1.26.11 or newer):
 go install github.com/gchernikov/modhouse/cmd/modhouse@latest
 ```
 
-A project contains a configuration file, modules, SQL migrations, generated schema
-files and optional tests. For example, the starter project has this structure (abridged):
+Alternatively, run `make build` in a clone.
 
-```text
-examples/starter/
-├── modules/
-│   ├── analytics/
-│   └── events/
-│       ├── migrations/
-│       ├── schema/
-│       ├── tests/
-│       ├── module.yaml
-│       └── schema.lock
-└── modhouse.yaml
+Try the [starter project](examples/starter): copy it into a Git repository, commit the
+initial files, and start its local ClickHouse from the project directory.
+
+```bash
+docker compose up -d --wait
 ```
 
-Choose your starting point:
+Follow the [starter walkthrough](examples/starter/README.md) to configure the connection,
+install the initial schema, write a migration and run the checks. The walkthrough is
+exercised by ModHouse's own CI.
 
-- **Try the starter project.** Follow the walkthrough in [`examples/starter`](examples/starter)
-  using its local ClickHouse in Docker. It includes tests and CI configuration.
-- **Start from scratch.** Follow [Get started](docs/GET_STARTED.md) to create a project,
-  generate a schema, verify it and deploy a migration.
-- **Adopt an existing database.** Follow [Moving to ModHouse](docs/guides/MIGRATING.md)
-  to adopt a database or [switch from another migration tool](docs/guides/MIGRATING.md#from-another-migration-tool).
+Already have a project? Choose the appropriate guide:
 
-[`examples/shop`](examples/shop) demonstrates a clustered ClickHouse data model with
-streaming inputs, dictionaries, materialized views, and consumer contracts.
+- [Start from scratch](docs/GET_STARTED.md)
+- [Adopt an existing database](docs/guides/MIGRATING.md)
+- [Switch from another migrator](docs/guides/MIGRATING.md#from-another-migration-tool)
 
-Run schema generation and data tests only on a disposable ClickHouse server. See
-[Get started](docs/GET_STARTED.md#install) for the environment requirements.
+## How it works
+
+1. **Define changes.** Write SQL migrations manually. Add tests and consumer contracts
+   when needed.
+2. **Build schema** (`modhouse schema refresh`). Derive `schema/` and `schema.lock`.
+3. **Validate** (`modhouse check`). Check engineering rules and schema consistency,
+   verify a fresh install, run built-in checks and any tests you define.
+4. **Deploy** (`modhouse install`). Apply pending migrations or install the current schema
+   in a new environment.
+
+### Two paths. One schema
+
+An incremental upgrade and a fresh install should produce the same schema.
+`schema refresh` applies new migrations to the base schema in a scratch database,
+derives the target schema, installs it in a second scratch database and compares
+the resulting objects. If the proof fails, no generated files are written.
+
+`modhouse check` independently verifies that applying branch migrations to the base
+schema reproduces the committed schema.
+
+> **Test environment:** Run `schema refresh`, `check`, `check consistency` and destructive
+> data tests only on a disposable ClickHouse server. See [environment requirements](docs/GET_STARTED.md#install).
+
+## Your data model in Git
+
+The migrations and current schema live alongside project configuration and optional tests.
+An abridged layout from [examples/shop](examples/shop):
+
+```text
+examples/shop/
+├── modules/
+│   ├── reports/
+│   └── shop/
+│       ├── migrations/       # you maintain
+│       ├── schema/           # ModHouse generates
+│       ├── tests/            # you maintain (optional)
+│       ├── module.yaml       # you maintain
+│       └── schema.lock       # ModHouse generates
+└── modhouse.yaml             # you maintain
+```
+
+Review migrations and resulting schema changes together in a pull request.
+The same files drive validation and deployment.
+
+## Beyond migrations
+
+- **Data tests.** Verify the effects of migrations on existing data and test transformations
+  across materialized view chains using CSV or JSONL fixtures and SQL assertions.
+- **Consumer contracts.** Check the columns and types that consumers rely on, including
+  queries brought in from application repositories.
+- **Modules and layers.** Define ownership, exposed objects and allowed dependencies
+  between modules and DWH layers. Select modules and their dependencies per environment.
+- **Configurable engineering rules.** Check migration safety, naming and architectural
+  boundaries. Additional data model rules can be enabled gradually: for example, checks
+  for inappropriate aggregation engines, discarded malformed stream messages and unread
+  tables. See [Rules](docs/spec/RULES.md).
+
+## Deployment
+
+- **Migration history and locking.** Apply pending migrations and serialize deployments
+  to the same database by default, using Keeper on a cluster or a table on a single server.
+- **Fresh installs.** Create the required schema objects before activating streaming
+  consumers and refreshable materialized views, using the installation order in
+  `schema.lock`.
+- **Existing databases.** Use `schema dump` and `adopt` to bring an existing database
+  under ModHouse management.
+- **Environment checks.** Check prerequisites and verify deployed objects and replica
+  placement.
+
+`schema refresh` validates object dependencies on ClickHouse, including an insert
+probe for materialized views. See [Concepts](docs/CONCEPTS.md#the-server-is-the-oracle)
+and the [tool survey](docs/research/TOOLS_SURVEY.md).
+
+## Where it fits into CI
+
+| Stage | Command | Purpose |
+|---|---|---|
+| Pull request | `modhouse check` | Lint, consistency (including migration tests), fresh install, built-in checks and user-defined tests on a disposable server. |
+| Deployment, per environment | `modhouse install` | Apply pending migrations or install the current schema under a lock, then verify the result. |
+
+The [GitHub Actions](examples/starter/.github/workflows/schema.yml) and
+[GitLab CI](examples/starter/.gitlab-ci.yml) examples include diagnostics in pull and
+merge requests. See the [CI guide](docs/guides/CI.md) for configuring the base revision,
+test environment and deployment.
+
+## ClickHouse compatibility
+
+Self-hosted ClickHouse **25.5 and newer**: single servers, clusters with `ON CLUSTER`,
+and `Replicated` databases. ClickHouse Cloud is not yet supported.
+
+Versions below the minimum are rejected; untested releases trigger a warning.
+See [supported and tested versions](docs/spec/VERSIONS.md).
 
 ## Documentation
 
