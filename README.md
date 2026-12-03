@@ -26,68 +26,65 @@ add tests, consumer contracts, and model rules as needed.
 
 ## From migrations to schema
 
-In a new `events` module, write SQL migrations in `modules/events/migrations/`.
-For example, use a variable for the table's storage policy so it can differ between environments:
+Database names often differ between environments. For example, the
+[shop project](examples/shop) defines a ClickHouse dictionary with a parameterized
+source query. A later migration changes its refresh interval from 60–300 to 300–600
+seconds:
 
 ```sql
--- 20260101000000_create_events.sql
+-- 20260401100000_dict_customers_lifetime.sql
 -- +modhouse up
-CREATE TABLE IF NOT EXISTS events
+CREATE OR REPLACE DICTIONARY dict_customers ON CLUSTER '{cluster}'
 (
-    id UInt64,
-    created_at DateTime
+    `id` UInt64,
+    `name` String,
+    `country` String
 )
-ENGINE = MergeTree
-ORDER BY (created_at, id)
-SETTINGS storage_policy = '${STORAGE_POLICY}';
+PRIMARY KEY id
+SOURCE(CLICKHOUSE(USER 'default' PASSWORD '${CH_PASSWORD}' DB '${CH_DB}' QUERY 'SELECT id, name, country FROM `${CH_DB}`.customers FINAL'))
+LIFETIME(MIN 300 MAX 600)
+LAYOUT(HASHED());
 ```
 
-```sql
--- 20260102000000_add_event_type.sql
--- +modhouse up
-ALTER TABLE events ADD COLUMN IF NOT EXISTS event_type UInt8;
-```
-
-Set the SQL variable in `modhouse.yaml` (a configuration excerpt):
+The database name and credentials can come from the environment in `modhouse.yaml`:
 
 ```yaml
 vars:
-  STORAGE_POLICY: "${CLICKHOUSE_STORAGE_POLICY}"
+  CH_DB: "${CLICKHOUSE_DB}"
+  CH_PASSWORD: "${CLICKHOUSE_PASSWORD}"
+dump:
+  database_var: CH_DB
 ```
 
 > **Test environment:** Run schema generation, `modhouse check`, consistency checks and
 > destructive data tests only on a disposable ClickHouse server with
 > `test_environment: true`. See [environment requirements](docs/GET_STARTED.md#install).
 
-With the module, connection and Git base configured, use the default storage policy
-on the local ClickHouse and generate the schema:
+With the connection, topology and Git base configured, run:
 
 ```bash
-export CLICKHOUSE_STORAGE_POLICY=default
-modhouse schema refresh --module events
+modhouse schema refresh --module shop
 ```
+
+The [current dictionary definition](examples/shop/modules/shop/schema/core/dict_customers.sql)
+in `schema/` contains the updated lifetime and the original variable placeholders:
 
 ```sql
--- modules/events/schema/events.sql
-CREATE TABLE IF NOT EXISTS events
-(
-    id UInt64,
-    created_at DateTime,
-    event_type UInt8
-)
-ENGINE = MergeTree
-ORDER BY (created_at, id)
-SETTINGS storage_policy = '${STORAGE_POLICY}';
+-- modules/shop/schema/core/dict_customers.sql (excerpt)
+SOURCE(CLICKHOUSE(USER 'default' PASSWORD '${CH_PASSWORD}' DB '${CH_DB}' QUERY 'SELECT id, name, country FROM `${CH_DB}`.customers FINAL'))
+LIFETIME(MIN 300 MAX 600)
+LAYOUT(HASHED());
 ```
 
-The generated schema retains the placeholder instead of hardcoding `default`.
-Production can use a different storage policy configured on its ClickHouse server,
-without changing the SQL files. `schema.lock` records canonical DDL, server-confirmed
-dependencies and installation order.
+On a fresh install, only the current definition is needed; the earlier migrations
+do not need to run. The same SQL files can be deployed with different database names
+and credentials. `dump.database_var` also lets ModHouse resolve the database name
+in its scratch databases when proving the schema.
 
-The output is simplified for readability. ModHouse uses real ClickHouse and restores
-supported placeholders by statement position, not by matching substituted values.
-See [placeholder support and limitations](docs/spec/SCHEMA_REFRESH.md#files-from-the-history).
+`schema.lock` records canonical DDL, server-confirmed dependencies and installation
+order. ModHouse derives the schema on real ClickHouse. See
+[placeholder support and limitations](docs/spec/SCHEMA_REFRESH.md#files-from-the-history)
+and [environment configuration](docs/guides/CONFIGURATION.md#values-from-the-environment).
 
 ## Quick start
 
