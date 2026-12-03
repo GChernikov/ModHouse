@@ -966,6 +966,12 @@ It compares:
 
 Differences exit 2. `check consistency` and `modhouse check` compare the same.
 
+From 26.11 the server shows the argument of a call of a parameterised view as
+`'[HIDDEN]'` (`pv(n = '[HIDDEN]')`). When one side shows it so, the arguments of the
+calls of parameterised views are compared on neither side: on 26.11 and later, `pv(n = 10)`
+and `pv(n = 20)` are the same. When both show them (two databases on 26.10), they are
+compared. A password is compared the same way: `'[HIDDEN]'` matches any value.
+
 ---
 
 ## version

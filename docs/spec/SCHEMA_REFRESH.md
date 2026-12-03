@@ -45,8 +45,14 @@ Every problem is listed, and refresh fails (exit 2) before writing anything.
 - **the server's own records** must be found by the scan: `loading_dependencies_*`, the
   tables an MV fires on (`dependencies_*`), `target_table` (26.8+), and the tables a
   `DESCRIBE (SELECT …)` of every view and MV logs in `system.query_log` (transitive;
-  parameterised views are not probed). A name the scan finds that does not exist, such
-  as a dictionary or a `TO` target, is a problem too;
+  parameterised views, as `system.tables.parameterized_view_parameters` names them, are
+  not probed). From 26.11 the server shows the argument of a call of a parameterised view
+  as `'[HIDDEN]'` (`pv(n = '[HIDDEN]')`): the `DESCRIBE` gives each one the default value
+  of the type of its parameter (`defaultValueOfTypeName`), which changes no table the
+  query reads. A view whose `SELECT` fails with those values (`intDiv(10, {n:UInt64})`),
+  or calls a view of another database with a hidden argument, is not probed, and its
+  references stay unconfirmed. A name the scan finds that does not exist, such as a
+  dictionary or a `TO` target, is a problem too;
 - **an MV that fires on no table:** it reads objects of the database (not of another
   database or a table function), but no table lists it in `dependencies_*`, so no
   insert fires it. This was seen on an upgrade path where an MV was dropped without
@@ -97,7 +103,8 @@ credentials, refreshable views refresh. The install records every script it runs
 compared with its `schema.lock` entry, the placeholders of the entry expanded with the
 values of the refresh and formatted by this server. When they are equal, the object did
 not change: **its file (placeholders, comments, formatting) and its lock entry are kept
-verbatim**. Text output: "N unchanged kept verbatim"; JSON `verbatim`.
+verbatim**. Text output: "N unchanged kept verbatim"; JSON `verbatim`. The arguments of
+the calls of parameterised views are not compared (the lock does not keep them, below).
 
 **Any other object** — new, changed by a migration, edited by hand, without a lock yet —
 is written from **the statement that defined it last** in the scripts the install ran.
@@ -128,6 +135,14 @@ token: every marker gives its place. Values may be empty, or equal to each other
 another literal. Only a value the server shows where the statement does not write it
 fails the refresh (exit 2, `refresh_refused`): the placeholder could be in either place.
 A password stays `'[HIDDEN]'` in the lock.
+
+**The lock keeps no argument of a parameterised view.** Every lock entry writes the
+argument of a call of a parameterised view of the database `'[HIDDEN]'`, on every
+release: `SELECT k FROM pv(n = '[HIDDEN]')`. 26.11 and later show no other text, and an
+entry must be the same whatever release wrote it; the value lives in the schema file.
+So an argument changed by hand or by a migration changes no lock entry, and the
+comparisons with the lock (`install`, `adopt`, `check schema-lock`) do not see it. A
+call of a view of another database keeps its arguments.
 
 **`ALTER`ed after its definition, `CREATE … AS other`, `CREATE TABLE … AS SELECT`, or
 without a definition in the history:** the object is dumped, with the built-in

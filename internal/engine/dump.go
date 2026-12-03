@@ -196,6 +196,9 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			content := ddl.Transform(raw[t.Name], o)
 			f.Content, lo.DDL = []byte(content), ddl.LockDDL(canonical)
 		}
+		// The lock keeps no value of an argument of a parameterised view: 26.11+ hides
+		// them, and an entry is the same on every release.
+		lo.DDL = ddl.HideViewArgs(lo.DDL, db, k.Parameterized)
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo
 	}

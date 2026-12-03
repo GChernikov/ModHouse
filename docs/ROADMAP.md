@@ -1299,6 +1299,28 @@ needed goes before them, or into v0.2.
       the clusters is next checked by the ci-full that ends CF.
   - Each step is a commit after a green ci-local; ci-full green at the end (the adoption rehearsal: stage 10).
 
+- **26.11: the arguments of parameterised views hidden (2026-12-04).** Nightly on head
+  failed: 26.11 shows `pv(n = 10)` as `pv(n = '[HIDDEN]')`, with no setting to turn it
+  off (SERVER_FACTS, "Arguments of parameterised views hidden"), so the reads probe of
+  `schema refresh` failed on an MV over a parameterised view. Done: the parameters come
+  from `system.tables.parameterized_view_parameters` (not the text of the view, which
+  hides a parameter a view passes on); the probe gives a hidden argument the default
+  value of its type and skips a view whose `SELECT` fails with it; the lock writes every
+  argument of a parameterised view hidden on every release (the value lives in the
+  schema file, and an entry no longer depends on the release that wrote it, nor goes
+  stale when an argument changes); `diff` and the comparisons with the lock hide them on
+  both sides when one does; `hidden_secret` names the argument; 26.11 in Nightly with a
+  cross-version set of its own (25.5, 26.10, 26.11). Left:
+  - probe the parameterised views themselves with default values (they are skipped, as
+    before);
+  - a call of a parameterised view of another database keeps its arguments in the lock:
+    a lock written on 26.10 does not match 26.11 there;
+  - `adopt.previous` checks the lock after the migrations it runs: whether a check that
+    cannot succeed is known before them, and whether a re-run continues from the journal
+    (from the review of the Nightly failures; to reproduce in a test first);
+  - 26.11 as the latest main release, 26.10 to Nightly (CONTRIBUTING.md, "Supported
+    ClickHouse versions"): a change of the matrix of its own.
+
 ### v0.1 configuration of objects (before the v0.1.0 release)
 
 Decided 2026-11-27 after several iterations of review: what ModHouse knows of an object

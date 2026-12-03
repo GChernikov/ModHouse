@@ -15,7 +15,7 @@ const MinVersion = "25.5"
 
 // Tested lists the releases (major.minor) of the CI matrix, of pull requests and of the
 // nightly run; a test keeps it equal to the matrix.
-var Tested = []string{"25.5", "25.8", "26.3", "26.8", "26.9", "26.10"}
+var Tested = []string{"25.5", "25.8", "26.3", "26.8", "26.9", "26.10", "26.11"}
 
 // Release returns the release (major.minor) of a version as version() prints it,
 // e.g. "26.10" of "26.10.3.7".
