@@ -1394,6 +1394,23 @@ example is what projects copy.
     the example read local tables, so the example assumes one shard (written in their
     comments). Open: whether `schema.lock` should keep a read of an RMV's own target
     (now merged into `to`), and the `DEFINER` of an RMV (removed from `schema/`).
+  - **The query of a view re-created under a paused stream (2026-12-03).** The example
+    changes the query of `reports__mv_daily_revenue` by `DROP … SYNC` and `CREATE` with
+    the stream of module shop detached around them, not by `MODIFY QUERY` (still
+    documented as the other way, neither preferred). A module can pause only in its own
+    migration (`install` applies the migrations module by module), so
+    `no_foreign_writes` takes a `DETACH` of a view over a stream of another module and
+    its `ATTACH` later in the same section for a pause, not a change. **Deferred:** a
+    rule that refuses a view re-created without a pause of what fills its source (a
+    `DROP` and a `CREATE` into the same target in one migration; the streams above the
+    source by `schema.lock`). Found while designing it: a `Distributed` table in the
+    chain keeps sending after the pause (`SYSTEM FLUSH DISTRIBUTED`), a `Buffer` table
+    flushes later and async inserts land later; an RMV writing into the chain (does
+    `DETACH` wait for its refresh?); a new source of the view is a backfill, not a gap;
+    the advice must place the statements as the view is placed (`ON CLUSTER` or one
+    replica); a misspelt view in `DETACH IF EXISTS` pauses nothing and no rule sees it;
+    a `DROP` and a `CREATE` in two migrations; `DETACH … PERMANENTLY` against a restart
+    of the server during the pause (unchecked).
 
 ### v0.1 lock on a single server (before the v0.1.0 release)
 
@@ -2553,7 +2570,7 @@ Each stage ends with green CI and the listed acceptance criteria.
 | H16 | Final hardening (before the release) ✅ | faults, the contract across commands and outcomes, secrets, the rules on real schemas, the matrix ([final passes](#v01-final-passes--hardening-and-refactoring-before-the-v010-release)) | no known defect of M0–M7 open or unlisted; golden test of the JSON format; a rehearsal of a takeover on the release candidate; ci-local green |
 | RF | Refactoring (before the release) ✅ | RF0: gates of dead code, cognitive complexity and fuzz tests; review by area, dead code, layers, coverage, docs against the code; no change of behaviour | tests, golden files and JSON contract unchanged; fewer lines; docs match the code; deny-list check passes; ci-local green (the adoption rehearsal: stage 10) |
 | CF | Configuration of objects (before the release) ✅ | `modhouse.yaml` names no object (no `policies`, `graph.opaque`, `unread_objects.external`; `layers.other_databases`); `objects` of `module.yaml` (allow with a reason, replicas, opaque; project error `module_objects`); a folder is a tag and, named like a layer, the layer; contradicting hints of a layer are violations ([CF](#v01-configuration-of-objects-before-the-v010-release)) | no key of modhouse.yaml names an object; what policies gave is tested through objects and folders; the examples in layer folders; ci-local green |
-| EX | Streams in the example (before the release) ✅ | `stream_errors` refuses `*_skip_broken_messages`; `examples/shop`: raw keeps each message as it came, orders by an MV, payments deduplicated by an RMV; tests of the examples in `examples/`. Follow-up 2026-12-02: the objects of a stream named by its topic (`kafka_order_v1_event`, `mv_raw_…`, `raw_…`; POLICY.md), raw parses nothing, the views into core parse and skip what does not parse (no `parse_error` columns, no parsing or rejecting views); the history of the example rewritten for it, which `project: examples` accepts (`internal/ci`, `exampleBase`) | the example loses no message, proven by its scenarios on every release |
+| EX | Streams in the example (before the release) ✅ | `stream_errors` refuses `*_skip_broken_messages`; `examples/shop`: raw keeps each message as it came, orders by an MV, payments deduplicated by an RMV; tests of the examples in `examples/`. Follow-up 2026-12-02: the objects of a stream named by its topic (`kafka_order_v1_event`, `mv_raw_…`, `raw_…`; POLICY.md), raw parses nothing, the views into core parse and skip what does not parse (no `parse_error` columns, no parsing or rejecting views); the history of the example rewritten for it, which `project: examples` accepts (`internal/ci`, `exampleBase`); follow-up 2026-12-03: the query of an MV changed by a re-create under a paused stream, the pause of another module's stream allowed by `no_foreign_writes` | the example loses no message, proven by its scenarios on every release |
 | LK | Lock on a single server (before the release) ✅ | a lock by DDL with generations for `single`, `KeeperMap` stays for clusters; probes first ([LK](#v01-lock-on-a-single-server-before-the-v010-release)) | two concurrent installs on a single server run one at a time; takeover after `ttl`; `lock.enabled: auto` on for `single`; fault tests; ci-commit green |
 | CT | Contracts of consumers (before the release) ✅ | contracts in a subfolder per consumer, named by file, `public_tested` by the reads the server reports; the example brings a consumer's query by a submodule ([CT](#v01-contracts-of-consumers-before-the-v010-release)) | the example's consumer query brought in, checked by its contract and run by the e2e; ci-commit green |
 | S | Documentation site (before the release) | a landing page and pages of documentation, in English, built in CI from the Markdown of the repository: the flow, CI, features, audience, modules and layers, an example database, commands, rules, FAQ, the three ways to start, comparison, tested versions, cluster and non-cluster mode ([S](#v01-documentation-site-before-the-v010-release)) | every section present and matching the code of the release candidate; commands, rules and versions are generated from the code; no text kept in two places; deny-list check passes |

@@ -104,7 +104,7 @@ DDL and tables views fire on; not the same data). `check consistency` proves tha
 | New table, view, dictionary, MV | a migration with `CREATE … IF NOT EXISTS` (or `CREATE OR REPLACE` for views) |
 | Add a column | `ADD COLUMN IF NOT EXISTS`; safe |
 | Change a view or dictionary | a migration with `CREATE OR REPLACE` |
-| Change the query of an MV | `ALTER TABLE … MODIFY QUERY` ([playbook](MIGRATION_PLAYBOOK.md#change-the-query-of-a-materialized-view)) |
+| Change the query of an MV | re-create it (`DROP … SYNC`, `CREATE`) while the stream that fills its source is paused, or `ALTER TABLE … MODIFY QUERY` ([playbook](MIGRATION_PLAYBOOK.md#change-the-query-of-a-materialized-view)) |
 | Drop or rename a column | a migration of its own, after every reader has been changed; dependants are not updated by ClickHouse |
 | Change `ORDER BY`, `PARTITION BY`, the engine | recreate the table ([playbook](MIGRATION_PLAYBOOK.md#recreate-a-table)) |
 | Change a Kafka (or another external-engine) table | drop and recreate the table and its MV ([playbook](MIGRATION_PLAYBOOK.md#change-a-kafka-table)) |
@@ -268,7 +268,9 @@ depends on its layer, not on `exposes`.
 - A module does not alter, drop, truncate or insert into the objects of another module.
   Ask the owner for a change, or move the object (rule `no_foreign_writes`: a statement
   of a module, a migration or the `TO` of a materialized view, changes only its own
-  objects).
+  objects). Pausing the stream of another module, detached and attached back in one
+  section, is not a change: it is how a module re-creates a view over that module's
+  table without missing an insert.
 - A module may list what other modules depend on: `exposes: [orders_v]` in its
   module.yaml (`modhouse test` fails a reference to another of its objects, rule
   `module_dependencies`). `exposes: []` closes it: it may use others, nobody may depend

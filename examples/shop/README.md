@@ -72,8 +72,8 @@ Kafka ─► kafka_order_v1_event ─► raw_order_v1_event ─► orders
   parses nothing.
 - `mv_orders` parses (`JSONExtract` into `Nullable`: a missing field or a wrong type is
   `NULL`, never a silent 0) and writes into the typed `orders` only the messages whose
-  every field parsed. The others stay in raw only. A new parser (`MODIFY QUERY` of the
-  view) applies to new messages; old ones are moved again by an `INSERT … SELECT` from
+  every field parsed. The others stay in raw only. A new parser (the view re-created
+  while the stream is paused) applies to new messages; old ones are moved again by an `INSERT … SELECT` from
   raw in a migration. The scenario `enrichment` checks which messages reached `orders`.
 - Nothing in the schema says that a message was skipped: watch it with a query, e.g. the
   messages of the last day whose order is not in `orders` (a message without an `id`
@@ -203,12 +203,15 @@ modhouse rollback                                    # the Down section (allow_r
 The migrations in `modules/*/migrations/` were made this way. Together they are a
 history of the shop, each a template of the
 [migration playbook](../../docs/guides/MIGRATION_PLAYBOOK.md), which shows them as they
-are:
+are. The history starts from a shop already running: `orders`, its stream and
+`reports__daily_revenue` with its view existed before the first migration; the
+migrations change them and create the objects that came later. Migrations update an
+existing database; a fresh one is installed from `schema/`.
 
 | Migration | Template |
 |---|---|
 | `shop/…20260115100000_orders_status` | add a column, recreate the view that reads it |
-| `reports/…20260120100000_daily_revenue_orders` | change the query of an MV (`MODIFY QUERY`, the dictionary qualified inside `ON CLUSTER` DDL) |
+| `reports/…20260120100000_daily_revenue_orders` | change the query of an MV: re-create it while the stream of module shop that fills its source is paused (the dictionary qualified inside `ON CLUSTER` DDL) |
 | `shop/…20260201100000_orders_amount_cents` | fill a new column (`MATERIALIZE COLUMN`), with a test of the migration |
 | `shop/…20260205100000_orders_customer_index` | add and materialize a skip index |
 | `shop/…20260210100000_v_orders_daily`, `…20260415100000_drop_v_orders_daily` | create a view, drop it |

@@ -74,7 +74,9 @@ func objectEntries(m *project.Module, owners map[string]string) []Violation {
 // schema files declare and those its migrations create, of no other module's schema
 // files. A CREATE, its TO target, ALTER, DROP, TRUNCATE, INSERT, DELETE, UPDATE, RENAME,
 // EXCHANGE, ATTACH and DETACH of an object of another module take it over silently.
-// Objects of other databases and objects no module owns are not checked.
+// Objects of other databases and objects no module owns are not checked. A pause of a
+// stream of another module is no change of it (pauses): a module pauses the stream that
+// fills its source while it re-creates a materialized view of its own.
 type noForeignWrites struct{}
 
 func (noForeignWrites) Name() string { return "no_foreign_writes" }
@@ -84,18 +86,62 @@ func (noForeignWrites) Check(c *Context) []Violation {
 	var out []Violation
 	for _, m := range c.Project.Modules {
 		for _, f := range m.SQLFiles() {
-			for _, s := range c.Statements(f) {
+			stmts := c.Statements(f)
+			paused := pauses(c, stmts)
+			for i, s := range stmts {
 				for _, n := range sqlfile.Changes(s) {
 					owner := owners[n.Name]
-					if !c.local(n) || owner == "" || owner == m.Name {
+					if !c.local(n) || owner == "" || owner == m.Name || paused[i] {
 						continue
 					}
 					out = append(out, Violation{
 						Module: m.Name, Path: f.Path, Line: s.Line,
 						Message: fmt.Sprintf("%s changes %s of module %s: a module changes only its own objects; "+
-							"do it in module %s", s.Keyword(0), n.Name, owner, owner),
+							"do it in module %s%s", s.Keyword(0), n.Name, owner, owner, pauseHint(c, s, n.Name)),
 					})
 				}
+			}
+		}
+	}
+
+	return out
+}
+
+// Keywords of a pause.
+const (
+	kwDetach = "DETACH"
+	kwAttach = "ATTACH"
+)
+
+// pauseHint is the advice for a DETACH or an ATTACH of a view over a stream that is no
+// pause: how to pause it.
+func pauseHint(c *Context, s sqlfile.Statement, name string) string {
+	if k := s.Keyword(0); (k != kwDetach && k != kwAttach) || !c.Model().overStream(c, name) {
+		return ""
+	}
+
+	return "; to pause its stream around a change of your own, detach it and attach it back in the same section"
+}
+
+// pauses returns the indexes of the statements of stmts that pause a stream: a DETACH of
+// a materialized view over a stream followed, in the same section, by an ATTACH of it
+// (docs/guides/MIGRATION_PLAYBOOK.md, "Pause a stream"). The messages wait in the
+// broker meanwhile, so the statements between them miss no insert.
+func pauses(c *Context, stmts []sqlfile.Statement) map[int]bool {
+	out := make(map[int]bool)
+	for i, s := range stmts {
+		if s.Keyword(0) != kwDetach {
+			continue
+		}
+		ns := sqlfile.Changes(s)
+		if len(ns) != 1 || !c.Model().overStream(c, ns[0].Name) {
+			continue
+		}
+		for j := i + 1; j < len(stmts) && stmts[j].Section == s.Section; j++ {
+			if stmts[j].Keyword(0) == kwAttach && slices.Contains(sqlfile.Changes(stmts[j]), ns[0]) {
+				out[i], out[j] = true, true
+
+				break
 			}
 		}
 	}

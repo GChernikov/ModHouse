@@ -125,6 +125,22 @@ func (c *Context) Model() *model {
 	return m
 }
 
+// overStream reports whether view is a materialized view over a stream: it fires on a
+// table of a streaming engine (Context.Streaming), as schema.lock says.
+func (m *model) overStream(c *Context, view string) bool {
+	v := m.nodes[view]
+	if v == nil || c.Streaming == nil {
+		return false
+	}
+	for to, ref := range v.lock.After {
+		if t := m.nodes[to]; ref == refFiresOn && t != nil && t.kind == kind.Table && c.Streaming(t.engine) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // role is the role of an object by its engine and the confirmed writes into it.
 func (c *Context) role(m *model, n *node) string {
 	switch {
