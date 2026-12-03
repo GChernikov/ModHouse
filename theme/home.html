@@ -27,7 +27,9 @@ examples of the CI.
   .mh-home #schema .storytext code{white-space:nowrap}
   /* Keep the shared figure edges; limit only the drawing inside the panel. */
   .mh-home #schema > .diagram.paths{width:100%;max-width:none;justify-self:stretch}
-  .mh-home #schema > .diagram.paths > svg.wide{max-width:600px;margin-inline:auto}
+  .mh-home #schema > .diagram.paths > picture{display:block}
+  .mh-home #schema > .diagram.paths > picture > img{display:block;width:100%;height:auto;max-width:600px;margin-inline:auto}
+  @media(max-width:700px){.mh-home #schema > .diagram.paths > picture > img{max-width:none}}
   @media(min-width:1100px){
     .mh-home .hero.hero-schema{grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);column-gap:32px;row-gap:0}
     .mh-home .hero-schema .hero-schema-figure{grid-column:2;grid-row:2;align-self:center;margin:0;max-width:none}
@@ -131,30 +133,10 @@ examples of the CI.
       <p>The generated schema lives in Git alongside your migrations. <code>modhouse check</code> verifies that applying the branch migrations to the base schema reproduces the committed schema.</p>
       <div class="story-links"><a class="storylink" href="{{ 'spec/SCHEMA_REFRESH/' | url }}">Explore schema refresh →</a><a class="storylink" href="{{ 'spec/CLI/#check-consistency' | url }}">Consistency checks →</a></div></div>
     <figure class="diagram paths">
-      <svg class="wide" viewBox="0 0 640 336" role="img" aria-labelledby="paths-title paths-desc">
-        <title id="paths-title">Two paths to one schema</title>
-        <desc id="paths-desc">The base schema plus the SQL migrations are installed into scratch database A, an incremental upgrade. The generated schema, schema/ and schema.lock, is derived from scratch A and installed into scratch database B, a fresh installation. The objects of scratch A and scratch B are compared.</desc>
-        <defs><marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#647ba7"></path></marker></defs>
-        <g class="edge"><path d="M145 78V122" marker-end="url(#pa)"></path><path d="M270 157H320V47H366" marker-end="url(#pa)"></path><path d="M495 78V122" marker-end="url(#pa)"></path><path d="M145 188V228H265V264" marker-end="url(#pa)"></path><path d="M495 188V228H375V264" marker-end="url(#pa)"></path></g>
-        <rect class="tag" x="294" y="92" width="52" height="22" rx="6"></rect><text class="s" x="320" y="107" text-anchor="middle">Derive</text>
-        <rect class="box" x="20" y="16" width="250" height="62" rx="12"></rect><text class="t" x="145" y="42" text-anchor="middle">Base schema</text><text class="s" x="145" y="63" text-anchor="middle">+ SQL migrations</text>
-        <rect class="box" x="370" y="16" width="250" height="62" rx="12"></rect><text class="t" x="495" y="42" text-anchor="middle">Generated schema</text><text class="s code" x="495" y="63" text-anchor="middle">schema/ · schema.lock</text>
-        <rect class="box scratch" x="20" y="126" width="250" height="62" rx="12"></rect><text class="t" x="145" y="152" text-anchor="middle">ClickHouse · scratch A</text><text class="s" x="145" y="173" text-anchor="middle">Incremental upgrade</text>
-        <rect class="box scratch" x="370" y="126" width="250" height="62" rx="12"></rect><text class="t" x="495" y="152" text-anchor="middle">ClickHouse · scratch B</text><text class="s" x="495" y="173" text-anchor="middle">Fresh installation</text>
-        <rect class="box verify" x="170" y="268" width="300" height="52" rx="12"></rect><text class="t ok" x="320" y="299" text-anchor="middle">Compare the objects</text>
-      </svg>
-      <svg class="narrow" viewBox="0 0 310 516" role="img" aria-labelledby="paths-title-n paths-desc-n">
-        <title id="paths-title-n">Two paths to one schema</title>
-        <desc id="paths-desc-n">The base schema plus the SQL migrations are installed into scratch database A, an incremental upgrade. The generated schema, schema/ and schema.lock, is derived from scratch A and installed into scratch database B, a fresh installation. The objects of scratch A and scratch B are compared.</desc>
-        <defs><marker id="pn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#647ba7"></path></marker></defs>
-        <g class="edge"><path d="M171 68V106" marker-end="url(#pn)"></path><path d="M171 168V226" marker-end="url(#pn)"></path><path d="M171 288V336" marker-end="url(#pn)"></path><path d="M171 398V458" marker-end="url(#pn)"></path><path d="M40 139H16V487H36" marker-end="url(#pn)"></path></g>
-        <text class="s" x="181" y="202">Derive</text>
-        <rect class="box" x="40" y="10" width="262" height="58" rx="12"></rect><text class="t" x="171" y="34" text-anchor="middle">Base schema</text><text class="s" x="171" y="55" text-anchor="middle">+ SQL migrations</text>
-        <rect class="box scratch" x="40" y="110" width="262" height="58" rx="12"></rect><text class="t" x="171" y="134" text-anchor="middle">ClickHouse · scratch A</text><text class="s" x="171" y="155" text-anchor="middle">Incremental upgrade</text>
-        <rect class="box" x="40" y="230" width="262" height="58" rx="12"></rect><text class="t" x="171" y="254" text-anchor="middle">Generated schema</text><text class="s code" x="171" y="275" text-anchor="middle">schema/ · schema.lock</text>
-        <rect class="box scratch" x="40" y="340" width="262" height="58" rx="12"></rect><text class="t" x="171" y="364" text-anchor="middle">ClickHouse · scratch B</text><text class="s" x="171" y="385" text-anchor="middle">Fresh installation</text>
-        <rect class="box verify" x="40" y="462" width="262" height="50" rx="12"></rect><text class="t ok" x="171" y="492" text-anchor="middle">Compare the objects</text>
-      </svg>
+      <picture>
+        <source media="(max-width: 700px)" srcset="{{ 'assets/diagrams/schema-consistency-narrow.svg' | url }}">
+        <img src="{{ 'assets/diagrams/schema-consistency.svg' | url }}" alt="Two paths to one schema: apply new migrations to the base schema in scratch ClickHouse database A, derive schema/ and schema.lock, install the generated schema in scratch database B, and compare the objects.">
+      </picture>
       <figcaption>ModHouse compares the objects present, their canonical DDL and the tables that trigger each view. If the schemas differ, refresh stops before writing the generated files.</figcaption>
     </figure>
   </section>

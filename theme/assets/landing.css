@@ -10,7 +10,8 @@
 /* The page is as wide as the window, as in the design: the theme keeps room for a
    scroll bar on the pages of documentation. */
 html{scrollbar-gutter:auto}
-body{background:linear-gradient(#fff,#fbfcff)}
+/* A solid page background avoids visible horizontal gradient banding. */
+body{background:#fff}
 .md-main{display:none}
 /* The header links lead into the documentation: no button of the drawer here. */
 .mh-header .mh-drawer{display:none}
