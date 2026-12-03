@@ -6,24 +6,92 @@ does; tools change, so check their own documentation before you decide.
 
 ## The approach
 
-Tools for a database schema lean one of two ways, and several combine them:
+ModHouse combines hand-written SQL migrations with a generated, deployable schema.
+Engineers decide how data and schema change; ModHouse derives the current schema from
+those changes on real ClickHouse. It never generates migrations.
 
-- **Imperative migrations** (goose, golang-migrate, Flyway): a list of changes applied
-  in order. Simple and explicit; the current schema is not what you edit, and a fresh
-  install is not, as a rule, compared with an upgraded database.
-- **Declarative schema** (Atlas, chkit, housekeeper): you describe the desired schema
-  and the tool generates the migration. Convenient for simple changes, but on
-  ClickHouse a generated plan does not know the data: a backfill, a recreated table or
-  a paused stream are written by hand anyway.
+Other tools cover different parts of this workflow:
 
-ModHouse keeps people in charge of the changes: you write the migrations, ModHouse
-writes the current schema (`schema/`) from them on a real ClickHouse and proves on every
-pull request that a fresh install and an upgrade give the same schema.
+- **Migration-first tools** (goose, golang-migrate) execute explicit changes in order.
+  Flyway also supports cumulative [baseline migrations](https://documentation.red-gate.com/fd/baseline-migrations-273973336.html)
+  for new environments.
+- **Schema-first tools** (Atlas, chkit, housekeeper) generate SQL changes from a desired
+  schema. This is useful when the team wants migration generation; some changes still
+  need explicit data migrations or a carefully reviewed cutover.
+- **Tools that combine approaches** include clickhouse-migrations, which supports
+  hand-written migrations, schema dumps and optional migration generation, and Atlas,
+  which also supports a versioned migration workflow.
+
+The distinction is not that other tools cannot produce schema files or skip old
+migrations. It is how ModHouse keeps the current SQL schema, its migration history
+and its deployment checks connected in one workflow.
+
+## What ModHouse adds
+
+### A current schema, derived from migrations
+
+After a migration, `modhouse schema refresh` applies the new changes to the base
+schema on a disposable ClickHouse server. It produces `schema/` (one SQL file per
+object) and `schema.lock` (canonical DDL, dependency information and installation
+order). The team reviews the migration and the resulting schema together in Git.
+
+Unlike a periodically maintained baseline or a separate live schema dump, the current
+schema is a regular output of each change. `modhouse install` uses it to create new
+environments without replaying the historical migrations; existing environments
+receive their pending migrations. See [schema refresh](spec/SCHEMA_REFRESH.md).
+
+### Environment placeholders survive schema generation
+
+Substituting values when running SQL is not the same as preserving the placeholders
+when deriving the current schema. For example, a dictionary may refer to a source
+database whose name differs between development and production:
+
+```sql
+FROM `${CH_DB}`.customers FINAL
+```
+
+ModHouse preserves supported placeholders in generated schema files, including
+dictionary source queries, so the same files can be deployed with different values.
+Where a changed object's DDL is reconstructed from the server, supported placeholders
+are recovered by statement position, not by guessing from substituted values.
+Unchanged definitions are kept verbatim. `dump.database_var` handles the database
+name in supported contexts, including dictionary queries in scratch databases.
+Unsupported or ambiguous placements can make refresh fail rather than produce an
+incorrect template. See [configuration](guides/CONFIGURATION.md#values-from-the-environment)
+and [placeholder limitations](spec/SCHEMA_REFRESH.md#files-from-the-history).
+
+### Two deployment paths, checked against each other
+
+ModHouse installs the base schema and applies the branch migrations in one scratch
+database, then installs the resulting schema in another and compares them.
+`schema refresh` refuses to write an unproven schema; `modhouse check` independently
+checks that the committed target schema matches the upgrade path, including any
+migration tests. This detects a divergence before deployment, not just a difference
+between a live database and a schema file. The proof concerns schema equivalence,
+not equality of historical data in a fresh and an upgraded environment.
+
+### ClickHouse-aware installation and model checks
+
+ModHouse checks object dependencies against server metadata and query logs, and
+probes materialized view data flows during schema generation. Fresh installs create
+the required objects before activating streaming consumers and refreshable
+materialized views, reducing the risk of messages being missed when targets are absent.
+
+Teams can also add fixture-based transformation and migration tests, consumer SQL
+contracts, and rules for module ownership, allowed dependencies and data model layers.
+These checks run on real ClickHouse where a server is needed; they complement SQL
+linting and migration history checks. See [testing](guides/TESTING.md),
+[consumer contracts](guides/CONTRACTS.md) and [rules](spec/RULES.md).
+
+All of these capabilities are available in the Apache-2.0 CLI, without a separate
+service. ModHouse is still under development and supports self-hosted ClickHouse only.
 
 ## By feature
 
-A marked cell links to the notes on its tool, below the table; a `?` links to
-[how the table was checked](#how-the-table-was-checked).
+The comparison concerns documented ClickHouse workflows, not every capability a tool
+has for other databases. A linked cell explains a qualification; `?` means support
+for the particular ClickHouse workflow was not confirmed. `no` means the feature
+is not part of the documented workflow, not that it cannot be built with custom CI.
 
 <div class="mh-compare" markdown>
 
@@ -31,10 +99,12 @@ A marked cell links to the notes on its tool, below the table; a `?` links to
 |---|---|---|---|---|---|---|
 | **Changes** | | | | | | |
 | Generates migrations from the schema | [no](#modhouse) | no | no | yes | yes | [yes](#clickhouse-migrations) |
-| Current schema kept as files; fresh install from it | yes | no | no | yes | [yes](#chkit) | [partly](#clickhouse-migrations) |
-| Checks that a fresh install equals an upgrade | yes | no | no | [partly](#atlas-pro) | [n/a](#chkit) | [partly](#clickhouse-migrations) |
+| Current schema kept as files; fresh install from it | yes | no | [baseline](#flyway) | yes | [DSL](#chkit) | [dump](#clickhouse-migrations) |
+| Current SQL schema derived from hand-written migrations | yes | no | [baseline](#flyway) | [checkpoint](#atlas-pro) | no | [dump](#clickhouse-migrations) |
+| Checks that a fresh install equals an upgrade | yes | no | no | [?](#atlas-pro) | [?](#chkit) | [custom CI](#clickhouse-migrations) |
 | Rollback (Down) | [yes](#modhouse) | yes | [paid](#flyway) | yes | no | yes |
 | Variables per environment in SQL | yes | [partly](#goose-and-golang-migrate) | yes | yes | [in code](#chkit) | yes |
+| Preserves SQL placeholders when deriving schema from migrations | [yes](#modhouse) | n/a | [?](#flyway) | [?](#atlas-pro) | n/a | [no](#clickhouse-migrations) |
 | **Deployment** | | | | | | |
 | Takes over an existing database | [yes](#modhouse) | [partly](#goose-and-golang-migrate) | yes | yes | [partly](#chkit) | [partly](#clickhouse-migrations) |
 | Records where a failed migration stopped | yes | [partly](#goose-and-golang-migrate) | [partly](#flyway) | [yes](#atlas-pro) | yes | no |
@@ -45,7 +115,8 @@ A marked cell links to the notes on its tool, below the table; a `?` links to
 | Install order of streams (Kafka, MVs, dictionaries) | yes | no | no | [partly](#atlas-pro) | [partly](#chkit) | [partly](#clickhouse-migrations) |
 | **Quality** | | | | | | |
 | Lint rules for ClickHouse | yes | no | no | yes | yes | yes |
-| Data tests and contracts | yes | no | no | [?](#how-the-table-was-checked) | no | no |
+| Fixture-based data and migration tests | yes | no | no | [?](#atlas-pro) | no | no |
+| Consumer query and schema contracts | yes | no | no | [?](#atlas-pro) | no | no |
 | Modules: objects owned by a module, declared dependencies | yes | no | no | no | no | no |
 | **Operations** | | | | | | |
 | Review and approval interface | [no](#modhouse) | no | [?](#how-the-table-was-checked) | yes | [?](#how-the-table-was-checked) | no |
@@ -61,8 +132,10 @@ A marked cell links to the notes on its tool, below the table; a `?` links to
 From the documentation and source code of each tool, studied in November 2026
 ([research/TOOLS_SURVEY.md](https://github.com/gchernikov/modhouse/blob/main/docs/research/TOOLS_SURVEY.md),
 [research/ALTERNATIVES.md](https://github.com/gchernikov/modhouse/blob/main/docs/research/ALTERNATIVES.md))
-and checked again in December 2026. A `?` is a feature the tool's documentation does not
-confirm for ClickHouse: it may exist. Corrections are welcome as issues.
+with the key schema, baseline, variable and testing claims rechecked on 3 December 2026
+against the upstream documentation linked below. The remaining operational rows retain
+findings from the earlier survey. A `?` marks unconfirmed ClickHouse support;
+it may exist. Corrections are welcome as issues.
 
 ## The tools
 
@@ -72,6 +145,9 @@ Apache-2.0, a single Go binary, for self-hosted ClickHouse.
 
 - **Generates migrations:** no, by design: people write the migrations, ModHouse writes
   the schema from them.
+- **Preserves placeholders:** supported forms survive `schema refresh`, with documented
+  [limitations](spec/SCHEMA_REFRESH.md#files-from-the-history); this is distinct from
+  substituting variables at execution time.
 - **Rollback:** only where the configuration allows it (`allow_rollback`, off by
   default); production goes forward with a new migration.
 - **Takes over an existing database:** `adopt` compares every object with
@@ -109,6 +185,12 @@ MIT. Where they differ, and what is behind their marked cells:
 [Flyway](https://github.com/flyway/flyway) by Redgate, on the JVM. ClickHouse support is
 a community plugin.
 
+- **Baseline migrations:** Flyway can skip old versioned migrations using a cumulative
+  [baseline migration](https://documentation.red-gate.com/fd/baseline-migrations-273973336.html).
+  This is a separate snapshot, not the automatically refreshed per-object schema and
+  two-path proof of ModHouse. Flyway's documented
+  [automatic migration generation](https://documentation.red-gate.com/flyway/database-development-using-flyway/generating-migrations)
+  does not list ClickHouse among its supported databases.
 - **Rollback:** undo migrations need a paid edition (Teams).
 - **Records a failure:** a failed migration stays marked `success = 0` until `repair`.
 - **Detects drift:** `check -drift` is an Enterprise feature.
@@ -123,9 +205,16 @@ a community plugin.
 [Atlas](https://atlasgo.io/guides/clickhouse) by Ariga, declarative and versioned. Its
 ClickHouse support is in the paid Pro plan, so every cell of the column applies to Pro.
 
-- **Checks a fresh install:** Atlas loads the desired schema into a scratch database and
-  compares it with the target: a check when a migration is planned, not a proof on every
-  change that a fresh install and an upgrade give the same schema.
+- **Checkpoints:** Atlas documents [`migrate checkpoint`](https://atlasgo.io/versioned/checkpoint),
+  which replays migrations on a dev database and generates a cumulative SQL checkpoint.
+  Its availability and placeholder preservation for ClickHouse were not confirmed.
+- **Schema validation:** Atlas uses a dev database to normalize the desired schema and
+  plan changes. The reviewed ClickHouse documentation does not establish the same
+  built-in base-plus-branch-migrations versus committed-schema proof as ModHouse.
+- **Testing:** Atlas documents [migration tests](https://atlasgo.io/testing/migrate)
+  and [schema tests](https://atlasgo.io/testing/schema) with SQL and HCL. Support for
+  these specific ClickHouse workflows was not confirmed; do not read `?` as absence
+  of an Atlas testing framework.
 - **Records a failure:** without a transaction, a new run resumes from the statement
   that failed.
 - **Install order:** its own dependency graph, e.g. dictionaries after their sources,
@@ -140,8 +229,9 @@ ClickHouse support is in the paid Pro plan, so every cell of the column applies 
 port in beta).
 
 - **Current schema:** a DSL in TypeScript or Python, not SQL files.
-- **Checks a fresh install:** not applicable: the migrations are generated from the
-  schema.
+- **Checks:** its [migration workflow](https://chkit.obsessiondb.com/guides/migration-workflow/)
+  generates migrations from definitions and checks pending migrations, checksums and
+  live drift. A built-in proof of the two deployment paths was not confirmed.
 - **Variables:** the configuration is code, so values are computed there.
 - **Takes over a database:** a plugin imports a live database.
 - **Install order:** a graph of references, without data flows.
@@ -155,10 +245,16 @@ the closest to ModHouse in spirit.
 
 - **Generates migrations:** `diff` writes a migration for review and never applies it;
   changes that need a rebuilt table are refused.
-- **Current schema:** `dump` writes ordered SQL; installing from it and marking the
-  migrations applied (`baseline`) are done by hand.
-- **Checks a fresh install:** can be assembled in CI: `migrate` into a scratch database,
-  then `dump --check`.
+- **Current schema:** [`dump`](https://github.com/zifter/clickhouse-migrations#dumping-the-schema)
+  writes dependency-ordered SQL from a live database. Applying it and recording the
+  migration baseline require a separate workflow.
+- **Variables:** [`--var` and `--substitute-env`](https://github.com/zifter/clickhouse-migrations#variable-substitution)
+  substitute placeholders in `migrate` and `down`. The upstream documentation explicitly
+  says `dump` does not read variables, so it does not reconstruct the original template;
+  passwords can appear as `[HIDDEN]`, requiring edits before replay.
+- **Checks:** `dump --check` compares a normalized live dump with a file. Teams can
+  build additional CI checks around it, but the documented command is not the same
+  as installing both deployment paths and comparing them.
 - **Takes over a database:** `baseline` marks migrations applied without comparing.
 - **Lock:** a KeeperMap lock, turned on with `--lock`.
 - **Cluster:** the state table is replicated; your statements carry `ON CLUSTER`
@@ -195,9 +291,9 @@ the closest to ModHouse in spirit.
 
 ## When another tool fits better
 
-- **One application, one small schema, one server:** a plain migrator such as goose is
-  enough; ModHouse pays off when a cluster, streams and materialized views make the order
-  and the proof matter, or when several parts of a model share a database.
+- **A small schema with a short migration history:** a plain migrator such as goose may
+  be enough. ModHouse is useful even on one server when migrations accumulate, new
+  environments are created regularly, or schema changes need stronger validation.
 - **You want migrations generated for you:** a declarative tool (Atlas, chkit) does that;
   ModHouse never will.
 - **Your transformations are `SELECT` models built by runs:** dbt is built for them;
