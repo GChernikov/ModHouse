@@ -141,7 +141,8 @@ argument of a call of a parameterised view of the database `'[HIDDEN]'`, on ever
 release: `SELECT k FROM pv(n = '[HIDDEN]')`. 26.11 and later show no other text, and an
 entry must be the same whatever release wrote it; the value lives in the schema file.
 So an argument changed by hand or by a migration changes no lock entry, and the
-comparisons with the lock (`install`, `adopt`, `check schema-lock`) do not see it. A
+comparisons with the lock (`install` over existing objects, `adopt`, `check consistency`)
+do not see it. A
 call of a view of another database keeps its arguments.
 
 **`ALTER`ed after its definition, `CREATE … AS other`, `CREATE TABLE … AS SELECT`, or

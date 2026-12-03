@@ -598,8 +598,8 @@ var corpus = []corpusSchema{
 		name: "laminar", repo: "lmnr-ai/lmnr", commit: "dc5f238c06f9f35caf07a2b4b17d5ce05fdef8bc",
 		match:    regexp.MustCompile(`^frontend/lib/clickhouse/migrations/\d+_[^/]*\.sql$`),
 		byNumber: true, skip: laminarPostgres, after: laminarBoot,
-		since: "26.3", refusedFrom: "26.12",
-		why: "before 26.3, 7_versioned_datasets needs dateTimeToUUIDv7. From 26.12, 28_indexed_clusters " +
+		since: "26.3", refusedFrom: "26.11",
+		why: "before 26.3, 7_versioned_datasets needs dateTimeToUUIDv7. From 26.11, 28_indexed_clusters " +
 			"tries to create a vector similarity index on ReplacingMergeTree (code 344)",
 		prepare: func(sql string, v corpusVars) string {
 			// The migrations name the database default.
