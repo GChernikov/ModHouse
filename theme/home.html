@@ -49,7 +49,7 @@ examples of the CI.
     <h1>SQL-first data model engineering for <mark>ClickHouse</mark>.</h1>
     <div class="herotext">
       <p class="lead">ModHouse is an open-source, ClickHouse-specific migration tool built for teams that regularly change their data models.</p>
-      <p class="lead">Turn your SQL migrations into an always up-to-date database schema. Apply migrations to existing environments and deploy new ones without replaying migration history.</p>
+      <p class="lead">Turn your SQL migrations into an up-to-date schema, preserving their variable placeholders. Apply migrations to existing environments and deploy new ones without replaying migration history.</p>
       <p class="lead">Beyond migrations, ModHouse lets you test data transformations on real ClickHouse and enforce architectural boundaries within your data model.</p>
       <div class="hero-meta">
         <p class="badges">
@@ -67,30 +67,31 @@ examples of the CI.
     <figure class="hero-schema-figure">
       <svg class="schema-illustration" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 250" role="img" aria-labelledby="hero-schema-title hero-schema-desc">
         <title id="hero-schema-title">SQL migrations become the current schema</title>
-        <desc id="hero-schema-desc">A CREATE TABLE migration followed by two ALTER TABLE migrations produces a generated CREATE TABLE definition and a schema lock. The original migration files remain in the project.</desc>
+        <desc id="hero-schema-desc">A CREATE TABLE migration followed by two ALTER TABLE migrations produces a generated CREATE TABLE definition and a schema lock. A SQL variable placeholder in the initial CREATE TABLE is preserved in the generated schema after the ALTER TABLE migrations. The original migration files remain in the project.</desc>
         <g font-family="system-ui, sans-serif" font-size="17" font-weight="600" fill="#45536a" text-anchor="middle">
           <text x="151" y="23">SQL migrations</text>
           <text x="464" y="23">Generated schema</text>
         </g>
         <!-- Parallel thin sheets in a shared axonometric projection. -->
         <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="600" fill="#344763" stroke-linejoin="round">
-          <g transform="matrix(.96 .22 -.38 .82 68 43)">
+          <g transform="matrix(.96 .22 -.38 .82 68 37)">
             <path d="M0 0H184V76H0Z" transform="translate(2 5)" fill="#dce4ee" stroke="#c6d1df" stroke-width=".8"/>
             <rect width="184" height="76" rx="2.5" fill="#fdfefe" stroke="#b6c4d6" stroke-width="1.15"/>
             <text x="16" y="27">CREATE TABLE</text>
-            <path d="M17 40H139 M17 53H112" fill="none" stroke="#b7c5d6" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M17 40H47 M122 40H155 M17 53H112" fill="none" stroke="#b7c5d6" stroke-width="2.6" stroke-linecap="round"/>
+            <text x="55" y="44" font-size="14" font-weight="700" fill="#8b660c">${VAR}</text>
           </g>
-          <g transform="matrix(.96 .22 -.38 .82 80 86)">
+          <g transform="matrix(.96 .22 -.38 .82 80 85)">
             <path d="M0 0H184V76H0Z" transform="translate(2 5)" fill="#dce4ee" stroke="#c6d1df" stroke-width=".8"/>
             <rect width="184" height="76" rx="2.5" fill="#fdfefe" stroke="#b6c4d6" stroke-width="1.15"/>
             <text x="16" y="27">ALTER TABLE</text>
             <path d="M17 40H139 M17 53H112" fill="none" stroke="#b7c5d6" stroke-width="2.6" stroke-linecap="round"/>
           </g>
-          <g transform="matrix(.96 .22 -.38 .82 92 129)">
+          <g transform="matrix(.96 .22 -.38 .82 92 133)">
             <path d="M0 0H184V76H0Z" transform="translate(2 5)" fill="#dce4ee" stroke="#c6d1df" stroke-width=".8"/>
             <rect width="184" height="76" rx="2.5" fill="#fdfefe" stroke="#b6c4d6" stroke-width="1.15"/>
             <text x="16" y="27">ALTER TABLE</text>
-            <path d="M17 40H139 M17 53H112 M17 65H128" fill="none" stroke="#b7c5d6" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M17 40H139 M17 53H112 M17 66H128" fill="none" stroke="#b7c5d6" stroke-width="2.6" stroke-linecap="round"/>
           </g>
         </g>
         <!-- A single understated arrow communicates derivation, not deletion. -->
@@ -102,8 +103,9 @@ examples of the CI.
           <path d="M3 1H183" stroke="#f2c327" stroke-width="3" stroke-linecap="round"/>
           <text x="16" y="29" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="600" fill="#26364f">CREATE TABLE</text>
           <g fill="none" stroke="#b49b51" stroke-width="2.6" stroke-linecap="round">
-            <path d="M17 44H146 M27 59H121 M27 73H141 M27 87H112 M17 102H135"/>
+            <path d="M17 44H146 M27 59H121 M27 73H49 M124 73H146 M27 87H112 M17 102H135"/>
           </g>
+          <text x="57" y="77" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#8b660c">${VAR}</text>
         </g>
         <text x="464" y="239" text-anchor="middle" fill="#596a83" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">schema/ · schema.lock</text>
       </svg>
@@ -111,9 +113,13 @@ examples of the CI.
   </section>
   <section class="block story" id="schema">
     <div class="storytext">
-      <div class="section-heading" id="workflow-to-schema"><h2 class="blockhead">Two paths. One schema</h2><a class="workflow-return" href="#step-schema">↓ Back to workflow</a></div>
+      <div class="section-heading" id="workflow-to-schema">
+        <h2 class="blockhead">Two paths. One schema</h2>
+        <a class="workflow-return" href="#step-schema">↓ Back to workflow</a>
+      </div>
       <p class="bridge">Upgrading an existing database and installing one from scratch should produce the same schema. ModHouse verifies that they do.</p>
-      <p>ModHouse applies your SQL migrations on real ClickHouse to derive the current schema. Rather than relying on SQL parsing alone, it captures canonical DDL and server-confirmed dependencies, and records the installation order in <code>schema.lock</code>.</p>
+      <p>The current schema is derived by applying your SQL migrations on real ClickHouse. Canonical DDL and server-confirmed dependencies are captured, and the installation order is recorded in <code>schema.lock</code>.</p>
+      <p>Variable placeholders from your migrations are preserved, so you can deploy the same schema with different configuration values in each environment.</p>
       <p>The generated schema lives in Git alongside your migrations. <code>modhouse check</code> verifies that applying the branch migrations to the base schema reproduces the committed schema.</p>
       <div class="story-links"><a class="storylink" href="{{ 'spec/SCHEMA_REFRESH/' | url }}">Explore schema refresh →</a><a class="storylink" href="{{ 'spec/CLI/#check-consistency' | url }}">Consistency checks →</a></div></div>
     <figure class="diagram paths">
