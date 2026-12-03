@@ -26,7 +26,8 @@ add tests, consumer contracts, and model rules as needed.
 
 ## From migrations to schema
 
-In a new `events` module, write SQL migrations in `modules/events/migrations/`:
+In a new `events` module, write SQL migrations in `modules/events/migrations/`.
+For example, use a variable for the table's storage policy so it can differ between environments:
 
 ```sql
 -- 20260101000000_create_events.sql
@@ -34,10 +35,11 @@ In a new `events` module, write SQL migrations in `modules/events/migrations/`:
 CREATE TABLE IF NOT EXISTS events
 (
     id UInt64,
-    source String DEFAULT '${SOURCE}'
+    created_at DateTime
 )
 ENGINE = MergeTree
-ORDER BY id;
+ORDER BY (created_at, id)
+SETTINGS storage_policy = '${STORAGE_POLICY}';
 ```
 
 ```sql
@@ -50,17 +52,18 @@ Set the SQL variable in `modhouse.yaml` (a configuration excerpt):
 
 ```yaml
 vars:
-  SOURCE: "${EVENT_SOURCE}"
+  STORAGE_POLICY: "${CLICKHOUSE_STORAGE_POLICY}"
 ```
 
 > **Test environment:** Run schema generation, `modhouse check`, consistency checks and
 > destructive data tests only on a disposable ClickHouse server with
 > `test_environment: true`. See [environment requirements](docs/GET_STARTED.md#install).
 
-With the module, connection and Git base configured, generate the schema:
+With the module, connection and Git base configured, use the default storage policy
+on the local ClickHouse and generate the schema:
 
 ```bash
-export EVENT_SOURCE=web
+export CLICKHOUSE_STORAGE_POLICY=default
 modhouse schema refresh --module events
 ```
 
@@ -69,16 +72,18 @@ modhouse schema refresh --module events
 CREATE TABLE IF NOT EXISTS events
 (
     id UInt64,
-    source String DEFAULT '${SOURCE}',
+    created_at DateTime,
     event_type UInt8
 )
 ENGINE = MergeTree
-ORDER BY id;
+ORDER BY (created_at, id)
+SETTINGS storage_policy = '${STORAGE_POLICY}';
 ```
 
-The generated schema retains the variable placeholder, so the same files can be deployed
-with different values in each environment. `schema.lock` records canonical DDL,
-server-confirmed dependencies and installation order.
+The generated schema retains the placeholder instead of hardcoding `default`.
+Production can use a different storage policy configured on its ClickHouse server,
+without changing the SQL files. `schema.lock` records canonical DDL, server-confirmed
+dependencies and installation order.
 
 The output is simplified for readability. ModHouse uses real ClickHouse and restores
 supported placeholders by statement position, not by matching substituted values.
