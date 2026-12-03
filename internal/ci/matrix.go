@@ -297,13 +297,17 @@ func (r *Runner) localJob(ctx context.Context, j Job, path, bin, codec string) e
 	return runErr
 }
 
+// headRef is the base of check when none is given: the last commit, so that check
+// sees the uncommitted changes.
+const headRef = "HEAD"
+
 // baseRef is the base of check consistency of examples/shop.
 func baseRef() string {
 	if ref := os.Getenv("MODHOUSE_EXAMPLES_BASE_REF"); ref != "" {
 		return ref
 	}
 
-	return "HEAD"
+	return headRef
 }
 
 // tail returns the last n lines of a file.

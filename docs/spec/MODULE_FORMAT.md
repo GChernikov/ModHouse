@@ -369,7 +369,9 @@ diff of the two canonical texts (`-` schema.lock, `+` live).
   `UPDATE`, `RENAME`, `EXCHANGE`, `ATTACH` or `DETACH` objects owned by another module.
   Ownership: objects declared in a module's `schema/`, else created by its own
   migrations; an object of another database is not checked (unqualified names and the
-  database variable are the project's database).
+  database variable are the project's database). A pause of a stream is not a change:
+  a `DETACH` of a materialized view over a stream and its `ATTACH` later in the same
+  section ([RULES.md](RULES.md#no_foreign_writes)).
 - Rule `destructive_change` (`lint --base-ref`, `modhouse check`): the Up section of a
   migration added since the base ref that runs `DROP TABLE` (of a table, not a view),
   `ALTER TABLE … DROP COLUMN`, `TRUNCATE`, `CREATE OR REPLACE TABLE` or `REPLACE TABLE`

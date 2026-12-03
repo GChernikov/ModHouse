@@ -42,7 +42,7 @@ func (r *Runner) Examples(ctx context.Context, bin, version string, offset int, 
 // installed again, equal to a fresh install). A real project never edits an applied
 // migration: install refuses it.
 func (r *Runner) exampleBase(ctx context.Context, name, base string) (string, error) {
-	if base == "HEAD" {
+	if base == headRef {
 		return base, nil
 	}
 	out, err := r.output(ctx, "git", "diff", "--name-only", "--no-renames", "--diff-filter=MD", base, "--",
@@ -56,7 +56,7 @@ func (r *Runner) exampleBase(ctx context.Context, name, base string) (string, er
 	r.Logf("examples/%s: migrations of %s rewritten, check compares with HEAD; the history is proven by "+
 		"the e2e test:\n  %s", name, base, strings.ReplaceAll(out, "\n", "\n  "))
 
-	return "HEAD", nil
+	return headRef, nil
 }
 
 // exampleServer starts the ClickHouse of the compose.yml of examples/<name> on the ports

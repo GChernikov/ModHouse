@@ -572,9 +572,9 @@ CREATE TABLE IF NOT EXISTS orders (day Date, amount UInt64) ENGINE = MergeTree O
 
 **Default level:** `error` · **Runs in:** `lint` and the first step of `modhouse check`
 
-**Checks.** The statements of a module (schema files and migrations) do not create, alter, drop, truncate, insert into, delete from, update, rename, exchange, attach or detach the objects of another module.
+**Checks.** The statements of a module (schema files and migrations) do not create, alter, drop, truncate, insert into, delete from, update, rename, exchange, attach or detach the objects of another module. A pause of a stream is not a change: a `DETACH` of a materialized view over a stream (one that fires on a table of a streaming engine, by `schema.lock`) followed by an `ATTACH` of the same view later in the same section. A `DETACH` or `ATTACH` of such a view on its own is a change, and its message says how to pause it.
 
-**Why.** A module changes only what it owns: a change of another module's object belongs in that module, reviewed by its owners. Objects of other databases are not checked.
+**Why.** A module changes only what it owns: a change of another module's object belongs in that module, reviewed by its owners. Objects of other databases are not checked. A pause changes nothing: while the view is detached the messages wait in the broker, and the attach resumes the stream where it stopped. A module pauses the stream that fills its source while it re-creates a materialized view of its own, so that the view misses no insert ([playbook](../guides/MIGRATION_PLAYBOOK.md#change-the-query-of-a-materialized-view)); its own migration is the only place for it, as `install` applies the migrations module by module.
 
 **Exceptions.** Allowed for an object by `allow` in `objects` of its `module.yaml`, or for a statement of a migration by `-- +modhouse allow no_foreign_writes: <reason>`.
 
