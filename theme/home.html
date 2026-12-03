@@ -19,10 +19,9 @@
 <section class="hero">
   <h1>SQL-first data model engineering for <mark>ClickHouse</mark>.</h1>
   <div class="herotext">
-  <p class="lead">ModHouse is an open-source CLI for teams that regularly change their ClickHouse data models.</p>
-  <p class="lead">You write SQL migrations. ModHouse derives the current schema from them, applies migrations to existing environments, and deploys the schema to new ones without replaying migration history.</p>
-  <p class="lead">You write tests with SQL assertions. ModHouse runs them on real ClickHouse to verify data transformations across entire materialized view chains.</p>
-  <p class="lead">You organize your data model into modules and layers and define which tables and views can be referenced across their boundaries. ModHouse enforces these rules.</p>
+    <p class="lead">ModHouse is an open-source, ClickHouse-specific migration tool built for teams that regularly change their data models.</p>
+    <p class="lead">Turn your SQL migrations into an always up-to-date database schema. Apply migrations to existing environments and deploy new ones without replaying migration history.</p>
+    <p class="lead">Beyond migrations, ModHouse lets you test data transformations on real ClickHouse and enforce architectural boundaries within your data model.</p>
   <p class="badges"><span>Open source, Apache 2.0</span><span>Single binary</span><span>No service to run: its state lives in ClickHouse</span><span>CI-friendly: text and JSON output</span></p>
   <div class="actions">
     <a class="button primary" href="{{ 'GET_STARTED/' | url }}">Get started</a>
