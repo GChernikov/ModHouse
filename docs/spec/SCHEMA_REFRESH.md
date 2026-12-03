@@ -51,7 +51,7 @@ Every problem is listed, and refresh fails (exit 2) before writing anything.
   of the type of its parameter (`defaultValueOfTypeName`), which changes no table the
   query reads. A view whose `SELECT` fails with those values (`intDiv(10, {n:UInt64})`),
   or calls a view of another database with a hidden argument, is not probed, and its
-  references stay unconfirmed. A name the scan finds that does not exist, such as a
+  references stay unconfirmed (warning `probe_reads_skipped`). A name the scan finds that does not exist, such as a
   dictionary or a `TO` target, is a problem too;
 - **an MV that fires on no table:** it reads objects of the database (not of another
   database or a table function), but no table lists it in `dependencies_*`, so no
@@ -104,7 +104,10 @@ compared with its `schema.lock` entry, the placeholders of the entry expanded wi
 values of the refresh and formatted by this server. When they are equal, the object did
 not change: **its file (placeholders, comments, formatting) and its lock entry are kept
 verbatim**. Text output: "N unchanged kept verbatim"; JSON `verbatim`. The arguments of
-the calls of parameterised views are not compared (the lock does not keep them, below).
+the calls of parameterised views are not compared (the lock does not keep them, below):
+an object that calls one is unchanged only if no migration created it again, altered,
+renamed or exchanged it; otherwise it is written from its history, so a migration that
+changes an argument changes the file.
 
 **Any other object** — new, changed by a migration, edited by hand, without a lock yet —
 is written from **the statement that defined it last** in the scripts the install ran.
@@ -140,13 +143,18 @@ A password stays `'[HIDDEN]'` in the lock.
 argument of a call of a parameterised view of the database `'[HIDDEN]'`, on every
 release: `SELECT k FROM pv(n = '[HIDDEN]')`. 26.11 and later show no other text, and an
 entry must be the same whatever release wrote it; the value lives in the schema file.
-So an argument changed by hand or by a migration changes no lock entry, and the
+So an argument changed by hand or by a migration changes no lock entry (the file
+changes, from the migration), and the
 comparisons with the lock (`install` over existing objects, `adopt`, `check consistency`)
 do not see it. A
 call of a view of another database keeps its arguments.
 
 **`ALTER`ed after its definition, `CREATE … AS other`, `CREATE TABLE … AS SELECT`, or
-without a definition in the history:** the object is dumped, with the built-in
+without a definition in the history:** the object is dumped (where the server hides an
+argument of a parameterised view it calls, 26.11+, the refresh fails, exit 2,
+`refresh_refused`, at the statement that changed it last: the file would pass
+`'[HIDDEN]'`; define the object with a full `CREATE` in a migration instead of `ALTER …
+MODIFY QUERY`), with the built-in
 transforms of [`schema dump`](CLI.md#schema-dump). The Keeper arguments of a replicated
 engine are kept as the definition wrote them (transform 7). What the server does not
 keep comes from the definition: `EMPTY` of a materialized view, and the settings of a

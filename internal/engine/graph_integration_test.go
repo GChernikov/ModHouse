@@ -16,6 +16,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/server"
 )
 
 // graphFS builds module g from files folder/name → SQL; @on is ON CLUSTER in cluster
@@ -550,5 +551,87 @@ func TestDistributedOnShards(t *testing.T) {
 	}
 	if n := chtest.Scalar[uint64](t, other, "SELECT count() FROM "+from); n != 0 {
 		t.Fatalf("the probe wrote %d row(s) into %s.t", n, otherName)
+	}
+}
+
+// A change of an argument of a call of a parameterised view, which the lock does not
+// keep (TestGraphHiddenViewArgs): schema refresh takes the object from the migration
+// that changed it, not from the old file; a hand edit of the schema file is refused
+// where the server shows the arguments (before 26.11) and not seen where it hides them;
+// an MV ALTERed by MODIFY QUERY, dumped from the server, is refused where the server
+// hides an argument: the file would not install.
+func TestRefreshViewArgChanged(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	ctx := t.Context()
+	fsys := graphFS(env, map[string]string{
+		"01_table/t.sql":   "CREATE TABLE IF NOT EXISTS t@on (k UInt64) ENGINE = MergeTree ORDER BY k",
+		"03_view/pv.sql":   "CREATE OR REPLACE VIEW pv@on AS SELECT k FROM t WHERE k < {n:UInt64}",
+		"01_table/out.sql": "CREATE TABLE IF NOT EXISTS out@on (k UInt64) ENGINE = MergeTree ORDER BY k",
+		"04_view/c.sql":    "CREATE OR REPLACE VIEW c@on AS SELECT k FROM ${CH_DB}.pv(n = 10)",
+		"05_mv/m.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS m@on TO out AS " +
+			"SELECT k FROM t WHERE k IN (SELECT k FROM ${CH_DB}.pv(n = 10))",
+	})
+	fsys["g/migrations/20260101000000_init.sql"] = file("SELECT 1")
+	d, err := refresh(t, env, fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := withDump(fsys, d)
+	run := func(head fstest.MapFS) (*engine.Dump, error) {
+		return one(testEngine(t, env, chtest.Database(t, env), head).RefreshSchemas(t.Context(), engine.BaseFS(base),
+			engine.Modules("g")))
+	}
+	db := chtest.Database(t, env)
+	var version string
+	if err := db.QueryRowContext(ctx, "SELECT version()").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	hides := !server.Older(version, "26.11")
+
+	// A migration creates the view again with another argument.
+	head := maps.Clone(base)
+	head["g/migrations/20260102000000_arg.sql"] = file(env.SQL(
+		"CREATE OR REPLACE VIEW c@on AS SELECT k FROM ${CH_DB}.pv(n = 20)"))
+	d2, err := run(head)
+	if err != nil {
+		t.Fatalf("an argument changed by a migration: %v", err)
+	}
+	i := slices.IndexFunc(d2.Files, func(f engine.DumpFile) bool { return f.Path == "04_view/c.sql" })
+	if i < 0 || d2.Files[i].Verbatim || !strings.Contains(string(d2.Files[i].Content), "n = 20") {
+		t.Errorf("the file of c does not take the argument of the migration: %+v", d2.Files[i])
+	}
+	if l := d2.Lock.Objects["c"].DDL; !strings.Contains(l, "pv(n = '[HIDDEN]')") {
+		t.Errorf("schema.lock entry of c:\n%s", l)
+	}
+
+	// The argument edited by hand in the schema file, without a migration.
+	edited := maps.Clone(base)
+	edited["g/schema/04_view/c.sql"] = file(env.SQL("CREATE OR REPLACE VIEW c@on AS SELECT k FROM ${CH_DB}.pv(n = 30)"))
+	_, err = run(edited)
+	var proof *engine.ProofError
+	switch {
+	case !hides && !errors.As(err, &proof):
+		t.Errorf("%s shows the arguments, a hand edit is not refused: %v", version, err)
+	case hides && err != nil:
+		t.Errorf("%s hides the arguments (a known limitation), refresh fails: %v", version, err)
+	}
+
+	// The query of the MV changed by ALTER … MODIFY QUERY: dumped from the server.
+	altered := maps.Clone(base)
+	altered["g/migrations/20260102000000_query.sql"] = file(env.SQL(
+		"ALTER TABLE m@on MODIFY QUERY SELECT k FROM t WHERE k IN (SELECT k FROM ${CH_DB}.pv(n = 40))"))
+	d3, err := run(altered)
+	var pe *engine.ProvenanceError
+	switch {
+	case hides && (!errors.As(err, &pe) || !strings.Contains(err.Error(), "hides an argument of a parameterised view")):
+		t.Errorf("%s hides the arguments, MODIFY QUERY: %v", version, err)
+	case !hides && err != nil:
+		t.Errorf("MODIFY QUERY: %v", err)
+	case !hides:
+		i := slices.IndexFunc(d3.Files, func(f engine.DumpFile) bool { return f.Path == "05_mv/m.sql" })
+		if i < 0 || !strings.Contains(string(d3.Files[i].Content), "n = 40") {
+			t.Errorf("the file of m after MODIFY QUERY: %+v", d3.Files)
+		}
 	}
 }

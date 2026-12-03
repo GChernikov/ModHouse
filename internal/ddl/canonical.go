@@ -119,8 +119,8 @@ func (k *Canonicalizer) Same(ctx context.Context, a, b string) (bool, error) {
 	if a == b {
 		return true, nil
 	}
-	if p := k.Parameterized; hidesViewArg(a, k.DB, p) || hidesViewArg(b, k.DB, p) {
-		if a, b = HideViewArgs(a, k.DB, p), HideViewArgs(b, k.DB, p); a == b {
+	if k.HidesViewArgs(a, b) {
+		if a, b = HideViewArgs(a, k.DB, k.Parameterized), HideViewArgs(b, k.DB, k.Parameterized); a == b {
 			return true, nil
 		}
 	}
@@ -140,6 +140,13 @@ func (k *Canonicalizer) Same(ctx context.Context, a, b string) (bool, error) {
 	}
 
 	return astA == astB, nil
+}
+
+// HidesViewArgs reports whether a or b shows an argument of a call of a parameterised
+// view of the database hidden: Same then compares the arguments of those calls in
+// neither.
+func (k *Canonicalizer) HidesViewArgs(a, b string) bool {
+	return hidesViewArg(a, k.DB, k.Parameterized) || hidesViewArg(b, k.DB, k.Parameterized)
 }
 
 // hidden is what the server shows instead of a secret, in a literal or as all of it.
