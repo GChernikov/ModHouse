@@ -105,13 +105,13 @@ criterion does not apply.
 | Primary workflow | Migration-first | Migration-first | Migration-first | Schema-first | Schema-first | Both |
 | Hand-written SQL migrations supported | yes | yes | yes | [yes](#atlas-pro) | [yes](#chkit) | yes |
 | Generates migration SQL from desired schema | no | no | no | yes | yes | yes |
-| Exports SQL schema from migration history | yes | no | no | [inspect (general)](#atlas-pro) | no | [via live dump](#clickhouse-migrations) |
-| Maintains deployable per-object SQL schema as part of migration workflow | yes | no | no | [?](#atlas-pro) | no | no |
+| Derives SQL schema directly from migration history | yes | no | no | [inspect (general)](#atlas-pro) | no | no |
+| Maintains a generated, deployable schema as part of every migration change | yes | no | no | [separate export (general)](#atlas-pro) | no | [separate live dump](#clickhouse-migrations) |
 | Fresh install without full history replay | yes | no | [baseline](#flyway) | [checkpoints (general)](#atlas-pro) | [?](#chkit) | [separate steps](#clickhouse-migrations) |
 | Variables in SQL migrations | yes | [partly](#goose-and-golang-migrate) | yes | [templates](#atlas-pro) | [in schema code](#chkit) | yes |
-| Preserves placeholders when deriving schema | [yes](#modhouse) | n/a | n/a | [?](#atlas-pro) | n/a | [no](#clickhouse-migrations) |
+| Preserves supported placeholders in generated SQL schema | [yes](#modhouse) | n/a | n/a | [?](#atlas-pro) | n/a | [no](#clickhouse-migrations) |
 | Built-in fresh install vs. upgrade schema equivalence check | yes | no | no | [?](#atlas-pro) | [?](#chkit) | [custom CI](#clickhouse-migrations) |
-| Rollback command | [yes](#modhouse) | yes | [Teams+](#flyway) | [yes](#atlas-pro) | [forward migration](#chkit) | yes |
+| Dedicated rollback command | [yes](#modhouse) | yes | [Teams+](#flyway) | [yes](#atlas-pro) | no | yes |
 | **Deployment** | | | | | | |
 | Adoption of existing database | [yes](#modhouse) | [partly](#goose-and-golang-migrate) | yes | yes | [partly](#chkit) | [baseline](#clickhouse-migrations) |
 | Records where a failed migration stopped | yes | [partly](#goose-and-golang-migrate) | [partly](#flyway) | yes | yes | no |
@@ -195,10 +195,12 @@ review (`migrate diff`) or apply a declarative plan (`schema apply`). It also ac
 [Pro or a trial](https://atlasgo.io/features).
 
 Atlas documents [SQL export from a migration directory](https://atlasgo.io/faq/migration-to-sql)
-using `schema inspect`, and [cumulative checkpoints](https://atlasgo.io/versioned/checkpoint)
-that skip earlier migrations on new installations. These general capabilities are
+using `schema inspect`, including [splitting exported schema into multiple files](https://atlasgo.io/inspect/database-to-code),
+and [cumulative checkpoints](https://atlasgo.io/versioned/checkpoint) that skip
+earlier migrations on new installations. These general capabilities are
 relevant alternatives; their specific ClickHouse workflows were not confirmed in this
-review. Atlas supports [template directories](https://atlasgo.io/guides/migration-dirs/template-directory)
+review. Export and checkpoint generation are explicit operations; a mandatory
+per-change schema refresh and equivalence check were not confirmed. Atlas supports [template directories](https://atlasgo.io/guides/migration-dirs/template-directory)
 for environment-specific SQL. Reconstructing the original placeholders in exported
 SQL and automatically comparing fresh and upgraded schemas were not confirmed.
 
@@ -213,14 +215,14 @@ until their downstream targets are ready was not confirmed.
 ### chkit
 
 [chkit](https://github.com/obsessiondb/chkit) uses TypeScript and
-[Python (alpha)](https://chkit.obsessiondb.com/getting-started/) definitions.
+[Python (beta)](https://chkit.obsessiondb.com/getting-started/) definitions.
 Its [migration workflow](https://chkit.obsessiondb.com/guides/migration-workflow/)
 generates SQL by comparing schema code with a committed JSON snapshot, then deploys
 the committed migrations. Hand-written SQL is supported for custom changes, including
 [data-preserving structural migrations](https://chkit.obsessiondb.com/guides/data-preserving-migrations/).
 Configuration values are computed in schema code; that is not equivalent to preserving
-SQL placeholders during schema export. Rollback can be implemented as a new forward
-migration rather than a dedicated Down command. A plugin imports existing databases,
+SQL placeholders during schema export. Reverting a change can be expressed as a new
+forward migration; no dedicated rollback command was found in the reviewed CLI. A plugin imports existing databases,
 and drift detection compares live schema with definitions. No built-in fresh-install
 shortcut or proof comparing a fresh installation to an upgrade was confirmed.
 
