@@ -46,11 +46,7 @@ and [placeholder limitations](spec/SCHEMA_REFRESH.md#files-from-the-history).
 
 On real ClickHouse, ModHouse compares two scratch installations:
 
-```text
-Base schema + new migrations ──► upgraded schema
-                                       ║ compare
-Current schema files ───────────► fresh schema
-```
+![Two scratch ClickHouse installations: base schema plus new migrations produces the upgraded schema, current schema files produce the fresh schema, and ModHouse compares both results.](assets/diagrams/schema-consistency.svg)
 
 `schema refresh` verifies this equivalence before writing files; `modhouse check`
 rechecks it against the committed schema and runs any migration tests. The comparison
