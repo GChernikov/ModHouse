@@ -28,8 +28,9 @@ add tests, consumer contracts, and model rules as needed.
 
 Database names often differ between environments. For example, the
 [shop project](examples/shop) defines a ClickHouse dictionary with a parameterized
-source query. A later migration changes its refresh interval from 60–300 to 300–600
-seconds:
+source query. The [migration's Down section](examples/shop/modules/shop/migrations/20260401100000_dict_customers_lifetime.sql)
+shows the previous definition with `LIFETIME(MIN 60 MAX 300)`. Its Up section replaces
+that definition with the following:
 
 ```sql
 -- 20260401100000_dict_customers_lifetime.sql
@@ -86,8 +87,8 @@ LIFETIME(MIN 300 MAX 600)
 LAYOUT(HASHED());
 ```
 
-On a fresh install, only the current definition is needed; the earlier migrations
-do not need to run. The same SQL files can be deployed with different database names
+For a fresh installation, ModHouse uses the current dictionary definition instead of
+replaying the changes to that dictionary. The same SQL files can be deployed with different database names
 and credentials. `dump.database_var` also lets ModHouse resolve the database name
 in its scratch databases when proving the schema.
 
