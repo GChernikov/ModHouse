@@ -20,7 +20,8 @@ func TestUnsupported(t *testing.T) {
 		{"25.6.1.1", false, true},
 		{"26.3.62.3", false, false},
 		{"26.10.3.7", false, false},
-		{"26.11.1.1", false, true},
+		{"26.11.8.18", false, false},
+		{"26.12.1.1", false, true},
 		{"27.1.1.1", false, true},
 		{"nonsense", true, true},
 	} {

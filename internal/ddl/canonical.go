@@ -42,6 +42,9 @@ type Canonicalizer struct {
 	Conn    Conn
 	DB      string
 	Objects map[string]bool
+	// Parameterized are the parameterised views of the database (of both databases
+	// compared, for Same): 26.11+ hides the values of their arguments (hidesViewArg).
+	Parameterized map[string]bool
 }
 
 // NewCanonicalizer reads the current database of c and its objects. The DDL is
@@ -56,12 +59,17 @@ func NewCanonicalizer(ctx context.Context, c, formatter Conn) (*Canonicalizer, e
 	if err != nil {
 		return nil, err
 	}
-	k := &Canonicalizer{Conn: formatter, DB: db, Objects: make(map[string]bool, len(tables))}
+	k := &Canonicalizer{
+		Conn: formatter, DB: db, Objects: make(map[string]bool, len(tables)), Parameterized: make(map[string]bool),
+	}
 	if k.Conn == nil {
 		k.Conn = c
 	}
 	for _, t := range tables {
 		k.Objects[t.Name] = true
+		if t.Parameterized {
+			k.Parameterized[t.Name] = true
+		}
 	}
 
 	return k, nil
@@ -103,10 +111,18 @@ func (k *Canonicalizer) LineDiff(ctx context.Context, a, b string) string {
 // values of SETTINGS, so the rest of the text must be equal. A string literal with
 // '[HIDDEN]' — a secret one server shows and another does not (a Kafka SASL password,
 // credentials in a URL, s3 keys, a setting value: which ones depends on the release) —
-// matches a literal that is equal to it with each [HIDDEN] as any text (unhide).
+// matches a literal that is equal to it with each [HIDDEN] as any text (unhide). When
+// one shows an argument of a parameterised view hidden (26.11+, or a schema.lock entry),
+// the arguments of those views are hidden in both (HideViewArgs): their values are not
+// compared.
 func (k *Canonicalizer) Same(ctx context.Context, a, b string) (bool, error) {
 	if a == b {
 		return true, nil
+	}
+	if p := k.Parameterized; hidesViewArg(a, k.DB, p) || hidesViewArg(b, k.DB, p) {
+		if a, b = HideViewArgs(a, k.DB, p), HideViewArgs(b, k.DB, p); a == b {
+			return true, nil
+		}
 	}
 	if a, b = unhide(a, b); a == b {
 		return true, nil

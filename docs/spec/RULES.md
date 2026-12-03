@@ -259,13 +259,13 @@ CREATE TABLE IF NOT EXISTS orders (day Date, amount UInt64) ENGINE = MergeTree O
 
 **Checks.** No string of a `CREATE` or an `ALTER` is `'[HIDDEN]'`.
 
-**Why.** The server shows `[HIDDEN]` instead of a password or another secret, and a dump of a live database writes it so: executed, it would store `[HIDDEN]` as the password. A rule, not a project error, because the server runs the statement.
+**Why.** The server shows `[HIDDEN]` instead of a password or another secret, and from 26.11 instead of the value of an argument of a parameterised view (`pv(n = '[HIDDEN]')`); a dump of a live database writes it so: executed, it would store `[HIDDEN]` as the password, or pass it as the argument. A rule, not a project error, because the server runs the statement.
 
 **Exceptions.** Allowed for an object by `allow` in `objects` of its `module.yaml`, or for a statement of a migration by `-- +modhouse allow hidden_secret: <reason>`.
 
 ```txtar
 $ modhouse lint
-shop/migrations/20260101000000_partners.sql:3: '[HIDDEN]' is what the server shows instead of a secret, not the secret: write its placeholder (e.g. PASSWORD '${CLICKHOUSE_PASSWORD}') [hidden_secret]
+shop/migrations/20260101000000_partners.sql:3: '[HIDDEN]' is what the server shows instead of a secret or of an argument of a parameterised view, not the value: write the placeholder of the secret (e.g. PASSWORD '${CLICKHOUSE_PASSWORD}') or the argument [hidden_secret]
 1 error(s), 0 warning(s) in 1 module(s)
 [exit 2]
 -- modhouse.yaml --

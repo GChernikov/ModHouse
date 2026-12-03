@@ -59,16 +59,18 @@ func compareDDL(ctx context.Context, k *ddl.Canonicalizer, object, source, targe
 // (docs/spec/CLI.md, "diff").
 func Diff(ctx context.Context, source, target *sql.DB) (*DiffReport, error) {
 	tables := DefaultStateTables()
-	src, err := canonicalDDL(ctx, source, source, tables)
+	src, srcParams, err := canonicalDDL(ctx, source, source, tables)
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
-	// Same and LineDiff need only the formatting server: the DDL is canonical already.
-	k := &ddl.Canonicalizer{Conn: source}
-	tgt, err := canonicalDDL(ctx, target, source, tables)
+	tgt, tgtParams, err := canonicalDDL(ctx, target, source, tables)
 	if err != nil {
 		return nil, fmt.Errorf("target: %w", err)
 	}
+	// Same and LineDiff need only the formatting server: the DDL is canonical already;
+	// the parameterised views of both databases tell which arguments either hides.
+	maps.Copy(srcParams, tgtParams)
+	k := &ddl.Canonicalizer{Conn: source, Parameterized: srcParams}
 	rep := &DiffReport{OnlySource: []string{}, OnlyTarget: []string{}, Different: []DDLDiff{}, Fires: []FiresDiff{}}
 	names := slices.Sorted(maps.Keys(src))
 	for _, n := range names {
@@ -138,15 +140,16 @@ func nonNil(s []string) []string {
 }
 
 // canonicalDDL returns the canonical DDL of the objects of the current database of db,
-// formatted by the server of formatter.
-func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables) (map[string]string, error) {
+// formatted by the server of formatter, and its parameterised views.
+func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables,
+) (map[string]string, map[string]bool, error) {
 	k, err := ddl.NewCanonicalizer(ctx, db, formatter)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tables, err := ddl.Tables(ctx, db)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := make(map[string]string, len(tables))
 	for _, t := range tables {
@@ -155,12 +158,12 @@ func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables) (m
 		}
 		raw, err := ddl.ShowCreate(ctx, db, t.Name)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if out[t.Name], err = k.Canonical(ctx, raw); err != nil {
-			return nil, fmt.Errorf("%s: %w", t.Name, err)
+			return nil, nil, fmt.Errorf("%s: %w", t.Name, err)
 		}
 	}
 
-	return out, nil
+	return out, k.Parameterized, nil
 }

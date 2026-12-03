@@ -341,6 +341,11 @@ texts are equal when they are equal, or when they differ only in parentheses and
 diff of the two canonical texts formatted for a person (`formatQuery`, multi-line).
 `schema.lock` entries written before 0.1 are multi-line; comparing formats them again.
 
+A string literal with `[HIDDEN]` matches a literal equal to it with each `[HIDDEN]` as
+any text: a secret one release shows and another hides. When one of two DDLs shows an
+argument of a call of a parameterised view `'[HIDDEN]'` (26.11+, and every
+`schema.lock` entry), the arguments of those calls are compared in neither.
+
 ## check consistency
 
 The command, its flags and what it needs: [`check consistency`](CLI.md#check-consistency).
