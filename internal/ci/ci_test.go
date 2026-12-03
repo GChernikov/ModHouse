@@ -295,15 +295,15 @@ func TestExampleBase(t *testing.T) {
 		t.Fatalf("a new migration of the shop, an edit of another example: base %q", b)
 	}
 	write(migration, "-- +modhouse up\nSELECT 4;\n")
-	if b := base(); b != "HEAD" || !strings.Contains(log.String(), migration) {
+	if b := base(); b != headRef || !strings.Contains(log.String(), migration) {
 		t.Fatalf("an edited migration: base %q, log %q", b, log.String())
 	}
 	write(migration, "-- +modhouse up\nSELECT 1;\n")
 	git("mv", migration, "examples/shop/modules/shop/migrations/20260101000000_renamed.sql")
-	if b := base(); b != "HEAD" {
+	if b := base(); b != headRef {
 		t.Fatalf("a renamed migration: base %q", b)
 	}
-	if b, err := r.exampleBase(t.Context(), "shop", "HEAD"); err != nil || b != "HEAD" {
+	if b, err := r.exampleBase(t.Context(), "shop", headRef); err != nil || b != headRef {
 		t.Fatalf("base HEAD: %q, %v", b, err)
 	}
 }
