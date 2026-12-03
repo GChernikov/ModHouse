@@ -26,7 +26,7 @@ add tests, consumer contracts, and model rules as needed.
 
 ## From migrations to schema
 
-You write SQL migrations by hand:
+In a new `events` module, write SQL migrations in `modules/events/migrations/`:
 
 ```sql
 -- 20260101000000_create_events.sql
@@ -46,10 +46,26 @@ ORDER BY id;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS event_type UInt8;
 ```
 
-Run `modhouse schema refresh` to derive the current schema:
+Set the SQL variable in `modhouse.yaml` (a configuration excerpt):
+
+```yaml
+vars:
+  SOURCE: "${EVENT_SOURCE}"
+```
+
+> **Test environment:** Run schema generation, `modhouse check`, consistency checks and
+> destructive data tests only on a disposable ClickHouse server with
+> `test_environment: true`. See [environment requirements](docs/GET_STARTED.md#install).
+
+With the module, connection and Git base configured, generate the schema:
+
+```bash
+export EVENT_SOURCE=web
+modhouse schema refresh --module events
+```
 
 ```sql
--- schema/events.sql
+-- modules/events/schema/events.sql
 CREATE TABLE IF NOT EXISTS events
 (
     id UInt64,
@@ -64,10 +80,9 @@ The generated schema retains the variable placeholder, so the same files can be 
 with different values in each environment. `schema.lock` records canonical DDL,
 server-confirmed dependencies and installation order.
 
-The output above is simplified for readability. ModHouse derives the schema on real
-ClickHouse, not by combining SQL strings. It preserves supported placeholders by their
-position in the original statements, rather than by replacing matching values in the
-server's DDL. See [placeholder support and limitations](docs/spec/SCHEMA_REFRESH.md#files-from-the-history).
+The output is simplified for readability. ModHouse uses real ClickHouse and restores
+supported placeholders by statement position, not by matching substituted values.
+See [placeholder support and limitations](docs/spec/SCHEMA_REFRESH.md#files-from-the-history).
 
 ## Quick start
 
@@ -79,18 +94,21 @@ go install github.com/gchernikov/modhouse/cmd/modhouse@latest
 
 Alternatively, run `make build` in a clone.
 
-Try the [starter project](examples/starter): copy it into a Git repository, commit the
-initial files, and start its local ClickHouse from the project directory.
+Copy the [starter project](examples/starter) into a Git repository with a `main` branch
+and commit the initial files. From the project directory, start its disposable local
+ClickHouse, load the connection settings and install the schema:
 
 ```bash
 docker compose up -d --wait
+set -a; . ./.env; set +a
+modhouse install
+modhouse test
 ```
 
-Follow the [starter walkthrough](examples/starter/README.md) to configure the connection,
-install the initial schema, write a migration and run the checks. The walkthrough is
-exercised by ModHouse's own CI.
+Follow the [starter walkthrough](examples/starter/README.md) to make and validate a
+schema change. ModHouse's own CI runs the walkthrough.
 
-Already have a project? Choose the appropriate guide:
+Choose your starting point:
 
 - [Start from scratch](docs/GET_STARTED.md)
 - [Adopt an existing database](docs/guides/MIGRATING.md)
@@ -102,7 +120,7 @@ Already have a project? Choose the appropriate guide:
    when needed.
 2. **Build schema** (`modhouse schema refresh`). Derive `schema/` and `schema.lock`.
 3. **Validate** (`modhouse check`). Check engineering rules and schema consistency,
-   verify a fresh install, run built-in checks and any tests you define.
+   verify a fresh install, and run built-in checks and any tests you define.
 4. **Deploy** (`modhouse install`). Apply pending migrations or install the current schema
    in a new environment.
 
@@ -115,9 +133,6 @@ the resulting objects. If the proof fails, no generated files are written.
 
 `modhouse check` independently verifies that applying branch migrations to the base
 schema reproduces the committed schema.
-
-> **Test environment:** Run `schema refresh`, `check`, `check consistency` and destructive
-> data tests only on a disposable ClickHouse server. See [environment requirements](docs/GET_STARTED.md#install).
 
 ## Your data model in Git
 
@@ -157,29 +172,27 @@ The same files drive validation and deployment.
 
 - **Migration history and locking.** Apply pending migrations and serialize deployments
   to the same database by default, using Keeper on a cluster or a table on a single server.
-- **Fresh installs.** Create the required schema objects before activating streaming
-  consumers and refreshable materialized views, using the installation order in
-  `schema.lock`.
+- **Fresh installs.** Create downstream objects before activating streaming consumers,
+  reducing the risk of message loss. Refreshable materialized views start after the
+  required schema objects are ready, following the order in `schema.lock`.
 - **Existing databases.** Use `schema dump` and `adopt` to bring an existing database
   under ModHouse management.
 - **Environment checks.** Check prerequisites and verify deployed objects and replica
   placement.
 
-`schema refresh` validates object dependencies on ClickHouse, including an insert
-probe for materialized views. See [Concepts](docs/CONCEPTS.md#the-server-is-the-oracle)
-and the [tool survey](docs/research/TOOLS_SURVEY.md).
+`schema refresh` validates dependencies on ClickHouse, including an insert probe for
+materialized views ([Concepts](docs/CONCEPTS.md#the-server-is-the-oracle); [tool survey](docs/research/TOOLS_SURVEY.md)).
 
 ## Where it fits into CI
 
-| Stage | Command | Purpose |
-|---|---|---|
-| Pull request | `modhouse check` | Lint, consistency (including migration tests), fresh install, built-in checks and user-defined tests on a disposable server. |
-| Deployment, per environment | `modhouse install` | Apply pending migrations or install the current schema under a lock, then verify the result. |
+| Stage | Command |
+|---|---|
+| Pull or merge request | `modhouse check --base-ref "$BASE"` |
+| Deployment, per environment | `modhouse install` |
 
 The [GitHub Actions](examples/starter/.github/workflows/schema.yml) and
 [GitLab CI](examples/starter/.gitlab-ci.yml) examples include diagnostics in pull and
-merge requests. See the [CI guide](docs/guides/CI.md) for configuring the base revision,
-test environment and deployment.
+merge requests. `$BASE` is the base commit of the change; see the [CI guide](docs/guides/CI.md).
 
 ## ClickHouse compatibility
 
@@ -191,8 +204,8 @@ See [supported and tested versions](docs/spec/VERSIONS.md).
 
 ## Documentation
 
-The documentation is the Markdown of [`docs/`](docs/), also built as a site
-(`make site SERVE=1`).
+Read the [documentation online](https://modhouse.chernikovg.workers.dev/) or in [`docs/`](docs/).
+To serve it locally, run `make site SERVE=1`.
 
 - [Get started](docs/GET_STARTED.md) — create a project, install the schema, and test and
   apply a migration
