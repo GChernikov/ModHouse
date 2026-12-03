@@ -225,9 +225,17 @@ func (e Env) Down(ctx context.Context, r *Runner) error {
 	return r.Compose(context.WithoutCancel(ctx), e, "down", "-v")
 }
 
-// Logs prints the last lines of the logs of the environment (after a failure).
+// Logs prints the container state and recent logs before a failed environment is removed.
 func (e Env) Logs(ctx context.Context, r *Runner) {
-	_ = r.Compose(context.WithoutCancel(ctx), e, "logs", "--tail", "200")
+	bg := context.WithoutCancel(ctx)
+	var ids strings.Builder
+	filter := "label=com.docker.compose.project=" + e.Project()
+	if err := r.run(bg, nil, &ids, "docker", "ps", "-aq", "--filter", filter); err == nil && ids.Len() > 0 {
+		const state = "{{.Name}} status={{.State.Status}} exit={{.State.ExitCode}}" +
+			" oom={{.State.OOMKilled}} restarts={{.RestartCount}}"
+		_ = r.Run(bg, nil, "docker", append([]string{"inspect", "--format", state}, strings.Fields(ids.String())...)...)
+	}
+	_ = r.Compose(bg, e, "logs", "--tail", "200")
 }
 
 // waitPing waits up to a minute until the HTTP interface on port answers /ping.
