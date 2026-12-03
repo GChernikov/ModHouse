@@ -292,7 +292,9 @@ ALTER TABLE reports__daily_revenue ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS 
   `ATTACH` later in the same section are a pause, not a change, for rule
   `no_foreign_writes`. Its own migration is the only place for the pause: `install`
   applies the migrations module by module, so a pause in a migration of shop would end
-  before the migration of reports starts.
+  before the migration of reports starts. Where the stream was left out, the pause
+  fails ([Pause a stream](#pause-a-stream)): an environment without the stream of shop
+  cannot run this migration of reports either.
 - **Keep the pause short.** The column is added before it and dropped after it; the
   pause holds only the `DROP` and the `CREATE`. A long statement under a pause (a
   backfill) is a lag of the stream for as long as it runs.
