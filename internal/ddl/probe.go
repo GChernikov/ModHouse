@@ -122,8 +122,9 @@ func (p *Probes) Reads(ctx context.Context) ([]Problem, error) {
 		}
 		switch {
 		case err != nil && valued:
-			p.log().DebugContext(ctx, "graph probe skipped: its SELECT fails with default values of hidden arguments",
-				"object", name, "error", serverMessage(err))
+			errcode.Warning(ctx, p.log(), "probe_reads_skipped",
+				"graph probe: the SELECT of the view fails with the default values given to the arguments the "+
+					"server hides; its reads are not confirmed", "view", name, "error", serverMessage(err))
 
 			continue
 		case err != nil:
@@ -161,8 +162,9 @@ func (p *Probes) readsQuery(ctx context.Context, name string) (string, bool, boo
 	case o.Engine == engineMV && o.Select != "":
 		sel, known := p.Graph.WithViewArgValues(o.Select)
 		if !known {
-			p.log().DebugContext(ctx, "graph probe skipped: a hidden argument of a view of another database",
-				"object", name)
+			errcode.Warning(ctx, p.log(), "probe_reads_skipped",
+				"graph probe: the view calls a parameterised view whose hidden argument has no known type "+
+					"(a view of another database); its reads are not confirmed", "view", name)
 
 			return "", false, false
 		}

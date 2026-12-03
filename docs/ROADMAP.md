@@ -1310,7 +1310,12 @@ needed goes before them, or into v0.2.
   schema file, and an entry no longer depends on the release that wrote it, nor goes
   stale when an argument changes); `diff` and the comparisons with the lock hide them on
   both sides when one does; `hidden_secret` names the argument; 26.11 in Nightly with a
-  cross-version set of its own (25.5, 26.10, 26.11). Left:
+  cross-version set of its own (25.5, 26.10, 26.11). From the review of the pull request:
+  an object that calls a parameterised view is unchanged only if no migration touched it
+  (a migration changing an argument kept the old file: refresh failed on 26.10, kept a
+  stale file on 26.11); an object dumped from a server that hides an argument is refused
+  (`ALTER … MODIFY QUERY`: the file would pass `'[HIDDEN]'`); a skipped reads probe is
+  the warning `probe_reads_skipped`. Left:
   - probe the parameterised views themselves with default values (they are skipped, as
     before);
   - a call of a parameterised view of another database keeps its arguments in the lock:

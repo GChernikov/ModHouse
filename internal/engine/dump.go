@@ -178,7 +178,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			ok  bool
 		)
 		if pv != nil {
-			old, ok = e.unchanged(ctx, k, m, sf, t.Name, canonical)
+			old, ok = e.unchanged(ctx, k, pv, m, sf, t.Name, canonical)
 		}
 		switch {
 		case ok:
@@ -226,6 +226,9 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	o := e.transformOptions(name, k.DB, k.Objects, cluster)
 	o.DefaultReplicaPath, o.DefaultReplicaName = facts.defaults.Path, facts.defaults.Name
 	content, err = pv.serverFile(ctx, k, module, name, raw, o)
+	if err == nil && k.HidesViewArgs(raw, "") {
+		pv.hiddenViewArg(module, name)
+	}
 
 	return content, entry, err
 }
@@ -267,8 +270,12 @@ func (e *Engine) transformOptions(name, db string, objects map[string]bool, clus
 
 // unchanged returns the schema.lock entry of an object when its canonical DDL, its
 // placeholders expanded with the values of this run and formatted by this server,
-// equals live: the object did not change and keeps its file (sf) verbatim.
-func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, m *Module, sf *File, name, live string,
+// equals live: the object did not change and keeps its file (sf) verbatim. The
+// arguments of the calls of parameterised views are compared on neither side when one
+// hides them (the lock always does): then the object is unchanged only if no migration
+// touched it (provenance.fromSchemaFile), or a changed argument would keep the old file.
+func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *provenance, m *Module, sf *File,
+	name, live string,
 ) (project.LockObject, bool) {
 	if sf == nil || m.Lock == nil {
 		return project.LockObject{}, false
@@ -290,6 +297,9 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, m *Module,
 	if err != nil {
 		e.opts.logger.DebugContext(ctx, "schema.lock entry not compared", "object", name, "error", err)
 
+		return project.LockObject{}, false
+	}
+	if same && k.HidesViewArgs(want, live) && !pv.fromSchemaFile(name) {
 		return project.LockObject{}, false
 	}
 
