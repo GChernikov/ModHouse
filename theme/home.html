@@ -495,14 +495,15 @@ examples of the CI.
   </section>
   <section class="block">
     <h2 class="blockhead">ClickHouse compatibility</h2>
-    <p>ModHouse supports self-hosted ClickHouse. ClickHouse Cloud is not yet supported.</p>
+    <p>ModHouse supports self-hosted ClickHouse, including single servers, clusters, and <code>Replicated</code> databases. ClickHouse Cloud is not yet supported.</p>
     <div class="versions">
-      {% for v, why in [("25.5", "oldest supported"), ("25.8", "LTS"), ("26.3", "LTS"), ("26.8", "LTS"), ("26.9", "stable"), ("26.10", "latest stable")] %}
+      {% for v, why in [("25.5", "minimum supported"), ("25.8", "LTS"), ("26.3", "LTS"), ("26.8", "LTS"), ("26.9", "stable"), ("26.10", "stable")] %}
       <span class="version"><strong>{{ v }}</strong>{{ why }}</span>
       {% endfor %}
     </div>
-    <p class="more">Single servers, clusters and <code>Replicated</code> databases. An older server is refused, a newer one is warned about. <a href="{{ 'spec/VERSIONS/' | url }}">Supported versions</a></p>
-  </section><section class="block closing"><h2 class="blockhead">Get started with ModHouse</h2><div class="actions"><a class="button primary" href="https://github.com/gchernikov/modhouse/tree/main/examples/starter#readme">Try the starter project</a><a class="button" href="{{ 'guides/MIGRATING/' | url }}">Adopt an existing database</a><a class="button" href="{{ 'guides/MIGRATING/#from-another-migration-tool' | url }}">Switch from another migrator</a></div></section>
+    <p class="more">Versions below the minimum are rejected. Versions newer than the tested range trigger a warning. <a href="{{ 'spec/VERSIONS/' | url }}">Supported versions</a></p>
+  </section>
+  <section class="block closing"><h2 class="blockhead">Get started with ModHouse</h2><div class="actions"><a class="button primary" href="https://github.com/gchernikov/modhouse/tree/main/examples/starter#readme">Try the starter project</a><a class="button" href="{{ 'guides/MIGRATING/' | url }}">Adopt an existing database</a><a class="button" href="{{ 'guides/MIGRATING/#from-another-migration-tool' | url }}">Switch from another migrator</a></div></section>
 </div>
 <footer class="mh-footer">
   <span>ModHouse · Apache License 2.0 · under development, v0.x</span>
