@@ -41,7 +41,12 @@ CREATE OR REPLACE DICTIONARY dict_customers ON CLUSTER '{cluster}'
     `country` String
 )
 PRIMARY KEY id
-SOURCE(CLICKHOUSE(USER 'default' PASSWORD '${CH_PASSWORD}' DB '${CH_DB}' QUERY 'SELECT id, name, country FROM `${CH_DB}`.customers FINAL'))
+SOURCE(CLICKHOUSE(
+    USER 'default'
+    PASSWORD '${CH_PASSWORD}'
+    DB '${CH_DB}'
+    QUERY 'SELECT id, name, country FROM `${CH_DB}`.customers FINAL'
+))
 LIFETIME(MIN 300 MAX 600)
 LAYOUT(HASHED());
 ```
@@ -71,7 +76,12 @@ in `schema/` contains the updated lifetime and the original variable placeholder
 
 ```sql
 -- modules/shop/schema/core/dict_customers.sql (excerpt)
-SOURCE(CLICKHOUSE(USER 'default' PASSWORD '${CH_PASSWORD}' DB '${CH_DB}' QUERY 'SELECT id, name, country FROM `${CH_DB}`.customers FINAL'))
+SOURCE(CLICKHOUSE(
+    USER 'default'
+    PASSWORD '${CH_PASSWORD}'
+    DB '${CH_DB}'
+    QUERY 'SELECT id, name, country FROM `${CH_DB}`.customers FINAL'
+))
 LIFETIME(MIN 300 MAX 600)
 LAYOUT(HASHED());
 ```
