@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -241,5 +243,67 @@ func TestReplicatedTestEnv(t *testing.T) {
 	}
 	if f := strings.Fields(dsns); len(f) != 4 || !strings.Contains(f[3], "localhost:29013/modhouse") {
 		t.Fatalf("replica DSNs: %q", dsns)
+	}
+}
+
+// The history of an example may be rewritten: check then compares with HEAD. A new
+// migration, or a change outside the migrations, keeps the base.
+func TestExampleBase(t *testing.T) {
+	t.Parallel()
+
+	var log bytes.Buffer
+	r := Runner{Root: t.TempDir(), Out: &log}
+	git := func(args ...string) {
+		t.Helper()
+		if err := r.Run(t.Context(), nil, "git", append([]string{
+			"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+		}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, text string) {
+		t.Helper()
+		full := filepath.Join(r.Root, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := func() string {
+		t.Helper()
+		b, err := r.exampleBase(t.Context(), "shop", "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return b
+	}
+	migration := "examples/shop/modules/shop/migrations/20260101000000_orders.sql"
+	git("init", "-q", "-b", "main")
+	write(migration, "-- +modhouse up\nSELECT 1;\n")
+	write("examples/starter/modules/app/migrations/20260101000000_a.sql", "-- +modhouse up\nSELECT 1;\n")
+	git("add", ".")
+	git("commit", "-q", "-m", "base")
+	git("checkout", "-q", "-b", "change")
+
+	write("examples/shop/modules/shop/migrations/20260201000000_new.sql", "-- +modhouse up\nSELECT 2;\n")
+	write("examples/shop/modules/shop/schema/orders.sql", "CREATE TABLE orders (id UInt64);\n")
+	write("examples/starter/modules/app/migrations/20260101000000_a.sql", "-- +modhouse up\nSELECT 3;\n")
+	if b := base(); b != "main" {
+		t.Fatalf("a new migration of the shop, an edit of another example: base %q", b)
+	}
+	write(migration, "-- +modhouse up\nSELECT 4;\n")
+	if b := base(); b != "HEAD" || !strings.Contains(log.String(), migration) {
+		t.Fatalf("an edited migration: base %q, log %q", b, log.String())
+	}
+	write(migration, "-- +modhouse up\nSELECT 1;\n")
+	git("mv", migration, "examples/shop/modules/shop/migrations/20260101000000_renamed.sql")
+	if b := base(); b != "HEAD" {
+		t.Fatalf("a renamed migration: base %q", b)
+	}
+	if b, err := r.exampleBase(t.Context(), "shop", "HEAD"); err != nil || b != "HEAD" {
+		t.Fatalf("base HEAD: %q, %v", b, err)
 	}
 }

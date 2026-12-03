@@ -90,6 +90,13 @@ After changing the example, regenerate `schema/` with `modhouse schema refresh` 
 `examples/shop`; `modhouse check` and the e2e test compare with
 `MODHOUSE_EXAMPLES_BASE_REF` (default `HEAD`).
 
+The migrations of an example are templates with no installation behind them, so its
+history may be rewritten while the example is improved (a real project never edits an
+applied migration: `install` refuses it). When a migration of an example that the base
+has is changed, removed or renamed, `project: examples` and the suite e2e compare that
+example with `HEAD` instead and say so in their log; the e2e test of the shop proves the
+rewritten history by rolling it back and installing it again.
+
 ### Supported ClickHouse versions
 
 The tested releases are listed in

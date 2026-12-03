@@ -18,10 +18,45 @@ const examplesVersion = "26.8"
 // Examples runs the project zone on the examples (docs/DESIGN.md, "Check zones"):
 // examples/shop and examples/starter, each on the ClickHouse of its compose.yml, with
 // `modhouse check` exactly as a project's CI runs it, then the e2e test of the example.
-// base is the base ref of check (MODHOUSE_EXAMPLES_BASE_REF in CI).
+// base is the base ref of check (MODHOUSE_EXAMPLES_BASE_REF in CI), per example as
+// exampleBase gives it.
 func (r *Runner) Examples(ctx context.Context, bin, version string, offset int, suffix, base string) error {
-	return errors.Join(r.shop(ctx, bin, version, offset, suffix, base),
-		r.starter(ctx, bin, version, offset, suffix, base))
+	shopBase, err := r.exampleBase(ctx, "shop", base)
+	if err != nil {
+		return err
+	}
+	starterBase, err := r.exampleBase(ctx, "starter", base)
+	if err != nil {
+		return err
+	}
+
+	return errors.Join(r.shop(ctx, bin, version, offset, suffix, shopBase),
+		r.starter(ctx, bin, version, offset, suffix, starterBase))
+}
+
+// exampleBase returns the base ref of check for examples/<name>: base, or HEAD when a
+// migration of the example that base has is changed or removed (a rename is both). The
+// history of an example is a set of templates with no installation behind it, rewritten
+// while the example is improved: schema(base) + the migrations of HEAD is then no
+// comparison, and the e2e test of the shop proves its history instead (rolled back and
+// installed again, equal to a fresh install). A real project never edits an applied
+// migration: install refuses it.
+func (r *Runner) exampleBase(ctx context.Context, name, base string) (string, error) {
+	if base == "HEAD" {
+		return base, nil
+	}
+	out, err := r.output(ctx, "git", "diff", "--name-only", "--no-renames", "--diff-filter=MD", base, "--",
+		":(glob)examples/"+name+"/modules/*/migrations/**")
+	if err != nil {
+		return "", err
+	}
+	if out == "" {
+		return base, nil
+	}
+	r.Logf("examples/%s: migrations of %s rewritten, check compares with HEAD; the history is proven by "+
+		"the e2e test:\n  %s", name, base, strings.ReplaceAll(out, "\n", "\n  "))
+
+	return "HEAD", nil
 }
 
 // exampleServer starts the ClickHouse of the compose.yml of examples/<name> on the ports
@@ -126,6 +161,7 @@ func (r *Runner) shop(ctx context.Context, bin, version string, offset int, suff
 	if err := r.Run(ctx, []string{
 		fmt.Sprintf("MODHOUSE_TEST_DSN=clickhouse://default:shop@localhost:%d/shop", port),
 		"MODHOUSE_TEST_TOPOLOGY=cluster", "MODHOUSE_TEST_CLUSTER=shop", "MODHOUSE_EXAMPLES_HISTORY=1",
+		"MODHOUSE_EXAMPLES_BASE_REF=" + base,
 		fmt.Sprintf("MODHOUSE_TEST_HTTP_URL=http://localhost:%d", httpPort), "MODHOUSE_BIN=" + bin,
 	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleShop", "./examples/"); err != nil {
 		errs = append(errs, err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -123,6 +124,11 @@ func (r *Runner) RunSuite(ctx context.Context, e Env, suite string, t Tests) err
 		if t.CoverDir != "" {
 			env = append(env, "GOCOVERDIR="+filepath.Join(t.CoverDir, "e2e"))
 		}
+		shopBase, err := r.shopBaseEnv(ctx)
+		if err != nil {
+			return err
+		}
+		env = append(env, shopBase...)
 		args = []string{"test", "-tags", "e2e", "-count=1", "./e2e/...", "./examples/"}
 	case SuiteCorpus:
 		args = slices.Concat([]string{"test", "-tags", "integration,corpus", "-count=1", "-timeout", "45m", "-v"},
@@ -133,6 +139,21 @@ func (r *Runner) RunSuite(ctx context.Context, e Env, suite string, t Tests) err
 	r.Logf("--- suite %s on %s", suite, e.Name())
 
 	return r.Run(ctx, env, "go", args...)
+}
+
+// shopBaseEnv is the base of check of the e2e test of the shop, as project: examples
+// compares with (exampleBase): none when MODHOUSE_EXAMPLES_BASE_REF is not set.
+func (r *Runner) shopBaseEnv(ctx context.Context) ([]string, error) {
+	base := os.Getenv("MODHOUSE_EXAMPLES_BASE_REF")
+	if base == "" {
+		return nil, nil
+	}
+	shopBase, err := r.exampleBase(ctx, "shop", base)
+	if err != nil {
+		return nil, err
+	}
+
+	return []string{"MODHOUSE_EXAMPLES_BASE_REF=" + shopBase}, nil
 }
 
 // Build builds the modhouse binary into out as `make build` does: static, with the
