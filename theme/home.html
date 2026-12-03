@@ -452,45 +452,47 @@ examples of the CI.
         <h2 class="blockhead">Your data model in Git</h2>
         <a class="workflow-return" href="#step-project">↑ Back to workflow</a>
       </div>
-      <p class="bridge">Keep SQL migrations, tests, module definitions, and the generated schema together in version control.</p>
-      <p>Review both the migrations and the resulting schema changes in each pull request. The same files drive validation and deployment.</p>
+      <p class="bridge">Your SQL migrations and the generated schema live together in Git, alongside project and module configuration and any tests you define.</p>
+      <p>Review migrations and the resulting schema changes together in a pull request. The same files drive validation and deployment.</p>
       <div class="story-links">
         <a class="storylink" href="https://github.com/gchernikov/modhouse/tree/main/examples/shop">Explore example project →</a>
         <a class="storylink" href="{{ 'guides/CONFIGURATION/' | url }}">Project configuration →</a>
       </div>
     </div>
     <figure class="tree">
-  <pre>project/
-└── modules/
-  ├── shop/
-  │   ├── <span class="authored">migrations/</span>
-  │   ├── <span class="authored">tests/</span>
-  │   ├── <span class="generated">schema/</span>
-  │   └── <span class="generated">schema.lock</span>
-  └── reports/</pre>
+  <pre>examples/shop/
+├── modules/
+│   ├── reports/
+│   └── shop/
+│       ├── <span class="authored">migrations/</span>
+│       ├── <span class="generated">schema/</span>
+│       ├── <span class="authored">tests/</span>
+│       ├── <span class="authored">module.yaml</span>
+│       └── <span class="generated">schema.lock</span>
+└── <span class="authored">modhouse.yaml</span></pre>
       <figcaption>
-        <span class="authored">● You write</span>
+        <span class="authored">● You maintain</span>
         &nbsp;
-        <span class="generated">● ModHouse derives</span>
+        <span class="generated">● ModHouse generates</span>
         <br/>
-        Illustrative layout; see the example project for actual paths.
+        Example project structure (abridged).
       </figcaption>
     </figure>
   </section>
   <section class="block two">
     <div class="panel">
       <h2 class="blockhead">Who it is for</h2>
-      <div class="point"><span class="dot"></span><div><strong>Data and analytics engineers</strong><span>Write SQL migrations, configure model rules, and keep tests alongside the modules.</span></div></div>
-      <div class="point"><span class="dot"></span><div><strong>Platform and backend engineers</strong><span>Integrate one binary into CI and deployments; JSON output for every command.</span></div></div>
+      <div class="point"><span class="dot"></span><div><strong>Data and analytics engineers</strong><span>Evolve data models with SQL migrations. Add transformation tests and architectural rules as needed.</span></div></div>
+      <div class="point"><span class="dot"></span><div><strong>Platform and backend engineers</strong><span>Integrate schema validation and deployment into existing pipelines with a single binary and JSON output.</span></div></div>
     </div>
     <div class="panel">
       <h2 class="blockhead">Where it fits into CI</h2><p class="more ci-intro">With changes in Git, verification and deployment fit into your existing pipelines.</p>
       <div class="ci">
-        <div class="cistep"><span class="cilabel">Pull request</span><div class="cmd">$ modhouse check</div><span class="cinote">Lint, consistency, a fresh install, tests; findings on the lines of the change.</span></div>
+        <div class="cistep"><span class="cilabel">Pull request</span><div class="cmd">$ modhouse check</div><span class="cinote">Check model rules and schema consistency, verify a fresh install, and run tests.</span></div>
         <div aria-hidden="true" class="ciarrow">➜</div>
-        <div class="cistep"><span class="cilabel">Deployment, per environment</span><div class="cmd">$ modhouse install</div><span class="cinote">Applies what is pending under a lock, then verifies the deployed objects and their replica placement.</span></div>
+        <div class="cistep"><span class="cilabel">Deployment, per environment</span><div class="cmd">$ modhouse install</div><span class="cinote">Apply pending migrations or deploy the generated schema under a lock. Verify deployed objects and replica placement.</span></div>
       </div>
-      <p class="more">Ready files for <a href="https://github.com/gchernikov/modhouse/blob/main/examples/starter/.github/workflows/schema.yml">GitHub Actions</a> and <a href="https://github.com/gchernikov/modhouse/blob/main/examples/starter/.gitlab-ci.yml">GitLab CI</a> in <code>examples/starter</code>.</p>
+      <p class="more">Examples for <a href="https://github.com/gchernikov/modhouse/blob/main/examples/starter/.github/workflows/schema.yml">GitHub Actions</a> and <a href="https://github.com/gchernikov/modhouse/blob/main/examples/starter/.gitlab-ci.yml">GitLab CI</a> in <code>examples/starter</code> include diagnostics in pull and merge requests.</p>
     </div>
   </section>
   <section class="block">
@@ -502,8 +504,7 @@ examples of the CI.
       {% endfor %}
     </div>
     <p class="more">Versions below the minimum are rejected. Versions newer than the tested range trigger a warning. <a href="{{ 'spec/VERSIONS/' | url }}">Supported versions</a></p>
-  </section>
-  <section class="block closing"><h2 class="blockhead">Get started with ModHouse</h2><div class="actions"><a class="button primary" href="https://github.com/gchernikov/modhouse/tree/main/examples/starter#readme">Try the starter project</a><a class="button" href="{{ 'guides/MIGRATING/' | url }}">Adopt an existing database</a><a class="button" href="{{ 'guides/MIGRATING/#from-another-migration-tool' | url }}">Switch from another migrator</a></div></section>
+  </section><section class="block closing"><h2 class="blockhead">Get started with ModHouse</h2><div class="actions"><a class="button primary" href="https://github.com/gchernikov/modhouse/tree/main/examples/starter#readme">Try the starter project</a><a class="button" href="{{ 'guides/MIGRATING/' | url }}">Adopt an existing database</a><a class="button" href="{{ 'guides/MIGRATING/#from-another-migration-tool' | url }}">Switch from another migrator</a></div></section>
 </div>
 <footer class="mh-footer">
   <span>ModHouse · Apache License 2.0 · under development, v0.x</span>
