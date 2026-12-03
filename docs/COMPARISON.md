@@ -9,13 +9,15 @@ variable placeholders and checking both deployment paths on real ClickHouse.
 | Approach | What engineers maintain | What the tool does |
 |---|---|---|
 | Migration-first (goose, golang-migrate, Flyway) | SQL migrations | Applies pending changes in order. Flyway also supports baseline migrations. |
-| Schema-first (Atlas, chkit, housekeeper) | Desired schema | Generates migration SQL from the desired state. |
+| Schema-first (Atlas, chkit, housekeeper) | Desired schema | Plans changes from the desired state; Atlas also supports direct declarative deployment. |
+| Both workflows (clickhouse-migrations) | SQL migrations or desired SQL schema | Applies hand-written SQL or generates migration SQL from the desired state. |
 | ModHouse | SQL migrations | Derives the current SQL schema, verifies it and deploys either the schema or pending migrations. |
 
-Some tools combine approaches. Atlas supports declarative and versioned workflows;
-clickhouse-migrations supports hand-written migrations, schema dumps and optional
-migration generation. ModHouse never generates migrations: engineers decide how
-existing data and schema change.
+Schema-first does not mean hand-written migrations are unavailable. Atlas and chkit
+allow custom SQL migrations alongside generated ones. Atlas also supports inspecting
+a migration directory and exporting its schema. ModHouse makes hand-written SQL
+migrations the input to its schema generation and validation workflow; it never
+plans migration SQL from a desired schema.
 
 ## Key differences
 
@@ -90,22 +92,26 @@ documentation. A dump may contain masked passwords and need editing before repla
 ## By feature
 
 This table compares documented ClickHouse workflows, not all features available for
-other databases. `no` means not part of the reviewed workflow; custom CI may provide
-it. `?` means unconfirmed for ClickHouse. `n/a` means the criterion does not apply.
+other databases. The workflow row describes the documented approach, while capability
+rows describe what the tool can do. `no` means not part of the reviewed workflow;
+custom CI may provide it. `?` means unconfirmed for ClickHouse. `n/a` means the
+criterion does not apply.
 
 <div class="mh-compare" markdown>
 
 | | ModHouse | goose / golang-migrate | Flyway | Atlas (Pro) | chkit | clickhouse-migrations |
 |---|---|---|---|---|---|---|
 | **Schema and migrations** | | | | | | |
-| Hand-written SQL migrations | yes | yes | yes | yes | yes | yes |
-| Generates migrations | no | no | no | yes | yes | yes |
-| Current SQL schema derived from migrations | yes | no | [manual baseline](#flyway) | [?](#atlas-pro) | no | [live dump](#clickhouse-migrations) |
-| Fresh install without full history replay | yes | no | [baseline](#flyway) | [?](#atlas-pro) | no | [separate steps](#clickhouse-migrations) |
-| Variables in SQL migrations | yes | [partly](#goose-and-golang-migrate) | yes | yes | [in code](#chkit) | yes |
+| Primary workflow | Migration-first | Migration-first | Migration-first | Schema-first | Schema-first | Both |
+| Hand-written SQL migrations supported | yes | yes | yes | [yes](#atlas-pro) | [yes](#chkit) | yes |
+| Generates migration SQL from desired schema | no | no | no | yes | yes | yes |
+| Exports SQL schema from migration history | yes | no | no | [inspect (general)](#atlas-pro) | no | [via live dump](#clickhouse-migrations) |
+| Maintains deployable per-object SQL schema as part of migration workflow | yes | no | no | [?](#atlas-pro) | no | no |
+| Fresh install without full history replay | yes | no | [baseline](#flyway) | [checkpoints (general)](#atlas-pro) | [?](#chkit) | [separate steps](#clickhouse-migrations) |
+| Variables in SQL migrations | yes | [partly](#goose-and-golang-migrate) | yes | [templates](#atlas-pro) | [in schema code](#chkit) | yes |
 | Preserves placeholders when deriving schema | [yes](#modhouse) | n/a | n/a | [?](#atlas-pro) | n/a | [no](#clickhouse-migrations) |
-| Built-in fresh install vs. upgrade proof | yes | no | no | [?](#atlas-pro) | [?](#chkit) | [custom CI](#clickhouse-migrations) |
-| Rollback (Down) | [yes](#modhouse) | yes | [Teams+](#flyway) | yes | no | yes |
+| Built-in fresh install vs. upgrade schema equivalence check | yes | no | no | [?](#atlas-pro) | [?](#chkit) | [custom CI](#clickhouse-migrations) |
+| Rollback command | [yes](#modhouse) | yes | [Teams+](#flyway) | [yes](#atlas-pro) | [forward migration](#chkit) | yes |
 | **Deployment** | | | | | | |
 | Adoption of existing database | [yes](#modhouse) | [partly](#goose-and-golang-migrate) | yes | yes | [partly](#chkit) | [baseline](#clickhouse-migrations) |
 | Records where a failed migration stopped | yes | [partly](#goose-and-golang-migrate) | [partly](#flyway) | yes | yes | no |
@@ -117,7 +123,7 @@ it. `?` means unconfirmed for ClickHouse. `n/a` means the criterion does not app
 | Delays stream activation until targets exist | yes | no | no | ? | ? | ? |
 | **Quality** | | | | | | |
 | ClickHouse-specific lint rules | yes | no | no | yes | yes | yes |
-| Fixture-based data and migration tests | yes | no | no | [?](#atlas-pro) | no | no |
+| Fixture-based data and migration tests | yes | no | no | [yes](#atlas-pro) | no | no |
 | Consumer query and schema contracts | yes | no | no | ? | no | no |
 | Module ownership and dependency rules | yes | no | no | no | no | no |
 | **Platform** | | | | | | |
@@ -132,9 +138,12 @@ it. `?` means unconfirmed for ClickHouse. `n/a` means the criterion does not app
 The operational details are based on the November 2026
 [tools survey](https://github.com/gchernikov/modhouse/blob/main/docs/research/TOOLS_SURVEY.md)
 and [alternatives research](https://github.com/gchernikov/modhouse/blob/main/docs/research/ALTERNATIVES.md).
-Key schema, baseline and testing claims were reviewed against upstream documentation
-on 3 December 2026. Unconfirmed capabilities are marked rather than inferred from
-support for other databases. Corrections are welcome as issues.
+Key workflow, schema, baseline and testing claims were rechecked against upstream
+documentation on 4 December 2026. These are documentation-based comparisons, not
+independent execution tests. Atlas features marked `(general)` are documented at
+the product level; the specific ClickHouse workflow was not independently confirmed.
+Unconfirmed capabilities are marked rather than inferred from support for other
+databases. Corrections are welcome as issues.
 
 ## The tools
 
@@ -154,7 +163,10 @@ support for other databases. Corrections are welcome as issues.
 [golang-migrate](https://github.com/golang-migrate/migrate) are lightweight Go
 migrators. goose supports opt-in environment substitution, golang-migrate does not.
 golang-migrate records a dirty flag after failure and can force the recorded version.
-Neither offers a distributed ClickHouse deployment lock in the reviewed drivers.
+See the [goose release notes](https://github.com/pressly/goose/releases) for current
+SQL substitution support and the [golang-migrate ClickHouse driver](https://github.com/golang-migrate/migrate/tree/master/database/clickhouse)
+for cluster limitations. Neither offers a distributed ClickHouse deployment lock in
+the reviewed drivers.
 goose uses a plain MergeTree history table; golang-migrate supports an optional cluster
 name for its history table, but describes this mode as not officially supported.
 SQL statements must carry their own ON CLUSTER clauses.
@@ -168,38 +180,59 @@ automatic generation and drift detection are advanced capabilities for other sup
 databases, not ClickHouse, according to the
 [feature summary](https://documentation.red-gate.com/flyway/learn-more-about-flyway/feature-summary)
 and [database matrix](https://documentation.red-gate.com/flyway/getting-started-with-flyway/system-requirements/supported-databases-and-versions).
-Undo requires Teams or higher. Failed migrations stay marked until repair. The plugin
-creates its history table ON CLUSTER; migration SQL supplies its own cluster clauses.
+Undo requires Teams or higher. Flyway records failed migrations; ClickHouse repair
+has a [reported plugin limitation](https://github.com/flyway/flyway-community-db-support/issues/121).
+The plugin creates its history table ON CLUSTER; migration SQL supplies its own
+cluster clauses. See the [ClickHouse driver reference](https://documentation.red-gate.com/flyway/reference/database-driver-reference/clickhouse-database).
 Community and the ClickHouse plugin are Apache-2.0; commercial editions add features.
 
 ### Atlas (Pro)
 
-[Atlas](https://atlasgo.io/guides/clickhouse) supports desired state in HCL or SQL
-and generates migrations for review, or applies a declarative plan. ClickHouse
-requires Pro or a trial. Atlas documents cumulative checkpoints and
-[migration tests](https://www.atlasgo.io/testing/migrate), but the specific
-ClickHouse checkpoint, placeholder preservation and testing workflows were not
-confirmed. Its dev database normalizes desired schema before comparison. It supports
-dependency ordering; the reviewed documentation did not confirm delaying streaming
-consumers until their downstream targets are ready. Atlas covers additional objects
-such as users and grants and supports ClickHouse Cloud.
+[Atlas](https://atlasgo.io/guides/clickhouse) documents a schema-first workflow for
+ClickHouse: declare the desired state in HCL or SQL, then generate a migration for
+review (`migrate diff`) or apply a declarative plan (`schema apply`). It also accepts
+[manual migrations](https://atlasgo.io/versioned/new). ClickHouse requires
+[Pro or a trial](https://atlasgo.io/features).
+
+Atlas documents [SQL export from a migration directory](https://atlasgo.io/faq/migration-to-sql)
+using `schema inspect`, and [cumulative checkpoints](https://atlasgo.io/versioned/checkpoint)
+that skip earlier migrations on new installations. These general capabilities are
+relevant alternatives; their specific ClickHouse workflows were not confirmed in this
+review. Atlas supports [template directories](https://atlasgo.io/guides/migration-dirs/template-directory)
+for environment-specific SQL. Reconstructing the original placeholders in exported
+SQL and automatically comparing fresh and upgraded schemas were not confirmed.
+
+Atlas documents SQL-based [migration tests](https://atlasgo.io/testing/migrate) and
+schema tests, with ClickHouse examples in its [GitHub Actions integration](https://atlasgo.io/integrations/github-actions).
+It also documents [generated down migrations for ClickHouse](https://atlasgo.io/versioned/down),
+which differ from ModHouse's hand-written Down sections. Its dev database normalizes
+desired schema before comparison. Atlas supports dependency ordering, additional
+objects such as users and grants, and ClickHouse Cloud; delaying streaming consumers
+until their downstream targets are ready was not confirmed.
 
 ### chkit
 
 [chkit](https://github.com/obsessiondb/chkit) uses TypeScript and
 [Python (alpha)](https://chkit.obsessiondb.com/getting-started/) definitions.
 Its [migration workflow](https://chkit.obsessiondb.com/guides/migration-workflow/)
-generates SQL and a JSON snapshot, then deploys the committed migrations. Hand-written
-SQL is supported. Configuration values are computed in code. A plugin imports
-existing databases, and drift detection compares live schema with definitions.
-No built-in proof comparing a fresh installation to an upgrade was confirmed.
+generates SQL by comparing schema code with a committed JSON snapshot, then deploys
+the committed migrations. Hand-written SQL is supported for custom changes, including
+[data-preserving structural migrations](https://chkit.obsessiondb.com/guides/data-preserving-migrations/).
+Configuration values are computed in schema code; that is not equivalent to preserving
+SQL placeholders during schema export. Rollback can be implemented as a new forward
+migration rather than a dedicated Down command. A plugin imports existing databases,
+and drift detection compares live schema with definitions. No built-in fresh-install
+shortcut or proof comparing a fresh installation to an upgrade was confirmed.
 
 ### clickhouse-migrations
 
 See [the workflow comparison above](#compared-with-clickhouse-migrations). The
 tool also supports Down migrations, baseline adoption without comparing definitions,
-an opt-in KeeperMap lock and replicated migration state. The earlier survey did not
-find a wait for the distributed DDL queue.
+an opt-in KeeperMap lock and replicated migration state. Its `diff` command creates a
+scratch ClickHouse database from a target SQL schema and compares it with the live
+database before generating migration SQL. This is a schema-first alternative to its
+manual migration workflow. The earlier survey did not find a wait for the distributed
+DDL queue.
 
 ## Other tools
 
