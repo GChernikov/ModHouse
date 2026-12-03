@@ -227,16 +227,31 @@ data unindexed is deliberate.
 
 ## Change the query of a materialized view
 
+Re-create the view while the stream that fills its source is paused: an insert between
+the `DROP` and the `CREATE` would pass the view by, and a paused stream sends none, its
+messages wait in the broker:
+
 <!-- examples/shop/modules/reports/migrations/20260120100000_daily_revenue_orders.sql -->
 ```sql
 -- +modhouse up
--- The daily revenue counts orders too: new column, then the MV query. Rows written
--- before the change have orders = 0. Inside ON CLUSTER DDL the dictionary name is
--- qualified: the DDL worker resolves it without the current database.
+-- The daily revenue counts orders too: a new column, then the view again with the new
+-- query. Rows written before the change have orders = 0.
 ALTER TABLE reports__daily_revenue ON CLUSTER '{cluster}'
     ADD COLUMN IF NOT EXISTS orders UInt64 AFTER revenue;
 
-ALTER TABLE reports__mv_daily_revenue ON CLUSTER '{cluster}' MODIFY QUERY
+-- While the view is re-created, inserts into orders would pass it by. The stream that
+-- fills orders pauses (a view of module shop: detached and attached back here, it is a
+-- pause, not a change of it): its messages wait in the broker.
+DETACH TABLE IF EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}';
+
+-- SYNC: a view dropped without it and created again under its name can be left firing
+-- on nothing.
+DROP VIEW IF EXISTS reports__mv_daily_revenue ON CLUSTER '{cluster}' SYNC;
+
+-- Inside ON CLUSTER DDL the dictionary name is qualified: the DDL worker has no current
+-- database.
+CREATE MATERIALIZED VIEW IF NOT EXISTS reports__mv_daily_revenue ON CLUSTER '{cluster}'
+TO reports__daily_revenue AS
 SELECT
     toDate(created_at) AS day,
     dictGet('${CH_DB}.dict_customers', 'country', customer_id) AS country,
@@ -245,8 +260,15 @@ SELECT
 FROM orders
 GROUP BY day, country;
 
+ATTACH TABLE IF NOT EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}';
+
 -- +modhouse down
-ALTER TABLE reports__mv_daily_revenue ON CLUSTER '{cluster}' MODIFY QUERY
+DETACH TABLE IF EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}';
+
+DROP VIEW IF EXISTS reports__mv_daily_revenue ON CLUSTER '{cluster}' SYNC;
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS reports__mv_daily_revenue ON CLUSTER '{cluster}'
+TO reports__daily_revenue AS
 SELECT
     toDate(created_at) AS day,
     dictGet('${CH_DB}.dict_customers', 'country', customer_id) AS country,
@@ -254,25 +276,44 @@ SELECT
 FROM orders
 GROUP BY day, country;
 
+ATTACH TABLE IF NOT EXISTS mv_raw_order_v1_event ON CLUSTER '{cluster}';
+
+-- The old view writes no orders any more: the column goes last.
 ALTER TABLE reports__daily_revenue ON CLUSTER '{cluster}' DROP COLUMN IF EXISTS orders;
 ```
 
-- `MODIFY QUERY` changes the MV in place, so no inserts are missed. Unlike dropping
-  and recreating the MV, there is no gap. Rows written earlier are not recomputed;
-  backfill them if needed.
-- **Qualify dictionary names inside `ON CLUSTER` DDL.** The distributed DDL worker
-  runs the statement without a current database. In `ALTER TABLE … MODIFY QUERY`,
-  `dictGet('dict_customers', …)` fails with "Dictionary not found", so write
-  `'${CH_DB}.dict_customers'`. `CREATE VIEW … ON CLUSTER` resolved the unqualified name in
+- **Pause what writes into the source.** Here `orders` is filled by the stream of module
+  shop, through `raw_order_v1_event` and `mv_orders`; the pause detaches the view of the
+  Kafka table, the first link ([Pause a stream](#pause-a-stream)). Pausing a link
+  further down loses data: a row written into `raw_order_v1_event` while `mv_orders` is
+  detached never reaches `orders`.
+- **The stream of another module.** A module re-creates its own view and pauses the
+  stream it reads, even of another module: a `DETACH` of a view over a stream and its
+  `ATTACH` later in the same section are a pause, not a change, for rule
+  `no_foreign_writes`. Its own migration is the only place for the pause: `install`
+  applies the migrations module by module, so a pause in a migration of shop would end
+  before the migration of reports starts.
+- **Keep the pause short.** The column is added before it and dropped after it; the
+  pause holds only the `DROP` and the `CREATE`. A long statement under a pause (a
+  backfill) is a lag of the stream for as long as it runs.
+- **Writers modhouse does not see are not paused**: an application or an ETL that
+  inserts into the source directly. Stop them for the change, or accept the gap.
+- **Drop with `SYNC`.** A `DROP` without `SYNC` followed by `CREATE` under the same name
+  has left the new MV with no source edge on 25.5 after a later `DROP … SYNC` in another
+  migration: no table listed it in `dependencies_table`, and inserts no longer fired it
+  (`MODIFY QUERY` did not restore the edge, a re-create after `DROP … SYNC` did).
+  `schema refresh` fails on such an MV ("fires on no table").
+- **Qualify dictionary names inside `ON CLUSTER` DDL.** The distributed DDL worker runs
+  the statement without a current database: `dictGet('dict_customers', …)` in `ALTER
+  TABLE … ON CLUSTER … MODIFY QUERY` fails with "Dictionary not found". Write
+  `'${CH_DB}.dict_customers'`; `CREATE VIEW … ON CLUSTER` resolved the unqualified name in
   our tests, but qualifying is safe everywhere and is what `schema refresh` writes.
-- Repeating the statement is harmless: it sets the same query again.
-- **If you must drop and re-create an MV, drop it with `SYNC`.** A `DROP` without `SYNC`
-  followed by `CREATE` under the same name has left the new MV with no source edge on
-  25.5 after a later `DROP … SYNC` in another migration: no table listed it in
-  `dependencies_table`, and inserts no longer fired it (`MODIFY QUERY` did
-  not restore the edge, a re-create after `DROP … SYNC` did). `schema refresh` fails on such an MV ("fires on no
-  table"). A re-create misses the inserts between the two statements: pause the stream
-  first ([below](#pause-a-stream)) or backfill.
+- Rows written before the change are not recomputed; backfill them if needed.
+- Every statement can be repeated: a failed run is run again, and while it has not
+  finished, the stream stays paused and its messages wait.
+- **`ALTER TABLE … MODIFY QUERY`** changes the query in place, without a pause, and
+  ClickHouse documents it as a change without interrupting ingestion. Both ways work
+  with modhouse; the example shows the re-creation.
 
 ## Recreate a table
 

@@ -628,6 +628,49 @@ func TestOwnership(t *testing.T) {
 	}
 }
 
+// TestNoForeignWritesPause: a DETACH of a view over a stream of another module and its
+// ATTACH later in the same section are a pause, no change; a pause of a view over a
+// plain table, an ATTACH before the DETACH and a pair split by the sections are changes,
+// and those of a view over a stream say how to pause it.
+func TestNoForeignWritesPause(t *testing.T) {
+	p := load(t, fstest.MapFS{
+		"shop/schema/events.sql":    file("CREATE TABLE IF NOT EXISTS events (s String) ENGINE = Kafka"),
+		"shop/schema/raw.sql":       file("CREATE TABLE IF NOT EXISTS raw (s String) ENGINE = Memory"),
+		"shop/schema/orders.sql":    file("CREATE TABLE IF NOT EXISTS orders (s String) ENGINE = Memory"),
+		"shop/schema/mv_raw.sql":    file("CREATE MATERIALIZED VIEW IF NOT EXISTS mv_raw TO raw AS SELECT s FROM events"),
+		"shop/schema/mv_orders.sql": file("CREATE MATERIALIZED VIEW IF NOT EXISTS mv_orders TO orders AS SELECT s FROM raw"),
+		"shop/schema.lock": file("version: 6\nobjects:\n" +
+			"  events: {kind: table, file: events.sql, class: passive, ddl: 'CREATE TABLE events (s String) ENGINE = Kafka'}\n" +
+			"  raw: {kind: table, file: raw.sql, class: passive, ddl: 'CREATE TABLE raw (s String) ENGINE = Memory'}\n" +
+			"  orders: {kind: table, file: orders.sql, class: passive, ddl: 'CREATE TABLE orders (s String) ENGINE = Memory'}\n" +
+			"  mv_raw: {kind: mv, file: mv_raw.sql, class: initiator, after: {events: fires_on, raw: to}, ddl: x}\n" +
+			"  mv_orders: {kind: mv, file: mv_orders.sql, class: trigger, after: {raw: fires_on, orders: to}, ddl: x}\n"),
+		"rep/module.yaml": file("depends_on: [shop]\n"),
+		"rep/migrations/20260101000000_x.sql": file("-- +modhouse up\n" +
+			"DETACH TABLE IF EXISTS mv_raw;\nSELECT 1;\nATTACH TABLE IF NOT EXISTS mv_raw;\n" +
+			"DETACH TABLE IF EXISTS mv_orders;\nATTACH TABLE IF NOT EXISTS mv_orders;\n" +
+			"ATTACH TABLE IF NOT EXISTS mv_raw;\nDETACH TABLE IF EXISTS mv_raw;\n" +
+			"-- +modhouse down\nATTACH TABLE IF NOT EXISTS mv_raw;"),
+	})
+	c := &Context{
+		Project: p, StreamingEngines: streaming,
+		Streaming: func(engine string) bool { return slices.Contains(streaming, engine) },
+	}
+	vs := Run(c, []Rule{noForeignWrites{}})
+	got := make([]string, 0, len(vs))
+	for _, v := range vs {
+		got = append(got, fmt.Sprintf("%d %s %t", v.Line, strings.Fields(v.Message)[2],
+			strings.Contains(v.Message, "attach it back in the same section")))
+	}
+	want := []string{
+		"5 mv_orders false", "6 mv_orders false",
+		"7 mv_raw true", "8 mv_raw true", "10 mv_raw true",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+}
+
 // TestDestructiveChange: the Up sections of the migrations added since the base that
 // destroy data need an exception; a DROP of a view (also written DROP TABLE) does not.
 func TestDestructiveChange(t *testing.T) {

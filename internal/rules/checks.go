@@ -157,24 +157,11 @@ func (r singleWriter) raw(c *Context, m *model) []Violation {
 	if c.Streaming == nil {
 		return nil
 	}
-	overStream := func(view string) bool {
-		v := m.nodes[view]
-		if v == nil {
-			return false
-		}
-		for to, ref := range v.lock.After {
-			if t := m.nodes[to]; ref == refFiresOn && t != nil && t.kind == kind.Table && c.Streaming(t.engine) {
-				return true
-			}
-		}
-
-		return false
-	}
 	var out []Violation
 	for _, n := range m.sorted() {
 		var stream, other []string
 		for _, w := range m.writers[n.name] {
-			if overStream(w) {
+			if m.overStream(c, w) {
 				stream = append(stream, w)
 			} else {
 				other = append(other, w)
