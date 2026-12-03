@@ -36,6 +36,14 @@ examples of the CI.
     .mh-home .hero.hero-schema{display:block}
     .mh-home .hero-schema-figure{break-inside:avoid}
   }
+  .mh-home .flow .point strong small.optional {
+    display: inline;
+    font-size: 0.8em;
+    font-weight: 400;
+    color: #667085;
+    margin-inline-start: 0.2em;
+    white-space: nowrap;
+  }
 </style>
 {% endblock %}
 {% block site_nav %}{% endblock %}
@@ -49,7 +57,7 @@ examples of the CI.
     <h1>Evolve your <mark>ClickHouse</mark> data model with confidence.</h1>
     <div class="herotext">
       <p class="lead">ModHouse is an open-source, SQL-first migration tool designed specifically for ClickHouse.</p>
-      <p class="lead">Turn your SQL migrations into an up-to-date schema, preserving their variable placeholders. Apply migrations to existing environments and deploy new ones without replaying migration history.</p>
+      <p class="lead">Turn your migrations into an up-to-date schema, preserving their variable placeholders. Apply migrations to existing environments and deploy new ones without replaying migration history.</p>
       <p class="lead">Beyond migrations, ModHouse lets you test data transformations on real ClickHouse and enforce architectural boundaries within your data model.</p>
       <div class="hero-meta">
         <p class="badges">
@@ -150,15 +158,15 @@ examples of the CI.
       <figcaption>ModHouse compares the objects present, their canonical DDL and the tables that trigger each view. If the schemas differ, refresh stops before writing the generated files.</figcaption>
     </figure>
   </section>
-  <div class="workflow-intro"><h2 class="blockhead" id="workflow-title">The schema change workflow</h2><p>Follow a SQL migration from development to deployment. Explore each step below.</p></div>
+  <div class="workflow-intro"><h2 class="blockhead" id="workflow-title">The schema change workflow</h2><p>Start with SQL migrations. Add tests, consumer contracts, and model rules as needed.</p></div>
   <section class="flow" aria-labelledby="workflow-title">
     <div class="holder">
       <article id="step-project" tabindex="-1" class="step warm">
         <div class="stephead"><span class="stepnum">01</span><svg class="ico" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8 4 12l4 4M16 8l4 4-4 4M14 4l-4 16"></path></svg><div class="titlewrap"><h2>Define changes</h2><p>Describe the changes and expectations</p></div></div>
         <div class="stepbody">
           <div class="point"><span class="dot"></span><div><strong>SQL migrations</strong><span>Write SQL changes manually; use variables from project configuration.</span></div></div>
-          <div class="point"><span class="dot"></span><div><strong>Data tests</strong><span>Describe input data and expected results for transformations.</span></div></div>
-          <div class="point"><span class="dot"></span><div><strong>Consumer contracts</strong><span>Pin the columns and types consumers rely on, or bring the queries they run.</span></div></div>
+          <div class="point"><span class="dot"></span><div><strong>Data tests <small class="optional">(optional)</small></strong><span>Describe input data and expected results for transformations.</span></div></div>
+          <div class="point"><span class="dot"></span><div><strong>Consumer contracts <small class="optional">(optional)</small></strong><span>Pin the columns and types consumers rely on, or bring the queries they run.</span></div></div>
         </div>
         <a class="stepnav" href="#workflow-to-project">Project files in Git ↓</a></article>
       <div class="arrow" aria-hidden="true">➜</div>
@@ -182,7 +190,7 @@ examples of the CI.
           <div class="cmd">$ modhouse check</div>
           <div class="point"><span class="dot"></span><div><strong>Architecture boundaries</strong><span>Check module dependencies and restrictions between DWH layers.</span></div></div>
           <div class="point"><span class="dot"></span><div><strong>Engineering standards</strong><span>Apply naming conventions, migration safety and DWH best practices.</span></div></div>
-          <div class="point"><span class="dot"></span><div><strong>Install and test</strong><span>Recheck schema consistency with the tests of new migrations, perform a fresh install, and run scenario tests and consumer contracts.</span></div></div>
+          <div class="point"><span class="dot"></span><div><strong>Install and test</strong><span>Recheck schema consistency and perform a fresh install. Run tests and consumer contracts when defined.</span></div></div>
         </div>
         <a class="stepnav" href="#workflow-to-architecture">Modules and ownership ↓</a></article>
       <div class="arrow" aria-hidden="true">➜</div>
