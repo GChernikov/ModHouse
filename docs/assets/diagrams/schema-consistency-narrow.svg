@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="310" height="516" viewBox="0 0 310 516" role="img" aria-labelledby="paths-title-n paths-desc-n">
+  <title id="paths-title-n">Two paths to one schema</title>
+  <desc id="paths-desc-n">The base schema plus the SQL migrations are installed into scratch database A, an incremental upgrade. The generated schema, schema/ and schema.lock, is derived from scratch A and installed into scratch database B, a fresh installation. The objects of scratch A and scratch B are compared.</desc>
+  <style>
+    svg { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
+    .edge { fill: none; stroke: #647ba7; stroke-width: 1.6; }
+    .box { fill: #fff; stroke: #cbd6e7; stroke-width: 1.2; }
+    .box.scratch { fill: #fff6d6; stroke: #f0cc5a; }
+    .box.verify { fill: #ebf9ee; stroke: #b7dfc0; }
+    .tag { fill: #f5f8fd; }
+    .t { font-size: 17px; font-weight: 700; fill: #141c37; }
+    .t.ok { fill: #17653e; }
+    .s { font-size: 14px; fill: #5d6f91; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  </style>
+  <rect width="310" height="516" fill="#f5f8fd" rx="12"/>
+  <defs><marker id="pn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#647ba7"></path></marker></defs>
+  <g class="edge"><path d="M171 68V106" marker-end="url(#pn)"></path><path d="M171 168V226" marker-end="url(#pn)"></path><path d="M171 288V336" marker-end="url(#pn)"></path><path d="M171 398V458" marker-end="url(#pn)"></path><path d="M40 139H16V487H36" marker-end="url(#pn)"></path></g>
+  <text class="s" x="181" y="202">Derive</text>
+  <rect class="box" x="40" y="10" width="262" height="58" rx="12"></rect><text class="t" x="171" y="34" text-anchor="middle">Base schema</text><text class="s" x="171" y="55" text-anchor="middle">+ SQL migrations</text>
+  <rect class="box scratch" x="40" y="110" width="262" height="58" rx="12"></rect><text class="t" x="171" y="134" text-anchor="middle">ClickHouse · scratch A</text><text class="s" x="171" y="155" text-anchor="middle">Incremental upgrade</text>
+  <rect class="box" x="40" y="230" width="262" height="58" rx="12"></rect><text class="t" x="171" y="254" text-anchor="middle">Generated schema</text><text class="s code" x="171" y="275" text-anchor="middle">schema/ · schema.lock</text>
+  <rect class="box scratch" x="40" y="340" width="262" height="58" rx="12"></rect><text class="t" x="171" y="364" text-anchor="middle">ClickHouse · scratch B</text><text class="s" x="171" y="385" text-anchor="middle">Fresh installation</text>
+  <rect class="box verify" x="40" y="462" width="262" height="50" rx="12"></rect><text class="t ok" x="171" y="492" text-anchor="middle">Compare the objects</text>
+</svg>
