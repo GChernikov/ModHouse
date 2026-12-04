@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -21,6 +22,26 @@ printf '%s\n' 'go: downloading example.com/tool' >&2
 `)
 	if err != nil || out != "dead function" || log.String() != "go: downloading example.com/tool\n" {
 		t.Fatalf("stdout %q, diagnostics %q, error %v", out, log.String(), err)
+	}
+}
+
+func TestErrorExcerpt(t *testing.T) {
+	t.Parallel()
+
+	var log strings.Builder
+	for i := range 40 {
+		log.WriteString("<Error> query " + strconv.Itoa(i) + "\n")
+		if i == 5 {
+			log.WriteString("<Fatal> BaseDaemon: Received signal 11\n")
+		}
+	}
+	got := errorExcerpt(log.String())
+	want := "<Fatal> BaseDaemon: Received signal 11\n(1 Fatal lines; the last 30 lines:)\n<Error> query 10\n"
+	if !strings.HasPrefix(got, want) || !strings.HasSuffix(got, "<Error> query 39\n") || strings.Count(got, "\n") != 32 {
+		t.Fatalf("excerpt:\n%s", got)
+	}
+	if got := errorExcerpt("<Error> one\n"); got != "(0 Fatal lines; the last 1 lines:)\n<Error> one\n" {
+		t.Fatalf("short log: %q", got)
 	}
 }
 
