@@ -225,7 +225,8 @@ func (e Env) Down(ctx context.Context, r *Runner) error {
 	return r.Compose(context.WithoutCancel(ctx), e, "down", "-v")
 }
 
-// Logs prints the container state and recent logs before a failed environment is removed.
+// Logs prints the container state and recent logs before a failed environment is removed,
+// and the error log of each server (serverErrors).
 func (e Env) Logs(ctx context.Context, r *Runner) {
 	bg := context.WithoutCancel(ctx)
 	var ids strings.Builder
@@ -236,6 +237,54 @@ func (e Env) Logs(ctx context.Context, r *Runner) {
 		_ = r.Run(bg, nil, "docker", append([]string{"inspect", "--format", state}, strings.Fields(ids.String())...)...)
 	}
 	_ = r.Compose(bg, e, "logs", "--tail", "200")
+	for id := range strings.FieldsSeq(ids.String()) {
+		r.serverErrors(bg, id)
+	}
+}
+
+// serverErrorLog is the error log of the server in the image: the server logs to files,
+// so a crash and its stack trace (level Fatal) are not in the output of docker logs.
+const serverErrorLog = "/var/log/clickhouse-server/clickhouse-server.err.log"
+
+// serverErrors prints the Fatal lines and the tail of the error log of the server in
+// container id, also of a stopped one; nothing when it has none (Keeper).
+func (r *Runner) serverErrors(ctx context.Context, id string) {
+	dir, err := os.MkdirTemp("", "modhouse-ci-log")
+	if err != nil {
+		return
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	file := filepath.Join(dir, "err.log")
+	if exec.CommandContext(ctx, "docker", "cp", id+":"+serverErrorLog, file).Run() != nil {
+		return
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return
+	}
+	r.Logf("--- %s of container %s:\n%s", serverErrorLog, id, errorExcerpt(string(data)))
+}
+
+// errorExcerpt is what serverErrors prints of an error log: its Fatal lines (a crash),
+// at most maxFatal, then its last tailLines lines (the error log also has every error of
+// a query of the tests).
+func errorExcerpt(log string) string {
+	const maxFatal, tailLines = 200, 30
+	lines := strings.Split(strings.TrimRight(log, "\n"), "\n")
+	var b strings.Builder
+	fatal := 0
+	for _, l := range lines {
+		if strings.Contains(l, "<Fatal>") && fatal < maxFatal {
+			fatal++
+			b.WriteString(l + "\n")
+		}
+	}
+	fmt.Fprintf(&b, "(%d Fatal lines; the last %d lines:)\n", fatal, min(tailLines, len(lines)))
+	for _, l := range lines[max(len(lines)-tailLines, 0):] {
+		b.WriteString(l + "\n")
+	}
+
+	return b.String()
 }
 
 // waitPing waits up to a minute until the HTTP interface on port answers /ping.
