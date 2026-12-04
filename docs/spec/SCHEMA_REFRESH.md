@@ -53,7 +53,9 @@ Every problem is listed, and refresh fails (exit 2) before writing anything.
   fact of the server (docs/research/GUESSES.md, K23). A view whose `SELECT` fails with those values (`intDiv(10, {n:UInt64})`),
   or calls a view of another database with a hidden argument, is not probed, and its
   references stay unconfirmed (warning `probe_reads_skipped`). A name the scan finds that does not exist, such as a
-  dictionary or a `TO` target, is a problem too;
+  dictionary, a `TO` target or a table the server qualifies with the database (a view
+  over a dropped table: the server qualifies every table of a view's query, never a
+  CTE, so an unqualified name that is no object is not one), is a problem too;
 - **an MV that fires on no table:** it reads objects of the database (not of another
   database or a table function), but no table lists it in `dependencies_*`, so no
   insert fires it. This was seen on an upgrade path where an MV was dropped without

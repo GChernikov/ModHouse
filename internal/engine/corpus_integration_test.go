@@ -74,12 +74,17 @@ type corpusSchema struct {
 }
 
 // corpusRejectedCut is a prefix that the source schema cannot reproduce from a
-// snapshot on the given ClickHouse release.
+// snapshot on the given ClickHouse release ("" for every release).
 type corpusRejectedCut struct {
 	release string
 	count   int
 	object  string
 	reason  string
+}
+
+// on reports whether the cut is rejected on the release of version.
+func (c corpusRejectedCut) on(version string) bool {
+	return c.release == "" || strings.HasPrefix(version, c.release+".")
 }
 
 // corpusVars are the values a migration of the corpus is prepared with: real ones for
@@ -469,7 +474,7 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 
 		return prefix, dump, err
 	}
-	k := s.cut(t, len(paths))
+	k := s.cut(t, len(paths), version)
 	step("8 consistency from the middle", func(t *testing.T) {
 		t.Helper()
 		prefix, middle, err := refreshPrefix(t, k)
@@ -480,7 +485,7 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 		consistency(t, withDump(prefix, middle))
 	})
 	for _, cut := range s.rejectedCuts {
-		if !strings.HasPrefix(version, cut.release+".") {
+		if !cut.on(version) {
 			continue
 		}
 		step(fmt.Sprintf("8 rejects cut %d", cut.count), func(t *testing.T) {
@@ -498,18 +503,25 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	}
 }
 
-// cut selects the midpoint locally and a reproducible random prefix in Nightly.
-func (s corpusSchema) cut(t *testing.T, n int) int {
+// cut selects the midpoint locally and a reproducible random prefix in Nightly: a
+// checkpoint, or any prefix, but a cut rejected on the release of version.
+func (s corpusSchema) cut(t *testing.T, n int, version string) int {
 	t.Helper()
 	if os.Getenv("MODHOUSE_CORPUS_RANDOM_CUT") != "1" {
 		return n / 2
 	}
 	value := seed(t)
-	if len(s.checkpoints) > 0 {
-		return s.checkpoints[value%uint64(len(s.checkpoints))]
+	candidates := s.checkpoints
+	if len(candidates) == 0 {
+		for k := 1; k < n; k++ {
+			candidates = append(candidates, k)
+		}
 	}
+	candidates = slices.DeleteFunc(slices.Clone(candidates), func(k int) bool {
+		return slices.ContainsFunc(s.rejectedCuts, func(c corpusRejectedCut) bool { return c.count == k && c.on(version) })
+	})
 
-	return 1 + int(value%uint64(n-1))
+	return candidates[value%uint64(len(candidates))]
 }
 
 // explain lists the violations of a ValidationError.
@@ -601,6 +613,12 @@ var corpus = []corpusSchema{
 		since: "26.3", refusedFrom: "26.11",
 		why: "before 26.3, 7_versioned_datasets needs dateTimeToUUIDv7. From 26.11, 28_indexed_clusters " +
 			"tries to create a vector similarity index on ReplacingMergeTree (code 344)",
+		// 28_indexed_clusters drops clusters and then creates clusters_v0 over it, which
+		// 30_hotfix_clusters_view reads from signal_event_clusters again.
+		rejectedCuts: []corpusRejectedCut{
+			{count: 28, object: "clusters_v0", reason: "refers to clusters, which does not exist"},
+			{count: 29, object: "clusters_v0", reason: "refers to clusters, which does not exist"},
+		},
 		prepare: func(sql string, v corpusVars) string {
 			// The migrations name the database default.
 			sql = laminarDefault.ReplaceAllLiteralString(sql, v.db+".")
