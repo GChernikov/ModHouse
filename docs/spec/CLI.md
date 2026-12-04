@@ -742,8 +742,7 @@ kind).
 **Passwords.** A live database has no history: a password is written as the server
 shows it, `PASSWORD '[HIDDEN]'`, which rule `hidden_secret` refuses until the author
 writes the placeholder. So is an argument of a parameterised view that 26.11+ hides,
-`pv(n = '[HIDDEN]')`, with the warning `dump_hidden_view_args`, until the author writes
-the value. `schema refresh` writes files from the history of each object
+`pv(n = '[HIDDEN]')`, until the author writes the value. `schema refresh` writes files from the history of each object
 instead ([How schema refresh works](SCHEMA_REFRESH.md)); it uses these transforms only
 for an object whose definition is not one statement.
 
@@ -968,13 +967,10 @@ It compares:
 
 Differences exit 2. `check consistency` and `modhouse check` compare the same.
 
-From 26.11 the server shows the argument of a call of a parameterised view as
-`'[HIDDEN]'` (`pv(n = '[HIDDEN]')`). When one side shows it so, the arguments of the
-calls of parameterised views are compared on neither side: on 26.11 and later, `pv(n = 10)`
-and `pv(n = 20)` are the same, and `diff` warns once with the objects compared so
-(`hidden_view_args`; JSON `hidden_view_args`), the exit code unchanged. When both show
-them (two databases on 26.10), they are compared. A password is compared the same way:
-`'[HIDDEN]'` matches any value.
+The arguments of the calls of parameterised views are not compared, on any release:
+from 26.11 the server shows them as `'[HIDDEN]'` (`pv(n = '[HIDDEN]')`), and canonical
+DDL hides them on every release, so `pv(n = 10)` and `pv(n = 20)` are the same. A
+password is compared alike: `'[HIDDEN]'` matches any value.
 
 ---
 

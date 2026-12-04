@@ -557,9 +557,9 @@ func TestDistributedOnShards(t *testing.T) {
 // A change of an argument of a call of a parameterised view, which the lock does not
 // keep (TestGraphHiddenViewArgs): schema refresh takes the object from the migration
 // that changed it, with its placeholder, not from the old file, and the installed view
-// reads with the new value; an unchanged object keeps its file; a hand edit of the
-// schema file is refused where the server shows the arguments (before 26.11) and not
-// seen where it hides them (they are not compared, as a hidden password); an MV ALTERed
+// reads with the new value; an unchanged object keeps its file; the arguments are not
+// compared on any release, as a hidden password (canonical DDL hides them): diff sees
+// two values as the same and a hand edit of the schema file passes; an MV ALTERed
 // by MODIFY QUERY, dumped from the server, is refused where the server hides an
 // argument, of a String parameter too: the file would pass '[HIDDEN]', which a String
 // takes as a value.
@@ -635,6 +635,13 @@ func TestRefreshViewArgChanged(t *testing.T) {
 	if n := chtest.Scalar[uint64](t, installed, "SELECT count() FROM c"); n != 20 {
 		t.Errorf("the installed view reads %d rows, want 20 (n = 20)", n)
 	}
+	before := chtest.Database(t, env)
+	if _, err := testEngine(t, env, before, base).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := engine.Diff(ctx, before, installed); err != nil || !rep.OK() {
+		t.Errorf("diff of n = 10 and n = 20, the arguments not compared: %+v, %v", rep, err)
+	}
 
 	// A migration writes a placeholder of the same value: the file keeps it.
 	head = maps.Clone(base)
@@ -651,13 +658,8 @@ func TestRefreshViewArgChanged(t *testing.T) {
 	// The argument edited by hand in the schema file, without a migration.
 	edited := maps.Clone(base)
 	edited["g/schema/04_view/c.sql"] = file(env.SQL("CREATE OR REPLACE VIEW c@on AS SELECT k FROM ${CH_DB}.pv(n = 30)"))
-	_, err = run(edited)
-	var proof *engine.ProofError
-	switch {
-	case !hides && !errors.As(err, &proof):
-		t.Errorf("the server shows the arguments, a hand edit is not refused: %v", err)
-	case hides && err != nil:
-		t.Errorf("the server hides the arguments (not compared), refresh fails: %v", err)
+	if _, err := run(edited); err != nil {
+		t.Errorf("the arguments are not compared, a hand edit fails refresh: %v", err)
 	}
 
 	// The query of an MV changed by ALTER … MODIFY QUERY: dumped from the server.

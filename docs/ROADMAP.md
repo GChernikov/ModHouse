@@ -1308,8 +1308,7 @@ needed goes before them, or into v0.2.
   value of its type and skips a view whose `SELECT` fails with it; the lock writes every
   argument of a parameterised view hidden on every release (the value lives in the
   schema file, and an entry no longer depends on the release that wrote it, nor goes
-  stale when an argument changes); `diff` and the comparisons with the lock hide them on
-  both sides when one does; `hidden_secret` names the argument; 26.11 in Nightly with a
+  stale when an argument changes); `hidden_secret` names the argument; 26.11 in Nightly with a
   cross-version set of its own (25.5, 26.10, 26.11). From the review of the pull request:
   an object that calls a parameterised view is unchanged only if no migration touched it
   (a migration changing an argument kept the old file: refresh failed on 26.10, kept a
@@ -1318,11 +1317,13 @@ needed goes before them, or into v0.2.
   the warning `probe_reads_skipped`. From the second review (decided 2026-12-04): a
   value the server hides is left out of every comparison, as a password, with no
   comparison of the statements that defined the object (a branch that compared them was
-  set aside): `diff` and `check consistency` warn once with the objects compared so
-  (`hidden_view_args`, the exit code unchanged), a hand edit of an argument passes on
-  26.11+; generation keeps what is known: a file dumped with a hidden argument is
+  set aside); canonical DDL hides the arguments on every release, so every comparison
+  is the same on every release and the main matrix tests the path of 26.11 (on 25.5 to
+  26.10 `diff`, `check consistency` and the proof of `schema refresh` no longer see a
+  changed argument; warnings that list such objects were set aside: they would show on
+  every run); generation keeps what is known: a file dumped with a hidden argument is
   refused also with no statement to name (a `String` parameter takes `'[HIDDEN]'`),
-  `schema dump` warns (`dump_hidden_view_args`); the reads probe skips a view only when
+  a dumped `'[HIDDEN]'` is refused by rule `hidden_secret`; the reads probe skips a view only when
   the server refuses its `SELECT`, not on a lost connection, a timeout or a done
   context. Left:
   - probe the parameterised views themselves with default values (they are skipped, as

@@ -149,12 +149,12 @@ changes, from the migration). A call of a view of another database keeps its arg
 
 **Comparison leaves out what the server hides; generation does not.** Objects are
 compared by their canonical DDL and the facts the server gives. A value the server
-hides is left out of the comparison: a password, and from 26.11 the arguments of the
-calls of parameterised views. So the comparisons with the lock (`install` over existing
-objects, `adopt`), the proof of `schema refresh` and, on 26.11+, `check consistency` and
-`diff` do not see a changed argument; `check consistency` and `diff` say which objects
-they compared so (warning `hidden_view_args`, the exit code unchanged). A schema file
-edited by hand in an argument passes the proof there. Generation keeps what is known: a
+hides is left out of the comparison: a password, and the arguments of the calls of
+parameterised views, which 26.11+ hides and canonical DDL hides on every release
+([TESTS_FORMAT.md](TESTS_FORMAT.md), "Canonical DDL"). So no comparison sees a changed
+argument, on any release: the comparisons with the lock (`install` over existing
+objects, `adopt`), the proof of `schema refresh`, `check consistency` and `diff`. A
+schema file edited by hand in an argument passes them. Generation keeps what is known: a
 file is written from the statement that defined the object, with its values and
 placeholders, never with `'[HIDDEN]'`; an object whose file would come from the server
 with a hidden argument fails the refresh (below).

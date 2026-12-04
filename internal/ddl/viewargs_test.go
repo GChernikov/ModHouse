@@ -33,30 +33,6 @@ func TestHideViewArgs(t *testing.T) {
 	}
 }
 
-// A schema.lock entry or a release that hides the arguments of a parameterised view
-// matches a text that shows them, whatever the values; two texts that show them are
-// compared with their values.
-func TestSameHidesViewArgs(t *testing.T) {
-	k := &Canonicalizer{DB: "db", Parameterized: map[string]bool{"pv": true}}
-	rmv := func(arg string) string {
-		return "CREATE MATERIALIZED VIEW r REFRESH EVERY 1 HOUR TO out AS SELECT k FROM pv(n = " + arg + ")"
-	}
-	for _, tc := range []struct {
-		a, b string
-		same bool
-	}{
-		{rmv("10"), rmv("'[HIDDEN]'"), true},
-		{rmv("'[HIDDEN]'"), rmv("-5"), true},
-		{rmv("(2 + 3)"), rmv("'[HIDDEN]'"), true},
-		{rmv("10"), rmv("20"), false},
-		{rmv("'[HIDDEN]'") + " WHERE k > 1", rmv("10") + " WHERE k > 2", false},
-	} {
-		if got, err := k.Same(t.Context(), tc.a, tc.b); err != nil && tc.same || got != tc.same {
-			t.Errorf("Same(%s, %s) = %v, %v; want %v", tc.a, tc.b, got, err, tc.same)
-		}
-	}
-}
-
 // A hidden argument of a parameterised view of the graph gets the default value of the
 // type of its parameter; a view the graph does not know leaves the SELECT unprobed.
 func TestWithViewArgValues(t *testing.T) {

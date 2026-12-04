@@ -213,8 +213,6 @@
 .result.checks[].consistency.modules[].diff.fires[].source[] string
 .result.checks[].consistency.modules[].diff.fires[].target array
 .result.checks[].consistency.modules[].diff.fires[].target[] string
-.result.checks[].consistency.modules[].diff.hidden_view_args array
-.result.checks[].consistency.modules[].diff.hidden_view_args[] string
 .result.checks[].consistency.modules[].schema_lock array, omitempty
 .result.checks[].consistency.modules[].schema_lock[] string
 .result.checks[].consistency.modules[].contract array, omitempty
@@ -261,8 +259,6 @@
 .result.modules[].diff.fires[].source[] string
 .result.modules[].diff.fires[].target array
 .result.modules[].diff.fires[].target[] string
-.result.modules[].diff.hidden_view_args array
-.result.modules[].diff.hidden_view_args[] string
 .result.modules[].schema_lock array, omitempty
 .result.modules[].schema_lock[] string
 .result.modules[].contract array, omitempty
@@ -304,8 +300,6 @@
 .result.fires[].source[] string
 .result.fires[].target array
 .result.fires[].target[] string
-.result.hidden_view_args array
-.result.hidden_view_args[] string
 
 [install]
 .result object

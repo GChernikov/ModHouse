@@ -71,8 +71,6 @@ var warnings = map[string]bool{
 	"probe_no_views_log":       true, // the server keeps no system.query_views_log
 	"probe_refresh_unfinished": true, // a refreshable view the probe could not prove
 	"probe_reads_skipped":      true, // a view whose reads the probe cannot describe (hidden arguments)
-	"dump_hidden_view_args":    true, // a dumped file passes '[HIDDEN]' to a parameterised view (26.11+)
-	"hidden_view_args":         true, // arguments of parameterised views not compared: the server hides them (26.11+)
 	"replica_inactive":         true, // an inactive replica of a Replicated database, not waited for
 	"engine_not_replicated":    true, // tables of an engine that does not replicate, in a Replicated database
 	// Facts of a result, not of the log.

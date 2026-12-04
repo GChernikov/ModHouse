@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
-	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -196,15 +195,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			o.DefaultReplicaPath, o.DefaultReplicaName = defaults.Path, defaults.Name
 			content := ddl.Transform(raw[t.Name], o)
 			f.Content, lo.DDL = []byte(content), ddl.LockDDL(canonical)
-			if k.HidesViewArgs(raw[t.Name], "") {
-				errcode.Warning(ctx, e.opts.logger, "dump_hidden_view_args", "the server hides an argument of a "+
-					"parameterised view the object calls (26.11+): its file passes '[HIDDEN]'; write the value "+
-					"(rule hidden_secret)", "object", t.Name, "file", f.Path)
-			}
 		}
-		// The lock keeps no value of an argument of a parameterised view: 26.11+ hides
-		// them, and an entry is the same on every release.
-		lo.DDL = ddl.HideViewArgs(lo.DDL, db, k.Parameterized)
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo
 	}
@@ -232,7 +223,7 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	o := e.transformOptions(name, k.DB, k.Objects, cluster)
 	o.DefaultReplicaPath, o.DefaultReplicaName = facts.defaults.Path, facts.defaults.Name
 	content, err = pv.serverFile(ctx, k, module, name, raw, o)
-	if err == nil && k.HidesViewArgs(raw, "") {
+	if err == nil && k.HidesViewArgs(raw) {
 		pv.hiddenViewArg(module, name)
 	}
 
@@ -276,10 +267,10 @@ func (e *Engine) transformOptions(name, db string, objects map[string]bool, clus
 
 // unchanged returns the schema.lock entry of an object when its canonical DDL, its
 // placeholders expanded with the values of this run and formatted by this server,
-// equals live: the object did not change and keeps its file (sf) verbatim. The
-// arguments of the calls of parameterised views are compared on neither side when one
-// hides them (the lock always does): then the object is unchanged only if no migration
-// touched it (provenance.fromSchemaFile), or a changed argument would keep the old file.
+// equals live: the object did not change and keeps its file (sf) verbatim. Canonical DDL
+// hides the arguments of the calls of parameterised views (Canonicalizer.Canonical): an
+// object that passes one is unchanged only if no migration touched it
+// (provenance.fromSchemaFile), or a changed argument would keep the old file.
 func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *provenance, m *Module, sf *File,
 	name, live string,
 ) (project.LockObject, bool) {
@@ -305,7 +296,7 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *proven
 
 		return project.LockObject{}, false
 	}
-	if same && k.HidesViewArgs(want, live) && !pv.fromSchemaFile(name) {
+	if same && k.HidesViewArgs(live) && !pv.fromSchemaFile(name) {
 		return project.LockObject{}, false
 	}
 

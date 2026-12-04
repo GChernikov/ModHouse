@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 )
@@ -19,10 +18,6 @@ type DiffReport struct {
 	Different  []DDLDiff `json:"different"`
 	// Fires are the views of both databases that inserts into different tables fire.
 	Fires []FiresDiff `json:"fires"`
-	// HiddenViewArgs are the matching objects that call parameterised views whose
-	// arguments either server hides (26.11+): their values are not compared, as a hidden
-	// password.
-	HiddenViewArgs []string `json:"hidden_view_args"`
 }
 
 // OK reports whether the databases have the same objects with the same DDL.
@@ -64,42 +59,36 @@ func compareDDL(ctx context.Context, k *ddl.Canonicalizer, object, source, targe
 // (docs/spec/CLI.md, "diff").
 func Diff(ctx context.Context, source, target *sql.DB) (*DiffReport, error) {
 	tables := DefaultStateTables()
-	src, srcParams, err := canonicalDDL(ctx, source, source, tables)
+	src, err := canonicalDDL(ctx, source, source, tables)
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
-	tgt, tgtParams, err := canonicalDDL(ctx, target, source, tables)
+	// Same and LineDiff need only the formatting server: the DDL is canonical already.
+	k := &ddl.Canonicalizer{Conn: source}
+	tgt, err := canonicalDDL(ctx, target, source, tables)
 	if err != nil {
 		return nil, fmt.Errorf("target: %w", err)
 	}
-	// Same and LineDiff need only the formatting server: the DDL is canonical already;
-	// the parameterised views of both databases tell which arguments either hides.
-	maps.Copy(srcParams, tgtParams)
-	k := &ddl.Canonicalizer{Conn: source, Parameterized: srcParams}
-	rep := &DiffReport{
-		OnlySource: []string{}, OnlyTarget: []string{}, Different: []DDLDiff{}, Fires: []FiresDiff{},
-		HiddenViewArgs: []string{},
-	}
+	rep := &DiffReport{OnlySource: []string{}, OnlyTarget: []string{}, Different: []DDLDiff{}, Fires: []FiresDiff{}}
 	names := slices.Sorted(maps.Keys(src))
 	for _, n := range names {
 		t, ok := tgt[n]
-		if !ok {
+		switch {
+		case !ok:
 			rep.OnlySource = append(rep.OnlySource, n)
+		case t != src[n]:
+			d, err := compareDDL(ctx, k, n, src[n], t)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", n, err)
+			}
+			if d == nil {
+				rep.Matching++
 
-			continue
-		}
-		d, err := compareDDL(ctx, k, n, src[n], t)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", n, err)
-		}
-		if d != nil {
+				continue
+			}
 			rep.Different = append(rep.Different, *d)
-
-			continue
-		}
-		rep.Matching++
-		if k.HidesViewArgs(src[n], t) {
-			rep.HiddenViewArgs = append(rep.HiddenViewArgs, n)
+		default:
+			rep.Matching++
 		}
 	}
 	for _, n := range slices.Sorted(maps.Keys(tgt)) {
@@ -123,13 +112,6 @@ func Diff(ctx context.Context, source, target *sql.DB) (*DiffReport, error) {
 	})
 
 	return rep, nil
-}
-
-// HiddenViewArgsText is the warning about the objects whose arguments of parameterised
-// views were not compared (DiffReport.HiddenViewArgs).
-func HiddenViewArgsText(objects []string) string {
-	return "the server hides the arguments of the parameterised views these objects call (26.11+): their values " +
-		"are not compared: " + strings.Join(objects, ", ")
 }
 
 // diffFires compares the tables each view fires on, for the views both databases have.
@@ -156,16 +138,15 @@ func nonNil(s []string) []string {
 }
 
 // canonicalDDL returns the canonical DDL of the objects of the current database of db,
-// formatted by the server of formatter, and its parameterised views.
-func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables,
-) (map[string]string, map[string]bool, error) {
+// formatted by the server of formatter.
+func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables) (map[string]string, error) {
 	k, err := ddl.NewCanonicalizer(ctx, db, formatter)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	tables, err := ddl.Tables(ctx, db)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	out := make(map[string]string, len(tables))
 	for _, t := range tables {
@@ -174,12 +155,12 @@ func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables,
 		}
 		raw, err := ddl.ShowCreate(ctx, db, t.Name)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if out[t.Name], err = k.Canonical(ctx, raw); err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", t.Name, err)
+			return nil, fmt.Errorf("%s: %w", t.Name, err)
 		}
 	}
 
-	return out, k.Parameterized, nil
+	return out, nil
 }
