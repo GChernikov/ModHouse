@@ -604,6 +604,11 @@ var corpus = []corpusSchema{
 		prepare: func(sql string, v corpusVars) string {
 			// The migrations name the database default.
 			sql = laminarDefault.ReplaceAllLiteralString(sql, v.db+".")
+			// 43_llm_messages creates llm_messages_dict over a table without credentials
+			// (the user default of Laminar has no password; 45 drops it): with them, as
+			// the dictionaries of laminarBoot, so that a cut at 43 or 44 loads it.
+			sql = laminarTableSource.ReplaceAllLiteralString(sql,
+				fmt.Sprintf("SOURCE(CLICKHOUSE(USER 'default' PASSWORD '%s' DB '%s' TABLE", v.password, v.db))
 			if v.modhouse() {
 				// Functions are global, and schema refresh refuses them in a migration
 				// until v0.2: the team taking the schema over creates them outside the
@@ -658,6 +663,10 @@ var laminarPostgres = regexp.MustCompile(`/(7[3-9]|[89]\d|\d{3,})_[^/]*\.sql$`)
 
 var laminarDefault = regexp.MustCompile(`\bdefault\.`)
 
+// laminarTableSource: a ClickHouse dictionary source that starts with its table, without
+// credentials (those of laminarBoot start with USER).
+var laminarTableSource = regexp.MustCompile(`SOURCE\(CLICKHOUSE\(\s*TABLE`)
+
 // laminarBoot: the dictionaries the application of Laminar creates at boot over tables
 // of its database (frontend/instrumentation.ts), as migrations where a view first needs
 // them; with credentials, as there. The tables of a QUERY source are qualified: there
@@ -677,21 +686,23 @@ var laminarBoot = map[string]func(corpusVars) string{
 		return laminarDict(v, "deduped_content_dict (project_id UUID, content_hash String, content String)",
 			"project_id, content_hash", "TABLE 'deduped_content'", laminarCache)
 	},
+	"64_unique_content.sql": func(v corpusVars) string {
+		return laminarDict(v, "unique_content_dict (project_id UUID, group_id String, content_hash String, "+
+			"content String, content_masks Array(Tuple(UInt32, UInt32, String)), pii_checked Bool)",
+			"project_id, group_id, content_hash", "TABLE 'unique_content'", laminarCache)
+	},
+	"65_trace_signal_clusters.sql": func(v corpusVars) string {
+		return laminarDict(v, "clusters_dict (project_id UUID, id UUID, signal_id UUID, name String, level UInt8, "+
+			"parent_id UUID, path Array(UUID), num_signal_events UInt32, num_children_clusters UInt16, "+
+			"created_at DateTime64(9, 'UTC'), updated_at DateTime64(9, 'UTC'))", "project_id, id",
+			"QUERY '"+strings.ReplaceAll(laminarClusters, "signal_event_clusters", v.db+".signal_event_clusters")+
+				"' INVALIDATE_QUERY 'SELECT max(updated_at), count() FROM "+v.db+".signal_event_clusters'",
+			"LAYOUT(COMPLEX_KEY_HASHED()) LIFETIME(MIN 30 MAX 60)")
+	},
 	"66_pii_dual_storage.sql": func(v corpusVars) string {
-		return strings.Join([]string{
-			laminarDict(v, "unique_content_dict (project_id UUID, group_id String, content_hash String, "+
-				"content String, content_masks Array(Tuple(UInt32, UInt32, String)), pii_checked Bool)",
-				"project_id, group_id, content_hash", "TABLE 'unique_content'", laminarCache),
-			laminarDict(v, "trace_access_policy_dict (project_id UUID, trace_id UUID, user_id String, metadata String)",
-				"project_id, trace_id", "QUERY 'SELECT project_id, trace_id, ifNull(user_id, '''') AS user_id, "+
-					"ifNull(metadata, '''') AS metadata FROM "+v.db+".traces_static FINAL'", "LAYOUT(COMPLEX_KEY_DIRECT())"),
-			laminarDict(v, "clusters_dict (project_id UUID, id UUID, signal_id UUID, name String, level UInt8, "+
-				"parent_id UUID, path Array(UUID), num_signal_events UInt32, num_children_clusters UInt16, "+
-				"created_at DateTime64(9, 'UTC'), updated_at DateTime64(9, 'UTC'))", "project_id, id",
-				"QUERY '"+strings.ReplaceAll(laminarClusters, "signal_event_clusters", v.db+".signal_event_clusters")+
-					"' INVALIDATE_QUERY 'SELECT max(updated_at), count() FROM "+v.db+".signal_event_clusters'",
-				"LAYOUT(COMPLEX_KEY_HASHED()) LIFETIME(MIN 30 MAX 60)"),
-		}, ";\n\n")
+		return laminarDict(v, "trace_access_policy_dict (project_id UUID, trace_id UUID, user_id String, metadata String)",
+			"project_id, trace_id", "QUERY 'SELECT project_id, trace_id, ifNull(user_id, '''') AS user_id, "+
+				"ifNull(metadata, '''') AS metadata FROM "+v.db+".traces_static FINAL'", "LAYOUT(COMPLEX_KEY_DIRECT())")
 	},
 }
 
