@@ -410,8 +410,9 @@ func TestGraphScan(t *testing.T) {
 	for name, create := range map[string]string{
 		"t1": showTable, "t2": "CREATE TABLE probe.t2 (id UInt64) ENGINE = Memory", "k": showKafka,
 		"mv": showMV, "rmv": showRMV, "v": showView, "d": showDict,
-		"x": "CREATE VIEW probe.x AS SELECT dictGet('probe.d', 'v', id), dictGet('gone', 'v', id) FROM t1 " +
-			"JOIN other.t9 USING id JOIN numbers(3) USING id JOIN pv(a = 1) USING id",
+		"x": "CREATE VIEW probe.x AS WITH cte AS (SELECT 1 AS id) SELECT dictGet('probe.d', 'v', id), " +
+			"dictGet('gone', 'v', id) FROM t1 JOIN other.t9 USING id JOIN numbers(3) USING id JOIN pv(a = 1) USING id " +
+			"JOIN probe.dropped USING id JOIN cte USING id",
 		"pv": "CREATE VIEW probe.pv AS SELECT id FROM probe.t1 WHERE id = {a:UInt64}",
 	} {
 		g.Objects[name] = &Object{Name: name, Create: create}
@@ -443,7 +444,8 @@ func TestGraphScan(t *testing.T) {
 	if got := edges(x.External); got != "ref:other.t9" {
 		t.Errorf("external %q", got)
 	}
-	if got := edges(x.Missing); got != "dict:gone" {
+	// A name qualified with the database is missing; an unqualified one may be a CTE.
+	if got := edges(x.Missing); got != "dict:gone ref:dropped" {
 		t.Errorf("missing %q", got)
 	}
 	if !g.Objects["rmv"].IsRMV() || g.Objects["rmv"].IsMV() || !g.Objects["mv"].IsMV() {
@@ -469,6 +471,7 @@ func TestGraphCheck(t *testing.T) {
 		"twice": {
 			Name: "twice", Create: "CREATE VIEW p.twice AS SELECT dictGet('gone', 'a', 1) AS a, dictGet('gone', 'b', 1) AS b",
 		},
+		"over": {Name: "over", Create: "CREATE VIEW p.over AS SELECT a FROM p.dropped"}, // a dropped table
 	}}
 	g.Objects["mv"].FiresOn = []string{"t"}
 	for _, o := range g.Objects {
@@ -482,6 +485,7 @@ func TestGraphCheck(t *testing.T) {
 		"dead: reads t but fires on no table: no table lists it in system.tables.dependencies, so an insert does not fire it",
 		"mv: the server records a dependency on t (system.tables.dependencies) that the scan of its DDL does not find",
 		"mv: the server records a dependency on t2 (system.tables.target_table) that the scan of its DDL does not find",
+		"over: refers to dropped, which does not exist",
 		"twice: refers to gone (dict), which does not exist",
 		"v: dictGet() with a computed name",
 		"v: the server records a dependency on d (system.tables.loading_dependencies) that the scan of its DDL does not find",
@@ -489,8 +493,8 @@ func TestGraphCheck(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("problems\n got %q\nwant %q", got, want)
 	}
-	if n := len(g.Check(map[string]bool{"v": true, "dead": true})); n != 3 {
-		t.Errorf("opaque v, dead: %d problems, want 3 (mv, twice)", n)
+	if n := len(g.Check(map[string]bool{"v": true, "dead": true})); n != 4 {
+		t.Errorf("opaque v, dead: %d problems, want 4 (mv, over, twice)", n)
 	}
 }
 

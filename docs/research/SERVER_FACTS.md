@@ -695,6 +695,18 @@ Asked of 25.5 and 26.10 (clickhouse-local, `formatQuery`):
   back after an `ALTER` (M0a) concern MergeTree tables and views; a Kafka table or a
   dictionary is defined again by a full `CREATE`.
 
+### A view over a dropped table (2026-12-04)
+
+Asked of 26.3: `create_table_query` of a view qualifies every table of its query with
+the database, a CTE never (`WITH x AS (SELECT id FROM t) SELECT id FROM x` shows `FROM
+modhouse.t` and `FROM x`), and keeps the qualified name after the table is dropped. A
+parameterised view over a table that does not exist is created, qualified (`CREATE VIEW
+pv AS SELECT id FROM gone WHERE id = {n:UInt64}` shows `FROM modhouse.gone`); a plain
+view over it is refused (code 60). So a qualified name of the database that is no object
+is a table that is gone: the object graph reports it as missing (`TestGraphScan`; a
+history that drops a table and then creates a parameterised view over it,
+`TestCorpus/laminar`, cuts 28 and 29).
+
 ### What the source says about the text of DDL (2026-11-08)
 
 - **Format → parse → format is guaranteed for the one-line form only.** Debug and

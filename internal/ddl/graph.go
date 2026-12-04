@@ -34,8 +34,10 @@ type Object struct {
 	Refs []Edge
 	// External are the references to objects of other databases, To = "db.name".
 	External []Edge
-	// Missing are references to names of the database that do not exist (a table
-	// position naming no object is a table function and is not missing).
+	// Missing are references to names of the database that do not exist. An unqualified
+	// table position naming no object may be a table function or a CTE and is not
+	// missing; one the server qualified with the database is (it qualifies every table
+	// of a view's query, also a dropped one, and never a CTE).
 	Missing []Edge
 	// FiresOn are the tables whose inserts fire this materialized view
 	// (system.tables.dependencies_* of the tables, reversed).
@@ -300,7 +302,7 @@ func (g *Graph) scan(o *Object) {
 			continue // an RMV reading its own target, a self-join
 		}
 		if _, ok := g.Objects[e.To]; !ok {
-			if e.Kind != sqlfile.RefSelect {
+			if e.Kind != sqlfile.RefSelect || r.Database != "" {
 				e.Line = r.Line
 				o.Missing = append(o.Missing, e)
 			}
@@ -360,9 +362,12 @@ func (g *Graph) Check(opaque map[string]bool) []Problem {
 				continue
 			}
 			missing[e.To] = true
+			what := fmt.Sprintf("%s (%s)", e.To, e.Kind)
+			if e.Kind == sqlfile.RefSelect {
+				what = e.To // a table or a view the query reads
+			}
 			out = append(out, Problem{
-				Object: name, Line: e.Line,
-				Text: fmt.Sprintf("refers to %s (%s), which does not exist", e.To, e.Kind),
+				Object: name, Line: e.Line, Text: "refers to " + what + ", which does not exist",
 			})
 		}
 		for _, d := range o.Loading {
