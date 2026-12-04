@@ -493,7 +493,10 @@ placeholder):
 
 - **unchanged = the server agrees with the lock:** the canonical DDL of the object
   after the scratch install equals its `schema.lock` entry, the placeholders of the
-  entry expanded with the values of the refresh, formatted by this server. The file
+  entry expanded with the values of the refresh, formatted by this server, and the
+  placeholders of the entry are those of the history of the object (both put by position
+  into that DDL by `ddl.Template`): equal values say nothing of where the placeholders
+  are, so a migration that only moves, renames or adds one changes the object. The file
   (placeholders, comments, formatting) and the entry stay verbatim. Comparing the file
   itself with the dump was rejected: `SHOW CREATE` adds what the file leaves to defaults
   (`index_granularity`, the columns of a view, the database of an MV target), so almost
