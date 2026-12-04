@@ -45,7 +45,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		var scripts []sqlfile.Script
-		if err := eng.InstallScratch(ctx, recordHistory(&scripts)); err != nil {
+		if err := eng.InstallScratch(ctx, RecordHistory(&scripts)); err != nil {
 			t.Fatal(err)
 		}
 		head, err := eng.ForScratch(ctx)
@@ -67,7 +67,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if err != nil || len(pv.problems) > 0 {
 			t.Fatalf("dump: %v %+v", err, pv.problems)
 		}
-		if err := head.proveWritten(ctx, p, []*Dump{d}); err != nil {
+		if err := head.proveWritten(ctx, p, []*Dump{d}, scripts); err != nil {
 			t.Fatalf("the files of the history: %v", err)
 		}
 
@@ -85,7 +85,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		t.Parallel()
 		head, p, d := dump(t)
 		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "ORDER BY id", "ORDER BY (id, s)", 1))
-		wantProof(t, head.proveWritten(ctx, p, []*Dump{d}), "m/t")
+		wantProof(t, head.proveWritten(ctx, p, []*Dump{d}, nil), "m/t")
 	})
 	t.Run("kept file", func(t *testing.T) {
 		t.Parallel()
@@ -94,7 +94,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		head, p, d := dump(t)
 		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "ORDER BY id", "ORDER BY (id, s)", 1))
 		d.Files[0].Verbatim = true
-		err := head.proveWritten(ctx, p, []*Dump{d})
+		err := head.proveWritten(ctx, p, []*Dump{d}, nil)
 		wantProof(t, err, "m/t")
 		if !strings.Contains(err.Error(), "m/schema/t.sql does not create what the migrations give: "+EditHint) {
 			t.Errorf("no hint: %v", err)
@@ -109,6 +109,6 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		}
 		lo.DDL = strings.Replace(lo.DDL, "'${P}x'", "'${P}y'", 1)
 		d.Lock.Objects["t"] = lo
-		wantProof(t, head.proveWritten(ctx, p, []*Dump{d}), "m/t (schema.lock)")
+		wantProof(t, head.proveWritten(ctx, p, []*Dump{d}, nil), "m/t (schema.lock)")
 	})
 }

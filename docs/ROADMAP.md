@@ -1300,8 +1300,8 @@ needed goes before them, or into v0.2.
   - Each step is a commit after a green ci-local; ci-full green at the end (the adoption rehearsal: stage 10).
 
 - **26.11: the arguments of parameterised views hidden (2026-12-04).** Nightly on head
-  failed: 26.11 shows `pv(n = 10)` as `pv(n = '[HIDDEN]')`, with no setting to turn it
-  off (SERVER_FACTS, "Arguments of parameterised views hidden"), so the reads probe of
+  failed: 26.11 shows `pv(n = 10)` as `pv(n = '[HIDDEN]')`, with no setting of its own
+  to turn it off (SERVER_FACTS, "Arguments of parameterised views hidden"), so the reads probe of
   `schema refresh` failed on an MV over a parameterised view. Done: the parameters come
   from `system.tables.parameterized_view_parameters` (not the text of the view, which
   hides a parameter a view passes on); the probe gives a hidden argument the default
@@ -1315,9 +1315,26 @@ needed goes before them, or into v0.2.
   (a migration changing an argument kept the old file: refresh failed on 26.10, kept a
   stale file on 26.11); an object dumped from a server that hides an argument is refused
   (`ALTER … MODIFY QUERY`: the file would pass `'[HIDDEN]'`); a skipped reads probe is
-  the warning `probe_reads_skipped`. Left:
+  the warning `probe_reads_skipped`. From the second review: the proof of `schema
+  refresh` and `check consistency` compare the hidden arguments from the statements
+  their installs ran (`formatQuery` shows them), so a hand edit and a schema not
+  refreshed fail on every release, and an object defined by no full `CREATE` fails as
+  not comparable; a dumped file with a hidden argument is refused also without a statement to
+  name; `schema dump` and `diff` warn (`dump_hidden_view_args`,
+  `diff_hidden_view_args`); the reads probe skips a view only when the server refuses
+  its `SELECT`, not on a lost connection. Decided against: reading `SHOW CREATE` again
+  with the secrets displayed where the server allows it (SERVER_FACTS, "Arguments of
+  parameterised views hidden") and taking only the arguments of parameterised views:
+  the DDL is read with them hidden on purpose (`readSettings`), so that a result does
+  not depend on the profile of the user; the comparison from the statements covers
+  `schema refresh` and `check consistency` on every server, the CI tests that path on
+  no 26.11 environment, and `schema dump` would write a value the server hides as a
+  secret. Left:
   - probe the parameterised views themselves with default values (they are skipped, as
     before);
+  - rule `down_roundtrip` compares the databases after Down and Up again with `diff`
+    alone: a Down that creates an object again with another hidden argument is not
+    seen on 26.11+ (its own install records no history to compare from);
   - a call of a parameterised view of another database keeps its arguments in the lock:
     a lock written on 26.10 does not match 26.11 there;
   - `adopt.previous` checks the lock after the migrations it runs: whether a check that

@@ -423,9 +423,10 @@ func sourceOrder() RunOption { return func(o *runOptions) { o.sourceOrder = true
 // check against the server.
 func oneByOne() RunOption { return func(o *runOptions) { o.oneByOne = true } }
 
-// recordHistory records in h every script the run executes, as written, in order: the
-// history schema refresh takes the definitions of objects from (sqlfile.History).
-func recordHistory(h *[]sqlfile.Script) RunOption { return func(o *runOptions) { o.history = h } }
+// RecordHistory records in h every script the run executes, as written, in order: the
+// history schema refresh takes the definitions of objects from and CheckViewArgs compares
+// them by (sqlfile.History).
+func RecordHistory(h *[]sqlfile.Script) RunOption { return func(o *runOptions) { o.history = h } }
 
 func newRunOptions(opts []RunOption) runOptions {
 	var o runOptions

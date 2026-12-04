@@ -344,7 +344,9 @@ diff of the two canonical texts formatted for a person (`formatQuery`, multi-lin
 A string literal with `[HIDDEN]` matches a literal equal to it with each `[HIDDEN]` as
 any text: a secret one release shows and another hides. When one of two DDLs shows an
 argument of a call of a parameterised view `'[HIDDEN]'` (26.11+, and every
-`schema.lock` entry), the arguments of those calls are compared in neither.
+`schema.lock` entry), the arguments of those calls are compared in neither; `check
+consistency` compares them from the statements of its two installs
+([SCHEMA_REFRESH.md, "The arguments of parameterised views"](SCHEMA_REFRESH.md)).
 
 ## check consistency
 

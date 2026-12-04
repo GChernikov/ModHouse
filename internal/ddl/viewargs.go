@@ -104,6 +104,20 @@ func HideViewArgs(ddl, db string, params map[string]bool) string {
 	return apply(ddl, edits)
 }
 
+// ViewArgValues returns the arguments of the calls in ddl of the parameterised views
+// params (objects of the database db), each as view(name = value), call by call in the
+// order of the text (a call inside an argument after it): what two definitions of an
+// object are compared by where the server hides the values (engine.CheckViewArgs).
+func ViewArgValues(ddl, db string, params map[string]bool) []string {
+	args := viewArgs(ddl, db, params)
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = a.View + "(" + a.Name + " = " + ddl[a.Off:a.End] + ")"
+	}
+
+	return out
+}
+
 // hidesViewArg reports whether ddl shows an argument of a call of the parameterised
 // views params hidden.
 func hidesViewArg(ddl, db string, params map[string]bool) bool {

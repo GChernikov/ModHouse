@@ -46,7 +46,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	owners := make(map[string]string)
 	var scripts []sqlfile.Script
 	if err := e.InstallScratch(ctx, BaseFS(ro.base), Modules(modules...), Owners(owners),
-		recordHistory(&scripts), oneByOne()); err != nil {
+		RecordHistory(&scripts), oneByOne()); err != nil {
 		return nil, err
 	}
 	head, err := e.ForScratch(ctx)
@@ -84,7 +84,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if len(pv.problems) > 0 {
 		return nil, &ProvenanceError{Problems: pv.problems}
 	}
-	if err := head.proveWritten(ctx, p, out); err != nil {
+	if err := head.proveWritten(ctx, p, out, scripts); err != nil {
 		return nil, err
 	}
 	if err := head.proveOrder(ctx, out); err != nil {
@@ -301,22 +301,23 @@ func (pv *provenance) fromSchemaFile(name string) bool {
 }
 
 // hiddenViewArg records an object dumped from the server whose DDL shows an argument of
-// a parameterised view hidden (26.11+): its file would pass '[HIDDEN]' to the view. The
-// problem is at the statement that changed its definition last.
+// a parameterised view hidden (26.11+): its file would pass '[HIDDEN]' to the view, which
+// a String parameter takes as a value. The problem is at the statement that changed its
+// definition last, without a place when no statement of the history defined it.
 func (pv *provenance) hiddenViewArg(module, name string) {
-	o := pv.origins[name]
-	if o == nil {
-		return // no statement to name; the proof fails on the file
-	}
-	l := o.Definition
-	if n := len(o.Altered); n > 0 {
-		l = o.Altered[n-1]
-	}
-	pv.problems = append(pv.problems, ProvenanceProblem{
-		Module: module, Object: name, Path: pv.scripts[l.Script].Path, Line: l.Line,
+	p := ProvenanceProblem{
+		Module: module, Object: name,
 		Reason: "the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: " +
 			"define it with a full CREATE in a migration, not an ALTER of its query",
-	})
+	}
+	if o := pv.origins[name]; o != nil {
+		l := o.Definition
+		if n := len(o.Altered); n > 0 {
+			l = o.Altered[n-1]
+		}
+		p.Path, p.Line = pv.scripts[l.Script].Path, l.Line
+	}
+	pv.problems = append(pv.problems, p)
 }
 
 // fromHistory returns the file and the schema.lock entry of a changed object from its

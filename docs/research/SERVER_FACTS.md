@@ -1405,6 +1405,15 @@ setting). 26.10 shows the values.
   zero". (`dictGet` with a dictionary named by a parameter is refused by modhouse
   anyway: a computed name.)
 
+- **A `String` parameter takes `'[HIDDEN]'` as a value:** `CREATE VIEW c AS SELECT k
+  FROM pv(s = '[HIDDEN]')` succeeds on 26.11 (checked 2026-12-04), so a file dumped with
+  a hidden argument can install, and only the history tells its value.
+- **The path of secrets shows them:** with the server setting
+  `display_secrets_in_show_and_select = 1` (a restart), the grant and the query setting
+  `format_display_secrets_in_show_and_select = 1`, `SHOW CREATE` and `as_select` show
+  `pv(n = 10)` on 26.11 (checked 2026-12-04, user `default`). With the server setting at
+  0 the query setting is taken and changes nothing, for a user with only `SHOW` too.
+
 Before the fix, the `DESCRIBE` of a view copied from `as_select` failed (code 457 for
 `UInt64`, 72 for `Float64`), so `schema refresh` failed for an MV over a parameterised
 view, and a lock written on 26.10 (`pv(n = 10)`) did not match 26.11.

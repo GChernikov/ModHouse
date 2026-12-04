@@ -17,6 +17,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/engine"
 	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/modtest"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // DefaultParallel is the default number of modules checked at the same time.
@@ -345,7 +346,8 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	// install creates a scratch database and installs base (nil: none), then Head,
 	// recording which module created each object; with base and public objects, the
 	// columns of the base are read before Head.
-	install := func(base fs.FS, owners map[string]string) (*sql.DB, *engine.Engine, error) {
+	install := func(base fs.FS, owners map[string]string, history *[]sqlfile.Script,
+	) (*sql.DB, *engine.Engine, error) {
 		db, drop, err := c.NewDatabase(ctx)
 		if err != nil {
 			return nil, nil, err
@@ -357,7 +359,7 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 		if err != nil {
 			return nil, nil, err
 		}
-		iopts := append(slices.Clone(opts), engine.BaseFS(base), engine.Owners(owners))
+		iopts := append(slices.Clone(opts), engine.BaseFS(base), engine.Owners(owners), engine.RecordHistory(history))
 		if base != nil {
 			if mt, err = c.migrationTests(ctx, db); err != nil {
 				return nil, nil, err
@@ -378,13 +380,14 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	}
 	upgradeOwners, freshOwners := make(map[string]string), make(map[string]string)
 	var (
-		upgrade, fresh       *sql.DB
-		eng, freshEng        *engine.Engine
-		upgradeErr, freshErr error
-		wg                   sync.WaitGroup
+		upgrade, fresh               *sql.DB
+		eng, freshEng                *engine.Engine
+		upgradeErr, freshErr         error
+		upgradeHistory, freshHistory []sqlfile.Script
+		wg                           sync.WaitGroup
 	)
-	wg.Go(func() { upgrade, eng, upgradeErr = install(c.Base, upgradeOwners) })
-	wg.Go(func() { fresh, freshEng, freshErr = install(nil, freshOwners) })
+	wg.Go(func() { upgrade, eng, upgradeErr = install(c.Base, upgradeOwners, &upgradeHistory) })
+	wg.Go(func() { fresh, freshEng, freshErr = install(nil, freshOwners, &freshHistory) })
 	wg.Wait()
 	if upgradeErr != nil {
 		return nil, fmt.Errorf("upgrade path: %w", upgradeErr)
@@ -392,7 +395,7 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	if freshErr != nil {
 		return nil, fmt.Errorf("fresh install: %w", freshErr)
 	}
-	diff, err := engine.Diff(ctx, upgrade, fresh)
+	diff, err := diffInstalls(ctx, eng, upgrade, fresh, upgradeHistory, freshHistory)
 	if err != nil {
 		return nil, err
 	}
@@ -421,6 +424,20 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	}
 
 	return rep.list, nil
+}
+
+// diffInstalls compares the upgraded database with the fresh install (engine.Diff), the
+// arguments of parameterised views the server hides from the statements each install ran
+// (engine.CheckViewArgs).
+func diffInstalls(ctx context.Context, eng *engine.Engine, upgrade, fresh *sql.DB,
+	upgradeHistory, freshHistory []sqlfile.Script,
+) (*engine.DiffReport, error) {
+	diff, err := engine.Diff(ctx, upgrade, fresh)
+	if err != nil {
+		return nil, err
+	}
+
+	return diff, eng.CheckViewArgs(ctx, diff, upgrade, upgradeHistory, freshHistory)
 }
 
 // migrationTests loads the tests of the migrations for the upgrade path into db; with
@@ -536,7 +553,7 @@ func newReports(inv *engine.Inventory, into string) *reports {
 		r.index[n] = i
 		r.list = append(r.list, ModuleConsistency{Name: n, Diff: &engine.DiffReport{
 			OnlySource: []string{}, OnlyTarget: []string{}, Different: []engine.DDLDiff{},
-			Fires: []engine.FiresDiff{},
+			Fires: []engine.FiresDiff{}, HiddenViewArgs: []string{},
 		}})
 	}
 

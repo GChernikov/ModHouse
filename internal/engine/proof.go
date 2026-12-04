@@ -34,11 +34,13 @@ func dropRank(o *object) int {
 // proveWritten proves the dumps (docs/DESIGN.md, "Schema refresh"): the modules, with
 // their schema/ and schema.lock as the dumps write them, are installed into a second
 // scratch database, and every object of the dumps there is compared with the object of
-// e's database (the history) by Diff, as check consistency compares its two databases;
+// e's database (the history) by Diff, as check consistency compares its two databases,
+// the arguments of parameterised views the server hides compared from the statements
+// of both installs (CheckViewArgs, history the scripts of e's install);
 // the lock entry of every object not kept verbatim, its placeholders expanded, is
 // compared with the history too. A file kept verbatim that does not reproduce the
 // history was edited without a migration (ProofError.Edited).
-func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump) error {
+func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump, history []sqlfile.Script) error {
 	k, err := ddl.NewCanonicalizer(ctx, e.db, nil)
 	if err != nil {
 		return err
@@ -54,9 +56,12 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump) er
 			}
 		}
 	}
-	err = e.installWritten(ctx, p, dumps, func(written *sql.DB) error {
+	err = e.installWritten(ctx, p, dumps, func(written *sql.DB, scripts []sqlfile.Script) error {
 		diff, err := Diff(ctx, e.db, written)
 		if err != nil {
+			return err
+		}
+		if err := e.CheckViewArgs(ctx, diff, e.db, history, scripts); err != nil {
 			return err
 		}
 		rep.add(diff, objects)
@@ -96,8 +101,11 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump) er
 }
 
 // installWritten installs the modules of dumps, with their schema/ and schema.lock as
-// the dumps write them, into a second scratch database, calls fn with it and drops it.
-func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump, fn func(*sql.DB) error) error {
+// the dumps write them, into a second scratch database, calls fn with it and the scripts
+// the install ran, and drops it.
+func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump,
+	fn func(*sql.DB, []sqlfile.Script) error,
+) error {
 	if e.opts.scratch == nil {
 		return ErrNoScratch
 	}
@@ -114,11 +122,12 @@ func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump, 
 		modules[i] = d.Module
 	}
 	proof := &Engine{db: db, fsys: fsys, opts: e.opts}
-	if err := proof.InstallScratch(ctx, Modules(modules...), oneByOne()); err != nil {
+	var scripts []sqlfile.Script
+	if err := proof.InstallScratch(ctx, Modules(modules...), oneByOne(), RecordHistory(&scripts)); err != nil {
 		return errors.Join(fmt.Errorf("install of the written schema: %w", err), drop())
 	}
 
-	return errors.Join(fn(db), drop())
+	return errors.Join(fn(db, scripts), drop())
 }
 
 // writtenFS is fsys with schema/ and schema.lock of the modules of dumps as the dumps

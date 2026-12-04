@@ -134,7 +134,9 @@ result; both are listed in `messages`. It never changes the exit code.
 | `probe_insert_failed` | the graph probe cannot insert into a table: not probed |
 | `probe_no_views_log` | the server keeps no `system.query_views_log` |
 | `probe_refresh_unfinished` | the first refresh of a view did not finish: not proven |
-| `probe_reads_skipped` | the reads of a view are not probed: the server hides an argument of a parameterised view it calls, and the probe has no value of the right type for it (26.11+) |
+| `probe_reads_skipped` | the reads of a view are not probed: the server hides an argument of a parameterised view it calls, and the probe has no value of the right type for it, or its SELECT fails with that value (26.11+) |
+| `dump_hidden_view_args` | `schema dump` wrote a file that passes `'[HIDDEN]'` to a parameterised view: the server hides the argument (26.11+) and a live database has no history; write the value (rule `hidden_secret`) |
+| `diff_hidden_view_args` | `diff` did not compare the arguments of the parameterised views an object calls: the server hides them (26.11+) and two live databases have no history |
 | `replica_inactive` | an inactive replica of a `Replicated` database: the run does not wait for it, it applies the log of the database when it is back |
 | `engine_not_replicated` | the SQL of the run creates tables of an engine that does not replicate in a `Replicated` database: each replica keeps its own data |
 | `applied_newer_than_files` | an applied version without a file, newer than every file (a result of `plan`, `install`, `status`) |

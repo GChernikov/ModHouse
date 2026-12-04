@@ -144,16 +144,33 @@ argument of a call of a parameterised view of the database `'[HIDDEN]'`, on ever
 release: `SELECT k FROM pv(n = '[HIDDEN]')`. 26.11 and later show no other text, and an
 entry must be the same whatever release wrote it; the value lives in the schema file.
 So an argument changed by hand or by a migration changes no lock entry (the file
-changes, from the migration), and the
-comparisons with the lock (`install` over existing objects, `adopt`, `check consistency`)
-do not see it. A
-call of a view of another database keeps its arguments.
+changes, from the migration), and the comparisons with the lock (`install` over
+existing objects, `adopt`, the lock check of `check consistency`) do not see it; the
+comparisons of two installs do (below). A call of a view of another database keeps its
+arguments.
+
+**The arguments of parameterised views.** Where the server hides them (26.11+; ModHouse
+reads the DDL with `format_display_secrets_in_show_and_select = 0` whatever the server
+allows), the proof of `schema refresh` (the history against the written schema) and
+`check consistency` (the upgrade path against the fresh install) compare them from the
+statements each install ran: for an object the two databases
+match with an argument hidden, the statement that defined it on each side, its
+placeholders expanded with the values of the run, is formatted by the server
+(`formatQuery`, which shows them) and the arguments of its calls are compared. A
+change of formatting or of comments is no difference; a schema file edited by hand
+fails the proof, and a schema not refreshed after a migration fails `check
+consistency`, on every release. An object defined on either side by no full `CREATE`
+(`ALTER … MODIFY QUERY`, `ATTACH`, `CREATE … AS`) fails them too: no statement tells its
+arguments; define it with a full `CREATE` in a migration. `diff` of two live databases
+has no history: it warns of each object whose arguments it did not compare
+(`diff_hidden_view_args`).
 
 **`ALTER`ed after its definition, `CREATE … AS other`, `CREATE TABLE … AS SELECT`, or
 without a definition in the history:** the object is dumped (where the server hides an
 argument of a parameterised view it calls, 26.11+, the refresh fails, exit 2,
-`refresh_refused`, at the statement that changed it last: the file would pass
-`'[HIDDEN]'`; define the object with a full `CREATE` in a migration instead of `ALTER …
+`refresh_refused`, at the statement that changed it last (with no place when no
+statement defined it): the file would pass `'[HIDDEN]'`, which a `String` parameter
+takes as a value; define the object with a full `CREATE` in a migration instead of `ALTER …
 MODIFY QUERY`), with the built-in
 transforms of [`schema dump`](CLI.md#schema-dump). The Keeper arguments of a replicated
 engine are kept as the definition wrote them (transform 7). What the server does not

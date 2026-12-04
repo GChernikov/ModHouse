@@ -203,6 +203,11 @@ func moduleMessage(level, code, module, text string) message {
 	return message{Level: level, Code: code, Message: text, Place: errcode.Place{Module: module}}
 }
 
+// hiddenViewArgsText is the warning of diff about an object whose arguments of
+// parameterised views neither database shows.
+const hiddenViewArgsText = "the server hides the arguments of the parameterised views it calls (26.11+): " +
+	"their values are not compared"
+
 func diffMessages(r *engine.DiffReport) []message {
 	out := make([]message, 0, len(r.OnlySource)+len(r.OnlyTarget)+len(r.Different)+len(r.Fires))
 	for _, o := range r.OnlySource {
@@ -216,6 +221,11 @@ func diffMessages(r *engine.DiffReport) []message {
 	}
 	for _, f := range r.Fires {
 		out = append(out, objectMessage("databases_differ", "", f.View, "fires differently"))
+	}
+	for _, o := range r.HiddenViewArgs {
+		m := objectMessage("diff_hidden_view_args", "", o, hiddenViewArgsText)
+		m.Level = levelWarning
+		out = append(out, m)
 	}
 
 	return out

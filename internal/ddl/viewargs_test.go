@@ -1,6 +1,9 @@
 package ddl
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // 26.11+ shows the value of every argument of a call of a parameterised view as
 // '[HIDDEN]' (docs/research/SERVER_FACTS.md, "Arguments of parameterised views hidden"):
@@ -30,6 +33,17 @@ func TestHideViewArgs(t *testing.T) {
 	}
 	if got := HideViewArgs("SELECT k FROM pv(n = 10)", "db", nil); got != "SELECT k FROM pv(n = 10)" {
 		t.Errorf("no parameterised view: %s", got)
+	}
+}
+
+// The arguments of a definition, by view and name, with their values as written.
+func TestViewArgValues(t *testing.T) {
+	params := map[string]bool{"pv": true, "p2": true}
+	got := ViewArgValues("SELECT k FROM db.pv(n = (SELECT max(k) FROM p2(m = 1)), s = 'x') JOIN other.pv(n = 3) USING k",
+		"db", params)
+	want := []string{"pv(n = (SELECT max(k) FROM p2(m = 1)))", "pv(s = 'x')", "p2(m = 1)"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 

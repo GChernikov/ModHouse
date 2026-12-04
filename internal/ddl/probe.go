@@ -16,6 +16,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -121,6 +122,8 @@ func (p *Probes) Reads(ctx context.Context) ([]Problem, error) {
 			err = p.describe(m.settings(ctx, name, nil), q)
 		}
 		switch {
+		case err != nil && !chsql.Refused(ctx, err):
+			return nil, fmt.Errorf("graph probe of %s: %w", name, err)
 		case err != nil && valued:
 			errcode.Warning(ctx, p.log(), "probe_reads_skipped",
 				"graph probe: the SELECT of the view fails with the default values given to the arguments the "+
