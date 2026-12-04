@@ -225,6 +225,9 @@ func (m *ModuleConsistency) Warnings() []string {
 	for _, p := range m.RoundtripWarnings {
 		out = append(out, "warning: down roundtrip: "+p)
 	}
+	if len(m.Diff.HiddenViewArgs) > 0 {
+		out = append(out, "warning: "+engine.HiddenViewArgsText(m.Diff.HiddenViewArgs))
+	}
 
 	return out
 }
@@ -536,7 +539,7 @@ func newReports(inv *engine.Inventory, into string) *reports {
 		r.index[n] = i
 		r.list = append(r.list, ModuleConsistency{Name: n, Diff: &engine.DiffReport{
 			OnlySource: []string{}, OnlyTarget: []string{}, Different: []engine.DDLDiff{},
-			Fires: []engine.FiresDiff{},
+			Fires: []engine.FiresDiff{}, HiddenViewArgs: []string{},
 		}})
 	}
 
@@ -578,6 +581,10 @@ func (r *reports) addDiff(diff *engine.DiffReport, owner func(string) *ModuleCon
 		m := owner(f.View)
 		m.Diff.Fires = append(m.Diff.Fires, f)
 		differs[f.View] = true
+	}
+	for _, n := range diff.HiddenViewArgs {
+		m := owner(n)
+		m.Diff.HiddenViewArgs = append(m.Diff.HiddenViewArgs, n)
 	}
 	for n := range fresh {
 		if !differs[n] {

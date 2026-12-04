@@ -137,7 +137,7 @@ examples of the CI.
         <source media="(max-width: 700px)" srcset="{{ 'assets/diagrams/schema-consistency-narrow.svg' | url }}">
         <img src="{{ 'assets/diagrams/schema-consistency.svg' | url }}" alt="Two paths to one schema: apply new migrations to the base schema in scratch ClickHouse database A, derive schema/ and schema.lock, install the generated schema in scratch database B, and compare the objects.">
       </picture>
-      <figcaption>ModHouse compares the objects present, their canonical DDL and the tables that trigger each view. If the schemas differ, refresh stops before writing the generated files.</figcaption>
+      <figcaption>ModHouse compares the objects present, their canonical DDL and the tables that trigger each view; values the server hides, such as passwords, are left out of the comparison. If the schemas differ, refresh stops before writing the generated files.</figcaption>
     </figure>
   </section>
   <div class="workflow-intro"><h2 class="blockhead" id="workflow-title">The schema change workflow</h2><p>Start with SQL migrations. Add tests, consumer contracts, and model rules as needed.</p></div>

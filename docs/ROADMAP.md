@@ -1300,8 +1300,8 @@ needed goes before them, or into v0.2.
   - Each step is a commit after a green ci-local; ci-full green at the end (the adoption rehearsal: stage 10).
 
 - **26.11: the arguments of parameterised views hidden (2026-12-04).** Nightly on head
-  failed: 26.11 shows `pv(n = 10)` as `pv(n = '[HIDDEN]')`, with no setting to turn it
-  off (SERVER_FACTS, "Arguments of parameterised views hidden"), so the reads probe of
+  failed: 26.11 shows `pv(n = 10)` as `pv(n = '[HIDDEN]')`, with no setting of its own to
+  turn it off (SERVER_FACTS, "Arguments of parameterised views hidden"), so the reads probe of
   `schema refresh` failed on an MV over a parameterised view. Done: the parameters come
   from `system.tables.parameterized_view_parameters` (not the text of the view, which
   hides a parameter a view passes on); the probe gives a hidden argument the default
@@ -1315,7 +1315,16 @@ needed goes before them, or into v0.2.
   (a migration changing an argument kept the old file: refresh failed on 26.10, kept a
   stale file on 26.11); an object dumped from a server that hides an argument is refused
   (`ALTER … MODIFY QUERY`: the file would pass `'[HIDDEN]'`); a skipped reads probe is
-  the warning `probe_reads_skipped`. Left:
+  the warning `probe_reads_skipped`. From the second review (decided 2026-12-04): a
+  value the server hides is left out of every comparison, as a password, with no
+  comparison of the statements that defined the object (a branch that compared them was
+  set aside): `diff` and `check consistency` warn once with the objects compared so
+  (`hidden_view_args`, the exit code unchanged), a hand edit of an argument passes on
+  26.11+; generation keeps what is known: a file dumped with a hidden argument is
+  refused also with no statement to name (a `String` parameter takes `'[HIDDEN]'`),
+  `schema dump` warns (`dump_hidden_view_args`); the reads probe skips a view only when
+  the server refuses its `SELECT`, not on a lost connection, a timeout or a done
+  context. Left:
   - probe the parameterised views themselves with default values (they are skipped, as
     before);
   - a call of a parameterised view of another database keeps its arguments in the lock:

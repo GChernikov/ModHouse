@@ -180,6 +180,10 @@ func consistencyMessages(r *check.ConsistencyReport) []message {
 		for _, w := range m.RoundtripWarnings {
 			out = append(out, moduleMessage(levelWarning, "down_roundtrip", m.Name, w))
 		}
+		if len(m.Diff.HiddenViewArgs) > 0 {
+			out = append(out, moduleMessage(levelWarning, "hidden_view_args", m.Name,
+				engine.HiddenViewArgsText(m.Diff.HiddenViewArgs)))
+		}
 	}
 
 	return out
@@ -216,6 +220,11 @@ func diffMessages(r *engine.DiffReport) []message {
 	}
 	for _, f := range r.Fires {
 		out = append(out, objectMessage("databases_differ", "", f.View, "fires differently"))
+	}
+	if len(r.HiddenViewArgs) > 0 {
+		out = append(out, message{
+			Level: levelWarning, Code: "hidden_view_args", Message: engine.HiddenViewArgsText(r.HiddenViewArgs),
+		})
 	}
 
 	return out

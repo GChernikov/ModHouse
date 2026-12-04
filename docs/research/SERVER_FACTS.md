@@ -1395,7 +1395,8 @@ setting). 26.10 shows the values.
   (`Array(Tuple(name String, type String))`, e.g. `[('n','UInt64'), ('dt','Date')]`)
   names them with their types on 25.5, 26.3, 26.10 and 26.11 alike, a view that passes a
   parameter on included; 26.11 does not hide it.
-- **What a query reads does not depend on the values:** a view refuses a parameter of
+- **What a query reads did not depend on the values in the cases checked** (not a
+  fact of the server for every query: GUESSES K23): a view refuses a parameter of
   type `Identifier` ("Both table name and UUID are empty"); `merge(db, {re:String})`
   logs only `_table_function.merge` in `query_log.tables` whatever the value. A
   `DESCRIBE` with `defaultValueOfTypeName('<type>')` for each argument logs the tables
@@ -1404,6 +1405,10 @@ setting). 26.10 shows the values.
   default the query cannot take fails it: `intDiv(10, {n:UInt64})` with 0, "Division by
   zero". (`dictGet` with a dictionary named by a parameter is refused by modhouse
   anyway: a computed name.)
+
+- **A `String` parameter takes `'[HIDDEN]'` as a value:** `CREATE VIEW c AS SELECT k
+  FROM pv(s = '[HIDDEN]')` succeeds on 26.11 (checked 2026-12-04): a file dumped with a
+  hidden argument can install, and only the history tells its value.
 
 Before the fix, the `DESCRIBE` of a view copied from `as_select` failed (code 457 for
 `UInt64`, 72 for `Float64`), so `schema refresh` failed for an MV over a parameterised

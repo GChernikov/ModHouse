@@ -48,7 +48,8 @@ func TestReportMessages(t *testing.T) {
 		{Name: "smoke/t"}, {Name: "contract/v/columns", Failure: "f"}, {Name: "dependencies/v", Warning: "w"},
 	}}}}
 	cons := &check.ConsistencyReport{Modules: []check.ModuleConsistency{{
-		Name: "core", Diff: &engine.DiffReport{OnlySource: []string{"t"}}, Contract: []string{"c"},
+		Name: "core", Diff: &engine.DiffReport{OnlySource: []string{"t"}, HiddenViewArgs: []string{"v"}},
+		Contract:          []string{"c"},
 		RoundtripWarnings: []string{"r"},
 	}}}
 	for name, tc := range map[string]struct {
@@ -63,12 +64,15 @@ func TestReportMessages(t *testing.T) {
 		}},
 		"consistency": {cons, []string{
 			"error/inconsistent/core//:0", "error/public_contract/core//:0", "warning/down_roundtrip/core//:0",
+			"warning/hidden_view_args/core//:0",
 		}},
 		"verify": {
 			&engine.VerifyReport{Modules: []engine.ModuleVerification{{Name: "core", Missing: []string{"t"}}}},
 			[]string{"error/verify_failed/core/t/:0"},
 		},
-		"diff": {&engine.DiffReport{OnlyTarget: []string{"t"}}, []string{"error/databases_differ//t/:0"}},
+		"diff": {&engine.DiffReport{OnlyTarget: []string{"t"}, HiddenViewArgs: []string{"v"}}, []string{
+			"error/databases_differ//t/:0", "warning/hidden_view_args///:0",
+		}},
 		"check": {&check.ProjectReport{Checks: []check.Step{
 			{Name: "lint", Lint: lint}, {Name: "install", Error: &server.ErrorInfo{
 				Code: "sql_failed", Place: errcode.Place{Module: "core", File: "m.sql", Line: 2},

@@ -301,22 +301,24 @@ func (pv *provenance) fromSchemaFile(name string) bool {
 }
 
 // hiddenViewArg records an object dumped from the server whose DDL shows an argument of
-// a parameterised view hidden (26.11+): its file would pass '[HIDDEN]' to the view. The
-// problem is at the statement that changed its definition last.
+// a parameterised view hidden (26.11+): its file would pass '[HIDDEN]' to the view, which
+// a String parameter takes as a value, so no proof fails on it. The problem is at the
+// statement that changed its definition last, without a place when no statement of the
+// history defined it.
 func (pv *provenance) hiddenViewArg(module, name string) {
-	o := pv.origins[name]
-	if o == nil {
-		return // no statement to name; the proof fails on the file
-	}
-	l := o.Definition
-	if n := len(o.Altered); n > 0 {
-		l = o.Altered[n-1]
-	}
-	pv.problems = append(pv.problems, ProvenanceProblem{
-		Module: module, Object: name, Path: pv.scripts[l.Script].Path, Line: l.Line,
+	p := ProvenanceProblem{
+		Module: module, Object: name,
 		Reason: "the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: " +
 			"define it with a full CREATE in a migration, not an ALTER of its query",
-	})
+	}
+	if o := pv.origins[name]; o != nil {
+		l := o.Definition
+		if n := len(o.Altered); n > 0 {
+			l = o.Altered[n-1]
+		}
+		p.Path, p.Line = pv.scripts[l.Script].Path, l.Line
+	}
+	pv.problems = append(pv.problems, p)
 }
 
 // fromHistory returns the file and the schema.lock entry of a changed object from its

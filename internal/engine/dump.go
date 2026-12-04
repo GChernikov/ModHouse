@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -195,6 +196,11 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			o.DefaultReplicaPath, o.DefaultReplicaName = defaults.Path, defaults.Name
 			content := ddl.Transform(raw[t.Name], o)
 			f.Content, lo.DDL = []byte(content), ddl.LockDDL(canonical)
+			if k.HidesViewArgs(raw[t.Name], "") {
+				errcode.Warning(ctx, e.opts.logger, "dump_hidden_view_args", "the server hides an argument of a "+
+					"parameterised view the object calls (26.11+): its file passes '[HIDDEN]'; write the value "+
+					"(rule hidden_secret)", "object", t.Name, "file", f.Path)
+			}
 		}
 		// The lock keeps no value of an argument of a parameterised view: 26.11+ hides
 		// them, and an entry is the same on every release.

@@ -556,21 +556,27 @@ func TestDistributedOnShards(t *testing.T) {
 
 // A change of an argument of a call of a parameterised view, which the lock does not
 // keep (TestGraphHiddenViewArgs): schema refresh takes the object from the migration
-// that changed it, not from the old file; a hand edit of the schema file is refused
-// where the server shows the arguments (before 26.11) and not seen where it hides them;
-// an MV ALTERed by MODIFY QUERY, dumped from the server, is refused where the server
-// hides an argument: the file would not install.
+// that changed it, with its placeholder, not from the old file, and the installed view
+// reads with the new value; an unchanged object keeps its file; a hand edit of the
+// schema file is refused where the server shows the arguments (before 26.11) and not
+// seen where it hides them (they are not compared, as a hidden password); an MV ALTERed
+// by MODIFY QUERY, dumped from the server, is refused where the server hides an
+// argument, of a String parameter too: the file would pass '[HIDDEN]', which a String
+// takes as a value.
 func TestRefreshViewArgChanged(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
 	ctx := t.Context()
 	fsys := graphFS(env, map[string]string{
-		"01_table/t.sql":   "CREATE TABLE IF NOT EXISTS t@on (k UInt64) ENGINE = MergeTree ORDER BY k",
+		"01_table/t.sql":   "CREATE TABLE IF NOT EXISTS t@on (k UInt64, s String) ENGINE = MergeTree ORDER BY k",
 		"03_view/pv.sql":   "CREATE OR REPLACE VIEW pv@on AS SELECT k FROM t WHERE k < {n:UInt64}",
+		"03_view/ps.sql":   "CREATE OR REPLACE VIEW ps@on AS SELECT k FROM t WHERE s = {s:String}",
 		"01_table/out.sql": "CREATE TABLE IF NOT EXISTS out@on (k UInt64) ENGINE = MergeTree ORDER BY k",
 		"04_view/c.sql":    "CREATE OR REPLACE VIEW c@on AS SELECT k FROM ${CH_DB}.pv(n = 10)",
 		"05_mv/m.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS m@on TO out AS " +
 			"SELECT k FROM t WHERE k IN (SELECT k FROM ${CH_DB}.pv(n = 10))",
+		"05_mv/ms.sql": "CREATE MATERIALIZED VIEW IF NOT EXISTS ms@on TO out AS " +
+			"SELECT k FROM t WHERE k IN (SELECT k FROM ${CH_DB}.ps(s = 'x'))",
 	})
 	fsys["g/migrations/20260101000000_init.sql"] = file("SELECT 1")
 	d, err := refresh(t, env, fsys)
@@ -578,31 +584,68 @@ func TestRefreshViewArgChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := withDump(fsys, d)
-	run := func(head fstest.MapFS) (*engine.Dump, error) {
-		return one(testEngine(t, env, chtest.Database(t, env), head).RefreshSchemas(t.Context(), engine.BaseFS(base),
-			engine.Modules("g")))
-	}
 	db := chtest.Database(t, env)
-	var version string
-	if err := db.QueryRowContext(ctx, "SELECT version()").Scan(&version); err != nil {
-		t.Fatal(err)
+	vars := engine.WithVars(engine.Vars{"CH_DB": dbName(t, db), "CH_PASSWORD": "modhouse", "LIMIT": "10"})
+	run := func(head fstest.MapFS) (*engine.Dump, error) {
+		return one(testEngine(t, env, chtest.Database(t, env), head, vars).RefreshSchemas(t.Context(),
+			engine.BaseFS(base), engine.Modules("g")))
 	}
-	hides := !server.Older(version, "26.11")
+	fileOf := func(d *engine.Dump, path string) engine.DumpFile {
+		t.Helper()
+		i := slices.IndexFunc(d.Files, func(f engine.DumpFile) bool { return f.Path == path })
+		if i < 0 {
+			t.Fatalf("no file %s: %+v", path, d.Files)
+		}
 
-	// A migration creates the view again with another argument.
+		return d.Files[i]
+	}
+	hides := !server.Older(chtest.Scalar[string](t, db, "SELECT version()"), "26.11")
+
+	// Nothing changed: the files are kept as they are.
 	head := maps.Clone(base)
+	head["g/migrations/20260102000000_noop.sql"] = file("SELECT 2")
+	d1, err := run(head)
+	if err != nil {
+		t.Fatalf("nothing changed: %v", err)
+	}
+	if f := fileOf(d1, "04_view/c.sql"); !f.Verbatim || !bytes.Equal(f.Content, base["g/schema/04_view/c.sql"].Data) {
+		t.Errorf("an unchanged object does not keep its file: %+v", f)
+	}
+
+	// A migration creates the view again with another argument: the file and the view
+	// installed from it take it.
+	head = maps.Clone(base)
 	head["g/migrations/20260102000000_arg.sql"] = file(env.SQL(
 		"CREATE OR REPLACE VIEW c@on AS SELECT k FROM ${CH_DB}.pv(n = 20)"))
 	d2, err := run(head)
 	if err != nil {
 		t.Fatalf("an argument changed by a migration: %v", err)
 	}
-	i := slices.IndexFunc(d2.Files, func(f engine.DumpFile) bool { return f.Path == "04_view/c.sql" })
-	if i < 0 || d2.Files[i].Verbatim || !strings.Contains(string(d2.Files[i].Content), "n = 20") {
-		t.Errorf("the file of c does not take the argument of the migration: %+v", d2.Files[i])
+	if f := fileOf(d2, "04_view/c.sql"); f.Verbatim || !strings.Contains(string(f.Content), "n = 20") {
+		t.Errorf("the file of c does not take the argument of the migration: %s", f.Content)
 	}
 	if l := d2.Lock.Objects["c"].DDL; !strings.Contains(l, "pv(n = '[HIDDEN]')") {
 		t.Errorf("schema.lock entry of c:\n%s", l)
+	}
+	installed := chtest.Database(t, env)
+	if _, err := testEngine(t, env, installed, withDump(head, d2)).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	execOK(t, installed, "INSERT INTO t (k) SELECT number FROM numbers(30)")
+	if n := chtest.Scalar[uint64](t, installed, "SELECT count() FROM c"); n != 20 {
+		t.Errorf("the installed view reads %d rows, want 20 (n = 20)", n)
+	}
+
+	// A migration writes a placeholder of the same value: the file keeps it.
+	head = maps.Clone(base)
+	head["g/migrations/20260102000000_var.sql"] = file(env.SQL(
+		"CREATE OR REPLACE VIEW c@on AS SELECT k FROM ${CH_DB}.pv(n = ${LIMIT})"))
+	d4, err := run(head)
+	if err != nil {
+		t.Fatalf("a placeholder of the same value: %v", err)
+	}
+	if f := fileOf(d4, "04_view/c.sql"); f.Verbatim || !strings.Contains(string(f.Content), "n = ${LIMIT}") {
+		t.Errorf("the file of c loses the placeholder: %s", f.Content)
 	}
 
 	// The argument edited by hand in the schema file, without a migration.
@@ -612,26 +655,30 @@ func TestRefreshViewArgChanged(t *testing.T) {
 	var proof *engine.ProofError
 	switch {
 	case !hides && !errors.As(err, &proof):
-		t.Errorf("%s shows the arguments, a hand edit is not refused: %v", version, err)
+		t.Errorf("the server shows the arguments, a hand edit is not refused: %v", err)
 	case hides && err != nil:
-		t.Errorf("%s hides the arguments (a known limitation), refresh fails: %v", version, err)
+		t.Errorf("the server hides the arguments (not compared), refresh fails: %v", err)
 	}
 
-	// The query of the MV changed by ALTER … MODIFY QUERY: dumped from the server.
-	altered := maps.Clone(base)
-	altered["g/migrations/20260102000000_query.sql"] = file(env.SQL(
-		"ALTER TABLE m@on MODIFY QUERY SELECT k FROM t WHERE k IN (SELECT k FROM ${CH_DB}.pv(n = 40))"))
-	d3, err := run(altered)
-	var pe *engine.ProvenanceError
-	switch {
-	case hides && (!errors.As(err, &pe) || !strings.Contains(err.Error(), "hides an argument of a parameterised view")):
-		t.Errorf("%s hides the arguments, MODIFY QUERY: %v", version, err)
-	case !hides && err != nil:
-		t.Errorf("MODIFY QUERY: %v", err)
-	case !hides:
-		i := slices.IndexFunc(d3.Files, func(f engine.DumpFile) bool { return f.Path == "05_mv/m.sql" })
-		if i < 0 || !strings.Contains(string(d3.Files[i].Content), "n = 40") {
-			t.Errorf("the file of m after MODIFY QUERY: %+v", d3.Files)
+	// The query of an MV changed by ALTER … MODIFY QUERY: dumped from the server.
+	for _, tc := range []struct{ mv, query, want string }{
+		{"m", "SELECT k FROM t WHERE k IN (SELECT k FROM ${CH_DB}.pv(n = 40))", "n = 40"},
+		{"ms", "SELECT k FROM t WHERE k IN (SELECT k FROM ${CH_DB}.ps(s = 'y'))", "s = 'y'"},
+	} {
+		altered := maps.Clone(base)
+		altered["g/migrations/20260102000000_query.sql"] = file(env.SQL(
+			"ALTER TABLE " + tc.mv + "@on MODIFY QUERY " + tc.query))
+		d3, err := run(altered)
+		var pe *engine.ProvenanceError
+		switch {
+		case hides && (!errors.As(err, &pe) || !strings.Contains(err.Error(), "hides an argument of a parameterised view")):
+			t.Errorf("%s: the server hides the arguments, MODIFY QUERY: %v", tc.mv, err)
+		case !hides && err != nil:
+			t.Errorf("%s: MODIFY QUERY: %v", tc.mv, err)
+		case !hides:
+			if f := fileOf(d3, "05_mv/"+tc.mv+".sql"); !strings.Contains(string(f.Content), tc.want) {
+				t.Errorf("the file of %s after MODIFY QUERY: %s", tc.mv, f.Content)
+			}
 		}
 	}
 }

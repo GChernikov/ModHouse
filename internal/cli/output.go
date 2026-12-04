@@ -272,6 +272,9 @@ func printDiff(w io.Writer, rep *engine.DiffReport) {
 		fprintf(w, "fires differently: %s fires on [%s] in source, on [%s] in target\n", f.View,
 			strings.Join(f.Source, ", "), strings.Join(f.Target, ", "))
 	}
+	if len(rep.HiddenViewArgs) > 0 {
+		fprintf(w, "warning: %s\n", engine.HiddenViewArgsText(rep.HiddenViewArgs))
+	}
 	fprintf(w, "%d matching, %d only in source, %d only in target, %d different, %d firing differently\n",
 		rep.Matching, len(rep.OnlySource), len(rep.OnlyTarget), len(rep.Different), len(rep.Fires))
 }
