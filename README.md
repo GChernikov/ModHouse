@@ -8,9 +8,9 @@
 
 ModHouse is an open-source, SQL-first migration tool designed specifically for ClickHouse.
 
-Turn your migrations into an up-to-date schema, preserving variable placeholders. Apply
-pending migrations to existing databases and deploy new ones without replaying migration
-history.
+Turn your migrations into an up-to-date schema, preserving their variable placeholders.
+Apply migrations to existing databases. Set up new databases directly from the current schema,
+without replaying migration history.
 
 Beyond migrations, ModHouse lets you test data transformations on real ClickHouse and
 enforce architectural boundaries within your data model. Start with SQL migrations and
