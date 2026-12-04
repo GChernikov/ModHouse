@@ -1335,6 +1335,12 @@ needed goes before them, or into v0.2.
     (from the review of the Nightly failures; to reproduce in a test first);
   - 26.11 as the latest main release, 26.10 to Nightly (CONTRIBUTING.md, "Supported
     ClickHouse versions"): a change of the matrix of its own.
+  - when every supported release is 26.11 or later (the oldest leaves by the policy of
+    CONTRIBUTING.md, "Supported ClickHouse versions"), the server hides the arguments
+    itself: the hiding in canonical DDL (`ddl.HideViewArgs`, most of `viewArgs`) can go,
+    with the cases of `TestHideViewArgs` that only a release before 26.11 needs. Nothing
+    else the server tells shortens it now: `formatQuery` hides no secret on any release,
+    and `EXPLAIN AST` shows the calls but not where they are in the text.
 
 ### v0.1 configuration of objects (before the v0.1.0 release)
 
