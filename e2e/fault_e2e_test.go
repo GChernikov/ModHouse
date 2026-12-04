@@ -193,6 +193,42 @@ func (c *contract) lockOwner() string {
 	return chtest.Strings(c.t, c.db, "SELECT comment "+newest)[0]
 }
 
+// gateSQL is a migration of table gate for holdGate: 600 blocks of one row, so that a
+// read of it with sleepEachRow(1) takes 600 s (the server limits a sleep per block).
+const gateSQL = "CREATE TABLE IF NOT EXISTS gate (n UInt64) ENGINE = Memory;\n" +
+	"INSERT INTO gate SELECT number FROM numbers(600) " +
+	"SETTINGS max_block_size = 1, min_insert_block_size_rows = 1, max_insert_block_size = 1;\n"
+
+// holdGate starts a slow read of table gate (gateSQL) and waits until it runs: while it
+// runs, TRUNCATE TABLE gate waits for the exclusive lock of the table, so a statement of
+// a run is held until the test releases it. release kills the read; TRUNCATE ends when
+// the read has stopped, within about a second (the current sleepEachRow(1)).
+func holdGate(t *testing.T, c *contract) func() {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var n uint64
+		_ = c.db.QueryRowContext(context.Background(), "SELECT sum(sleepEachRow(1)) FROM gate").Scan(&n)
+	}()
+	waitRunning(t, c.db, "sum(sleepEachRow(1)) FROM gate")
+	released := false
+	release := func() {
+		if released {
+			return
+		}
+		released = true
+		if _, err := c.db.ExecContext(context.Background(), "KILL QUERY WHERE query LIKE "+
+			"'%sum(sleepEachRow(1)) FROM gate%' AND query NOT LIKE '%KILL QUERY%' SYNC"); err != nil {
+			t.Fatal(err)
+		}
+		<-done
+	}
+	t.Cleanup(release)
+
+	return release
+}
+
 func TestFaults(t *testing.T) {
 	// A signal while a statement runs: the run stops at once, the outcome is unknown, the
 	// lock is released, a re-run completes the work.
@@ -304,14 +340,27 @@ func TestFaults(t *testing.T) {
 	// Keeper paused while a statement runs, longer than the TTL: the heartbeat is not
 	// confirmed, so the run stops before the next statement with lock_lost and writes
 	// nothing to the journal; the run after Keeper is back applies the migration once.
+	// The statement is held by a gate (holdGate) until the TTL has passed since Keeper was
+	// paused, so the outcome does not depend on how long the pause takes.
 	t.Run("keeper paused during a run", func(t *testing.T) {
-		c, command := clusterFault(t, "3s")
+		const ttl = 3 * time.Second
+		c, command := clusterFault(t, ttl.String())
+		c.write("modules/core/migrations/20260101500000_gate.sql", gateSQL)
 		c.expect(0, "", c.env.DSN, "install")
-		c.write("modules/core/migrations/20260102000000_two.sql",
-			"SELECT sleep(3), sleep(3);\nCREATE TABLE IF NOT EXISTS marker (id UInt64) ENGINE = Memory;\n")
+		c.write("modules/core/migrations/20260102000000_two.sql", "TRUNCATE TABLE gate SETTINGS lock_acquire_timeout = 60;\n"+
+			"CREATE TABLE IF NOT EXISTS marker (id UInt64) ENGINE = Memory;\n")
+		release := holdGate(t, c)
 		s := c.start("install")
-		waitRunning(t, c.db, "sleep(3), sleep(3)")
+		waitRunning(t, c.db, "TRUNCATE TABLE gate")
 		unpause := pause(t, command, "keeper")
+		// The last heartbeat confirmed was sent before the pause: after the TTL the lock
+		// has expired for the run, whatever the delay of the pause.
+		time.Sleep(ttl)
+		if n := chtest.Strings(t, c.db, "SELECT count() FROM system.processes WHERE query LIKE '%TRUNCATE TABLE gate%' "+
+			"AND query NOT LIKE '%system.processes%' AND current_database = currentDatabase()"); n[0] != "1" {
+			t.Fatal("the gate did not hold: TRUNCATE ended before the gate was released")
+		}
+		release()
 		s.wait(t, 30*time.Second, "lock_lost")
 		if n := chtest.Strings(t, c.db, "SELECT name FROM system.tables WHERE database = currentDatabase() "+
 			"AND name = 'marker'"); len(n) != 0 {
