@@ -479,6 +479,10 @@ type ProvenanceProblem struct {
 }
 
 func (p ProvenanceProblem) String() string {
+	if p.Path == "" {
+		return fmt.Sprintf("%s/%s: %s", p.Module, p.Object, p.Reason)
+	}
+
 	return fmt.Sprintf("%s/%s (%s:%d): %s", p.Module, p.Object, p.Path, p.Line, p.Reason)
 }
 

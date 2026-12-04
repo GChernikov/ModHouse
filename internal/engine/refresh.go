@@ -292,6 +292,35 @@ type provenance struct {
 	placed map[string][]string
 }
 
+// fromSchemaFile reports whether the object is as a schema file created it: no
+// migration created it again, altered, renamed or exchanged it.
+func (pv *provenance) fromSchemaFile(name string) bool {
+	o := pv.origins[name]
+
+	return o != nil && o.Full && !o.Renamed && len(o.Changes) == 0 && pv.scripts[o.Definition.Script].Schema
+}
+
+// hiddenViewArg records an object dumped from the server whose DDL shows an argument of
+// a parameterised view hidden (26.11+): its file would pass '[HIDDEN]' to the view, which
+// a String parameter takes as a value, so no proof fails on it. The problem is at the
+// statement that changed its definition last, without a place when no statement of the
+// history defined it.
+func (pv *provenance) hiddenViewArg(module, name string) {
+	p := ProvenanceProblem{
+		Module: module, Object: name,
+		Reason: "the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: " +
+			"define it with a full CREATE in a migration, not an ALTER of its query",
+	}
+	if o := pv.origins[name]; o != nil {
+		l := o.Definition
+		if n := len(o.Altered); n > 0 {
+			l = o.Altered[n-1]
+		}
+		p.Path, p.Line = pv.scripts[l.Script].Path, l.Line
+	}
+	pv.problems = append(pv.problems, p)
+}
+
 // fromHistory returns the file and the schema.lock entry of a changed object from its
 // history (docs/DESIGN.md, "Schema refresh"); entry is its canonical DDL (LockDDL):
 //

@@ -362,8 +362,9 @@ func (noSet) Check(c *Context) []Violation {
 
 // hiddenSecret: no '[HIDDEN]' in a string literal of a CREATE or an ALTER. The server never
 // shows a password or another secret (a Kafka SASL password, credentials in a URL, s3
-// keys, …: which ones depends on the release); a dump writes what it shows and lists the
-// line (docs/DESIGN.md, "Schema refresh"): the author writes the placeholder there.
+// keys, …: which ones depends on the release), nor from 26.11 the value of an argument of a
+// parameterised view; a dump writes what it shows and lists the line (docs/DESIGN.md,
+// "Schema refresh"): the author writes the placeholder, or the argument, there.
 type hiddenSecret struct{}
 
 func (hiddenSecret) Name() string { return "hidden_secret" }
@@ -381,8 +382,9 @@ func (hiddenSecret) Check(c *Context) []Violation {
 						strings.Contains(sqlfile.Unquote(t.Text), "[HIDDEN]") {
 						out = append(out, Violation{
 							Module: m.Name, Path: f.Path, Line: t.Line,
-							Message: "'[HIDDEN]' is what the server shows instead of a secret, not the secret: " +
-								"write its placeholder (e.g. PASSWORD '${CLICKHOUSE_PASSWORD}')",
+							Message: "'[HIDDEN]' is what the server shows instead of a secret or of an argument " +
+								"of a parameterised view, not the value: write the placeholder of the secret " +
+								"(e.g. PASSWORD '${CLICKHOUSE_PASSWORD}') or the argument",
 						})
 					}
 				}

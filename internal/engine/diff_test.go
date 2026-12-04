@@ -3,6 +3,8 @@ package engine
 import (
 	"reflect"
 	"testing"
+
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // TestDiffFires: a view of both databases that fires on other tables differs, in any
@@ -18,5 +20,19 @@ func TestDiffFires(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+}
+
+// An object dumped from the server with an argument of a parameterised view hidden is
+// refused also when no statement of the history defined it: a String parameter takes
+// '[HIDDEN]' as a value, so no proof would fail on its file.
+func TestHiddenViewArgWithoutOrigin(t *testing.T) {
+	pv := &provenance{origins: map[string]*sqlfile.Origin{}}
+	pv.hiddenViewArg("g", "c")
+	if len(pv.problems) != 1 {
+		t.Fatalf("problems: %+v", pv.problems)
+	}
+	if got := pv.problems[0].String(); got != "g/c: "+pv.problems[0].Reason {
+		t.Errorf("problem without a statement: %s", got)
 	}
 }

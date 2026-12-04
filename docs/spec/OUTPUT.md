@@ -134,6 +134,7 @@ result; both are listed in `messages`. It never changes the exit code.
 | `probe_insert_failed` | the graph probe cannot insert into a table: not probed |
 | `probe_no_views_log` | the server keeps no `system.query_views_log` |
 | `probe_refresh_unfinished` | the first refresh of a view did not finish: not proven |
+| `probe_reads_skipped` | the reads of a view are not probed: the server hides an argument of a parameterised view it calls, and the probe has no value of the right type for it, or its `SELECT` fails with that value (26.11+) |
 | `replica_inactive` | an inactive replica of a `Replicated` database: the run does not wait for it, it applies the log of the database when it is back |
 | `engine_not_replicated` | the SQL of the run creates tables of an engine that does not replicate in a `Replicated` database: each replica keeps its own data |
 | `applied_newer_than_files` | an applied version without a file, newer than every file (a result of `plan`, `install`, `status`) |

@@ -26,6 +26,8 @@ type Conn interface {
 type Table struct {
 	Name   string
 	Engine string
+	// Parameterized: a parameterised view (system.tables.parameterized_view_parameters).
+	Parameterized bool
 }
 
 // CurrentDatabase returns the database of the connection.
@@ -42,7 +44,7 @@ func CurrentDatabase(ctx context.Context, c Conn) (string, error) {
 // and names starting with "." (the .inner tables of materialized views, whose names
 // depend on UUIDs) are skipped.
 func Tables(ctx context.Context, c Conn) ([]Table, error) {
-	rows, err := c.QueryContext(ctx, `SELECT name, engine
+	rows, err := c.QueryContext(ctx, `SELECT name, engine, notEmpty(parameterized_view_parameters)
 FROM system.tables
 WHERE database = currentDatabase() AND NOT is_temporary AND NOT startsWith(name, '.')
 ORDER BY name`)
@@ -53,7 +55,7 @@ ORDER BY name`)
 	var out []Table
 	for rows.Next() {
 		var t Table
-		if err := rows.Scan(&t.Name, &t.Engine); err != nil {
+		if err := rows.Scan(&t.Name, &t.Engine, &t.Parameterized); err != nil {
 			return nil, fmt.Errorf("list tables: %w", err)
 		}
 		out = append(out, t)

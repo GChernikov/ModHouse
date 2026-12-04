@@ -42,6 +42,9 @@ type Canonicalizer struct {
 	Conn    Conn
 	DB      string
 	Objects map[string]bool
+	// Parameterized are the parameterised views of the database: Canonical hides the
+	// values of the arguments of their calls, as 26.11+ shows them (HideViewArgs).
+	Parameterized map[string]bool
 }
 
 // NewCanonicalizer reads the current database of c and its objects. The DDL is
@@ -56,12 +59,17 @@ func NewCanonicalizer(ctx context.Context, c, formatter Conn) (*Canonicalizer, e
 	if err != nil {
 		return nil, err
 	}
-	k := &Canonicalizer{Conn: formatter, DB: db, Objects: make(map[string]bool, len(tables))}
+	k := &Canonicalizer{
+		Conn: formatter, DB: db, Objects: make(map[string]bool, len(tables)), Parameterized: make(map[string]bool),
+	}
 	if k.Conn == nil {
 		k.Conn = c
 	}
 	for _, t := range tables {
 		k.Objects[t.Name] = true
+		if t.Parameterized {
+			k.Parameterized[t.Name] = true
+		}
 	}
 
 	return k, nil
@@ -69,18 +77,22 @@ func NewCanonicalizer(ctx context.Context, c, formatter Conn) (*Canonicalizer, e
 
 // Canonical returns the canonical DDL of ddl: formatted on one line, normalised, and
 // formatted again when Normalise wrote a name in backquotes (the server decides which
-// names it quotes, a per-release keyword list).
+// names it quotes, a per-release keyword list); the value of every argument of a call of
+// a parameterised view of the database is '[HIDDEN]' on every release, as 26.11+ shows
+// it (HideViewArgs): no comparison sees it, whatever the server shows.
 func (k *Canonicalizer) Canonical(ctx context.Context, ddl string) (string, error) {
 	f, err := formatLine(ctx, k.Conn, ddl)
 	if err != nil {
 		return "", err
 	}
 	n, quoted := Normalise(f, k.DB, k.Objects)
-	if !quoted {
-		return n, nil
+	if quoted {
+		if n, err = formatLine(ctx, k.Conn, n); err != nil {
+			return "", err
+		}
 	}
 
-	return formatLine(ctx, k.Conn, n)
+	return HideViewArgs(n, k.DB, k.Parameterized), nil
 }
 
 // LineDiff is LineDiff of two DDLs of this database formatted for a person (Format);
@@ -124,6 +136,13 @@ func (k *Canonicalizer) Same(ctx context.Context, a, b string) (bool, error) {
 	}
 
 	return astA == astB, nil
+}
+
+// HidesViewArgs reports whether ddl shows an argument of a call of a parameterised view
+// of the database hidden: every canonical DDL of an object that passes one, and the DDL
+// of 26.11+.
+func (k *Canonicalizer) HidesViewArgs(ddl string) bool {
+	return hidesViewArg(ddl, k.DB, k.Parameterized)
 }
 
 // hidden is what the server shows instead of a secret, in a literal or as all of it.

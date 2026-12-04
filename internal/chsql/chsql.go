@@ -32,6 +32,16 @@ func Unavailable(err error) bool {
 	return Is(err, AllConnectionTriesFailed) || Is(err, KeeperException)
 }
 
+// Refused reports whether err is the server refusing a query: an exception of the
+// server, not a failure to run it (the connection, the context done, a timeout or a
+// cancel, another server or Keeper unreachable: Unavailable).
+func Refused(ctx context.Context, err error) bool {
+	var ex *clickhouse.Exception
+
+	return ctx.Err() == nil && errors.As(err, &ex) && !Unavailable(err) &&
+		ex.Code != TimeoutExceeded && ex.Code != QueryWasCancelled
+}
+
 // Exception returns the server exception of err when its code is code.
 func Exception(err error, code int32) (*clickhouse.Exception, bool) {
 	var ex *clickhouse.Exception

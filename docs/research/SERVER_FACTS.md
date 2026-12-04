@@ -1371,37 +1371,48 @@ Read in the source on 2026-11-08; each one was a part of stage H10, which probed
 | A5 | **`data_type_default_nullable` applied by `CREATE` but not by `ALTER ADD / MODIFY COLUMN` before 26.10** (#124597): on 25.5–26.9 with that setting, migrations replayed and a fresh install give different types, and `check consistency` reports a false difference. Before 26.6 (#97572) `NOT NULL` columns became Nullable under `ON CLUSTER` or in a Replicated database. Contradicts DESIGN "what `CREATE` does is the environment's (the same on every install)" | `CHANGELOG.md:42` (*checked*), `:4089` | H10: reproduced on 26.8, named a server fact by `check consistency` |
 | A6 | **An MV dropped and created again under the same name may lose its source edge on 25.5.** The edge source → MV is kept by **name** (`DatabaseCatalog.cpp:1190`, the UUID cleared in `DDLDependencyVisitor.cpp:192-195`): a late shutdown of the old MV dropped without `SYNC` can remove the edge of the new one. Matches bug #86413 ("an MV might not work if it was created, dropped and created again with the same name"), fixed in 25.9 and backported to 25.6.10, 25.7.6, 25.8.2 — no 25.5 backport in the changelogs of this repository (they stop at 25.5.9). Likely cause of "An MV that loses its source edge on an upgrade path" (2026-11-07); related: #98779 and #105029 (26.5) | `docs/changelogs/v25.6.10.16-stable.md`, `v25.8.2.29-lts.md`, `v25.9.2.1-stable.md`; a repro on 25.5 vs 25.8.2+ settles it | H10: reproduced under load (corpus, 25.5.11); every DROP is synchronous |
 
-### Numeric arguments masked in refreshable view metadata (2026-12-02)
+### Arguments of parameterised views hidden (26.11+)
 
-ClickHouse head `26.12.1.1370` prints a plain numeric argument to a parameterized
-view as `'[HIDDEN]'` in both `SHOW CREATE TABLE` and `system.tables.as_select` when
-`format_display_secrets_in_show_and_select = 0`. The view refresh on the live server
-succeeds. Describing the SELECT copied from the metadata fails with code 457 for
-`UInt64` because the copied argument is a string. The same ModHouse tests pass on
-`26.10.3.7`.
+Probed on 2026-12-02 on head `26.12.1.1370` and on 2026-12-03 on `26.10.3.7`,
+`26.11.8.18` and head; ModHouse handles it since then (docs/spec/SCHEMA_REFRESH.md).
+26.11 hides the value of every argument of a call of a parameterised view in the text it
+shows, with `format_display_secrets_in_show_and_select = 0`: `pv(n = 10)` becomes
+`pv(n = '[HIDDEN]')`. A side effect of ClickHouse #128391: the call looks like an unknown
+table function, whose arguments may be secrets. No setting turns it off but the path of
+secrets (the server setting `display_secrets_in_show_and_select`, the grant, and the query
+setting). 26.10 shows the values.
 
-Run this in a disposable database with ClickHouse `26.12.1.1370`.
+- **Where:** `SHOW CREATE`, `system.tables.create_table_query` and `as_select`,
+  `system.query_log.query` (of the `CREATE` itself too), the text of a server error, and
+  `EXPLAIN AST` (`Literal '[HIDDEN]'`). Not `formatQuery`, which prints the arguments
+  as given. The server keeps the values: a refresh and a query work.
+- **Which calls:** in a view, a materialized view (in a subquery too) and a refreshable
+  view; a number, a string, a negative number and an expression alike, each argument as
+  one literal (`pe(n = (2 + 3))` on 26.10, `pe(n = '[HIDDEN]')` on 26.11). Not the
+  arguments of a known table function (`numbers(10)`). A parameter a view passes on
+  (`p1(n = {m:UInt64})`) is hidden too: the text of the view then shows no parameter.
+- **The parameters:** `system.tables.parameterized_view_parameters`
+  (`Array(Tuple(name String, type String))`, e.g. `[('n','UInt64'), ('dt','Date')]`)
+  names them with their types on 25.5, 26.3, 26.10 and 26.11 alike, a view that passes a
+  parameter on included; 26.11 does not hide it.
+- **What a query reads did not depend on the values in the cases checked** (not a
+  fact of the server for every query: GUESSES K23): a view refuses a parameter of
+  type `Identifier` ("Both table name and UUID are empty"); `merge(db, {re:String})`
+  logs only `_table_function.merge` in `query_log.tables` whatever the value. A
+  `DESCRIBE` with `defaultValueOfTypeName('<type>')` for each argument logs the tables
+  of the real values (`UInt64`, `String`, `Date`, `Array(UInt64)`); no single value
+  without a type fits every type (`NULL`, `0`, `''`, `[]` each fail for some). A
+  default the query cannot take fails it: `intDiv(10, {n:UInt64})` with 0, "Division by
+  zero". (`dictGet` with a dictionary named by a parameter is refused by modhouse
+  anyway: a computed name.)
 
-```sql
-CREATE TABLE rmv_repro_src (k UInt64) ENGINE = MergeTree ORDER BY k;
-CREATE TABLE rmv_repro_out (k UInt64) ENGINE = MergeTree ORDER BY k;
-CREATE VIEW rmv_repro_param AS SELECT k FROM rmv_repro_src WHERE k < {n:UInt64};
-CREATE MATERIALIZED VIEW rmv_repro_view
-REFRESH EVERY 1 HOUR TO rmv_repro_out AS SELECT k FROM rmv_repro_param(n = 10);
+- **A `String` parameter takes `'[HIDDEN]'` as a value:** `CREATE VIEW c AS SELECT k
+  FROM pv(s = '[HIDDEN]')` succeeds on 26.11 (checked 2026-12-04): a file dumped with a
+  hidden argument can install, and only the history tells its value.
 
-SYSTEM WAIT VIEW rmv_repro_view;
-DESCRIBE (SELECT k FROM rmv_repro_param(n = 10));
-
-SELECT as_select FROM system.tables
-WHERE database = currentDatabase() AND name = 'rmv_repro_view'
-SETTINGS format_display_secrets_in_show_and_select = 0;
-SHOW CREATE TABLE rmv_repro_view SETTINGS format_display_secrets_in_show_and_select = 0;
-```
-
-Both metadata queries print `n = '[HIDDEN]'`. The graph probe describes the
-recorded SELECT using that value, so `schema refresh` cannot build a graph for the
-view on this version. `TestGraphBareParameterisedViewInRMV` and the cross-version
-lock test exercise this path with secret display disabled.
+Before the fix, the `DESCRIBE` of a view copied from `as_select` failed (code 457 for
+`UInt64`, 72 for `Float64`), so `schema refresh` failed for an MV over a parameterised
+view, and a lock written on 26.10 (`pv(n = 10)`) did not match 26.11.
 
 ## 8. Not verified
 

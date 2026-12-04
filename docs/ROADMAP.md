@@ -1299,6 +1299,49 @@ needed goes before them, or into v0.2.
       the clusters is next checked by the ci-full that ends CF.
   - Each step is a commit after a green ci-local; ci-full green at the end (the adoption rehearsal: stage 10).
 
+- **26.11: the arguments of parameterised views hidden (2026-12-04).** Nightly on head
+  failed: 26.11 shows `pv(n = 10)` as `pv(n = '[HIDDEN]')`, with no setting of its own to
+  turn it off (SERVER_FACTS, "Arguments of parameterised views hidden"), so the reads probe of
+  `schema refresh` failed on an MV over a parameterised view. Done: the parameters come
+  from `system.tables.parameterized_view_parameters` (not the text of the view, which
+  hides a parameter a view passes on); the probe gives a hidden argument the default
+  value of its type and skips a view whose `SELECT` fails with it; the lock writes every
+  argument of a parameterised view hidden on every release (the value lives in the
+  schema file, and an entry no longer depends on the release that wrote it, nor goes
+  stale when an argument changes); `hidden_secret` names the argument; 26.11 in Nightly with a
+  cross-version set of its own (25.5, 26.10, 26.11). From the review of the pull request:
+  an object that calls a parameterised view is unchanged only if no migration touched it
+  (a migration changing an argument kept the old file: refresh failed on 26.10, kept a
+  stale file on 26.11); an object dumped from a server that hides an argument is refused
+  (`ALTER … MODIFY QUERY`: the file would pass `'[HIDDEN]'`); a skipped reads probe is
+  the warning `probe_reads_skipped`. From the second review (decided 2026-12-04): a
+  value the server hides is left out of every comparison, as a password, with no
+  comparison of the statements that defined the object (a branch that compared them was
+  set aside); canonical DDL hides the arguments on every release, so every comparison
+  is the same on every release and the main matrix tests the path of 26.11 (on 25.5 to
+  26.10 `diff`, `check consistency` and the proof of `schema refresh` no longer see a
+  changed argument; warnings that list such objects were set aside: they would show on
+  every run); generation keeps what is known: a file dumped with a hidden argument is
+  refused also with no statement to name (a `String` parameter takes `'[HIDDEN]'`),
+  a dumped `'[HIDDEN]'` is refused by rule `hidden_secret`; the reads probe skips a view only when
+  the server refuses its `SELECT`, not on a lost connection, a timeout or a done
+  context. Left:
+  - probe the parameterised views themselves with default values (they are skipped, as
+    before);
+  - a call of a parameterised view of another database keeps its arguments in the lock:
+    a lock written on 26.10 does not match 26.11 there;
+  - `adopt.previous` checks the lock after the migrations it runs: whether a check that
+    cannot succeed is known before them, and whether a re-run continues from the journal
+    (from the review of the Nightly failures; to reproduce in a test first);
+  - 26.11 as the latest main release, 26.10 to Nightly (CONTRIBUTING.md, "Supported
+    ClickHouse versions"): a change of the matrix of its own.
+  - when every supported release is 26.11 or later (the oldest leaves by the policy of
+    CONTRIBUTING.md, "Supported ClickHouse versions"), the server hides the arguments
+    itself: the hiding in canonical DDL (`ddl.HideViewArgs`, most of `viewArgs`) can go,
+    with the cases of `TestHideViewArgs` that only a release before 26.11 needs. Nothing
+    else the server tells shortens it now: `formatQuery` hides no secret on any release,
+    and `EXPLAIN AST` shows the calls but not where they are in the text.
+
 ### v0.1 configuration of objects (before the v0.1.0 release)
 
 Decided 2026-11-27 after several iterations of review: what ModHouse knows of an object

@@ -147,6 +147,11 @@ the resulting objects. If the proof fails, no generated files are written.
 `modhouse check` independently verifies that applying branch migrations to the base
 schema reproduces the committed schema.
 
+Both compare the canonical DDL of the objects and the facts the server reports. Values
+the server hides, such as passwords, and the arguments of parameterised views, which
+ClickHouse 26.11 hides, are left out of the comparison on every release; the generated
+files still take them from your migrations.
+
 ## Your data model in Git
 
 The migrations and current schema live alongside project configuration and optional tests.

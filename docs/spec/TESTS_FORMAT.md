@@ -333,6 +333,9 @@ the same text whatever version printed the input), then normalised on its tokens
 5. `PASSWORD '…'` → `PASSWORD '[HIDDEN]'`, as the server shows it.
 6. `DEFINER = <user> SQL SECURITY DEFINER` removed: ClickHouse adds it (to materialized
    views, 25.3+) with the creating user, which differs between environments.
+7. The value of every argument of a call of a parameterised view of the database
+   (`system.tables.parameterized_view_parameters`) → `'[HIDDEN]'`, on every release:
+   26.11+ shows no other text (`pv(n = '[HIDDEN]')`), so no comparison sees the value.
 
 The result is valid SQL and the normalisation is idempotent, also after another
 `formatQuery`. `diff` formats both databases with the source server. Two canonical
@@ -340,6 +343,9 @@ texts are equal when they are equal, or when they differ only in parentheses and
 `EXPLAIN AST` of both on the comparing server is equal. A difference is shown as a line
 diff of the two canonical texts formatted for a person (`formatQuery`, multi-line).
 `schema.lock` entries written before 0.1 are multi-line; comparing formats them again.
+
+A string literal with `[HIDDEN]` matches a literal equal to it with each `[HIDDEN]` as
+any text: a secret one release shows and another hides.
 
 ## check consistency
 

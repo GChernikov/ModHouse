@@ -10,13 +10,13 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -97,13 +97,12 @@ func (p *Probes) flushLogs(ctx context.Context) error {
 
 const flushLogsQuery = "SYSTEM FLUSH LOGS query_log, query_views_log"
 
-// queryParam is a parameter of a parameterised view: {name:Type}.
-var queryParam = regexp.MustCompile(`\{\w+:[^{}]+\}`)
-
 // Reads runs DESCRIBE (SELECT …) of every view and materialized view and compares the
 // tables the server logs for it (the transitive set, system.query_log.tables) with the
 // references of the graph: a table the server reads and the scan does not reach is a
-// problem. Parameterised views are not probed (their SELECT needs values).
+// problem. Parameterised views are not probed (their SELECT needs values). A hidden
+// argument of a parameterised view (26.11+) is given the default value of its type
+// (Graph.WithViewArgValues); a view whose SELECT fails with it is not probed.
 func (p *Probes) Reads(ctx context.Context) ([]Problem, error) {
 	m, err := newMarker()
 	if err != nil {
@@ -112,17 +111,8 @@ func (p *Probes) Reads(ctx context.Context) ([]Problem, error) {
 	var out []Problem
 	probed := 0
 	for _, name := range p.Graph.Names() {
-		o := p.Graph.Objects[name]
-		var q string
-		switch {
-		case p.Opaque[name] || len(o.Refusals) > 0:
-			continue // the scan cannot see all its references; refused or declared
-		case o.Engine == engineView && !queryParam.MatchString(o.Select):
-			// every column of the view
-			q = "DESCRIBE (SELECT * FROM " + sqlfile.QuoteName(name) + ")" //nolint:unqueryvet // see above
-		case o.Engine == engineMV && o.Select != "":
-			q = "DESCRIBE (" + o.Select + ")"
-		default:
+		q, valued, ok := p.readsQuery(ctx, name)
+		if !ok {
 			continue
 		}
 		// The analyzer logs the tables of the views a query reads (the old one only the
@@ -131,7 +121,16 @@ func (p *Probes) Reads(ctx context.Context) ([]Problem, error) {
 		if err != nil {
 			err = p.describe(m.settings(ctx, name, nil), q)
 		}
-		if err != nil {
+		switch {
+		case err != nil && !chsql.Refused(ctx, err):
+			return nil, fmt.Errorf("graph probe of %s: %w", name, err)
+		case err != nil && valued:
+			errcode.Warning(ctx, p.log(), "probe_reads_skipped",
+				"graph probe: the SELECT of the view fails with the default values given to the arguments the "+
+					"server hides; its reads are not confirmed", "view", name, "error", serverMessage(err))
+
+			continue
+		case err != nil:
 			out = append(out, Problem{Object: name, Text: "DESCRIBE of its SELECT fails: " + serverMessage(err)})
 
 			continue
@@ -150,6 +149,33 @@ func (p *Probes) Reads(ctx context.Context) ([]Problem, error) {
 		return nil, err
 	}
 	return append(out, p.confirmReads(logged, functions)...), nil
+}
+
+// readsQuery returns the DESCRIBE of Reads for an object and whether it gives default
+// values to hidden arguments of parameterised views; false when the object is not
+// probed.
+func (p *Probes) readsQuery(ctx context.Context, name string) (string, bool, bool) {
+	o := p.Graph.Objects[name]
+	switch {
+	case p.Opaque[name] || len(o.Refusals) > 0:
+		return "", false, false // the scan cannot see all its references; refused or declared
+	case o.Engine == engineView && len(o.Params) == 0:
+		// every column of the view
+		return "DESCRIBE (SELECT * FROM " + sqlfile.QuoteName(name) + ")", false, true //nolint:unqueryvet // see above
+	case o.Engine == engineMV && o.Select != "":
+		sel, known := p.Graph.WithViewArgValues(o.Select)
+		if !known {
+			errcode.Warning(ctx, p.log(), "probe_reads_skipped",
+				"graph probe: the view calls a parameterised view whose hidden argument has no known type "+
+					"(a view of another database); its reads are not confirmed", "view", name)
+
+			return "", false, false
+		}
+
+		return "DESCRIBE (" + sel + ")", sel != o.Select, true
+	default:
+		return "", false, false
+	}
 }
 
 // confirmReads confirms the references of every described view to the tables the server

@@ -56,7 +56,10 @@ install of the `schema/` of the branch. Both are built in scratch databases on t
 ClickHouse you configure, with its release, topology and values of the variables, and
 compared object by object: the canonical DDL, objects found on one side only, the
 tables each view fires on. `schema refresh` proves what it writes; `check` proves it
-again on the pull request.
+again on the pull request. A value the server hides is left out of the comparison: a
+password, and the arguments of the calls of parameterised views, which ClickHouse 26.11
+hides (left out on every release). `schema refresh` still writes those values
+from the migrations, never the server's `'[HIDDEN]'`.
 
 This is the equivalence of schemas, not of data: the scratch databases hold no data,
 so the proof says nothing about the rows a backfill writes, the offsets of a stream or

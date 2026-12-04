@@ -220,7 +220,7 @@ func TestWorkflowMatrix(t *testing.T) {
 			race++
 		}
 	}
-	if race != 1 || !nightly.Cross.Include[2].Optional {
+	if race != 1 || nightly.Cross.Include[2].Optional || !nightly.Cross.Include[3].Optional {
 		t.Fatalf("full: %d jobs with -race, cross %+v", race, nightly.Cross.Include)
 	}
 	if _, err := WorkflowMatrix("weekly"); err == nil {

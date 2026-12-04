@@ -70,6 +70,7 @@ var warnings = map[string]bool{
 	"probe_insert_failed":      true, // a table the graph probe cannot insert into
 	"probe_no_views_log":       true, // the server keeps no system.query_views_log
 	"probe_refresh_unfinished": true, // a refreshable view the probe could not prove
+	"probe_reads_skipped":      true, // a view whose reads the probe cannot describe (hidden arguments)
 	"replica_inactive":         true, // an inactive replica of a Replicated database, not waited for
 	"engine_not_replicated":    true, // tables of an engine that does not replicate, in a Replicated database
 	// Facts of a result, not of the log.

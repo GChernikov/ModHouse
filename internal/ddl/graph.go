@@ -25,6 +25,9 @@ type Object struct {
 	Engine string
 	// Create is create_table_query (read settings pinned); Select its as_select.
 	Create, Select string
+	// Params are the parameters of a parameterised view, name to type
+	// (system.tables.parameterized_view_parameters).
+	Params map[string]string
 	// Refs are the references to objects of the database (self-references dropped),
 	// one per target and kind, in the order of the DDL. The table an MV fires on is
 	// RefFiresOn instead of RefSelect.
@@ -168,7 +171,9 @@ WHERE database = 'system' AND table = 'tables' AND name = 'target_table'`).Scan(
 	}
 	rows, err := c.QueryContext(readContext(ctx), `SELECT name, engine, create_table_query, as_select,
     arrayFilter((n, d) -> d = database, dependencies_table, dependencies_database),
-    arrayFilter((n, d) -> d = database, loading_dependencies_table, loading_dependencies_database), `+target+`
+    arrayFilter((n, d) -> d = database, loading_dependencies_table, loading_dependencies_database), `+target+`,
+    arrayMap(p -> tupleElement(p, 1), parameterized_view_parameters),
+    arrayMap(p -> tupleElement(p, 2), parameterized_view_parameters)
 FROM system.tables
 WHERE database = currentDatabase() AND NOT is_temporary AND NOT startsWith(name, '.')
 ORDER BY name`)
@@ -180,9 +185,16 @@ ORDER BY name`)
 	dependents := make(map[string][]string)
 	for rows.Next() {
 		o := &Object{}
-		var deps []string
-		if err := rows.Scan(&o.Name, &o.Engine, &o.Create, &o.Select, &deps, &o.Loading, &o.Target); err != nil {
+		var deps, params, types []string
+		if err := rows.Scan(&o.Name, &o.Engine, &o.Create, &o.Select, &deps, &o.Loading, &o.Target,
+			&params, &types); err != nil {
 			return nil, fmt.Errorf("read graph: %w", err)
+		}
+		for i, p := range params {
+			if o.Params == nil {
+				o.Params = make(map[string]string, len(params))
+			}
+			o.Params[p] = types[i]
 		}
 		g.Objects[o.Name] = o
 		dependents[o.Name] = deps

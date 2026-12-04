@@ -20,8 +20,9 @@ var (
 	// first user (25.5), the LTS releases and the latest stable.
 	prVersions = []string{"25.5", "26.3", "26.8", "26.10"}
 	// nightlyVersions are added to the group full every night: the other releases still
-	// supported, and head as an early warning (its failures do not fail the run).
-	nightlyVersions = []string{"25.8", "26.9", "head"}
+	// supported, the stable release newer than the latest of prVersions, and head as an
+	// early warning (its failures do not fail the run).
+	nightlyVersions = []string{"25.8", "26.9", "26.11", "head"}
 	topologies      = []string{topoCluster, topoSingle}
 	// serverConfigs: the suite on servers whose settings and default profile differ from
 	// the defaults (docker/odd, docker/eager).
@@ -46,8 +47,9 @@ var (
 		{Version: "26.10", Topology: topoReplicated},
 		{Version: "25.5", Topology: topoReplicated},
 	}
-	// nightlyCross are the sets of releases of the nightly cross-version test.
-	nightlyCross = [][]string{{"25.5", "25.8", "26.9"}, {"25.5", "26.10", "head"}}
+	// nightlyCross are the sets of releases of the nightly cross-version test; a set with
+	// head is optional, so the newest stable release has a set of its own.
+	nightlyCross = [][]string{{"25.5", "25.8", "26.9"}, {"25.5", "26.10", "26.11"}, {"25.5", "26.10", "head"}}
 )
 
 // shardedVersions run their plain cluster environment on two shards of two replicas

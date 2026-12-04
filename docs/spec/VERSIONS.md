@@ -18,6 +18,7 @@ A test keeps this table equal to the list in the code (`server.Tested`).
 | 26.8 | current LTS; default of `make up` and of the example | group `full`; the example and cross-version on every pull request |
 | 26.10 | latest stable (an exact tag, never `latest`) | every group |
 | 25.5 | oldest supported release, still run in production (unsupported upstream) | groups `commit` and `full` |
+| 26.11 | stable, newer than the latest main release | nightly, and its own cross-version set (25.5, 26.10, 26.11) |
 | 26.9 | stable, still supported upstream | nightly (`.github/workflows/nightly.yml`) |
 | 25.8 | previous LTS, out of upstream support, still common in production | nightly |
 | `head` | early warning | nightly, failures do not fail the run |
