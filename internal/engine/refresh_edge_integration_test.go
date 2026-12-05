@@ -3,6 +3,7 @@
 package engine_test
 
 import (
+	"bytes"
 	"database/sql"
 	"maps"
 	"regexp"
@@ -14,10 +15,11 @@ import (
 	"github.com/gchernikov/modhouse/internal/engine"
 )
 
-// TestRefreshParametrisationEdges: the follow-up cases of the parametrisation of an
-// object whose values do not change. Each case: a base (schema files and their lock),
-// one migration, a refresh with the values of run; the file must hold want and not
-// unwanted, and a fresh install of the result with the values of alt must equal the
+// TestRefreshParametrisationEdges: the parametrisation of an object whose values do not
+// change. Each case: a base (schema files and their lock), one migration (refreshed
+// first as draft when set, then edited), a refresh with the values of run; the file
+// must hold want and not unwanted; a second refresh on top of the result keeps every
+// file verbatim; and a fresh install of the result with the values of alt must equal the
 // upgrade of the base with them.
 func TestRefreshParametrisationEdges(t *testing.T) {
 	t.Parallel()
@@ -25,22 +27,36 @@ func TestRefreshParametrisationEdges(t *testing.T) {
 	if env.IsCluster() || env.IsReplicated() {
 		t.Skip("single only")
 	}
-	run := engine.Vars{"A": "x", "B": "x", "N": "30", "PW2": "modhouse", "CH_PASSWORD": "modhouse"}
-	alt := engine.Vars{"A": "y", "B": "z", "N": "60", "PW2": "modhouse", "CH_PASSWORD": "modhouse"}
+	run := engine.Vars{"A": "x", "B": "x", "N": "30", "M": "30", "PW2": "modhouse", "CH_PASSWORD": "modhouse"}
+	alt := engine.Vars{"A": "y", "B": "z", "N": "60", "M": "90", "PW2": "modhouse", "CH_PASSWORD": "modhouse"}
 	type edge struct {
-		name, object   string
-		schema         string
-		other          map[string]string // schema files of other objects, by name
-		migration      string
-		want, unwanted []string
-		verbatim       bool
+		name, object     string
+		schema           string
+		other            map[string]string // schema files of other objects, by name
+		draft, migration string
+		want, unwanted   []string
+		verbatim         bool
 	}
+	dict := func(password, def string) string {
+		return "CREATE DICTIONARY IF NOT EXISTS d (id UInt64, s String DEFAULT '" + def + "') PRIMARY KEY id " +
+			"SOURCE(CLICKHOUSE(USER 'default' PASSWORD '" + password + "' QUERY 'SELECT 1 AS id, ''a'' AS s')) " +
+			"LIFETIME(0) LAYOUT(FLAT())"
+	}
+	ttl := func(n, m string) string {
+		return "CREATE TABLE IF NOT EXISTS t (id UInt64, d Date TTL d + INTERVAL " + n + " DAY, e Date TTL e + INTERVAL " +
+			m + " DAY) ENGINE = MergeTree ORDER BY id"
+	}
+	column := func(def string) string {
+		return "CREATE TABLE IF NOT EXISTS t (id UInt64, c String DEFAULT '" + def + "') ENGINE = MergeTree ORDER BY id"
+	}
+	redefine := func(kind, create string) string { return "DROP " + kind + " IF EXISTS t SYNC;\n" + create }
+	redefineDict := func(create string) string { return "DROP DICTIONARY IF EXISTS d;\n" + create }
 	// An ALTER that replaces a placeholder with a literal of the same value (MODIFY
-	// COLUMN, COMMENT, SETTING) keeps the old file: a limitation (SCHEMA_REFRESH.md, "An
-	// unchanged object"), not a case here.
+	// COLUMN, COMMENT, SETTING) keeps the old file: a limitation (SCHEMA_REFRESH.md), not a
+	// case here.
 	cases := []edge{{
 		name: "ADD COLUMN IF NOT EXISTS of an existing column", object: "t",
-		schema:    "CREATE TABLE IF NOT EXISTS t (id UInt64, c String DEFAULT '${A}') ENGINE = MergeTree ORDER BY id",
+		schema:    column("${A}"),
 		migration: "ALTER TABLE t ADD COLUMN IF NOT EXISTS c String DEFAULT '${B}'",
 		want:      []string{"DEFAULT '${A}'"}, unwanted: []string{"${B}"}, verbatim: true,
 	}, {
@@ -53,19 +69,51 @@ func TestRefreshParametrisationEdges(t *testing.T) {
 		migration: "DETACH TABLE mv;\nATTACH TABLE mv",
 		want:      []string{"'${A}'"}, verbatim: true,
 	}, {
-		name: "dictionary redefined with another password placeholder", object: "d",
-		schema: "CREATE DICTIONARY IF NOT EXISTS d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
-			"PASSWORD '${CH_PASSWORD}' QUERY 'SELECT 1 AS id')) LIFETIME(0) LAYOUT(FLAT())",
-		migration: "DROP DICTIONARY IF EXISTS d;\nCREATE DICTIONARY IF NOT EXISTS d (id UInt64) PRIMARY KEY id " +
-			"SOURCE(CLICKHOUSE(USER 'default' PASSWORD '${PW2}' QUERY 'SELECT 1 AS id')) LIFETIME(0) LAYOUT(FLAT())",
-		want: []string{"PASSWORD '${PW2}'"}, unwanted: []string{"${CH_PASSWORD}"},
+		name: "CREATE IF NOT EXISTS of an existing object", object: "t",
+		schema:    column("${A}"),
+		migration: column("${B}"),
+		want:      []string{"DEFAULT '${A}'"}, unwanted: []string{"${B}"}, verbatim: true,
 	}, {
-		name: "full CREATE: a literal of an INTERVAL to a placeholder", object: "t",
-		schema: "CREATE TABLE IF NOT EXISTS t (id UInt64, d Date) ENGINE = MergeTree ORDER BY id " +
-			"TTL d + INTERVAL 30 DAY",
-		migration: "DROP TABLE IF EXISTS t SYNC;\nCREATE TABLE IF NOT EXISTS t (id UInt64, d Date) ENGINE = MergeTree " +
-			"ORDER BY id TTL d + INTERVAL ${N} DAY",
-		want: []string{"INTERVAL ${N} DAY"},
+		name: "re-created as it was", object: "t",
+		schema:    column("${A}"),
+		migration: redefine("TABLE", column("${A}")),
+		want:      []string{"DEFAULT '${A}'"},
+	}, {
+		name: "the migration edited after a refresh", object: "t",
+		schema:    column("${A}"),
+		draft:     redefine("TABLE", column("${A}")),
+		migration: redefine("TABLE", column("${B}")),
+		want:      []string{"DEFAULT '${B}'"}, unwanted: []string{"${A}"},
+	}, {
+		name: "hidden password: another placeholder", object: "d",
+		schema:    dict("${CH_PASSWORD}", "-"),
+		migration: redefineDict(dict("${PW2}", "-")),
+		want:      []string{"PASSWORD '${PW2}'"}, unwanted: []string{"${CH_PASSWORD}"},
+	}, {
+		name: "hidden password: placeholder removed", object: "d",
+		schema:    dict("${CH_PASSWORD}", "-"),
+		migration: redefineDict(dict("modhouse", "-")),
+		want:      []string{"PASSWORD 'modhouse'"}, unwanted: []string{"${CH_PASSWORD}"},
+	}, {
+		name: "hidden password: placeholders swapped", object: "d",
+		schema:    dict("${CH_PASSWORD}", "${PW2}"),
+		migration: redefineDict(dict("${PW2}", "${CH_PASSWORD}")),
+		want:      []string{"PASSWORD '${PW2}'", "DEFAULT '${CH_PASSWORD}'"},
+	}, {
+		name: "INTERVAL: a literal to a placeholder", object: "t",
+		schema:    ttl("30", "30"),
+		migration: redefine("TABLE", ttl("${N}", "30")),
+		want:      []string{"INTERVAL ${N} DAY"},
+	}, {
+		name: "INTERVAL: placeholder removed", object: "t",
+		schema:    ttl("${N}", "30"),
+		migration: redefine("TABLE", ttl("30", "30")),
+		want:      []string{"d + INTERVAL 30 DAY"}, unwanted: []string{"${N}"},
+	}, {
+		name: "INTERVAL: placeholders swapped", object: "t",
+		schema:    ttl("${N}", "${M}"),
+		migration: redefine("TABLE", ttl("${M}", "${N}")),
+		want:      []string{"d + INTERVAL ${M} DAY", "e + INTERVAL ${N} DAY"},
 	}}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -80,6 +128,16 @@ func TestRefreshParametrisationEdges(t *testing.T) {
 
 				return eng
 			}
+			refresh := func(db *sql.DB, head, base fstest.MapFS) *engine.Dump {
+				t.Helper()
+				d, err := one(newEngine(db, head, run).RefreshSchemas(ctx, engine.BaseFS(base),
+					engine.Modules("m")))
+				if err != nil {
+					t.Fatalf("refresh: %v", err)
+				}
+
+				return d
+			}
 			fsys := fstest.MapFS{
 				"m/schema/" + c.object + ".sql":        file(c.schema + ";\n"),
 				"m/migrations/20260101000000_init.sql": file("SELECT 1"),
@@ -92,13 +150,14 @@ func TestRefreshParametrisationEdges(t *testing.T) {
 				t.Fatalf("base: %v", err)
 			}
 			base := withDump(fsys, first)
+			const mig = "m/migrations/20260102000000_edge.sql"
 			head := maps.Clone(base)
-			head["m/migrations/20260102000000_edge.sql"] = file(c.migration + ";\n")
-			got, err := one(newEngine(chtest.Database(t, env), head, run).RefreshSchemas(ctx, engine.BaseFS(base),
-				engine.Modules("m")))
-			if err != nil {
-				t.Fatalf("refresh: %v", err)
+			if c.draft != "" {
+				head[mig] = file(c.draft + ";\n")
+				head = withDump(head, refresh(chtest.Database(t, env), head, base))
 			}
+			head[mig] = file(c.migration + ";\n")
+			got := refresh(chtest.Database(t, env), head, base)
 			var content string
 			verbatim := false
 			for _, f := range got.Files {
@@ -122,6 +181,12 @@ func TestRefreshParametrisationEdges(t *testing.T) {
 			if t.Failed() {
 				t.Logf("file (verbatim %v):\n%s\nlock entry:\n%s", verbatim, content, got.Lock.Objects[c.object].DDL)
 			}
+			result := withDump(head, got)
+			for _, f := range refresh(chtest.Database(t, env), result, result).Files {
+				if !f.Verbatim || !bytes.Equal(f.Content, result["m/schema/"+f.Path].Data) {
+					t.Errorf("a second refresh changes %s (verbatim %v):\n%s", f.Path, f.Verbatim, f.Content)
+				}
+			}
 			// Without the database and the UUIDs, which a server config may show.
 			ddl := func(db *sql.DB) string {
 				own := regexp.MustCompile(` UUID '[0-9a-f-]+'|["` + "`" + `]?` + regexp.QuoteMeta(dbName(t, db)) + `["` + "`" + `]?\.`)
@@ -137,7 +202,7 @@ func TestRefreshParametrisationEdges(t *testing.T) {
 				t.Fatalf("upgrade: %v", err)
 			}
 			fresh := chtest.Database(t, env)
-			if _, err := newEngine(fresh, withDump(head, got), alt).Install(ctx); err != nil {
+			if _, err := newEngine(fresh, result, alt).Install(ctx); err != nil {
 				t.Fatalf("fresh install: %v", err)
 			}
 			if u, f := ddl(up), ddl(fresh); u != f {

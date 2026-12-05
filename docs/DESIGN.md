@@ -493,23 +493,23 @@ placeholder):
 
 - **unchanged = the server agrees with the lock:** the canonical DDL of the object
   after the scratch install equals its `schema.lock` entry, the placeholders of the
-  entry expanded with the values of the refresh, formatted by this server, and the
-  placeholders of the entry are those of the history of the object (both put by position
-  into that DDL by `ddl.Template`): equal values say nothing of where the placeholders
-  are, so a full `CREATE` of a migration that only moves, renames or adds one changes
-  the object, as does one with a placeholder the entry cannot hold (a hidden password,
-  a number outside a literal) that the file does not have (the same name in the file
-  is taken as the same placeholder: the server shows nothing to compare). Only the history of an object such a `CREATE` defines
-  last, changed by nothing but its name, is compared: an `ALTER` or a short `ATTACH`
-  may name what it does not change (`ADD COLUMN IF NOT EXISTS` of a column there, a
-  view detached and attached again), so its placeholders would make an unchanged object
-  changed and lose the file; there the canonical DDL decides alone. The file
+  entry expanded with the values of the refresh, formatted by this server. The file
   (placeholders, comments, formatting) and the entry stay verbatim. Comparing the file
   itself with the dump was rejected: `SHOW CREATE` adds what the file leaves to defaults
   (`index_granularity`, the columns of a view, the database of an MV target), so almost
   every table would count as changed. A file kept this way is still installed by the
   proof below: a file edited by hand without a migration fails refresh instead of
   surviving it.
+- **a redefined object comes from its statement:** a full `CREATE` in a migration the
+  base does not have (one the scratch install ran, of a module with a lock at the base),
+  changed after it only by its name, is the object as the migration means it, so its
+  file is that statement even when the canonical DDL equals the lock. Proving that equal
+  values put the placeholders in the same places was rejected: the lock does not hold
+  every placeholder (a hidden password, a number outside a literal), and an `ALTER` or a
+  short `ATTACH` names what it may not change (`ADD COLUMN IF NOT EXISTS` of a column
+  there, a view detached and attached again), so the proof both missed changes and saw
+  false ones. Without a lock at the base (a module of migrations only, taken over with
+  `schema dump`) the old migrations are not new and the files of the dump stay.
 - **a changed object comes from its provenance** (H11): the scratch install runs with the
   real values and records every script it executes, as written; a pass of the lexer
   over them (`sqlfile.History`) follows each object through `CREATE` (an `IF NOT EXISTS`

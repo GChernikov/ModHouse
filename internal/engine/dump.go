@@ -267,15 +267,15 @@ func (e *Engine) transformOptions(name, db string, objects map[string]bool, clus
 
 // unchanged returns the schema.lock entry of an object when its canonical DDL, its
 // placeholders expanded with the values of this run and formatted by this server,
-// equals live and its placeholders are those of its history (samePlaceholders): the
-// object did not change and keeps its file (sf) verbatim. Canonical DDL
+// equals live: the object did not change and keeps its file (sf) verbatim. An object a
+// new migration redefines (provenance.redefined) is taken from that statement. Canonical DDL
 // hides the arguments of the calls of parameterised views (Canonicalizer.Canonical): an
 // object that passes one is unchanged only if no migration touched it
 // (provenance.fromSchemaFile), or a changed argument would keep the old file.
 func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *provenance, m *Module, sf *File,
 	name, live string,
 ) (project.LockObject, bool) {
-	if sf == nil || m.Lock == nil {
+	if sf == nil || m.Lock == nil || pv.redefined(name) {
 		return project.LockObject{}, false
 	}
 	old, ok := m.Lock.Objects[name]
@@ -297,12 +297,11 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *proven
 
 		return project.LockObject{}, false
 	}
-	if !same || k.HidesViewArgs(live) && !pv.fromSchemaFile(name) ||
-		!pv.samePlaceholders(ctx, k, name, old.DDL, string(sf.Content), live) {
+	if same && k.HidesViewArgs(live) && !pv.fromSchemaFile(name) {
 		return project.LockObject{}, false
 	}
 
-	return old, true
+	return old, same
 }
 
 // dumpObjects selects the objects of the module.

@@ -104,28 +104,28 @@ credentials, refreshable views refresh. The install records every script it runs
 
 **An unchanged object.** For every object, the canonical DDL of the scratch install is
 compared with its `schema.lock` entry, the placeholders of the entry expanded with the
-values of the refresh and formatted by this server, and the placeholders of the entry
-with those its history gives (below), both put by position into that canonical DDL by
-this server. Equal values do not make equal placeholders: a full `CREATE` of a
-migration that turns `'x'` into `'${A}'` (with `A` = `x`), `${A}` into `${B}` or swaps
-two of them changes the object, and so does one with a placeholder the lock entry
-cannot hold (a hidden password, `INTERVAL ${N} DAY`) that the file of the object does not
-have. The placeholders are compared only
-for an object such a `CREATE` defines last, changed by nothing but its name: an `ALTER`
-or a short `ATTACH` may name what it does not change (`ADD COLUMN IF NOT EXISTS` of a
-column there, a view detached and attached again), so for an object one of them touched
-only the canonical DDL decides, and an `ALTER` that replaces a placeholder with a
-literal of the same value (`MODIFY COLUMN`, `MODIFY COMMENT`, `MODIFY SETTING`) keeps
-the old file: redefine the object with a full `CREATE` to change its placeholders.
-When both are equal, the object did not change: **its file (placeholders,
-comments, formatting) and its lock entry are kept verbatim**; a `CREATE … IF NOT EXISTS`
-of an existing object changes neither. Text output: "N unchanged kept verbatim"; JSON
-`verbatim`. The arguments of the calls of parameterised views are not compared (the lock
-does not keep them, below): an object that calls one is unchanged only if no migration
-created it again, altered, renamed or exchanged it; otherwise it is written from its
-history, so a migration that changes an argument changes the file. A history whose
-placeholders refresh cannot put back (below) refuses the refresh even when the values
-agree with the lock.
+values of the refresh and formatted by this server. When they are equal, the object did
+not change: **its file (placeholders, comments, formatting) and its lock entry are kept
+verbatim**. Text output: "N unchanged kept verbatim"; JSON `verbatim`. The arguments of
+the calls of parameterised views are not compared (the lock does not keep them, below):
+an object that calls one is unchanged only if no migration created it again, altered,
+renamed or exchanged it; otherwise it is written from its history, so a migration that
+changes an argument changes the file.
+
+**An object a new migration redefines** — a full `CREATE` (`CREATE OR REPLACE`, or
+after `DROP`) in a migration the base does not have, of a module with a `schema.lock` at
+the base, changed after it by nothing but its name — is written from that statement even
+when its canonical DDL equals the lock: equal values tell nothing of where the
+placeholders are (`'x'` into `'${A}'` with `A` = `x`, `${A}` into `${B}`, two swapped or
+removed), and the lock does not hold every placeholder (a hidden password,
+`INTERVAL ${N} DAY`). A `CREATE … IF NOT EXISTS` of an existing object redefines
+nothing. An object re-created as it was gets its file from the migration too (its
+comments and formatting are those of the statement). An `ALTER` or a short `ATTACH` does
+not redefine: an `ALTER` that only replaces a placeholder with a literal of the same
+value (`MODIFY COLUMN`, `MODIFY COMMENT`, `MODIFY SETTING`) keeps the old file; redefine
+the object with a full `CREATE` to change its placeholders. A module without a lock at
+the base (of migrations only, taken over with `schema dump`) keeps its files: its old
+migrations would replace the dump.
 
 **Any other object** — new, changed by a migration, edited by hand, without a lock yet —
 is written from **the statement that defined it last** in the scripts the install ran.
