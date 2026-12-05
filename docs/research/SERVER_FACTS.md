@@ -807,9 +807,11 @@ descending order of their names; not proven), so two databases with the same obj
 created in another order keep different rows of a failed insert. With
 `materialized_views_ignore_errors = 1` the insert succeeds, the failing MV skips the
 whole block (no row of it in `bad`, also the rows it could cast), the others and the
-views on their targets write, in either order. Consequence: the data step of the corpus
-inserts with that setting (CORPUS.md, step 7); a failed insert into a table with views
-is no proof that nothing was written.
+views on their targets write, in either order. The setting does not hide an error of the
+table inserted into (25.5, 26.3, 26.10: a `CHECK` constraint, code 469; a value it cannot
+parse, code 6): the insert fails and writes nothing, also into the views. Consequence: the
+data step of the corpus inserts with that setting (CORPUS.md, step 7); a failed insert
+into a table with views is no proof that nothing was written.
 
 ### Streams and their views (H13a, 2026-11-10)
 

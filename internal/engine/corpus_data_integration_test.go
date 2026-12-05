@@ -198,9 +198,12 @@ const slotColumn = "_modhouse_slot"
 // table with views is not atomic: the views before one that fails have written, and
 // their order differs between the databases and changes on a restart (SERVER_FACTS.md);
 // so an MV that cannot take the rows skips them (materialized_views_ignore_errors) and
-// the others write in both. Both databases must take the rows of the table or both
-// refuse them (a CHECK constraint); an MV that refuses them in one only leaves its target
-// different. An insert that exceeds the partition or part budget fails the test.
+// the others write in both. The setting does not hide a refusal of the table itself (a
+// CHECK constraint, a value it cannot take: nothing is written): both databases must take
+// the rows of the table or both refuse them. An MV that refuses them in one database only
+// is not reported as such: the comparison of the data finds what it leaves different (its
+// target), not the refusal, which goes unseen when nothing compared differs. An insert
+// that exceeds the partition or part budget fails the test.
 func (f *fixtures) insert(t *testing.T, dbs []*sql.DB, table string) bool {
 	t.Helper()
 	a, b := dbs[0], dbs[1]
@@ -275,7 +278,7 @@ func (f *fixtures) insert(t *testing.T, dbs []*sql.DB, table string) bool {
 	before := partsByPartition(t, a)
 	ok := run("the middle slots", "NOT ("+inEdge+")")
 	run(fmt.Sprintf("the edge slots %v", edgeSlots), inEdge)
-	f.checkPartBudget(t, a, table, 1, before) // the two inserts split the slots of one
+	f.checkPartBudget(t, a, table, 2, before)
 
 	return ok
 }
@@ -380,6 +383,10 @@ func partsByPartition(t *testing.T, db *sql.DB) map[fixturePartition]int {
 	return counts
 }
 
+// checkPartBudget fails the test when the inserts into table wrote to more partitions
+// than its slots can reach or more parts than inserts can write: the inserts split the
+// slots of one (fixtures.insert), so the partitions are those of one insert, and a
+// partition both write into (a target partitioned by other columns) takes a part of each.
 func (f *fixtures) checkPartBudget(t *testing.T, db *sql.DB, table string, inserts int, before map[fixturePartition]int) {
 	t.Helper()
 	partitions, parts := 0, 0
@@ -391,11 +398,11 @@ func (f *fixtures) checkPartBudget(t *testing.T, db *sql.DB, table string, inser
 	}
 	tables, writes := f.writeFanout(t, table)
 	// The slot at the end of a year can cross a partition boundary.
-	slots := inserts * (len(dateAnchors) + 1)
+	slots := len(dateAnchors) + 1
 	if maxPartitions := slots * tables; partitions > maxPartitions {
 		t.Errorf("%s: wrote to %d table partitions, more than %d across %d tables", table, partitions, maxPartitions, tables)
 	}
-	if maxParts := slots * writes; parts > maxParts {
+	if maxParts := inserts * slots * writes; parts > maxParts {
 		t.Errorf("%s: wrote %d parts, more than %d across %d write paths", table, parts, maxParts, writes)
 	}
 }
@@ -483,28 +490,33 @@ func refreshDerived(t *testing.T, db *sql.DB, g *ddl.Graph) {
 	reload()
 }
 
-// fixturesIndependentOfViewOrder (a subtest of TestCorpus): an MV that refuses the
-// generated rows leaves the same data in two databases whose views on the root were
-// created in another order (the schema's own tool and a fresh install do not create them
-// in one order, and a restart of the server changes it): an insert into a table with
-// views is not atomic, the views before the one that fails write.
+// fixturesIndependentOfViewOrder (a subtest of TestCorpus): two databases whose views on
+// the root were created in another order (the schema's own tool and a fresh install do
+// not create them in one order, and a restart of the server changes it) hold the same
+// data after fixtures.insert, whatever the views refuse: an insert into a table with
+// views is not atomic, the views before the one that fails write. bad refuses every row
+// (a cast), edge only the rows of the edge slots (toUnixTimestamp of a date of 1900
+// overflows): the root keeps every row once, good every row, bad none, edge exactly the
+// rows of the middle slots, once each.
 func fixturesIndependentOfViewOrder(t *testing.T, env chtest.Env) {
 	t.Helper()
-	good := env.SQL("CREATE MATERIALIZED VIEW good_mv@on TO good AS SELECT s FROM src")
+	good := env.SQL("CREATE MATERIALIZED VIEW good_mv@on TO good AS SELECT id, s FROM src")
 	bad := env.SQL("CREATE MATERIALIZED VIEW bad_mv@on TO bad AS SELECT CAST(s, 'UInt64') AS n FROM src")
+	edge := env.SQL("CREATE MATERIALIZED VIEW edge_mv@on TO edge AS SELECT id, toUnixTimestamp(d) AS ts FROM src")
 	open := func(views ...string) *sql.DB {
 		db := chtest.Database(t, env)
 		for _, q := range append([]string{
-			env.SQL("CREATE TABLE src@on (s String) ENGINE = @replicated(src) ORDER BY s"),
-			env.SQL("CREATE TABLE good@on (s String) ENGINE = @replicated(good) ORDER BY s"),
+			env.SQL("CREATE TABLE src@on (id UInt64, s String, d DateTime64(3, 'UTC')) ENGINE = @replicated(src) ORDER BY id"),
+			env.SQL("CREATE TABLE good@on (id UInt64, s String) ENGINE = @replicated(good) ORDER BY id"),
 			env.SQL("CREATE TABLE bad@on (n UInt64) ENGINE = @replicated(bad) ORDER BY n"),
+			env.SQL("CREATE TABLE edge@on (id UInt64, ts UInt32) ENGINE = @replicated(edge) ORDER BY id"),
 		}, views...) {
 			execOK(t, db, q)
 		}
 
 		return db
 	}
-	a, b := open(good, bad), open(bad, good)
+	a, b := open(good, bad, edge), open(edge, bad, good)
 	g, err := ddl.ReadGraph(t.Context(), a)
 	if err != nil {
 		t.Fatal(err)
@@ -513,10 +525,24 @@ func fixturesIndependentOfViewOrder(t *testing.T, env chtest.Env) {
 	if !f.insert(t, []*sql.DB{a, b}, "src") {
 		t.Error("src refused")
 	}
-	if d := dataDiff(t, a, b, []string{"src", "good", "bad"}); d != "" {
+	if d := dataDiff(t, a, b, []string{"src", "good", "bad", "edge"}); d != "" {
 		t.Errorf("the order of the views changes the data:\n%s", d)
 	}
-	if n := chtest.Scalar[uint64](t, a, "SELECT count() FROM good"); n != fixtureRows {
-		t.Errorf("good holds %d rows, want %d", n, fixtureRows)
+	middle := chtest.Scalar[uint64](t, a, "SELECT count() FROM src WHERE d BETWEEN '1971-01-01' AND '2100-01-01'")
+	for q, want := range map[string]uint64{
+		"SELECT count() FROM src":        fixtureRows,
+		"SELECT uniqExact(id) FROM src":  fixtureRows,
+		"SELECT count() FROM good":       fixtureRows,
+		"SELECT count() FROM bad":        0,
+		"SELECT count() FROM edge":       middle,
+		"SELECT uniqExact(id) FROM edge": middle,
+		"SELECT count() FROM edge WHERE id NOT IN (SELECT id FROM src WHERE d BETWEEN '1971-01-01' AND '2100-01-01')": 0,
+	} {
+		if n := chtest.Scalar[uint64](t, a, q); n != want {
+			t.Errorf("%s: %d, want %d", q, n, want)
+		}
+	}
+	if middle == 0 || middle == fixtureRows {
+		t.Errorf("%d of %d rows in the middle slots: the case does not split the rows", middle, fixtureRows)
 	}
 }
