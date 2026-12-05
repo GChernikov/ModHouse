@@ -362,6 +362,9 @@ type SchemaLockError struct {
 	// Diffs of the mismatched objects present in schema.lock: Source is the lock, Target
 	// the live object (canonical DDL).
 	Diffs []DDLDiff
+	// Stale are the migrations a schema.lock does not include, module/path
+	// (CheckSchemaLock).
+	Stale []string
 }
 
 func (e *SchemaLockError) Error() string {
@@ -371,6 +374,10 @@ func (e *SchemaLockError) Error() string {
 	}
 	if len(e.Mismatched) > 0 {
 		parts = append(parts, "objects differ from schema.lock: "+list(e.Mismatched))
+	}
+	if len(e.Stale) > 0 {
+		parts = append(parts, "migrations schema.lock does not include: "+list(e.Stale)+
+			" (run `modhouse schema refresh`)")
 	}
 	var b strings.Builder
 	b.WriteString(strings.Join(parts, "; "))

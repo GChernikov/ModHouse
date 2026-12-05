@@ -336,12 +336,15 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 		}
 	})
 
+	// A fresh install runs the migrations the lock does not include, so the databases
+	// agree; the lock does not.
 	t.Run("different before refresh", func(t *testing.T) {
 		t.Parallel()
-		rep := consistency(t, head).Diff
-		if !slices.Equal(rep.OnlySource, []string{"refunds"}) || len(rep.Different) != 1 ||
-			rep.Different[0].Object != "orders" {
-			t.Fatalf("diff before refresh: %+v", rep)
+		m := consistency(t, head)
+		lock := strings.Join(m.SchemaLock, "\n")
+		if m.OK() || !strings.Contains(lock, "not included by schema.lock") ||
+			!strings.Contains(lock, "shop/orders: differs from a fresh install") {
+			t.Fatalf("before refresh: %v", m.Problems())
 		}
 	})
 

@@ -150,7 +150,10 @@ func (r *run) apply(ctx context.Context, p *Plan) error {
 
 // tail applies the tail of the plan, then records the bootstrapped modules with schema
 // files installed: a run that failed before leaves them not installed, and nothing
-// flowing; a re-run creates what is missing and completes them.
+// flowing; a re-run creates what is missing and completes them. Then it executes the
+// migrations of those modules their schema.lock does not include (planBootstrap), in
+// the order of the modules, as the pending migrations of an installed module: a re-run
+// after a failure applies the rest as such.
 func (r *run) tail(ctx context.Context, rn *runner.Runner, p *Plan) error {
 	if p.Tail != nil {
 		if len(p.Tail.Objects) > 0 {
@@ -168,8 +171,27 @@ func (r *run) tail(ctx context.Context, rn *runner.Runner, p *Plan) error {
 			}
 		}
 	}
+	for _, mp := range p.Modules {
+		if mp.Action == ActionBootstrap && mp.hasSchema {
+			if err := r.migrate(ctx, rn, mp.only(StepExecute)); err != nil {
+				return err
+			}
+		}
+	}
 
 	return nil
+}
+
+// only returns the plan of the module with only its migrations of step s.
+func (m *ModulePlan) only(s Step) *ModulePlan {
+	out := &ModulePlan{Name: m.Name}
+	for _, mig := range m.Migrations {
+		if mig.Step == s {
+			out.Migrations = append(out.Migrations, mig)
+		}
+	}
+
+	return out
 }
 
 // parallel is how many schema objects of a level a module's part creates at a time
@@ -294,15 +316,16 @@ func (r *run) objectsSeen(ctx context.Context, prev map[string]bool) (map[string
 }
 
 // bootstrap applies the part of a module before the tail: its schema objects and the
-// migrations they reflect, recorded (version 0, installed, after the tail); or for a
-// module without schema files version 0 and its migrations executed.
+// migrations they reflect, recorded (version 0, installed, and the later migrations
+// after the tail); or for a module without schema files version 0 and its migrations
+// executed.
 func (r *run) bootstrap(ctx context.Context, rn *runner.Runner, mp *ModulePlan) error {
 	if mp.hasSchema {
 		if err := r.applyFiles(ctx, rn, mp.Schema, r.parallel()); err != nil {
 			return err
 		}
 
-		return r.recordMigrations(ctx, mp, state.Bootstrap)
+		return r.recordMigrations(ctx, mp.only(StepRecord), state.Bootstrap)
 	}
 	if err := r.recordModule(ctx, mp.Name, state.Bootstrap); err != nil {
 		return err
@@ -340,19 +363,10 @@ func (m *MigrationPlan) toRun(module string) runner.Migration {
 // with schema.lock (planAdopt): on a difference it stays not installed, and the next
 // run compares it again.
 func (r *run) adopt(ctx context.Context, rn *runner.Runner, mp *ModulePlan) error {
-	done := &ModulePlan{Name: mp.Name}
-	rest := &ModulePlan{Name: mp.Name}
-	for _, m := range mp.Migrations {
-		if m.Step == StepRecord {
-			done.Migrations = append(done.Migrations, m)
-		} else {
-			rest.Migrations = append(rest.Migrations, m)
-		}
-	}
-	if err := r.recordMigrations(ctx, done, state.Adopt); err != nil {
+	if err := r.recordMigrations(ctx, mp.only(StepRecord), state.Adopt); err != nil {
 		return err
 	}
-	if err := r.migrate(ctx, rn, rest); err != nil {
+	if err := r.migrate(ctx, rn, mp.only(StepExecute)); err != nil {
 		return err
 	}
 	if mp.checkAfter {

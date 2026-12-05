@@ -645,6 +645,12 @@ func (r *reports) addLock(err error) error {
 	for _, d := range lockErr.Diffs {
 		diffs[d.Object] = "\n  (- schema.lock, + fresh)\n  " + strings.ReplaceAll(d.Diff, "\n", "\n  ")
 	}
+	for _, s := range lockErr.Stale {
+		module, path, _ := strings.Cut(s, "/")
+		res := r.of(module)
+		res.SchemaLock = append(res.SchemaLock, path+": not included by schema.lock: its change is in no schema "+
+			"file (run modhouse schema refresh)")
+	}
 	for _, o := range lockErr.Mismatched {
 		module, _, _ := strings.Cut(o, "/")
 		res := r.of(module)
