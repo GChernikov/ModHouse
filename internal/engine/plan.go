@@ -208,15 +208,18 @@ func (r *run) planNew(ctx context.Context, snap *snapshot, m *Module, ms *state.
 
 // planBootstrap plans a module that is not installed: migrations recorded (module with
 // schema files; its objects are planned by planObjects) or executed (migration-only
-// module). Versions already applied by an interrupted bootstrap are not recorded again.
+// module). A module with schema files records only the migrations its schema.lock
+// includes: its schema files do not reflect a later one (schema refresh not run), which
+// is executed once the module is installed (run.tail), as on a database that has the
+// module. Versions already applied by an interrupted bootstrap are not recorded again.
 func (r *run) planBootstrap(m *Module, ms *state.ModuleState, mp *ModulePlan) error {
 	mp.Action = ActionBootstrap
 	mp.hasSchema = len(m.Schema) > 0
-	step := StepRecord
-	if !mp.hasSchema {
-		step = StepExecute
-	}
 	for _, mig := range m.Migrations {
+		step := StepRecord
+		if !mp.hasSchema || m.Lock != nil && mig.Version > m.Lock.Migration {
+			step = StepExecute
+		}
 		if _, ok := ms.Applied(mig.Version); ok && step == StepRecord {
 			continue
 		}
