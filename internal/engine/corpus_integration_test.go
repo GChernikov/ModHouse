@@ -279,8 +279,15 @@ func execMigrations(t *testing.T, db *sql.DB, migrations fstest.MapFS) {
 //  8. check consistency from the middle of the history: schema/ of the first half of the
 //     migrations (a random cut in the nightly run) upgraded by the rest equals a fresh
 //     install.
+//
+// Before the schemas, on every topology, the fixtures of step 7 are checked to leave the
+// same data whatever the order of the views (fixturesIndependentOfViewOrder).
 func TestCorpus(t *testing.T) {
 	env := chtest.LoadEnv(t)
+	t.Run("fixtures independent of view order", func(t *testing.T) {
+		t.Parallel()
+		fixturesIndependentOfViewOrder(t, env)
+	})
 	for _, s := range corpus {
 		t.Run(s.name, func(t *testing.T) {
 			t.Parallel()
