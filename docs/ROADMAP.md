@@ -1342,6 +1342,55 @@ needed goes before them, or into v0.2.
     else the server tells shortens it now: `formatQuery` hides no secret on any release,
     and `EXPLAIN AST` shows the calls but not where they are in the text.
 
+- **DR. Deferred schema refresh (decided 2026-12-05).** A team may put `schema refresh`
+  off for a while: a migration is merged, `schema/` and `schema.lock` follow later. An
+  exception, not a mode: strict by default, no new setting, state, flag or annotation,
+  nothing more to do for the author of a migration. The rule of the design: a deferred
+  refresh is a property of the existing algorithms, not a subsystem; the code of the
+  application gets smaller, not larger.
+  - **DR1. Bootstrap with a stale lock.** A bootstrap recorded every migration of a
+    module with schema files as applied, also those its `schema.lock` does not include:
+    a fresh database missed their changes while the journal said they ran. Done: it
+    records the migrations up to `schema.lock.migration` and runs the later ones after
+    the module is installed, as the pending migrations of a database that has it; a
+    failure leaves them pending. `check consistency` reports a migration the lock does
+    not include (a fresh install now agrees with the upgrade, so the comparison of the
+    databases no longer sees a forgotten refresh). Left: the owners of the objects a
+    deferred migration creates (the scratch installs of refresh and consistency record
+    them only in the loop of the modules, before the tail).
+  - **DR2. The switch is the level of `schema_lock_current`** in `modhouse.yaml`:
+    `error` (default) strict, `warning` a stale schema allowed with a warning listing
+    the migrations, `disabled` no message. The report of `check consistency` of DR1
+    follows the level. No level turns off the check of the lock itself or the comparison
+    of the databases.
+  - **DR3. `schema refresh` from a stale base:** the scratch install puts the base whole,
+    its deferred migrations included (DR1 makes that the plain install), then HEAD; the
+    history, the graph, the dump and the proof as they are. The refusal of a stale base
+    (`checkBase`) goes. `checkModeled` counts the migrations a lock of the base does not
+    include as new: a module that depends on a deferred module is refused unless that
+    module is refreshed too (its schema could reference a column a fresh install adds
+    later, and the lock keeps references of objects, not of columns). With the rule of
+    PR #16 (a full `CREATE` of an executed migration of a module locked at the base
+    redefines the object), the objects of the deferred migrations come from their
+    statements.
+  - **DR4. `check consistency` in two steps for a module with a stale lock:** database B
+    gets the schema of HEAD, the lock is checked there, then the remaining migrations run
+    and A and B are compared as before; how B stops between the steps is chosen by the
+    code (no public option). Migration tests, `public_contract` and `down_roundtrip`
+    keep the whole base.
+  - **DR5. Limits, documented:** the mode is the project's (a forgotten refresh in any
+    module is a warning while it is on); `adopt`, auto-adopt and `adopt.previous` refuse
+    a stale lock rather than grow; the boundary `schema.lock.migration` relies on
+    `migration_order` (a smaller version merged after a refresh would be recorded by a
+    bootstrap without running); a deferred migration that drops, renames, exchanges or
+    detaches an object of `schema/` makes `verify` fail after every install (open:
+    refuse it in `lint` with the existing `sqlfile.Changes`, or document only).
+  - **DR6. One test end to end:** a current schema, several migrations without refresh,
+    fresh install and upgrade, consistency, `schema refresh`, back to `error`, a second
+    refresh with no difference.
+  - One branch with PR #16 (`ch/refresh-params`): DR1 merged into it, DR2–DR6 on top;
+    they share the rule of #16, the bootstrap and the code of refresh and consistency.
+
 ### v0.1 configuration of objects (before the v0.1.0 release)
 
 Decided 2026-11-27 after several iterations of review: what ModHouse knows of an object
