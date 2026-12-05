@@ -335,50 +335,141 @@ func (pv *provenance) hiddenViewArg(module, name string) {
 func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, module, name, entry, cluster string,
 ) (string, string, error) {
 	o := pv.origins[name]
-	problem := func(l sqlfile.Located, reason string) {
+	if o == nil {
+		return "", entry, nil
+	}
+	h, err := pv.entry(ctx, k, o, entry)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", name, err)
+	}
+	if h.problem != "" {
 		pv.problems = append(pv.problems, ProvenanceProblem{
-			Module: module, Object: name, Path: pv.scripts[l.Script].Path, Line: l.Line, Reason: reason,
+			Module: module, Object: name, Path: pv.scripts[h.at.Script].Path, Line: h.at.Line, Reason: h.problem,
 		})
 	}
-	switch {
-	case o == nil:
-		return "", entry, nil
-	case o.Verbatim():
-		def := o.Definition.Source(pv.scripts)
-		t, err := ddl.Template(ctx, k, entry, def, pv.e.lookup(), pv.e.isVar)
-		if te := (*ddl.TemplateError)(nil); errors.As(err, &te) {
-			problem(o.Definition, err.Error())
-		} else if err != nil {
-			return "", "", fmt.Errorf("%s: %w", name, err)
-		}
-		if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
-			return sc.Raw, t, nil
+	if !o.Verbatim() {
+		if h.problem == "" && h.placed != nil {
+			pv.placed[name] = h.placed
 		}
 
-		return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", t, nil
+		return "", h.entry, nil
+	}
+	if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
+		return sc.Raw, h.entry, nil
+	}
+
+	return ddl.OnCluster(sqlfile.NameEdit(o.Definition.Source(pv.scripts), name), name, cluster) + ";\n", h.entry, nil
+}
+
+// samePlaceholders reports whether the placeholders of the lock entry was of an object
+// whose values give its canonical DDL live are those its history gives (entry): the
+// same values tell nothing of where the placeholders are. Both are put into live by the
+// server by position (ddl.Template), was as the statement it once was, so the same
+// placeholders compare equal whatever server formatted was. An entry the history cannot
+// give counts as changed: fromHistory then reports why.
+//
+// Only an object a full CREATE defines, changed by nothing but its name (Origin.Verbatim),
+// is compared: its statement is its whole definition. The placeholders of an ALTERed
+// object, or of one a short ATTACH defines, are those of statements that may not change
+// what they name (ADD COLUMN IF NOT EXISTS of a column there, a view detached and
+// attached again): the canonical DDL decides. A full CREATE of a migration with a
+// placeholder the entry cannot hold (a hidden password, a number outside a literal) that
+// the file of the object (file) does not have counts as changed: its file is that
+// statement, which holds it.
+func (pv *provenance) samePlaceholders(ctx context.Context, k *ddl.Canonicalizer, name, was, file, live string,
+) bool {
+	o := pv.origins[name]
+	if o == nil || !o.Verbatim() {
+		return true
+	}
+	entry := ddl.LockDDL(live)
+	h, err := pv.entry(ctx, k, o, entry)
+	if err != nil || h.problem != "" {
+		return false
+	}
+	if def := o.Definition.Source(pv.scripts); !pv.scripts[o.Definition.Script].Schema &&
+		!holds(file, unheld(h.entry, def, pv.e.isVar)) {
+		return false
+	}
+	before, err := ddl.Template(ctx, k, entry, was, pv.e.lookup(), pv.e.isVar)
+
+	return err == nil && before == h.entry
+}
+
+// unheld counts the placeholders of stmt that isVar accepts and entry does not hold, by
+// name: those stmt has more times than entry.
+func unheld(entry, stmt string, isVar func(envsub.Placeholder) bool) map[string]int {
+	count := make(map[string]int)
+	for _, p := range envsub.Scan(stmt) {
+		if isVar(p) {
+			count[p.Name]++
+		}
+	}
+	for _, p := range envsub.Scan(entry) {
+		count[p.Name]--
+	}
+
+	return count
+}
+
+// holds reports whether text has every placeholder of count as many times.
+func holds(text string, count map[string]int) bool {
+	has := make(map[string]int)
+	for _, p := range envsub.Scan(text) {
+		has[p.Name]++
+	}
+	for name, n := range count {
+		if n > has[name] {
+			return false
+		}
+	}
+
+	return true
+}
+
+// historyEntry is the schema.lock entry the history of an object gives (provenance.entry).
+type historyEntry struct {
+	entry string
+	// placed are the statements whose placeholders the entry got when the definition is
+	// not the object alone (sqlfile.Origin.Placed), for the file dumped from the server
+	// (placeFile); nil otherwise.
+	placed []string
+	// problem is why the history cannot give the entry, at the statement at; entry is then
+	// the canonical DDL given.
+	problem string
+	at      sqlfile.Located
+}
+
+// entry returns the lock entry of the object of origin o from its history: entry, its
+// canonical DDL with the values (LockDDL), with the placeholders of the statement that
+// defined it (a full CREATE changed by nothing but its name) or of the definition and
+// ALTERs that change it (sqlfile.Origin.Placed), by position (ddl.TemplateAll).
+func (pv *provenance) entry(ctx context.Context, k *ddl.Canonicalizer, o *sqlfile.Origin, entry string,
+) (historyEntry, error) {
+	if o.Verbatim() {
+		t, err := ddl.Template(ctx, k, entry, o.Definition.Source(pv.scripts), pv.e.lookup(), pv.e.isVar)
+		if te := (*ddl.TemplateError)(nil); errors.As(err, &te) {
+			return historyEntry{entry: entry, problem: err.Error(), at: o.Definition}, nil
+		}
+
+		return historyEntry{entry: t}, err //nolint:wrapcheck // the caller names the object
 	}
 	stmts, l, why := o.Placed(pv.scripts, pv.e.isVar)
 	switch {
 	case why != "":
-		problem(l, "a placeholder schema refresh cannot put back: "+why+
-			"; redefine the object with a full CREATE in a migration")
-
-		return "", entry, nil
+		return historyEntry{entry: entry, at: l, problem: "a placeholder schema refresh cannot put back: " + why +
+			"; redefine the object with a full CREATE in a migration"}, nil
 	case stmts == nil:
-		return "", entry, nil
+		return historyEntry{entry: entry}, nil
 	}
 	t, err := ddl.TemplateAll(ctx, k, entry, stmts, pv.e.lookup(), pv.e.isVar)
 	if te := (*ddl.TemplateError)(nil); errors.As(err, &te) {
 		l, _ := o.Templated(pv.scripts, pv.e.isVar)
-		problem(l, err.Error())
 
-		return "", entry, nil
-	} else if err != nil {
-		return "", "", fmt.Errorf("%s: %w", name, err)
+		return historyEntry{entry: entry, at: l, problem: err.Error()}, nil
 	}
-	pv.placed[name] = stmts
 
-	return "", t, nil
+	return historyEntry{entry: t, placed: stmts}, err //nolint:wrapcheck // the caller names the object
 }
 
 // serverFile is the file of an object refresh dumps from the server (raw, its DDL there,

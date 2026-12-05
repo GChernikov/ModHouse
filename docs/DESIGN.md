@@ -493,7 +493,17 @@ placeholder):
 
 - **unchanged = the server agrees with the lock:** the canonical DDL of the object
   after the scratch install equals its `schema.lock` entry, the placeholders of the
-  entry expanded with the values of the refresh, formatted by this server. The file
+  entry expanded with the values of the refresh, formatted by this server, and the
+  placeholders of the entry are those of the history of the object (both put by position
+  into that DDL by `ddl.Template`): equal values say nothing of where the placeholders
+  are, so a full `CREATE` of a migration that only moves, renames or adds one changes
+  the object, as does one with a placeholder the entry cannot hold (a hidden password,
+  a number outside a literal) that the file does not have (the same name in the file
+  is taken as the same placeholder: the server shows nothing to compare). Only the history of an object such a `CREATE` defines
+  last, changed by nothing but its name, is compared: an `ALTER` or a short `ATTACH`
+  may name what it does not change (`ADD COLUMN IF NOT EXISTS` of a column there, a
+  view detached and attached again), so its placeholders would make an unchanged object
+  changed and lose the file; there the canonical DDL decides alone. The file
   (placeholders, comments, formatting) and the entry stay verbatim. Comparing the file
   itself with the dump was rejected: `SHOW CREATE` adds what the file leaves to defaults
   (`index_granularity`, the columns of a view, the database of an MV target), so almost
