@@ -179,8 +179,8 @@ var dateAnchors = []string{
 }
 
 // edgeSlots are the slots at the ends of the ranges of the types. A schema may refuse
-// them (toUnixTimestamp of a date before 1970 overflows); the rows are then inserted
-// again without them, so that the table is still compared.
+// them (toUnixTimestamp of a date before 1970 overflows); their rows are inserted on
+// their own, so that an MV that refuses them still gets the others.
 var edgeSlots = []int{0, 1, 5}
 
 // dateTypeRe is a column type of dates: the type of the dates and whether it is Nullable.
@@ -193,10 +193,17 @@ const slotColumn = "_modhouse_slot"
 // ordinary and DEFAULT columns of a type generateRandom supports (the others keep their
 // defaults), dates by the slot of the row, the other columns of the partition key one
 // of the values of the slots, the is_deleted column of a ReplacingMergeTree 0 or 1, a
-// seed of the name of the table, one insert of one thread (the blocks the MVs see are
-// the same). Both databases must take the rows or both refuse them (a CHECK constraint,
-// an MV that cannot cast them: the rows written before the refusal stay in both). An
-// insert that exceeds the partition or part budget fails the test.
+// seed of the name of the table, two inserts of one thread (the blocks the MVs see are
+// the same): the rows of the middle slots, then those of edgeSlots. An insert into a
+// table with views is not atomic: the views before one that fails have written, and
+// their order differs between the databases and changes on a restart (SERVER_FACTS.md);
+// so an MV that cannot take the rows skips them (materialized_views_ignore_errors) and
+// the others write in both. The setting does not hide a refusal of the table itself (a
+// CHECK constraint, a value it cannot take: nothing is written): both databases must take
+// the rows of the table or both refuse them. An MV that refuses them in one database only
+// is not reported as such: the comparison of the data finds what it leaves different (its
+// target), not the refusal, which goes unseen when nothing compared differs. An insert
+// that exceeds the partition or part budget fails the test.
 func (f *fixtures) insert(t *testing.T, dbs []*sql.DB, table string) bool {
 	t.Helper()
 	a, b := dbs[0], dbs[1]
@@ -206,7 +213,7 @@ func (f *fixtures) insert(t *testing.T, dbs []*sql.DB, table string) bool {
 	tableSeed := (h.Sum64() ^ f.seed) >> 1
 	deleted := isDeletedColumn(t, a, table)
 	var cols, exprs []string
-	structure := []string{slotColumn + " UInt8"}
+	structure, generated := []string{slotColumn + " UInt8"}, []string{slotColumn}
 	slot := fmt.Sprintf("%s %% %d + 1", slotColumn, len(dateAnchors))
 	for _, c := range insertable(t, a, table) {
 		if !f.generates(t, a, c.typ) {
@@ -220,7 +227,7 @@ func (f *fixtures) insert(t *testing.T, dbs []*sql.DB, table string) bool {
 			if m[1] != "" {
 				offset = "Nullable(UInt32)"
 			}
-			structure = append(structure, name+" "+offset)
+			structure, generated = append(structure, name+" "+offset), append(generated, name)
 			exprs = append(exprs, fmt.Sprintf("CAST(toDateTime64(%s[%s], 3, 'UTC') + toIntervalMillisecond(%s %% 60000), %s)",
 				f.anchors(m[2]), slot, name, sqlfile.QuoteString(c.typ)))
 		case c.partition:
@@ -229,7 +236,7 @@ func (f *fixtures) insert(t *testing.T, dbs []*sql.DB, table string) bool {
 				tableSeed^uint64(len(cols)), len(dateAnchors))
 			exprs = append(exprs, values+"["+slot+"]")
 		default:
-			structure = append(structure, name+" "+c.typ)
+			structure, generated = append(structure, name+" "+c.typ), append(generated, name)
 			e := name
 			if c.name == deleted {
 				e += " % 2"
@@ -242,41 +249,38 @@ func (f *fixtures) insert(t *testing.T, dbs []*sql.DB, table string) bool {
 
 		return false
 	}
-	run := func(where string) (error, error) {
-		q := fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM generateRandom(%s, %d, 10, 3)%s LIMIT %d "+
-			"SETTINGS max_threads = 1, max_insert_threads = 1, max_partitions_per_insert_block = 0, async_insert = 0, "+
-			"insert_deduplicate = 0", sqlfile.QuoteName(table), strings.Join(cols, ", "), strings.Join(exprs, ", "),
-			sqlfile.QuoteString(strings.Join(structure, ", ")), tableSeed, where, fixtureRows)
+	edge := make([]string, len(edgeSlots))
+	for i, e := range edgeSlots {
+		edge[i] = strconv.Itoa(e)
+	}
+	inEdge := fmt.Sprintf("%s %% %d IN (%s)", slotColumn, len(dateAnchors), strings.Join(edge, ", "))
+	run := func(rows, where string) bool {
+		q := fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM (SELECT %s FROM generateRandom(%s, %d, 10, 3) LIMIT %d) "+
+			"WHERE %s SETTINGS max_threads = 1, max_insert_threads = 1, max_partitions_per_insert_block = 0, "+
+			"async_insert = 0, insert_deduplicate = 0, materialized_views_ignore_errors = 1",
+			sqlfile.QuoteName(table), strings.Join(cols, ", "), strings.Join(exprs, ", "), strings.Join(generated, ", "),
+			sqlfile.QuoteString(strings.Join(structure, ", ")), tableSeed, fixtureRows, where)
 		_, errA := a.ExecContext(ctx, q)
 		_, errB := b.ExecContext(ctx, q)
 		for _, db := range dbs[2:] {
 			_, _ = db.ExecContext(ctx, q) // a control: its outcome is compared, not its errors
 		}
-
-		return errA, errB
-	}
-	before, inserts := partsByPartition(t, a), 1
-	errA, errB := run("")
-	if errA != nil && errB != nil {
-		t.Logf("%s: both databases refuse the rows of all the slots, inserted again without the slots %v: %v",
-			table, edgeSlots, errA)
-		inserts++
-		edge := make([]string, len(edgeSlots))
-		for i, e := range edgeSlots {
-			edge[i] = strconv.Itoa(e)
+		switch {
+		case errA != nil && errB != nil:
+			t.Logf("%s: both databases refuse the rows of %s: %v", table, rows, errA)
+		case errA != nil || errB != nil:
+			t.Errorf("%s: the rows of %s are refused by one database only: schema's own tool: %v; "+
+				"modhouse's fresh install: %v", table, rows, errA, errB)
 		}
-		errA, errB = run(fmt.Sprintf(" WHERE %s %% %d NOT IN (%s)", slotColumn, len(dateAnchors), strings.Join(edge, ", ")))
-	}
-	switch {
-	case errA != nil && errB != nil:
-		t.Logf("%s: both databases refuse the generated rows: %v", table, errA)
-	case errA != nil || errB != nil:
-		t.Errorf("%s: the generated rows are refused by one database only: schema's own tool: %v; "+
-			"modhouse's fresh install: %v", table, errA, errB)
-	}
-	f.checkPartBudget(t, a, table, inserts, before)
 
-	return errA == nil
+		return errA == nil
+	}
+	before := partsByPartition(t, a)
+	ok := run("the middle slots", "NOT ("+inEdge+")")
+	run(fmt.Sprintf("the edge slots %v", edgeSlots), inEdge)
+	f.checkPartBudget(t, a, table, 2, before)
+
+	return ok
 }
 
 // generates reports whether generateRandom generates the type.
@@ -379,6 +383,10 @@ func partsByPartition(t *testing.T, db *sql.DB) map[fixturePartition]int {
 	return counts
 }
 
+// checkPartBudget fails the test when the inserts into table wrote to more partitions
+// than its slots can reach or more parts than inserts can write: the inserts split the
+// slots of one (fixtures.insert), so the partitions are those of one insert, and a
+// partition both write into (a target partitioned by other columns) takes a part of each.
 func (f *fixtures) checkPartBudget(t *testing.T, db *sql.DB, table string, inserts int, before map[fixturePartition]int) {
 	t.Helper()
 	partitions, parts := 0, 0
@@ -390,11 +398,11 @@ func (f *fixtures) checkPartBudget(t *testing.T, db *sql.DB, table string, inser
 	}
 	tables, writes := f.writeFanout(t, table)
 	// The slot at the end of a year can cross a partition boundary.
-	slots := inserts * (len(dateAnchors) + 1)
+	slots := len(dateAnchors) + 1
 	if maxPartitions := slots * tables; partitions > maxPartitions {
 		t.Errorf("%s: wrote to %d table partitions, more than %d across %d tables", table, partitions, maxPartitions, tables)
 	}
-	if maxParts := slots * writes; parts > maxParts {
+	if maxParts := inserts * slots * writes; parts > maxParts {
 		t.Errorf("%s: wrote %d parts, more than %d across %d write paths", table, parts, maxParts, writes)
 	}
 }
@@ -480,4 +488,61 @@ func refreshDerived(t *testing.T, db *sql.DB, g *ddl.Graph) {
 		}
 	}
 	reload()
+}
+
+// fixturesIndependentOfViewOrder (a subtest of TestCorpus): two databases whose views on
+// the root were created in another order (the schema's own tool and a fresh install do
+// not create them in one order, and a restart of the server changes it) hold the same
+// data after fixtures.insert, whatever the views refuse: an insert into a table with
+// views is not atomic, the views before the one that fails write. bad refuses every row
+// (a cast), edge only the rows of the edge slots (toUnixTimestamp of a date of 1900
+// overflows): the root keeps every row once, good every row, bad none, edge exactly the
+// rows of the middle slots, once each.
+func fixturesIndependentOfViewOrder(t *testing.T, env chtest.Env) {
+	t.Helper()
+	good := env.SQL("CREATE MATERIALIZED VIEW good_mv@on TO good AS SELECT id, s FROM src")
+	bad := env.SQL("CREATE MATERIALIZED VIEW bad_mv@on TO bad AS SELECT CAST(s, 'UInt64') AS n FROM src")
+	edge := env.SQL("CREATE MATERIALIZED VIEW edge_mv@on TO edge AS SELECT id, toUnixTimestamp(d) AS ts FROM src")
+	open := func(views ...string) *sql.DB {
+		db := chtest.Database(t, env)
+		for _, q := range append([]string{
+			env.SQL("CREATE TABLE src@on (id UInt64, s String, d DateTime64(3, 'UTC')) ENGINE = @replicated(src) ORDER BY id"),
+			env.SQL("CREATE TABLE good@on (id UInt64, s String) ENGINE = @replicated(good) ORDER BY id"),
+			env.SQL("CREATE TABLE bad@on (n UInt64) ENGINE = @replicated(bad) ORDER BY n"),
+			env.SQL("CREATE TABLE edge@on (id UInt64, ts UInt32) ENGINE = @replicated(edge) ORDER BY id"),
+		}, views...) {
+			execOK(t, db, q)
+		}
+
+		return db
+	}
+	a, b := open(good, bad, edge), open(edge, bad, good)
+	g, err := ddl.ReadGraph(t.Context(), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixtures{g: g, types: make(map[string]bool), today: time.Now().UTC().Format(time.DateOnly) + " 00:00:00"}
+	if !f.insert(t, []*sql.DB{a, b}, "src") {
+		t.Error("src refused")
+	}
+	if d := dataDiff(t, a, b, []string{"src", "good", "bad", "edge"}); d != "" {
+		t.Errorf("the order of the views changes the data:\n%s", d)
+	}
+	middle := chtest.Scalar[uint64](t, a, "SELECT count() FROM src WHERE d BETWEEN '1971-01-01' AND '2100-01-01'")
+	for q, want := range map[string]uint64{
+		"SELECT count() FROM src":        fixtureRows,
+		"SELECT uniqExact(id) FROM src":  fixtureRows,
+		"SELECT count() FROM good":       fixtureRows,
+		"SELECT count() FROM bad":        0,
+		"SELECT count() FROM edge":       middle,
+		"SELECT uniqExact(id) FROM edge": middle,
+		"SELECT count() FROM edge WHERE id NOT IN (SELECT id FROM src WHERE d BETWEEN '1971-01-01' AND '2100-01-01')": 0,
+	} {
+		if n := chtest.Scalar[uint64](t, a, q); n != want {
+			t.Errorf("%s: %d, want %d", q, n, want)
+		}
+	}
+	if middle == 0 || middle == fixtureRows {
+		t.Errorf("%d of %d rows in the middle slots: the case does not split the rows", middle, fixtureRows)
+	}
 }
