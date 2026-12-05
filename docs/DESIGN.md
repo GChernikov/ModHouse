@@ -500,6 +500,16 @@ placeholder):
   every table would count as changed. A file kept this way is still installed by the
   proof below: a file edited by hand without a migration fails refresh instead of
   surviving it.
+- **a redefined object comes from its statement:** a full `CREATE` in a migration the
+  base does not have (one the scratch install ran, of a module with a lock at the base),
+  changed after it only by its name, is the object as the migration means it, so its
+  file is that statement even when the canonical DDL equals the lock. Proving that equal
+  values put the placeholders in the same places was rejected: the lock does not hold
+  every placeholder (a hidden password, a number outside a literal), and an `ALTER` or a
+  short `ATTACH` names what it may not change (`ADD COLUMN IF NOT EXISTS` of a column
+  there, a view detached and attached again), so the proof both missed changes and saw
+  false ones. Without a lock at the base (a module of migrations only, taken over with
+  `schema dump`) the old migrations are not new and the files of the dump stay.
 - **a changed object comes from its provenance** (H11): the scratch install runs with the
   real values and records every script it executes, as written; a pass of the lexer
   over them (`sqlfile.History`) follows each object through `CREATE` (an `IF NOT EXISTS`

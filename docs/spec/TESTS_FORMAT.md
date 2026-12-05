@@ -386,7 +386,10 @@ Details:
 - `schema.lock`: every object of `schema/` of the module (not skipped by tag) in
   database B is compared with `schema.lock` exactly as `adopt` does; a module with
   `schema/` but without `schema.lock` is a failure ("run `modhouse schema refresh`").
-  Migration-only modules need no `schema.lock`.
+  Migration-only modules need no `schema.lock`. So is a migration after the `migration`
+  of `schema.lock`: database B runs it after the bootstrap
+  ([CLI.md, "install"](CLI.md#install)), so A and B agree, but no schema file has its
+  change.
 - **Down roundtrip** (rule `down_roundtrip`, default level warning): for a module of
   the base whose migrations added since the base ref **all** have a Down section, their
   Down sections run in database A, the oldest of them included (newest first, modules in

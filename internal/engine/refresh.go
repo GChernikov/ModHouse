@@ -62,7 +62,11 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	pv := &provenance{e: head, scripts: scripts, origins: trace.Origins, placed: map[string][]string{}}
+	locked, err := e.lockedAtBase(ro.base)
+	if err != nil {
+		return nil, err
+	}
+	pv := &provenance{e: head, scripts: scripts, origins: trace.Origins, placed: map[string][]string{}, locked: locked}
 	facts, err := head.dumpFacts(ctx)
 	if err != nil {
 		return nil, err
@@ -290,6 +294,51 @@ type provenance struct {
 	// placed are the statements whose placeholders an object dumped from the server gets
 	// back (sqlfile.Origin.Placed), by object.
 	placed map[string][]string
+	// locked are the modules with a schema.lock at the base (lockedAtBase).
+	locked map[string]bool
+}
+
+// lockedAtBase returns the modules with a valid schema.lock at the base. The scratch
+// install puts such a module from its schema files and records its migrations, so a
+// migration of it that the install ran is one the base does not have.
+func (e *Engine) lockedAtBase(base fs.FS) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if base == nil {
+		return out, nil
+	}
+	bp, err := (&Engine{fsys: base, opts: e.opts}).Load()
+	switch {
+	case errors.Is(err, ErrNoModules):
+		return out, nil
+	case err != nil:
+		return nil, fmt.Errorf("base: %w", err)
+	}
+	for _, m := range bp.Modules {
+		if m.Lock != nil && m.LockErr == nil {
+			out[m.Name] = true
+		}
+	}
+
+	return out, nil
+}
+
+// redefined reports whether a new migration redefines the object (docs/DESIGN.md,
+// "Schema refresh"): a full CREATE, changed by nothing but its name after it
+// (Origin.Verbatim), of a migration of a module with a schema.lock at the base. That
+// statement is the object as the migration means it, placeholders included, so its file
+// is taken from it even when the values give the canonical DDL of the lock: equal
+// values tell nothing of where the placeholders are, and the lock does not hold every
+// placeholder (a hidden password, INTERVAL ${N} DAY). A module without a lock at the
+// base (one of migrations only, taken over with schema dump) is not redefined: its old
+// migrations would replace the files of the dump.
+func (pv *provenance) redefined(name string) bool {
+	o := pv.origins[name]
+	if o == nil || !o.Verbatim() {
+		return false
+	}
+	sc := pv.scripts[o.Definition.Script]
+
+	return !sc.Schema && pv.locked[sc.Module]
 }
 
 // fromSchemaFile reports whether the object is as a schema file created it: no

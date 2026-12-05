@@ -523,13 +523,18 @@ modhouse install --dry-run   # print the statements only
     - not installed: **bootstrap** — its passive objects and triggers in the order of
       `schema.lock`, by levels of the graph, `install.parallel` at a time
       ([DESIGN.md, "Order"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#order)),
-      and its migrations recorded as applied;
+      and the migrations its `schema.lock` includes (up to its `migration`) recorded as
+      applied;
     - installed: its pending migrations are applied.
 
     **The tail** of the run follows: the initiators of the bootstrapped modules and what
     references them; then the bootstrapped modules are recorded installed
     ([MODULE_FORMAT.md, "Order of a fresh install"](MODULE_FORMAT.md)). A run that fails
-    before that leaves them not installed, and a re-run completes them.
+    before that leaves them not installed, and a re-run completes them. Last, the
+    migrations of the bootstrapped modules after the `migration` of their `schema.lock`
+    (`schema refresh` not run, rule `schema_lock_current`) are applied, module by module,
+    as on a database that has the modules: never recorded without running. A failure
+    leaves them pending, and a re-run applies them.
 
     A pending migration older than the latest applied one of its module stops the run
     (exit 2), unless `--allow-out-of-order` (development databases only). So does an

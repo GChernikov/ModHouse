@@ -182,25 +182,22 @@ func TestConsistency(t *testing.T) {
 		}
 	})
 
-	// The migration without a schema refresh: the upgraded database has the column. The
-	// difference belongs to core; with Isolated, reports installs core as its dependency
-	// and sees it too. A table of a forgotten refresh goes to the module that created it.
+	// The migrations without a schema refresh: a fresh install runs them after the
+	// bootstrap, so both databases have the column and the table; the lock of core does
+	// not include them and differs from the fresh install, also with Isolated.
 	t.Run("forgotten refresh", func(t *testing.T) {
 		t.Parallel()
 		h := head(t, migration, map[string]string{
 			"core/migrations/20260104000000_scores.sql": "CREATE TABLE IF NOT EXISTS scores@on (id UInt64) " +
 				"ENGINE = MergeTree ORDER BY id",
 		})
-		got := problems(c.check(t, base, h))
-		if !strings.Contains(got["core"], "object users: DDL mismatch") ||
-			!strings.Contains(got["core"], "object scores: present after upgrade") || got["reports"] != "" ||
-			strings.Contains(got["core"], engine.EditHint) {
-			t.Fatalf("forgotten refresh: %v", got)
-		}
-		got = problems(c.check(t, base, h, true))
-		if !strings.Contains(got["core"], "object users: DDL mismatch") ||
-			!strings.Contains(got["reports"], "object users: DDL mismatch") {
-			t.Fatalf("forgotten refresh, isolated: %v", got)
+		for _, isolated := range []bool{false, true} {
+			got := problems(c.check(t, base, h, isolated))
+			if !strings.Contains(got["core"], "20260104000000_scores.sql: not included by schema.lock") ||
+				!strings.Contains(got["core"], "core/users: differs from a fresh install") || got["reports"] != "" ||
+				strings.Contains(got["core"], engine.EditHint) {
+				t.Fatalf("forgotten refresh, isolated %v: %v", isolated, got)
+			}
 		}
 	})
 

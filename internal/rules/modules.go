@@ -127,7 +127,8 @@ func (schemaLock) Check(c *Context) []Violation {
 // schemaLockCurrent: schema.lock of a module includes its newest migration (the
 // migration it records, docs/spec/MODULE_FORMAT.md): a migration after it was not run
 // by the schema refresh that wrote the lock, so its change is in no schema file.
-// install does not refuse it.
+// install does not refuse it: a bootstrap runs such a migration after the module is
+// installed instead of recording it.
 type schemaLockCurrent struct{}
 
 func (schemaLockCurrent) Name() string { return "schema_lock_current" }

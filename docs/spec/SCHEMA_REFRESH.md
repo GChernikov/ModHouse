@@ -112,6 +112,21 @@ an object that calls one is unchanged only if no migration created it again, alt
 renamed or exchanged it; otherwise it is written from its history, so a migration that
 changes an argument changes the file.
 
+**An object a new migration redefines** — a full `CREATE` (`CREATE OR REPLACE`, or
+after `DROP`) in a migration the base does not have, of a module with a `schema.lock` at
+the base, changed after it by nothing but its name — is written from that statement even
+when its canonical DDL equals the lock: equal values tell nothing of where the
+placeholders are (`'x'` into `'${A}'` with `A` = `x`, `${A}` into `${B}`, two swapped or
+removed), and the lock does not hold every placeholder (a hidden password,
+`INTERVAL ${N} DAY`). A `CREATE … IF NOT EXISTS` of an existing object redefines
+nothing. An object re-created as it was gets its file from the migration too (its
+comments and formatting are those of the statement). An `ALTER` or a short `ATTACH` does
+not redefine: an `ALTER` that only replaces a placeholder with a literal of the same
+value (`MODIFY COLUMN`, `MODIFY COMMENT`, `MODIFY SETTING`) keeps the old file; redefine
+the object with a full `CREATE` to change its placeholders. A module without a lock at
+the base (of migrations only, taken over with `schema dump`) keeps its files: its old
+migrations would replace the dump.
+
 **Any other object** — new, changed by a migration, edited by hand, without a lock yet —
 is written from **the statement that defined it last** in the scripts the install ran.
 This is a lexical pass over `CREATE`, `DROP` of one name or several, `RENAME`,
