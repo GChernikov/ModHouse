@@ -297,7 +297,8 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *proven
 
 		return project.LockObject{}, false
 	}
-	if !same || k.HidesViewArgs(live) && !pv.fromSchemaFile(name) || !pv.samePlaceholders(ctx, k, name, old.DDL, live) {
+	if !same || k.HidesViewArgs(live) && !pv.fromSchemaFile(name) ||
+		!pv.samePlaceholders(ctx, k, name, old.DDL, string(sf.Content), live) {
 		return project.LockObject{}, false
 	}
 

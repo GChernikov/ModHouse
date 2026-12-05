@@ -367,9 +367,19 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 // server by position (ddl.Template), was as the statement it once was, so the same
 // placeholders compare equal whatever server formatted was. An entry the history cannot
 // give counts as changed: fromHistory then reports why.
-func (pv *provenance) samePlaceholders(ctx context.Context, k *ddl.Canonicalizer, name, was, live string) bool {
+//
+// Only an object a full CREATE defines, changed by nothing but its name (Origin.Verbatim),
+// is compared: its statement is its whole definition. The placeholders of an ALTERed
+// object, or of one a short ATTACH defines, are those of statements that may not change
+// what they name (ADD COLUMN IF NOT EXISTS of a column there, a view detached and
+// attached again): the canonical DDL decides. A full CREATE of a migration with a
+// placeholder the entry cannot hold (a hidden password, a number outside a literal) that
+// the file of the object (file) does not have counts as changed: its file is that
+// statement, which holds it.
+func (pv *provenance) samePlaceholders(ctx context.Context, k *ddl.Canonicalizer, name, was, file, live string,
+) bool {
 	o := pv.origins[name]
-	if o == nil {
+	if o == nil || !o.Verbatim() {
 		return true
 	}
 	entry := ddl.LockDDL(live)
@@ -377,9 +387,44 @@ func (pv *provenance) samePlaceholders(ctx context.Context, k *ddl.Canonicalizer
 	if err != nil || h.problem != "" {
 		return false
 	}
+	if def := o.Definition.Source(pv.scripts); !pv.scripts[o.Definition.Script].Schema &&
+		!holds(file, unheld(h.entry, def, pv.e.isVar)) {
+		return false
+	}
 	before, err := ddl.Template(ctx, k, entry, was, pv.e.lookup(), pv.e.isVar)
 
 	return err == nil && before == h.entry
+}
+
+// unheld counts the placeholders of stmt that isVar accepts and entry does not hold, by
+// name: those stmt has more times than entry.
+func unheld(entry, stmt string, isVar func(envsub.Placeholder) bool) map[string]int {
+	count := make(map[string]int)
+	for _, p := range envsub.Scan(stmt) {
+		if isVar(p) {
+			count[p.Name]++
+		}
+	}
+	for _, p := range envsub.Scan(entry) {
+		count[p.Name]--
+	}
+
+	return count
+}
+
+// holds reports whether text has every placeholder of count as many times.
+func holds(text string, count map[string]int) bool {
+	has := make(map[string]int)
+	for _, p := range envsub.Scan(text) {
+		has[p.Name]++
+	}
+	for name, n := range count {
+		if n > has[name] {
+			return false
+		}
+	}
+
+	return true
 }
 
 // historyEntry is the schema.lock entry the history of an object gives (provenance.entry).

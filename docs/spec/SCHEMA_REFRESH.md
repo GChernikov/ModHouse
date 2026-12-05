@@ -106,9 +106,18 @@ credentials, refreshable views refresh. The install records every script it runs
 compared with its `schema.lock` entry, the placeholders of the entry expanded with the
 values of the refresh and formatted by this server, and the placeholders of the entry
 with those its history gives (below), both put by position into that canonical DDL by
-this server. Equal values do not make equal placeholders: a migration that turns `'x'`
-into `'${A}'` (with `A` = `x`), `${A}` into `${B}` or swaps two of them changes the
-object. When both are equal, the object did not change: **its file (placeholders,
+this server. Equal values do not make equal placeholders: a full `CREATE` of a
+migration that turns `'x'` into `'${A}'` (with `A` = `x`), `${A}` into `${B}` or swaps
+two of them changes the object, and so does one with a placeholder the lock entry
+cannot hold (a hidden password, `INTERVAL ${N} DAY`) that the file of the object does not
+have. The placeholders are compared only
+for an object such a `CREATE` defines last, changed by nothing but its name: an `ALTER`
+or a short `ATTACH` may name what it does not change (`ADD COLUMN IF NOT EXISTS` of a
+column there, a view detached and attached again), so for an object one of them touched
+only the canonical DDL decides, and an `ALTER` that replaces a placeholder with a
+literal of the same value (`MODIFY COLUMN`, `MODIFY COMMENT`, `MODIFY SETTING`) keeps
+the old file: redefine the object with a full `CREATE` to change its placeholders.
+When both are equal, the object did not change: **its file (placeholders,
 comments, formatting) and its lock entry are kept verbatim**; a `CREATE … IF NOT EXISTS`
 of an existing object changes neither. Text output: "N unchanged kept verbatim"; JSON
 `verbatim`. The arguments of the calls of parameterised views are not compared (the lock
