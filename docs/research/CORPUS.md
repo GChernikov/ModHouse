@@ -36,12 +36,19 @@ directory), never vendored; the file lists come from the tree of the commit.
    partition key one of six generated values. The test counts touched partitions and
    physical parts separately. The partition budget uses the number of reachable tables.
    The part budget counts each write through an MV, including multiple writes into the
-   same target or through a chain of views. Rows refused by both databases are inserted
-   again without the slots at the ends of the ranges. The comparison runs with
+   same target or through a chain of views, and a part of each of the two inserts in a
+   partition both write into (a target partitioned by other columns); the partitions
+   are those of one insert. The rows of the slots at the ends of the
+   ranges are inserted on their own, after the others, with
+   `materialized_views_ignore_errors`: an MV that cannot take the rows skips them in both
+   databases, whatever the order of the views (an insert through views is not atomic;
+   SERVER_FACTS.md, "An insert through views is not atomic"). The comparison runs with
    merges and TTL merges stopped. The test reloads dictionaries, refreshes RMVs, and
    compares every object that holds data (finalized aggregates, `FINAL`, sorted rows).
-   Both databases must take the rows or both refuse them (a `CHECK` constraint, an MV
-   that cannot cast them). A control — a third fresh install with the views on the roots
+   Both databases must take the rows or both refuse them (a `CHECK` constraint: the
+   setting does not hide a refusal of the table itself). An MV that refuses the rows in
+   one database only is not reported as such: the comparison finds the data it leaves
+   different, not the refusal, which goes unseen when nothing compared differs. A control — a third fresh install with the views on the roots
    detached — must differ from A. Known differences are listed with their reason
    (`corpusDataDiffs`).
 8. **Consistency from the middle of the history** (H13b). The base contains a prefix
