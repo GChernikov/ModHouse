@@ -98,6 +98,25 @@ func (c *contract) start(args ...string) *started {
 	return s
 }
 
+// logOnFailure logs the outcome of the run when the test fails, once the run ends (up to
+// limit; its output is not read while it runs): what a run in the background did when the
+// run beside it failed, such as a lock it lost and released.
+func (s *started) logOnFailure(t *testing.T, limit time.Duration) {
+	t.Helper()
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		select {
+		case <-s.done:
+			t.Logf("the run in the background: exit %d\nstdout:\n%s\nstderr:\n%s", s.code, s.stdout.String(),
+				s.stderr.String())
+		case <-time.After(limit):
+			t.Logf("the run in the background did not end within %s", limit)
+		}
+	})
+}
+
 func (s *started) signal(t *testing.T, sig os.Signal) {
 	t.Helper()
 	if err := s.cmd.Process.Signal(sig); err != nil {
@@ -250,13 +269,17 @@ func TestFaults(t *testing.T) {
 	})
 
 	// A statement longer than the TTL: the heartbeat renews the lock while it runs, so a run
-	// that waits meanwhile does not take it over; it waits and finds nothing to do.
+	// that waits meanwhile does not take it over; it waits and finds nothing to do. Under a
+	// load that delays a heartbeat past the TTL of 3s the first run loses its lock
+	// (lock_lost) and releases it, and the waiting run then finds it free and runs the
+	// migration: the outcome of the first run is logged when the test fails.
 	t.Run("statement longer than the ttl", func(t *testing.T) {
 		c, _ := faultProject(t, "3s")
 		c.expect(0, "", c.env.DSN, "install")
 		c.write("modules/core/migrations/20260102000000_slow.sql",
 			"SELECT sleepEachRow(1) FROM numbers(8) SETTINGS max_block_size = 1;\n")
 		s := c.start("install")
+		s.logOnFailure(t, 30*time.Second)
 		waitRunning(t, c.db, "sleepEachRow(1)")
 		if d := c.expect(0, "", c.env.DSN, "install"); len(d.Steps) != 0 || hasMessage(d, "lock_taken_over") {
 			t.Fatalf("the waiting run: %+v", d)
