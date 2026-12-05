@@ -97,3 +97,30 @@ func TestBootstrapStaleLock(t *testing.T) {
 			installed, applied, pending, wantApplied)
 	}
 }
+
+// TestBootstrapStaleLockOwners: an object a migration the schema.lock does not include
+// creates is the module's (Owners), as when the migration runs on an installed module.
+func TestBootstrapStaleLockOwners(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	ctx := t.Context()
+	f := func(s string) *fstest.MapFile { return file(env.SQL(s)) }
+	fsys := fstest.MapFS{
+		"m/schema/t.sql":                       f("CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY id"),
+		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
+	}
+	locked, err := one(testEngine(t, env, chtest.Database(t, env), fsys).RefreshSchemas(ctx, engine.Modules("m")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := maps.Clone(withDump(fsys, locked))
+	stale["m/migrations/20260102000000_orders.sql"] = f("CREATE TABLE IF NOT EXISTS orders@on (id UInt64) " +
+		"ENGINE = MergeTree ORDER BY id")
+	owners := map[string]string{}
+	if _, err := testEngine(t, env, chtest.Database(t, env), stale).Install(ctx, engine.Owners(owners)); err != nil {
+		t.Fatal(err)
+	}
+	if owners["orders"] != "m" {
+		t.Errorf("owners %v, want orders of m", owners)
+	}
+}

@@ -1355,9 +1355,9 @@ needed goes before them, or into v0.2.
     the module is installed, as the pending migrations of a database that has it; a
     failure leaves them pending. `check consistency` reports a migration the lock does
     not include (a fresh install now agrees with the upgrade, so the comparison of the
-    databases no longer sees a forgotten refresh). Left: the owners of the objects a
-    deferred migration creates (the scratch installs of refresh and consistency record
-    them only in the loop of the modules, before the tail).
+    databases no longer sees a forgotten refresh). The objects a deferred migration
+    creates are its module's in the scratch installs of refresh and consistency (Owners),
+    as those of a pending migration.
   - **DR2. The switch is the level of `schema_lock_current`** in `modhouse.yaml`:
     `error` (default) strict, `warning` a stale schema allowed with a warning listing
     the migrations, `disabled` no message. The report of `check consistency` of DR1
