@@ -48,8 +48,12 @@ type Origin struct {
 	Places map[string]Written
 	// Reset are the settings a RESET SETTING removed after Definition.
 	Reset map[string]bool
-	// Copied are the places of the object a CREATE … AS copied, as they were then.
+	// Copied are the places of the object a CREATE … AS or REPLACE TABLE … AS copied, as
+	// they were then, with what that object copied itself (a chain of copies).
 	Copied map[string]Written
+	// CopiesUnknown is set when the object copies one the history does not follow (no
+	// definition seen), or a copy of such an object: its placeholders cannot be known.
+	CopiesUnknown bool
 	// StaleTTL is a RENAME COLUMN of a column the TTL of Places names, after the
 	// statement that wrote that TTL: the server rewrites its TTL, the written text does not
 	// follow.
@@ -191,7 +195,11 @@ func (h *Trace) attached(l Located) {
 
 			continue
 		}
-		h.set(n.Name, &Origin{Definition: l}, l)
+		o := &Origin{Definition: l}
+		if _, _, last, ok := objectNameAt(l.Statement, 2); ok && l.Keyword(0) == kwReplace {
+			h.copies(o, asSource(l.Statement, l.Tokens[last].End)) // REPLACE TABLE name …
+		}
+		h.set(n.Name, o, l)
 	}
 }
 
@@ -213,12 +221,32 @@ func (h *Trace) created(l Located, c Create, raw string) *Origin {
 		}
 	}
 	if !o.Full {
-		if src := h.Origins[asSource(l.Statement, c)]; src != nil {
-			o.Copied = maps.Clone(src.Places)
-		}
+		h.copies(o, asSource(l.Statement, c.End))
 	}
 
 	return o
+}
+
+// copies records that o copies the object named src (CREATE … AS src, REPLACE TABLE … AS
+// src): the places of src and what src copied itself; an object the history does not
+// follow, or a copy of one, makes o a copy of an unknown source. "" (AS SELECT, a table
+// function) copies nothing.
+func (h *Trace) copies(o *Origin, src string) {
+	if src == "" {
+		return
+	}
+	from := h.Origins[src]
+	if from == nil {
+		o.CopiesUnknown = true
+
+		return
+	}
+	o.Copied = maps.Clone(from.Copied)
+	if o.Copied == nil {
+		o.Copied = map[string]Written{}
+	}
+	maps.Copy(o.Copied, from.Places)
+	o.CopiesUnknown = from.CopiesUnknown
 }
 
 // alter records what the commands of an ALTER TABLE write at the places of o: MODIFY
@@ -301,11 +329,12 @@ func defines(st Statement) bool {
 	return slices.ContainsFunc(st.Tokens, func(t Token) bool { return t.Is("(") })
 }
 
-// asSource returns the name of the object a CREATE TABLE … AS other copies, "" for AS
-// SELECT, a table function or another statement.
-func asSource(st Statement, c Create) string {
+// asSource returns the name of the object a CREATE TABLE … AS other or REPLACE TABLE …
+// AS other copies, the name of the table ending at byte after; "" for AS SELECT, a table
+// function or another statement.
+func asSource(st Statement, after int) string {
 	for i, t := range topLevel(st.Tokens) {
-		if t.Off < c.End || !t.Is("AS") {
+		if t.Off < after || !t.Is("AS") {
 			continue
 		}
 		if _, name, last, ok := objectNameAt(st, i+1); ok && (last+1 >= len(st.Tokens) || !st.Tokens[last+1].Is("(")) &&

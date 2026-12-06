@@ -504,19 +504,23 @@ placeholder):
   code for the text of the author and that of the server; `EXPLAIN AST` of the server
   checks the parts they fall in, on every version of the matrix;
 
-- **unchanged = the server agrees with the lock, and the places agree with the
-  history:** the canonical DDL of the object after the scratch install equals its
-  `schema.lock` entry, the placeholders of the entry expanded with the values of the
-  refresh, formatted by this server; and for an object a migration touched (not as the
-  schema file of the base created it), the placeholders at the places of its file are
-  those the history wrote there last (decided 2026-12-06): with equal values, a
-  migration that writes `${M}` or `300` where `${N}` was gives the same DDL. The file
-  (placeholders, comments, formatting) and the entry stay verbatim. Comparing the file
-  itself with the dump was rejected: `SHOW CREATE` adds what the file leaves to defaults
-  (`index_granularity`, the columns of a view, the database of an MV target), so almost
-  every table would count as changed. A file kept this way is still installed by the
-  proof below: a file edited by hand without a migration fails refresh instead of
-  surviving it.
+- **unchanged = no migration touched it, and the server agrees with the lock:** the
+  history (below) has the object as a schema file of the base created it, and no
+  statement after it touched it; and its canonical DDL after the scratch install equals
+  its `schema.lock` entry, the placeholders of the entry expanded with the values of the
+  refresh, formatted by this server. The file (placeholders, comments, formatting) and
+  the entry stay verbatim. An object a migration touched is always written from its
+  history (decided 2026-12-06 after the review of PR #19): equal DDL cannot tell that
+  nothing changed — equal values hide `${M}` or `300` written where `${N}` was, the
+  server hides a password, a copy carries the values of its source. The cost: the first
+  refresh after a takeover (an empty base, every object made by the migrations of the
+  previous tool) writes the objects from those migrations, not the files of the dump; a
+  placeholder of `schema/` the replayed migrations write otherwise is refused (below).
+  Comparing the file itself with the dump was rejected: `SHOW CREATE` adds what the file
+  leaves to defaults (`index_granularity`, the columns of a view, the database of an MV
+  target), so almost every table would count as changed. A file kept this way is still
+  installed by the proof below: a file edited by hand without a migration fails refresh
+  instead of surviving it.
 - **a changed object comes from its provenance** (H11): the scratch install runs with the
   real values and records every script it executes, as written; a pass of the lexer
   over them (`sqlfile.History`) follows each object through `CREATE` (an `IF NOT EXISTS`
@@ -558,8 +562,11 @@ placeholder):
   semantics without saying it (the later statement wins a slot) and lost placeholders
   silently when values were equal (research of 2026-12, 16 of 32 cases). **Refused**
   (the object, the file and the line of the statement): a placeholder in a definition
-  that is no full `CREATE` (`CREATE … AS`, `REPLACE TABLE`, `ATTACH`) or a `CREATE … AS`
-  of an object with placeholders (the copy has the values); a place the history writes a
+  that is no full `CREATE` (`CREATE … AS`, `REPLACE TABLE`, `ATTACH`); a copy (`CREATE
+  … AS`, `REPLACE TABLE … AS`) of an object with placeholders, also through a chain of
+  copies, or of an object the history does not define (the copy has the values); a
+  placeholder of the file in `schema/` that migrations replayed from a base without
+  `schema.lock` write otherwise (the author's, after a takeover); a place the history writes a
   placeholder to that the DDL of the server does not show (another number of engine
   arguments); a `RENAME COLUMN` of a column the TTL with a placeholder names, unless a
   `MODIFY TTL` writes it again after; a file that would hold a value the server hides

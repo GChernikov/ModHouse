@@ -102,17 +102,16 @@ to `schema.lock` ([MODULE_FORMAT.md](MODULE_FORMAT.md)).
 The installs run with the real values of the variables: dictionaries load with their
 credentials, refreshable views refresh. The install records every script it runs.
 
-**An unchanged object.** For every object, the canonical DDL of the scratch install is
-compared with its `schema.lock` entry, the placeholders of the entry expanded with the
-values of the refresh and formatted by this server. When they are equal, and for an
-object a migration touched (a `CREATE` again, an `ALTER`, a `RENAME`, an `EXCHANGE`) the
-placeholders at the [places](#placeholders-by-place) of its file are those the history
-wrote there last, the object did not change: **its file (placeholders, comments,
-formatting) and its lock entry are kept verbatim**. Text output: "N unchanged kept
-verbatim"; JSON `verbatim`. Equal DDL alone is not enough: with equal values of the test
-server a migration that writes `${M}` or `300` where `${N}` was gives the same DDL. The
-arguments of the calls of parameterised views are not compared (the lock does not keep
-them, below): an object that calls one is unchanged only if no migration touched it.
+**An unchanged object.** An object that a schema file of the base created and that no
+statement after it touched (no `CREATE` again, `ALTER`, `RENAME`, `EXCHANGE`), whose
+canonical DDL after the scratch install equals its `schema.lock` entry, the placeholders
+of the entry expanded with the values of the refresh and formatted by this server, did
+not change: **its file (placeholders, comments, formatting) and its lock entry are kept
+verbatim**. Text output: "N unchanged kept verbatim"; JSON `verbatim`. An object a
+migration touched is written from its history even when its DDL equals the lock: equal
+values of the test server hide `${M}` or `300` written where `${N}` was, the server hides
+a password, and the lock does not keep the arguments of the calls of parameterised views
+(below).
 
 **Any other object** — new, changed by a migration, edited by hand, without a lock yet —
 is written from **the statement that defined it last** in the scripts the install ran.
@@ -207,8 +206,14 @@ password the server hides comes back from the statement that wrote it.
 statement; what to do: [If schema refresh refuses](../guides/MIGRATION_PLAYBOOK.md#if-schema-refresh-refuses)):
 
 - a placeholder in an object defined without a full definition (`CREATE … AS`,
-  `REPLACE TABLE`, `ATTACH` with a definition), and a `CREATE … AS` of an object with
-  placeholders: the copy has the values;
+  `REPLACE TABLE`, `ATTACH` with a definition); a copy (`CREATE … AS other`, `REPLACE
+  TABLE … AS other`) of an object with placeholders, also through another copy, or of an
+  object the history does not define: the copy has the values;
+- a placeholder of the file in `schema/` at a place the migrations write otherwise,
+  when the base has no `schema.lock` of the module: the migrations replay a history from
+  before `schema/` (a refresh from an empty base after a dump), and the placeholder is
+  the author's. Refresh from the commit whose `schema/` holds it (`--base-ref`), or write
+  the placeholder in the migration;
 - a place the history writes a placeholder to that the DDL of the server does not show,
   e.g. another number of engine arguments;
 - a `RENAME COLUMN` of a column the TTL with a placeholder names, unless a `MODIFY TTL`

@@ -604,3 +604,23 @@ func TestKeep(t *testing.T) {
 		}
 	}
 }
+
+// TestHistoryCopies: a copy inherits the places of what it copies, through a chain of
+// copies and REPLACE TABLE … AS; a copy of an object the history does not define, or of
+// such a copy, copies an unknown source.
+func TestHistoryCopies(t *testing.T) {
+	h := History([]Script{
+		{Path: "schema/peer.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS peer (id UInt64) ENGINE = MergeTree " +
+			"ORDER BY id SETTINGS a = ${N}"},
+		{Path: "m.sql", Raw: "CREATE TABLE mid AS peer;\nCREATE TABLE t AS mid;\nREPLACE TABLE r AS peer;\n" +
+			"CREATE TABLE u AS outside;\nCREATE TABLE v AS u;\nCREATE TABLE w AS SELECT 1 AS id"},
+	}).Origins
+	for name, want := range map[string]string{"mid": "${N}", "t": "${N}", "r": "${N}"} {
+		if got := h[name].Copied["setting.a"].Text; got != want || h[name].CopiesUnknown {
+			t.Errorf("%s copies %q (unknown %v), want %q", name, got, h[name].CopiesUnknown, want)
+		}
+	}
+	if !h["u"].CopiesUnknown || !h["v"].CopiesUnknown || h["w"].CopiesUnknown || len(h["w"].Copied) > 0 {
+		t.Errorf("unknown sources: u %v, v %v, w %v", h["u"].CopiesUnknown, h["v"].CopiesUnknown, h["w"].CopiesUnknown)
+	}
+}

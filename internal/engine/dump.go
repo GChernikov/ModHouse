@@ -192,7 +192,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
 		case pv != nil:
-			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, raw[t.Name], canonical, cluster)
+			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, raw[t.Name], canonical, cluster, sf)
 			if err != nil {
 				return err
 			}
@@ -223,16 +223,16 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 // not kept verbatim: the statement that defined it, else its DDL on the server (raw)
 // dumped with what the history adds (serverFile).
 func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFacts, module, name, raw, canonical,
-	cluster string,
+	cluster string, sf *File,
 ) (string, string, error) {
 	k := facts.k
-	content, entry, err := pv.fromHistory(ctx, k, module, name, ddl.LockDDL(canonical), cluster)
+	content, entry, err := pv.fromHistory(ctx, k, module, name, ddl.LockDDL(canonical), cluster, sf)
 	if err != nil || content != "" {
 		return content, entry, err
 	}
 	o := e.transformOptions(name, k.DB, k.Objects, cluster)
 	o.DefaultReplicaPath, o.DefaultReplicaName = facts.defaults.Path, facts.defaults.Name
-	content = pv.serverFile(name, raw, o)
+	content = pv.serverFile(module, name, raw, o)
 	switch {
 	case k.HidesViewArgs(raw):
 		pv.hiddenViewArg(module, name)
@@ -278,13 +278,12 @@ func (e *Engine) transformOptions(name, db string, objects map[string]bool, clus
 	}
 }
 
-// unchanged returns the schema.lock entry of an object when its canonical DDL, its
-// placeholders expanded with the values of this run and formatted by this server,
-// equals live: the object did not change and keeps its file (sf) verbatim. Equal DDL
-// does not tell for an object a migration touched (provenance.touched) with a
-// placeholder in its history — with equal values a migration that writes ${M} where ${N}
-// was gives the same DDL — or that passes an argument to a parameterised view, which
-// canonical DDL hides.
+// unchanged returns the schema.lock entry of an object when no migration of the history
+// touched it (provenance.touched) and its canonical DDL, its placeholders expanded with
+// the values of this run and formatted by this server, equals live: the object did not
+// change and keeps its file (sf) verbatim. Equal DDL alone does not tell: equal values
+// hide ${M} written where ${N} was, the server hides a password and the arguments of
+// the calls of parameterised views.
 func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *provenance, m *Module, sf *File,
 	name, live string,
 ) (project.LockObject, bool) {
@@ -310,7 +309,7 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *proven
 
 		return project.LockObject{}, false
 	}
-	if same && pv.touched(name, sf, k.HidesViewArgs(live)) {
+	if same && pv.touched(name) {
 		return project.LockObject{}, false // written from the history
 	}
 

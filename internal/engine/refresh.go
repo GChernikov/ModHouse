@@ -63,7 +63,10 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	pv := &provenance{e: head, scripts: scripts, origins: trace.Origins, bound: map[string]map[string]string{}}
+	pv := &provenance{
+		e: head, scripts: scripts, origins: trace.Origins, bound: map[string]map[string]string{},
+		baseLocked: e.baseLocked(ro.base),
+	}
 	facts, err := head.dumpFacts(ctx)
 	if err != nil {
 		return nil, err
@@ -93,6 +96,24 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 
 	return out, nil
+}
+
+// baseLocked returns the modules of the base that have a readable schema.lock; none
+// without a base.
+func (e *Engine) baseLocked(base fs.FS) map[string]bool {
+	out := make(map[string]bool)
+	if base == nil {
+		return out
+	}
+	bp, err := (&Engine{fsys: base, opts: e.opts}).Load()
+	if err != nil {
+		return out
+	}
+	for _, m := range bp.Modules {
+		out[m.Name] = m.Lock != nil && m.LockErr == nil
+	}
+
+	return out
 }
 
 // refreshModules returns the modules to refresh: those selected, else every module with
@@ -336,6 +357,8 @@ type provenance struct {
 	// bound are the placeholders an object dumped from the server gets back at their
 	// places (sqlfile.Origin.Placeholders), by object.
 	bound map[string]map[string]string
+	// baseLocked are the modules whose schema.lock the base has (provenance.conflicts).
+	baseLocked map[string]bool
 }
 
 // fromSchemaFile reports whether the object is as a schema file created it: no
@@ -346,25 +369,48 @@ func (pv *provenance) fromSchemaFile(name string) bool {
 	return o != nil && o.Full && !o.Renamed && len(o.Changes) == 0 && pv.scripts[o.Definition.Script].Schema
 }
 
-// touched reports whether a migration of the history touched the object (it is not as
-// a schema file created it: provenance.fromSchemaFile) in a way equal DDL cannot rule
-// out: the placeholders at the places of its file (sf) are not those its history wrote
-// last — with equal values a migration that writes ${M} or 300 where ${N} was gives the
-// same DDL — or it passes an argument to a parameterised view (hidesViewArgs), which
-// canonical DDL hides. An object without an origin is not.
-func (pv *provenance) touched(name string, sf *File, hidesViewArgs bool) bool {
-	o := pv.origins[name]
-	if o == nil || pv.fromSchemaFile(name) {
+// touched reports whether a migration of the history touched the object: it is not as a
+// schema file of the base created it (provenance.fromSchemaFile). Such an object is
+// written from its history, whatever its DDL is: equal DDL does not tell that nothing
+// changed (equal values hide ${M} written where ${N} was, a hidden password, a copy). An
+// object without an origin is not.
+func (pv *provenance) touched(name string) bool {
+	return pv.origins[name] != nil && !pv.fromSchemaFile(name)
+}
+
+// conflicts records the places where the file sf of an object holds a placeholder that its
+// history writes otherwise, when the base has no schema.lock of the module: the history
+// replays migrations from before schema/ (a refresh from an empty base after a dump), and
+// the placeholders of schema/ are the author's.
+func (pv *provenance) conflicts(module, name string, sf *File, o *sqlfile.Origin) bool {
+	if sf == nil || pv.baseLocked[module] {
 		return false
 	}
-	file := &sqlfile.Origin{Places: map[string]sqlfile.Written{}}
-	if sts := sqlfile.Statements(string(sf.Content)); len(sts) > 0 {
-		for _, p := range sqlfile.Places(sts[0]) {
-			file.Places[p.Address] = sqlfile.Written{Text: string(sf.Content[p.Off:p.End])}
+	sts := sqlfile.Statements(string(sf.Content))
+	if len(sts) == 0 {
+		return false
+	}
+	found := false
+	for _, p := range sqlfile.Places(sts[0]) {
+		text := string(sf.Content[p.Off:p.End])
+		w, ok := o.Places[p.Address]
+		if !slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) || ok && w.Text == text {
+			continue
 		}
+		l := o.Definition
+		if ok {
+			l = w.At
+		}
+		pv.problems = append(pv.problems, ProvenanceProblem{
+			Module: module, Object: name, Path: pv.scripts[l.Script].Path, Line: l.Line,
+			Reason: "schema/ holds " + text + " at " + p.Address + ", which the migrations replayed from a base " +
+				"without schema.lock write otherwise: refresh from the commit whose schema/ holds it (--base-ref), " +
+				"or write the placeholder in the migration (if you changed it, remove the file of the object)",
+		})
+		found = true
 	}
 
-	return hidesViewArgs || !maps.Equal(file.Placeholders(pv.e.isVar), o.Placeholders(pv.e.isVar))
+	return found
 }
 
 // hiddenViewArg records an object dumped from the server whose DDL shows an argument of
@@ -402,6 +448,7 @@ func (pv *provenance) hiddenViewArg(module, name string) {
 //     REPLACE TABLE, ATTACH) has no places: a placeholder in its history, or in the
 //     object it copies, is a problem.
 func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, module, name, entry, cluster string,
+	sf *File,
 ) (string, string, error) {
 	o := pv.origins[name]
 	problem := func(l sqlfile.Located, reason string) {
@@ -413,14 +460,21 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 		return "", entry, nil
 	}
 	if !o.Full {
-		if l, ok := o.HasPlaceholder(pv.scripts, pv.e.isVar); ok {
+		switch l, ok := o.HasPlaceholder(pv.scripts, pv.e.isVar); {
+		case ok:
 			problem(l, "a placeholder in an object defined by "+o.Definition.Keyword(0)+" without a full definition: "+
 				"refresh takes it from the server, which shows the values; write the object with a full CREATE")
-		} else if copied := (&sqlfile.Origin{Places: o.Copied}).Placeholders(pv.e.isVar); len(copied) > 0 {
-			problem(o.Definition, "CREATE … AS copies an object with placeholders, which refresh cannot write into "+
-				"the file of the copy: write the copy with a full CREATE")
+		case len((&sqlfile.Origin{Places: o.Copied}).Placeholders(pv.e.isVar)) > 0:
+			problem(o.Definition, "the object copies (… AS other, also through another copy) an object with "+
+				"placeholders, which refresh cannot write into the file of the copy: write it with a full CREATE")
+		case o.CopiesUnknown:
+			problem(o.Definition, "the object copies (… AS other) an object the history does not define, whose "+
+				"placeholders refresh cannot know: write it with a full CREATE")
 		}
 
+		return "", entry, nil
+	}
+	if pv.conflicts(module, name, sf, o) {
 		return "", entry, nil
 	}
 	bound := o.Placeholders(pv.e.isVar)
@@ -455,19 +509,33 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 // serverFile is the file of an object refresh dumps from the server (raw, its DDL there,
 // transformed by o): the Keeper arguments as its definition wrote them, what the server
 // does not keep (kept) and the placeholders of its history at their places (placeFile).
-func (pv *provenance) serverFile(name, raw string, o ddl.TransformOptions) string {
+func (pv *provenance) serverFile(module, name, raw string, o ddl.TransformOptions) string {
 	o.Defined = pv.defined(name)
 
-	return pv.placeFile(name, pv.kept(name, ddl.Transform(raw, o)))
+	return pv.placeFile(module, name, pv.kept(name, ddl.Transform(raw, o)))
 }
 
 // placeFile writes the placeholders of the history of an object at their places in its
 // file dumped from the server (ddl.Bind), as into its lock entry (fromHistory, which
 // reports a place the server does not show).
-func (pv *provenance) placeFile(name, dumped string) string {
-	if out, err := ddl.Bind(dumped, pv.bound[name], false); err == nil {
+func (pv *provenance) placeFile(module, name, dumped string) string {
+	out, err := ddl.Bind(dumped, pv.bound[name], false)
+	if err == nil {
 		return out
 	}
+	p := ProvenanceProblem{Module: module, Object: name, Reason: err.Error() + " in the DDL refresh dumps: write " +
+		"the object with a full CREATE in a migration"}
+	if o := pv.origins[name]; o != nil {
+		var be *ddl.BindError
+		l := o.Definition
+		if errors.As(err, &be) {
+			if w, ok := o.Places[be.Address]; ok {
+				l = w.At
+			}
+		}
+		p.Path, p.Line = pv.scripts[l.Script].Path, l.Line
+	}
+	pv.problems = append(pv.problems, p)
 
 	return dumped
 }

@@ -4,6 +4,7 @@ package engine_test
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -213,6 +214,22 @@ func TestRefreshParams(t *testing.T) {
 			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t", object: "t2", refused: true,
 		},
 		{
+			name:      "create as through a copy of a table with a placeholder",
+			schema:    map[string]string{"t": tbl("t", "", setting("300")), "peer": tbl("peer", "", setting("${N}"))},
+			migration: "CREATE TABLE IF NOT EXISTS mid@on AS peer;\nDROP TABLE IF EXISTS t@on SYNC;\nCREATE TABLE IF NOT EXISTS t@on AS mid",
+			object:    "t", refused: true,
+		},
+		{
+			name:      "replace table as a table with a placeholder",
+			schema:    map[string]string{"t": tbl("t", "", setting("300")), "peer": tbl("peer", "", setting("${N}"))},
+			migration: "REPLACE TABLE t@on AS peer", object: "t", refused: true,
+		},
+		{
+			name:      "kafka: created again with another password written as a value",
+			schema:    map[string]string{"k": kafka("k", sasl("'old'"))},
+			migration: re("k", kafka("k", sasl("'new'"))), object: "k", want: []string{"'new'"}, unwanted: []string{"'old'"},
+		},
+		{
 			name: "detach and attach a table with a placeholder", schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
 			migration: "DETACH TABLE t@on" + permanently + ";\nATTACH TABLE t@on", object: "t", want: []string{"${N}"},
 		},
@@ -340,4 +357,31 @@ func paramsRun(t *testing.T, env chtest.Env, c paramsCase) (string, string) {
 	}
 
 	return "ok", content
+}
+
+// TestRefreshKeepsSchemaPlaceholders: schema/ taken over by a dump holds a placeholder the
+// author chose (a portable dump), and a refresh from a base without schema.lock replays
+// the old migrations, which write the literal: refused at the statement, not written
+// over. From the commit of schema/ as the base, nothing is replayed.
+func TestRefreshKeepsSchemaPlaceholders(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	queue := func(broker string) string {
+		return env.SQL("CREATE TABLE IF NOT EXISTS q@on (s String) ENGINE = Kafka SETTINGS kafka_broker_list = " + broker +
+			", kafka_topic_list = 't', kafka_group_name = 'g', kafka_format = 'JSONEachRow'")
+	}
+	head := fstest.MapFS{
+		"m/migrations/20260101000000_q.sql": file(queue("'kafka:9092'") + ";\n"),
+		"m/schema/q.sql":                    file(queue("'${Q_KAFKA_BROKER_LIST}'") + ";\n"),
+	}
+	eng := testEngine(t, env, chtest.Database(t, env), head,
+		engine.WithVars(engine.Vars{"Q_KAFKA_BROKER_LIST": "kafka:9092", "CH_DB": "unused"}),
+		engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
+	_, err := one(eng.RefreshSchemas(t.Context(), engine.BaseFS(fstest.MapFS{"m/migrations/.keep": file("")}),
+		engine.Modules("m")))
+	var pe *engine.ProvenanceError
+	if !errors.As(err, &pe) || len(pe.Problems) != 1 || !strings.Contains(pe.Problems[0].Reason, "schema/ holds") ||
+		pe.Problems[0].Path != "m/migrations/20260101000000_q.sql" {
+		t.Fatalf("want a conflict at the migration, got %v", err)
+	}
 }

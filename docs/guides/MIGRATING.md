@@ -47,7 +47,10 @@ modhouse schema dump --module reports                            # prefix report
 - ClickHouse hides passwords: `schema dump` writes `PASSWORD '[HIDDEN]'` and lists the line;
   write the placeholder there (`lint` refuses `'[HIDDEN]'`). Values of variables
   (broker lists, topic prefixes) are written as they are on the server: put the
-  placeholders into the files once, then `schema refresh` keeps them.
+  placeholders into the files once, then `schema refresh` keeps them. Commit `schema/`
+  and use that commit as the base of the next refreshes (`base_ref`): a refresh from an
+  older base replays the migrations of the previous tool, writes the objects from them,
+  and refuses a placeholder of `schema/` they write otherwise.
 - To install the schema somewhere else without taking the database over (a staging copy,
   a team that keeps its own migrator), `schema dump --portable` writes the hidden
   secrets and the addresses as variables itself and lists them, with the clusters,
