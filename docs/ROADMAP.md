@@ -2034,6 +2034,10 @@ what consumers need; both depend on the contract the consumer declares).
     the server and the arguments of the list) and addresses into variables named after
     the object and the place, lists the dependencies of the environment from the
     catalog and the objects it could not classify; refresh never invents a variable.
+  - **Compared** (2026-12-06, [PARAMETRISATION_COMPARISON.md](research/PARAMETRISATION_COMPARISON.md)):
+    of the 33 cases of `TestRefreshParams`, 13 are silently wrong on `main`, 9 on PR #16,
+    none on the branch; four placeholders `main` handles in a column, a comment or a query
+    are refused.
   - Not now: placeholders in the query of a view, the `REFRESH` of an RMV (a candidate:
     one clause like the TTL), arguments `key = value` of an engine.
 

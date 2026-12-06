@@ -107,7 +107,7 @@ func TestRefreshParams(t *testing.T) {
 			want: []string{"= 300"}, unwanted: []string{"${N}", "${M}"},
 		},
 		{
-			name:   "alter setting: two settings in one command, and a column",
+			name:   "alter setting: a column and two settings in one ALTER",
 			schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
 			migration: "ALTER TABLE t@on ADD COLUMN IF NOT EXISTS v UInt8, " +
 				"MODIFY SETTING max_suspicious_broken_parts = ${M}, parts_to_throw_insert = 300", object: "t",

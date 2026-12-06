@@ -22,10 +22,11 @@ import (
 // is the statement that defined it, with its placeholders (a schema file verbatim, a
 // migration statement renamed, EMPTY and comments kept), and its lock entry has the
 // placeholders of that statement whatever the values are (empty, equal to a name, a
-// number, two variables with one value: by position); an unchanged object keeps its file byte for byte; an object ALTERed after a
-// definition with a placeholder is refused, without one it is dumped. The values are
-// real: a dictionary loads with its password, also on a server that loads dictionaries
-// at CREATE.
+// number, two variables with one value: by their place); an unchanged object keeps its
+// file byte for byte; an object ALTERed after its definition is dumped with the
+// placeholders of its history at their places, one where refresh cannot write it back is
+// refused. The values are real: a dictionary loads with its password, also on a server
+// that loads dictionaries at CREATE.
 func TestRefreshFromHistory(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
