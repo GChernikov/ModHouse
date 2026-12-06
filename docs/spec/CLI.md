@@ -664,7 +664,7 @@ The first step of taking an existing database over: it describes what is there. 
 `schema/` changes only through migrations and `schema refresh`.
 
 ```
-modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--format text|json]
+modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--portable] [--format text|json]
 ```
 
 - **Changes:** the files `schema/` and `schema.lock` of the module: a full dump removes
@@ -674,6 +674,7 @@ modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--format text|j
 ```bash
 modhouse schema dump --module shop
 modhouse schema dump --module shop --objects 'orders*'
+modhouse schema dump --module shop --portable   # for another environment
 ```
 
 | Flag | What it does |
@@ -681,6 +682,7 @@ modhouse schema dump --module shop --objects 'orders*'
 | `--module M` | the module to write (required) |
 | `--objects PATTERN` | only the objects matching these glob patterns; other files kept |
 | `--out DIR` | write into DIR instead of `schema/` of the module |
+| `--portable` | write the hidden secrets and the addresses as variables, and list what the target environment needs ([below](#portable-dump)) |
 
 **Details**
 
@@ -750,6 +752,46 @@ writes the placeholder. So is an argument of a parameterised view that 26.11+ hi
 `pv(n = '[HIDDEN]')`, until the author writes the value. `schema refresh` writes files from the history of each object
 instead ([How schema refresh works](SCHEMA_REFRESH.md)); it uses these transforms only
 for an object whose definition is not one statement.
+
+### Portable dump
+
+With `--portable`, the dump is a module another environment can install as it is, with
+its own values in `vars` (`install`): the places of each object that name the
+environment ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand))
+are written as placeholders, by their place, never by their value:
+
+- **a value the server hides** (`'[HIDDEN]'`: a password of a dictionary `SOURCE`, a
+  Kafka SASL password, the secret of S3, the password of MySQL or PostgreSQL, the
+  password in a URL) becomes a variable **without a value**: the operator of the target
+  environment gives it. The password of a URL is hidden by the dump itself before the
+  server formats the DDL, also on releases that show it (25.x), so it reaches neither a
+  file nor the query log;
+- **the address of a service** (`kafka_broker_list`, `rabbitmq_host_port`, `nats_url`;
+  the address argument of `Kafka`, `S3`, `S3Queue`, `URL`, `HDFS`, `MySQL`,
+  `PostgreSQL`; the `HOST` and `URL` of a dictionary `SOURCE`) becomes a variable with
+  the value of the dumped database;
+- the database of an object of the database, by `dump.database_var` as above.
+
+The variable is named after the object and the place, upper-cased, every other
+character an underscore: `DICT_CUSTOMERS_SOURCE_PASSWORD`,
+`KAFKA_ORDERS_KAFKA_BROKER_LIST`; two places of one name get `_2`, `_3`. The lock entry
+has the same placeholders, and keeps `'[HIDDEN]'` where the server hides the value.
+
+The output then lists:
+
+- the variables, for `vars` of `modhouse.yaml`: an address with its value, a hidden
+  value `required`;
+- what the target environment must have, which the dump keeps as written: the cluster of
+  a `Distributed` table, a storage policy other than `default`, a named collection;
+- **check by hand**: an object whose engine or dictionary source the dump does not know
+  (not local, not one of the list): it may name the environment in places the dump left
+  as they are.
+
+Not done: a value in a free text (a comment, the query of a view) is not looked for; a
+user name, a topic or a group stays as written; on a cluster the dump reads the catalog
+of the server it is connected to. JSON: `portable` of the result, with `variables`
+(`name`, `object`, `place`, `value`, `required`), `dependencies` (`kind`, `name`,
+`object`) and `unclassified` (`object`, `engine`).
 
 ---
 

@@ -707,3 +707,76 @@ func TestBind(t *testing.T) {
 		t.Errorf("markers %s %v", marked, markers)
 	}
 }
+
+// TestPortableOf: a portable dump writes a value the server hides as a required variable
+// and an address as a variable with its value; a cluster, a storage policy and a named
+// collection are dependencies; a value with a placeholder (the database variable)
+// stays; an engine or a source it does not know is to check by hand.
+func TestPortableOf(t *testing.T) {
+	places := func(p Portable) []string {
+		var out []string
+		for _, pl := range p.Places {
+			out = append(out, fmt.Sprintf("%s=%s/%s/%v", pl.Address, pl.Role, pl.Value, pl.Required))
+		}
+		for _, d := range p.Dependencies {
+			out = append(out, d.Kind+":"+d.Name)
+		}
+		if p.Unclassified {
+			out = append(out, "unclassified")
+		}
+
+		return out
+	}
+	for _, c := range []struct {
+		engine, ddl string
+		want        []string
+	}{
+		{
+			"Kafka", "CREATE TABLE k (`s` String) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', " +
+				"kafka_topic_list = 't', kafka_sasl_password = '[HIDDEN]'",
+			[]string{
+				"setting.kafka_broker_list=KAFKA_BROKER_LIST/kafka:9092/false",
+				"setting.kafka_sasl_password=KAFKA_SASL_PASSWORD//true",
+			},
+		},
+		{
+			"", "CREATE DICTIONARY d (`id` UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'ch' USER 'u' " +
+				"PASSWORD '[HIDDEN]' DB '${CH_DB}' TABLE 't')) LIFETIME(MIN 0 MAX 300) LAYOUT(FLAT())",
+			[]string{"source.host=SOURCE_HOST/ch/false", "source.password=SOURCE_PASSWORD//true"},
+		},
+		{
+			"Distributed", "CREATE TABLE d (`id` UInt64) ENGINE = Distributed('prod', '${CH_DB}', 't', rand())",
+			[]string{"cluster:prod"},
+		},
+		{"MergeTree", "CREATE TABLE t (`id` UInt64) ENGINE = MergeTree ORDER BY id SETTINGS index_granularity = 8192, " +
+			"storage_policy = 'tiered'", []string{"storage_policy:tiered"}},
+		{"S3", "CREATE TABLE s (`id` UInt64) ENGINE = S3(s3_conf, format = 'CSV')", []string{"named_collection:s3_conf"}},
+		{
+			"URL", "CREATE TABLE u (`id` UInt64) ENGINE = URL('http://u:[HIDDEN]@h/x', 'CSV')",
+			[]string{"engine.0=URL//true"},
+		},
+		{
+			"MongoDB", "CREATE TABLE m (`id` UInt64) ENGINE = MongoDB('h:27017', 'db', 'c', 'u', 'p')",
+			[]string{"unclassified"},
+		},
+		{
+			"", "CREATE DICTIONARY r (`id` UInt64) PRIMARY KEY id SOURCE(REDIS(HOST 'h')) LIFETIME(0) LAYOUT(FLAT())",
+			[]string{"source.host=SOURCE_HOST/h/false", "unclassified"},
+		},
+		{"ReplacingMergeTree", "CREATE TABLE r (`id` UInt64, `v` UInt8) ENGINE = ReplacingMergeTree(v) ORDER BY id", nil},
+	} {
+		if got := places(PortableOf("o", c.engine, c.ddl)); !slices.Equal(got, c.want) {
+			t.Errorf("%s:\n got %q\nwant %q", c.ddl, got, c.want)
+		}
+	}
+	for in, want := range map[string]string{
+		"CREATE TABLE u (id UInt64) ENGINE = URL('http://user:pw@h:8123/x', CSV)":       "'http://user:[HIDDEN]@h:8123/x'",
+		"CREATE TABLE u (id UInt64) ENGINE = URL('http://user:[HIDDEN]@h/x', CSV)":      "'http://user:[HIDDEN]@h/x'",
+		"CREATE TABLE u (id UInt64) ENGINE = URL('http://h/x?a=b:c@d', CSV)":            "'http://h/x?a=b:c@d'",
+		"CREATE TABLE v (id UInt64) ENGINE = MergeTree ORDER BY id COMMENT 'a://b:c@d'": "'a://b:c@d'",
+	} {
+		if got := MaskURLPasswords(in); !strings.Contains(got, want) {
+			t.Errorf("MaskURLPasswords(%s) = %s", in, got)
+		}
+	}
+}

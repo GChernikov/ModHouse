@@ -48,6 +48,11 @@ modhouse schema dump --module reports                            # prefix report
   write the placeholder there (`lint` refuses `'[HIDDEN]'`). Values of variables
   (broker lists, topic prefixes) are written as they are on the server: put the
   placeholders into the files once, then `schema refresh` keeps them.
+- To install the schema somewhere else without taking the database over (a staging copy,
+  a team that keeps its own migrator), `schema dump --portable` writes the hidden
+  secrets and the addresses as variables itself and lists them, with the clusters,
+  storage policies and named collections the target must have and the objects to check
+  by hand ([portable dump](../spec/CLI.md#portable-dump)); fill `vars` and run `install`.
 - Objects of other modules (their `schema/`), ModHouse's state tables and `.inner*`
   tables are skipped. Tables of the old migrator are not: exclude them with `--objects`.
 - Files land in `schema/<object>.sql`; move them into folders as you like (folders do

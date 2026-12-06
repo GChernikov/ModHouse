@@ -23,6 +23,9 @@ type Dump struct {
 	Lock   *SchemaLock `json:"-"`
 	// Partial is set when Objects limited the dump; Write then keeps other files.
 	Partial bool `json:"partial"`
+	// Portable is what a portable dump (Portable) wrote as variables and found the
+	// environment needs; nil for another dump.
+	Portable *PortableDump `json:"portable,omitempty"`
 	// changed are the objects not kept verbatim.
 	changed map[string]bool
 }
@@ -120,6 +123,9 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 		},
 		changed: map[string]bool{},
 	}
+	if ro.portable && pv == nil {
+		d.Portable = &PortableDump{used: map[string]bool{}}
+	}
 
 	return d, e.dumpTables(ctx, m, f, keep, d, pv, e.classesWith(p, f.graph))
 }
@@ -151,7 +157,8 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		if why := project.NotFileName(t.Name); why != "" {
 			return fmt.Errorf("%w: %q: %s", ErrNotFileName, t.Name, why)
 		}
-		canonical, err := k.Canonical(ctx, raw[t.Name])
+		src := d.liveSource(raw[t.Name])
+		canonical, err := k.Canonical(ctx, src)
 		if err != nil {
 			return fmt.Errorf("%s: %w", t.Name, err)
 		}
@@ -193,8 +200,11 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		default:
 			o := e.transformOptions(t.Name, db, k.Objects, cluster)
 			o.DefaultReplicaPath, o.DefaultReplicaName = defaults.Path, defaults.Name
-			content := ddl.Transform(raw[t.Name], o)
-			f.Content, lo.DDL = []byte(content), ddl.LockDDL(canonical)
+			content, entry, err := d.liveFile(ctx, k, t, ddl.Transform(src, o), ddl.LockDDL(canonical))
+			if err != nil {
+				return fmt.Errorf("%s: %w", t.Name, err)
+			}
+			f.Content, lo.DDL = []byte(content), entry
 		}
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo

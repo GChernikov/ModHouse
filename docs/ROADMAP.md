@@ -2029,7 +2029,8 @@ what consumers need; both depend on the contract the consumer declares).
     migration changed is never kept as unchanged; the matrix of the research and of the
     review (`TestRefreshParams`, 33 cases) in the CI on every environment: each case
     right or refused, none silently wrong.
-  - **2. A portable dump:** `schema dump` puts the recognised secrets (`'[HIDDEN]'` of
+  - **2. A portable dump** ✅ (opt in, `schema dump --portable`: the takeover keeps the
+    names of its own variables, and the corpus proves refresh after a plain dump): `schema dump` puts the recognised secrets (`'[HIDDEN]'` of
     the server and the arguments of the list) and addresses into variables named after
     the object and the place, lists the dependencies of the environment from the
     catalog and the objects it could not classify; refresh never invents a variable.

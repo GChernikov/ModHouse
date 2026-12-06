@@ -591,7 +591,20 @@ placeholder):
 - **the dump of a live database** (`schema dump`, an object without a definition in the
   history) has no history: the server's DDL by the built-in transforms on its tokens
   (the database of an object of the database stripped, as `Normalise` does), no
-  placeholder but the database variable.
+  placeholder but the database variable: the author writes the placeholders once
+  (decided 2026-11-26). With `--portable` (decided 2026-12-06), the dump writes them
+  itself at the places that name the environment, by the place, not by a value: a value
+  the server hides (`'[HIDDEN]'`) becomes a variable the operator gives, an address of a
+  service (a list of settings, the address argument of the engines of
+  `sqlfile.Places`, the `HOST` and `URL` of a `SOURCE`) a variable with its value, named
+  after the object and the place. The decision of 2026-11-26 stands for the plain dump:
+  what it rejected was finding a value in the text (`ReverseVars`), which a place does
+  not do. Opt in, not the default: a takeover dumps once and keeps the names of its own
+  variables, and the corpus proves that `schema refresh` after a plain dump writes the
+  files of the dump byte for byte. The password of a URL is masked before the server
+  formats the DDL (25.x shows it); the catalog gives the dependencies the target must
+  have (a cluster, a storage policy, a named collection), and an engine or a source the
+  dump does not know is listed to check by hand: no classifier of secrets in any text.
 
 ### Unknown object kinds
 

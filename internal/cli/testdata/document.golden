@@ -457,6 +457,23 @@
 .result.files[].kind string
 .result.files[].verbatim bool, omitempty
 .result.partial bool
+.result.portable object, omitempty
+.result.portable.variables array
+.result.portable.variables[] object
+.result.portable.variables[].name string
+.result.portable.variables[].object string
+.result.portable.variables[].place string
+.result.portable.variables[].value string, omitempty
+.result.portable.variables[].required bool, omitempty
+.result.portable.dependencies array
+.result.portable.dependencies[] object
+.result.portable.dependencies[].kind string
+.result.portable.dependencies[].name string
+.result.portable.dependencies[].object string
+.result.portable.unclassified array
+.result.portable.unclassified[] object
+.result.portable.unclassified[].object string
+.result.portable.unclassified[].engine string
 
 [schema refresh]
 .result array
@@ -469,6 +486,23 @@
 .result[].files[].kind string
 .result[].files[].verbatim bool, omitempty
 .result[].partial bool
+.result[].portable object, omitempty
+.result[].portable.variables array
+.result[].portable.variables[] object
+.result[].portable.variables[].name string
+.result[].portable.variables[].object string
+.result[].portable.variables[].place string
+.result[].portable.variables[].value string, omitempty
+.result[].portable.variables[].required bool, omitempty
+.result[].portable.dependencies array
+.result[].portable.dependencies[] object
+.result[].portable.dependencies[].kind string
+.result[].portable.dependencies[].name string
+.result[].portable.dependencies[].object string
+.result[].portable.unclassified array
+.result[].portable.unclassified[] object
+.result[].portable.unclassified[].object string
+.result[].portable.unclassified[].engine string
 
 [status]
 .result object

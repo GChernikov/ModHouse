@@ -313,6 +313,7 @@ func matchEngine(patterns []string) func(string) bool {
 type RunOption func(*runOptions)
 
 type runOptions struct {
+	portable        bool
 	modules         []string
 	base            fs.FS
 	afterBase       func(context.Context) error
@@ -412,6 +413,10 @@ func Owners(m map[string]string) RunOption { return func(o *runOptions) { o.owne
 func Objects(patterns ...string) RunOption {
 	return func(o *runOptions) { o.objects = append(o.objects, patterns...) }
 }
+
+// Portable makes Dump write the places of an object that name the environment as
+// variables and report its dependencies (docs/spec/CLI.md, "schema dump", --portable).
+func Portable() RunOption { return func(o *runOptions) { o.portable = true } }
 
 // sourceOrder orders a scratch install by the references in the schema files instead of
 // schema.lock (InstallScratch: schema refresh writes the lock, check consistency installs
