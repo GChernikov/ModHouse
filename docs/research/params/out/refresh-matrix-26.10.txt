@@ -1,0 +1,33 @@
+case|main|PR #16|incremental
+a setting written as a string literal|ok|ok|ok
+a value with a quote|ok|ok|ok
+alter column: placeholder to another, equal values|silent|silent|ok
+alter column: placeholder to equal literal|silent|silent|ok
+alter comment: placeholder to another, equal values|silent|silent|ok
+alter neighbour column to the value of a placeholder|refused|refused|ok
+alter setting: placeholder to another, equal values|silent|silent|ok
+alter setting: placeholder to equal literal|silent|silent|ok
+alter setting: reset|refused|refused|ok
+alter setting: three ALTERs of one slot, equal values|silent|silent|ok
+alter ttl: INTERVAL placeholder (code)|refused|refused|refused
+alter: add a column with a new placeholder|ok|ok|ok
+alter: ADD COLUMN IF NOT EXISTS of an existing one|ok|ok|silent
+alter: composite placeholder to the equal literal|silent|silent|ok
+alter: drop a templated column, add it with the equal literal|silent|silent|ok
+alter: rename a templated column|ok|ok|ok
+alter: touch an object whose setting value the server normalises|silent|silent|silent
+alter: two placeholders of one literal to the equal literal|silent|silent|ok
+control: neighbour column to another value|ok|ok|ok
+control: reset of a literal setting|refused|refused|ok
+create as a templated table|silent|silent|silent
+create: literal to placeholder, equal value|silent|ok|ok
+create: placeholder to another, equal values|silent|ok|ok
+create: setting placeholder to literal, equal value|silent|ok|ok
+detach and attach a templated table|ok|ok|ok
+exchange two templated tables, equal values|silent|silent|ok
+full create: a setting value the server normalises|lock|lock|lock
+full create: a value also a literal elsewhere|ok|ok|ok
+full create: TTL INTERVAL placeholder, the lock entry|lock|lock|lock
+kafka: hidden password, ALTER of another setting|file|file|file
+mv: modify query, placeholder to equal literal|silent|silent|ok
+rename a templated table|ok|ok|ok

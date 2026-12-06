@@ -1,0 +1,377 @@
+26.3.62.3
+#1 settings
+CREATE TABLE probe.s1
+(
+    `id` UInt64,
+    `d` Date
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS parts_to_throw_insert = '300', ttl_only_drop_parts = true, storage_policy = 'default', merge_with_ttl_timeout = 3600, min_bytes_for_wide_part = 0, index_granularity = 8192
+#1a modify setting
+CREATE TABLE probe.s1
+(
+    `id` UInt64,
+    `d` Date
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS parts_to_throw_insert = 400, ttl_only_drop_parts = true, storage_policy = 'default', merge_with_ttl_timeout = 3600, min_bytes_for_wide_part = 0, index_granularity = 8192
+#1b new setting by ALTER, as a string
+CREATE TABLE probe.s1
+(
+    `id` UInt64,
+    `d` Date
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS parts_to_throw_insert = 400, ttl_only_drop_parts = true, storage_policy = 'default', merge_with_ttl_timeout = 3600, min_bytes_for_wide_part = 0, index_granularity = 8192, parts_to_delay_insert = '150'
+#1c reset setting
+CREATE TABLE probe.s1
+(
+    `id` UInt64,
+    `d` Date
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS ttl_only_drop_parts = true, storage_policy = 'default', merge_with_ttl_timeout = 3600, min_bytes_for_wide_part = 0, index_granularity = 8192, parts_to_delay_insert = '150'
+#1d same value again, as a number
+CREATE TABLE probe.s1
+(
+    `id` UInt64,
+    `d` Date
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS ttl_only_drop_parts = true, storage_policy = 'default', merge_with_ttl_timeout = 3600, min_bytes_for_wide_part = 0, index_granularity = 8192, parts_to_delay_insert = 150
+#2 code positions
+CREATE TABLE probe.t2
+(
+    `id` UInt64,
+    `d` Date TTL d + toIntervalDay(30),
+    `s` String DEFAULT 'x' COMMENT 'c \'q\'' CODEC(ZSTD(3))
+)
+ENGINE = MergeTree
+ORDER BY id
+TTL d + toIntervalMonth(1)
+SETTINGS index_granularity = 8192
+COMMENT 'table x'
+#2a modify ttl
+CREATE TABLE probe.t2
+(
+    `id` UInt64,
+    `d` Date TTL d + toIntervalDay(30),
+    `s` String DEFAULT 'x' COMMENT 'c \'q\'' CODEC(ZSTD(3))
+)
+ENGINE = MergeTree
+ORDER BY id
+TTL d + toIntervalMonth(2)
+SETTINGS index_granularity = 8192
+COMMENT 'table x'
+#2b modify column default only
+CREATE TABLE probe.t2
+(
+    `id` UInt64,
+    `d` Date TTL d + toIntervalDay(30),
+    `s` String DEFAULT 'y' COMMENT 'c \'q\'' CODEC(ZSTD(3))
+)
+ENGINE = MergeTree
+ORDER BY id
+TTL d + toIntervalMonth(2)
+SETTINGS index_granularity = 8192
+COMMENT 'table x'
+#2c modify comment
+CREATE TABLE probe.t2
+(
+    `id` UInt64,
+    `d` Date TTL d + toIntervalDay(30),
+    `s` String DEFAULT 'y' COMMENT 'c \'q\'' CODEC(ZSTD(3))
+)
+ENGINE = MergeTree
+ORDER BY id
+TTL d + toIntervalMonth(2)
+SETTINGS index_granularity = 8192
+COMMENT 'table y'
+#2d add column if not exists, existing
+CREATE TABLE probe.t2
+(
+    `id` UInt64,
+    `d` Date TTL d + toIntervalDay(30),
+    `s` String DEFAULT 'y' COMMENT 'c \'q\'' CODEC(ZSTD(3))
+)
+ENGINE = MergeTree
+ORDER BY id
+TTL d + toIntervalMonth(2)
+SETTINGS index_granularity = 8192
+COMMENT 'table y'
+#2e remove ttl
+CREATE TABLE probe.t2
+(
+    `id` UInt64,
+    `d` Date TTL d + toIntervalDay(30),
+    `s` String DEFAULT 'y' COMMENT 'c \'q\'' CODEC(ZSTD(3))
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS index_granularity = 8192
+COMMENT 'table y'
+#3 kafka positional
+CREATE TABLE probe.k3
+(
+    `s` String
+)
+ENGINE = Kafka('broker-a:9092,broker-b:9092', 'topic_x', 'group_x', 'JSONEachRow')
+#3a kafka settings
+CREATE TABLE probe.k3s
+(
+    `s` String
+)
+ENGINE = Kafka
+SETTINGS kafka_broker_list = 'broker-a:9092', kafka_topic_list = 'same', kafka_group_name = 'same', kafka_format = 'JSONEachRow', kafka_num_consumers = '1', kafka_sasl_mechanism = 'PLAIN', kafka_sasl_username = 'user_x', kafka_sasl_password = '[HIDDEN]', kafka_security_protocol = 'sasl_plaintext'
+#4 dictionary
+CREATE DICTIONARY probe.d4
+(
+    `id` UInt64,
+    `v` String DEFAULT 'dflt'
+)
+PRIMARY KEY id
+SOURCE(CLICKHOUSE(HOST 'localhost' PORT '9000' USER 'default' PASSWORD '[HIDDEN]' DB 'probe' QUERY 'SELECT id, v FROM probe.src4 WHERE v != \'x\''))
+LIFETIME(MIN 0 MAX 300)
+LAYOUT(HASHED())
+#4a system.dictionaries.source
+
+#5 url
+CREATE TABLE probe.u5
+(
+    `s` String
+)
+ENGINE = URL('http://user_x:[HIDDEN]@host-x:8080/data.csv', 'CSV')
+#5a s3
+CREATE TABLE probe.s5
+(
+    `s` String
+)
+ENGINE = S3('https://bucket-x.s3.amazonaws.com/path/*.csv', 'AKIAKEYX', '[HIDDEN]', 'CSV')
+#5b mysql
+CREATE TABLE probe.m5
+(
+    `id` UInt64
+)
+ENGINE = MySQL('mysql-x:3306', 'db_x', 'table_x', 'user_x', '[HIDDEN]')
+#5c postgresql
+CREATE TABLE probe.p5
+(
+    `id` UInt64
+)
+ENGINE = PostgreSQL('pg-x:5432', 'db_x', 'table_x', 'user_x', '[HIDDEN]')
+#6 distributed
+CREATE TABLE probe.dist6
+(
+    `id` UInt64,
+    `v` String
+)
+ENGINE = Distributed('default', 'probe', 'src4', rand())
+#7 escaping
+CREATE TABLE probe.e7
+(
+    `id` UInt64,
+    `a` String DEFAULT 'it\'s',
+    `b` String DEFAULT 'back\\slash',
+    `c` String DEFAULT '${notavar}',
+    `n` String DEFAULT 'line1\nline2'
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS index_granularity = 8192
+#8 equal values
+CREATE TABLE probe.q8
+(
+    `id` UInt64,
+    `a` String DEFAULT 'same',
+    `b` String DEFAULT 'same'
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS parts_to_throw_insert = 300, parts_to_delay_insert = 300, index_granularity = 8192
+#9 exchange: r9 after
+CREATE TABLE probe.r9
+(
+    `id` UInt64,
+    `a` String DEFAULT 'x'
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS parts_to_throw_insert = 302, index_granularity = 8192
+#9a create as
+CREATE TABLE probe.c9
+(
+    `id` UInt64,
+    `a` String DEFAULT 'x'
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS parts_to_throw_insert = 302, index_granularity = 8192
+#9b detach attach
+CREATE TABLE probe.c9
+(
+    `id` UInt64,
+    `a` String DEFAULT 'x'
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS parts_to_throw_insert = 302, index_granularity = 8192
+#10 named collection
+CREATE TABLE probe.nc10
+(
+    `s` String
+)
+ENGINE = Kafka(probe_kafka)
+SETTINGS kafka_num_consumers = 1
+#11 formatQuery of a statement
+Received exception from server (version 26.3.62):
+Code: 62. DB::Exception: Received from localhost:9000. DB::Exception: Syntax error: failed at position 53 (COMMENT): COMMENT 'c') ENGINE = MergeTree ORDER BY s SETTINGS ratio_of_defaults_for_sparse_serialization = 0.950, parts_to_throw_insert = '300'. Expected one of: STATISTICS, TTL, PRIMARY KEY, SETTINGS, token, Comma, ClosingRoundBracket: In scope SELECT formatQuerySingleLine('CREATE TABLE f (s String DEFAULT \'x\' CODEC(ZSTD(3)) COMMENT \'c\') ENGINE = MergeTree ORDER BY s SETTINGS ratio_of_defaults_for_sparse_serialization = 0.950, parts_to_throw_insert = \'300\''). (SYNTAX_ERROR)
+(query: SELECT formatQuerySingleLine('CREATE TABLE f (s String DEFAULT \'x\' CODEC(ZSTD(3)) COMMENT \'c\') ENGINE = MergeTree ORDER BY s SETTINGS ratio_of_defaults_for_sparse_serialization = 0.950, parts_to_throw_insert = \'300\'') FORMAT TSVRaw;)
+#11a float setting
+CREATE TABLE probe.f11
+(
+    `id` UInt64
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS ratio_of_defaults_for_sparse_serialization = 0.95, index_granularity = 8192
+Received exception from server (version 26.3.62):
+Code: 48. DB::Exception: Received from localhost:9000. DB::Exception: Alter of type 'MODIFY_SETTING' is not supported by storage Kafka. (NOT_IMPLEMENTED)
+(query: ALTER TABLE k3s MODIFY SETTING kafka_num_consumers = 2;)
+#11b kafka modify setting
+CREATE TABLE probe.k3s
+(
+    `s` String
+)
+ENGINE = Kafka
+SETTINGS kafka_broker_list = 'broker-a:9092', kafka_topic_list = 'same', kafka_group_name = 'same', kafka_format = 'JSONEachRow', kafka_num_consumers = '1', kafka_sasl_mechanism = 'PLAIN', kafka_sasl_username = 'user_x', kafka_sasl_password = '[HIDDEN]', kafka_security_protocol = 'sasl_plaintext'
+#12 view arg
+CREATE VIEW probe.call12
+(
+    `id` UInt64
+)
+AS SELECT id
+FROM pv12(p = 'secret_arg')
+#13 rmv
+CREATE MATERIALIZED VIEW probe.rmv13
+REFRESH EVERY 15 MINUTE OFFSET 2 MINUTE
+(
+    `id` UInt64
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS index_granularity = 8192
+DEFINER = default SQL SECURITY DEFINER
+AS SELECT id
+FROM probe.src4
+#13a modify refresh
+CREATE MATERIALIZED VIEW probe.rmv13
+REFRESH EVERY 30 MINUTE
+(
+    `id` UInt64
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS index_granularity = 8192
+DEFINER = default SQL SECURITY DEFINER
+AS SELECT id
+FROM probe.src4
+#14 display secrets
+CREATE TABLE probe.k3s
+(
+    `s` String
+)
+ENGINE = Kafka
+SETTINGS kafka_broker_list = 'broker-a:9092', kafka_topic_list = 'same', kafka_group_name = 'same', kafka_format = 'JSONEachRow', kafka_num_consumers = '1', kafka_sasl_mechanism = 'PLAIN', kafka_sasl_username = 'user_x', kafka_sasl_password = '[HIDDEN]', kafka_security_protocol = 'sasl_plaintext'
+#15a modify column: the type only
+CREATE TABLE probe.a15
+(
+    `id` UInt64,
+    `d` Date,
+    `c` String DEFAULT 'd1' COMMENT 'k1' CODEC(ZSTD(1)) TTL d + toIntervalDay(1),
+    `e` String DEFAULT 'e1'
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS index_granularity = 8192
+#15b modify column: the comment only
+CREATE TABLE probe.a15
+(
+    `id` UInt64,
+    `d` Date,
+    `c` String DEFAULT 'd1' COMMENT 'k2' CODEC(ZSTD(1)) TTL d + toIntervalDay(1),
+    `e` String DEFAULT 'e1'
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS index_granularity = 8192
+#15c comment column
+CREATE TABLE probe.a15
+(
+    `id` UInt64,
+    `d` Date,
+    `c` String DEFAULT 'd1' COMMENT 'k3' CODEC(ZSTD(1)) TTL d + toIntervalDay(1),
+    `e` String DEFAULT 'e1'
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS index_granularity = 8192
+#15d remove default
+CREATE TABLE probe.a15
+(
+    `id` UInt64,
+    `d` Date,
+    `c` String COMMENT 'k3' CODEC(ZSTD(1)) TTL d + toIntervalDay(1),
+    `e` String DEFAULT 'e1'
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS index_granularity = 8192
+#15e default only
+CREATE TABLE probe.a15
+(
+    `id` UInt64,
+    `d` Date,
+    `c` String DEFAULT 'd2' COMMENT 'k3' CODEC(ZSTD(1)) TTL d + toIntervalDay(1),
+    `e` String DEFAULT 'e1'
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS index_granularity = 8192
+#15f modify column if exists, missing
+CREATE TABLE probe.a15
+(
+    `id` UInt64,
+    `d` Date,
+    `c` String DEFAULT 'd2' COMMENT 'k3' CODEC(ZSTD(1)) TTL d + toIntervalDay(1),
+    `e` String DEFAULT 'e1'
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS index_granularity = 8192
+#15g modify column with AFTER
+CREATE TABLE probe.a15
+(
+    `id` UInt64,
+    `e` String DEFAULT 'e2',
+    `d` Date,
+    `c` String DEFAULT 'd2' COMMENT 'k3' CODEC(ZSTD(1)) TTL d + toIntervalDay(1)
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS index_granularity = 8192
+#15h modify then reset two settings
+CREATE TABLE probe.a15
+(
+    `id` UInt64,
+    `e` String DEFAULT 'e2',
+    `d` Date,
+    `c` String DEFAULT 'd2' COMMENT 'k3' CODEC(ZSTD(1)) TTL d + toIntervalDay(1)
+)
+ENGINE = MergeTree
+ORDER BY id
+SETTINGS index_granularity = 8192
