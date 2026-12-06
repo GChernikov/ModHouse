@@ -301,6 +301,31 @@ func TestAlterOfTemplatedObject(t *testing.T) {
 	}
 }
 
+// TestPlaceholderPlace: in a module with schema files, a placeholder of a CREATE or an
+// ALTER stands in a place schema refresh writes back (sqlfile.Places), in the schema
+// files and in both sections of the migrations; the database variable stands anywhere;
+// data statements and a module of migrations only are not checked.
+func TestPlaceholderPlace(t *testing.T) {
+	fs := fstest.MapFS{
+		"a/schema/t.sql": file("CREATE TABLE IF NOT EXISTS t (x String DEFAULT '${A}') ENGINE = MergeTree ORDER BY x " +
+			"SETTINGS s = ${S}"),
+		"a/schema/v.sql": file("CREATE VIEW IF NOT EXISTS v AS SELECT x FROM ${DB}.t WHERE x = '${DB}'"),
+		"a/migrations/20260101000000_x.sql": file("-- +modhouse up\nALTER TABLE t MODIFY SETTING s = ${S};\n" +
+			"INSERT INTO t VALUES ('${A}');\n-- +modhouse down\nALTER TABLE t MODIFY COMMENT '${C}';"),
+		"b/migrations/20260101000000_y.sql": file("CREATE TABLE IF NOT EXISTS u (x String DEFAULT '${A}') " +
+			"ENGINE = Memory"),
+	}
+	vs := Run(&Context{Project: load(t, fs), DatabaseVar: "DB"}, []Rule{placeholderPlace{}})
+	got := make([]string, 0, len(vs))
+	for _, v := range vs {
+		got = append(got, fmt.Sprintf("%s:%d %s", v.Path, v.Line, strings.Fields(v.Message)[0]))
+	}
+	want := []string{"a/migrations/20260101000000_x.sql:5 ${C}", "a/schema/t.sql:1 ${A}"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+}
+
 func TestBuiltinNamesUnique(t *testing.T) {
 	seen := make(map[string]bool)
 	for _, r := range append(ProjectErrors(), All()...) {
@@ -309,7 +334,7 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 43 {
+	if len(seen) != 44 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 	for name := range defaultLevels {

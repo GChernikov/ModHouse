@@ -2001,6 +2001,38 @@ what consumers need; both depend on the contract the consumer declares).
     so the page cannot disagree with what actually runs.
   - **Cluster and non-cluster mode:** what differs in each.
 
+### v0.1 parametrisation — placeholders by their place, a portable dump (before the v0.1.0 release)
+
+- **Decided 2026-12-06** (after a research with experiments on 25.5, 26.3, 26.10 and
+  26.11, and review rounds): `schema refresh` put placeholders back by matching the
+  values of the test server with the DDL (`ddl.Template`, `ddl.TemplateAll`); equal,
+  empty, normalised or hidden values made it pick a wrong place without an error. Now a
+  placeholder has a **place** — the value of a named setting, the TTL of a table, an
+  argument of an engine that names a resource of the environment, a key of a dictionary
+  `SOURCE`, the database variable — and nowhere else; refresh writes it back by its
+  place, whatever the values. One branch `params`, a pull request per step into it, and
+  the branch into `main` at the end, compared with `main` and the branch of PR #16 (the
+  matrix of cases, the size of the code, the promises):
+  - **1a. The contract:** `sqlfile.Places` / `Misplaced` on the tokens; rule
+    `placeholder_place` (error; a module with `schema/`; schema files and both sections
+    of migrations; data and access statements not limited); `schema refresh` refuses a
+    misplaced placeholder before anything is installed (`UnmodeledError`); the places
+    checked against `EXPLAIN AST` and `system.table_engines.syntax` on every version;
+    the docs (MODULE_FORMAT "Where a placeholder may stand", the playbook "Values of the
+    environment", "If schema refresh refuses").
+  - **1b. Refresh by place:** the history keeps per object and place the last statement
+    that wrote it (`CREATE`, `MODIFY` / `RESET SETTING`, `MODIFY` / `REMOVE TTL`); the
+    DDL of the server gets the text of that statement at each place, the lock keeps
+    `'[HIDDEN]'` where the server hides a value; `ddl.Template` and `ddl.TemplateAll`
+    removed; an object a migration changed is never kept as unchanged; the matrix of
+    the research (32 cases and the counterexamples) in the CI: no case silently wrong.
+  - **2. A portable dump:** `schema dump` puts the recognised secrets (`'[HIDDEN]'` of
+    the server and the arguments of the list) and addresses into variables named after
+    the object and the place, lists the dependencies of the environment from the
+    catalog and the objects it could not classify; refresh never invents a variable.
+  - Not now: placeholders in the query of a view, the `REFRESH` of an RMV (a candidate:
+    one clause like the TTL), arguments `key = value` of an engine.
+
 ### v0.2 — after the switch
 
 - **Moved from the spec and the guides** (stage S, 2026-11-28: the spec describes only

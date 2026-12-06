@@ -608,7 +608,8 @@ func (e *BaseRefError) Error() string {
 func (*BaseRefError) Code() string { return codeRefreshRefused }
 
 // UnmodeledError is returned by schema refresh, before anything is installed, for what
-// it cannot write into schema/: a function created by a new migration (global, not an
+// it cannot write into schema/: a placeholder where it cannot write it back
+// (sqlfile.Misplaced), a function created by a new migration (global, not an
 // object of the database), and with --module a new migration of a module that is
 // installed but not refreshed, or a statement that changes an object of such a module.
 type UnmodeledError struct {

@@ -44,6 +44,20 @@ func Scan(src string) []Placeholder {
 	return out
 }
 
+// Located is a placeholder with the offset of its $ in the source.
+type Located struct {
+	Placeholder
+	Off int
+}
+
+// ScanAt is Scan with the offset of each placeholder.
+func ScanAt(src string) []Located {
+	var out []Located
+	walk(src, func(string) {}, func(p Placeholder, off int) { out = append(out, Located{Placeholder: p, Off: off}) })
+
+	return out
+}
+
 // walk splits src into literal text (with $${ already unescaped) and placeholders.
 // The offset passed with a placeholder is the index of its $ in src.
 func walk(src string, text func(string), placeholder func(Placeholder, int)) {

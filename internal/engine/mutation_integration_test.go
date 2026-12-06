@@ -203,11 +203,10 @@ func TestDatabaseNamedLikeSchemaWords(t *testing.T) {
 	}
 }
 
-// Values of a variable: empty, equal to a column, with a quote and a backslash, inside
-// a literal and inside a literal of a dictionary query, equal to the value of another
-// variable of the object. Refresh writes the same files and lock for each (the
-// placeholders of the lock by position), install and adopt accept them, and the server
-// stores the value.
+// Values of a variable: empty, equal to a column, with a quote and a backslash, equal to
+// the value of another variable of the object, in the settings of a Kafka table. Refresh
+// writes the same files and lock for each (the placeholders by their place), install and
+// adopt accept them, and the server stores the value.
 func TestVarValues(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
@@ -217,11 +216,9 @@ func TestVarValues(t *testing.T) {
 	ctx := t.Context()
 	on := env.OnCluster()
 	fsys := zooFS(env)
-	fsys["z/schema/v_mark.sql"] = file("CREATE OR REPLACE VIEW v_mark" + on + " AS SELECT id FROM types " +
-		"WHERE s != '${MARK}' AND s != '${OTHER}'")
-	fsys["z/schema/dict_mark.sql"] = file("CREATE DICTIONARY IF NOT EXISTS dict_mark" + on + " (id UInt64, s String) " +
-		"PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' PASSWORD '${CH_PASSWORD}' " +
-		"QUERY 'SELECT id, s FROM ${CH_DB}.types WHERE s != \\'${MARK}\\'')) LIFETIME(0) LAYOUT(HASHED())")
+	fsys["z/schema/kafka/k_mark.sql"] = file("CREATE TABLE IF NOT EXISTS k_mark" + on + " (id UInt64, s String) " +
+		"ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = '${OTHER}', " +
+		"kafka_group_name = 'g', kafka_client_id = '${MARK}', kafka_format = 'JSONEachRow'")
 	marked := func(db *sql.DB, fsys fstest.MapFS, mark string) *engine.Engine {
 		return testEngine(t, env, db, fsys, engine.WithVars(engine.Vars{
 			"CH_DB": dbName(t, db), "CH_PASSWORD": "modhouse", "KAFKA_BROKERS": "kafka:9092", "MARK": mark, "OTHER": "x",
@@ -252,27 +249,20 @@ func TestVarValues(t *testing.T) {
 		if err := eng.CheckSchemaLock(ctx); err != nil {
 			t.Errorf("adopt check with MARK=%q: %v", mark, err)
 		}
-		var n uint64
-		if err := db.QueryRowContext(ctx, "SELECT count() FROM v_mark").Scan(&n); err != nil {
-			t.Fatalf("MARK=%q: %v", mark, err)
-		}
-		var as string // the quoting of names is the profile's (config eager: "s")
-		if err := db.QueryRowContext(ctx, "SELECT as_select FROM system.tables WHERE database = currentDatabase() "+
-			"AND name = 'v_mark'").Scan(&as); err != nil || !strings.Contains(as, "!= '"+
+		var full string
+		if err := db.QueryRowContext(ctx, "SELECT engine_full FROM system.tables WHERE database = currentDatabase() "+
+			"AND name = 'k_mark'").Scan(&full); err != nil || !strings.Contains(full, "kafka_client_id = '"+
 			strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(mark)+"'") {
-			t.Errorf("MARK=%q: v_mark stores %s %v", mark, as, err)
+			t.Errorf("MARK=%q: k_mark stores %s %v", mark, full, err)
 		}
 	}
-	if e := first.Lock.Objects["v_mark"].DDL; !strings.Contains(e, "'${MARK}'") ||
-		strings.Index(e, "'${MARK}'") > strings.Index(e, "'${OTHER}'") {
-		t.Errorf("lock entry of v_mark:\n%s", e)
+	if e := first.Lock.Objects["k_mark"].DDL; !strings.Contains(e, "kafka_client_id = '${MARK}'") ||
+		!strings.Contains(e, "kafka_topic_list = '${OTHER}'") {
+		t.Errorf("lock entry of k_mark:\n%s", e)
 	}
 	for _, f := range first.Files {
-		if f.Path == "v_mark.sql" && !strings.Contains(string(f.Content), "'${MARK}'") {
-			t.Errorf("v_mark.sql:\n%s", f.Content)
-		}
-		if f.Path == "dict_mark.sql" && !strings.Contains(string(f.Content), `\'${MARK}\'`) {
-			t.Errorf("dict_mark.sql:\n%s", f.Content)
+		if f.Path == "kafka/k_mark.sql" && !strings.Contains(string(f.Content), "'${MARK}'") {
+			t.Errorf("k_mark.sql:\n%s", f.Content)
 		}
 	}
 }

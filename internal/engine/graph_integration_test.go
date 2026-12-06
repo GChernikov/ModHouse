@@ -643,16 +643,15 @@ func TestRefreshViewArgChanged(t *testing.T) {
 		t.Errorf("diff of n = 10 and n = 20, the arguments not compared: %+v, %v", rep, err)
 	}
 
-	// A migration writes a placeholder of the same value: the file keeps it.
+	// A placeholder in an argument of a call: the query of a view is no place refresh
+	// writes a placeholder back to, refused before anything is installed.
 	head = maps.Clone(base)
 	head["g/migrations/20260102000000_var.sql"] = file(env.SQL(
 		"CREATE OR REPLACE VIEW c@on AS SELECT k FROM ${CH_DB}.pv(n = ${LIMIT})"))
-	d4, err := run(head)
-	if err != nil {
-		t.Fatalf("a placeholder of the same value: %v", err)
-	}
-	if f := fileOf(d4, "04_view/c.sql"); f.Verbatim || !strings.Contains(string(f.Content), "n = ${LIMIT}") {
-		t.Errorf("the file of c loses the placeholder: %s", f.Content)
+	var ue *engine.UnmodeledError
+	if _, err := run(head); !errors.As(err, &ue) || len(ue.Problems) != 1 ||
+		!strings.Contains(ue.Problems[0], "${LIMIT} stands where") {
+		t.Errorf("a placeholder in the query of a view: %v", err)
 	}
 
 	// The argument edited by hand in the schema file, without a migration.

@@ -80,6 +80,11 @@ migration of HEAD (`migration`, [MODULE_FORMAT.md](MODULE_FORMAT.md)).
       Pick an earlier ref. A lock at `REF` that cannot be read is not checked;
     - a migration at `REF` that HEAD does not have: its change would be written into
       `schema/` of HEAD without it. Rebase the branch first.
+- A placeholder of a refreshed module where refresh cannot write it back, in the schema
+  files and the new migrations the install runs: refresh writes a placeholder back by
+  its place, and a column, a query or a name is none
+  ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand)).
+  Rule `placeholder_place` of `lint` reports it first.
 - What refresh cannot write into `schema/`, in the migrations the install runs (those
   `REF` does not have):
     - `CREATE FUNCTION`: a function is global, it would stay on the test server, and a

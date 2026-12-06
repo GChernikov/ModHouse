@@ -589,6 +589,43 @@ LAYOUT(HASHED());
 A dictionary `QUERY` does not resolve unqualified table names in its database, so
 qualify them (`${CH_DB}.customers`).
 
+## Values of the environment
+
+A value that differs between environments (a broker, a topic prefix, a cluster, a
+password, a retention) is a placeholder, and it stands where `schema refresh` writes it
+back by its place: the value of a setting of a table, the TTL of a table, an argument of
+an engine that names a resource of the environment, a key of the `SOURCE` of a
+dictionary, or the database variable
+([the full list](../spec/MODULE_FORMAT.md#where-a-placeholder-may-stand)):
+
+```sql
+CREATE TABLE IF NOT EXISTS events ON CLUSTER '{cluster}' (id UInt64, day Date)
+ENGINE = ReplicatedMergeTree ORDER BY id
+TTL day + INTERVAL ${RETENTION_DAYS} DAY
+SETTINGS storage_policy = '${STORAGE_POLICY}';
+```
+
+A query, a column or a name holds no placeholder: refresh could not tell where it stood.
+Move the value out of the query into something the query names:
+
+- a remote address into a `Distributed` table or a named collection
+  (`remote(my_collection, …)`, `s3(my_collection, …)`);
+- reference data into a dictionary, whose `SOURCE` takes the placeholders;
+- a per-environment literal of a filter into a table or a dictionary the query reads.
+
+## If schema refresh refuses
+
+`schema refresh` writes nothing when it refuses (exit 2, `refresh_refused`); the error
+names the object, the file and the line. What to do:
+
+| Refusal | Why | What to do |
+|---|---|---|
+| `${X} stands where schema refresh cannot write it back` (rule `placeholder_place` too) | a placeholder in a column, a query, a name or another place refresh cannot write it back to | move the value [out of the query](#values-of-the-environment); write the database as `dump.database_var`; write the value itself if it is the same everywhere |
+| `a placeholder schema refresh cannot put back` in an object changed by `ALTER` | a placeholder written as code (`INTERVAL ${N} DAY`) in an object an `ALTER` changed, or in a `CREATE … AS`, `REPLACE TABLE` or `ATTACH` | write the object with a full `CREATE` in a migration (a new object; for one with data, `CREATE OR REPLACE` drops the data: weigh it first) |
+| the written files do not give what the migrations give (`ProofError`) | a schema file edited by hand without a migration | write a migration for the change and run refresh again, or revert the edit |
+| the same, without a hand edit | the server shows the object otherwise than its history predicts: a defect of ModHouse or a new behaviour of the server | report it with the output of `--format json`; meanwhile define the object with a full `CREATE` in a migration |
+| `REF` is no base, or a change that refresh cannot write into `schema/` | see [`schema refresh`](../spec/CLI.md#schema-refresh) | as the message says: another base ref, a rebase, `--module` of the other module |
+
 ## Keep secrets out of SQL
 
 A password substituted from `${CH_PASSWORD}` ends up in the text of the statement. ModHouse

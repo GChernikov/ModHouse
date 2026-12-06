@@ -65,7 +65,7 @@ type Context struct {
 	// skips them.
 	Base *project.Project
 	// DatabaseVar is the variable of the project's database (dump.database_var): not a
-	// value schema refresh carries (alter_of_templated_object).
+	// value schema refresh carries (alter_of_templated_object, placeholder_place).
 	DatabaseVar string
 	// StateTable returns the state table of modhouse a name is like, in any case (the
 	// generations of the lock of a single server too): no schema object may take one. Nil
@@ -229,6 +229,7 @@ func All() []Rule {
 		idempotentDDL{},
 		nonIdempotentStatement{},
 		hiddenSecret{},
+		placeholderPlace{},
 		fileEncoding{},
 		emptyMigration{},
 		testLayout{},
@@ -266,6 +267,7 @@ var defaultLevels = map[string]Level{
 	"idempotent_ddl":               LevelError,
 	"test_layout":                  LevelError,
 	"hidden_secret":                LevelError,
+	"placeholder_place":            LevelError,
 	"alter_of_templated_object":    LevelError,
 	"rename_of_view_source":        LevelError,
 	"mv_on_replace_rmv":            LevelError,

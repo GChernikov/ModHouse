@@ -423,19 +423,23 @@ dump:
   replicated_args: omit           # leave out Keeper arguments equal to the server's defaults
 ```
 
-- An object with placeholders that the server can `ALTER` (a MergeTree table with a
-  `DEFAULT '${…}'`, a materialized view) can be changed by `ALTER`: refresh writes the DDL
-  of the server with each placeholder where its statement wrote it last, the `ALTER`
-  included.
+- A placeholder stands where refresh writes it back by its place: the value of a setting
+  of a table or its engine, the TTL of a table, an argument of an engine that names a
+  resource of the environment (a cluster, an address, a user, a password), a key of the
+  `SOURCE` of a dictionary, or the database variable
+  ([the full list](../spec/MODULE_FORMAT.md#where-a-placeholder-may-stand)). Not in a
+  column, a query or a name: rule `placeholder_place` reports it and refresh refuses it.
+  Values that differ between environments are best kept in named collections, which the
+  schema only names.
 
-    A placeholder must be in a string literal or the value of a setting; one written as code
-    (`INTERVAL ${DAYS} DAY`) is refused once such an object is changed (`lint --base-ref`
-    reports it, rule `alter_of_templated_object`).
+    An object with placeholders that the server can `ALTER` can be changed by `ALTER`:
+    refresh writes the DDL of the server with each placeholder where its statement wrote it
+    last. One written as code (`INTERVAL ${DAYS} DAY`) is refused once such an object is
+    changed (`lint --base-ref` reports it, rule `alter_of_templated_object`).
 
-    A Kafka table and a dictionary have no `ALTER` (the server refuses it): define them
-    again with a full `CREATE` in a migration (after `DROP`, or under another name and
-    `RENAME`). Values that differ between environments are best kept in named collections,
-    which the schema only names.
+    A Kafka table and a dictionary have no `ALTER` of their settings (the server refuses
+    it): define them again with a full `CREATE` in a migration (after `DROP`, or under
+    another name and `RENAME`).
 - The variables of the test server may have any values, empty or equal to each other:
   refresh finds where a placeholder goes in `schema.lock` by its position in the
   statement, not by its value.

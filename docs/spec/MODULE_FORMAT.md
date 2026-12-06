@@ -228,11 +228,11 @@ objects:
       CREATE TABLE raw_orders
       (
           `id` UInt64,
-          `topic` String DEFAULT '${TOPIC_PREFIX}orders'
+          `day` Date
       )
       ENGINE = ReplicatedReplacingMergeTree('<path>', '<replica>', updated_at)
       ORDER BY id
-      SETTINGS index_granularity = 8192
+      SETTINGS index_granularity = 8192, storage_policy = '${STORAGE_POLICY}'
 ```
 
 **`after`** maps each referenced object to one kind, the first of:
@@ -535,6 +535,36 @@ rule off, the file fails before anything runs): statements go through a connecti
 pool, so a session setting would not reliably reach the following statements and
 would leak into later queries of whatever connection ran it. Use the `SETTINGS`
 clause of the statement or `connection.settings`.
+
+### Where a placeholder may stand
+
+`install` substitutes a placeholder wherever it stands (step 1 above). `schema refresh`
+writes it back into a schema file and into `schema.lock` at its **place** in the object:
+the statement that set the place last tells which placeholder, or plain value, goes
+there ([How schema refresh works](SCHEMA_REFRESH.md#files-from-the-history)). So in a module
+with `schema/`, a placeholder of a `CREATE` or of an `ALTER TABLE` that changes the
+definition stands in one of these places only:
+
+| Place | Example | Written by |
+|---|---|---|
+| the value of a setting of a table or of its engine | `kafka_broker_list = '${KAFKA_BROKERS}'`, `parts_to_throw_insert = ${N}` | `CREATE`, `ALTER … MODIFY SETTING` |
+| the TTL of a table, as a whole | `TTL day + INTERVAL ${RETENTION_DAYS} DAY` | `CREATE`, `ALTER … MODIFY TTL` |
+| an argument of an engine that names a resource of the environment | `Distributed('${CLUSTER}', …)`; the Keeper path and replica of `Replicated…MergeTree`; the address of `Kafka` (also its topic and group), `URL`, `HDFS`, `FileLog`, `S3` and `S3Queue` (also their keys); the host, user and password of `MySQL` and `PostgreSQL` | `CREATE` |
+| a key of the `SOURCE` of a dictionary | `HOST`, `PORT`, `USER`, `PASSWORD`, `DB`, `URL` | `CREATE` |
+| the database variable (`dump.database_var`) | anywhere it names the database: `DB '${CH_DB}'`, `dictGet('${CH_DB}.d', …)` | the scratch database of refresh |
+| the cluster of `ON CLUSTER` | `ON CLUSTER '${CLUSTER}'` | no part of the object |
+
+The value is one literal or one placeholder (`'${TOPIC_PREFIX}orders'`, `${N}`), not an
+expression (`${N} * 2`); the TTL is one place whatever its expression.
+
+Nowhere else: not in a column (its `DEFAULT`, `COMMENT`, type, codec or TTL), a key or
+another expression of the table, the query of a view or a materialized view, the `TABLE`
+or `QUERY` of a dictionary, a name, the comment of an object. Rule `placeholder_place`
+reports one there and `schema refresh` refuses it before anything is installed (exit 2,
+`refresh_refused`). A value that differs between environments goes where the schema only
+names it: a named collection, a dictionary, a `Distributed` table, a setting. Not limited:
+the statements that write data (`INSERT`, a mutation), and the modules without `schema/`,
+which are never refreshed.
 
 ## Ownership summary
 

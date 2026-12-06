@@ -24,7 +24,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 	ctx := t.Context()
 	on := env.OnCluster()
 	opts := []Option{
-		WithAppliedBy("test"), WithVars(Vars{"P": "dev_"}),
+		WithAppliedBy("test"), WithVars(Vars{"N": "300"}),
 		WithScratch(func(context.Context) (*sql.DB, func() error, error) {
 			//nolint:contextcheck // the database lives as long as the test
 			return chtest.Database(t, env), func() error { return nil }, nil
@@ -35,7 +35,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 	}
 	fsys := fstest.MapFS{
 		"m/schema/t.sql": {Data: []byte("CREATE TABLE IF NOT EXISTS t" + on +
-			" (id UInt64, s String DEFAULT '${P}x') ENGINE = MergeTree ORDER BY id")},
+			" (id UInt64, s String) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = ${N}")},
 		"m/migrations/20260101000000_init.sql": {Data: []byte("SELECT 1")},
 	}
 	dump := func(t *testing.T) (*Engine, *Project, *Dump) {
@@ -104,10 +104,10 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		t.Parallel()
 		head, p, d := dump(t)
 		lo := d.Lock.Objects["t"]
-		if !strings.Contains(lo.DDL, "'${P}x'") {
+		if !strings.Contains(lo.DDL, "parts_to_throw_insert = ${N}") {
 			t.Fatalf("lock entry without the placeholder:\n%s", lo.DDL)
 		}
-		lo.DDL = strings.Replace(lo.DDL, "'${P}x'", "'${P}y'", 1)
+		lo.DDL = strings.Replace(lo.DDL, "parts_to_throw_insert = ${N}", "parts_to_throw_insert = 400", 1)
 		d.Lock.Objects["t"] = lo
 		wantProof(t, head.proveWritten(ctx, p, []*Dump{d}), "m/t (schema.lock)")
 	})

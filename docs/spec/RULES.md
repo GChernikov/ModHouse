@@ -65,6 +65,7 @@ compared: what `schema refresh` and `install` log goes to stderr. An example hol
 | [`non_idempotent_statement`](#non_idempotent_statement) | `warning` | [Migrations](#migrations) |
 | [`empty_migration`](#empty_migration) | `warning` | [Migrations](#migrations) |
 | [`hidden_secret`](#hidden_secret) | `error` | [Migrations](#migrations) |
+| [`placeholder_place`](#placeholder_place) | `error` | [Migrations](#migrations) |
 | [`alter_of_templated_object`](#alter_of_templated_object) | `error` | [Migrations](#migrations) |
 | [`rename_of_view_source`](#rename_of_view_source) | `error` | [Migrations](#migrations) |
 | [`materialize_after_add`](#materialize_after_add) | `warning` | [Migrations](#migrations) |
@@ -274,6 +275,34 @@ shop/migrations/20260101000000_partners.sql:3: '[HIDDEN]' is what the server sho
 -- +modhouse up
 CREATE TABLE IF NOT EXISTS partners (id UInt64, name String)
 ENGINE = MySQL('mysql:3306', 'crm', 'partners', 'reader', '[HIDDEN]');
+```
+
+### `placeholder_place`
+
+**Default level:** `error` · **Runs in:** `lint` and the first step of `modhouse check`
+
+**Checks.** In a module with `schema/`, every `${VAR}` of a `CREATE` or of an `ALTER TABLE` that changes the definition stands in a place where a placeholder may stand ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand)): the value of a setting of a table, the TTL of a table, an argument of an engine that names a resource of the environment, a key of the `SOURCE` of a dictionary, or the database variable anywhere. Schema files and both sections of migrations are checked; data statements (`INSERT`, a mutation) and access statements are not.
+
+**Why.** `schema refresh` writes a placeholder back into the file and the lock by its place, whatever its value; it has no way to know where a placeholder stood anywhere else, so it refuses one there before anything is installed (exit 2, `refresh_refused`). A module without `schema/` is never refreshed, so it is not checked.
+
+**Exceptions.** Allowed for an object by `allow` in `objects` of its `module.yaml`, or for a statement of a migration by `-- +modhouse allow placeholder_place: <reason>`. An exception silences `lint` only: `schema refresh` still refuses the placeholder.
+
+```txtar
+$ modhouse schema refresh --base-ref main
+[exit 2]
+$ modhouse lint
+shop/module.yaml: module has schema files but no schema.lock; run modhouse schema refresh [schema_lock]
+shop/schema/orders.sql:1: ${TOPIC_PREFIX} stands where schema refresh cannot write it back: a placeholder may stand only in the value of a setting of a table, the TTL of a table, an argument of an engine that names a resource of the environment (a cluster, an address, a user, a password), a key of the SOURCE of a dictionary (host, port, user, password, db, url) or as the database variable (dump.database_var); move the value into a named collection, a dictionary or a Distributed table, or write the value itself [placeholder_place]
+2 error(s), 0 warning(s) in 1 module(s)
+[exit 2]
+-- modhouse.yaml --
+test_environment: true
+vars:
+  TOPIC_PREFIX: dev_
+-- modules/shop/module.yaml --
+-- modules/shop/schema/orders.sql --
+CREATE TABLE IF NOT EXISTS orders (order_id UInt64, topic String DEFAULT '${TOPIC_PREFIX}orders')
+ENGINE = MergeTree ORDER BY order_id;
 ```
 
 ### `alter_of_templated_object`

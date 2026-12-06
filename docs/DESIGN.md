@@ -175,6 +175,7 @@ rule never stops a deploy.
 | `hidden_secret` | no `'[HIDDEN]'` in a string of a `CREATE` or an `ALTER`: what the server shows instead of a password or another secret, written by the dump of a live database |
 | `file_encoding` | every SQL file of a module is valid UTF-8: the server executes a statement with invalid UTF-8 in a literal and stores the bytes (SERVER_FACTS addendum 2026-11-24), so it is not a project error |
 | `empty_migration` | a migration has a statement in its Up section: one without is journaled as applied and does nothing (a forgotten body). An empty or missing Down is not reported: such a migration stops a `rollback` |
+| `placeholder_place` | in a module with `schema/`, a placeholder of a `CREATE` or a defining `ALTER TABLE` stands where `schema refresh` writes it back by its place: a setting, the TTL of a table, an argument of an engine that names a resource of the environment, a key of a dictionary `SOURCE`, the database variable (MODULE_FORMAT, "Where a placeholder may stand"; [Schema refresh](#schema-refresh)); a rule, not a project error: a module of migrations only is never refreshed, and `install` runs the statement. `schema refresh` refuses the placeholder whatever the level |
 | `alter_of_templated_object` | with `--base-ref`: in an object the new migrations change, no placeholder `schema refresh` cannot put back by position: in a `CREATE … AS`, `REPLACE TABLE` or `ATTACH`, or neither in a string literal nor the value of a setting (`INTERVAL ${N} DAY`) ([Schema refresh](#schema-refresh)) |
 | `rename_of_view_source` | with `--base-ref`: the Up sections of the migrations added since the ref do not `RENAME TABLE` a table that materialized views fire on (`fires_on` of `schema.lock` at the ref or now): up to 26.3 the views stay with the name, on 26.10 neither table fires them and the inserts are lost with no error (SERVER_FACTS addendum 2026-11-10); `EXCHANGE TABLES` / `CREATE OR REPLACE TABLE` keep the views at the name. A view created on a table and the table renamed within the new migrations is not seen (the lock knows the names of now) |
 | `materialize_after_add` | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table allowed the rule in `objects` of its module, or one that the new migrations create (no old parts), is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
@@ -490,6 +491,19 @@ every other one.
 
 No reverse substitution guesses (no value is searched for and turned into a
 placeholder):
+
+- **a placeholder has a place** (decided 2026-12-06): it stands only where refresh can
+  write it back by an address of the object that no value can move — the value of a
+  named setting, the TTL of a table, an argument of an engine by position (a list of the
+  arguments that name a resource of the environment), a key of the `SOURCE` of a
+  dictionary — or as the database variable (MODULE_FORMAT, "Where a placeholder may
+  stand"). Elsewhere it is refused before anything is installed (rule
+  `placeholder_place` before). Rejected: a placeholder in any string literal, which
+  refresh could put back only by matching the values of the test server with the DDL;
+  equal, empty or normalised values made that match pick the wrong place without an
+  error. The places are found on the tokens, the same
+  code for the text of the author and that of the server; `EXPLAIN AST` of the server
+  checks the parts they fall in, on every version of the matrix;
 
 - **unchanged = the server agrees with the lock:** the canonical DDL of the object
   after the scratch install equals its `schema.lock` entry, the placeholders of the

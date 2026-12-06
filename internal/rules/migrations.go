@@ -170,6 +170,37 @@ func (migrationOrder) Check(c *Context) []Violation {
 	return out
 }
 
+// placeholderPlace: in a module with schema files, a placeholder of a CREATE or an ALTER
+// stands where schema refresh writes it back by its place, whatever its value
+// (sqlfile.Places): elsewhere refresh refuses it. The Down sections too: one contract
+// for the DDL of a module. A module of migrations only is never refreshed.
+type placeholderPlace struct{}
+
+func (placeholderPlace) Name() string { return "placeholder_place" }
+
+func (placeholderPlace) Check(c *Context) []Violation {
+	isVar := func(ph envsub.Placeholder) bool { return ph.Name != c.DatabaseVar }
+	var out []Violation
+	for _, m := range c.Project.Modules {
+		if len(m.SchemaFiles()) == 0 {
+			continue
+		}
+		for _, f := range m.SQLFiles() {
+			for _, st := range c.Statements(f) {
+				for _, p := range sqlfile.Misplaced(st, isVar) {
+					out = append(out, Violation{
+						Module: m.Name, Path: f.Path, Line: p.Line,
+						Message: fmt.Sprintf("${%s} stands where schema refresh cannot write it back: %s",
+							p.Name, sqlfile.MisplacedHelp),
+					})
+				}
+			}
+		}
+	}
+
+	return out
+}
+
 // alterOfTemplatedObject: an object the new migrations change, with a placeholder in its
 // history, is defined by one statement that schema refresh can write as its file: a full
 // CREATE, renamed at most (docs/DESIGN.md, "Schema refresh"). The history is the schema

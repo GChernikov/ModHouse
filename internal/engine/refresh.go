@@ -168,11 +168,13 @@ func (e *Engine) checkBase(base fs.FS, modules []string) error {
 	return nil
 }
 
-// checkModeled refuses what refresh cannot write into schema/ (UnmodeledError), in the
-// new migrations of the modules it installs (not at the base; without a base, those of
-// the modules without schema files, which a fresh install runs): CREATE FUNCTION, a new
-// migration of a module that is installed and not refreshed, and a statement that
-// changes an object declared by the schema files of a module not refreshed.
+// checkModeled refuses what refresh cannot write into schema/ (UnmodeledError): a
+// placeholder of the refreshed modules where refresh cannot write it back, in the schema
+// files and the new migrations the install runs; and in the new migrations of the
+// modules it installs (not at the base; without a base, those of the modules without
+// schema files, which a fresh install runs), CREATE FUNCTION, a new migration of a
+// module that is installed and not refreshed, and a statement that changes an object
+// declared by the schema files of a module not refreshed.
 func (e *Engine) checkModeled(base fs.FS, modules []string) error {
 	head, err := e.Load()
 	if err != nil {
@@ -198,6 +200,9 @@ func (e *Engine) checkModeled(base fs.FS, modules []string) error {
 	}
 	rep := &UnmodeledError{}
 	for _, name := range slices.Sorted(maps.Keys(graph.Modules(head).Closure(modules...))) {
+		if refreshed[name] {
+			rep.Problems = append(rep.Problems, e.misplaced(installedSchema(head, bp, name))...)
+		}
 		for _, mig := range newMigrations(head.Module(name), bp) {
 			if !refreshed[name] {
 				rep.Problems = append(rep.Problems, fmt.Sprintf("%s: a new migration of module %s, which is "+
@@ -224,6 +229,7 @@ func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, r
 		if st.Section != sqlfile.Up {
 			continue
 		}
+		out = append(out, e.misplacedIn(mig.Path, st)...)
 		if sqlfile.IsCreateFunction(st) {
 			out = append(out, fmt.Sprintf("%s:%d: CREATE FUNCTION: a function is global, not an object of the "+
 				"database: it stays on the test server and a fresh install of schema/ does not create it; until "+
@@ -236,6 +242,45 @@ func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, r
 					"it too (--module %s)", mig.Path, st.Line, st.Keyword(0), n.Name, owner, owner))
 			}
 		}
+	}
+
+	return out
+}
+
+// installedSchema returns the schema files of module name that the scratch install runs:
+// those of the base bp, of HEAD without a base.
+func installedSchema(head, bp *Project, name string) []*File {
+	if bp == nil {
+		return head.Module(name).Schema
+	}
+	if bm := bp.Module(name); bm != nil {
+		return bm.Schema
+	}
+
+	return nil
+}
+
+// misplaced lists the placeholders of schema files that stand where refresh cannot write
+// them back (sqlfile.Misplaced; rule placeholder_place finds them before).
+func (e *Engine) misplaced(files []*File) []string {
+	var out []string
+	for _, f := range files {
+		for _, st := range sqlfile.Statements(string(f.Content)) {
+			out = append(out, e.misplacedIn(f.Path, st)...)
+		}
+	}
+
+	return out
+}
+
+// misplacedIn lists the placeholders of a statement of the file at path that stand where
+// refresh cannot write them back.
+func (e *Engine) misplacedIn(path string, st sqlfile.Statement) []string {
+	ps := sqlfile.Misplaced(st, e.isVar)
+	out := make([]string, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, fmt.Sprintf("%s:%d: ${%s} stands where schema refresh cannot write it back: %s", path,
+			p.Line, p.Name, sqlfile.MisplacedHelp))
 	}
 
 	return out

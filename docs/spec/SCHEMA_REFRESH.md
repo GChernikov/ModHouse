@@ -185,7 +185,11 @@ commands of an `ALTER`, without its header and the parentheses the server prints
 each).
 
 - **Placed** is a placeholder in a string literal or as the value of a setting
-  (`name = ${N}`), in any command.
+  (`name = ${N}`), in any command. A placeholder stands only where refresh can write it
+  back by its place
+  ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand)):
+  one elsewhere (a column, a query, a name) is refused before anything is installed
+  ([CLI.md](CLI.md#schema-refresh)).
 - **Refused** (exit 2, `refresh_refused`, naming the object and the file and line of
   the statement; "redefine the object with a full CREATE in a migration"):
     - a placeholder in a `CREATE … AS`, `REPLACE TABLE` or `ATTACH`;

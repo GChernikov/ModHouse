@@ -187,27 +187,47 @@ func TestRefreshFromHistory(t *testing.T) {
 	}
 
 	// 4. ALTERs of an object whose definition has a placeholder: the file is the DDL of
-	// the server, each placeholder put back where its statement wrote it last (the
-	// default of s from the CREATE, the comments from MODIFY COMMENT and COMMENT COLUMN),
-	// in the file and in the lock entry.
+	// the server, each placeholder put back where its statement wrote it last (a setting
+	// of the CREATE, a setting of MODIFY SETTING), in the file and in the lock entry.
 	refreshed := withDump(head, third)
 	altered := maps.Clone(refreshed)
-	altered["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64, " +
-		"s String DEFAULT '${TOPIC_PREFIX}d') ENGINE = MergeTree ORDER BY id COMMENT '${TOPIC_PREFIX}c';\n" +
-		"ALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8;\nALTER TABLE c@on MODIFY COMMENT '${GROUP_PREFIX}note';\n" +
-		"ALTER TABLE c@on COMMENT COLUMN id '${GROUP_PREFIX}key'")
+	altered["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64) " +
+		"ENGINE = MergeTree ORDER BY id SETTINGS min_rows_for_wide_part = ${N};\n" +
+		"ALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8;\nALTER TABLE c@on MODIFY SETTING min_bytes_for_wide_part = ${N}")
 	fourth, err := one(newEngine(chtest.Database(t, env), altered, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
 		engine.Modules("m")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cFile := content(fourth, "c.sql")
-	for _, want := range []string{
-		"DEFAULT '${TOPIC_PREFIX}d'", "COMMENT '${GROUP_PREFIX}note'", "COMMENT '${GROUP_PREFIX}key'", "`v` UInt8",
-	} {
+	for _, want := range []string{"min_rows_for_wide_part = ${N}", "min_bytes_for_wide_part = ${N}", "`v` UInt8"} {
 		if !strings.Contains(cFile, want) || !strings.Contains(fourth.Lock.Objects["c"].DDL, want) {
 			t.Errorf("c without %s:\n%s\n%s", want, cFile, fourth.Lock.Objects["c"].DDL)
 		}
+	}
+
+	// 4b. A placeholder where refresh cannot write it back by its place (a default, a
+	// comment): refused before anything is installed, at its line; lint finds it first.
+	misplaced := maps.Clone(refreshed)
+	misplaced["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64, " +
+		"s String DEFAULT '${TOPIC_PREFIX}d') ENGINE = MergeTree ORDER BY id;\n" +
+		"ALTER TABLE c@on MODIFY COMMENT '${GROUP_PREFIX}note'")
+	_, err = one(newEngine(chtest.Database(t, env), misplaced, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
+		engine.Modules("m")))
+	var ue *engine.UnmodeledError
+	if !errors.As(err, &ue) || len(ue.Problems) != 2 ||
+		!strings.HasPrefix(ue.Problems[0], "m/migrations/20260106000000_c.sql:1: ${TOPIC_PREFIX} stands where") ||
+		!strings.HasPrefix(ue.Problems[1], "m/migrations/20260106000000_c.sql:2: ${GROUP_PREFIX} stands where") {
+		t.Fatalf("want an UnmodeledError of two placeholders, got %v", err)
+	}
+	rep, err := newEngine(nil, misplaced, "").Lint(ctx, engine.BaseFS(refreshed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := slices.IndexFunc(rep.Violations, func(v engine.Violation) bool {
+		return v.Rule == "placeholder_place" && v.Level == engine.LevelError
+	}); n < 0 {
+		t.Errorf("lint: %+v", rep.Violations)
 	}
 
 	// 5. A placeholder outside a literal (INTERVAL ${N} DAY) in an object changed by
@@ -227,7 +247,7 @@ func TestRefreshFromHistory(t *testing.T) {
 	if !errcode.IsFinding(errcode.Code(err)) {
 		t.Errorf("not a finding: %v", err)
 	}
-	rep, err := newEngine(nil, unplaced, "").Lint(ctx, engine.BaseFS(refreshed))
+	rep, err = newEngine(nil, unplaced, "").Lint(ctx, engine.BaseFS(refreshed))
 	if err != nil {
 		t.Fatal(err)
 	}
