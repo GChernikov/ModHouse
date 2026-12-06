@@ -53,7 +53,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		pv := &provenance{
-			e: head, scripts: scripts, origins: sqlfile.History(scripts).Origins, placed: map[string][]string{},
+			e: head, scripts: scripts, origins: sqlfile.History(scripts).Origins, bound: map[string]map[string]string{},
 		}
 		p, err := head.Load()
 		if err != nil {

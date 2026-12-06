@@ -9,9 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/kind"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // SHOW CREATE output of ClickHouse 25.3 for database "probe".
@@ -275,89 +273,6 @@ func TestLockDDL(t *testing.T) {
 	want := "CREATE TABLE k\n(\n    `id` UInt64 DEFAULT '$${x}'\n)\nENGINE = Kafka"
 	if got := LockDDL(in); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
-	}
-}
-
-// TestTemplate: the placeholders of the statement that defined an object are written
-// into its lock entry where the server shows their values, by position: equal values,
-// also a value written as a plain literal, go to their places; a value the server shows
-// where the statement does not write it is refused. The canonical DDL of the marked
-// statement is Normalise here (the server formats it in Template).
-func TestTemplate(t *testing.T) {
-	lookup := envsub.MapLookup(map[string]string{
-		"B": "kafka:9092", "P": "", "N": "1", "PW": "secret", "DB": "scratch", "SAME": "orders",
-	})
-	isVar := func(ph envsub.Placeholder) bool { return ph.Name != "DB" }
-	template := func(entry, def string, objects map[string]bool) (string, error) {
-		m, err := Mark(def, lookup, isVar, "scratch", objects)
-		if err != nil {
-			return "", err
-		}
-		n, _ := Normalise(m.SQL, "scratch", objects)
-
-		return m.Place(entry, LockDDL(n))
-	}
-	def := "CREATE TABLE IF NOT EXISTS ${DB}.k (id UInt64, s String DEFAULT 'kafka') ENGINE = Kafka\n" +
-		"SETTINGS kafka_broker_list = '${B}', kafka_topic_list = '${P}orders', kafka_group_name = '${P}g',\n" +
-		"  kafka_format = 'JSONEachRow', kafka_num_consumers = ${N}, kafka_max_block_size = 1"
-	entry := "CREATE TABLE k\n(\n    `id` UInt64,\n    `s` String DEFAULT 'kafka'\n)\nENGINE = Kafka\n" +
-		"SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = 'orders', kafka_group_name = 'g', " +
-		"kafka_format = 'JSONEachRow', kafka_num_consumers = 1, kafka_max_block_size = 1"
-	want := "CREATE TABLE k\n(\n    `id` UInt64,\n    `s` String DEFAULT 'kafka'\n)\nENGINE = Kafka\n" +
-		"SETTINGS kafka_broker_list = '${B}', kafka_topic_list = '${P}orders', kafka_group_name = '${P}g', " +
-		"kafka_format = 'JSONEachRow', kafka_num_consumers = ${N}, kafka_max_block_size = 1"
-	got, err := template(entry, def, nil)
-	if err != nil || got != want {
-		t.Fatalf("got %s, %v\nwant %s", got, err, want)
-	}
-	dict := "CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB '${DB}' USER 'default' " +
-		"PASSWORD '${PW}' TABLE 't')) LIFETIME(0) LAYOUT(FLAT())"
-	dictEntry := "CREATE DICTIONARY d\n(\n    `id` UInt64\n)\nPRIMARY KEY id\n" +
-		"SOURCE(CLICKHOUSE(DB '<db>' USER 'default' PASSWORD '[HIDDEN]' TABLE 't'))\nLIFETIME(MIN 0 MAX 0)\nLAYOUT(FLAT())"
-	if got, err = template(dictEntry, dict, nil); err != nil || got != dictEntry {
-		t.Fatalf("dictionary: %s, %v", got, err)
-	}
-	// The SQL of a dictionary query is compared as the canonical DDL normalises it.
-	query := "QUERY '\n  SELECT id\n  FROM ${DB}.t WHERE s != \\'${B}\\''"
-	qDef := "CREATE DICTIONARY q (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(" + query + ")) LIFETIME(0) LAYOUT(FLAT())"
-	qEntry := "CREATE DICTIONARY q\n(\n    `id` UInt64\n)\nPRIMARY KEY id\n" +
-		"SOURCE(CLICKHOUSE(QUERY 'SELECT id FROM t WHERE s != \\'kafka:9092\\''))\nLIFETIME(MIN 0 MAX 0)\nLAYOUT(FLAT())"
-	got, err = template(qEntry, qDef, map[string]bool{"t": true})
-	if want := strings.Replace(qEntry, "QUERY 'SELECT id FROM t WHERE s != \\'kafka:9092\\''", query, 1); err != nil ||
-		got != want {
-		t.Fatalf("query: %s, %v\nwant %s", got, err, want)
-	}
-	// Equal values: each placeholder at its place.
-	for _, c := range []struct{ def, entry, want string }{
-		{ // 'orders' is also written as a plain literal
-			"CREATE TABLE x (a String DEFAULT 'orders') ENGINE = Kafka SETTINGS kafka_topic_list = '${SAME}'",
-			"CREATE TABLE x (`a` String DEFAULT 'orders') ENGINE = Kafka SETTINGS kafka_topic_list = 'orders'",
-			"CREATE TABLE x (`a` String DEFAULT 'orders') ENGINE = Kafka SETTINGS kafka_topic_list = '${SAME}'",
-		},
-		{ // two variables with one value
-			"CREATE TABLE x (a String) ENGINE = Kafka SETTINGS kafka_topic_list = '${P}orders', kafka_group_name = '${SAME}'",
-			"CREATE TABLE x (`a` String) ENGINE = Kafka SETTINGS kafka_topic_list = 'orders', kafka_group_name = 'orders'",
-			"CREATE TABLE x (`a` String) ENGINE = Kafka SETTINGS kafka_topic_list = '${P}orders', kafka_group_name = '${SAME}'",
-		},
-		{ // empty values, a number equal to a plain one
-			"CREATE TABLE x (a String DEFAULT '${P}', b String DEFAULT '') ENGINE = Kafka " +
-				"SETTINGS kafka_topic_list = '${P}', kafka_max_block_size = 1, kafka_num_consumers = ${N}",
-			"CREATE TABLE x (`a` String DEFAULT '', `b` String DEFAULT '') ENGINE = Kafka " +
-				"SETTINGS kafka_topic_list = '', kafka_max_block_size = 1, kafka_num_consumers = 1",
-			"CREATE TABLE x (`a` String DEFAULT '${P}', `b` String DEFAULT '') ENGINE = Kafka " +
-				"SETTINGS kafka_topic_list = '${P}', kafka_max_block_size = 1, kafka_num_consumers = ${N}",
-		},
-	} {
-		if got, err := template(c.entry, c.def, nil); err != nil || got != c.want {
-			t.Errorf("%s:\ngot  %s, %v\nwant %s", c.def, got, err, c.want)
-		}
-	}
-	// The server shows the value where the statement does not write it.
-	_, err = template("CREATE TABLE x (`a` String DEFAULT '') ENGINE = Kafka SETTINGS kafka_topic_list = ''",
-		"CREATE TABLE x (a String) ENGINE = Kafka SETTINGS kafka_topic_list = '${P}'", nil)
-	var te *TemplateError
-	if !errors.As(err, &te) || te.Variable != "P" {
-		t.Errorf("want a TemplateError of P, got %v", err)
 	}
 }
 
@@ -741,64 +656,6 @@ func TestFiresOn(t *testing.T) {
 	}
 }
 
-// TestTemplateHistory: the placeholders of the statements of a history go where the
-// server shows their values, by position; a later statement that writes a slot wins,
-// with its placeholder or with a plain value.
-func TestTemplateHistory(t *testing.T) {
-	lookup := envsub.MapLookup(map[string]string{"B": "kafka:9092", "B2": "kafka2:9092", "P": "dev_", "C": "c"})
-	isVar := func(envsub.Placeholder) bool { return true }
-	place := func(entry string, stmts ...string) (string, error) {
-		var (
-			ms []Marked
-			cs []string
-		)
-		for _, s := range stmts {
-			m, err := Mark(s, lookup, isVar, "scratch", nil)
-			if err != nil {
-				return "", err
-			}
-			n, _ := Normalise(m.SQL, "scratch", nil)
-			ms, cs = append(ms, m), append(cs, LockDDL(n))
-		}
-
-		return place(entry, ms, cs)
-	}
-	def := "CREATE TABLE k (id UInt64, s String DEFAULT '${P}s') ENGINE = Kafka SETTINGS kafka_broker_list = '${B}', " +
-		"kafka_topic_list = '${P}t' COMMENT '${C}'"
-	entry := "CREATE TABLE k (`id` UInt64, `s` String DEFAULT 'dev_s', `v` UInt8) ENGINE = Kafka SETTINGS " +
-		"kafka_broker_list = 'kafka2:9092', kafka_topic_list = 'topic' COMMENT 'c'"
-	got, err := place(entry, def, "ALTER TABLE k ADD COLUMN v UInt8",
-		"ALTER TABLE k MODIFY SETTING kafka_broker_list = '${B2}'",
-		"ALTER TABLE k MODIFY SETTING kafka_topic_list = 'topic'")
-	want := "CREATE TABLE k (`id` UInt64, `s` String DEFAULT '${P}s', `v` UInt8) ENGINE = Kafka SETTINGS " +
-		"kafka_broker_list = '${B2}', kafka_topic_list = 'topic' COMMENT '${C}'"
-	if err != nil || got != want {
-		t.Fatalf("got %s, %v\nwant %s", got, err, want)
-	}
-}
-
-// TestAlterCommands: an ALTER as the server formats it (each command in parentheses,
-// 25.5 and 26.x) is aligned by its commands only.
-func TestAlterCommands(t *testing.T) {
-	for _, c := range []struct{ src, want string }{
-		{
-			"ALTER TABLE c ON CLUSTER x (ADD COLUMN `x` Decimal(10, 2) DEFAULT 1), (MODIFY COMMENT 'm')",
-			"ADD COLUMN `x` Decimal ( 10 , 2 ) DEFAULT 1 MODIFY COMMENT 'm'",
-		},
-		{"ALTER TABLE c MODIFY COMMENT 'm'", "MODIFY COMMENT 'm'"},
-		{"CREATE TABLE c (x UInt8) ENGINE = Log", "CREATE TABLE c ( x UInt8 ) ENGINE = Log"},
-	} {
-		toks := alterCommands(sqlfile.LexCode(c.src))
-		texts := make([]string, 0, len(toks))
-		for _, tok := range toks {
-			texts = append(texts, tok.Text)
-		}
-		if got := strings.Join(texts, " "); got != c.want {
-			t.Errorf("%s: %s", c.src, got)
-		}
-	}
-}
-
 // A lock older than the files: an MV still fires on a table no file creates. The graph
 // leaves the table out instead of failing on it.
 func TestGraphOfStaleLock(t *testing.T) {
@@ -816,5 +673,37 @@ func TestGraphOfStaleLock(t *testing.T) {
 	}
 	if !slices.Equal(locked[0].FiresOn, []string{"gone"}) {
 		t.Fatalf("the input changed: %v", locked[0].FiresOn)
+	}
+}
+
+// TestBind: the value at each place of an address is replaced by the text the history
+// wrote, whatever the values are; with mask a value canonical DDL hides stays; an
+// address the DDL does not show is an error.
+func TestBind(t *testing.T) {
+	ddl := "CREATE TABLE k (`s` String) ENGINE = Kafka SETTINGS kafka_broker_list = 'x', " +
+		"kafka_topic_list = 'x', kafka_sasl_password = '[HIDDEN]', kafka_num_consumers = 1"
+	bound := map[string]string{
+		"setting.kafka_topic_list": "'${P}orders'", "setting.kafka_sasl_password": "'${PW}'",
+		"setting.kafka_num_consumers": "${N}",
+	}
+	want := "CREATE TABLE k (`s` String) ENGINE = Kafka SETTINGS kafka_broker_list = 'x', " +
+		"kafka_topic_list = '${P}orders', kafka_sasl_password = '${PW}', kafka_num_consumers = ${N}"
+	if got, err := Bind(ddl, bound, false); err != nil || got != want {
+		t.Errorf("Bind:\n%s\nwant\n%s %v", got, want, err)
+	}
+	if got, _ := Bind(ddl, bound, true); !strings.Contains(got, "kafka_sasl_password = '[HIDDEN]'") ||
+		!strings.Contains(got, "kafka_num_consumers = ${N}") {
+		t.Errorf("masked: %s", got)
+	}
+	var be *BindError
+	if _, err := Bind(ddl, map[string]string{"ttl": "d + INTERVAL ${N} DAY"}, false); !errors.As(err, &be) ||
+		be.Address != "ttl" {
+		t.Errorf("a place the DDL does not show: %v", err)
+	}
+	marked, markers := markPlaceholders("CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d " +
+		"TTL d + INTERVAL ${N} DAY SETTINGS s = 'modhouse_placeholder_0', p = '${P}x'")
+	if strings.Contains(marked, "${") || len(markers) != 2 || unmark(marked, markers) != "CREATE TABLE t (d Date) "+
+		"ENGINE = MergeTree ORDER BY d TTL d + INTERVAL ${N} DAY SETTINGS s = 'modhouse_placeholder_0', p = '${P}x'" {
+		t.Errorf("markers %s %v", marked, markers)
 	}
 }

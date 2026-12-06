@@ -201,48 +201,6 @@ func (placeholderPlace) Check(c *Context) []Violation {
 	return out
 }
 
-// alterOfTemplatedObject: an object the new migrations change, with a placeholder in its
-// history, is defined by one statement that schema refresh can write as its file: a full
-// CREATE, renamed at most (docs/DESIGN.md, "Schema refresh"). The history is the schema
-// of the base ref and the migrations added since, per module.
-type alterOfTemplatedObject struct{}
-
-func (alterOfTemplatedObject) Name() string { return "alter_of_templated_object" }
-
-func (alterOfTemplatedObject) Check(c *Context) []Violation {
-	if c.Base == nil {
-		return nil
-	}
-	isVar := func(ph envsub.Placeholder) bool { return ph.Name != c.DatabaseVar }
-	var out []Violation
-	for _, m := range c.Project.Modules {
-		base := c.Base.Module(m.Name)
-		if base == nil {
-			continue
-		}
-		scripts, before := refreshScripts(base, m)
-		h := sqlfile.History(scripts).Origins
-		for _, name := range slices.Sorted(maps.Keys(h)) {
-			o := h[name]
-			if o.Verbatim() || (o.Definition.Script < before && !slices.ContainsFunc(o.Changes,
-				func(l sqlfile.Located) bool { return l.Script >= before })) {
-				continue
-			}
-			_, l, why := o.Placed(scripts, isVar)
-			if why == "" {
-				continue
-			}
-			out = append(out, Violation{
-				Module: m.Name, Path: scripts[l.Script].Path, Line: l.Line,
-				Message: fmt.Sprintf("%s has a placeholder schema refresh cannot put back into its file: %s; "+
-					"redefine it with a full CREATE in a migration", name, why),
-			})
-		}
-	}
-
-	return out
-}
-
 // refreshScripts are the scripts a schema refresh of module m from base runs: the
 // schema files of base (the first before) and the migrations added since by version.
 func refreshScripts(base, m *project.Module) ([]sqlfile.Script, int) {

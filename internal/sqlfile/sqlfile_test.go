@@ -383,8 +383,8 @@ func TestHistory(t *testing.T) {
 	if o := h["r"]; o.Full || o.Verbatim() || o.Definition.Script != 5 {
 		t.Errorf("r, replaced: %+v", o)
 	}
-	if o := h["e"]; o.Full || o.Definition.Script != 5 {
-		t.Errorf("e, attached: %+v", o)
+	if o := h["e"]; !o.Full || o.Definition.Script != 4 {
+		t.Errorf("e, detached and attached again: %+v", o)
 	}
 	if got := slices.Sorted(maps.Keys(trace.Gone)); !slices.Equal(got, []string{"b_tmp", "d2", "x1", "x2"}) {
 		t.Errorf("gone %v", got)
@@ -392,7 +392,7 @@ func TestHistory(t *testing.T) {
 	isVar := func(envsub.Placeholder) bool { return true }
 	if o := h["a"]; o.Definition.Script != 0 || len(o.Altered) != 1 || o.Verbatim() {
 		t.Errorf("a: %+v", o)
-	} else if l, ok := o.Templated(scripts, isVar); !ok || l.Script != 2 {
+	} else if l, ok := o.HasPlaceholder(scripts, isVar); !ok || l.Script != 2 {
 		t.Errorf("a: the ALTER has a placeholder: %+v", l)
 	}
 	if o := h["k"]; !o.Verbatim() || len(o.Changes) != 1 || o.Renamed {
@@ -403,11 +403,46 @@ func TestHistory(t *testing.T) {
 	}
 	if o := h["c"]; o.Full || o.Verbatim() {
 		t.Errorf("c: %+v", o)
-	} else if _, ok := o.Templated(scripts, isVar); ok {
+	} else if _, ok := o.HasPlaceholder(scripts, isVar); ok {
 		t.Errorf("c: no placeholder")
 	}
 	if o := h["d1"]; !o.Renamed || o.Definition.Source(scripts) != "CREATE TABLE d2 (x UInt8) ENGINE = Memory" {
 		t.Errorf("d1: %+v", o)
+	}
+}
+
+// TestHistoryPlaces: the places of an object as its statements wrote them last
+// (Origin.Places): a CREATE writes all of them, MODIFY SETTING and MODIFY TTL one each,
+// RESET SETTING and REMOVE TTL remove one; a RENAME COLUMN of a column the TTL names
+// leaves the TTL stale until a MODIFY TTL; a CREATE … AS copies the places of its source.
+func TestHistoryPlaces(t *testing.T) {
+	trace := History([]Script{
+		{Path: "schema/t.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS t (id UInt64, d Date) " +
+			"ENGINE = MergeTree ORDER BY id TTL d + INTERVAL ${N} DAY SETTINGS a = ${A}, b = 'x', c = 1"},
+		{Path: "m1.sql", Raw: "ALTER TABLE t MODIFY SETTING a = 2, c = ${C}, RESET SETTING b;\n" +
+			"ALTER TABLE t RENAME COLUMN d TO d2;\nCREATE TABLE u AS t;\n" +
+			"ALTER TABLE t MODIFY TTL d2 + INTERVAL ${M} DAY;\nALTER TABLE t RENAME COLUMN id TO k"},
+	})
+	o := trace.Origins["t"]
+	got := map[string]string{}
+	for a, w := range o.Places {
+		got[a] = w.Text
+	}
+	want := map[string]string{"setting.a": "2", "setting.c": "${C}", "ttl": "d2 + INTERVAL ${M} DAY"}
+	if !maps.Equal(got, want) || !o.Reset["b"] || o.StaleTTL != nil {
+		t.Errorf("t: places %v, reset %v, stale %v", got, o.Reset, o.StaleTTL)
+	}
+	if p := o.Placeholders(func(envsub.Placeholder) bool { return true }); len(p) != 2 || p["setting.a"] != "" {
+		t.Errorf("placeholders %v", p)
+	}
+	u := trace.Origins["u"]
+	if u.Full || u.Copied["ttl"].Text != "d + INTERVAL ${N} DAY" {
+		t.Errorf("u copies the places of t as they were: %+v", u.Copied)
+	}
+	stale := History([]Script{{Path: "m.sql", Raw: "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d " +
+		"TTL d + INTERVAL ${N} DAY;\nALTER TABLE t RENAME COLUMN d TO e"}}).Origins["t"]
+	if stale.StaleTTL == nil || stale.StaleTTL.Line != 2 {
+		t.Errorf("a rename of the column of the TTL: %+v", stale.StaleTTL)
 	}
 }
 
@@ -566,24 +601,6 @@ func TestKeep(t *testing.T) {
 	} {
 		if got := WithEmpty(src); got != want {
 			t.Errorf("WithEmpty(%q):\n%s", src, got)
-		}
-	}
-}
-
-// TestUnplaceable: a placeholder in a string literal or as the value of a setting can be
-// put back by position; one in code or an identifier cannot.
-func TestUnplaceable(t *testing.T) {
-	isVar := func(ph envsub.Placeholder) bool { return ph.Name != "DB" }
-	for src, want := range map[string]string{
-		"CREATE TABLE t (s String DEFAULT '${P}x') ENGINE = Memory COMMENT '${C}'":        "",
-		"ALTER TABLE ${DB}.t MODIFY SETTING kafka_num_consumers = ${N}":                   "",
-		"ALTER TABLE t MODIFY TTL d + INTERVAL ${DAYS} DAY":                               "DAYS",
-		"CREATE TABLE t (x Decimal(${P}, 2)) ENGINE = Memory":                             "P",
-		"CREATE VIEW v AS SELECT * FROM `${T}_t`":                                         "T",
-		"CREATE TABLE t (x UInt8) ENGINE = MergeTree ORDER BY x SETTINGS s = ${S}, z = 1": "",
-	} {
-		if got := Unplaceable(Statements(src)[0], isVar); got != want {
-			t.Errorf("%s: %q, want %q", src, got, want)
 		}
 	}
 }

@@ -30,8 +30,8 @@ written.
 - **Rules never stop a deployment.** They run in `lint` and `modhouse check`, never in
   `install` or another command that changes a database.
 - **The base branch.** Some rules compare with it and run only with `lint --base-ref` and
-  `modhouse check`: `migration_order`, `destructive_change`, `alter_of_templated_object`,
-  `rename_of_view_source` and `materialize_after_add`.
+  `modhouse check`: `migration_order`, `destructive_change`, `rename_of_view_source` and
+  `materialize_after_add`.
 - **Facts of the server.** No rule reads SQL to find a reference: what an object reads,
   its kind, engine and what it aggregates come from `schema.lock`, which `schema refresh`
   wrote on a real ClickHouse; a reference the server did not confirm is skipped with a
@@ -66,7 +66,6 @@ compared: what `schema refresh` and `install` log goes to stderr. An example hol
 | [`empty_migration`](#empty_migration) | `warning` | [Migrations](#migrations) |
 | [`hidden_secret`](#hidden_secret) | `error` | [Migrations](#migrations) |
 | [`placeholder_place`](#placeholder_place) | `error` | [Migrations](#migrations) |
-| [`alter_of_templated_object`](#alter_of_templated_object) | `error` | [Migrations](#migrations) |
 | [`rename_of_view_source`](#rename_of_view_source) | `error` | [Migrations](#migrations) |
 | [`materialize_after_add`](#materialize_after_add) | `warning` | [Migrations](#migrations) |
 | [`down_roundtrip`](#down_roundtrip) | `warning` | [Migrations](#migrations) |
@@ -281,7 +280,7 @@ ENGINE = MySQL('mysql:3306', 'crm', 'partners', 'reader', '[HIDDEN]');
 
 **Default level:** `error` · **Runs in:** `lint` and the first step of `modhouse check`
 
-**Checks.** In a module with `schema/`, every `${VAR}` of a `CREATE` or of an `ALTER TABLE` that changes the definition stands in a place where a placeholder may stand ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand)): the value of a setting of a table, the TTL of a table, an argument of an engine that names a resource of the environment, a key of the `SOURCE` of a dictionary, or the database variable anywhere. Schema files and both sections of migrations are checked; data statements (`INSERT`, a mutation) and access statements are not.
+**Checks.** In a module with `schema/`, every `${VAR}` of a `CREATE` or of an `ALTER TABLE` that changes the definition stands in a place where a placeholder may stand (none after the `AS` of a `CREATE … AS`, none in a `REPLACE TABLE` or an `ATTACH`, whose object `schema refresh` takes from the server) ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand)): the value of a setting of a table, the TTL of a table, an argument of an engine that names a resource of the environment, a key of the `SOURCE` of a dictionary, or the database variable anywhere. Schema files and both sections of migrations are checked; data statements (`INSERT`, a mutation) and access statements are not.
 
 **Why.** `schema refresh` writes a placeholder back into the file and the lock by its place, whatever its value; it has no way to know where a placeholder stood anywhere else, so it refuses one there before anything is installed (exit 2, `refresh_refused`). A module without `schema/` is never refreshed, so it is not checked.
 
@@ -304,18 +303,6 @@ vars:
 CREATE TABLE IF NOT EXISTS orders (order_id UInt64, topic String DEFAULT '${TOPIC_PREFIX}orders')
 ENGINE = MergeTree ORDER BY order_id;
 ```
-
-### `alter_of_templated_object`
-
-**Default level:** `error` · **Runs in:** `lint --base-ref` and `modhouse check` (it compares with the base branch)
-
-**Checks.** An object the new migrations change has no placeholder that `schema refresh` cannot put back by position: in a `CREATE … AS`, a `REPLACE TABLE` or an `ATTACH`, or in a place other than a string literal or the value of a setting (`INTERVAL ${N} DAY`).
-
-**Why.** It guards a limit of ModHouse, not of the model: `schema refresh` writes the placeholders back into the file by their position, and could not here.
-
-**Exceptions.** Allowed for an object by `allow` in `objects` of its `module.yaml`, or for a statement of a migration by `-- +modhouse allow alter_of_templated_object: <reason>`.
-
-Example coming soon.
 
 ### `rename_of_view_source`
 

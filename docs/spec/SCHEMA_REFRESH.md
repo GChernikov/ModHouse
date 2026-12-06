@@ -104,13 +104,15 @@ credentials, refreshable views refresh. The install records every script it runs
 
 **An unchanged object.** For every object, the canonical DDL of the scratch install is
 compared with its `schema.lock` entry, the placeholders of the entry expanded with the
-values of the refresh and formatted by this server. When they are equal, the object did
-not change: **its file (placeholders, comments, formatting) and its lock entry are kept
-verbatim**. Text output: "N unchanged kept verbatim"; JSON `verbatim`. The arguments of
-the calls of parameterised views are not compared (the lock does not keep them, below):
-an object that calls one is unchanged only if no migration created it again, altered,
-renamed or exchanged it; otherwise it is written from its history, so a migration that
-changes an argument changes the file.
+values of the refresh and formatted by this server. When they are equal, and for an
+object a migration touched (a `CREATE` again, an `ALTER`, a `RENAME`, an `EXCHANGE`) the
+placeholders at the [places](#placeholders-by-place) of its file are those the history
+wrote there last, the object did not change: **its file (placeholders, comments,
+formatting) and its lock entry are kept verbatim**. Text output: "N unchanged kept
+verbatim"; JSON `verbatim`. Equal DDL alone is not enough: with equal values of the test
+server a migration that writes `${M}` or `300` where `${N}` was gives the same DDL. The
+arguments of the calls of parameterised views are not compared (the lock does not keep
+them, below): an object that calls one is unchanged only if no migration touched it.
 
 **Any other object** — new, changed by a migration, edited by hand, without a lock yet —
 is written from **the statement that defined it last** in the scripts the install ran.
@@ -119,8 +121,9 @@ This is a lexical pass over `CREATE`, `DROP` of one name or several, `RENAME`,
 
 - a `CREATE … IF NOT EXISTS` of an existing object, and an `ALTER` that is a mutation
   or a partition operation, change nothing;
-- `REPLACE TABLE` and `ATTACH` give an object whose definition is taken from the
-  server, never from a definition before them;
+- `REPLACE TABLE` and an `ATTACH` with a definition give an object whose definition is
+  taken from the server, never from a definition before them; an `ATTACH` of a name
+  alone after its `DETACH` brings the object back as it was;
 - the file of an object a migration dropped is removed;
 - an object a migration renamed moves to a file of its new name, in the folder of its
   old file.
@@ -134,13 +137,7 @@ where the topology wants it (not for an object allowed `on_cluster`). Its placeh
 comments and statement-level `SETTINGS` stay.
 
 Its lock entry is the canonical DDL of the server with the placeholders of the
-statement, by position. The server formats the statement with a marker in place of
-each string literal with a placeholder and of each setting `name = ${VAR}` (only
-formatted, nothing installed), and that text is aligned with its canonical DDL token by
-token: every marker gives its place. Values may be empty, or equal to each other or to
-another literal. Only a value the server shows where the statement does not write it
-fails the refresh (exit 2, `refresh_refused`): the placeholder could be in either place.
-A password stays `'[HIDDEN]'` in the lock.
+statement [at their places](#placeholders-by-place).
 
 **The lock keeps no argument of a parameterised view.** Every lock entry writes the
 argument of a call of a parameterised view of the database `'[HIDDEN]'`, on every
@@ -175,30 +172,50 @@ query in the `SETTINGS` of a `CREATE TABLE`, such as
 `allow_suspicious_low_cardinality_types`, without which the table cannot be created
 again.
 
-The placeholders (other than `database_var`) of its definition and of the `ALTER`s
-after it are put back into the file and the lock entry by position, as above: each
-statement is formatted by the server with its markers (an `ALTER` as the server formats
-an `ALTER`) and aligned with the DDL. A slot two statements write gets the placeholder,
-or the plain value, of the later one. The semantics of `ALTER` are not recomputed: a
-slot is where the server shows its value, at the place the statement writes it (the
-commands of an `ALTER`, without its header and the parentheses the server prints around
-each).
+The placeholders of its history are written back [at their places](#placeholders-by-place),
+in the file and in the lock entry.
 
-- **Placed** is a placeholder in a string literal or as the value of a setting
-  (`name = ${N}`), in any command. A placeholder stands only where refresh can write it
-  back by its place
-  ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand)):
-  one elsewhere (a column, a query, a name) is refused before anything is installed
-  ([CLI.md](CLI.md#schema-refresh)).
-- **Refused** (exit 2, `refresh_refused`, naming the object and the file and line of
-  the statement; "redefine the object with a full CREATE in a migration"):
-    - a placeholder in a `CREATE … AS`, `REPLACE TABLE` or `ATTACH`;
-    - a placeholder the server shows as code: `INTERVAL ${N} DAY`, `Decimal(${P}, 2)`,
-      an identifier;
-    - a value the server shows where no statement writes it.
+### Placeholders by place
 
-    Rule `alter_of_templated_object` of `lint --base-ref` finds the first two kinds
-    before.
+A placeholder stands only in a place of its object
+([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand)):
+the value of a named setting, the TTL of a table, an argument of the engine that names
+a resource of the environment, a key of the `SOURCE` of a dictionary. One elsewhere is
+refused before anything is installed ([CLI.md](CLI.md#schema-refresh)).
+
+The lexical pass keeps, per object and place, the text the statement that wrote it last
+wrote there, placeholders not expanded:
+
+- a full `CREATE` (also `CREATE OR REPLACE`) writes every place of the object;
+- `ALTER … MODIFY SETTING` writes the settings it names, `RESET SETTING` removes them;
+- `ALTER … MODIFY TTL` writes the TTL, `REMOVE TTL` removes it;
+- any other `ALTER` writes none of them (a column, an index, a comment); an engine and
+  the `SOURCE` of a dictionary have no `ALTER`;
+- `RENAME` and `EXCHANGE` move the places with the object; an `ATTACH` of a name alone
+  after a `DETACH` brings them back.
+
+At each place with a placeholder, its text replaces the value the server shows there:
+in the file of an object dumped from the server, and in the lock entry, which the server
+then formats with a marker for each placeholder (`INTERVAL ${N} DAY` becomes
+`toIntervalDay(${N})`) and which keeps what canonical DDL masks (`'[HIDDEN]'` of a
+password, the Keeper path `'<path>'`). A place with a plain value keeps the value of the
+server. No value is compared: the values of the test server may be empty, equal to each
+other or to another literal, or normalised by the server (`0.950` shown `0.95`), and a
+password the server hides comes back from the statement that wrote it.
+
+**Refused** (exit 2, `refresh_refused`, naming the object and the file and line of the
+statement; what to do: [If schema refresh refuses](../guides/MIGRATION_PLAYBOOK.md#if-schema-refresh-refuses)):
+
+- a placeholder in an object defined without a full definition (`CREATE … AS`,
+  `REPLACE TABLE`, `ATTACH` with a definition), and a `CREATE … AS` of an object with
+  placeholders: the copy has the values;
+- a place the history writes a placeholder to that the DDL of the server does not show,
+  e.g. another number of engine arguments;
+- a `RENAME COLUMN` of a column the TTL with a placeholder names, unless a `MODIFY TTL`
+  after it writes the TTL again: the server rewrites the TTL, the written text does not
+  follow;
+- a file of an object dumped from the server that would hold a value the server hides
+  (`'[HIDDEN]'`) that no placeholder replaces.
 
 ## The order of the lock
 

@@ -278,14 +278,15 @@ type Misplacement struct {
 }
 
 // Misplaced returns the placeholders that isVar accepts and that stand in no place of
-// the statement (Places): in a CREATE TABLE | VIEW | MATERIALIZED VIEW | DICTIONARY, and
-// in the commands of an ALTER TABLE that change the definition (not a mutation nor an
-// operation on parts). Another statement (data, access) has none: what it writes is no
-// part of the schema.
+// the statement (Places): in a CREATE TABLE | VIEW | MATERIALIZED VIEW | DICTIONARY
+// (a CREATE … AS has no place after AS), in the commands of an ALTER TABLE that change
+// the definition (not a mutation nor an operation on parts), and anywhere in a REPLACE
+// TABLE or an ATTACH, whose object refresh takes from the server. Another statement
+// (data, access) has none: what it writes is no part of the schema.
 func Misplaced(st Statement, isVar func(envsub.Placeholder) bool) []Misplacement {
 	var ranges [][2]int // token ranges checked
-	if _, ok := ParseCreate(st); ok {
-		ranges = [][2]int{{0, len(st.Tokens)}}
+	if _, ok := ParseCreate(st); ok || st.Keyword(0) == kwReplace || st.Keyword(0) == kwAttach {
+		ranges = [][2]int{{0, len(st.Tokens)}} // REPLACE TABLE and ATTACH: no place
 	}
 	for _, c := range Commands(st) {
 		if definesCommand(st, c[0]) {

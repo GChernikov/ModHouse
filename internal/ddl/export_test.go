@@ -8,9 +8,3 @@ func (g *Graph) Fires(name string) map[string]bool {
 
 	return mvs
 }
-
-// Place writes the placeholders of m into entry; canonical is the canonical DDL of m.SQL
-// (escaped as in LockDDL). TemplateAll of one statement.
-func (m Marked) Place(entry, canonical string) (string, error) {
-	return place(entry, []Marked{m}, []string{canonical})
-}

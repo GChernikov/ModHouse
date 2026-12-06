@@ -143,6 +143,14 @@ func TestMisplaced(t *testing.T) {
 		{"data and access are no schema", "INSERT INTO t VALUES ('${A}')", nil},
 		{"ALTER USER", "ALTER USER u IDENTIFIED BY '${PW}'", nil},
 		{"an identifier", "CREATE TABLE `${P}orders` (id UInt64) ENGINE = Memory", []string{"P:1"}},
+		{
+			"CREATE … AS: no place after AS", "CREATE TABLE c AS t ENGINE = Kafka SETTINGS kafka_broker_list = '${B}'",
+			[]string{"B:1"},
+		},
+		{
+			"REPLACE TABLE: no place", "REPLACE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}",
+			[]string{"N:1"},
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sts := Statements(c.src)

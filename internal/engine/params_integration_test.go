@@ -1,0 +1,343 @@
+//go:build integration
+
+package engine_test
+
+import (
+	"database/sql"
+	"fmt"
+	"maps"
+	"regexp"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/gchernikov/modhouse/internal/chtest"
+	"github.com/gchernikov/modhouse/internal/engine"
+)
+
+// paramsCase is one migration of an object with placeholders (TestRefreshParams).
+type paramsCase struct {
+	name      string
+	schema    map[string]string // schema files of the base, by object
+	migration string
+	object    string // the object whose file is checked
+	want      []string
+	unwanted  []string
+	refused   bool        // refresh must refuse the migration
+	run, alt  engine.Vars // override the defaults
+}
+
+// TestRefreshParams (docs/DESIGN.md, "Schema refresh"): a migration of an object with
+// placeholders while the values of the refresh hide the change (two variables of one
+// value, a variable equal to a literal, a value the server normalises or hides). Each
+// case ends as written: refused, or right — the file holds what the migration means, a
+// fresh install of it with other values equals the upgrade with them, schema.lock
+// matches that install, and a second refresh keeps every file verbatim. A case silently
+// wrong (the fresh install differs from the upgrade) fails. The matrix of the research
+// of 2026-12 (32 cases), its counterexamples and the cases of the review.
+func TestRefreshParams(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	tbl := func(name, cols, tail string) string {
+		return "CREATE TABLE IF NOT EXISTS " + name + "@on (id UInt64" + cols + ") ENGINE = MergeTree ORDER BY id" + tail
+	}
+	setting := func(v string) string { return " SETTINGS parts_to_throw_insert = " + v }
+	re := func(name, create string) string { return "DROP TABLE IF EXISTS " + name + "@on SYNC;\n" + create }
+	kafka := func(name, settings string) string {
+		return "CREATE TABLE IF NOT EXISTS " + name + "@on (s String) ENGINE = Kafka SETTINGS kafka_broker_list = " +
+			"'localhost:1', kafka_topic_list = 't', kafka_group_name = 'g', kafka_format = 'JSONEachRow'" + settings
+	}
+	sasl := func(password string) string {
+		return ", kafka_sasl_mechanism = 'PLAIN', kafka_sasl_username = 'u', kafka_sasl_password = " + password +
+			", kafka_security_protocol = 'sasl_plaintext'"
+	}
+	ttl := func(n string) string {
+		return ", d Date) ENGINE = MergeTree ORDER BY id TTL d + INTERVAL " + n + " DAY"
+	}
+	ttlTable := func(n string) string { return "CREATE TABLE IF NOT EXISTS t@on (id UInt64" + ttl(n) }
+	permanently := "" // a Replicated database refuses a plain DETACH (code 80)
+	if env.IsReplicated() {
+		permanently = " PERMANENTLY"
+	}
+	cases := []paramsCase{
+		// A full CREATE of a migration.
+		{
+			name:   "create: a literal setting to a placeholder of an equal value",
+			schema: map[string]string{"t": tbl("t", "", setting("300"))}, migration: re("t", tbl("t", "", setting("${N}"))),
+			object: "t", want: []string{"= ${N}"},
+		},
+		{
+			name:   "create: a placeholder to another of an equal value",
+			schema: map[string]string{"t": tbl("t", "", setting("${N}"))}, migration: re("t", tbl("t", "", setting("${M}"))),
+			object: "t", want: []string{"${M}"}, unwanted: []string{"${N}"},
+		},
+		{
+			name:   "create: a placeholder to an equal literal",
+			schema: map[string]string{"t": tbl("t", "", setting("${N}"))}, migration: re("t", tbl("t", "", setting("300"))),
+			object: "t", want: []string{"= 300"}, unwanted: []string{"${N}"},
+		},
+		{
+			name:      "create or replace: a placeholder to another",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "CREATE OR REPLACE TABLE t@on (id UInt64) ENGINE = MergeTree ORDER BY id" + setting("${M}"),
+			object:    "t", want: []string{"${M}"}, unwanted: []string{"${N}"},
+		},
+		// MODIFY SETTING and RESET SETTING.
+		{
+			name:      "alter setting: a placeholder to another of an equal value",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "ALTER TABLE t@on MODIFY SETTING parts_to_throw_insert = ${M}", object: "t",
+			want: []string{"${M}"}, unwanted: []string{"${N}"},
+		},
+		{
+			name:      "alter setting: a placeholder to an equal literal",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "ALTER TABLE t@on MODIFY SETTING parts_to_throw_insert = 300", object: "t",
+			want: []string{"= 300"}, unwanted: []string{"${N}"},
+		},
+		{
+			name: "alter setting: reset", schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "ALTER TABLE t@on RESET SETTING parts_to_throw_insert", object: "t",
+			unwanted: []string{"${N}", "parts_to_throw_insert"},
+		},
+		{
+			name: "alter setting: three ALTERs of one setting", schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "ALTER TABLE t@on MODIFY SETTING parts_to_throw_insert = ${M};\n" +
+				"ALTER TABLE t@on MODIFY SETTING parts_to_throw_insert = 300", object: "t",
+			want: []string{"= 300"}, unwanted: []string{"${N}", "${M}"},
+		},
+		{
+			name:   "alter setting: two settings in one command, and a column",
+			schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "ALTER TABLE t@on ADD COLUMN IF NOT EXISTS v UInt8, " +
+				"MODIFY SETTING max_suspicious_broken_parts = ${M}, parts_to_throw_insert = 300", object: "t",
+			want:     []string{"max_suspicious_broken_parts = ${M}", "parts_to_throw_insert = 300", "`v` UInt8"},
+			unwanted: []string{"${N}"},
+		},
+		{
+			name:      "alter setting: a setting written as a string literal",
+			schema:    map[string]string{"t": tbl("t", "", setting("'${N}'"))},
+			migration: "ALTER TABLE t@on MODIFY SETTING parts_to_throw_insert = ${M}", object: "t",
+			want: []string{"${M}"}, unwanted: []string{"${N}"},
+		},
+		{
+			name:      "a column added, a setting with a placeholder kept",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "ALTER TABLE t@on ADD COLUMN IF NOT EXISTS v UInt8", object: "t", want: []string{"${N}", "`v` UInt8"},
+		},
+		{
+			name:   "a column added after a literal was written over a placeholder",
+			schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "ALTER TABLE t@on MODIFY SETTING parts_to_throw_insert = 300;\n" +
+				"ALTER TABLE t@on ADD COLUMN IF NOT EXISTS v UInt8", object: "t",
+			want: []string{"= 300"}, unwanted: []string{"${N}"},
+		},
+		{
+			name:      "a setting the server normalises, the object touched",
+			schema:    map[string]string{"t": tbl("t", "", " SETTINGS ratio_of_defaults_for_sparse_serialization = ${R}")},
+			migration: "ALTER TABLE t@on MODIFY COMMENT 'touched'", object: "t", want: []string{"${R}"},
+			run: engine.Vars{"R": "0.950"}, alt: engine.Vars{"R": "0.9"},
+		},
+		{
+			name: "create: a setting the server normalises", schema: map[string]string{"t": tbl("t", "", "")},
+			migration: re("t", tbl("t", "", " SETTINGS ratio_of_defaults_for_sparse_serialization = ${R}")), object: "t",
+			want: []string{"${R}"}, run: engine.Vars{"R": "0.950"}, alt: engine.Vars{"R": "0.9"},
+		},
+		// The TTL.
+		{
+			name: "create: a placeholder in the TTL (code)", schema: map[string]string{"t": ttlTable("30")},
+			migration: re("t", ttlTable("${N}")), object: "t", want: []string{"INTERVAL ${N} DAY"},
+		},
+		{
+			name: "alter ttl: a literal to a placeholder", schema: map[string]string{"t": ttlTable("30")},
+			migration: "ALTER TABLE t@on MODIFY TTL d + INTERVAL ${N} DAY", object: "t", want: []string{"${N}"},
+		},
+		{
+			name: "alter ttl: a placeholder to another of an equal value", schema: map[string]string{"t": ttlTable("${N}")},
+			migration: "ALTER TABLE t@on MODIFY TTL d + INTERVAL ${M} DAY", object: "t",
+			want: []string{"${M}"}, unwanted: []string{"${N}"},
+		},
+		{
+			name: "alter ttl: remove", schema: map[string]string{"t": ttlTable("${N}")},
+			migration: "ALTER TABLE t@on REMOVE TTL", object: "t", unwanted: []string{"${N}", "TTL"},
+		},
+		{
+			name: "alter ttl: a column of another type, the TTL kept", schema: map[string]string{"t": ttlTable("${N}")},
+			migration: "ALTER TABLE t@on ADD COLUMN IF NOT EXISTS x UInt8;\nALTER TABLE t@on MODIFY COLUMN x UInt16",
+			object:    "t", want: []string{"${N}", "`x` UInt16"},
+		},
+		{
+			name: "alter ttl: a rename of its column", schema: map[string]string{"t": ttlTable("${N}")},
+			migration: "ALTER TABLE t@on RENAME COLUMN d TO d2", object: "t", refused: true,
+		},
+		{
+			name: "alter ttl: a rename of its column, the TTL written again", schema: map[string]string{"t": ttlTable("${N}")},
+			migration: "ALTER TABLE t@on RENAME COLUMN d TO d2;\nALTER TABLE t@on MODIFY TTL d2 + INTERVAL ${N} DAY",
+			object:    "t", want: []string{"d2 + INTERVAL ${N} DAY"},
+		},
+		// A value the server hides.
+		{
+			name:      "kafka: a hidden password, another part changed",
+			schema:    map[string]string{"k": kafka("k", sasl("'${PW}'"))},
+			migration: "ALTER TABLE k@on MODIFY COMMENT 'paused'", object: "k",
+			want: []string{"'${PW}'"}, unwanted: []string{"[HIDDEN]"},
+		},
+		{
+			name:      "kafka: a hidden password written as a value, another part changed",
+			schema:    map[string]string{"k": kafka("k", sasl("'secret'"))},
+			migration: "ALTER TABLE k@on MODIFY COMMENT 'paused'", object: "k", refused: true,
+		},
+		{
+			name:      "kafka: a literal like a marker next to a placeholder",
+			schema:    map[string]string{"k": kafka("k", ", kafka_client_id = 'modhouse_placeholder_0', kafka_skip_broken_messages = ${N}")},
+			migration: "ALTER TABLE k@on MODIFY COMMENT 'x'", object: "k",
+			want: []string{"kafka_client_id = 'modhouse_placeholder_0'", "kafka_skip_broken_messages = ${N}"},
+		},
+		{
+			name: "kafka: a value with a quote", schema: map[string]string{"k": kafka("k", ", kafka_client_id = '${Q}'")},
+			migration: "ALTER TABLE k@on MODIFY COMMENT 'x'", object: "k", want: []string{"'${Q}'"},
+			run: engine.Vars{"Q": "it's"}, alt: engine.Vars{"Q": `o'k\`},
+		},
+		// Moves.
+		{
+			name: "rename a table with a placeholder", schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "RENAME TABLE t TO t2@on", object: "t2", want: []string{"${N}"},
+		},
+		{
+			name:      "exchange two tables with placeholders of an equal value",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}")), "u": tbl("u", "", setting("${M}"))},
+			migration: "EXCHANGE TABLES t AND u@on", object: "t", want: []string{"${M}"}, unwanted: []string{"${N}"},
+		},
+		{
+			name: "create as a table with a placeholder", schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t", object: "t2", refused: true,
+		},
+		{
+			name: "detach and attach a table with a placeholder", schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "DETACH TABLE t@on" + permanently + ";\nATTACH TABLE t@on", object: "t", want: []string{"${N}"},
+		},
+		// Places refresh does not write back: refused before anything is installed.
+		{
+			name: "refused: a placeholder in a default", schema: map[string]string{"t": tbl("t", ", c String", "")},
+			migration: "ALTER TABLE t@on MODIFY COLUMN c DEFAULT '${A}'", object: "t", refused: true,
+		},
+		{
+			name: "refused: a placeholder in a comment", schema: map[string]string{"t": tbl("t", "", "")},
+			migration: "ALTER TABLE t@on MODIFY COMMENT '${A}'", object: "t", refused: true,
+		},
+		{
+			name:      "refused: a placeholder in the query of a materialized view",
+			schema:    map[string]string{"src": tbl("src", "", ""), "dst": tbl("dst", ", s String", "")},
+			migration: "CREATE MATERIALIZED VIEW IF NOT EXISTS mv@on TO dst AS SELECT id, '${A}' AS s FROM src",
+			object:    "mv", refused: true,
+		},
+		{
+			name: "refused: a placeholder in the query of a dictionary", schema: map[string]string{"t": tbl("t", "", "")},
+			migration: "CREATE DICTIONARY IF NOT EXISTS d@on (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(" +
+				"USER 'default' PASSWORD '${CH_PASSWORD}' QUERY 'SELECT id FROM t WHERE id != ${N}')) LIFETIME(0) LAYOUT(FLAT())",
+			object: "d", refused: true,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			outcome, detail := paramsRun(t, env, c)
+			if want := map[bool]string{true: "refused", false: "ok"}[c.refused]; outcome != want {
+				t.Errorf("%s, want %s: %s", outcome, want, detail)
+			}
+		})
+	}
+}
+
+// paramsRun runs one case and tells how it ended: ok, refused, silent (a fresh install
+// with other values differs from the upgrade with them), lock, file, unstable, error.
+func paramsRun(t *testing.T, env chtest.Env, c paramsCase) (string, string) {
+	t.Helper()
+	ctx := t.Context()
+	run := engine.Vars{
+		"A": "x", "B": "x", "N": "300", "M": "300", "P": "", "PW": "secret", "CH_DB": "unused",
+		"CH_PASSWORD": "modhouse",
+	}
+	alt := engine.Vars{
+		"A": "y", "B": "z", "N": "400", "M": "500", "P": "stg_", "PW": "other", "CH_DB": "unused",
+		"CH_PASSWORD": "modhouse",
+	}
+	maps.Copy(run, c.run)
+	maps.Copy(alt, c.alt)
+	newEngine := func(db *sql.DB, fsys fstest.MapFS, vars engine.Vars) *engine.Engine {
+		return testEngine(t, env, db, fsys, engine.WithVars(maps.Clone(vars)),
+			engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
+	}
+	fsys := fstest.MapFS{"m/migrations/20260101000000_init.sql": file("SELECT 1")}
+	for name, s := range c.schema {
+		fsys["m/schema/"+name+".sql"] = file(env.SQL(s) + ";\n")
+	}
+	first, err := one(newEngine(chtest.Database(t, env), fsys, run).RefreshSchemas(ctx, engine.Modules("m")))
+	if err != nil {
+		t.Fatalf("base: %v", err)
+	}
+	base := withDump(fsys, first)
+	head := maps.Clone(base)
+	head["m/migrations/20260102000000_case.sql"] = file(env.SQL(c.migration) + ";\n")
+	got, err := one(newEngine(chtest.Database(t, env), head, run).RefreshSchemas(ctx, engine.BaseFS(base),
+		engine.Modules("m")))
+	if err != nil {
+		return "refused", err.Error()
+	}
+	var content string
+	for _, f := range got.Files {
+		if f.Object == c.object {
+			content = string(f.Content)
+		}
+	}
+	result := withDump(head, got)
+	ddl := func(db *sql.DB) string {
+		own := regexp.MustCompile(` UUID '[0-9a-f-]+'|["` + "`" + `]?` + regexp.QuoteMeta(dbName(t, db)) + `["` + "`" + `]?\.`)
+
+		return own.ReplaceAllString(strings.Join(chtest.Strings(t, db, "SELECT create_table_query FROM system.tables "+
+			"WHERE database = currentDatabase() AND name NOT LIKE 'modhouse%' ORDER BY name"), "\n"), "")
+	}
+	up := chtest.Database(t, env)
+	if _, err := newEngine(up, base, alt).Install(ctx); err != nil {
+		return "error", "upgrade, the base: " + err.Error()
+	}
+	if _, err := newEngine(up, result, alt).Install(ctx); err != nil {
+		return "error", "upgrade: " + err.Error()
+	}
+	fresh := chtest.Database(t, env)
+	if _, err := newEngine(fresh, result, alt).Install(ctx); err != nil {
+		return "silent", "a fresh install with other values fails: " + err.Error() + "; file: " + content
+	}
+	if u, f := ddl(up), ddl(fresh); u != f {
+		return "silent", fmt.Sprintf("upgrade %q, fresh %q; file: %s", u, f, content)
+	}
+	if err := newEngine(fresh, result, alt).CheckSchemaLock(ctx); err != nil {
+		return "lock", "schema.lock with other values: " + err.Error()
+	}
+	var miss []string
+	for _, w := range c.want {
+		if !strings.Contains(content, w) {
+			miss = append(miss, "without "+w)
+		}
+	}
+	for _, u := range c.unwanted {
+		if strings.Contains(content, u) {
+			miss = append(miss, "with "+u)
+		}
+	}
+	if len(miss) > 0 {
+		return "file", strings.Join(miss, ", ") + "; file: " + content
+	}
+	again, err := one(newEngine(chtest.Database(t, env), result, run).RefreshSchemas(ctx, engine.BaseFS(result),
+		engine.Modules("m")))
+	if err != nil {
+		return "unstable", "a second refresh: " + err.Error()
+	}
+	for _, f := range again.Files {
+		if !f.Verbatim {
+			return "unstable", "a second refresh rewrites " + f.Path + ": " + string(f.Content)
+		}
+	}
+
+	return "ok", content
+}

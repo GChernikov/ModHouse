@@ -222,12 +222,15 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	}
 	o := e.transformOptions(name, k.DB, k.Objects, cluster)
 	o.DefaultReplicaPath, o.DefaultReplicaName = facts.defaults.Path, facts.defaults.Name
-	content, err = pv.serverFile(ctx, k, module, name, raw, o)
-	if err == nil && k.HidesViewArgs(raw) {
+	content = pv.serverFile(name, raw, o)
+	switch {
+	case k.HidesViewArgs(raw):
 		pv.hiddenViewArg(module, name)
+	case hiddenLiteral(content):
+		pv.hiddenValue(module, name)
 	}
 
-	return content, entry, err
+	return content, entry, nil
 }
 
 // serverReplicaDefaults are default_replica_path and default_replica_name of the
@@ -267,10 +270,11 @@ func (e *Engine) transformOptions(name, db string, objects map[string]bool, clus
 
 // unchanged returns the schema.lock entry of an object when its canonical DDL, its
 // placeholders expanded with the values of this run and formatted by this server,
-// equals live: the object did not change and keeps its file (sf) verbatim. Canonical DDL
-// hides the arguments of the calls of parameterised views (Canonicalizer.Canonical): an
-// object that passes one is unchanged only if no migration touched it
-// (provenance.fromSchemaFile), or a changed argument would keep the old file.
+// equals live: the object did not change and keeps its file (sf) verbatim. Equal DDL
+// does not tell for an object a migration touched (provenance.touched) with a
+// placeholder in its history — with equal values a migration that writes ${M} where ${N}
+// was gives the same DDL — or that passes an argument to a parameterised view, which
+// canonical DDL hides.
 func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *provenance, m *Module, sf *File,
 	name, live string,
 ) (project.LockObject, bool) {
@@ -296,8 +300,8 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *proven
 
 		return project.LockObject{}, false
 	}
-	if same && k.HidesViewArgs(live) && !pv.fromSchemaFile(name) {
-		return project.LockObject{}, false
+	if same && pv.touched(name, sf, k.HidesViewArgs(live)) {
+		return project.LockObject{}, false // written from the history
 	}
 
 	return old, same

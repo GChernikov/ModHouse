@@ -230,36 +230,33 @@ func TestRefreshFromHistory(t *testing.T) {
 		t.Errorf("lint: %+v", rep.Violations)
 	}
 
-	// 5. A placeholder outside a literal (INTERVAL ${N} DAY) in an object changed by
-	// ALTER: the server's DDL shows its value as code, which refresh cannot tell from
-	// another value. Refused, nothing written, at the statement; lint finds it first.
-	unplaced := maps.Clone(refreshed)
-	unplaced["m/migrations/20260106000000_c.sql"] = f("SELECT 1;\nCREATE TABLE IF NOT EXISTS c@on (id UInt64, " +
+	// 5. A placeholder in the TTL (code: INTERVAL ${N} DAY) of an object changed by
+	// ALTER: the TTL is one place, the file and the lock entry get it back there.
+	ttl := maps.Clone(refreshed)
+	ttl["m/migrations/20260106000000_c.sql"] = f("SELECT 1;\nCREATE TABLE IF NOT EXISTS c@on (id UInt64, " +
 		"d Date) ENGINE = MergeTree ORDER BY id TTL d + INTERVAL ${N} DAY;\nALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8")
-	_, err = one(newEngine(chtest.Database(t, env), unplaced, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
+	fifth, err := one(newEngine(chtest.Database(t, env), ttl, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
 		engine.Modules("m")))
-	var pe *engine.ProvenanceError
-	if !errors.As(err, &pe) || len(pe.Problems) != 1 || pe.Problems[0].Object != "c" || pe.Problems[0].Line != 2 ||
-		pe.Problems[0].Path != "m/migrations/20260106000000_c.sql" ||
-		!strings.Contains(pe.Problems[0].Reason, "${N} is neither in a string literal") {
-		t.Fatalf("want a ProvenanceError of c, got %v", err)
-	}
-	if !errcode.IsFinding(errcode.Code(err)) {
-		t.Errorf("not a finding: %v", err)
-	}
-	rep, err = newEngine(nil, unplaced, "").Lint(ctx, engine.BaseFS(refreshed))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The errors: the ALTER of c and the refresh it did not get; the RENAMEs of the
-	// history are warnings (non_idempotent_statement).
+	if c := content(fifth, "c.sql"); !strings.Contains(c, "INTERVAL ${N} DAY") || !strings.Contains(c, "`v` UInt8") ||
+		!strings.Contains(fifth.Lock.Objects["c"].DDL, "toIntervalDay(${N})") {
+		t.Errorf("c without the TTL placeholder:\n%s\n%s", c, fifth.Lock.Objects["c"].DDL)
+	}
+	rep, err = newEngine(nil, ttl, "").Lint(ctx, engine.BaseFS(refreshed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The error: the refresh the migration did not get; the RENAMEs of the history are
+	// warnings (non_idempotent_statement).
 	var errs []string
 	for _, v := range rep.Violations {
 		if v.Level == engine.LevelError {
 			errs = append(errs, v.Rule)
 		}
 	}
-	if !slices.Equal(errs, []string{"schema_lock_current", "alter_of_templated_object"}) {
+	if !slices.Equal(errs, []string{"schema_lock_current"}) {
 		t.Errorf("lint: %+v", rep.Violations)
 	}
 }

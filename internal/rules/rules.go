@@ -60,12 +60,11 @@ type Context struct {
 	Vars       envsub.Lookup // values for ${NAME}; nil means none are defined
 	// Selected limits reported violations to these modules; nil means all.
 	Selected map[string]bool
-	// Base is the project at the base ref for migration_order,
-	// alter_of_templated_object, rename_of_view_source and materialize_after_add; nil
-	// skips them.
+	// Base is the project at the base ref for migration_order, rename_of_view_source and
+	// materialize_after_add; nil skips them.
 	Base *project.Project
 	// DatabaseVar is the variable of the project's database (dump.database_var): not a
-	// value schema refresh carries (alter_of_templated_object, placeholder_place).
+	// value schema refresh carries (placeholder_place).
 	DatabaseVar string
 	// StateTable returns the state table of modhouse a name is like, in any case (the
 	// generations of the lock of a single server too): no schema object may take one. Nil
@@ -233,7 +232,6 @@ func All() []Rule {
 		fileEncoding{},
 		emptyMigration{},
 		testLayout{},
-		alterOfTemplatedObject{},
 		renameOfViewSource{},
 		materializeAfterAdd{},
 		oneViewPerStream{},
@@ -268,7 +266,6 @@ var defaultLevels = map[string]Level{
 	"test_layout":                  LevelError,
 	"hidden_secret":                LevelError,
 	"placeholder_place":            LevelError,
-	"alter_of_templated_object":    LevelError,
 	"rename_of_view_source":        LevelError,
 	"mv_on_replace_rmv":            LevelError,
 	project.RuleModuleDependencies: LevelError,

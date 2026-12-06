@@ -2013,19 +2013,22 @@ what consumers need; both depend on the contract the consumer declares).
   place, whatever the values. One branch `params`, a pull request per step into it, and
   the branch into `main` at the end, compared with `main` and the branch of PR #16 (the
   matrix of cases, the size of the code, the promises):
-  - **1a. The contract:** `sqlfile.Places` / `Misplaced` on the tokens; rule
+  - **1a. The contract** ✅: `sqlfile.Places` / `Misplaced` on the tokens; rule
     `placeholder_place` (error; a module with `schema/`; schema files and both sections
     of migrations; data and access statements not limited); `schema refresh` refuses a
     misplaced placeholder before anything is installed (`UnmodeledError`); the places
     checked against `EXPLAIN AST` and `system.table_engines.syntax` on every version;
     the docs (MODULE_FORMAT "Where a placeholder may stand", the playbook "Values of the
     environment", "If schema refresh refuses").
-  - **1b. Refresh by place:** the history keeps per object and place the last statement
+  - **1b. Refresh by place** ✅: the history keeps per object and place the last statement
     that wrote it (`CREATE`, `MODIFY` / `RESET SETTING`, `MODIFY` / `REMOVE TTL`); the
     DDL of the server gets the text of that statement at each place, the lock keeps
     `'[HIDDEN]'` where the server hides a value; `ddl.Template` and `ddl.TemplateAll`
-    removed; an object a migration changed is never kept as unchanged; the matrix of
-    the research (32 cases and the counterexamples) in the CI: no case silently wrong.
+    removed, and rule `alter_of_templated_object` with them (`placeholder_place` refuses
+    a placeholder of a `CREATE … AS`, a `REPLACE TABLE` or an `ATTACH`); an object a
+    migration changed is never kept as unchanged; the matrix of the research and of the
+    review (`TestRefreshParams`, 33 cases) in the CI on every environment: each case
+    right or refused, none silently wrong.
   - **2. A portable dump:** `schema dump` puts the recognised secrets (`'[HIDDEN]'` of
     the server and the arguments of the list) and addresses into variables named after
     the object and the place, lists the dependencies of the environment from the

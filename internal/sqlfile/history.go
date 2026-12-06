@@ -1,6 +1,7 @@
 package sqlfile
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -24,7 +25,8 @@ type Located struct {
 }
 
 // Origin is where the definition of an object comes from (docs/DESIGN.md, "Schema
-// refresh"): the statement that defined it last and what changed it after.
+// refresh"): the statement that defined it last, what changed it after, and what the
+// statements wrote at each place of the object.
 type Origin struct {
 	// Definition is the last CREATE of the object (under its name at that time).
 	Definition Located
@@ -40,15 +42,46 @@ type Origin struct {
 	// Changes are the statements after Definition that touched the object: ALTER,
 	// RENAME, EXCHANGE.
 	Changes []Located
+	// Places are the places of the object (Places) by address, as the statement that
+	// wrote each last wrote its value: a placeholder or a plain value. A place a statement
+	// removed (RESET SETTING, REMOVE TTL) is absent.
+	Places map[string]Written
+	// Reset are the settings a RESET SETTING removed after Definition.
+	Reset map[string]bool
+	// Copied are the places of the object a CREATE … AS copied, as they were then.
+	Copied map[string]Written
+	// StaleTTL is a RENAME COLUMN of a column the TTL of Places names, after the
+	// statement that wrote that TTL: the server rewrites its TTL, the written text does not
+	// follow.
+	StaleTTL *Located
+}
+
+// Written is the value a statement wrote at a place of an object.
+type Written struct {
+	Text string // as written, placeholders not expanded
+	At   Located
 }
 
 // Verbatim reports whether the definition statement is the object: a full CREATE
 // changed by nothing but its name.
 func (o *Origin) Verbatim() bool { return o.Full && len(o.Altered) == 0 }
 
-// Templated returns the first statement of the history (Definition, Changes) with a
-// placeholder that isVar accepts, and whether there is one.
-func (o *Origin) Templated(scripts []Script, isVar func(envsub.Placeholder) bool) (Located, bool) {
+// Placeholders returns the texts of the places whose value has a placeholder that isVar
+// accepts, by address: what schema refresh writes back at each place.
+func (o *Origin) Placeholders(isVar func(envsub.Placeholder) bool) map[string]string {
+	out := make(map[string]string)
+	for a, w := range o.Places {
+		if slices.ContainsFunc(envsub.Scan(w.Text), isVar) {
+			out[a] = w.Text
+		}
+	}
+
+	return out
+}
+
+// HasPlaceholder reports whether a statement of the history (Definition, Changes) has a
+// placeholder that isVar accepts, and returns the first one.
+func (o *Origin) HasPlaceholder(scripts []Script, isVar func(envsub.Placeholder) bool) (Located, bool) {
 	for _, l := range append([]Located{o.Definition}, o.Changes...) {
 		if slices.ContainsFunc(envsub.Scan(l.Source(scripts)), isVar) {
 			return l, true
@@ -56,65 +89,6 @@ func (o *Origin) Templated(scripts []Script, isVar func(envsub.Placeholder) bool
 	}
 
 	return Located{}, false
-}
-
-// Placed returns the statements of the history whose placeholders schema refresh puts
-// back by position (ddl.TemplateAll), in the order they ran: the definition and the
-// ALTERs that change it (Altered). It refuses, with the statement and the reason, a
-// placeholder it cannot place: in a definition that is no full CREATE (CREATE … AS,
-// REPLACE TABLE, ATTACH: the server's DDL has no statement to align with), and one that
-// is neither in a string literal nor the value of a setting (Unplaceable). Without a
-// placeholder it returns none.
-func (o *Origin) Placed(scripts []Script, isVar func(envsub.Placeholder) bool) ([]string, Located, string) {
-	has := func(l Located) bool { return slices.ContainsFunc(envsub.Scan(l.Source(scripts)), isVar) }
-	if !o.Full && has(o.Definition) {
-		return nil, o.Definition, "it is defined by " + o.Definition.Keyword(0) + " without a full definition"
-	}
-	templated := false
-	stmts := make([]string, 0, 1+len(o.Altered))
-	for _, l := range append([]Located{o.Definition}, o.Altered...) {
-		stmts = append(stmts, l.Source(scripts))
-		if !has(l) {
-			continue
-		}
-		templated = true
-		if name := Unplaceable(l.Statement, isVar); name != "" {
-			return nil, l, "${" + name + "} is neither in a string literal nor the value of a setting: the server " +
-				"shows its value as code, which refresh cannot tell from the value of another environment"
-		}
-	}
-	if !templated {
-		return nil, Located{}, ""
-	}
-
-	return stmts, Located{}, ""
-}
-
-// Unplaceable returns the first placeholder of st that isVar accepts and that is
-// neither in a string literal ('…${NAME}…') nor the value of a setting (name = ${NAME}):
-// one the server's DDL shows as code (INTERVAL ${N} DAY, an identifier), where nothing
-// tells it from another value; "" when there is none.
-func Unplaceable(st Statement, isVar func(envsub.Placeholder) bool) string {
-	for i := 0; i < len(st.Tokens); i++ {
-		t := st.Tokens[i]
-		if t.IsQuoted() {
-			continue
-		}
-		if name, n := PlaceholderAt(st.Tokens, i); n > 0 {
-			setting := i >= 2 && st.Tokens[i-1].Is("=") && st.Tokens[i-2].Kind == Word
-			if isVar(envsub.Placeholder{Name: name, Valid: true}) && !setting {
-				return name
-			}
-			i += n - 1
-
-			continue
-		}
-		if j := slices.IndexFunc(envsub.Scan(t.Text), isVar); j >= 0 {
-			return envsub.Scan(t.Text)[j].Name
-		}
-	}
-
-	return ""
 }
 
 // Source is the text of the statement in its script, from its first token to its last
@@ -134,6 +108,9 @@ type Trace struct {
 	// Gone are the names a statement dropped, detached or renamed away and nothing
 	// created again, with that statement.
 	Gone map[string]Located
+	// detached are the origins of the objects DETACH removed, by name: an ATTACH of the
+	// name without a definition brings the object back as it was.
+	detached map[string]*Origin
 }
 
 // History follows the objects through the statements of scripts in the order they ran
@@ -144,11 +121,11 @@ type Trace struct {
 // definition before it); statements it does not know leave the objects alone. A
 // database qualifier is ignored (one database per project).
 func History(scripts []Script) *Trace {
-	h := &Trace{Origins: map[string]*Origin{}, Gone: map[string]Located{}}
+	h := &Trace{Origins: map[string]*Origin{}, Gone: map[string]Located{}, detached: map[string]*Origin{}}
 	for i, sc := range scripts {
 		for _, st := range Statements(sc.Raw) {
 			if st.Section == Up {
-				h.statement(Located{Script: i, Statement: st})
+				h.statement(Located{Script: i, Statement: st}, sc.Raw)
 			}
 		}
 	}
@@ -168,17 +145,15 @@ func (h *Trace) set(name string, o *Origin, l Located) {
 	delete(h.Gone, name)
 }
 
-func (h *Trace) statement(l Located) {
+func (h *Trace) statement(l Located, raw string) {
 	st := l.Statement
 	switch st.Keyword(0) {
 	case kwCreate:
 		if c, ok := ParseCreate(st); ok && (!c.IfNotExists || c.OrReplace || h.Origins[c.Name] == nil) {
-			h.set(c.Name, &Origin{Definition: l, Create: c, Full: !createsAs(st, c)}, l)
+			h.set(c.Name, h.created(l, c, raw), l)
 		}
 	case kwReplace, kwAttach:
-		for _, n := range Changes(st) {
-			h.set(n.Name, &Origin{Definition: l}, l)
-		}
+		h.attached(l)
 	case kwDrop:
 		if d, ok := ParseDrop(st); ok {
 			for _, n := range d.Names {
@@ -186,9 +161,7 @@ func (h *Trace) statement(l Located) {
 			}
 		}
 	case kwDetach:
-		for _, n := range Changes(st) {
-			h.set(n.Name, nil, l)
-		}
+		h.detach(l)
 	case kwRename:
 		h.rename(l)
 	case kwExchange:
@@ -204,8 +177,146 @@ func (h *Trace) statement(l Located) {
 			if defines {
 				o.Altered = append(o.Altered, l)
 			}
+			o.alter(l, raw)
 		}
 	}
+}
+
+// attached records a REPLACE TABLE or an ATTACH: an object whose definition the statement
+// does not tell, or for an ATTACH of a name alone, the object DETACH removed.
+func (h *Trace) attached(l Located) {
+	for _, n := range Changes(l.Statement) {
+		if o := h.detached[n.Name]; o != nil && l.Keyword(0) == kwAttach && !defines(l.Statement) {
+			h.set(n.Name, o, l)
+
+			continue
+		}
+		h.set(n.Name, &Origin{Definition: l}, l)
+	}
+}
+
+// detach records a DETACH: the object is gone, and kept for an ATTACH of its name.
+func (h *Trace) detach(l Located) {
+	for _, n := range Changes(l.Statement) {
+		h.detached[n.Name] = h.Origins[n.Name]
+		h.set(n.Name, nil, l)
+	}
+}
+
+// created returns the origin of the object a CREATE c defines: its places as the
+// statement writes them, and for a CREATE … AS the places of the object it copies.
+func (h *Trace) created(l Located, c Create, raw string) *Origin {
+	o := &Origin{Definition: l, Create: c, Full: !createsAs(l.Statement, c), Places: map[string]Written{}}
+	for _, p := range Places(l.Statement) {
+		if p.Address != "on_cluster" {
+			o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
+		}
+	}
+	if !o.Full {
+		if src := h.Origins[asSource(l.Statement, c)]; src != nil {
+			o.Copied = maps.Clone(src.Places)
+		}
+	}
+
+	return o
+}
+
+// alter records what the commands of an ALTER TABLE write at the places of o: MODIFY
+// SETTING and MODIFY TTL their values, RESET SETTING and REMOVE TTL the absence; a RENAME
+// COLUMN of a column its TTL names makes that TTL stale.
+func (o *Origin) alter(l Located, raw string) {
+	if o.Places == nil {
+		o.Places = map[string]Written{}
+	}
+	places := Places(l.Statement)
+	for _, c := range Commands(l.Statement) {
+		o.write(l, raw, places, c)
+		o.remove(l, c)
+	}
+}
+
+// write records the places of the command c of the ALTER at l that it writes.
+func (o *Origin) write(l Located, raw string, places []Place, c [2]int) {
+	from, to := l.Tokens[c[0]].Off, l.Tokens[c[1]-1].End
+	for _, p := range places {
+		if p.Off < from || p.End > to || p.Address == "on_cluster" {
+			continue
+		}
+		o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
+		if p.Address == "ttl" {
+			o.StaleTTL = nil
+		}
+	}
+}
+
+// remove records what the command c of the ALTER at l removes or makes stale.
+func (o *Origin) remove(l Located, c [2]int) {
+	st := l.Statement
+	switch st.Keyword(c[0]) + " " + st.Keyword(c[0]+1) {
+	case "RESET SETTING":
+		for _, e := range split(st.Tokens, c[0]+2, c[1]) {
+			if e[1]-e[0] != 1 || !st.Tokens[e[0]].IsName() {
+				continue
+			}
+			name := st.Tokens[e[0]].Value
+			delete(o.Places, "setting."+name)
+			if o.Reset == nil {
+				o.Reset = map[string]bool{}
+			}
+			o.Reset[name] = true
+		}
+	case "REMOVE TTL":
+		delete(o.Places, "ttl")
+		o.StaleTTL = nil
+	case "RENAME COLUMN":
+		if w, ok := o.Places["ttl"]; ok && names(w.Text, st, c[0]+2) {
+			o.StaleTTL = &l
+		}
+	}
+}
+
+// names reports whether the text of a TTL names the column of RENAME COLUMN [IF EXISTS]
+// col TO … whose name starts at token i of st.
+func names(ttl string, st Statement, i int) bool {
+	if st.Keyword(i) == kwIf && st.Keyword(i+1) == kwExists {
+		i += 2
+	}
+	if i >= len(st.Tokens) || !st.Tokens[i].IsName() {
+		return false
+	}
+	col := st.Tokens[i].Value
+
+	return slices.ContainsFunc(LexCode(ttl), func(t Token) bool { return t.IsName() && t.Value == col })
+}
+
+// defines reports whether an ATTACH or REPLACE writes a definition (a list of columns, an
+// engine, a query): an ATTACH of a name alone brings back what DETACH removed.
+func defines(st Statement) bool {
+	for _, t := range topLevel(st.Tokens) {
+		if t.Is("AS") || t.Is("ENGINE") || t.Is("FROM") {
+			return true
+		}
+	}
+
+	return slices.ContainsFunc(st.Tokens, func(t Token) bool { return t.Is("(") })
+}
+
+// asSource returns the name of the object a CREATE TABLE … AS other copies, "" for AS
+// SELECT, a table function or another statement.
+func asSource(st Statement, c Create) string {
+	for i, t := range topLevel(st.Tokens) {
+		if t.Off < c.End || !t.Is("AS") {
+			continue
+		}
+		if _, name, last, ok := objectNameAt(st, i+1); ok && (last+1 >= len(st.Tokens) || !st.Tokens[last+1].Is("(")) &&
+			!strings.EqualFold(name, "SELECT") && !strings.EqualFold(name, "WITH") {
+			return name
+		}
+
+		return ""
+	}
+
+	return ""
 }
 
 // rename moves the objects of RENAME TABLE | DICTIONARY a TO b[, …].
@@ -296,12 +407,12 @@ func exchange(st Statement) (string, string, bool) {
 // commands changes the definition: any command but a mutation (DELETE, UPDATE) or an
 // operation on parts and partitions, whose data changes and definition does not.
 func alterOf(st Statement) (string, bool, bool) {
-	name, i, ok := alterHeader(st)
+	name, _, ok := alterHeader(st)
 	if !ok {
 		return "", false, false
 	}
 	defines := false
-	for _, cmd := range alterCommands(st, i) {
+	for _, cmd := range Commands(st) {
 		defines = defines || definesCommand(st, cmd[0])
 	}
 

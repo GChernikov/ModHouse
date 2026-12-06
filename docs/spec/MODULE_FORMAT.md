@@ -539,9 +539,11 @@ clause of the statement or `connection.settings`.
 ### Where a placeholder may stand
 
 `install` substitutes a placeholder wherever it stands (step 1 above). `schema refresh`
-writes it back into a schema file and into `schema.lock` at its **place** in the object:
-the statement that set the place last tells which placeholder, or plain value, goes
-there ([How schema refresh works](SCHEMA_REFRESH.md#files-from-the-history)). So in a module
+writes it back into a schema file and into `schema.lock` by its **place** in the object,
+never by its value: the statement that set the place last tells which placeholder, or
+plain value, goes there, whatever the values of the test server are (empty, equal to
+each other or to another literal, normalised by the server)
+([How schema refresh works](SCHEMA_REFRESH.md#placeholders-by-place)). So in a module
 with `schema/`, a placeholder of a `CREATE` or of an `ALTER TABLE` that changes the
 definition stands in one of these places only:
 

@@ -432,17 +432,18 @@ dump:
   Values that differ between environments are best kept in named collections, which the
   schema only names.
 
-    An object with placeholders that the server can `ALTER` can be changed by `ALTER`:
-    refresh writes the DDL of the server with each placeholder where its statement wrote it
-    last. One written as code (`INTERVAL ${DAYS} DAY`) is refused once such an object is
-    changed (`lint --base-ref` reports it, rule `alter_of_templated_object`).
+    An object with placeholders can be changed by any `ALTER`: refresh writes the DDL of
+    the server with each placeholder at its place, from the statement that wrote the
+    place last (`MODIFY SETTING`, `MODIFY TTL`, else the `CREATE`). Refused: a `CREATE …
+    AS` of such an object, and a `RENAME COLUMN` of a column its TTL names without a
+    `MODIFY TTL` after it
+    ([If schema refresh refuses](MIGRATION_PLAYBOOK.md#if-schema-refresh-refuses)).
 
     A Kafka table and a dictionary have no `ALTER` of their settings (the server refuses
     it): define them again with a full `CREATE` in a migration (after `DROP`, or under
     another name and `RENAME`).
 - The variables of the test server may have any values, empty or equal to each other:
-  refresh finds where a placeholder goes in `schema.lock` by its position in the
-  statement, not by its value.
+  refresh finds where a placeholder goes by its place in the object, not by its value.
 - `schema dump` of a live database has no history: it writes the values and
   `PASSWORD '[HIDDEN]'`, which `lint` refuses until you write the placeholder; turn the
   other values that differ between environments into placeholders by hand, once.

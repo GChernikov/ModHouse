@@ -603,7 +603,14 @@ CREATE TABLE IF NOT EXISTS events ON CLUSTER '{cluster}' (id UInt64, day Date)
 ENGINE = ReplicatedMergeTree ORDER BY id
 TTL day + INTERVAL ${RETENTION_DAYS} DAY
 SETTINGS storage_policy = '${STORAGE_POLICY}';
+
+-- later: any ALTER keeps the placeholders at their places
+ALTER TABLE events ON CLUSTER '{cluster}' ADD COLUMN IF NOT EXISTS source LowCardinality(String);
+ALTER TABLE events ON CLUSTER '{cluster}' MODIFY TTL day + INTERVAL ${RETENTION_DAYS} DAY DELETE;
 ```
+
+A column renamed that the TTL names needs the TTL written again in the same migration:
+the server rewrites the TTL with the new name, which refresh cannot follow.
 
 A query, a column or a name holds no placeholder: refresh could not tell where it stood.
 Move the value out of the query into something the query names:
@@ -621,7 +628,10 @@ names the object, the file and the line. What to do:
 | Refusal | Why | What to do |
 |---|---|---|
 | `${X} stands where schema refresh cannot write it back` (rule `placeholder_place` too) | a placeholder in a column, a query, a name or another place refresh cannot write it back to | move the value [out of the query](#values-of-the-environment); write the database as `dump.database_var`; write the value itself if it is the same everywhere |
-| `a placeholder schema refresh cannot put back` in an object changed by `ALTER` | a placeholder written as code (`INTERVAL ${N} DAY`) in an object an `ALTER` changed, or in a `CREATE … AS`, `REPLACE TABLE` or `ATTACH` | write the object with a full `CREATE` in a migration (a new object; for one with data, `CREATE OR REPLACE` drops the data: weigh it first) |
+| `a placeholder in an object defined by … without a full definition`, `CREATE … AS copies an object with placeholders` | a `CREATE … AS`, `REPLACE TABLE` or `ATTACH` with a definition: refresh takes the object from the server, which shows the values | write the object with a full `CREATE` in a migration (a new object; for one with data, `CREATE OR REPLACE` drops the data: weigh it first) |
+| `RENAME COLUMN of a column the TTL with a placeholder names` | the server rewrites the TTL with the new name | add `ALTER TABLE … MODIFY TTL` with the new name and the placeholder after the rename, in the same migration |
+| `the server shows no engine.<n> where the statement writes a placeholder` (or another place) | the server shows the object otherwise than the statement wrote it: another number of engine arguments, a setting it does not keep | write the arguments of the engine in full, by position, or move them into a named collection |
+| `the server hides a value … the file would hold '[HIDDEN]'` | a password the server hides, written as a value, in an object a migration changed | write the password as a placeholder (`'${CH_PASSWORD}'`) with a full `CREATE` in a migration |
 | the written files do not give what the migrations give (`ProofError`) | a schema file edited by hand without a migration | write a migration for the change and run refresh again, or revert the edit |
 | the same, without a hand edit | the server shows the object otherwise than its history predicts: a defect of ModHouse or a new behaviour of the server | report it with the output of `--format json`; meanwhile define the object with a full `CREATE` in a migration |
 | `REF` is no base, or a change that refresh cannot write into `schema/` | see [`schema refresh`](../spec/CLI.md#schema-refresh) | as the message says: another base ref, a rebase, `--module` of the other module |
