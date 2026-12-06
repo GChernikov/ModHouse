@@ -100,6 +100,10 @@ func TestPlaces(t *testing.T) {
 			[]string{"setting.a=${N}", "setting.b='x'"},
 		},
 		{
+			"a word as the value of a setting", "ALTER TABLE t MODIFY SETTING write_final_mark = true",
+			[]string{"setting.write_final_mark=true"},
+		},
+		{
 			"MODIFY TTL of several elements", "ALTER TABLE t ON CLUSTER '${C}' MODIFY TTL d + INTERVAL ${N} DAY, " +
 				"d + INTERVAL 1 DAY TO VOLUME 'v', RESET SETTING a",
 			[]string{"on_cluster='${C}'", "ttl=d + INTERVAL ${N} DAY, d + INTERVAL 1 DAY TO VOLUME 'v'"},

@@ -311,8 +311,8 @@ is missing or misplaced.
 
 ## Canonical DDL (consistency, diff, schema.lock)
 
-DDL is compared as **canonical DDL**: `SHOW CREATE TABLE` output formatted by the server
-on one line (`formatQuerySingleLine`, the only form whose format → parse → format the
+DDL is compared as **canonical DDL**: `SHOW CREATE TABLE` output, a URL redacted (below),
+formatted by the server on one line (`formatQuerySingleLine`, the only form whose format → parse → format the
 server asserts; with `print_pretty_type_names = 0`; the formatter of one server gives
 the same text whatever version printed the input), then normalised on its tokens:
 
@@ -336,6 +336,14 @@ the same text whatever version printed the input), then normalised on its tokens
 7. The value of every argument of a call of a parameterised view of the database
    (`system.tables.parameterized_view_parameters`) → `'[HIDDEN]'`, on every release:
    26.11+ shows no other text (`pv(n = '[HIDDEN]')`), so no comparison sees the value.
+
+**A URL is redacted before any text reaches the formatter** (also `EXPLAIN AST`): in
+the URL argument of `URL`, `S3`, `S3Queue`, `HDFS` and the `URL` of a dictionary
+`SOURCE`, the password of its userinfo and its whole query become `[HIDDEN]`
+(`'https://u:[HIDDEN]@h/x?[HIDDEN]'`); the scheme, user, host and path stay. Releases
+before 26.3 show those secrets in `SHOW CREATE`, and the server would log them when it
+formats the DDL. Two URLs then compare by where they point, not by their secrets. A URL
+with a placeholder is left as it is.
 
 The result is valid SQL and the normalisation is idempotent, also after another
 `formatQuery`. `diff` formats both databases with the source server. Two canonical

@@ -770,13 +770,17 @@ func TestPortableOf(t *testing.T) {
 		}
 	}
 	for in, want := range map[string]string{
-		"CREATE TABLE u (id UInt64) ENGINE = URL('http://user:pw@h:8123/x', CSV)":       "'http://user:[HIDDEN]@h:8123/x'",
-		"CREATE TABLE u (id UInt64) ENGINE = URL('http://user:[HIDDEN]@h/x', CSV)":      "'http://user:[HIDDEN]@h/x'",
-		"CREATE TABLE u (id UInt64) ENGINE = URL('http://h/x?a=b:c@d', CSV)":            "'http://h/x?a=b:c@d'",
-		"CREATE TABLE v (id UInt64) ENGINE = MergeTree ORDER BY id COMMENT 'a://b:c@d'": "'a://b:c@d'",
+		"CREATE TABLE u (id UInt64) ENGINE = URL('http://user:pw@h:8123/x', CSV)":         "'http://user:[HIDDEN]@h:8123/x'",
+		"CREATE TABLE u (id UInt64) ENGINE = URL('https://h/x?token=t0k&a=b', CSV)":       "'https://h/x?[HIDDEN]'",
+		"CREATE TABLE s (id UInt64) ENGINE = S3('https://u:p@h/b/k.csv?X-Sig=1', 'CSV')":  "'https://u:[HIDDEN]@h/b/k.csv?[HIDDEN]'",
+		"CREATE TABLE u (id UInt64) ENGINE = URL('http://h/x', CSV)":                      "'http://h/x'",
+		"CREATE TABLE u (id UInt64) ENGINE = URL('http://u:${PW}@h/x?t=${T}', CSV)":       "'http://u:${PW}@h/x?t=${T}'",
+		"CREATE TABLE v (id UInt64) ENGINE = MergeTree ORDER BY id COMMENT 'a://b:c@d?e'": "'a://b:c@d?e'",
+		"CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(HTTP(URL 'http://h/d?key=k' FORMAT 'TSV')) " +
+			"LIFETIME(0) LAYOUT(FLAT())": "'http://h/d?[HIDDEN]'",
 	} {
-		if got := MaskURLPasswords(in); !strings.Contains(got, want) {
-			t.Errorf("MaskURLPasswords(%s) = %s", in, got)
+		if got := Redact(in); !strings.Contains(got, want) || strings.Contains(got, "t0k") {
+			t.Errorf("Redact(%s) = %s", in, got)
 		}
 	}
 }

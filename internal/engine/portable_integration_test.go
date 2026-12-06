@@ -4,10 +4,14 @@ package engine_test
 
 import (
 	"database/sql"
+	"errors"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/engine"
@@ -28,6 +32,7 @@ func TestPortableDump(t *testing.T) {
 		t.Skip("one server is enough: the classification does not depend on the topology")
 	}
 	ctx := t.Context()
+	secret := "t0k3n" + strconv.FormatInt(time.Now().UnixNano(), 36) // to find in the query log
 	src := chtest.Database(t, env)
 	db := dbName(t, src)
 	for _, s := range []string{
@@ -42,6 +47,7 @@ func TestPortableDump(t *testing.T) {
 		"CREATE TABLE countries_all (id UInt64, name String) ENGINE = Distributed('default', '" + db +
 			"', 'countries')",
 		"CREATE TABLE kv (k UInt64, v String) ENGINE = EmbeddedRocksDB PRIMARY KEY k",
+		"CREATE TABLE feed (id UInt64) ENGINE = URL('http://u:pw_" + secret + "@localhost:1/x?token=" + secret + "', CSV)",
 	} {
 		execOK(t, src, s)
 	}
@@ -61,7 +67,7 @@ func TestPortableDump(t *testing.T) {
 	}
 	want := []string{
 		"DICT_COUNTRIES_SOURCE_PASSWORD= required", "EVENTS_QUEUE_KAFKA_BROKER_LIST=kafka:9092",
-		"EVENTS_QUEUE_KAFKA_SASL_PASSWORD= required",
+		"EVENTS_QUEUE_KAFKA_SASL_PASSWORD= required", "FEED_URL= required",
 	}
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Errorf("variables %q, want %q", got, want)
@@ -73,7 +79,7 @@ func TestPortableDump(t *testing.T) {
 		t.Errorf("dependencies %+v", p.Dependencies)
 	}
 	for _, f := range d.Files {
-		if c := string(f.Content); strings.Contains(c, "[HIDDEN]") || strings.Contains(c, db) {
+		if c := string(f.Content); strings.Contains(c, "[HIDDEN]") || strings.Contains(c, db) || strings.Contains(c, secret) {
 			t.Errorf("%s holds a hidden value or the dumped database:\n%s", f.Path, c)
 		}
 	}
@@ -83,18 +89,61 @@ func TestPortableDump(t *testing.T) {
 	tvars := engine.Vars{
 		"CH_DB": dbName(t, target), "DICT_COUNTRIES_SOURCE_PASSWORD": "modhouse",
 		"EVENTS_QUEUE_KAFKA_BROKER_LIST": "kafka:9092", "EVENTS_QUEUE_KAFKA_SASL_PASSWORD": "secret",
+		"FEED_URL": "http://u:pw_" + secret + "@localhost:2/y?token=" + secret, // another address
 	}
 	module := withDump(fsys, d)
 	if _, err := newEngine(target, module, tvars).Install(ctx); err != nil {
 		t.Fatalf("install of the portable dump: %v", err)
 	}
-	if rep, err := engine.Diff(ctx, src, target); err != nil || !rep.OK() {
+	// The same objects; feed points elsewhere, as the target wants (its secrets redacted).
+	if rep, err := engine.Diff(ctx, src, target); err != nil || len(rep.OnlySource)+len(rep.OnlyTarget) > 0 ||
+		len(rep.Different) != 1 || rep.Different[0].Object != "feed" || !strings.Contains(rep.Different[0].Diff, "localhost:2/y") {
 		t.Errorf("the source and the installed dump differ: %+v %v", rep, err)
+	}
+	// schema.lock checks the address of the URL, not its secrets.
+	if err := newEngine(target, module, tvars).CheckSchemaLock(ctx); err != nil {
+		t.Errorf("the lock with the address of the target: %v", err)
+	}
+	wrong := maps.Clone(tvars)
+	wrong["FEED_URL"] = "http://u:pw_" + secret + "@localhost:3/y?token=" + secret
+	if err := newEngine(target, module, wrong).CheckSchemaLock(ctx); err == nil {
+		t.Errorf("the lock accepts another address of the URL")
+	}
+	// The secret of the URL reached no formatter of the server (25.x shows it in SHOW CREATE).
+	execOK(t, src, "SYSTEM FLUSH LOGS")
+	if n := chtest.Strings(t, src, "SELECT count() FROM system.query_log WHERE event_date >= yesterday() AND "+
+		"position(query, '"+secret+"') > 0 AND (positionCaseInsensitive(query, 'formatQuery') > 0 OR "+
+		"positionCaseInsensitive(query, 'EXPLAIN') > 0)"); len(n) != 1 || n[0] != "0" {
+		t.Errorf("the secret of the URL in the query log of the formatter: %v", n)
 	}
 	execOK(t, target, "INSERT INTO countries VALUES (1, 'fr')")
 	// A server that loads dictionaries at CREATE (config eager) loaded it empty.
 	execOK(t, target, "SYSTEM RELOAD DICTIONARY dict_countries")
 	if name := chtest.Strings(t, target, "SELECT dictGet('"+dbName(t, target)+".dict_countries', 'name', toUInt64(1))"); len(name) != 1 || name[0] != "fr" {
 		t.Errorf("dictGet in the installed dump: %q", name)
+	}
+}
+
+// TestPortableDumpHiddenViewArg: on a release that hides the argument of a call of a
+// parameterised view (26.11+), a portable dump refuses rather than write a file whose
+// install would pass '[HIDDEN]' (dump_refused), and writes nothing. Skipped where the
+// server shows the argument.
+func TestPortableDumpHiddenViewArg(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("one server is enough")
+	}
+	src := chtest.Database(t, env)
+	execOK(t, src, "CREATE VIEW pv AS SELECT {s:String} AS s")
+	execOK(t, src, "CREATE VIEW v AS SELECT s FROM pv(s = 'x')")
+	if show := chtest.Strings(t, src, "SHOW CREATE TABLE v"); len(show) != 1 || !strings.Contains(show[0], "[HIDDEN]") {
+		t.Skip("this release shows the argument of the call")
+	}
+	eng := testEngine(t, env, src, fstest.MapFS{"m/module.yaml": file("")},
+		engine.WithVars(engine.Vars{"CH_DB": dbName(t, src)}), engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
+	var he *engine.HiddenValueError
+	if _, err := eng.Dump(t.Context(), "m", engine.Portable()); !errors.As(err, &he) || !slices.Contains(he.Objects, "v") {
+		t.Fatalf("want a HiddenValueError of v, got %v", err)
 	}
 }

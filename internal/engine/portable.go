@@ -17,7 +17,25 @@ type PortableDump struct {
 	Dependencies []ddl.Dependency `json:"dependencies"`
 	Unclassified []Unclassified   `json:"unclassified"`
 	used         map[string]bool
+	hidden       []string // objects whose file would still hold '[HIDDEN]'
 }
+
+// HiddenValueError is returned by a portable dump (Portable) when the file of an object
+// would hold a value the server hides at no place the dump makes a variable (an argument
+// of a parameterised view, 26.11+): installed, it would store '[HIDDEN]'. Nothing is
+// written.
+type HiddenValueError struct {
+	Objects []string
+}
+
+func (e *HiddenValueError) Error() string {
+	return "the server hides a value of these objects at no place the dump makes a variable, and the file would " +
+		"hold '[HIDDEN]': " + strings.Join(e.Objects, ", ") + "; write their SQL by hand (the argument of a " +
+		"parameterised view: its value)"
+}
+
+// Code is the code of the error (errcode).
+func (*HiddenValueError) Code() string { return "dump_refused" }
 
 // Variable is a placeholder a portable dump wrote at a place of an object: Value is what
 // the dumped database has there; Required, the server hides it and an operator gives it.
@@ -34,17 +52,6 @@ type Variable struct {
 type Unclassified struct {
 	Object string `json:"object"`
 	Engine string `json:"engine"`
-}
-
-// liveSource returns the DDL of an object as the server shows it, the passwords of its
-// URLs masked in a portable dump: before the server formats it, so that they reach
-// neither its query log nor a file.
-func (d *Dump) liveSource(raw string) string {
-	if d.Portable == nil {
-		return raw
-	}
-
-	return ddl.MaskURLPasswords(raw)
 }
 
 // liveFile returns the file and the lock entry of an object of a live database: as the
@@ -79,6 +86,9 @@ func (p *PortableDump) take(ctx context.Context, k *ddl.Canonicalizer, t ddl.Tab
 	content, err := ddl.Bind(content, bound, false)
 	if err != nil {
 		return "", "", err
+	}
+	if hiddenLiteral(content) {
+		p.hidden = append(p.hidden, t.Name)
 	}
 	entry, err = ddl.LockEntry(ctx, k, entry, bound)
 

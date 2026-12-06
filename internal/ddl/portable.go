@@ -53,7 +53,8 @@ func PortableOf(object, engine, ddl string) Portable {
 		quoted := strings.HasPrefix(v, "'")
 		switch {
 		case p.Address == "on_cluster" || p.Address == "ttl" || strings.Contains(v, "${"):
-		case strings.Contains(v, hidden):
+		case strings.Contains(v, hidden) || role.Kind == sqlfile.RoleURL:
+			// a URL may hold a secret the dump cannot see: never its value
 			out.Places = append(out.Places, PortablePlace{Address: p.Address, Role: role.Name, Required: true})
 		case role.Kind == sqlfile.RoleAddress && quoted:
 			out.Places = append(out.Places, PortablePlace{
@@ -82,22 +83,38 @@ func PortableOf(object, engine, ddl string) Portable {
 	return out
 }
 
-// urlUserinfo matches the password of the userinfo of a URL in a string literal.
-var urlUserinfo = regexp.MustCompile(`^('[a-zA-Z][a-zA-Z0-9+.-]*://[^:/@']*:)([^@']+)(@)`)
+// urlSecret matches what a URL in a string literal may hide: the password of its
+// userinfo (group 2), its query (group 4).
+var urlSecret = regexp.MustCompile(`^'([a-zA-Z][a-zA-Z0-9+.-]*://)(?:([^:/@']*):([^@']*)@)?([^?']*)(\?[^']*)?'$`)
 
-// MaskURLPasswords returns ddl with the password of each URL at a place written [HIDDEN],
-// as releases from 26.3 show it: a portable dump masks it before the server formats the
-// DDL, so that it reaches neither the query log of the server nor a file.
-func MaskURLPasswords(ddl string) string {
+// Redact returns ddl with the secrets a URL at a place may hold (sqlfile.URLPlaces)
+// written [HIDDEN]: the password of its userinfo and its query. The scheme, user, host
+// and path stay, so that two URLs still compare by where they point. Every text goes
+// through it before the server formats it (format, explainAST): releases before 26.3
+// show such a secret, and the server would log it. A URL with a placeholder (a lock
+// entry, a schema file) is left as it is.
+func Redact(ddl string) string {
 	sts := sqlfile.Statements(ddl)
-	if len(sts) == 0 {
+	if len(sts) != 1 {
 		return ddl
 	}
 	var edits []edit
-	for _, p := range sqlfile.Places(sts[0]) {
+	for _, p := range sqlfile.URLPlaces(sts[0]) {
 		v := ddl[p.Off:p.End]
-		if m := urlUserinfo.FindStringSubmatchIndex(v); len(m) >= 6 && v[m[4]:m[5]] != hidden {
-			edits = append(edits, edit{p.Off + m[4], p.Off + m[5], hidden})
+		m := urlSecret.FindStringSubmatch(v)
+		if m == nil || strings.Contains(v, "${") {
+			continue
+		}
+		out := "'" + m[1]
+		if m[2] != "" || m[3] != "" {
+			out += m[2] + ":" + hidden + "@"
+		}
+		out += m[4]
+		if m[5] != "" {
+			out += "?" + hidden
+		}
+		if out += "'"; out != v {
+			edits = append(edits, edit{p.Off, p.End, out})
 		}
 	}
 

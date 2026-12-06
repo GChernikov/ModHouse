@@ -127,7 +127,14 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 		d.Portable = &PortableDump{used: map[string]bool{}}
 	}
 
-	return d, e.dumpTables(ctx, m, f, keep, d, pv, e.classesWith(p, f.graph))
+	if err := e.dumpTables(ctx, m, f, keep, d, pv, e.classesWith(p, f.graph)); err != nil {
+		return nil, err
+	}
+	if d.Portable != nil && len(d.Portable.hidden) > 0 {
+		return nil, &HiddenValueError{Objects: d.Portable.hidden}
+	}
+
+	return d, nil
 }
 
 // dumpTables dumps the tables to keep of the current database into d: the files (at the
@@ -157,7 +164,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		if why := project.NotFileName(t.Name); why != "" {
 			return fmt.Errorf("%w: %q: %s", ErrNotFileName, t.Name, why)
 		}
-		src := d.liveSource(raw[t.Name])
+		src := raw[t.Name]
 		canonical, err := k.Canonical(ctx, src)
 		if err != nil {
 			return fmt.Errorf("%s: %w", t.Name, err)

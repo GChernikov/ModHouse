@@ -15,6 +15,8 @@ const (
 	RoleAddress
 	// RoleCluster is the name of a cluster of the server: a dependency of the environment.
 	RoleCluster
+	// RoleURL is a URL, which may hold a secret (credentials, a token in its query).
+	RoleURL
 )
 
 // Role is what the value of a place of an object names: a name for its variable and the
@@ -29,10 +31,10 @@ var engineRoles = map[string]map[int]Role{
 	"Distributed": {0: {"CLUSTER", RoleCluster}},
 	"FileLog":     {0: {"PATH", RoleOther}},
 	"Kafka":       {0: {"BROKER_LIST", RoleAddress}, 1: {"TOPIC_LIST", RoleOther}, 2: {"GROUP_NAME", RoleOther}},
-	"S3":          {0: {"URL", RoleAddress}, 1: {"ACCESS_KEY_ID", RoleOther}, 2: {"SECRET_ACCESS_KEY", RoleOther}},
-	"S3Queue":     {0: {"URL", RoleAddress}, 1: {"ACCESS_KEY_ID", RoleOther}, 2: {"SECRET_ACCESS_KEY", RoleOther}},
-	"URL":         {0: {"URL", RoleAddress}},
-	"HDFS":        {0: {"URI", RoleAddress}},
+	"S3":          {0: {"URL", RoleURL}, 1: {"ACCESS_KEY_ID", RoleOther}, 2: {"SECRET_ACCESS_KEY", RoleOther}},
+	"S3Queue":     {0: {"URL", RoleURL}, 1: {"ACCESS_KEY_ID", RoleOther}, 2: {"SECRET_ACCESS_KEY", RoleOther}},
+	"URL":         {0: {"URL", RoleURL}},
+	"HDFS":        {0: {"URI", RoleURL}},
 	"MySQL":       {0: {"HOST_PORT", RoleAddress}, 3: {"USER", RoleOther}, 4: {"PASSWORD", RoleOther}},
 	"PostgreSQL":  {0: {"HOST_PORT", RoleAddress}, 3: {"USER", RoleOther}, 4: {"PASSWORD", RoleOther}},
 }
@@ -71,8 +73,11 @@ func PlaceRole(engine, address string) Role {
 		return r
 	case "source":
 		r := Role{Name: "SOURCE_" + strings.ToUpper(key)}
-		if key == "host" || key == "url" {
+		switch key {
+		case "host":
 			r.Kind = RoleAddress
+		case "url":
+			r.Kind = RoleURL
 		}
 
 		return r
@@ -181,4 +186,45 @@ func sourceCollection(toks []Token, open int) string {
 var collectionEngines = map[string]bool{
 	"Kafka": true, "RabbitMQ": true, "NATS": true, "S3": true, "S3Queue": true, "URL": true, "HDFS": true,
 	"MySQL": true, "PostgreSQL": true, "MongoDB": true, "Redis": true, "AzureBlobStorage": true, "AzureQueue": true,
+}
+
+// EngineOf returns the engine of a CREATE TABLE as written (ENGINE = Name), "" for
+// another statement.
+func EngineOf(st Statement) string {
+	c, ok := ParseCreate(st)
+	if !ok || c.Kind != Table {
+		return ""
+	}
+	toks := st.Tokens
+	for k, t := range topLevel(toks) {
+		if t.Off < c.End || !t.Is("ENGINE") {
+			continue
+		}
+		i := k + 1
+		if i < len(toks) && toks[i].Is("=") {
+			i++
+		}
+		if i < len(toks) && toks[i].IsName() {
+			return toks[i].Value
+		}
+
+		return ""
+	}
+
+	return ""
+}
+
+// URLPlaces returns the places of a statement whose value is a URL: the URL argument of an
+// engine of engineRoles, the url of a dictionary SOURCE. Its credentials and query may
+// hold a secret, which releases before 26.3 show.
+func URLPlaces(st Statement) []Place {
+	engine := EngineOf(st)
+	var out []Place
+	for _, p := range Places(st) {
+		if PlaceRole(engine, p.Address).Kind == RoleURL {
+			out = append(out, p)
+		}
+	}
+
+	return out
 }

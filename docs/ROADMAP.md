@@ -2030,10 +2030,19 @@ what consumers need; both depend on the contract the consumer declares).
     review (`TestRefreshParams`, 33 cases) in the CI on every environment: each case
     right or refused, none silently wrong.
   - **2. A portable dump** ✅ (opt in, `schema dump --portable`: the takeover keeps the
-    names of its own variables, and the corpus proves refresh after a plain dump): `schema dump` puts the recognised secrets (`'[HIDDEN]'` of
+    names of its own variables): `schema dump` puts the recognised secrets (`'[HIDDEN]'` of
     the server and the arguments of the list) and addresses into variables named after
     the object and the place, lists the dependencies of the environment from the
     catalog and the objects it could not classify; refresh never invents a variable.
+  - **After the review of PR #19** (2026-12-06): an object a migration touched is always
+    written from its history (the comparison with the lock decided nothing any more);
+    copies inherit placeholders through chains and `REPLACE TABLE … AS`, a copy of an
+    unknown source is refused; a placeholder of `schema/` that migrations replayed from a
+    base without a lock write otherwise is refused; secrets of a URL are redacted before
+    any text reaches the formatter, and a URL in the lock is its placeholder; a portable
+    dump makes every URL a required variable and refuses a value hidden at no place;
+    `true`/`false` are values of a setting. The corpus checks that a refresh is
+    deterministic and stable instead of equal to the plain dump byte for byte.
   - **Compared** (2026-12-06, [PARAMETRISATION_COMPARISON.md](research/PARAMETRISATION_COMPARISON.md)):
     of the 33 cases of `TestRefreshParams`, 13 are silently wrong on `main`, 9 on PR #16,
     none on the branch; four placeholders `main` handles in a column, a comment or a query

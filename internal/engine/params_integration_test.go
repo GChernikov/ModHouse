@@ -230,6 +230,13 @@ func TestRefreshParams(t *testing.T) {
 			migration: re("k", kafka("k", sasl("'new'"))), object: "k", want: []string{"'new'"}, unwanted: []string{"'old'"},
 		},
 		{
+			name:      "alter setting: a placeholder to true",
+			schema:    map[string]string{"t": tbl("t", "", " SETTINGS ttl_only_drop_parts = ${B1}")},
+			migration: "ALTER TABLE t@on MODIFY SETTING ttl_only_drop_parts = true", object: "t",
+			want: []string{"ttl_only_drop_parts = true"}, unwanted: []string{"${B1}"},
+			run: engine.Vars{"B1": "1"}, alt: engine.Vars{"B1": "0"},
+		},
+		{
 			name: "detach and attach a table with a placeholder", schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
 			migration: "DETACH TABLE t@on" + permanently + ";\nATTACH TABLE t@on", object: "t", want: []string{"${N}"},
 		},

@@ -196,8 +196,10 @@ wrote there, placeholders not expanded:
 At each place with a placeholder, its text replaces the value the server shows there:
 in the file of an object dumped from the server, and in the lock entry, which the server
 then formats with a marker for each placeholder (`INTERVAL ${N} DAY` becomes
-`toIntervalDay(${N})`) and which keeps what canonical DDL masks (`'[HIDDEN]'` of a
-password, the Keeper path `'<path>'`). A place with a plain value keeps the value of the
+`toIntervalDay(${N})`) and which keeps what canonical DDL masks as a whole (`'[HIDDEN]'`
+of a password, so that comparing needs no secret; the Keeper path `'<path>'`). A value the
+server hides in part, a URL with its credentials redacted, gets its placeholder: its
+address is compared. A place with a plain value keeps the value of the
 server. No value is compared: the values of the test server may be empty, equal to each
 other or to another literal, or normalised by the server (`0.950` shown `0.95`), and a
 password the server hides comes back from the statement that wrote it.

@@ -551,8 +551,13 @@ placeholder):
   text of each place with a placeholder replaces the value the server shows at that
   place, in the lock entry and in the file of an object dumped from the server
   (`ddl.Bind`); the lock entry is then formatted by the server with a marker for each
-  placeholder (`ddl.LockEntry`) and keeps what canonical DDL masks (`'[HIDDEN]'`,
-  `'<path>'`). Nothing is compared with a value, so the values of the test server may be
+  placeholder (`ddl.LockEntry`) and keeps what canonical DDL masks as a whole (a password
+  `'[HIDDEN]'`, so that comparing needs no secret; `'<path>'`); a URL, hidden in part,
+  gets its placeholder and is compared by its address. **Secrets never reach the
+  formatter** (after the review of PR #19): every text the server formats or explains
+  has the credentials and the query of a URL at a place redacted first (`ddl.Redact`,
+  in `format` and `explainAST`), on both sides of a comparison: 25.x shows them, and the
+  server logs the query. Nothing is compared with a value, so the values of the test server may be
   empty, equal or normalised by the server (`0.950`), and a password the server hides
   comes back from the history. This composes the `ALTER`s into the places of the
   definition, which M0a had rejected as rewriting the semantics of `ALTER` outside the
@@ -607,9 +612,10 @@ placeholder):
   after the object and the place. The decision of 2026-11-26 stands for the plain dump:
   what it rejected was finding a value in the text (`ReverseVars`), which a place does
   not do. Opt in, not the default: a takeover dumps once and keeps the names of its own
-  variables, and the corpus proves that `schema refresh` after a plain dump writes the
-  files of the dump byte for byte. The password of a URL is masked before the server
-  formats the DDL (25.x shows it); the catalog gives the dependencies the target must
+  variables. A URL is a variable without a value (its credentials
+  or query may hold a token), redacted before the server formats anything; a value the
+  server hides at no place (the argument of a parameterised view on 26.11+) refuses the
+  dump, which writes nothing; the catalog gives the dependencies the target must
   have (a cluster, a storage policy, a named collection), and an engine or a source the
   dump does not know is listed to check by hand: no classifier of secrets in any text.
 

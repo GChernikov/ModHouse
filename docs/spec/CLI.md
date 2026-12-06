@@ -761,21 +761,29 @@ environment ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.m
 are written as placeholders, by their place, never by their value:
 
 - **a value the server hides** (`'[HIDDEN]'`: a password of a dictionary `SOURCE`, a
-  Kafka SASL password, the secret of S3, the password of MySQL or PostgreSQL, the
-  password in a URL) becomes a variable **without a value**: the operator of the target
-  environment gives it. The password of a URL is hidden by the dump itself before the
-  server formats the DDL, also on releases that show it (25.x), so it reaches neither a
-  file nor the query log;
+  Kafka SASL password, the secret of S3, the password of MySQL or PostgreSQL) becomes a
+  variable **without a value**: the operator of the target environment gives it;
+- **a URL** (the URL argument of `URL`, `S3`, `S3Queue`, `HDFS`; the `URL` of a
+  dictionary `SOURCE`) becomes a variable **without a value** too: its credentials or its
+  query may hold a secret (a token) that releases before 26.3 show;
 - **the address of a service** (`kafka_broker_list`, `rabbitmq_host_port`, `nats_url`;
-  the address argument of `Kafka`, `S3`, `S3Queue`, `URL`, `HDFS`, `MySQL`,
-  `PostgreSQL`; the `HOST` and `URL` of a dictionary `SOURCE`) becomes a variable with
-  the value of the dumped database;
+  the address argument of `Kafka`, `MySQL`, `PostgreSQL`; the `HOST` of a dictionary
+  `SOURCE`) becomes a variable with the value of the dumped database;
 - the database of an object of the database, by `dump.database_var` as above.
 
 The variable is named after the object and the place, upper-cased, every other
 character an underscore: `DICT_CUSTOMERS_SOURCE_PASSWORD`,
 `KAFKA_ORDERS_KAFKA_BROKER_LIST`; two places of one name get `_2`, `_3`. The lock entry
-has the same placeholders, and keeps `'[HIDDEN]'` where the server hides the value.
+has the same placeholders, except where the server hides the whole value (a password):
+there it keeps `'[HIDDEN]'`, so that comparing needs no secret. A URL in the lock is its
+placeholder: `adopt` and `CheckSchemaLock` compare the address it points to, its
+credentials and query redacted on both sides ([TESTS_FORMAT.md](TESTS_FORMAT.md),
+"Canonical DDL"), and need its variable.
+
+**Refused** (exit 2, `dump_refused`, nothing written): an object whose file would still
+hold a value the server hides at no place the dump makes a variable, as the argument of
+a call of a parameterised view on 26.11+: installed, it would pass `'[HIDDEN]'`. Write
+that SQL by hand.
 
 The output then lists:
 

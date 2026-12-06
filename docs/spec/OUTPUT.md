@@ -109,6 +109,7 @@ not pass, so its code names the cause as for any command.
 | `target_refused` | 1 | `install --to` cannot reach the target: a fresh database, a selected module not installed, the module of the target past it |
 | `graph_invalid` | 2 | the object graph cannot order a fresh install |
 | `refresh_refused` | 2 | `schema refresh` cannot write the schema the history gives, or the base ref is no base for HEAD |
+| `dump_refused` | 2 | `schema dump --portable` would write a value the server hides at no place it can make a variable; nothing was written |
 | `lint_failed` | 2 | the verdict of `lint` |
 | `verify_failed` | 2 | the verdict of `verify` (also the verification after `install` and `adopt`) |
 | `tests_failed` | 2 | the verdict of `test` |

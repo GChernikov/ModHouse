@@ -165,14 +165,18 @@ func enginePlaces(toks []Token, from, to int) []Place {
 }
 
 // settingPlaces returns the entries `name = value` of a list of settings in
-// toks[from:to] whose value is one literal or one placeholder.
+// toks[from:to] whose value is one literal (also a word: true, false) or one placeholder.
 func settingPlaces(toks []Token, from, to int) []Place {
 	var out []Place
 	for _, e := range split(toks, from, to) {
 		if e[1]-e[0] < 3 || !toks[e[0]].IsName() || !toks[e[0]+1].Is("=") {
 			continue
 		}
-		if off, end, ok := valueRange(toks, e[0]+2, e[1]); ok {
+		off, end, ok := valueRange(toks, e[0]+2, e[1])
+		if !ok && e[1]-e[0] == 3 && toks[e[0]+2].Kind == Word { // a word: true, false
+			off, end, ok = toks[e[0]+2].Off, toks[e[0]+2].End, true
+		}
+		if ok {
 			out = append(out, Place{Address: "setting." + toks[e[0]].Value, Off: off, End: end})
 		}
 	}

@@ -47,6 +47,7 @@ var codes = map[string]bool{
 	"target_refused":      false, // install --to: a fresh database, a module not installed or past it
 	"graph_invalid":       true,
 	"refresh_refused":     true,
+	"dump_refused":        true,
 	// The verdict of a command.
 	"lint_failed":      true,
 	"verify_failed":    true,

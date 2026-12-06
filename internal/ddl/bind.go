@@ -28,8 +28,8 @@ func (*BindError) Code() string { return "project_invalid" }
 // a lock entry), with the value at each place of bound (sqlfile.Places, by address)
 // replaced by the text bound gives: the placeholder the history wrote there last
 // (docs/DESIGN.md, "Schema refresh"). Nothing is compared with a value: the address
-// alone tells where. With mask, a place whose value target masks keeps it: a literal
-// with [HIDDEN], a placeholder of Normalise ('<path>', '<replica>', '<db>').
+// alone tells where. With mask, a place whose value target masks as a whole keeps it
+// (masked).
 func Bind(target string, bound map[string]string, mask bool) (string, error) {
 	if len(bound) == 0 {
 		return target, nil
@@ -56,9 +56,12 @@ func Bind(target string, bound map[string]string, mask bool) (string, error) {
 	return apply(target, edits), nil
 }
 
-// masked reports whether the value of a place of a lock entry is one canonical DDL hides.
+// masked reports whether the value of a place of a lock entry is one canonical DDL hides
+// as a whole: a password the server hides ('[HIDDEN]', which a lock keeps, so that
+// comparing needs no secret), a placeholder of Normalise. A value hidden in part, as a
+// URL with its credentials redacted, gets the placeholder: its visible part is compared.
 func masked(v string) bool {
-	return strings.Contains(v, hidden) || v == PathPlaceholder || v == ReplicaPlaceholder || v == DBPlaceholder
+	return v == PasswordPlaceholder || v == PathPlaceholder || v == ReplicaPlaceholder || v == DBPlaceholder
 }
 
 // LockEntry returns the lock entry of an object: entry, its canonical DDL (LockDDL), with
