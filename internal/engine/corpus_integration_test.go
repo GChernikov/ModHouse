@@ -344,9 +344,9 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	// 3. schema refresh from an empty base: the migrations replayed by modhouse write the
 	// objects from their statements (the placeholders of the dump that the migrations
 	// write otherwise are refused: provenance.conflicts). The same refresh again writes
-	// the same schema/ and schema.lock byte for byte, and a refresh from what it wrote
-	// keeps every file verbatim. The proof of each refresh and steps 4-6 check that the
-	// files give the schema of A.
+	// the same schema/ and schema.lock byte for byte (that a refresh from what refresh
+	// wrote keeps every file verbatim, every case of TestRefreshParams checks). The proof
+	// of each refresh and steps 4-6 check that the files give the schema of A.
 	base := fstest.MapFS{"c/migrations/.keep": file("")}
 	refresh := func(base, head fstest.MapFS) *engine.Dump {
 		t.Helper()
@@ -368,11 +368,6 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 		}
 	}
 	head = withDump(head, refreshed)
-	for _, f := range refresh(head, head).Files {
-		if !f.Verbatim {
-			t.Errorf("a refresh from what refresh wrote changes %s:\n%s", f.Path, f.Content)
-		}
-	}
 	timed("3 (schema refresh)")
 
 	copts := append(slices.Clone(opts),

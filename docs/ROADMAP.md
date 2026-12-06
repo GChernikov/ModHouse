@@ -2042,7 +2042,8 @@ what consumers need; both depend on the contract the consumer declares).
     any text reaches the formatter, and a URL in the lock is its placeholder; a portable
     dump makes every URL a required variable and refuses a value hidden at no place;
     `true`/`false` are values of a setting. The corpus checks that a refresh is
-    deterministic and stable instead of equal to the plain dump byte for byte.
+    deterministic (the same refresh twice, byte for byte) instead of equal to the plain
+    dump; the matrix checks that a second refresh keeps every file.
   - **Compared** (2026-12-06, [PARAMETRISATION_COMPARISON.md](research/PARAMETRISATION_COMPARISON.md)):
     of the 33 cases of `TestRefreshParams`, 13 are silently wrong on `main`, 9 on PR #16,
     none on the branch; four placeholders `main` handles in a column, a comment or a query
