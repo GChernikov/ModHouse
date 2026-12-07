@@ -490,16 +490,26 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
  }
  switch{
  case k.HidesViewArgs(raw):
-  var l *sqlfile.Located
-  if o!=nil{l=o.LastAlter}
-  report(l,"the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: "+
-   "define it with a full CREATE in a migration, not an ALTER of its query")
+  pv.hiddenViewArg(module,name)
  case hiddenLiteral(content):
   report(nil,"the server hides a value (a password, a key) "+
    "that no statement of the history writes as a placeholder at its place, and the file would hold "+
    "'[HIDDEN]': write the object with a full CREATE in a migration, the value as a placeholder")
  }
  return finish(content)
+}
+
+// hiddenViewArg refuses server-dumped DDL with a hidden view argument, even
+// when the object has no recorded origin.
+func (pv *provenance) hiddenViewArg(module,name string){
+ p:=ProvenanceProblem{Module:module,Object:name,Reason:"the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: "+
+  "define it with a full CREATE in a migration, not an ALTER of its query"}
+ if o:=pv.origins[name];o!=nil{
+  l:=o.Definition
+  if o.LastAlter!=nil{l=*o.LastAlter}
+  p.Path,p.Line=pv.scripts[l.Script].Path,l.Line
+ }
+ pv.problems=append(pv.problems,p)
 }
 
 // hiddenLiteral reports whether a string literal of ddl holds [HIDDEN].
