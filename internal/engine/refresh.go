@@ -64,7 +64,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	pv := &provenance{
-		e: head, scripts: scripts, origins: trace.Origins, bound: map[string]map[string]string{},
+		e: head, scripts: scripts, origins: trace.Origins,
 	}
 	facts, err := head.dumpFacts(ctx)
 	if err != nil {
@@ -344,9 +344,7 @@ type provenance struct {
 	scripts  []sqlfile.Script
 	origins  map[string]*sqlfile.Origin
 	problems []ProvenanceProblem
-	// bound are the placeholders an object dumped from the server gets back at their
-	// places (sqlfile.Origin.Placeholders), by object.
-	bound map[string]map[string]string
+
 }
 
 // fromSchemaFile reports whether the object is as a schema file created it: no
@@ -431,8 +429,8 @@ func (pv *provenance) hiddenViewArg(module, name string) {
 	}
 	if o := pv.origins[name]; o != nil {
 		l := o.Definition
-		if n := len(o.Altered); n > 0 {
-			l = o.Altered[n-1]
+		if o.LastAlter != nil {
+			l = *o.LastAlter
 		}
 		p.Path, p.Line = pv.scripts[l.Script].Path, l.Line
 	}
@@ -453,7 +451,7 @@ func (pv *provenance) hiddenViewArg(module, name string) {
 //     REPLACE TABLE, ATTACH) has no places: a placeholder in its history, or in the
 //     object it copies, is a problem.
 func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, module, name, entry, cluster string,
-) (string, string, error) {
+) (string, string, map[string]string, error) {
 	o := pv.origins[name]
 	problem := func(l sqlfile.Located, reason string) {
 		pv.problems = append(pv.problems, ProvenanceProblem{
@@ -461,7 +459,7 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 		})
 	}
 	if o == nil {
-		return "", entry, nil
+		return "", entry, nil, nil
 	}
 	if !o.Full {
 		switch l, ok := o.HasPlaceholder(pv.scripts, pv.e.isVar); {
@@ -476,51 +474,49 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 				"placeholders refresh cannot know: write it with a full CREATE")
 		}
 
-		return "", entry, nil
+		return "", entry, nil, nil
 	}
 	bound := o.Placeholders(pv.e.isVar)
 	if l := o.StaleTTL; l != nil && bound["ttl"] != "" {
 		problem(*l, "RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
 			"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
 
-		return "", entry, nil
+		return "", entry, nil, nil
 	}
 	lock, err := ddl.LockEntry(ctx, k, entry, bound)
 	if be := (*ddl.BindError)(nil); errors.As(err, &be) {
 		problem(o.Places[be.Address].At, err.Error()+" ("+bound[be.Address]+"): write the object with a full "+
 			"CREATE in a migration")
 
-		return "", entry, nil
+		return "", entry, nil, nil
 	} else if err != nil {
-		return "", "", fmt.Errorf("%s: %w", name, err)
+		return "", "", nil, fmt.Errorf("%s: %w", name, err)
 	}
 	if o.Verbatim() {
 		def := o.Definition.Source(pv.scripts)
 		if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
-			return sc.Raw, lock, nil
+			return sc.Raw, lock, nil, nil
 		}
 
-		return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", lock, nil
+		return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", lock, nil, nil
 	}
-	pv.bound[name] = bound
-
-	return "", lock, nil
+	return "", lock, bound, nil
 }
 
 // serverFile is the file of an object refresh dumps from the server (raw, its DDL there,
 // transformed by o): the Keeper arguments as its definition wrote them, what the server
 // does not keep (kept) and the placeholders of its history at their places (placeFile).
-func (pv *provenance) serverFile(module, name, raw string, o ddl.TransformOptions) string {
+func (pv *provenance) serverFile(module, name, raw string, o ddl.TransformOptions, bound map[string]string) string {
 	o.Defined = pv.defined(name)
 
-	return pv.placeFile(module, name, pv.kept(name, ddl.Transform(raw, o)))
+	return pv.placeFile(module, name, pv.kept(name, ddl.Transform(raw, o)), bound)
 }
 
 // placeFile writes the placeholders of the history of an object at their places in its
 // file dumped from the server (ddl.Bind), as into its lock entry (fromHistory, which
 // reports a place the server does not show).
-func (pv *provenance) placeFile(module, name, dumped string) string {
-	out, err := ddl.Bind(dumped, pv.bound[name], false)
+func (pv *provenance) placeFile(module, name, dumped string, bound map[string]string) string {
+	out, err := ddl.Bind(dumped, bound, false)
 	if err == nil {
 		return out
 	}

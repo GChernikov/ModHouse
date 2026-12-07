@@ -234,13 +234,13 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	cluster string,
 ) (string, string, error) {
 	k := facts.k
-	content, entry, err := pv.fromHistory(ctx, k, module, name, ddl.LockDDL(canonical), cluster)
+	content, entry, bound, err := pv.fromHistory(ctx, k, module, name, ddl.LockDDL(canonical), cluster)
 	if err != nil || content != "" {
 		return content, entry, err
 	}
 	o := e.transformOptions(name, k.DB, k.Objects, cluster)
 	o.DefaultReplicaPath, o.DefaultReplicaName = facts.defaults.Path, facts.defaults.Name
-	content = pv.serverFile(module, name, raw, o)
+	content = pv.serverFile(module, name, raw, o, bound)
 	switch {
 	case k.HidesViewArgs(raw):
 		pv.hiddenViewArg(module, name)

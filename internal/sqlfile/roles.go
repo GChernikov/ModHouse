@@ -129,12 +129,8 @@ func KnownSource(typ string) bool { return knownSources[typ] }
   toks:=st.Tokens
   switch c.Kind{
   case Table:
-   for _,r:=range storageClauses(st,c.End){
-    if !toks[r[0]].Is("ENGINE"){continue}
-    i,ok:=engineHead(toks,r[0]+1,r[1])
-    if ok&&i+3<r[1]&&collectionEngines[toks[i].Value]&&toks[i+1].Is("(")&&toks[i+2].Kind==Word&&(toks[i+3].Is(",")||toks[i+3].Is(")")){return toks[i+2].Value}
-    return ""
-   }
+   i,ok:=tableEngineHead(st,c.End)
+   if ok&&i+3<len(toks)&&collectionEngines[toks[i].Value]&&toks[i+1].Is("(")&&toks[i+2].Kind==Word&&(toks[i+3].Is(",")||toks[i+3].Is(")")){return toks[i+2].Value}
   case Dictionary:
    _,fields:=sourceSpec(st,c.End)
    for _,f:=range fields{
@@ -156,11 +152,7 @@ var collectionEngines = map[string]bool{
 func EngineOf(st Statement) string {
  c,ok:=ParseCreate(st)
  if ok&&c.Kind==Table{
-  for _,r:=range storageClauses(st,c.End){
-   if st.Tokens[r[0]].Is("ENGINE"){
-    if i,ok:=engineHead(st.Tokens,r[0]+1,r[1]);ok{return st.Tokens[i].Value}
-   }
-  }
+  if i,ok:=tableEngineHead(st,c.End);ok{return st.Tokens[i].Value}
  }
  return ""
 }

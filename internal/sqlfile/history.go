@@ -36,9 +36,8 @@ type Origin struct {
 	Full bool
 	// Renamed is set when RENAME or EXCHANGE gave the object its name after Definition.
 	Renamed bool
-	// Altered are the ALTER statements after Definition that change the definition
-	// (not mutations nor partition operations).
-	Altered []Located
+	// LastAlter is the last ALTER that changes the definition (not data).
+	LastAlter *Located
 	// Changes are the statements after Definition that touched the object: ALTER,
 	// RENAME, EXCHANGE.
 	Changes []Located
@@ -68,7 +67,7 @@ type Written struct {
 
 // Verbatim reports whether the definition statement is the object: a full CREATE
 // changed by nothing but its name.
-func (o *Origin) Verbatim() bool { return o.Full && len(o.Altered) == 0 }
+func (o *Origin) Verbatim() bool { return o.Full && o.LastAlter == nil }
 
 // Placeholders returns the texts of the places whose value has a placeholder that isVar
 // accepts, by address: what schema refresh writes back at each place.
@@ -179,7 +178,7 @@ func (h *Trace) statement(l Located, raw string) {
 			o := h.Origins[name]
 			o.Changes = append(o.Changes, l)
 			if defines {
-				o.Altered = append(o.Altered, l)
+				o.LastAlter = &l
 			}
 			o.alter(l, raw)
 		}

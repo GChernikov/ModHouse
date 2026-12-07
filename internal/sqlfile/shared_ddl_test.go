@@ -9,7 +9,7 @@ func TestSharedDDLClauses(t *testing.T){
  for _,c:=range []struct{sql,engine string; names []string}{
   {"CREATE TABLE t (id UInt64) ENGINE=Memory AS SELECT 1 SETTINGS max_threads=2","Memory",nil},
   {"CREATE TABLE t (id UInt64) ENGINE=MergeTree ORDER BY id SETTINGS a=disk(type='local',path='/tmp'), b=2 COMMENT 'c'","MergeTree",[]string{"a","b"}},
-  {"CREATE TABLE t AS other ENGINE=Kafka SETTINGS kafka_broker_list='b'","",nil},
+  {"CREATE TABLE t AS other ENGINE=Kafka SETTINGS kafka_broker_list='b'","Kafka",nil},
  }{
   st:=Statements(c.sql)[0]
   if got:=EngineOf(st);got!=c.engine{t.Errorf("engine %q want %q: %s",got,c.engine,c.sql)}

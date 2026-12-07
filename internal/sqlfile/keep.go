@@ -112,3 +112,11 @@ func WithEmpty(src string) string {
   return from,from<to&&toks[from].IsName()
  }
  
+// tableEngineHead also recognizes an engine after AS other. That is useful
+// for classifying the object, but does not make the arguments parameterizable.
+func tableEngineHead(st Statement,after int)(int,bool){
+ for i,t:=range topLevel(st.Tokens){
+  if t.Off>=after&&t.Is("ENGINE"){return engineHead(st.Tokens,i+1,len(st.Tokens))}
+ }
+ return 0,false
+}
