@@ -4,6 +4,8 @@ on:
     branches: [research/clickhouse-ast]
     paths:
       - '.github/workflows/ast-bind.yml'
+      - 'research/clickhouse-ast/ast-runtime.mjs'
+      - 'research/clickhouse-ast/bind-probe.mjs'
   workflow_dispatch:
 permissions:
   contents: read
