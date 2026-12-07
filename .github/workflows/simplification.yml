@@ -72,3 +72,56 @@ jobs:
         with:
           name: simplify-${{ matrix.version }}-${{ matrix.topology }}-${{ matrix.suites }}
           path: simplification.log
+
+  validation-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.matrix.outputs.include }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - id: matrix
+        run: |
+          m=$(go run ./internal/ci matrix -group commit)
+          include=$(jq -c '[.integration.include[], .corpus.include[], .server_config.include[], .cross.include[]] + [
+            {"name":"26.8 single integration","args":"env --version 26.8 --topology single --suites integration --race=false"},
+            {"name":"26.11 single integration","args":"env --version 26.11 --topology single --suites integration --race=false"}
+          ]' <<< "$m")
+          echo "include=$include" >> "$GITHUB_OUTPUT"
+
+  validation:
+    name: validate (${{ matrix.name }})
+    needs: validation-matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.validation-matrix.outputs.include) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: git ls-files '*.go' | xargs gofmt -w
+      - run: go run ./internal/ci ${{ matrix.args }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  deadcode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go run ./internal/ci deadcode

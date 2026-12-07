@@ -20,16 +20,15 @@ import (
 // RefreshSchemas regenerates schema/ and schema.lock of several modules with one
 // scratch install (docs/spec/CLI.md, "schema refresh"): InstallScratch of the modules
 // (Modules, with their dependencies) from BaseFS with the real values of the variables,
-// recording
-// which module created each object (Owners) and every script it ran, the proof of the
-// object graph against the server (GraphError), then the dump of each module in the
-// order given. An object whose canonical DDL equals its schema.lock entry keeps its file
-// and entry verbatim; the file of another one is the statement that defined it last,
+// with server-observed ownership (Owners) and history from executed serial plans.
+// Prove the object graph against the server (GraphError), then dump each module
+// in the order given. An untouched object whose canonical DDL and visible lock
+// bindings agree keeps its file and entry verbatim; other files come from history,
 // with its placeholders (sqlfile.History; *ProvenanceError when that cannot be). Every
 // written module, changed or not, is proven by an install into a second scratch
 // database (WithScratch) compared with the first object by object, as check consistency
-// compares (*ProofError; docs/DESIGN.md, "Schema refresh"): a file kept verbatim that
-// was edited without a migration fails it. Without
+// compares (*ProofError; docs/DESIGN.md, "Schema refresh"). The reverse order
+// proof uses the executed lock-based install plan. Without
 // Modules: every module with schema files. The caller creates and drops the scratch
 // database.
 func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump, error) {
@@ -43,15 +42,15 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	installed := graph.Modules(p).Closure(modules...)
-	order := slices.Sorted(maps.Keys(installed))
+	installedNames := slices.Sorted(maps.Keys(installed))
 	base, err := e.refreshBase(ro.base)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkBase(p, base, order); err != nil {
+	if err := checkBase(p, base, installedNames); err != nil {
 		return nil, err
 	}
-	if err := e.checkModeled(p, base, modules, order); err != nil {
+	if err := e.checkModeled(p, base, modules, installedNames); err != nil {
 		return nil, err
 	}
 	owners := make(map[string]string)

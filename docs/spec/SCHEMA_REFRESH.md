@@ -12,10 +12,10 @@ In short:
 - **the files** are written [from the history](#files-from-the-history) of each object:
   an unchanged one is kept verbatim, a changed one comes from the statement that defined
   it;
-- **after the dump**, [the order of the lock](#the-order-of-the-lock) is proven by
-  dropping the objects in its reverse;
-- **after every refresh**, [the proof](#the-proof) installs the written files again and
-  compares them with the history.
+- **after the dump**, [the proof](#the-proof) installs the written files using their
+  new locks in a second scratch database and compares them with the history;
+- **finally**, [the order of the lock](#the-order-of-the-lock) is proven by dropping
+  the refreshed objects in reverse of that executed install plan.
 
 A failure of any of them fails the refresh, and nothing is written.
 
@@ -100,7 +100,9 @@ to `schema.lock` ([MODULE_FORMAT.md](MODULE_FORMAT.md)).
 **No reverse substitution**
 ([DESIGN.md, "Schema refresh"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#schema-refresh)).
 The installs run with the real values of the variables: dictionaries load with their
-credentials, refreshable views refresh. The install records every script it runs.
+credentials, refreshable views refresh. The history comes from the original SQL of
+successfully executed serial install plans (base, then HEAD). Recorded migrations
+and skipped files are not included.
 
 **An unchanged object.** An object that a schema file of the base created and that no
 statement after it touched (no `CREATE` again, `ALTER`, `RENAME`, `EXCHANGE`), whose
@@ -188,8 +190,9 @@ the value of a named setting, the TTL of a table, an argument of the engine that
 a resource of the environment, a key of the `SOURCE` of a dictionary. One elsewhere is
 refused before anything is installed ([CLI.md](CLI.md#schema-refresh)).
 
-The lexical pass keeps, per object and place, the text the statement that wrote it last
-wrote there, placeholders not expanded:
+The lexical pass keeps, per object and place, the last writer and the
+unexpanded parameterized text (if any). Literal writes replace bindings but
+retain the writer for diagnostics:
 
 - a full `CREATE` (also `CREATE OR REPLACE`) writes every place of the object;
 - `ALTER … MODIFY SETTING` writes the settings it names, `RESET SETTING` removes them;
@@ -197,7 +200,10 @@ wrote there, placeholders not expanded:
 - any other `ALTER` writes none of them (a column, an index, a comment); an engine and
   the `SOURCE` of a dictionary have no `ALTER`;
 - `RENAME` and `EXCHANGE` move the places with the object; an `ATTACH` of a name alone
-  after a `DETACH` brings them back.
+  after a known `DETACH` brings them back;
+- a copy snapshots the current parameterized places of its source. A literal
+  overwrite or removal clears the current binding for subsequent copies; it
+  does not erase the evidence that an incomplete definition inherited bindings.
 
 At each place with a placeholder, its text replaces the value the server shows there:
 in the file of an object dumped from the server, and in the lock entry. Both retain
@@ -244,7 +250,8 @@ dependency modules), with `check_referential_table_dependencies = 1`. The server
 refuses (code 630) to drop an object a view, an MV or a dictionary still depends on.
 Such a refusal is an edge the lock lacks, which `install` could break: refresh fails
 naming the object (exit 1, `unexpected`). It is a defect of ModHouse's graph, to be
-reported. The scratch database is empty afterwards.
+reported. Only the refreshed modules' objects are dropped; objects of unrefreshed
+ dependencies remain until the caller drops the scratch database.
 
 ## The proof
 
@@ -253,9 +260,11 @@ reported. The scratch database is empty afterwards.
 created like the first, with the same values: fresh, in order C by the new locks,
 using the normal installer without the production lock or verification. Then:
 
-- every object of the refreshed modules there is compared with the first install, as
-  `check consistency` compares: canonical DDL, objects on one side only, the tables a
-  view fires on;
+- all managed objects in the two installed databases (including dependencies) are
+  compared as `check consistency` compares: canonical DDL, objects on one side only,
+  the tables a view fires on. The first snapshot uses the graph's
+  `system.tables.create_table_query`; the second is read independently with
+  `SHOW CREATE`;
 - the lock entry of every object not kept verbatim, its placeholders expanded, is
   compared with its object too.
 
