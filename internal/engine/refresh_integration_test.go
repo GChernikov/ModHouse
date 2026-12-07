@@ -251,8 +251,8 @@ func TestRefreshFromHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c := content(fifth, "c.sql"); !strings.Contains(c, "INTERVAL ${N} DAY") || !strings.Contains(c, "`v` UInt8") ||
-		!strings.Contains(fifth.Lock.Objects["c"].DDL, "toIntervalDay(${N})") {
-		t.Errorf("c without the TTL placeholder:\n%s\n%s", c, fifth.Lock.Objects["c"].DDL)
+		!strings.Contains(fifth.Lock.Objects["c"].DDL, "TTL d + INTERVAL ${N} DAY") {
+		t.Errorf("c without the original TTL template or added column:\n%s\n%s", c, fifth.Lock.Objects["c"].DDL)
 	}
 	rep, err = newEngine(nil, ttl, "").Lint(ctx, engine.BaseFS(refreshed))
 	if err != nil {

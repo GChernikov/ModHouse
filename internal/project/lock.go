@@ -55,8 +55,9 @@ type LockObject struct {
 	// value of a row (argMax, max, any, anyLast): the rows deduplicated or the latest
 	// state per key.
 	PicksRows bool `yaml:"picks_rows,omitempty"`
-	// DDL is the canonical DDL; variables (from sentinel values, the sources of the
-	// object) are ${NAME} placeholders, a literal ${ is written $${.
+	// DDL is canonical server DDL with original parameterized places restored.
+	// Variables are ${NAME} placeholders, a literal ${ is written $${.
+	// Comparison expands and canonicalizes it; templates may span multiple lines.
 	DDL string `yaml:"ddl"`
 }
 

@@ -472,8 +472,7 @@ broker; the test servers of the cluster topology share `user_files`.
 
 Comparison does not rely on the text of `SHOW CREATE` from another server: canonical DDL via server-side `formatQuerySingleLine` with pinned settings (the one-line form is the one whose round trip the server asserts; diffs are shown multi-line). Scratch databases
 exist only in CI / locally: production may grant no `CREATE DATABASE`, so
-`adopt` on production compares with the lock. The lock stores the **canonical DDL**
-itself (one field; a hash is derived from it when needed), so a mismatch is shown as
+`adopt` on production compares with the lock. The lock stores the **parameterized DDL** derived from canonical DDL (one field; a hash is derived from it when needed), so a mismatch is shown as
 a diff, and a lock written on another server version is re-canonicalised by the live
 server's `formatQuery` before comparing. Equal canonical text means the same object;
 text that differs only in parentheses (26.x keeps the ones of the statement, 25.x drops
@@ -550,8 +549,9 @@ placeholder):
   of anything else writes none of them, an engine and a `SOURCE` have no `ALTER`. The
   text of each place with a placeholder replaces the value the server shows at that
   place, in the lock entry and in the file of an object dumped from the server
-  (`ddl.Bind`); the lock entry is then formatted by the server with a marker for each
-  placeholder (`ddl.LockEntry`) and keeps what canonical DDL masks as a whole (a password
+  (`ddl.Bind`); the lock entry keeps the original parameterized text, including
+  expression formatting, and is canonicalized after expansion for comparison.
+  It keeps what canonical DDL masks as a whole (a password
   `'[HIDDEN]'`, so that comparing needs no secret; `'<path>'`); a URL, hidden in part,
   gets its placeholder and is compared in full. **No URL at a place reaches the
   formatter** (second review of PR #19): `format` and `explainAST` send a marker derived
