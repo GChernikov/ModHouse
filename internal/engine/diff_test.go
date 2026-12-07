@@ -77,3 +77,26 @@ func TestProvenanceProblemLocation(t *testing.T) {
 		}
 	}
 }
+
+// Loss is lexical, not determined by the expanded values. Ordinary and
+// unchanged files need no history or output scan; different bindings still fail.
+func TestLostBindings(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
+	for _, tc := range []struct {
+		name, source, output string
+		want int
+	}{
+		{"literal", "300", "400", 0},
+		{"identical", "${N}", "${N}", 0},
+		{"renamed variable", "${N}", "${M}", 1},
+		{"lost variable", "${N}", "300", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pv := &provenance{e: &Engine{}}
+			pv.lost("m", "t", &File{Content: []byte(prefix + tc.source)}, prefix + tc.output)
+			if len(pv.problems) != tc.want {
+				t.Fatalf("problems: %+v, want %d", pv.problems, tc.want)
+			}
+		})
+	}
+}
