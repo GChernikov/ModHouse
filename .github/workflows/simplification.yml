@@ -1,0 +1,99 @@
+name: Simplification AST
+on:
+  push:
+    branches: [research/simplify-ast]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '25.5'
+            topology: single
+            suites: integration
+          - version: '26.10'
+            topology: cluster
+            suites: integration
+          - version: '26.3'
+            topology: single
+            suites: corpus
+    env:
+      VERSION: ${{ matrix.version }}
+      TOPOLOGY: ${{ matrix.topology }}
+      SUITES: ${{ matrix.suites }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Require successful expanded parser build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 25m gh run watch 47857556999 --repo GChernikov/ModHouse --exit-status --interval 15
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-ranges-experiment
+          run-id: '47857556999'
+          github-token: ${{ github.token }}
+          path: /tmp/source-ranges
+      - name: Install Binaryen and convert tested patched WASM
+        run: |
+          archive=binaryen-version_133-x86_64-linux.tar.gz
+          base=https://github.com/WebAssembly/binaryen/releases/download/version_133
+          curl --fail --location --retry 3 -o "$archive" "$base/$archive"
+          curl --fail --location --retry 3 -o "$archive.sha256" "$base/$archive.sha256"
+          expected="$(awk 'NR==1 {print $1}' "$archive.sha256")"
+          printf '%s  %s\n' "$expected" "$archive" | sha256sum -c -
+          tar -xzf "$archive"
+          original="$(find /tmp/source-ranges -name parser.wasm -type f)"
+          test -f "$original"
+          echo "fbb48fe6e815a3c41bdc4931941122b46412eae06eee6c338e9c189559e48e31  $original" | sha256sum -c -
+          binaryen-version_133/bin/wasm-opt "$original" --enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-exception-handling --emit-exnref -o internal/chast/parser.wasm
+          echo '33ba4f3f2bfc0a7d7cbd77187fc0acb7c644b00be30e90da4771e11bf78373b2  internal/chast/parser.wasm' | sha256sum -c -
+      - name: Prepare isolated build
+        run: |
+          go mod edit -require=github.com/tetratelabs/wazero@v1.12.0
+          go mod download github.com/tetratelabs/wazero
+          git ls-files '*.go' | xargs gofmt -w
+          CGO_ENABLED=0 go build -mod=mod -tags astresearch -ldflags '-s -w' -o /tmp/mh-ast ./cmd/modhouse
+          stat -c '%n %s bytes' /tmp/mh-ast
+      - name: Measure formatted non-test Go source
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          base='5f688a7254684e632cc3beb0b59432678b4de84b'
+          def files(ref):
+              args=['git','ls-tree','-r','--name-only',ref] if ref else ['git','ls-files']
+              return {p for p in subprocess.check_output(args,text=True).splitlines() if p.endswith('.go') and not p.endswith('_test.go') and p.startswith(('internal/','cmd/'))}
+          def count(ref,p):
+              data=subprocess.check_output(['git','show',f'{ref}:{p}']) if ref else Path(p).read_bytes()
+              return len(subprocess.check_output(['gofmt'],input=data).splitlines())
+          a={p:count(base,p) for p in files(base)}
+          b={p:count(None,p) for p in files(None)}
+          for p in sorted(a.keys()|b.keys()):
+              if a.get(p,0)!=b.get(p,0):
+                  print(p,a.get(p,0),b.get(p,0),b.get(p,0)-a.get(p,0),sep=' | ')
+          print('TOTAL',sum(a.values()),sum(b.values()),sum(b.values())-sum(a.values()),sep=' | ')
+          PY
+      - name: Full unit suite
+        run: go test -tags astresearch ./... -count=1
+      - name: Repository integration or corpus suite
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          go run ./internal/ci env -version "$VERSION" -topology "$TOPOLOGY" -suites "$SUITES" -race=false 2>&1 | tee simplification.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simplify-${{ matrix.version }}-${{ matrix.topology }}-${{ matrix.suites }}
+          path: simplification.log
