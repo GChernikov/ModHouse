@@ -332,8 +332,12 @@ func TestSkipReasonShortestPath(t *testing.T) {
 func TestDumpSelectionWithoutInstallGraph(t *testing.T) {
 	r := orderRun(t, orderFS())
 	tables := []ddl.Table{{Name: "raw"}, {Name: "agg"}, {Name: "new_core"}, {Name: "new_reports"}, {Name: "unowned"}}
-	ro := runOptions{owners: map[string]string{"raw": "reports", "new_core": "core", "new_reports": "reports"}}
-	got, err := r.e.dumpObjects(r.p, r.p.Module("core"), tables, &ro)
+	recorded := map[string]string{"raw": "reports", "new_core": "core", "new_reports": "reports"}
+	owners := r.e.dumpOwners(r.p, recorded)
+	if owners["raw"] != "core" || owners["agg"] != "reports" || recorded["raw"] != "reports" {
+		t.Fatalf("resolved owners %+v, recorded %+v", owners, recorded)
+	}
+	got, err := dumpObjects(r.p.Module("core"), tables, owners, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,8 +345,7 @@ func TestDumpSelectionWithoutInstallGraph(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("selection %+v, want %+v", got, want)
 	}
-	ro.objects = []string{"new_*"}
-	got, err = r.e.dumpObjects(r.p, r.p.Module("core"), tables, &ro)
+	got, err = dumpObjects(r.p.Module("core"), tables, owners, []string{"new_*"})
 	if err != nil {
 		t.Fatal(err)
 	}

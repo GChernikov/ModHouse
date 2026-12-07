@@ -50,12 +50,13 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	if err != nil {
 		return nil, err
 	}
-	f, err := e.dumpFacts(ctx, nil)
+	ro := newRunOptions(opts)
+	f, err := e.dumpFacts(ctx, p, nil, ro.owners)
 	if err != nil {
 		return nil, err
 	}
 
-	return e.dump(ctx, p, f, module, newRunOptions(opts), nil)
+	return e.dump(ctx, p, f, module, ro, nil)
 }
 
 // dumpFacts are what a dump reads of the database, once for all the modules of schema
@@ -66,6 +67,9 @@ type dumpFacts struct {
 	// version is the version of the server and graph the object graph (schema.lock).
 	version string
 	graph   *ddl.Graph
+	// Effective ownership and classes are shared by every module of this dump.
+	owners  map[string]string
+	classes map[string]ddl.ClassOf
 	// defaults are default_replica_path and default_replica_name of the server
 	// (serverReplicaDefaults).
 	defaults server.ReplicaDefault
@@ -84,7 +88,7 @@ func (f *dumpFacts) captureHistory(ctx context.Context, e *Engine) error {
 }
 
 // dumpFacts reuses the graph proved by refresh. A standalone dump reads its own.
-func (e *Engine) dumpFacts(ctx context.Context, g *ddl.Graph) (*dumpFacts, error) {
+func (e *Engine) dumpFacts(ctx context.Context, p *Project, g *ddl.Graph, recorded map[string]string) (*dumpFacts, error) {
 	if e.db == nil {
 		return nil, ErrNoDatabase
 	}
@@ -100,6 +104,8 @@ func (e *Engine) dumpFacts(ctx context.Context, g *ddl.Graph) (*dumpFacts, error
 		}
 	}
 	f.graph = g
+	f.owners = e.dumpOwners(p, recorded)
+	f.classes = g.Classes(e.classesWith(p, g))
 	f.tables = g.Tables()
 	f.k = ddl.CanonicalizerForTables(e.db, g.Database, f.tables)
 	if err := ddl.MarkAggregates(ctx, e.db, f.graph); err != nil {
@@ -121,7 +127,7 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 	if m == nil {
 		return nil, &UnknownModuleError{Name: module}
 	}
-	keep, err := e.dumpObjects(p, m, f.tables, &ro)
+	keep, err := dumpObjects(m, f.tables, f.owners, ro.objects)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +142,7 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar}
 	}
 
-	if err := e.dumpTables(ctx, m, f, keep, d, pv, e.classesWith(p, f.graph)); err != nil {
+	if err := e.dumpTables(ctx, m, f, keep, d, pv); err != nil {
 		return nil, err
 	}
 	if d.Portable != nil && len(d.Portable.hidden) > 0 {
@@ -152,10 +158,9 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 // object keeps its file and entry verbatim and a changed one comes from its definition
 // (fromHistory).
 func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep map[string]bool, d *Dump,
-	pv *provenance, cc ddl.ClassConfig,
+	pv *provenance,
 ) error {
 	k, g, db, defaults, facts := f.k, f.graph, f.k.DB, f.defaults, f
-	classes := g.Classes(cc)
 	files := schemaObjects(m)
 	for _, t := range f.tables {
 		if !keep[t.Name] {
@@ -178,7 +183,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		}
 		f := DumpFile{Object: t.Name, Kind: ddl.KindOf(t.Engine, src)}
 		lo := project.LockObject{
-			Kind: f.Kind, Class: string(classes[t.Name].Class), After: lockAfter(g.Objects[t.Name]),
+			Kind: f.Kind, Class: string(facts.classes[t.Name].Class), After: lockAfter(g.Objects[t.Name]),
 		}
 		if o := g.Objects[t.Name]; o != nil {
 			lo.Unconfirmed, lo.TableFunctions = o.Unconfirmed(), o.TableFunctions
@@ -300,26 +305,32 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *proven
 	return old, same
 }
 
-// dumpObjects selects the objects of the module.
-func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, ro *runOptions) (map[string]bool, error) {
-	patterns := ro.objects
-	// Selection needs only declarations, not the install graph, classes or
-	// execution plan. Use the same CREATE recognition and first owner as install.
-	declared := make(map[string]string)
+// dumpOwners resolves the ownership once: declarations win over the objects
+// observed during migrations. Keep the installer's first declaration on conflict.
+func (e *Engine) dumpOwners(p *Project, recorded map[string]string) map[string]string {
+	owners := make(map[string]string, len(recorded))
 	for _, mod := range p.Modules {
 		for _, f := range mod.Schema {
-			if c, _, ok := e.firstCreate(f); ok && declared[c.Name] == "" {
-				declared[c.Name] = mod.Name
+			if c, _, ok := e.firstCreate(f); ok && owners[c.Name] == "" {
+				owners[c.Name] = mod.Name
 			}
 		}
 	}
+	for name, module := range recorded {
+		if owners[name] == "" {
+			owners[name] = module
+		}
+	}
+	return owners
+}
+
+// dumpObjects selects the objects of the module from the resolved ownership.
+func dumpObjects(m *Module, tables []ddl.Table, owners map[string]string, patterns []string) (map[string]bool, error) {
 	keep := make(map[string]bool)
 	for _, t := range tables {
 		switch {
-		case declared[t.Name] != "" && declared[t.Name] != m.Name, DefaultStateTables().Has(t.Name):
+		case owners[t.Name] != "" && owners[t.Name] != m.Name, DefaultStateTables().Has(t.Name):
 			continue
-		case declared[t.Name] == "" && ro.owners[t.Name] != "" && ro.owners[t.Name] != m.Name:
-			continue // created by another module (Owners)
 		case m.Prefix != "" && !strings.HasPrefix(t.Name, m.Prefix):
 			continue
 		}

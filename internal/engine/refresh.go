@@ -68,17 +68,16 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	pv := &provenance{
 		e: head, scripts: scripts, origins: trace,
 	}
-	facts, err := head.dumpFacts(ctx, proven)
+	facts, err := head.dumpFacts(ctx, p, proven, owners)
 	if err != nil {
 		return nil, err
 	}
 	if err := facts.captureHistory(ctx, head); err != nil {
 		return nil, err
 	}
-	dumpOpts := runOptions{owners: owners}
 	out := make([]*Dump, 0, len(modules))
 	for _, name := range modules {
-		d, err := head.dump(ctx, p, facts, name, dumpOpts, pv)
+		d, err := head.dump(ctx, p, facts, name, runOptions{}, pv)
 		if err != nil {
 			return nil, err
 		}
