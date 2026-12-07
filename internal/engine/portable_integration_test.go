@@ -48,6 +48,8 @@ func TestPortableDump(t *testing.T) {
 			"', 'countries')",
 		"CREATE TABLE kv (k UInt64, v String) ENGINE = EmbeddedRocksDB PRIMARY KEY k",
 		"CREATE TABLE feed (id UInt64) ENGINE = URL('http://u:pw_" + secret + "@localhost:1/x?token=" + secret + "', CSV)",
+		// a quote in the query and a ${ that is the server's text, not a placeholder
+		"CREATE TABLE feed_q (id UInt64) ENGINE = URL('http://localhost:1/z?q=it''s&t=${X}&token=" + secret + "', CSV)",
 	} {
 		execOK(t, src, s)
 	}
@@ -67,7 +69,7 @@ func TestPortableDump(t *testing.T) {
 	}
 	want := []string{
 		"DICT_COUNTRIES_SOURCE_PASSWORD= required", "EVENTS_QUEUE_KAFKA_BROKER_LIST=kafka:9092",
-		"EVENTS_QUEUE_KAFKA_SASL_PASSWORD= required", "FEED_URL= required",
+		"EVENTS_QUEUE_KAFKA_SASL_PASSWORD= required", "FEED_Q_URL= required", "FEED_URL= required",
 	}
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Errorf("variables %q, want %q", got, want)
@@ -83,21 +85,29 @@ func TestPortableDump(t *testing.T) {
 			t.Errorf("%s holds a hidden value or the dumped database:\n%s", f.Path, c)
 		}
 	}
+	for name, o := range d.Lock.Objects {
+		if strings.Contains(o.DDL, secret) {
+			t.Errorf("the lock entry of %s holds the secret: %s", name, o.DDL)
+		}
+	}
 
 	// Another environment: its database, the password, the broker.
 	target := chtest.Database(t, env)
 	tvars := engine.Vars{
 		"CH_DB": dbName(t, target), "DICT_COUNTRIES_SOURCE_PASSWORD": "modhouse",
 		"EVENTS_QUEUE_KAFKA_BROKER_LIST": "kafka:9092", "EVENTS_QUEUE_KAFKA_SASL_PASSWORD": "secret",
-		"FEED_URL": "http://u:pw_" + secret + "@localhost:2/y?token=" + secret, // another address
+		"FEED_URL":   "http://u:pw_" + secret + "@localhost:2/y?token=" + secret, // another address
+		"FEED_Q_URL": "http://localhost:1/z?q=it's&token=" + secret,
 	}
 	module := withDump(fsys, d)
 	if _, err := newEngine(target, module, tvars).Install(ctx); err != nil {
 		t.Fatalf("install of the portable dump: %v", err)
 	}
-	// The same objects; feed points elsewhere, as the target wants (its secrets redacted).
-	if rep, err := engine.Diff(ctx, src, target); err != nil || len(rep.OnlySource)+len(rep.OnlyTarget) > 0 ||
-		len(rep.Different) != 1 || rep.Different[0].Object != "feed" || !strings.Contains(rep.Different[0].Diff, "localhost:2/y") {
+	// The same objects; feed and feed_q point elsewhere, as the target wants.
+	rep, err := engine.Diff(ctx, src, target)
+	if err != nil || len(rep.OnlySource)+len(rep.OnlyTarget) > 0 || len(rep.Different) != 2 ||
+		rep.Different[0].Object != "feed" || !strings.Contains(rep.Different[0].Diff, "localhost:2/y") ||
+		rep.Different[1].Object != "feed_q" {
 		t.Errorf("the source and the installed dump differ: %+v %v", rep, err)
 	}
 	// schema.lock checks the address of the URL, not its secrets.
@@ -145,5 +155,35 @@ func TestPortableDumpHiddenViewArg(t *testing.T) {
 	var he *engine.HiddenValueError
 	if _, err := eng.Dump(t.Context(), "m", engine.Portable()); !errors.As(err, &he) || !slices.Contains(he.Objects, "v") {
 		t.Fatalf("want a HiddenValueError of v, got %v", err)
+	}
+}
+
+// TestURLQueryCompared: two URL tables that differ only in the query of the URL read
+// different data: Diff reports them different, and the schema.lock of one fails on the
+// other (the query is compared, not hidden).
+func TestURLQueryCompared(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("one server is enough")
+	}
+	ctx := t.Context()
+	a, b := chtest.Database(t, env), chtest.Database(t, env)
+	execOK(t, a, "CREATE TABLE u (id UInt64) ENGINE = URL('http://localhost:1/x?dataset=orders', CSV)")
+	execOK(t, b, "CREATE TABLE u (id UInt64) ENGINE = URL('http://localhost:1/x?dataset=customers', CSV)")
+	if rep, err := engine.Diff(ctx, a, b); err != nil || len(rep.Different) != 1 || rep.Different[0].Object != "u" {
+		t.Errorf("Diff of two datasets: %+v %v", rep, err)
+	}
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	d, err := testEngine(t, env, a, fsys).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	module := withDump(fsys, d)
+	if err := testEngine(t, env, a, module).CheckSchemaLock(ctx); err != nil {
+		t.Errorf("the lock on its own database: %v", err)
+	}
+	if err := testEngine(t, env, b, module).CheckSchemaLock(ctx); err == nil {
+		t.Errorf("the lock of dataset=orders accepts dataset=customers")
 	}
 }

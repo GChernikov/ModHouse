@@ -2038,12 +2038,16 @@ what consumers need; both depend on the contract the consumer declares).
     written from its history (the comparison with the lock decided nothing any more);
     copies inherit placeholders through chains and `REPLACE TABLE … AS`, a copy of an
     unknown source is refused; a placeholder of `schema/` that migrations replayed from a
-    base without a lock write otherwise is refused; secrets of a URL are redacted before
-    any text reaches the formatter, and a URL in the lock is its placeholder; a portable
+    base without a lock write otherwise is refused; secrets of a URL never reach the
+    formatter (second review: markers), and a URL in the lock is its placeholder; a portable
     dump makes every URL a required variable and refuses a value hidden at no place;
     `true`/`false` are values of a setting. The corpus checks that a refresh is
     deterministic (the same refresh twice, byte for byte) instead of equal to the plain
     dump; the matrix checks that a second refresh keeps every file.
+  - **Second review of PR #19** (2026-12-07): no URL at a place reaches the formatter
+    (a marker derived from its value, the literal put back after; no regex), the password
+    of its userinfo hidden, its query compared (two datasets differ); a `${` the server
+    shows is not a placeholder in a portable dump.
   - **Compared** (2026-12-06, [PARAMETRISATION_COMPARISON.md](research/PARAMETRISATION_COMPARISON.md)):
     of the 33 cases of `TestRefreshParams`, 13 are silently wrong on `main`, 9 on PR #16,
     none on the branch; four placeholders `main` handles in a column, a comment or a query

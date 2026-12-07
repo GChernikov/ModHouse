@@ -27,9 +27,13 @@ func formatLine(ctx context.Context, c Conn, ddl string) (string, error) {
 }
 
 func format(ctx context.Context, c Conn, function, ddl string) (string, error) {
+	text, markers := hideURLs(ddl)
 	var out string
-	if err := c.QueryRowContext(readContext(ctx), "SELECT "+function+"(?)", Redact(ddl)).Scan(&out); err != nil {
+	if err := c.QueryRowContext(readContext(ctx), "SELECT "+function+"(?)", text).Scan(&out); err != nil {
 		return "", fmt.Errorf("%s: %w", function, err)
+	}
+	if len(markers) > 0 {
+		out = unmark(out, markers)
 	}
 
 	return out, nil
@@ -207,7 +211,8 @@ func unparenthesised(ddl string) []string {
 }
 
 func explainAST(ctx context.Context, c Conn, ddl string) (string, error) {
-	rows, err := c.QueryContext(readContext(ctx), "EXPLAIN AST "+Redact(ddl))
+	text, _ := hideURLs(ddl)
+	rows, err := c.QueryContext(readContext(ctx), "EXPLAIN AST "+text)
 	if err != nil {
 		return "", fmt.Errorf("explain ast: %w", err)
 	}

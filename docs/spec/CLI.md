@@ -776,9 +776,10 @@ character an underscore: `DICT_CUSTOMERS_SOURCE_PASSWORD`,
 `KAFKA_ORDERS_KAFKA_BROKER_LIST`; two places of one name get `_2`, `_3`. The lock entry
 has the same placeholders, except where the server hides the whole value (a password):
 there it keeps `'[HIDDEN]'`, so that comparing needs no secret. A URL in the lock is its
-placeholder: `adopt` and `CheckSchemaLock` compare the address it points to, its
-credentials and query redacted on both sides ([TESTS_FORMAT.md](TESTS_FORMAT.md),
-"Canonical DDL"), and need its variable.
+placeholder: `adopt` and `CheckSchemaLock` compare the URL it gives, query included,
+the password of its userinfo hidden on both sides ([TESTS_FORMAT.md](TESTS_FORMAT.md),
+"Canonical DDL"), and need its variable. A `${` in a value the server shows is its text,
+not a placeholder: a URL holding one is still a required variable.
 
 **Refused** (exit 2, `dump_refused`, nothing written): an object whose file would still
 hold a value the server hides at no place the dump makes a variable, as the argument of

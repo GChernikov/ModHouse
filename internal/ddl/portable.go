@@ -1,7 +1,6 @@
 package ddl
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -38,9 +37,10 @@ type Portable struct {
 // PortableOf classifies the places (sqlfile.Places) of ddl, the DDL of object with the
 // engine as the dump writes it: a value with [HIDDEN] is required, the value of a place
 // whose role is an address is a variable, a cluster and a storage policy other than
-// default are dependencies; a value that already holds a placeholder (the database
-// variable) stays.
-func PortableOf(object, engine, ddl string) Portable {
+// default are dependencies; a value with the database variable dbVar, which the dump
+// wrote itself, stays. Any other ${ in a value is what the server shows, not a
+// placeholder.
+func PortableOf(object, engine, ddl, dbVar string) Portable {
 	var out Portable
 	sts := sqlfile.Statements(ddl)
 	if len(sts) == 0 {
@@ -52,10 +52,11 @@ func PortableOf(object, engine, ddl string) Portable {
 		role := sqlfile.PlaceRole(engine, p.Address)
 		quoted := strings.HasPrefix(v, "'")
 		switch {
-		case p.Address == "on_cluster" || p.Address == "ttl" || strings.Contains(v, "${"):
-		case strings.Contains(v, hidden) || role.Kind == sqlfile.RoleURL:
+		case p.Address == "on_cluster" || p.Address == "ttl":
+		case role.Kind == sqlfile.RoleURL || strings.Contains(v, hidden):
 			// a URL may hold a secret the dump cannot see: never its value
 			out.Places = append(out.Places, PortablePlace{Address: p.Address, Role: role.Name, Required: true})
+		case dbVar != "" && strings.Contains(v, "${"+dbVar+"}"):
 		case role.Kind == sqlfile.RoleAddress && quoted:
 			out.Places = append(out.Places, PortablePlace{
 				Address: p.Address, Role: role.Name,
@@ -81,42 +82,4 @@ func PortableOf(object, engine, ddl string) Portable {
 	}
 
 	return out
-}
-
-// urlSecret matches what a URL in a string literal may hide: the password of its
-// userinfo (group 2), its query (group 4).
-var urlSecret = regexp.MustCompile(`^'([a-zA-Z][a-zA-Z0-9+.-]*://)(?:([^:/@']*):([^@']*)@)?([^?']*)(\?[^']*)?'$`)
-
-// Redact returns ddl with the secrets a URL at a place may hold (sqlfile.URLPlaces)
-// written [HIDDEN]: the password of its userinfo and its query. The scheme, user, host
-// and path stay, so that two URLs still compare by where they point. Every text goes
-// through it before the server formats it (format, explainAST): releases before 26.3
-// show such a secret, and the server would log it. A URL with a placeholder (a lock
-// entry, a schema file) is left as it is.
-func Redact(ddl string) string {
-	sts := sqlfile.Statements(ddl)
-	if len(sts) != 1 {
-		return ddl
-	}
-	var edits []edit
-	for _, p := range sqlfile.URLPlaces(sts[0]) {
-		v := ddl[p.Off:p.End]
-		m := urlSecret.FindStringSubmatch(v)
-		if m == nil || strings.Contains(v, "${") {
-			continue
-		}
-		out := "'" + m[1]
-		if m[2] != "" || m[3] != "" {
-			out += m[2] + ":" + hidden + "@"
-		}
-		out += m[4]
-		if m[5] != "" {
-			out += "?" + hidden
-		}
-		if out += "'"; out != v {
-			edits = append(edits, edit{p.Off, p.End, out})
-		}
-	}
-
-	return apply(ddl, edits)
 }

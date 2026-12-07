@@ -124,7 +124,7 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 		changed: map[string]bool{},
 	}
 	if ro.portable && pv == nil {
-		d.Portable = &PortableDump{used: map[string]bool{}}
+		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar}
 	}
 
 	if err := e.dumpTables(ctx, m, f, keep, d, pv, e.classesWith(p, f.graph)); err != nil {

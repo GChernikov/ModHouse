@@ -17,6 +17,7 @@ type PortableDump struct {
 	Dependencies []ddl.Dependency `json:"dependencies"`
 	Unclassified []Unclassified   `json:"unclassified"`
 	used         map[string]bool
+	dbVar        string   // the database variable, which the dump writes itself
 	hidden       []string // objects whose file would still hold '[HIDDEN]'
 }
 
@@ -70,7 +71,7 @@ func (d *Dump) liveFile(ctx context.Context, k *ddl.Canonicalizer, t ddl.Table, 
 // variables into its file content and its lock entry, and records them.
 func (p *PortableDump) take(ctx context.Context, k *ddl.Canonicalizer, t ddl.Table, content, entry string,
 ) (string, string, error) {
-	found := ddl.PortableOf(t.Name, t.Engine, content)
+	found := ddl.PortableOf(t.Name, t.Engine, content, p.dbVar)
 	bound := make(map[string]string, len(found.Places))
 	for _, pl := range found.Places {
 		name := p.name(t.Name, pl.Role)

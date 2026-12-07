@@ -765,22 +765,54 @@ func TestPortableOf(t *testing.T) {
 		},
 		{"ReplacingMergeTree", "CREATE TABLE r (`id` UInt64, `v` UInt8) ENGINE = ReplacingMergeTree(v) ORDER BY id", nil},
 	} {
-		if got := places(PortableOf("o", c.engine, c.ddl)); !slices.Equal(got, c.want) {
+		if got := places(PortableOf("o", c.engine, c.ddl, "CH_DB")); !slices.Equal(got, c.want) {
 			t.Errorf("%s:\n got %q\nwant %q", c.ddl, got, c.want)
 		}
 	}
+	// A ${ the server shows is not a placeholder: a URL is required, an address its value.
+	got := places(PortableOf("o", "URL", "CREATE TABLE u (`id` UInt64) ENGINE = URL('http://h/x?t=${T}', 'CSV')", "CH_DB"))
+	if !slices.Equal(got, []string{"engine.0=URL//true"}) {
+		t.Errorf("a literal ${ in a URL: %q", got)
+	}
+}
+
+// TestHideURLs: the server formats no URL (hideURLs): each becomes a marker derived from
+// it with the password of its userinfo hidden, and comes back as the server quotes a
+// literal; two URLs that differ in any visible part (the query too) have different
+// markers, two that differ in the password only the same.
+func TestHideURLs(t *testing.T) {
+	url := func(u string) string { return "CREATE TABLE u (id UInt64) ENGINE = URL(" + u + ", CSV)" }
 	for in, want := range map[string]string{
-		"CREATE TABLE u (id UInt64) ENGINE = URL('http://user:pw@h:8123/x', CSV)":         "'http://user:[HIDDEN]@h:8123/x'",
-		"CREATE TABLE u (id UInt64) ENGINE = URL('https://h/x?token=t0k&a=b', CSV)":       "'https://h/x?[HIDDEN]'",
-		"CREATE TABLE s (id UInt64) ENGINE = S3('https://u:p@h/b/k.csv?X-Sig=1', 'CSV')":  "'https://u:[HIDDEN]@h/b/k.csv?[HIDDEN]'",
-		"CREATE TABLE u (id UInt64) ENGINE = URL('http://h/x', CSV)":                      "'http://h/x'",
-		"CREATE TABLE u (id UInt64) ENGINE = URL('http://u:${PW}@h/x?t=${T}', CSV)":       "'http://u:${PW}@h/x?t=${T}'",
-		"CREATE TABLE v (id UInt64) ENGINE = MergeTree ORDER BY id COMMENT 'a://b:c@d?e'": "'a://b:c@d?e'",
+		url("'http://user:pw@h:8123/x'"):    "'http://user:[HIDDEN]@h:8123/x'",
+		url("'https://h/x?token=t0k&a=b'"):  "'https://h/x?token=t0k&a=b'",
+		url("'https://h/x?a=it''s&b=\\'t'"): "'https://h/x?a=it\\'s&b=\\'t'",
+		url("'http://u:p@q@h/x?r=s@t'"):     "'http://u:[HIDDEN]@h/x?r=s@t'",
+		url("'http://h/x'"):                 "'http://h/x'",
+		url("'http://u:${PW}@h/x?t=${T}'"):  "'http://u:[HIDDEN]@h/x?t=${T}'",
+		"CREATE TABLE v (id UInt64) ENGINE = MergeTree ORDER BY id COMMENT 'a://b:c@d?e'": "",
 		"CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(HTTP(URL 'http://h/d?key=k' FORMAT 'TSV')) " +
-			"LIFETIME(0) LAYOUT(FLAT())": "'http://h/d?[HIDDEN]'",
+			"LIFETIME(0) LAYOUT(FLAT())": "'http://h/d?key=k'",
 	} {
-		if got := Redact(in); !strings.Contains(got, want) || strings.Contains(got, "t0k") {
-			t.Errorf("Redact(%s) = %s", in, got)
+		hidden, markers := hideURLs(in)
+		if want == "" {
+			if hidden != in || len(markers) != 0 {
+				t.Errorf("not a URL place: %s → %s", in, hidden)
+			}
+
+			continue
 		}
+		if strings.Contains(hidden, "://") || len(markers) != 1 {
+			t.Errorf("hideURLs(%s) = %s", in, hidden)
+		}
+		if back := unmark(hidden, markers); !strings.Contains(back, want) {
+			t.Errorf("unmark(hideURLs(%s)) = %s, want %s", in, back, want)
+		}
+	}
+	a, _ := hideURLs(url("'https://h/x?dataset=orders'"))
+	b, _ := hideURLs(url("'https://h/x?dataset=customers'"))
+	c, _ := hideURLs(url("'https://u:one@h/x'"))
+	d, _ := hideURLs(url("'https://u:two@h/x'"))
+	if a == b || c != d {
+		t.Errorf("markers: query %v, password %v", a == b, c == d)
 	}
 }

@@ -337,13 +337,15 @@ the same text whatever version printed the input), then normalised on its tokens
    (`system.tables.parameterized_view_parameters`) → `'[HIDDEN]'`, on every release:
    26.11+ shows no other text (`pv(n = '[HIDDEN]')`), so no comparison sees the value.
 
-**A URL is redacted before any text reaches the formatter** (also `EXPLAIN AST`): in
-the URL argument of `URL`, `S3`, `S3Queue`, `HDFS` and the `URL` of a dictionary
-`SOURCE`, the password of its userinfo and its whole query become `[HIDDEN]`
-(`'https://u:[HIDDEN]@h/x?[HIDDEN]'`); the scheme, user, host and path stay. Releases
-before 26.3 show those secrets in `SHOW CREATE`, and the server would log them when it
-formats the DDL. Two URLs then compare by where they point, not by their secrets. A URL
-with a placeholder is left as it is.
+**No URL reaches the formatter** (nor `EXPLAIN AST`): the URL argument of `URL`, `S3`,
+`S3Queue`, `HDFS` and the `URL` of a dictionary `SOURCE` is sent as a marker literal
+derived from its value, and the literal comes back after the server answers, quoted as
+the server quotes a literal. Releases before 26.10 show the password of a URL in `SHOW
+CREATE`, no release hides a token in its query, and the server logs what it formats. The
+password of the userinfo becomes `[HIDDEN]` (`'https://u:[HIDDEN]@h/x?dataset=orders'`),
+as 26.10 shows it; the scheme, user, host, path and query stay and are compared: two URLs
+that differ in the query read different data. URLs elsewhere (a table function in the
+query of a view) are not hidden.
 
 The result is valid SQL and the normalisation is idempotent, also after another
 `formatQuery`. `diff` formats both databases with the source server. Two canonical

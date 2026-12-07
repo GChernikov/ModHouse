@@ -553,11 +553,12 @@ placeholder):
   (`ddl.Bind`); the lock entry is then formatted by the server with a marker for each
   placeholder (`ddl.LockEntry`) and keeps what canonical DDL masks as a whole (a password
   `'[HIDDEN]'`, so that comparing needs no secret; `'<path>'`); a URL, hidden in part,
-  gets its placeholder and is compared by its address. **Secrets never reach the
-  formatter** (after the review of PR #19): every text the server formats or explains
-  has the credentials and the query of a URL at a place redacted first (`ddl.Redact`,
-  in `format` and `explainAST`), on both sides of a comparison: 25.x shows them, and the
-  server logs the query. Nothing is compared with a value, so the values of the test server may be
+  gets its placeholder and is compared in full. **No URL at a place reaches the
+  formatter** (second review of PR #19): `format` and `explainAST` send a marker derived
+  from its value and put the literal back after (`ddl.hideURLs`), the password of its
+  userinfo `[HIDDEN]` as 26.10 shows it; the query is compared, so two datasets differ.
+  A regex over the literal was rejected: an escaped quote broke it, and a `${` the server
+  shows passed for a placeholder. Nothing is compared with a value, so the values of the test server may be
   empty, equal or normalised by the server (`0.950`), and a password the server hides
   comes back from the history. This composes the `ALTER`s into the places of the
   definition, which M0a had rejected as rewriting the semantics of `ALTER` outside the
@@ -613,7 +614,8 @@ placeholder):
   what it rejected was finding a value in the text (`ReverseVars`), which a place does
   not do. Opt in, not the default: a takeover dumps once and keeps the names of its own
   variables. A URL is a variable without a value (its credentials
-  or query may hold a token), redacted before the server formats anything; a value the
+  or query may hold a token), and never reaches the formatter; only the database
+  variable the dump writes itself counts as a placeholder in a value; a value the
   server hides at no place (the argument of a parameterised view on 26.11+) refuses the
   dump, which writes nothing; the catalog gives the dependencies the target must
   have (a cluster, a storage policy, a named collection), and an engine or a source the
