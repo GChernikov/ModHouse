@@ -1,0 +1,60 @@
+name: AST PR19 integration
+on:
+  push:
+    branches: [research/ast-pr19]
+    paths:
+      - '.github/workflows/ast-pr19.yml'
+      - 'internal/chast/**'
+      - 'internal/ddl/bind*.go'
+      - 'internal/ci/suites.go'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [legacy, render]
+    env:
+      MODHOUSE_AST_MATRIX: '1'
+      MODHOUSE_AST_BIND: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: clickhouse-parser-exnref
+          run-id: '47843783441'
+          github-token: ${{ github.token }}
+          path: internal/chast
+      - name: Verify pinned parser and prepare isolated build
+        run: |
+          echo 'c58d221c8e23b97d8720d30be87d0bf682e8fab47d10ec4026888a118428c36e  internal/chast/parser.wasm' | sha256sum -c -
+          go mod edit -require=github.com/tetratelabs/wazero@v1.12.0
+          go mod download github.com/tetratelabs/wazero
+          gofmt -w internal/chast/runtime.go internal/ddl/bind_ast.go internal/ddl/bind_default.go internal/ddl/bind_experiment.go internal/ci/suites.go
+          CGO_ENABLED=0 go build -mod=mod -ldflags '-s -w' -o /tmp/mh-baseline ./cmd/modhouse
+          CGO_ENABLED=0 go build -mod=mod -tags astresearch -ldflags '-s -w' -o /tmp/mh-ast ./cmd/modhouse
+          stat -c '%n %s bytes' /tmp/mh-baseline /tmp/mh-ast
+      - name: Unit tests
+        run: go test -tags astresearch ./internal/ddl ./internal/sqlfile
+      - name: Start repository test environment
+        run: make up CH_VERSION=26.8 TOPOLOGY=single
+      - name: Run unchanged PR19 regression tests
+        run: |
+          set -o pipefail
+          go run ./internal/ci test -version 26.8 -topology single -suite integration -race=false 2>&1 | tee ast-regression.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ast-pr19-${{ matrix.mode }}
+          path: ast-regression.log
+      - name: Stop environment
+        if: always()
+        run: make down CH_VERSION=26.8 TOPOLOGY=single
