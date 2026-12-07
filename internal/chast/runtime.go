@@ -40,13 +40,36 @@ func(p Parser) invoke(name string,input []byte,extra ...uint64)([]byte,error){
 	if ok[0]==0{if os.Getenv("MODHOUSE_AST_TEST_DIAGNOSTICS")=="1"{return nil,fmt.Errorf("%s: %s",name,b)};return nil,fmt.Errorf("%s refused input",name)}
 	return bytes.Clone(b),nil
 }
+// SourceRange is an occurrence, not a unique address. Offsets are byte offsets
+// into exactly the input passed to ParseWithRanges.
+type SourceRange struct {
+ Address string `json:"address"`
+ Command int `json:"command"`
+ Begin int `json:"begin"`
+ End int `json:"end"`
+}
 func(p Parser) Parse(sql string)(obj,error){
-	b,e:=p.invoke("ch_parse",[]byte(sql));if e!=nil{return nil,e}
-	var doc obj
-	d:=json.NewDecoder(bytes.NewReader(b));d.UseNumber()
-	if e=d.Decode(&doc);e!=nil{return nil,e}
-	a:=asObj(doc["ast"]);if a==nil{if os.Getenv("MODHOUSE_AST_TEST_DIAGNOSTICS")=="1"{return nil,fmt.Errorf("AST unavailable: %v",doc["ast_error"])};return nil,fmt.Errorf("AST unavailable")}
-	return a,nil
+ a,_,e:=p.parseDocument(sql);return a,e
+}
+func(p Parser) ParseWithRanges(sql string)(obj,[]SourceRange,error){
+ a,r,e:=p.parseDocument(sql);if e!=nil{return nil,nil,e}
+ if r==nil{return nil,nil,fmt.Errorf("parser does not provide source ranges")}
+ return a,r,nil
+}
+func(p Parser) parseDocument(sql string)(obj,[]SourceRange,error){
+ b,e:=p.invoke("ch_parse",[]byte(sql));if e!=nil{return nil,nil,e}
+ var doc struct{
+  AST obj `json:"ast"`
+  ASTError string `json:"ast_error"`
+  Ranges []SourceRange `json:"source_ranges"`
+ }
+ d:=json.NewDecoder(bytes.NewReader(b));d.UseNumber()
+ if e=d.Decode(&doc);e!=nil{return nil,nil,e}
+ if doc.AST==nil{if os.Getenv("MODHOUSE_AST_TEST_DIAGNOSTICS")=="1"{return nil,nil,fmt.Errorf("AST unavailable: %s",doc.ASTError)};return nil,nil,fmt.Errorf("AST unavailable")}
+ for _,r:=range doc.Ranges{
+  if r.Address==""||r.Begin<0||r.End<=r.Begin||r.End>len(sql)||r.Command< -1{return nil,nil,fmt.Errorf("invalid source range")}
+ }
+ return doc.AST,doc.Ranges,nil
 }
 func(p Parser) Render(a obj)(string,error){
 	b,e:=json.Marshal(a);if e!=nil{return "",e}
