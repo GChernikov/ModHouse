@@ -174,12 +174,9 @@ func (h *Trace) statement(l Located, raw string) {
 			h.moved(b, oa, l)
 		}
 	case kwAlter:
-		if name, defines, ok := alterOf(st); ok && h.Origins[name] != nil {
+		if name, _, ok := alterHeader(st); ok && h.Origins[name] != nil {
 			o := h.Origins[name]
 			o.Changes = append(o.Changes, l)
-			if defines {
-				o.LastAlter = &l
-			}
 			o.alter(l, raw)
 		}
 	}
@@ -255,25 +252,14 @@ func (o *Origin) alter(l Located, raw string) {
 	if o.Places == nil {
 		o.Places = map[string]Written{}
 	}
-	places := Places(l.Statement)
 	for _, c := range Commands(l.Statement) {
-		o.write(l, raw, places, c)
-		o.remove(l, c)
-	}
-}
-
-// write records the places of the command c of the ALTER at l that it writes.
-func (o *Origin) write(l Located, raw string, places []Place, c [2]int) {
-	from, to := l.Tokens[c[0]].Off, l.Tokens[c[1]-1].End
-	for _, p := range places {
-		if p.Off < from || p.End > to || p.Address == "on_cluster" {
-			continue
-		}
-		o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
-		if p.Address == "ttl" {
-			o.StaleTTL = nil
-		}
-	}
+        if definesCommand(l.Statement,c[0]){o.LastAlter=&l}
+        for _,p:=range alterCommandPlaces(l.Statement,c){
+            o.Places[p.Address]=Written{Text:raw[p.Off:p.End],At:l}
+            if p.Address=="ttl"{o.StaleTTL=nil}
+        }
+        o.remove(l,c)
+    }
 }
 
 // remove records what the command c of the ALTER at l removes or makes stale.

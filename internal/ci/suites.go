@@ -93,7 +93,7 @@ func (r *Runner) RunSuite(ctx context.Context, e Env, suite string, t Tests) err
 		if e.Topology == topoReplicated {
 			only = []string{"-run", "^TestReplicated"}
 		}
-		args = slices.Concat([]string{"test"}, race(), []string{"-tags", "integration", "-count=1"},
+		args = slices.Concat([]string{"test"}, race(), []string{"-tags", "integration", "-count=1", "-v"},
 			cover(e.Topology), only, []string{"./..."})
 	case SuiteFault:
 		if e.Topology == topoReplicated {

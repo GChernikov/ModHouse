@@ -48,13 +48,15 @@ func TestDirectLockBind(t *testing.T){
   entry:=LockDDL(c)
   direct,err:=Bind(entry,tc.bound,true);if err!=nil{t.Fatal(err)}
   previous,err:=legacyLockEntry(ctx,k,entry,tc.bound);if err!=nil{t.Fatal(err)}
-  t.Logf("LOCK_BIND identical=%v multiline=%v",direct==previous,strings.Contains(direct,"\n"))
+  hybrid,err:=LockEntry(ctx,k,entry,tc.bound);if err!=nil{t.Fatal(err)}
+  t.Logf("LOCK_BIND direct_identical=%v hybrid_identical=%v multiline=%v",direct==previous,hybrid==previous,strings.Contains(direct,"\n"))
+  if hybrid!=previous{t.Fatalf("hybrid changed canonical lock: %s vs %s",hybrid,previous)}
   // We require semantic equivalence after expansion, not identical layout.
   // This deliberately tests formatting that the old marker pass changed.
   expand:=func(v string)(string,error){return sqlfile.Expand(v,func(n string)(string,bool){
    switch n{case "N":if tc.name=="scalar"{return "300",true};return "2",true;case "BROKERS":return "localhost:9092",true;case "PREFIX":return "",true};return "",false
   })}
-  for _,v:=range []string{direct,previous}{
+  for _,v:=range []string{direct,previous,hybrid}{
    expanded,err:=expand(v);if err!=nil{t.Fatal(err)}
    canonical,err:=k.Canonical(ctx,expanded);if err!=nil{t.Fatal(err)}
    same,err:=k.Same(ctx,c,canonical);if err!=nil||!same{t.Fatalf("semantic mismatch %v %v",same,err)}

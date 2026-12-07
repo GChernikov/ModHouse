@@ -203,20 +203,19 @@ func Commands(st Statement) [][2]int {
 // of the table) in an ALTER TABLE.
 func alterPlaces(st Statement) []Place {
 	var out []Place
-	for _, c := range Commands(st) {
-		from, to := c[0], c[1]
-		if st.Keyword(from) != "MODIFY" || from+2 >= to {
-			continue
-		}
-		switch st.Keyword(from + 1) {
-		case "SETTING":
-			out = append(out, settingPlaces(st.Tokens, from+2, to)...)
-		case "TTL":
-			out = append(out, Place{Address: "ttl", Off: st.Tokens[from+2].Off, End: st.Tokens[to-1].End})
-		}
-	}
+    for _,c:=range Commands(st){out=append(out,alterCommandPlaces(st,c)...)}
+    return out
+}
 
-	return out
+// alterCommandPlaces extracts writes from one command, in source order.
+func alterCommandPlaces(st Statement,c [2]int)[]Place{
+ from,to:=c[0],c[1]
+ if st.Keyword(from)!="MODIFY"||from+2>=to{return nil}
+ switch st.Keyword(from+1){
+ case "SETTING":return settingPlaces(st.Tokens,from+2,to)
+ case "TTL":return []Place{{Address:"ttl",Off:st.Tokens[from+2].Off,End:st.Tokens[to-1].End}}
+ }
+ return nil
 }
 
 // Misplacement is a placeholder that stands in no place of its statement (Misplaced).
