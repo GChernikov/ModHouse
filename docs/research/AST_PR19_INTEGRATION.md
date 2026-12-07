@@ -66,3 +66,40 @@ The marker is only used in parser/formatter output; never executed. This
 preserves the binding's full source spelling without needing parser offsets.
 It does not preserve all unrelated source formatting or replace History.
 Run 47850009744 validates the unchanged tests; results pending at writing.
+
+## Whole-slot Bind result
+
+Run https://github.com/GChernikov/ModHouse/actions/runs/47850009744
+passed 78/78 parameter regression cases in both legacy and render modes,
+plus TestRefreshKeepsSchemaPlaceholders in both. The original TTL text is
+preserved. This is still only 26.8 single topology, not the full CI matrix.
+
+## History write extraction experiment
+
+The astresearch build can now enable MODHOUSE_AST_HISTORY=1 alongside
+MODHOUSE_AST_BIND=render. AST extracts settings/engine/source writes,
+ordered RESET SETTING, REMOVE TTL and RENAME COLUMN events. Scalar template
+tokens are temporarily marked to recover their exact author text. TTL uses
+the original lexical range verified independently against the AST; no claim
+that the lexer can be deleted. The existing object lifecycle state machine,
+command classification, placement lint and import-loss checks are retained.
+Unsupported AST input aborts refresh via Trace.Err; no fallback.
+
+Run 47851337316: legacy and render jobs passed, including the nine new
+direct TestASTHistoryWrites fixtures. Full AST history mode failed two
+existing unit tests (TestHistory and TestHistoryPlaces) with parser refusal
+on compound ALTER input. Existing tests now explicitly report Trace.Err
+rather than dereference partial history. The CI test stages are split so
+the real server regression runs even when AST compatibility tests fail;
+unit failures still fail the job. Parser diagnostics enabled for synthetic
+unit tests only. One intermediate workflow edit was invalid YAML due to
+JS replacement expansion of a regex end anchor and was corrected.
+
+Latest run: https://github.com/GChernikov/ModHouse/actions/runs/47851713242
+Results pending at writing. Do not accept generic parser failure in place of
+the specifically intended provenance refusal without investigating it.
+
+No source reduction measured yet. The experiment adds code and retains
+lexical range discovery for TTL and other consumers of Places; production
+adoption depends on making source mapping and failure handling simpler
+than the original code rather than layering two complete parsers.
