@@ -79,18 +79,14 @@ func(s historySource) originalRange(start,end,lo,hi int)(int,int,error){
 // Places retry; lifecycle handling remains in the existing state machine.
 func astHistoryWrites(o *Origin,l Located,raw string,create bool)error{
  return chast.WithParser(func(p chast.Parser)error{
-  s:=newHistorySource(l,raw)
-  start,end:=l.Tokens[0].Off,l.Tokens[len(l.Tokens)-1].End
-  a,ranges,err:=p.ParseWithRanges(s.slice(start,end))
-  if err!=nil{return fmt.Errorf("AST history parse: %w",err)}
+  a,places,err:=inspectStatement(p,l.Statement,raw)
+  if err!=nil{return err}
   if create&&a["type"]!="CreateQuery"||!create&&a["type"]!="AlterQuery"{return fmt.Errorf("unexpected history AST")}
-  places,err:=ASTPlaces(a,ranges);if err!=nil{return err}
   if o.Places==nil{o.Places=map[string]Written{}}
   write:=func(command int)error{
    for _,r:=range places{
     if r.Command!=command{continue}
-    lo,hi,err:=s.originalRange(start,end,r.Off,r.End);if err!=nil{return err}
-    o.Places[r.Address]=Written{Text:raw[lo:hi],At:l}
+    o.Places[r.Address]=Written{Text:raw[r.Off:r.End],At:l}
     if r.Address=="ttl"{o.StaleTTL=nil}
    }
    return nil

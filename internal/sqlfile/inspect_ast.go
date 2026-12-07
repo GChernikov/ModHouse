@@ -20,15 +20,8 @@ func InspectAST(st Statement,raw string)(ASTInspection,error){
  var out ASTInspection
  if len(st.Tokens)==0{return out,fmt.Errorf("empty DDL")}
  err:=chast.WithParser(func(p chast.Parser)error{
-  source:=newHistorySource(Located{Statement:st},raw)
-  start,end:=st.Tokens[0].Off,st.Tokens[len(st.Tokens)-1].End
-  a,ranges,err:=p.ParseWithRanges(source.slice(start,end))
-  if err!=nil{return fmt.Errorf("cannot inspect DDL AST")}
-  pp,err:=ASTPlaces(a,ranges);if err!=nil{return err}
-  for _,r:=range pp{
-   lo,hi,err:=source.originalRange(start,end,r.Off,r.End);if err!=nil{return err}
-   out.Places=append(out.Places,Place{Address:r.Address,Off:lo,End:hi})
-  }
+  a,pp,err:=inspectStatement(p,st,raw);if err!=nil{return err}
+  for _,r:=range pp{out.Places=append(out.Places,r.Place)}
   if a["type"]!="CreateQuery"{return nil}
   eng:=hc(hc(a,"storage"),"engine")
   out.Engine=hs(eng["name"])
@@ -52,4 +45,18 @@ func InspectAST(st Statement,raw string)(ASTInspection,error){
   return nil
  })
  return out,err
+}
+func inspectStatement(p chast.Parser,st Statement,raw string)(historyNode,[]ASTPlace,error){
+ if len(st.Tokens)==0{return nil,nil,fmt.Errorf("empty DDL")}
+ source:=newHistorySource(Located{Statement:st},raw)
+ start,end:=st.Tokens[0].Off,st.Tokens[len(st.Tokens)-1].End
+ a,ranges,err:=p.ParseWithRanges(source.slice(start,end))
+ if err!=nil{return nil,nil,fmt.Errorf("cannot inspect DDL AST")}
+ places,err:=ASTPlaces(a,ranges);if err!=nil{return nil,nil,err}
+ for i:=range places{
+  lo,hi,err:=source.originalRange(start,end,places[i].Off,places[i].End)
+  if err!=nil{return nil,nil,err}
+  places[i].Off,places[i].End=lo,hi
+ }
+ return a,places,nil
 }

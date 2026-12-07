@@ -124,26 +124,14 @@ var collectionEngines = map[string]bool{
 // EngineOf returns the engine of a CREATE TABLE as written (ENGINE = Name), "" for
 // another statement.
 func EngineOf(st Statement) string {
-	c, ok := ParseCreate(st)
-	if !ok || c.Kind != Table {
-		return ""
-	}
-	toks := st.Tokens
-	for k, t := range topLevel(toks) {
-		if t.Off < c.End || !t.Is("ENGINE") {
-			continue
-		}
-		i := k + 1
-		if i < len(toks) && toks[i].Is("=") {
-			i++
-		}
-		if i < len(toks) && toks[i].IsName() {
-			return toks[i].Value
-		}
-
-		return ""
-	}
-
-	return ""
+ c,ok:=ParseCreate(st)
+ if ok&&c.Kind==Table{
+  for _,r:=range storageClauses(st,c.End){
+   if st.Tokens[r[0]].Is("ENGINE"){
+    if i,ok:=engineHead(st.Tokens,r[0]+1,r[1]);ok{return st.Tokens[i].Value}
+   }
+  }
+ }
+ return ""
 }
 

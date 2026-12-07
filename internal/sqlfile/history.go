@@ -324,43 +324,21 @@ func RenamedTables(st Statement) [][2]string {
 	return renames(st)
 }
 
-// renames returns the pairs [from, to] of RENAME TABLE | DICTIONARY a TO b[, c TO d].
+// renames projects the shared qualified-name parser onto the project database.
 func renames(st Statement) [][2]string {
-	if k := st.Keyword(1); k != kwTable && k != kwDict && k != kwTables && k != "DICTIONARIES" {
-		return nil
-	}
-	var out [][2]string
-	for i := 2; i < len(st.Tokens); {
-		_, from, last, ok := objectNameAt(st, i)
-		if !ok || st.Keyword(last+1) != "TO" {
-			return out
-		}
-		_, to, end, ok := objectNameAt(st, last+2)
-		if !ok {
-			return out
-		}
-		out = append(out, [2]string{from, to})
-		if end+1 >= len(st.Tokens) || !st.Tokens[end+1].Is(",") {
-			return out
-		}
-		i = end + 2
-	}
-
-	return out
+ if k:=st.Keyword(1); k!=kwTable && k!=kwDict && k!=kwTables && k!="DICTIONARIES"{return nil}
+ names:=namePairs(st)
+ var out [][2]string
+ for i:=0;i+1<len(names);i+=2{out=append(out,[2]string{names[i].Name,names[i+1].Name})}
+ return out
 }
 
-// exchange returns the names of EXCHANGE TABLES | DICTIONARIES a AND b.
-func exchange(st Statement) (string, string, bool) {
-	if k := st.Keyword(1); k != kwTables && k != "DICTIONARIES" {
-		return "", "", false
-	}
-	_, a, last, ok := objectNameAt(st, 2)
-	if !ok || st.Keyword(last+1) != "AND" {
-		return "", "", false
-	}
-	_, b, _, ok := objectNameAt(st, last+2)
-
-	return a, b, ok
+// exchange returns the first pair of an EXCHANGE TABLES or DICTIONARIES.
+func exchange(st Statement)(string,string,bool){
+ if k:=st.Keyword(1);k!=kwTables&&k!="DICTIONARIES"{return "","",false}
+ names:=namePairs(st)
+ if len(names)<2{return "","",false}
+ return names[0].Name,names[1].Name,true
 }
 
 // alterOf returns the object of ALTER TABLE [IF EXISTS] [db.]name and whether one of its
