@@ -1,0 +1,94 @@
+name: AST source span integration
+on:
+  push:
+    branches: [research/ast-spans]
+    paths:
+      - '.github/workflows/ast-spans.yml'
+      - 'internal/chast/**'
+      - 'internal/ddl/bind*.go'
+      - 'internal/sqlfile/history*.go'
+      - 'internal/sqlfile/sqlfile_test.go'
+      - 'internal/engine/refresh.go'
+      - 'internal/ci/suites.go'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: spans
+            bind: render
+            history: '1'
+    env:
+      MODHOUSE_AST_MATRIX: '1'
+      MODHOUSE_AST_SPANS: '1'
+      MODHOUSE_AST_BIND: ${{ matrix.bind }}
+      MODHOUSE_AST_HISTORY: ${{ matrix.history }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-ranges-experiment
+          run-id: '47852765477'
+          github-token: ${{ github.token }}
+          path: /tmp/source-ranges
+      - name: Install Binaryen and convert tested patched WASM
+        run: |
+          archive=binaryen-version_133-x86_64-linux.tar.gz
+          base=https://github.com/WebAssembly/binaryen/releases/download/version_133
+          curl --fail --location --retry 3 -o "$archive" "$base/$archive"
+          curl --fail --location --retry 3 -o "$archive.sha256" "$base/$archive.sha256"
+          expected="$(awk 'NR==1 {print $1}' "$archive.sha256")"
+          printf '%s  %s\n' "$expected" "$archive" | sha256sum -c -
+          tar -xzf "$archive"
+          original="$(find /tmp/source-ranges -name parser.wasm -type f)"
+          test -f "$original"
+          sha256sum "$original"
+          binaryen-version_133/bin/wasm-opt "$original" --enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-exception-handling --emit-exnref -o internal/chast/parser.wasm
+          sha256sum internal/chast/parser.wasm
+      - name: Prepare isolated build
+        run: |
+          go mod edit -require=github.com/tetratelabs/wazero@v1.12.0
+          go mod download github.com/tetratelabs/wazero
+          gofmt -w internal/chast/runtime.go internal/ddl/bind_ast.go internal/ddl/bind_spans.go internal/ddl/bind_default.go internal/ddl/bind_experiment.go internal/ci/suites.go internal/sqlfile/history*.go internal/engine/refresh.go
+          CGO_ENABLED=0 go build -mod=mod -ldflags '-s -w' -o /tmp/mh-baseline ./cmd/modhouse
+          CGO_ENABLED=0 go build -mod=mod -tags astresearch -ldflags '-s -w' -o /tmp/mh-ast ./cmd/modhouse
+          stat -c '%n %s bytes' /tmp/mh-baseline /tmp/mh-ast
+      - name: Original unit tests
+        env:
+          MODHOUSE_AST_HISTORY: '0'
+          MODHOUSE_AST_SPANS: '0'
+        run: go test -tags astresearch -skip '^TestASTHistoryWrites$' ./internal/ddl ./internal/sqlfile
+      - name: AST history unit compatibility
+        id: historyunit
+        if: matrix.history == '1'
+        continue-on-error: true
+        env:
+          MODHOUSE_AST_TEST_DIAGNOSTICS: '1'
+        run: go test -tags astresearch ./internal/sqlfile -run '^(TestHistory|TestHistoryPlaces|TestHistoryDictionaries|TestASTHistoryWrites)$' -v -count=1
+      - name: Start repository test environment
+        run: make up CH_VERSION=26.8 TOPOLOGY=single
+      - name: Run unchanged PR19 regression tests
+        run: |
+          set -o pipefail
+          go run ./internal/ci test -version 26.8 -topology single -suite integration -race=false 2>&1 | tee ast-regression.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ast-spans-regression
+          path: ast-regression.log
+      - name: Propagate AST unit failures
+        if: always() && steps.historyunit.outcome == 'failure'
+        run: exit 1
+      - name: Stop environment
+        if: always()
+        run: make down CH_VERSION=26.8 TOPOLOGY=single
