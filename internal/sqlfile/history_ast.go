@@ -1,10 +1,7 @@
-//go:build astresearch
-
 package sqlfile
 
 import (
  "fmt"
- "os"
  "strings"
 
  "github.com/gchernikov/modhouse/internal/chast"
@@ -115,7 +112,4 @@ func astHistoryWrites(o *Origin,l Located,raw string,create bool)error{
   return nil
  })
 }
-func historyWrites(o *Origin,l Located,raw string,create bool)error{
- if os.Getenv("MODHOUSE_AST_HISTORY")=="1"{return astHistoryWrites(o,l,raw,create)}
- legacyHistoryWrites(o,l,raw,create);return nil
-}
+func historyWrites(o *Origin,l Located,raw string,create bool)error{return astHistoryWrites(o,l,raw,create)}
