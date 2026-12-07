@@ -1,0 +1,45 @@
+name: AST server proof
+on:
+  push:
+    branches: [research/clickhouse-ast]
+    paths:
+      - '.github/workflows/ast-server-proof.yml'
+      - 'docs/research/ast-server-proof.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['25.5', '26.8', '26.11']
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ast-bind-report
+          run-id: '47845015693'
+          github-token: ${{ github.token }}
+          path: report
+      - name: Start target ClickHouse
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          docker pull "clickhouse/clickhouse-server:$VERSION"
+          docker image inspect "clickhouse/clickhouse-server:$VERSION" --format '{{json .RepoDigests}}'
+          docker run -d --name ast-ch "clickhouse/clickhouse-server:$VERSION"
+          for i in $(seq 1 60); do
+            if docker exec ast-ch clickhouse-client --query 'SELECT version()'; then exit 0; fi
+            sleep 1
+          done
+          docker logs ast-ch
+          exit 1
+      - name: Verify fresh and upgrade paths with two parameter sets
+        run: python3 docs/research/ast-server-proof.py report/bind-report.json
+      - name: Stop target server
+        if: always()
+        run: docker rm -f ast-ch || true
