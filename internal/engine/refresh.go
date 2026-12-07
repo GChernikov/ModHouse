@@ -64,7 +64,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	pv := &provenance{
-		e: head, scripts: scripts, origins: trace.Origins,
+		e: head, scripts: scripts, origins: trace,
 	}
 	facts, err := head.dumpFacts(ctx, proven)
 	if err != nil {
