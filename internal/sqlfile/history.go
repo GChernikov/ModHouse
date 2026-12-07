@@ -107,6 +107,8 @@ func (l Located) Source(scripts []Script) string {
 
 // Trace is what History follows through the scripts.
 type Trace struct {
+	// Err is set by the experimental AST history backend; refresh must fail closed.
+	Err error
 	// Origins are the origins of the objects that exist at the end, by name.
 	Origins map[string]*Origin
 	// Gone are the names a statement dropped, detached or renamed away and nothing
@@ -130,6 +132,7 @@ func History(scripts []Script) *Trace {
 		for _, st := range Statements(sc.Raw) {
 			if st.Section == Up {
 				h.statement(Located{Script: i, Statement: st}, sc.Raw)
+				if h.Err != nil { return h }
 			}
 		}
 	}
@@ -181,7 +184,7 @@ func (h *Trace) statement(l Located, raw string) {
 			if defines {
 				o.Altered = append(o.Altered, l)
 			}
-			o.alter(l, raw)
+			if err := historyWrites(o,l,raw,false); err != nil { h.Err=err }
 		}
 	}
 }
@@ -215,11 +218,7 @@ func (h *Trace) detach(l Located) {
 // statement writes them, and for a CREATE … AS the places of the object it copies.
 func (h *Trace) created(l Located, c Create, raw string) *Origin {
 	o := &Origin{Definition: l, Create: c, Full: !createsAs(l.Statement, c), Places: map[string]Written{}}
-	for _, p := range Places(l.Statement) {
-		if p.Address != "on_cluster" {
-			o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
-		}
-	}
+	if err := historyWrites(o,l,raw,true); err != nil { h.Err=err }
 	if !o.Full {
 		h.copies(o, asSource(l.Statement, c.End))
 	}
@@ -514,4 +513,13 @@ func bare(name string) bool {
 	return !strings.ContainsFunc(name, func(r rune) bool {
 		return r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
 	})
+}
+
+func legacyHistoryWrites(o *Origin,l Located,raw string,create bool){
+ if !create {o.alter(l,raw);return}
+	for _, p := range Places(l.Statement) {
+		if p.Address != "on_cluster" {
+			o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
+		}
+	}
 }
