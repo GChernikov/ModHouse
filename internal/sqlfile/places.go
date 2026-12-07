@@ -1,6 +1,7 @@
 package sqlfile
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,44 +22,15 @@ type Place struct {
 	Off, End int
 }
 
-// engineArgs are the arguments of engines, by position from 0, that name a resource of
-// an environment: the cluster of Distributed, the address, topic and group of Kafka, the
-// directory of FileLog, the address and credentials of a remote source. The other arguments (a database, a table,
-// a format, an expression) are the same in every environment. TestEngineArgs compares
-// the names with the syntax the server documents (system.table_engines, 26.8+).
-var engineArgs = map[string][]int{
-	"Distributed": {0},
-	"FileLog":     {0},
-	"Kafka":       {0, 1, 2},
-	"S3":          {0, 1, 2},
-	"S3Queue":     {0, 1, 2},
-	"URL":         {0},
-	"HDFS":        {0},
-	"MySQL":       {0, 3, 4},
-	"PostgreSQL":  {0, 3, 4},
-}
-
-// EngineArgs returns the positions of the arguments of an engine that name a resource
-// of an environment (engineArgs); a replicated MergeTree (Replicated…MergeTree) has its
-// Keeper path and replica name, 0 and 1.
+// EngineArgs returns positions of the engine arguments that may name an
+// environment resource, from the same catalog used by portable dump.
 func EngineArgs(engine string) []int {
-	if strings.HasPrefix(engine, "Replicated") && strings.HasSuffix(engine, "MergeTree") {
-		return []int{0, 1}
-	}
-
-	return engineArgs[engine]
+ if replicatedMergeTree(engine){return []int{0,1}}
+ return slices.Sorted(maps.Keys(engineRoles[engine]))
 }
 
-// Engines returns the engines of engineArgs, sorted.
-func Engines() []string {
-	out := make([]string, 0, len(engineArgs))
-	for e := range engineArgs {
-		out = append(out, e)
-	}
-	slices.Sort(out)
-
-	return out
-}
+// Engines returns engines with explicitly cataloged argument roles.
+func Engines() []string {return slices.Sorted(maps.Keys(engineRoles))}
 
 // sourceKeys are the keys of the SOURCE of a dictionary that name a resource of an
 // environment.
@@ -121,10 +93,10 @@ func enginePlaces(toks []Token, from, to int) []Place {
  if !ok||from+1>=to||!toks[from+1].Is("("){
 		return nil
 	}
-	positions := EngineArgs(toks[from].Value)
+	engine := toks[from].Value
 	var out []Place
 	for n, arg := range arguments(toks, from+1) {
-		if !slices.Contains(positions, n) {
+		if !engineArgumentAllowed(engine,n) {
 			continue
 		}
 		if off, end, ok := valueRange(toks, arg[0], arg[1]); ok {

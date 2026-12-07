@@ -26,7 +26,7 @@ type Role struct {
 	Kind RoleKind
 }
 
-// engineRoles name the arguments of engineArgs.
+// engineRoles is the catalog of parameterizable engine arguments and their portable-dump roles.
 var engineRoles = map[string]map[int]Role{
 	"Distributed": {0: {"CLUSTER", RoleCluster}},
 	"FileLog":     {0: {"PATH", RoleOther}},
@@ -37,6 +37,15 @@ var engineRoles = map[string]map[int]Role{
 	"HDFS":        {0: {"URI", RoleURL}},
 	"MySQL":       {0: {"HOST_PORT", RoleAddress}, 3: {"USER", RoleOther}, 4: {"PASSWORD", RoleOther}},
 	"PostgreSQL":  {0: {"HOST_PORT", RoleAddress}, 3: {"USER", RoleOther}, 4: {"PASSWORD", RoleOther}},
+}
+
+func replicatedMergeTree(engine string)bool {
+ return strings.HasPrefix(engine,"Replicated")&&strings.HasSuffix(engine,"MergeTree")
+}
+func engineArgumentAllowed(engine string,n int)bool{
+ if replicatedMergeTree(engine){return n==0||n==1}
+ _,ok:=engineRoles[engine][n]
+ return ok
 }
 
 // addressSettings are the settings of streaming engines that hold the address of their
@@ -56,7 +65,7 @@ func PlaceRole(engine, address string) Role {
 		if err != nil {
 			return Role{Name: "ENGINE_" + key}
 		}
-		if strings.HasPrefix(engine, "Replicated") && strings.HasSuffix(engine, "MergeTree") {
+		if replicatedMergeTree(engine) {
 			return Role{Name: []string{"ZOO_PATH", "REPLICA_NAME"}[min(n, 1)]}
 		}
 		if r, ok := engineRoles[engine][n]; ok {
