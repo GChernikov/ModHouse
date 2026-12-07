@@ -95,7 +95,7 @@ func (r *Runner) RunSuite(ctx context.Context, e Env, suite string, t Tests) err
 		}
 		if os.Getenv("MODHOUSE_AST_MATRIX") == "1" {
             args = []string{"test", "-tags", "integration,astresearch", "-count=1", "-timeout", "20m", "-v", "-run", "^(TestRefreshParams|TestRefreshKeepsSchemaPlaceholders)$", "./internal/engine"}
-            env = append(env, "MODHOUSE_AST_BIND="+os.Getenv("MODHOUSE_AST_BIND"))
+            env = append(env, "MODHOUSE_AST_BIND="+os.Getenv("MODHOUSE_AST_BIND"), "MODHOUSE_AST_HISTORY="+os.Getenv("MODHOUSE_AST_HISTORY"))
         } else {
             args = slices.Concat([]string{"test"}, race(), []string{"-tags", "integration", "-count=1"},
                 cover(e.Topology), only, []string{"./..."})
