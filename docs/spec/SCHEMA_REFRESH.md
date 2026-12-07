@@ -107,8 +107,8 @@ statement after it touched (no `CREATE` again, `ALTER`, `RENAME`, `EXCHANGE`), w
 canonical DDL after the scratch install equals its `schema.lock` entry, the placeholders
 of the entry expanded with the values of the refresh and formatted by this server, did
 not change only if the lock's visible placeholder bindings also match the history.
-A kept file with manually changed bindings is refused even when their expanded
-values agree. Otherwise **its file (placeholders, comments, formatting) and its lock
+A file of an untouched base definition with manually changed bindings is refused
+even when their expanded values agree, whether its lock is retained or regenerated. Otherwise **its file (placeholders, comments, formatting) and its lock
 entry are kept verbatim**. Text output: "N unchanged kept verbatim"; JSON `verbatim`. An object a
 migration touched is written from its history even when its DDL equals the lock: equal
 values of the test server hide `${M}` or `300` written where `${N}` was, the server hides

@@ -150,6 +150,14 @@ func TestRefreshFromHistory(t *testing.T) {
 	if !errors.As(err, &provenanceErr) || !strings.Contains(err.Error(), "placeholder bindings without a migration") {
 		t.Fatalf("equal-valued binding edit: %v", err)
 	}
+	// A stale or absent HEAD lock must not bypass the same binding check.
+	withoutLock := maps.Clone(bindingEdit)
+	delete(withoutLock, "m/schema.lock")
+	_, err = one(newEngine(chtest.Database(t, env), withoutLock, "q").RefreshSchemas(ctx,
+		engine.BaseFS(locked), engine.Modules("m")))
+	if !errors.As(err, &provenanceErr) || !strings.Contains(err.Error(), "placeholder bindings without a migration") {
+		t.Fatalf("equal-valued binding edit without HEAD lock: %v", err)
+	}
 	rebound, err := one(newEngine(chtest.Database(t, env), bindingEdit, "q").
 		RefreshSchemas(ctx, engine.Modules("m")))
 	if err != nil {

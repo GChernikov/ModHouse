@@ -218,9 +218,6 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			old, ok = e.unchanged(ctx, k, pv, m, sf, t.Name, canonical)
 		}
 		if ok {
-			if !pv.checkKeptBindings(m.Name, t.Name, sf) {
-				continue
-			}
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
 		} else if pv != nil {
@@ -231,7 +228,6 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			if content == "" {
 				continue // refresh reports the collected provenance problems before proof
 			}
-			pv.lost(m.Name, t.Name, sf, content)
 			f.Content, lo.DDL = []byte(content), entry
 		} else {
 			dumped, err := e.serverFile(ctx, facts, t.Name, src, cluster, nil)
@@ -243,6 +239,9 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 				return fmt.Errorf("%s: %w", t.Name, err)
 			}
 			f.Content, lo.DDL = []byte(content), entry
+		}
+		if pv != nil {
+			pv.checkFileBindings(m.Name, t.Name, sf, string(f.Content))
 		}
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo

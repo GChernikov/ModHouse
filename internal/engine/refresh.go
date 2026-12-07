@@ -377,6 +377,9 @@ func (pv *provenance) touched(name string) bool {
 
 // bindings returns only environment-dependent places of a single definition.
 func (pv *provenance) bindings(src string) map[string]string {
+	if !strings.Contains(src, "${") {
+		return nil
+	}
 	var out map[string]string
 	if sts := sqlfile.Statements(src); len(sts) > 0 {
 		for _, p := range sqlfile.Places(sts[0]) {
@@ -390,22 +393,6 @@ func (pv *provenance) bindings(src string) map[string]string {
 		}
 	}
 	return out
-}
-
-// checkKeptBindings catches edits that the expanded DDL proof cannot see,
-// including replacing a variable by a literal with the same current value.
-func (pv *provenance) checkKeptBindings(module, name string, sf *File) bool {
-	if !pv.fromSchemaFile(name) {
-		return true
-	}
-	base := pv.scripts[pv.origins[name].Definition.Script].Raw
-	head := string(sf.Content)
-	if base == head || maps.EqualFunc(pv.bindings(base), pv.bindings(head), sqlfile.SameStatements) {
-		return true
-	}
-	pv.report(module, name, nil, "schema file changed its placeholder bindings without a migration: "+
-		"write the change in a migration or revert the file")
-	return false
 }
 
 // lockBindingsMatch checks the lexical contract, not equality of expanded
@@ -427,47 +414,38 @@ func (pv *provenance) ran(sf *File) bool {
 	})
 }
 
-// lost records the places where the file sf of an object in schema/ holds a placeholder
-// that the file refresh writes (content) does not hold there, when the history did not
-// run sf as it is: the base has no schema.lock of the module (the migrations replay a
-// history from before schema/), or sf was edited after the base. Whatever path wrote the
-// file (a statement, the server, a copy), the placeholder of the author is not lost
-// silently. A file the history ran is accounted for by it: a statement after it wrote
-// the place.
-func (pv *provenance) lost(module, name string, sf *File, content string) {
+// checkFileBindings verifies the author-side contract once, regardless of how the
+// output file was selected. An untouched base definition must have exactly the
+// same bindings in HEAD. Otherwise a HEAD file not executed as-is protects each
+// of its bindings against loss, but may gain bindings from a migration.
+func (pv *provenance) checkFileBindings(module, name string, sf *File, content string) {
 	if sf == nil {
 		return
 	}
 	source := string(sf.Content)
-	// An identical file cannot lose a binding. A file without placeholder syntax
-	// cannot have one. Neither needs a scan of the install history or SQL.
+	if pv.fromSchemaFile(name) {
+		base := pv.scripts[pv.origins[name].Definition.Script].Raw
+		if base != source && !maps.EqualFunc(pv.bindings(base), pv.bindings(source), sqlfile.SameStatements) {
+			pv.report(module, name, nil, "schema file changed its placeholder bindings without a migration: "+
+				"write the change in a migration or revert the file")
+			return
+		}
+	}
 	if source == content || !strings.Contains(source, "${") || pv.ran(sf) {
 		return
 	}
-	sts := sqlfile.Statements(source)
-	if len(sts) == 0 {
+	required := pv.bindings(source)
+	if len(required) == 0 {
 		return
 	}
-	var written map[string]string
-	for _, p := range sqlfile.Places(sts[0]) {
-		text := source[p.Off:p.End]
-		if !slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) {
+	written := pv.bindings(content)
+	for _, address := range slices.Sorted(maps.Keys(required)) {
+		text := required[address]
+		if actual, ok := written[address]; ok && sqlfile.SameStatements(text, actual) {
 			continue
 		}
-		// Read the output only if the original has a binding to check.
-		if written == nil {
-			written = make(map[string]string)
-			if cs := sqlfile.Statements(content); len(cs) > 0 {
-				for _, place := range sqlfile.Places(cs[0]) {
-					written[place.Address] = content[place.Off:place.End]
-				}
-			}
-		}
-		if written[p.Address] == text {
-			continue
-		}
-		pv.report(module, name, pv.writer(name, p.Address),
-			"schema/ holds "+text+" at "+p.Address+", which the file refresh writes does not hold "+
+		pv.report(module, name, pv.writer(name, address),
+			"schema/ holds "+text+" at "+address+", which the file refresh writes does not hold "+
 				"(the migrations, replayed from a base without schema.lock, write otherwise, or the object copies "+
 				"another): refresh from the commit whose schema/ holds it (--base-ref), or write the object with a "+
 				"full CREATE with the placeholder in a migration (if you changed it, remove the file of the object)")

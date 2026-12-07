@@ -94,7 +94,7 @@ func TestLostBindings(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pv := &provenance{e: &Engine{}}
-			pv.lost("m", "t", &File{Content: []byte(prefix + tc.source)}, prefix + tc.output)
+			pv.checkFileBindings("m", "t", &File{Content: []byte(prefix + tc.source)}, prefix + tc.output)
 			if len(pv.problems) != tc.want {
 				t.Fatalf("problems: %+v, want %d", pv.problems, tc.want)
 			}
@@ -190,8 +190,14 @@ func TestUnchangedBindingContract(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
-			if got := pv.checkKeptBindings("m", "t", &File{Content: []byte(tc.source)}); got != tc.fileOK {
-				t.Fatalf("file bindings: %v, problems %+v", got, pv.problems)
+			// The same HEAD file must be checked both when kept and when
+			// regenerated from history because its old lock is stale.
+			for _, output := range []string{tc.source, scripts[0].Raw} {
+				pv.problems = nil
+				pv.checkFileBindings("m", "t", &File{Content: []byte(tc.source)}, output)
+				if got := len(pv.problems) == 0; got != tc.fileOK {
+					t.Fatalf("file bindings: %v, problems %+v", got, pv.problems)
+				}
 			}
 			if got := pv.lockBindingsMatch("t", prefix + "300", tc.lock); got != tc.lockOK {
 				t.Fatalf("lock bindings: %v", got)
