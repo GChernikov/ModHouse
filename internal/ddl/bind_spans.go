@@ -1,5 +1,3 @@
-//go:build astresearch
-
 package ddl
 
 import (
@@ -57,3 +55,5 @@ func spanBind(target string,bound map[string]string,mask bool)(string,error){
 func spanMap(v any)map[string]any{m,_:=v.(map[string]any);return m}
 func spanChild(a map[string]any,k string)map[string]any{return spanMap(a[k])}
 func spanList(v any)[]any{a,_:=v.([]any);return a}
+
+func Bind(target string,bound map[string]string,mask bool)(string,error){return spanBind(target,bound,mask)}
