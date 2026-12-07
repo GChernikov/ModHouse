@@ -41,6 +41,9 @@ type Runner struct {
 	// Redact hides the values of variables in the errors of the server
 	// (sqlfile.Redactor); nil returns them as they are.
 	Redact *sqlfile.Redactor
+    // Research-only observer. Receives the same connection, after successful
+    // execution, and the original statement text (not expanded SQL).
+    AfterStatement func(context.Context,*sql.Conn,string,int,string)error
 }
 
 // Script is a prepared SQL file.
@@ -148,6 +151,7 @@ func (r *Runner) exec(ctx context.Context, name, src, source string, section sql
 		return nil
 	}
 	shown := statements(source, section)
+    if r.AfterStatement!=nil && len(shown)!=len(stmts){return fmt.Errorf("cannot observe mismatched source and prepared statements")}
 	conn, err := r.DB.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("connection: %w", err)
@@ -175,6 +179,11 @@ func (r *Runner) exec(ctx context.Context, name, src, source string, section sql
 
 			return serr
 		}
+        if r.AfterStatement!=nil{
+            if err:=r.AfterStatement(ctx,conn,name,i+1,shown[i].text);err!=nil{
+                return errcode.Wrap("outcome_unknown",fmt.Errorf("statement executed, observer failed: %w",r.Redact.Wrap(err)))
+            }
+        }
 	}
 
 	return nil
