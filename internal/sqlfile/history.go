@@ -248,74 +248,6 @@ func (h *Trace) copies(o *Origin, src string) {
 	o.CopiesUnknown = from.CopiesUnknown
 }
 
-// alter records what the commands of an ALTER TABLE write at the places of o: MODIFY
-// SETTING and MODIFY TTL their values, RESET SETTING and REMOVE TTL the absence; a RENAME
-// COLUMN of a column its TTL names makes that TTL stale.
-func (o *Origin) alter(l Located, raw string) {
-	if o.Places == nil {
-		o.Places = map[string]Written{}
-	}
-	places := Places(l.Statement)
-	for _, c := range Commands(l.Statement) {
-		o.write(l, raw, places, c)
-		o.remove(l, c)
-	}
-}
-
-// write records the places of the command c of the ALTER at l that it writes.
-func (o *Origin) write(l Located, raw string, places []Place, c [2]int) {
-	from, to := l.Tokens[c[0]].Off, l.Tokens[c[1]-1].End
-	for _, p := range places {
-		if p.Off < from || p.End > to || p.Address == "on_cluster" {
-			continue
-		}
-		o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
-		if p.Address == "ttl" {
-			o.StaleTTL = nil
-		}
-	}
-}
-
-// remove records what the command c of the ALTER at l removes or makes stale.
-func (o *Origin) remove(l Located, c [2]int) {
-	st := l.Statement
-	switch st.Keyword(c[0]) + " " + st.Keyword(c[0]+1) {
-	case "RESET SETTING":
-		for _, e := range split(st.Tokens, c[0]+2, c[1]) {
-			if e[1]-e[0] != 1 || !st.Tokens[e[0]].IsName() {
-				continue
-			}
-			name := st.Tokens[e[0]].Value
-			delete(o.Places, "setting."+name)
-			if o.Reset == nil {
-				o.Reset = map[string]bool{}
-			}
-			o.Reset[name] = true
-		}
-	case "REMOVE TTL":
-		delete(o.Places, "ttl")
-		o.StaleTTL = nil
-	case "RENAME COLUMN":
-		if w, ok := o.Places["ttl"]; ok && names(w.Text, st, c[0]+2) {
-			o.StaleTTL = &l
-		}
-	}
-}
-
-// names reports whether the text of a TTL names the column of RENAME COLUMN [IF EXISTS]
-// col TO … whose name starts at token i of st.
-func names(ttl string, st Statement, i int) bool {
-	if st.Keyword(i) == kwIf && st.Keyword(i+1) == kwExists {
-		i += 2
-	}
-	if i >= len(st.Tokens) || !st.Tokens[i].IsName() {
-		return false
-	}
-	col := st.Tokens[i].Value
-
-	return slices.ContainsFunc(LexCode(ttl), func(t Token) bool { return t.IsName() && t.Value == col })
-}
-
 // defines reports whether an ATTACH or REPLACE writes a definition (a list of columns, an
 // engine, a query): an ATTACH of a name alone brings back what DETACH removed.
 func defines(st Statement) bool {
@@ -515,11 +447,3 @@ func bare(name string) bool {
 	})
 }
 
-func legacyHistoryWrites(o *Origin,l Located,raw string,create bool){
- if !create {o.alter(l,raw);return}
-	for _, p := range Places(l.Statement) {
-		if p.Address != "on_cluster" {
-			o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
-		}
-	}
-}
