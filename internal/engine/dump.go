@@ -199,10 +199,11 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
 		case pv != nil:
-			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, raw[t.Name], canonical, cluster, sf)
+			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, raw[t.Name], canonical, cluster)
 			if err != nil {
 				return err
 			}
+			pv.lost(m.Name, t.Name, sf, content)
 			f.Content, lo.DDL = []byte(content), entry
 		default:
 			o := e.transformOptions(t.Name, db, k.Objects, cluster)
@@ -230,10 +231,10 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 // not kept verbatim: the statement that defined it, else its DDL on the server (raw)
 // dumped with what the history adds (serverFile).
 func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFacts, module, name, raw, canonical,
-	cluster string, sf *File,
+	cluster string,
 ) (string, string, error) {
 	k := facts.k
-	content, entry, err := pv.fromHistory(ctx, k, module, name, ddl.LockDDL(canonical), cluster, sf)
+	content, entry, err := pv.fromHistory(ctx, k, module, name, ddl.LockDDL(canonical), cluster)
 	if err != nil || content != "" {
 		return content, entry, err
 	}
@@ -304,7 +305,7 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *proven
 	// An entry this run cannot compare (a variable it does not define, a text this
 	// server does not format) counts as changed: the object is then taken from the
 	// history, which proves its own result.
-	want, err := e.lockDDL(ctx, k, old.DDL)
+	want, err := e.lockDDL(ctx, k, old.DDL) // its error hides the values of the variables
 	if err != nil {
 		e.opts.logger.DebugContext(ctx, "schema.lock entry not compared", "object", name, "error", err)
 
@@ -312,7 +313,8 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *proven
 	}
 	same, err := k.Same(ctx, want, live)
 	if err != nil {
-		e.opts.logger.DebugContext(ctx, "schema.lock entry not compared", "object", name, "error", err)
+		e.opts.logger.DebugContext(ctx, "schema.lock entry not compared", "object", name, "error",
+			e.redact.Wrap(err))
 
 		return project.LockObject{}, false
 	}

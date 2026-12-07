@@ -65,7 +65,6 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 	pv := &provenance{
 		e: head, scripts: scripts, origins: trace.Origins, bound: map[string]map[string]string{},
-		baseLocked: e.baseLocked(ro.base),
 	}
 	facts, err := head.dumpFacts(ctx)
 	if err != nil {
@@ -96,24 +95,6 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 
 	return out, nil
-}
-
-// baseLocked returns the modules of the base that have a readable schema.lock; none
-// without a base.
-func (e *Engine) baseLocked(base fs.FS) map[string]bool {
-	out := make(map[string]bool)
-	if base == nil {
-		return out
-	}
-	bp, err := (&Engine{fsys: base, opts: e.opts}).Load()
-	if err != nil {
-		return out
-	}
-	for _, m := range bp.Modules {
-		out[m.Name] = m.Lock != nil && m.LockErr == nil
-	}
-
-	return out
 }
 
 // refreshModules returns the modules to refresh: those selected, else every module with
@@ -259,7 +240,16 @@ func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, r
 		}
 		for _, n := range sqlfile.Changes(st) {
 			local := n.Database == "" || n.Database == "${"+e.opts.dump.DatabaseVar+"}"
-			if owner := declared[n.Name]; local && owner != "" && !refreshed[owner] {
+			if !local {
+				// The history follows the names of the project's database: it would take
+				// the change for one of an object of that name.
+				out = append(out, fmt.Sprintf("%s:%d: %s changes %s.%s, of another database: schema refresh "+
+					"follows the objects of the project's database only; change it outside the migrations of "+
+					"modhouse", mig.Path, st.Line, st.Keyword(0), n.Database, n.Name))
+
+				continue
+			}
+			if owner := declared[n.Name]; owner != "" && !refreshed[owner] {
 				out = append(out, fmt.Sprintf("%s:%d: %s changes %s of module %s, which is not refreshed: refresh "+
 					"it too (--module %s)", mig.Path, st.Line, st.Keyword(0), n.Name, owner, owner))
 			}
@@ -357,8 +347,6 @@ type provenance struct {
 	// bound are the placeholders an object dumped from the server gets back at their
 	// places (sqlfile.Origin.Placeholders), by object.
 	bound map[string]map[string]string
-	// baseLocked are the modules whose schema.lock the base has (provenance.conflicts).
-	baseLocked map[string]bool
 }
 
 // fromSchemaFile reports whether the object is as a schema file created it: no
@@ -378,39 +366,56 @@ func (pv *provenance) touched(name string) bool {
 	return pv.origins[name] != nil && !pv.fromSchemaFile(name)
 }
 
-// conflicts records the places where the file sf of an object holds a placeholder that its
-// history writes otherwise, when the base has no schema.lock of the module: the history
-// replays migrations from before schema/ (a refresh from an empty base after a dump), and
-// the placeholders of schema/ are the author's.
-func (pv *provenance) conflicts(module, name string, sf *File, o *sqlfile.Origin) bool {
-	if sf == nil || pv.baseLocked[module] {
-		return false
+// ran reports whether the history ran the schema file sf as it is: a file of the base
+// that the scratch install created its object with, not edited since.
+func (pv *provenance) ran(sf *File) bool {
+	return slices.ContainsFunc(pv.scripts, func(sc sqlfile.Script) bool {
+		return sc.Schema && sc.Path == sf.Path && sc.Raw == string(sf.Content)
+	})
+}
+
+// lost records the places where the file sf of an object in schema/ holds a placeholder
+// that the file refresh writes (content) does not hold there, when the history did not
+// run sf as it is: the base has no schema.lock of the module (the migrations replay a
+// history from before schema/), or sf was edited after the base. Whatever path wrote the
+// file (a statement, the server, a copy), the placeholder of the author is not lost
+// silently. A file the history ran is accounted for by it: a statement after it wrote
+// the place.
+func (pv *provenance) lost(module, name string, sf *File, content string) {
+	if sf == nil || pv.ran(sf) {
+		return
 	}
 	sts := sqlfile.Statements(string(sf.Content))
 	if len(sts) == 0 {
-		return false
+		return
 	}
-	found := false
+	written := make(map[string]string)
+	if cs := sqlfile.Statements(content); len(cs) > 0 {
+		for _, p := range sqlfile.Places(cs[0]) {
+			written[p.Address] = content[p.Off:p.End]
+		}
+	}
 	for _, p := range sqlfile.Places(sts[0]) {
 		text := string(sf.Content[p.Off:p.End])
-		w, ok := o.Places[p.Address]
-		if !slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) || ok && w.Text == text {
+		if !slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) || written[p.Address] == text {
 			continue
 		}
-		l := o.Definition
-		if ok {
-			l = w.At
+		problem := ProvenanceProblem{
+			Module: module, Object: name,
+			Reason: "schema/ holds " + text + " at " + p.Address + ", which the file refresh writes does not hold " +
+				"(the migrations, replayed from a base without schema.lock, write otherwise, or the object copies " +
+				"another): refresh from the commit whose schema/ holds it (--base-ref), or write the object with a " +
+				"full CREATE with the placeholder in a migration (if you changed it, remove the file of the object)",
 		}
-		pv.problems = append(pv.problems, ProvenanceProblem{
-			Module: module, Object: name, Path: pv.scripts[l.Script].Path, Line: l.Line,
-			Reason: "schema/ holds " + text + " at " + p.Address + ", which the migrations replayed from a base " +
-				"without schema.lock write otherwise: refresh from the commit whose schema/ holds it (--base-ref), " +
-				"or write the placeholder in the migration (if you changed it, remove the file of the object)",
-		})
-		found = true
+		if o := pv.origins[name]; o != nil {
+			l := o.Definition
+			if w, ok := o.Places[p.Address]; ok {
+				l = w.At
+			}
+			problem.Path, problem.Line = pv.scripts[l.Script].Path, l.Line
+		}
+		pv.problems = append(pv.problems, problem)
 	}
-
-	return found
 }
 
 // hiddenViewArg records an object dumped from the server whose DDL shows an argument of
@@ -448,7 +453,6 @@ func (pv *provenance) hiddenViewArg(module, name string) {
 //     REPLACE TABLE, ATTACH) has no places: a placeholder in its history, or in the
 //     object it copies, is a problem.
 func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, module, name, entry, cluster string,
-	sf *File,
 ) (string, string, error) {
 	o := pv.origins[name]
 	problem := func(l sqlfile.Located, reason string) {
@@ -472,9 +476,6 @@ func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, mod
 				"placeholders refresh cannot know: write it with a full CREATE")
 		}
 
-		return "", entry, nil
-	}
-	if pv.conflicts(module, name, sf, o) {
 		return "", entry, nil
 	}
 	bound := o.Placeholders(pv.e.isVar)

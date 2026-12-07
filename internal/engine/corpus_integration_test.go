@@ -343,7 +343,7 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 
 	// 3. schema refresh from an empty base: the migrations replayed by modhouse write the
 	// objects from their statements (the placeholders of the dump that the migrations
-	// write otherwise are refused: provenance.conflicts). The same refresh again writes
+	// that a file does not hold are refused: provenance.lost). The same refresh again writes
 	// the same schema/ and schema.lock byte for byte (that a refresh from what refresh
 	// wrote keeps every file verbatim, every case of TestRefreshParams checks). The proof
 	// of each refresh and steps 4-6 check that the files give the schema of A.

@@ -99,8 +99,9 @@ func (k *Canonicalizer) Canonical(ctx context.Context, ddl string) (string, erro
 	return HideViewArgs(n, k.DB, k.Parameterized), nil
 }
 
-// LineDiff is LineDiff of two DDLs of this database formatted for a person (Format);
-// a text the server cannot format is compared as it is.
+// LineDiff is LineDiff of two DDLs of this database formatted for a person (Format),
+// the queries of their URLs shown as tags (ShowURLs); a text the server cannot format is
+// compared as it is.
 func (k *Canonicalizer) LineDiff(ctx context.Context, a, b string) string {
 	if f, err := Format(ctx, k.Conn, a); err == nil {
 		a = f
@@ -109,7 +110,7 @@ func (k *Canonicalizer) LineDiff(ctx context.Context, a, b string) string {
 		b = f
 	}
 
-	return LineDiff(a, b)
+	return LineDiff(ShowURLs(a), ShowURLs(b))
 }
 
 // Same reports whether two canonical DDLs of this database describe the same object:
@@ -151,6 +152,19 @@ func (k *Canonicalizer) HidesViewArgs(ddl string) bool {
 
 // hidden is what the server shows instead of a secret, in a literal or as all of it.
 const hidden = "[HIDDEN]"
+
+// HiddenOnly reports whether two canonical DDLs are equal only where one shows a value
+// the other hides: equal with each [HIDDEN] as any text (unhide), not as they are. Such
+// a comparison does not establish that the hidden values are equal (a password, a key,
+// one release shows, another hides).
+func HiddenOnly(a, b string) bool {
+	if a == b {
+		return false
+	}
+	x, y := unhide(a, b)
+
+	return x == y
+}
 
 // unhide returns a and b with each string literal of one that matches a literal of the
 // other with [HIDDEN] (the n-th literal of each, the two DDLs having as many) replaced by

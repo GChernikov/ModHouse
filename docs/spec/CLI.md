@@ -91,7 +91,10 @@ migration of HEAD (`migration`, [MODULE_FORMAT.md](MODULE_FORMAT.md)).
       fresh install of `schema/` does not create it;
     - with `--module`, a new migration of a module that is installed as a dependency but
       not refreshed, or a statement that changes an object of such a module: its change
-      would be in no schema file. Refresh that module too.
+      would be in no schema file. Refresh that module too;
+    - a statement that changes an object of another database (`ALTER TABLE other.t`,
+      `DROP TABLE other.t`; the database variable is the project's): the history follows
+      names and would take the change for one of the project's object of that name.
 
 **The scratch install.** Every object is installed, `external` ones included, so that
 the dump is complete. The order is C, by the references of the schema files: the locks
@@ -1026,7 +1029,12 @@ Differences exit 2. `check consistency` and `modhouse check` compare the same.
 The arguments of the calls of parameterised views are not compared, on any release:
 from 26.11 the server shows them as `'[HIDDEN]'` (`pv(n = '[HIDDEN]')`), and canonical
 DDL hides them on every release, so `pv(n = 10)` and `pv(n = 20)` are the same. A
-password is compared alike: `'[HIDDEN]'` matches any value.
+password is compared alike: `'[HIDDEN]'` matches any value. An object that matches only
+so, where one server shows a value the other hides (a URL password shown by 25.x, hidden
+by 26.10), is listed as matching with that value not compared: `matching except values
+one server hides (not compared): …`, JSON `unverified`. It is no difference. The query of
+a URL is compared, and shown as a tag in a diff (`'https://h/x?[HIDDEN:1f2e3d4c]'`):
+two different queries show different tags, no token reaches the output.
 
 ---
 

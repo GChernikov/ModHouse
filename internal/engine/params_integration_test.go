@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/envsub"
 )
 
 // paramsCase is one migration of an object with placeholders (TestRefreshParams).
@@ -220,6 +222,19 @@ func TestRefreshParams(t *testing.T) {
 			object:    "t", refused: true,
 		},
 		{
+			name:   "create as through a dropped intermediate copy",
+			schema: map[string]string{"peer": tbl("peer", "", setting("${N}"))},
+			migration: "CREATE TABLE IF NOT EXISTS mid@on AS peer;\nCREATE TABLE IF NOT EXISTS t2@on AS mid;\n" +
+				"DROP TABLE IF EXISTS mid@on SYNC",
+			object: "t2", refused: true,
+		},
+		{
+			name:      "dropped and created again as a copy of a table without placeholders",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}")), "u": tbl("u", "", setting("400"))},
+			migration: "DROP TABLE IF EXISTS t@on SYNC;\nCREATE TABLE IF NOT EXISTS t@on AS u",
+			object:    "t", want: []string{"= 400"}, unwanted: []string{"${N}"},
+		},
+		{
 			name:      "replace table as a table with a placeholder",
 			schema:    map[string]string{"t": tbl("t", "", setting("300")), "peer": tbl("peer", "", setting("${N}"))},
 			migration: "REPLACE TABLE t@on AS peer", object: "t", refused: true,
@@ -270,11 +285,71 @@ func TestRefreshParams(t *testing.T) {
 				t.Errorf("%s, want %s: %s", outcome, want, detail)
 			}
 		})
+		if env.IsCluster() || env.IsReplicated() {
+			continue // the import replays the same statements; one server is enough
+		}
+		t.Run("import/"+c.name, func(t *testing.T) {
+			t.Parallel()
+			if lost := paramsImport(t, env, c); lost != "" {
+				t.Error(lost)
+			}
+		})
 	}
 }
 
-// paramsRun runs one case and tells how it ended: ok, refused, silent (a fresh install
-// with other values differs from the upgrade with them), lock, file, unstable, error.
+// paramsImport runs a case as a takeover: the base has no module yet (no schema.lock),
+// the schema files of the case are the author's schema/, and the migrations replay
+// their CREATE (tables first) and the migration of the case. Refresh either refuses or
+// keeps every placeholder of each schema file in the file it writes of that object:
+// never a value where the author wrote a placeholder (provenance.lost). It returns what
+// was lost, "" when nothing was.
+func paramsImport(t *testing.T, env chtest.Env, c paramsCase) string {
+	t.Helper()
+	vars := engine.Vars{
+		"A": "x", "B": "x", "N": "300", "M": "300", "P": "", "PW": "secret", "CH_DB": "unused",
+		"CH_PASSWORD": "modhouse",
+	}
+	maps.Copy(vars, c.run)
+	var tables, others []string
+	head := fstest.MapFS{}
+	for _, name := range slices.Sorted(maps.Keys(c.schema)) {
+		s := env.SQL(c.schema[name])
+		head["m/schema/"+name+".sql"] = file(s + ";\n")
+		if strings.HasPrefix(s, "CREATE TABLE") {
+			tables = append(tables, s)
+		} else {
+			others = append(others, s)
+		}
+	}
+	head["m/migrations/20260101000000_init.sql"] = file(strings.Join(append(append(tables, others...), "SELECT 1"),
+		";\n") + ";\n")
+	head["m/migrations/20260102000000_case.sql"] = file(env.SQL(c.migration) + ";\n")
+	eng := testEngine(t, env, chtest.Database(t, env), head, engine.WithVars(vars),
+		engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
+	got, err := one(eng.RefreshSchemas(t.Context(), engine.BaseFS(fstest.MapFS{"m/migrations/.keep": file("")}),
+		engine.Modules("m")))
+	if err != nil {
+		return ""
+	}
+	var lost []string
+	for _, f := range got.Files {
+		schema, ok := c.schema[f.Object]
+		if !ok {
+			continue
+		}
+		for _, p := range envsub.Scan(schema) {
+			if !strings.Contains(string(f.Content), p.Text()) {
+				lost = append(lost, f.Object+" without "+p.Text()+": "+string(f.Content))
+			}
+		}
+	}
+
+	return strings.Join(lost, "; ")
+}
+
+// paramsRun runs one case and tells how it ended: ok, refused, values (a refresh with
+// other values writes otherwise), silent (a fresh install with other values differs
+// from the upgrade with them), lock, file, unstable, error.
 func paramsRun(t *testing.T, env chtest.Env, c paramsCase) (string, string) {
 	t.Helper()
 	ctx := t.Context()
@@ -305,8 +380,17 @@ func paramsRun(t *testing.T, env chtest.Env, c paramsCase) (string, string) {
 	head["m/migrations/20260102000000_case.sql"] = file(env.SQL(c.migration) + ";\n")
 	got, err := one(newEngine(chtest.Database(t, env), head, run).RefreshSchemas(ctx, engine.BaseFS(base),
 		engine.Modules("m")))
-	if err != nil {
+	// The values tell nothing: the same refresh with other values writes the same bytes,
+	// or refuses as well.
+	other, oerr := one(newEngine(chtest.Database(t, env), head, alt).RefreshSchemas(ctx, engine.BaseFS(base),
+		engine.Modules("m")))
+	switch {
+	case (err == nil) != (oerr == nil):
+		return "values", fmt.Sprintf("with the values of the refresh: %v; with others: %v", err, oerr)
+	case err != nil:
 		return "refused", err.Error()
+	case dumpText(got) != dumpText(other):
+		return "values", "other values write otherwise:\n" + dumpText(got) + "\n---\n" + dumpText(other)
 	}
 	var content string
 	for _, f := range got.Files {
@@ -391,4 +475,37 @@ func TestRefreshKeepsSchemaPlaceholders(t *testing.T) {
 		pe.Problems[0].Path != "m/migrations/20260101000000_q.sql" {
 		t.Fatalf("want a conflict at the migration, got %v", err)
 	}
+
+	// A copy (CREATE … AS) has no place to write the placeholder: the server's value would
+	// replace the one of schema/.
+	copied := fstest.MapFS{
+		"m/migrations/20260101000000_t.sql": file(env.SQL("CREATE TABLE IF NOT EXISTS src@on (id UInt64) ENGINE = "+
+			"MergeTree ORDER BY id SETTINGS parts_to_throw_insert = 300;\nCREATE TABLE IF NOT EXISTS derived@on AS src") +
+			";\n"),
+		"m/schema/src.sql": file(env.SQL("CREATE TABLE IF NOT EXISTS src@on (id UInt64) ENGINE = MergeTree ORDER BY "+
+			"id SETTINGS parts_to_throw_insert = 300") + ";\n"),
+		"m/schema/derived.sql": file(env.SQL("CREATE TABLE IF NOT EXISTS derived@on (id UInt64) ENGINE = MergeTree "+
+			"ORDER BY id SETTINGS parts_to_throw_insert = ${N}") + ";\n"),
+	}
+	eng = testEngine(t, env, chtest.Database(t, env), copied,
+		engine.WithVars(engine.Vars{"N": "300", "CH_DB": "unused"}), engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
+	_, err = one(eng.RefreshSchemas(t.Context(), engine.BaseFS(fstest.MapFS{"m/migrations/.keep": file("")}),
+		engine.Modules("m")))
+	if !errors.As(err, &pe) || len(pe.Problems) != 1 || pe.Problems[0].Object != "derived" ||
+		!strings.Contains(pe.Problems[0].Reason, "schema/ holds ${N}") {
+		t.Fatalf("want derived refused, got %v", err)
+	}
+}
+
+// dumpText is the files and the lock entries a refresh wrote, in order.
+func dumpText(d *engine.Dump) string {
+	var b strings.Builder
+	for _, f := range d.Files {
+		b.WriteString(f.Path + ":\n" + string(f.Content))
+	}
+	for _, name := range slices.Sorted(maps.Keys(d.Lock.Objects)) {
+		b.WriteString(name + ": " + d.Lock.Objects[name].DDL + "\n")
+	}
+
+	return b.String()
 }

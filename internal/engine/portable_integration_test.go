@@ -110,6 +110,11 @@ func TestPortableDump(t *testing.T) {
 		rep.Different[1].Object != "feed_q" {
 		t.Errorf("the source and the installed dump differ: %+v %v", rep, err)
 	}
+	for _, d := range rep.Different {
+		if strings.Contains(d.Diff+d.Source+d.Target, secret) {
+			t.Errorf("the diff of %s shows the token: %s", d.Object, d.Diff)
+		}
+	}
 	// schema.lock checks the address of the URL, not its secrets.
 	if err := newEngine(target, module, tvars).CheckSchemaLock(ctx); err != nil {
 		t.Errorf("the lock with the address of the target: %v", err)
@@ -185,5 +190,34 @@ func TestURLQueryCompared(t *testing.T) {
 	}
 	if err := testEngine(t, env, b, module).CheckSchemaLock(ctx); err == nil {
 		t.Errorf("the lock of dataset=orders accepts dataset=customers")
+	}
+}
+
+// TestLockErrorHidesValues: an error of the server about a schema.lock entry (a text it
+// cannot format) shows the placeholder, not the value of the variable it expanded.
+func TestLockErrorHidesValues(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("one server is enough")
+	}
+	ctx := t.Context()
+	db := chtest.Database(t, env)
+	execOK(t, db, "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id")
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	d, err := testEngine(t, env, db, fsys).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lo := d.Lock.Objects["t"]
+	lo.DDL = "CREATE TABLE t (`id` UInt64) ENGINE = MergeTree ORDER BY id SETTINGS s = '${PW}' '${PW}'"
+	d.Lock.Objects["t"] = lo
+	secret := "s3cr3t" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	err = testEngine(t, env, db, withDump(fsys, d), engine.WithVars(engine.Vars{"PW": secret})).CheckSchemaLock(ctx)
+	if err == nil {
+		t.Fatal("want an error of the server")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("the error shows the value: %v", err)
 	}
 }

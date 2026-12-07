@@ -167,7 +167,7 @@ func (r *Runner) exec(ctx context.Context, name, src, source string, section sql
 		if _, err := conn.ExecContext(r.context(ctx, name, label, i+1), s.text); err != nil {
 			serr := &StatementError{
 				At:    errcode.Place{File: name, Statement: i + 1, Line: s.line},
-				Count: len(stmts), Err: &redacted{err: err, redact: r.Redact},
+				Count: len(stmts), Err: r.Redact.Wrap(err),
 			}
 			if unknownOutcome(err) {
 				return errcode.Wrap("outcome_unknown", serr)
@@ -212,17 +212,6 @@ func (e *StatementError) Unwrap() error { return e.Err }
 
 // Place is where the statement is (errcode.PlaceOf).
 func (e *StatementError) Place() errcode.Place { return e.At }
-
-// redacted is an error of the server with the values of variables hidden in its text
-// (the server often repeats the statement); errors.Is and errors.As see the original.
-type redacted struct {
-	err    error
-	redact *sqlfile.Redactor
-}
-
-func (e *redacted) Error() string { return e.redact.Redact(e.err.Error()) }
-
-func (e *redacted) Unwrap() error { return e.err }
 
 // sourceText is the text of statement i as written in the source: a value with a ; or
 // a quote can split the substituted SQL differently, and then no statement is shown.

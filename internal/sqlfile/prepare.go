@@ -164,6 +164,26 @@ func (r *Redactor) Add(raw string, lookup envsub.Lookup) {
 	}
 }
 
+// Wrap returns err with the registered values hidden in its text (the server often
+// repeats the statement); errors.Is and errors.As see err. Nil stays nil.
+func (r *Redactor) Wrap(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	return &redacted{err: err, redact: r}
+}
+
+// redacted is an error with the values of a Redactor hidden in its text.
+type redacted struct {
+	err    error
+	redact *Redactor
+}
+
+func (e *redacted) Error() string { return e.redact.Redact(e.err.Error()) }
+
+func (e *redacted) Unwrap() error { return e.err }
+
 // Redact returns s with the registered values replaced by their placeholders, the
 // longest first.
 func (r *Redactor) Redact(s string) string {

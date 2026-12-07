@@ -571,8 +571,11 @@ placeholder):
   that is no full `CREATE` (`CREATE … AS`, `REPLACE TABLE`, `ATTACH`); a copy (`CREATE
   … AS`, `REPLACE TABLE … AS`) of an object with placeholders, also through a chain of
   copies, or of an object the history does not define (the copy has the values); a
-  placeholder of the file in `schema/` that migrations replayed from a base without
-  `schema.lock` write otherwise (the author's, after a takeover); a place the history writes a
+  placeholder of a file in `schema/` that the written file does not hold, when the
+  scratch install did not run that file as it is (a base without `schema.lock` after a
+  takeover, a file edited after the base): checked on the written file whatever wrote it
+  (`provenance.lost`; second review of PR #19: a copy went round a check of full
+  `CREATE`s only); a place the history writes a
   placeholder to that the DDL of the server does not show (another number of engine
   arguments); a `RENAME COLUMN` of a column the TTL with a placeholder names, unless a
   `MODIFY TTL` writes it again after; a file that would hold a value the server hides

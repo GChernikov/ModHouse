@@ -2047,7 +2047,12 @@ what consumers need; both depend on the contract the consumer declares).
   - **Second review of PR #19** (2026-12-07): no URL at a place reaches the formatter
     (a marker derived from its value, the literal put back after; no regex), the password
     of its userinfo hidden, its query compared (two datasets differ); a `${` the server
-    shows is not a placeholder in a portable dump.
+    shows is not a placeholder in a portable dump. A placeholder of a file of `schema/`
+    that the scratch install did not run as it is (a base without `schema.lock`, a file
+    edited after the base) must be in the file refresh writes, whatever wrote it (a
+    copy, the server): otherwise refused (`provenance.lost`, which replaces the check of
+    full CREATEs only). The matrix runs every case also as a takeover, and again with
+    other values (the same bytes, or the same refusal).
   - **Compared** (2026-12-06, [PARAMETRISATION_COMPARISON.md](research/PARAMETRISATION_COMPARISON.md)):
     of the 33 cases of `TestRefreshParams`, 13 are silently wrong on `main`, 9 on PR #16,
     none on the branch; four placeholders `main` handles in a column, a comment or a query

@@ -536,7 +536,7 @@ func newReports(inv *engine.Inventory, into string) *reports {
 		r.index[n] = i
 		r.list = append(r.list, ModuleConsistency{Name: n, Diff: &engine.DiffReport{
 			OnlySource: []string{}, OnlyTarget: []string{}, Different: []engine.DDLDiff{},
-			Fires: []engine.FiresDiff{},
+			Fires: []engine.FiresDiff{}, Unverified: []string{},
 		}})
 	}
 
@@ -578,6 +578,10 @@ func (r *reports) addDiff(diff *engine.DiffReport, owner func(string) *ModuleCon
 		m := owner(f.View)
 		m.Diff.Fires = append(m.Diff.Fires, f)
 		differs[f.View] = true
+	}
+	for _, n := range diff.Unverified {
+		m := owner(n)
+		m.Diff.Unverified = append(m.Diff.Unverified, n)
 	}
 	for n := range fresh {
 		if !differs[n] {

@@ -18,6 +18,9 @@ type DiffReport struct {
 	Different  []DDLDiff `json:"different"`
 	// Fires are the views of both databases that inserts into different tables fire.
 	Fires []FiresDiff `json:"fires"`
+	// Unverified are the matching objects whose DDL is equal only where one server shows
+	// a value the other hides (ddl.HiddenOnly): those values are not compared.
+	Unverified []string `json:"unverified"`
 }
 
 // OK reports whether the databases have the same objects with the same DDL.
@@ -33,7 +36,8 @@ type FiresDiff struct {
 	Target []string `json:"target"`
 }
 
-// DDLDiff is an object whose canonical DDL differs.
+// DDLDiff is an object whose canonical DDL differs, as shown to a person: the queries of
+// its URLs are tags (ddl.ShowURLs).
 type DDLDiff struct {
 	Object string `json:"object"`
 	Source string `json:"source"`
@@ -50,7 +54,35 @@ func compareDDL(ctx context.Context, k *ddl.Canonicalizer, object, source, targe
 		return nil, err //nolint:wrapcheck // the caller names the object
 	}
 
-	return &DDLDiff{Object: object, Source: source, Target: target, Diff: k.LineDiff(ctx, source, target)}, nil
+	return &DDLDiff{
+		Object: object, Source: ddl.ShowURLs(source), Target: ddl.ShowURLs(target),
+		Diff: k.LineDiff(ctx, source, target),
+	}, nil
+}
+
+// compare records an object of both databases: matching (unverified when equal only
+// through a value one hides), or different.
+func (r *DiffReport) compare(ctx context.Context, k *ddl.Canonicalizer, name, source, target string) error {
+	if source == target {
+		r.Matching++
+
+		return nil
+	}
+	d, err := compareDDL(ctx, k, name, source, target)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if d != nil {
+		r.Different = append(r.Different, *d)
+
+		return nil
+	}
+	r.Matching++
+	if ddl.HiddenOnly(source, target) {
+		r.Unverified = append(r.Unverified, name)
+	}
+
+	return nil
 }
 
 // Diff compares the canonical DDL (docs/spec/TESTS_FORMAT.md) of all objects of the
@@ -69,26 +101,20 @@ func Diff(ctx context.Context, source, target *sql.DB) (*DiffReport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("target: %w", err)
 	}
-	rep := &DiffReport{OnlySource: []string{}, OnlyTarget: []string{}, Different: []DDLDiff{}, Fires: []FiresDiff{}}
+	rep := &DiffReport{
+		OnlySource: []string{}, OnlyTarget: []string{}, Different: []DDLDiff{}, Fires: []FiresDiff{},
+		Unverified: []string{},
+	}
 	names := slices.Sorted(maps.Keys(src))
 	for _, n := range names {
 		t, ok := tgt[n]
 		switch {
 		case !ok:
 			rep.OnlySource = append(rep.OnlySource, n)
-		case t != src[n]:
-			d, err := compareDDL(ctx, k, n, src[n], t)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", n, err)
-			}
-			if d == nil {
-				rep.Matching++
-
-				continue
-			}
-			rep.Different = append(rep.Different, *d)
 		default:
-			rep.Matching++
+			if err := rep.compare(ctx, k, n, src[n], t); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, n := range slices.Sorted(maps.Keys(tgt)) {

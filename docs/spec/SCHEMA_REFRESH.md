@@ -176,6 +176,10 @@ in the file and in the lock entry.
 
 ### Placeholders by place
 
+**In short:** the placeholders of the previous `schema/` are carried to the new files by
+their place; a new migration may replace one (a full `CREATE`, `MODIFY SETTING`,
+`MODIFY TTL`); what refresh cannot carry honestly is refused, and nothing is written.
+
 A placeholder stands only in a place of its object
 ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand)):
 the value of a named setting, the TTL of a table, an argument of the engine that names
@@ -211,11 +215,14 @@ statement; what to do: [If schema refresh refuses](../guides/MIGRATION_PLAYBOOK.
   `REPLACE TABLE`, `ATTACH` with a definition); a copy (`CREATE … AS other`, `REPLACE
   TABLE … AS other`) of an object with placeholders, also through another copy, or of an
   object the history does not define: the copy has the values;
-- a placeholder of the file in `schema/` at a place the migrations write otherwise,
-  when the base has no `schema.lock` of the module: the migrations replay a history from
-  before `schema/` (a refresh from an empty base after a dump), and the placeholder is
-  the author's. Refresh from the commit whose `schema/` holds it (`--base-ref`), or write
-  the placeholder in the migration;
+- a placeholder of the file in `schema/` that the file refresh writes does not hold at
+  its place, whatever wrote the file (a statement, the server, a copy), when the scratch
+  install did not run that file as it is: the base has no `schema.lock` of the module
+  (the migrations replay a history from before `schema/`, as after a takeover), or the
+  file was edited after the base. The placeholder is the author's. Refresh from the
+  commit whose `schema/` holds it (`--base-ref`), or write the object with a full
+  `CREATE` with the placeholder in a migration. A file the install ran is accounted for
+  by the history: a migration after it may replace the placeholder;
 - a place the history writes a placeholder to that the DDL of the server does not show,
   e.g. another number of engine arguments;
 - a `RENAME COLUMN` of a column the TTL with a placeholder names, unless a `MODIFY TTL`

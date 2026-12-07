@@ -84,3 +84,33 @@ func maskPassword(url string) string {
 
 	return url[:start+colon+1] + hidden + url[start+at:]
 }
+
+// ShowURLs returns ddl as modhouse shows it to a person (a diff, its Source and Target):
+// the query of each URL at a place (sqlfile.URLPlaces) written [HIDDEN:tag], tag derived
+// from the query with the key of the process. A token in a query reaches no terminal and
+// no log of a CI; two queries that differ still show different tags.
+func ShowURLs(ddl string) string {
+	sts := sqlfile.Statements(ddl)
+	if len(sts) != 1 {
+		return ddl
+	}
+	var edits []edit
+	for _, p := range sqlfile.URLPlaces(sts[0]) {
+		v := ddl[p.Off:p.End]
+		if !strings.HasPrefix(v, "'") {
+			continue
+		}
+		url := sqlfile.Unquote(v)
+		q := strings.IndexByte(url, '?')
+		if q < 0 {
+			continue
+		}
+		mac := hmac.New(sha256.New, urlKey)
+		mac.Write([]byte(url[q:]))
+		shown := url[:q+1] + "[HIDDEN:" + hex.EncodeToString(mac.Sum(nil))[:8] + "]"
+		edits = append(edits, edit{p.Off, p.End, sqlfile.QuoteString(shown)})
+	}
+	slices.SortFunc(edits, func(a, b edit) int { return a.off - b.off })
+
+	return apply(ddl, edits)
+}

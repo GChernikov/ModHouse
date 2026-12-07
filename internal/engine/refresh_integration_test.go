@@ -221,6 +221,15 @@ func TestRefreshFromHistory(t *testing.T) {
 		!strings.HasPrefix(ue.Problems[1], "m/migrations/20260106000000_c.sql:2: ${GROUP_PREFIX} stands where") {
 		t.Fatalf("want an UnmodeledError of two placeholders, got %v", err)
 	}
+	// 4c. A statement on an object of another database: the history follows names, it
+	// would take the change for one of c; refused before anything is installed.
+	foreign := maps.Clone(refreshed)
+	foreign["m/migrations/20260106000000_c.sql"] = f("ALTER TABLE elsewhere.c MODIFY SETTING min_bytes_for_wide_part = ${N}")
+	_, err = one(newEngine(chtest.Database(t, env), foreign, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
+		engine.Modules("m")))
+	if !errors.As(err, &ue) || len(ue.Problems) != 1 || !strings.Contains(ue.Problems[0], "elsewhere.c, of another database") {
+		t.Fatalf("want an UnmodeledError of another database, got %v", err)
+	}
 	rep, err := newEngine(nil, misplaced, "").Lint(ctx, engine.BaseFS(refreshed))
 	if err != nil {
 		t.Fatal(err)

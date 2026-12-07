@@ -816,3 +816,19 @@ func TestHideURLs(t *testing.T) {
 		t.Errorf("markers: query %v, password %v", a == b, c == d)
 	}
 }
+
+// TestHiddenOnly: two DDLs equal only where one shows a value the other hides; equal
+// texts, and texts that differ elsewhere, are not.
+func TestHiddenOnly(t *testing.T) {
+	a := "CREATE TABLE u (`id` UInt64) ENGINE = URL('http://u:[HIDDEN]@h/x', 'CSV')"
+	for b, want := range map[string]bool{
+		a: false,
+		"CREATE TABLE u (`id` UInt64) ENGINE = URL('http://u:pw@h/x', 'CSV')": true,
+		"CREATE TABLE u (`id` UInt64) ENGINE = URL('http://u:pw@h/y', 'CSV')": false,
+		"CREATE TABLE u (`id` UInt32) ENGINE = URL('http://u:pw@h/x', 'CSV')": false,
+	} {
+		if got := HiddenOnly(a, b); got != want {
+			t.Errorf("HiddenOnly(%s) = %v, want %v", b, got, want)
+		}
+	}
+}
