@@ -1,0 +1,98 @@
+name: AST canonical comparison
+on:
+  push:
+    branches: [research/ast-canonical]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['25.5', '26.8', '26.11']
+    env:
+      VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Require successful expanded parser build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 25m gh run watch 47857556999 --repo GChernikov/ModHouse --exit-status --interval 15
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-ranges-experiment
+          run-id: '47857556999'
+          github-token: ${{ github.token }}
+          path: /tmp/source-ranges
+      - name: Install Binaryen and convert tested patched WASM
+        run: |
+          archive=binaryen-version_133-x86_64-linux.tar.gz
+          base=https://github.com/WebAssembly/binaryen/releases/download/version_133
+          curl --fail --location --retry 3 -o "$archive" "$base/$archive"
+          curl --fail --location --retry 3 -o "$archive.sha256" "$base/$archive.sha256"
+          expected="$(awk 'NR==1 {print $1}' "$archive.sha256")"
+          printf '%s  %s\n' "$expected" "$archive" | sha256sum -c -
+          tar -xzf "$archive"
+          original="$(find /tmp/source-ranges -name parser.wasm -type f)"
+          test -f "$original"
+          sha256sum "$original"
+          binaryen-version_133/bin/wasm-opt "$original" --enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-exception-handling --emit-exnref -o internal/chast/parser.wasm
+          sha256sum internal/chast/parser.wasm
+      - name: Prepare isolated build
+        run: |
+          go mod edit -require=github.com/tetratelabs/wazero@v1.12.0
+          go mod download github.com/tetratelabs/wazero
+          git ls-files '*.go' | xargs gofmt -w
+          CGO_ENABLED=0 go build -mod=mod -tags astresearch -ldflags '-s -w' -o /tmp/mh-ast ./cmd/modhouse
+          stat -c '%n %s bytes' /tmp/mh-ast
+      - name: Measure all tracked non-test Go source
+        run: |
+          git fetch --no-tags origin 3e5ae8c9dda88621a0a1f97053da4cf1838579e0
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          base='3e5ae8c9dda88621a0a1f97053da4cf1838579e0'
+          def files(ref):
+              args=['git','ls-tree','-r','--name-only',ref] if ref else ['git','ls-files']
+              return {p for p in subprocess.check_output(args,text=True).splitlines() if p.endswith('.go') and not p.endswith('_test.go') and p.startswith(('internal/','cmd/'))}
+          def count(ref,p):
+              data=subprocess.check_output(['git','show',f'{ref}:{p}']) if ref else Path(p).read_bytes()
+              return len(subprocess.check_output(['gofmt'],input=data).splitlines())
+          old,new=files(base),files(None)
+          a={p:count(base,p) for p in old}
+          b={p:count(None,p) for p in new}
+          for p in sorted(old|new):
+              if a.get(p,0)!=b.get(p,0):
+                  print(p,a.get(p,0),b.get(p,0),b.get(p,0)-a.get(p,0),sep=' | ')
+          print('TOTAL',sum(a.values()),sum(b.values()),sum(b.values())-sum(a.values()),sep=' | ')
+          PY
+      - name: Find remaining lexical consumers
+        run: git grep -nE '(Places\(|NamedCollection\(|SourceType\(|Misplaced\()' -- '*.go' ':!*_test.go'
+      - name: Full unit suite
+        id: lintunit
+        continue-on-error: true
+        run: go test -tags astresearch ./... -count=1
+      - name: Start repository test environment
+        run: make up CH_VERSION="$VERSION" TOPOLOGY=single
+      - name: Run full integration suite
+        run: |
+          set -o pipefail
+          go run ./internal/ci test -version "$VERSION" -topology single -suite integration -race=false 2>&1 | tee ast-regression.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ast-canonical-regression-${{ matrix.version }}
+          path: ast-regression.log
+      - name: Propagate AST unit failures
+        if: always() && steps.lintunit.outcome == 'failure'
+        run: exit 1
+      - name: Stop environment
+        if: always()
+        run: make down CH_VERSION="$VERSION" TOPOLOGY=single
