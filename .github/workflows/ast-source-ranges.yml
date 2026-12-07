@@ -1,7 +1,7 @@
 name: AST source range research
 on:
   push:
-    branches: [research/ast-pr19]
+    branches: [research/ast-spans]
     paths:
       - '.github/workflows/ast-source-ranges.yml'
       - 'docs/research/source-ranges/**'
