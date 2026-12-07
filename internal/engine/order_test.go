@@ -283,3 +283,44 @@ func BenchmarkTopo(b *testing.B) {
 		})
 	}
 }
+
+// Closure traverses reverse edges, handles cycles and multiple seeds, and does
+// not cross the boundary of the selected modules.
+func TestDependentClosure(t *testing.T) {
+	nodes := map[string]*object{
+		"a": {name: "a", after: []string{"c"}},
+		"b": {name: "b", after: []string{"a"}},
+		"c": {name: "c", after: []string{"b", "x"}},
+		"d": {name: "d", after: []string{"c"}},
+		"x": {name: "x", after: []string{"outside"}},
+		"z": {name: "z", after: []string{"x"}},
+	}
+	want := map[string]int{"a": 1, "x": 1, "b": 2, "c": 2, "d": 3, "z": 2}
+	if got := dependentClosure(nodes, nil, []string{"a", "x", "a", "outside"}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("closure %+v, want %+v", got, want)
+	}
+	selected := map[string]bool{"a": true, "b": true, "c": true, "d": true, "z": true}
+	want = map[string]int{"a": 1, "b": 2, "c": 3, "d": 4}
+	if got := dependentClosure(nodes, selected, []string{"a", "x"}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("selected closure %+v, want %+v", got, want)
+	}
+}
+
+func TestSkipReasonShortestPath(t *testing.T) {
+	nodes := map[string]*object{
+		"a": {name: "a", tags: []string{"external"}},
+		"b": {name: "b", tags: []string{"external"}},
+		"c": {name: "c", after: []string{"a", "b"}},
+		"d": {name: "d", after: []string{"c", "b"}},
+	}
+	r := &run{ro: newRunOptions([]RunOption{SkipTags("external")})}
+	r.skip(&objectSet{byName: nodes})
+	for n, want := range map[string]string{
+		"a": "tag external", "b": "tag external",
+		"c": "references skipped a", "d": "references skipped b",
+	} {
+		if got := nodes[n].skipped; got != want {
+			t.Errorf("%s: %q, want %q", n, got, want)
+		}
+	}
+}

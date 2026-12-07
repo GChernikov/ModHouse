@@ -159,30 +159,72 @@ func (r *run) skip(set *objectSet) {
 	if len(r.ro.skipTags) == 0 {
 		return
 	}
+	var seeds []string
 	for _, o := range set.byName {
 		for _, t := range o.tags {
 			if slices.Contains(r.ro.skipTags, t) {
 				o.skipped = "tag " + t
-
+				seeds = append(seeds, o.name)
 				break
 			}
 		}
 	}
-	for changed := true; changed; {
-		changed = false
-		for _, o := range set.byName {
-			if o.skipped != "" {
-				continue
-			}
-			for _, to := range o.after {
-				if set.byName[to].skipped != "" {
-					o.skipped, changed = "references skipped "+to, true
-
-					break
-				}
+	depth := dependentClosure(set.byName, nil, seeds)
+	for name, d := range depth {
+		if d == 1 {
+			continue // preserve the explicit tag reason
+		}
+		o := set.byName[name]
+		// A shortest path to an explicitly skipped object always has a
+		// predecessor at depth d-1. The first such dependency gives a stable
+		// reason, independent of map and queue iteration order.
+		for _, to := range o.after {
+			if depth[to] == d-1 {
+				o.skipped = "references skipped " + to
+				break
 			}
 		}
 	}
+}
+
+// dependentClosure follows reverse dependencies from seeds within selected (nil:
+// all objects). Each reached object has distance from the nearest seed plus one;
+// zero denotes an unreached object. Every vertex and edge is visited at most a
+// constant number of times, even in the presence of cycles.
+func dependentClosure(nodes map[string]*object, selected map[string]bool, seeds []string) map[string]int {
+	depth := make(map[string]int, len(seeds))
+	if len(seeds) == 0 {
+		return depth
+	}
+	in := func(name string) bool { return nodes[name] != nil && (selected == nil || selected[name]) }
+	reverse := make(map[string][]string)
+	for name, o := range nodes {
+		if !in(name) {
+			continue
+		}
+		for _, to := range o.after {
+			if in(to) {
+				reverse[to] = append(reverse[to], name)
+			}
+		}
+	}
+	var queue []string
+	for _, name := range seeds {
+		if in(name) && depth[name] == 0 {
+			depth[name] = 1
+			queue = append(queue, name)
+		}
+	}
+	for i := 0; i < len(queue); i++ {
+		name := queue[i]
+		for _, next := range reverse[name] {
+			if depth[next] == 0 {
+				depth[next] = depth[name] + 1
+				queue = append(queue, next)
+			}
+		}
+	}
+	return depth
 }
 
 // moduleObjects returns the objects of a module not skipped by tag, in file order.
@@ -234,25 +276,18 @@ func (r *run) bootstrapOrder(modules []string) (map[string][]*object, []*object,
 			in[o.name] = true
 		}
 	}
-	tail := make(map[string]bool)
+	var seeds []string
 	for n := range in {
 		if set.byName[n].class.Class == ddl.Initiator {
-			tail[n] = true
+			seeds = append(seeds, n)
 		}
 	}
-	for changed := true; changed; {
-		changed = false
-		for n := range in {
-			if !tail[n] && slices.ContainsFunc(set.byName[n].after, func(to string) bool { return tail[to] }) {
-				tail[n], changed = true, true
-			}
-		}
-	}
+	tail := dependentClosure(set.byName, in, seeds)
 	body := make(map[string][]*object, len(modules))
 	for _, m := range modules {
 		var nodes []*object
 		for _, o := range set.byModule[m] {
-			if !tail[o.name] {
+			if tail[o.name] == 0 {
 				nodes = append(nodes, o)
 			}
 		}
