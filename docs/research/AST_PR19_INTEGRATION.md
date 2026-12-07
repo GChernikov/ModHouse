@@ -45,3 +45,24 @@ cross-platform CI. No production dependency change or release is proposed.
 The AST API's unsupported Field CustomType and inline INSERT cases remain
 known upstream issues. The runtime artifact is pinned by checksum but CI
 artifact retention is not a release distribution strategy.
+
+## First integration results
+
+Run 47848526334: legacy 78/78 TestRefreshParams subtests; render 77/78.
+TestRefreshKeepsSchemaPlaceholders passed in both jobs. The sole render
+failure was the author-spelling assertion in
+alter_ttl:a_rename_of_its_column,_the_TTL_written_again:
+`d2 + INTERVAL ${N} DAY` became `d2 + toIntervalDay(${N})`.
+The prior schema and lock checks in that test succeeded. No test is relaxed.
+
+Stripped Linux amd64 CLI: baseline 13,914,274 bytes, AST 18,296,994 bytes
+(+4,382,720 bytes, +31.5%). This is measured total binary overhead, not
+just the WASM payload.
+
+Follow-up 2cc893d: replace whole AST slot with a unique temporary literal,
+render, splice the original author text at the unique marker, and verify the
+reparsed marked SQL equals the independently constructed intended AST.
+The marker is only used in parser/formatter output; never executed. This
+preserves the binding's full source spelling without needing parser offsets.
+It does not preserve all unrelated source formatting or replace History.
+Run 47850009744 validates the unchanged tests; results pending at writing.
