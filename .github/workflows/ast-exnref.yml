@@ -36,7 +36,7 @@ jobs:
         run: |
           wasm-opt --version
           mkdir -p converted
-          wasm-opt original/parser.wasm --enable-exception-handling --emit-exnref -o converted/parser.wasm
+          wasm-opt original/parser.wasm --enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-exception-handling --emit-exnref -o converted/parser.wasm
           sha256sum original/parser.wasm converted/parser.wasm
           wc -c original/parser.wasm converted/parser.wasm
       - uses: actions/upload-artifact@v4
