@@ -71,7 +71,8 @@ func (d *Dump) liveFile(ctx context.Context, k *ddl.Canonicalizer, t ddl.Table, 
 // variables into its file content and its lock entry, and records them.
 func (p *PortableDump) take(ctx context.Context, k *ddl.Canonicalizer, t ddl.Table, content, entry string,
 ) (string, string, error) {
-	found := ddl.PortableOf(t.Name, t.Engine, content, p.dbVar)
+	found, err := ddl.PortableOfChecked(t.Name, t.Engine, content, p.dbVar)
+	if err != nil { return "", "", err }
 	bound := make(map[string]string, len(found.Places))
 	for _, pl := range found.Places {
 		name := p.name(t.Name, pl.Role)
@@ -84,7 +85,7 @@ func (p *PortableDump) take(ctx context.Context, k *ddl.Canonicalizer, t ddl.Tab
 	if found.Unclassified {
 		p.Unclassified = append(p.Unclassified, Unclassified{Object: t.Name, Engine: t.Engine})
 	}
-	content, err := ddl.Bind(content, bound, false)
+	content, err = ddl.Bind(content, bound, false)
 	if err != nil {
 		return "", "", err
 	}
