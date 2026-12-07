@@ -303,26 +303,22 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *proven
 // dumpObjects selects the objects of the module.
 func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, ro *runOptions) (map[string]bool, error) {
 	patterns := ro.objects
-	all := &run{e: e, p: p} // no skipped tags: every object
-	own := make(map[string]bool)
-	for _, n := range all.declaredNames(m) {
-		own[n] = true
-	}
-	declared := make(map[string]bool)
-	for _, other := range p.Modules {
-		if other.Name == m.Name {
-			continue
-		}
-		for _, n := range all.declaredNames(other) {
-			declared[n] = true
+	// Selection needs only declarations, not the install graph, classes or
+	// execution plan. Use the same CREATE recognition and first owner as install.
+	declared := make(map[string]string)
+	for _, mod := range p.Modules {
+		for _, f := range mod.Schema {
+			if c, _, ok := e.firstCreate(f); ok && declared[c.Name] == "" {
+				declared[c.Name] = mod.Name
+			}
 		}
 	}
 	keep := make(map[string]bool)
 	for _, t := range tables {
 		switch {
-		case declared[t.Name], DefaultStateTables().Has(t.Name):
+		case declared[t.Name] != "" && declared[t.Name] != m.Name, DefaultStateTables().Has(t.Name):
 			continue
-		case !own[t.Name] && ro.owners[t.Name] != "" && ro.owners[t.Name] != m.Name:
+		case declared[t.Name] == "" && ro.owners[t.Name] != "" && ro.owners[t.Name] != m.Name:
 			continue // created by another module (Owners)
 		case m.Prefix != "" && !strings.HasPrefix(t.Name, m.Prefix):
 			continue

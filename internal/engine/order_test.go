@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
 )
 
@@ -322,5 +323,30 @@ func TestSkipReasonShortestPath(t *testing.T) {
 		if got := nodes[n].skipped; got != want {
 			t.Errorf("%s: %q, want %q", n, got, want)
 		}
+	}
+}
+
+// Dump selection uses declarations and migration ownership, not the install
+// plan. In particular, a declared object wins over recorded migration ownership.
+func TestDumpSelectionWithoutInstallGraph(t *testing.T) {
+	r := orderRun(t, orderFS())
+	tables := []ddl.Table{{Name: "raw"}, {Name: "agg"}, {Name: "new_core"}, {Name: "new_reports"}, {Name: "unowned"}}
+	ro := runOptions{owners: map[string]string{"raw": "reports", "new_core": "core", "new_reports": "reports"}}
+	got, err := r.e.dumpObjects(r.p, r.p.Module("core"), tables, &ro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"raw": true, "new_core": true, "unowned": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("selection %+v, want %+v", got, want)
+	}
+	ro.objects = []string{"new_*"}
+	got, err = r.e.dumpObjects(r.p, r.p.Module("core"), tables, &ro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = map[string]bool{"raw": false, "new_core": true, "unowned": false}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("pattern selection %+v, want %+v", got, want)
 	}
 }

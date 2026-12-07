@@ -90,7 +90,7 @@ func (r *run) objects() *objectSet {
 // schema.lock entry, or from the file (the tables an MV reads are those it may fire
 // on).
 func (r *run) newObject(m *Module, f *File, db string) (*object, ddl.Locked, bool) {
-	c, text, ok := r.firstCreate(f)
+	c, text, ok := r.e.firstCreate(f)
 	if !ok {
 		return nil, ddl.Locked{}, false
 	}
@@ -116,9 +116,9 @@ func (r *run) newObject(m *Module, f *File, db string) (*object, ddl.Locked, boo
 
 // firstCreate returns the first CREATE of a schema file and the file with its variables
 // expanded (the raw file when a variable is undefined: lint reports it).
-func (r *run) firstCreate(f *File) (sqlfile.Create, string, bool) {
+func (e *Engine) firstCreate(f *File) (sqlfile.Create, string, bool) {
 	text := string(f.Content)
-	if expanded, err := sqlfile.Expand(text, r.e.lookup()); err == nil {
+	if expanded, err := sqlfile.Expand(text, e.lookup()); err == nil {
 		text = expanded
 	}
 	for _, st := range sqlfile.Statements(text) {
