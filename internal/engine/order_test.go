@@ -11,6 +11,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // orderFS is a project of two modules with schema.lock: core reads a Kafka topic into
@@ -387,5 +388,31 @@ func TestLockOrderMatchesBootstrap(t *testing.T) {
 	}
 	if _, err := lockOrder(r.p, dumps); err == nil {
 		t.Fatal("a backward cross-module edge must fail the order proof")
+	}
+}
+
+// Preflight and history see the same executed plan: skipped files and recorded
+// migrations are absent; source text is retained only for history.
+func TestPlanHistory(t *testing.T) {
+	p := &Plan{Modules: []*ModulePlan{
+		{Name: "a", Schema: []*FilePlan{
+			{Module: "a", Path: "a.sql", Source: "raw a", SQL: "expanded a"},
+			{Module: "a", Path: "skip.sql", Skipped: true},
+		}, Migrations: []*MigrationPlan{{Path: "record.sql", Step: StepRecord}}},
+		{Name: "b", Migrations: []*MigrationPlan{{Path: "b.sql", Step: StepExecute, Source: "raw b", SQL: "expanded b"}}},
+	}, Tail: &TailPlan{Objects: []*FilePlan{{Module: "a", Path: "tail.sql", Source: "raw tail", SQL: "expanded tail"}}}}
+	history := []sqlfile.Script{{Path: "base.sql"}}
+	p.appendHistory(&history)
+	want := []sqlfile.Script{
+		{Path: "base.sql"},
+		{Module: "a", Path: "a.sql", Raw: "raw a", Schema: true},
+		{Module: "b", Path: "b.sql", Raw: "raw b"},
+		{Module: "a", Path: "tail.sql", Raw: "raw tail", Schema: true},
+	}
+	if !reflect.DeepEqual(history, want) {
+		t.Fatalf("history %+v, want %+v", history, want)
+	}
+	if got := p.scripts(); !reflect.DeepEqual(got, []script{{"expanded a", sqlfile.Up}, {"expanded b", sqlfile.Up}, {"expanded tail", sqlfile.Up}}) {
+		t.Fatalf("preflight %+v", got)
 	}
 }

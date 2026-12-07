@@ -56,11 +56,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 	owners := make(map[string]string)
 	var scripts []sqlfile.Script
-	if err := e.InstallScratch(ctx, BaseFS(ro.base), Modules(modules...), Owners(owners),
-		recordHistory(&scripts), oneByOne()); err != nil {
-		return nil, err
-	}
-	head, err := e.ForScratch(ctx)
+	head, err := e.installScratch(ctx, &scripts, BaseFS(ro.base), Modules(modules...), Owners(owners))
 	if err != nil {
 		return nil, err
 	}
