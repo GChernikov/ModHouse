@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/ast-range-only.yml'
       - 'internal/sqlfile/places_ast.go'
+      - 'internal/sqlfile/inspect_ast.go'
+      - 'internal/ddl/portable*.go'
+      - 'internal/engine/portable.go'
       - 'internal/chast/**'
       - 'internal/ddl/bind*.go'
       - 'internal/sqlfile/history*.go'
@@ -28,6 +31,7 @@ jobs:
             history: '1'
     env:
       MODHOUSE_AST_MATRIX: '1'
+      MODHOUSE_AST_CONSUMERS: '1'
       MODHOUSE_AST_SPANS: '1'
       MODHOUSE_AST_BIND: ${{ matrix.bind }}
       MODHOUSE_AST_HISTORY: ${{ matrix.history }}
@@ -64,7 +68,7 @@ jobs:
         run: |
           go mod edit -require=github.com/tetratelabs/wazero@v1.12.0
           go mod download github.com/tetratelabs/wazero
-          gofmt -w internal/chast/runtime.go internal/ddl/bind_spans.go internal/ddl/bind_default.go internal/ddl/bind_experiment.go internal/ci/suites.go internal/sqlfile/history*.go internal/sqlfile/places_ast.go internal/engine/refresh.go
+          gofmt -w internal/chast/runtime.go internal/ddl/bind_spans.go internal/ddl/bind_default.go internal/ddl/bind_experiment.go internal/ci/suites.go internal/sqlfile/history*.go internal/sqlfile/places_ast.go internal/sqlfile/inspect_ast.go internal/ddl/portable*.go internal/engine/portable.go internal/engine/refresh.go
           CGO_ENABLED=0 go build -mod=mod -ldflags '-s -w' -o /tmp/mh-baseline ./cmd/modhouse
           CGO_ENABLED=0 go build -mod=mod -tags astresearch -ldflags '-s -w' -o /tmp/mh-ast ./cmd/modhouse
           stat -c '%n %s bytes' /tmp/mh-baseline /tmp/mh-ast
@@ -76,7 +80,7 @@ jobs:
           from pathlib import Path
           baseline = '3e5ae8c9dda88621a0a1f97053da4cf1838579e0'
           hybrid = '90a4b1aea4932c64d4f2cd059559662b2d2bba42'
-          core = ['internal/sqlfile/places.go','internal/sqlfile/history.go','internal/ddl/bind.go','internal/chast/runtime.go','internal/sqlfile/history_ast.go','internal/sqlfile/places_ast.go','internal/ddl/bind_ast.go','internal/ddl/bind_spans.go','internal/ddl/bind_default.go','internal/ddl/bind_experiment.go','internal/sqlfile/history_default.go']
+          core = ['internal/sqlfile/places.go','internal/sqlfile/history.go','internal/ddl/bind.go','internal/chast/runtime.go','internal/sqlfile/history_ast.go','internal/sqlfile/places_ast.go','internal/sqlfile/inspect_ast.go','internal/ddl/portable.go','internal/ddl/portable_ast.go','internal/ddl/portable_default.go','internal/engine/portable.go','internal/ddl/bind_ast.go','internal/ddl/bind_spans.go','internal/ddl/bind_default.go','internal/ddl/bind_experiment.go','internal/sqlfile/history_default.go']
           def count(ref,p):
               if ref:
                   r=subprocess.run(['git','show',f'{ref}:{p}'],capture_output=True)
