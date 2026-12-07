@@ -70,6 +70,9 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
+	if err := facts.captureHistory(ctx, head); err != nil {
+		return nil, err
+	}
 	dumpOpts := runOptions{owners: owners}
 	out := make([]*Dump, 0, len(modules))
 	for _, name := range modules {
@@ -86,7 +89,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if len(pv.problems) > 0 {
 		return nil, &ProvenanceError{Problems: pv.problems}
 	}
-	if err := head.proveWritten(ctx, p, out); err != nil {
+	if err := head.proveWritten(ctx, p, out, facts); err != nil {
 		return nil, err
 	}
 	if err := head.proveOrder(ctx, out); err != nil {
