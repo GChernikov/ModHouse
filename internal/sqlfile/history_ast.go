@@ -26,11 +26,14 @@ func newHistorySource(l Located,raw string)historySource{
    }
    continue
   }
+  // A bare template before a qualified object name must stand for an
+  // identifier, not a numeric literal (e.g. the configured database variable).
+  qualified:=n>0&&i+n+1<len(l.Tokens)&&l.Tokens[i+n].Is(".")&&l.Tokens[i+n+1].IsName()
   if n>0{end=l.Tokens[i+n-1].End;i+=n-1}
   var marker string
   for{
    serial++
-   if quoted{marker=fmt.Sprintf("mh_history_slot_%d",serial)}else{marker=fmt.Sprintf("%d",int64(9139000000000000)+int64(serial))}
+   if quoted||qualified{marker=fmt.Sprintf("mh_history_slot_%d",serial)}else{marker=fmt.Sprintf("%d",int64(9139000000000000)+int64(serial))}
    if !strings.Contains(raw,marker){break}
   }
   replacement:=marker
