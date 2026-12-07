@@ -2,6 +2,8 @@ package sqlfile
 
 import "strings"
 
+const kwTTL = "TTL"
+
 // Setting is one entry `name = value` of a SETTINGS clause, as written.
 type Setting struct {
 	Name string
@@ -98,7 +100,7 @@ func WithEmpty(src string) string {
   for i,t:=range topLevel(st.Tokens){
    if t.Off<after||t.Kind!=Word{continue}
    switch strings.ToUpper(t.Text){
-   case "ENGINE","PARTITION","PRIMARY","ORDER","SAMPLE","TTL","SETTINGS","COMMENT","AS","EMPTY":
+   case "ENGINE","PARTITION","PRIMARY","ORDER","SAMPLE",kwTTL,"SETTINGS","COMMENT","AS","EMPTY":
     if len(out)>0{out[len(out)-1][1]=i}
     if t.Is("AS"){return out}
     out=append(out,[2]int{i,len(st.Tokens)})

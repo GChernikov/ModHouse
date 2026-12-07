@@ -187,16 +187,8 @@ func (r *run) skip(set *objectSet) {
 	}
 }
 
-// dependentClosure follows reverse dependencies from seeds within selected (nil:
-// all objects). Each reached object has distance from the nearest seed plus one;
-// zero denotes an unreached object. Every vertex and edge is visited at most a
-// constant number of times, even in the presence of cycles.
-func dependentClosure(nodes map[string]*object, selected map[string]bool, seeds []string) map[string]int {
-	depth := make(map[string]int, len(seeds))
-	if len(seeds) == 0 {
-		return depth
-	}
-	in := func(name string) bool { return nodes[name] != nil && (selected == nil || selected[name]) }
+// reverseDependencies indexes the edges within the selected object set.
+func reverseDependencies(nodes map[string]*object, in func(string) bool) map[string][]string {
 	reverse := make(map[string][]string)
 	for name, o := range nodes {
 		if !in(name) {
@@ -208,6 +200,20 @@ func dependentClosure(nodes map[string]*object, selected map[string]bool, seeds 
 			}
 		}
 	}
+	return reverse
+}
+
+// dependentClosure follows reverse dependencies from seeds within selected (nil:
+// all objects). Each reached object has distance from the nearest seed plus one;
+// zero denotes an unreached object. Every vertex and edge is visited at most a
+// constant number of times, even in the presence of cycles.
+func dependentClosure(nodes map[string]*object, selected map[string]bool, seeds []string) map[string]int {
+	depth := make(map[string]int, len(seeds))
+	if len(seeds) == 0 {
+		return depth
+	}
+	in := func(name string) bool { return nodes[name] != nil && (selected == nil || selected[name]) }
+	reverse := reverseDependencies(nodes, in)
 	var queue []string
 	for _, name := range seeds {
 		if in(name) && depth[name] == 0 {
@@ -348,7 +354,7 @@ func topo(nodes []*object, less func(a, b *object) int) ([]*object, error) {
 	heap.Init(ready)
 	out := make([]*object, 0, len(nodes))
 	for ready.Len() > 0 {
-		i := heap.Pop(ready).(int)
+		i, _ := heap.Pop(ready).(int) // readyRanks stores only ints
 		out = append(out, ranked[i])
 		for _, j := range dependents[i] {
 			pending[j]--
@@ -374,10 +380,13 @@ func topo(nodes []*object, less func(a, b *object) int) ([]*object, error) {
 // readyRanks holds the positions of ready objects in the sorted priority order.
 type readyRanks []int
 
-func (r readyRanks) Len() int           { return len(r) }
-func (r readyRanks) Less(i, j int) bool { return r[i] < r[j] }
-func (r readyRanks) Swap(i, j int)      { r[i], r[j] = r[j], r[i] }
-func (r *readyRanks) Push(x any)        { *r = append(*r, x.(int)) }
+func (r *readyRanks) Len() int           { return len(*r) }
+func (r *readyRanks) Less(i, j int) bool { return (*r)[i] < (*r)[j] }
+func (r *readyRanks) Swap(i, j int)      { (*r)[i], (*r)[j] = (*r)[j], (*r)[i] }
+func (r *readyRanks) Push(x any) {
+	i, _ := x.(int) // heap.Push is called only with an int
+	*r = append(*r, i)
+}
 func (r *readyRanks) Pop() any {
 	a := *r
 	x := a[len(a)-1]

@@ -368,7 +368,8 @@ func asSource(st Statement, after int) Name {
 		if t.Off < after || !t.Is("AS") {
 			continue
 		}
-		if db, name, last, ok := objectNameAt(st, i+1); ok && (last+1 >= len(st.Tokens) || !st.Tokens[last+1].Is("(")) &&
+		if db, name, last, ok := objectNameAt(st, i+1); ok &&
+			(last+1 >= len(st.Tokens) || !st.Tokens[last+1].Is("(")) &&
 			!strings.EqualFold(name, "SELECT") && !strings.EqualFold(name, "WITH") {
 			return Name{Database: db, Name: name}
 		}

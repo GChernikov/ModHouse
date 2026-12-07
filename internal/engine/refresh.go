@@ -79,7 +79,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		}
 		out = append(out, d)
 		// The version that wrote the entries: kept when every entry is kept.
-		if m := p.Module(d.Module); m.Lock != nil && !slices.ContainsFunc(d.Files, func(f DumpFile) bool { return !f.Verbatim }) {
+		if m := p.Module(d.Module); m.Lock != nil &&
+			!slices.ContainsFunc(d.Files, func(f DumpFile) bool { return !f.Verbatim }) {
 			d.Lock.ServerVersion = m.Lock.ServerVersion
 		}
 	}
@@ -119,11 +120,11 @@ func refreshModules(p *Project, selected []string) ([]string, error) {
 // refreshBase loads the optional base once for both pre-install checks.
 func (e *Engine) refreshBase(base fs.FS) (*Project, error) {
 	if base == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil represents the absence of a base, not an error
 	}
 	p, err := (&Engine{fsys: base, opts: e.opts}).Load()
 	if errors.Is(err, ErrNoModules) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // empty base has the same semantics
 	}
 	if err != nil {
 		return nil, fmt.Errorf("base: %w", err)
@@ -454,37 +455,27 @@ func (pv *provenance) checkFileBindings(module, name string, sf *File, content s
 // historyFile restores a changed object from history and server DDL. A refusal
 // records its cause and returns empty content without an error; operational errors
 // are returned immediately. A successful file always contains non-empty SQL.
-func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFacts, module, name, raw, canonical, cluster string) (string, string, error) {
+func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFacts,
+	module, name, raw, canonical, cluster string,
+) (string, string, error) {
 	o := pv.origins[name]
 	entry := ddl.LockDDL(canonical)
 	var bound map[string]string
-	if o != nil {
-		if !o.Full {
-			if !pv.checkIncomplete(module, name, o) {
-				return "", "", nil
+	if o != nil && !o.Full && !pv.checkIncomplete(module, name, o) {
+		return "", "", nil
+	}
+	if o != nil && o.Full {
+		bound = o.Placeholders()
+		entry = pv.bindHistoryLock(module, name, entry, o, bound)
+		if entry == "" {
+			return "", "", nil
+		}
+		if o.Verbatim() {
+			if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
+				return sc.Raw, entry, nil
 			}
-		} else {
-			bound = o.Placeholders()
-			if o.StaleTTL != nil && bound["ttl"] != "" {
-				pv.report(module, name, o.StaleTTL,
-					"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
-						"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
-				return "", "", nil
-			}
-			lock, err := ddl.Bind(entry, bound, true)
-			if err != nil {
-				pv.report(module, name, pv.writer(name, err.Address),
-					err.Error()+" ("+bound[err.Address]+"): write the object with a full CREATE in a migration")
-				return "", "", nil
-			}
-			entry = lock
-			if o.Verbatim() {
-				if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
-					return sc.Raw, entry, nil
-				}
-				def := o.Definition.Source(pv.scripts)
-				return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", entry, nil
-			}
+			def := o.Definition.Source(pv.scripts)
+			return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", entry, nil
 		}
 	}
 
@@ -511,12 +502,31 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	return content, entry, nil
 }
 
+// bindHistoryLock restores the visible bindings of a complete definition.
+// An empty entry means the history cannot be safely reconstructed.
+func (pv *provenance) bindHistoryLock(module, name, entry string, o *sqlfile.Origin, bound map[string]string) string {
+	if o.StaleTTL != nil && bound["ttl"] != "" {
+		pv.report(module, name, o.StaleTTL,
+			"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
+				"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
+		return ""
+	}
+	lock, err := ddl.Bind(entry, bound, true)
+	if err != nil {
+		pv.report(module, name, pv.writer(name, err.Address),
+			err.Error()+" ("+bound[err.Address]+"): write the object with a full CREATE in a migration")
+		return ""
+	}
+	return lock
+}
+
 // checkIncomplete accepts an incomplete definition only if its history contains
 // no evidence of an unresolved placeholder.
 func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) bool {
 	switch {
 	case o.FirstPlaceholder != nil:
-		pv.report(module, name, o.FirstPlaceholder, "a placeholder in an object defined by "+o.Definition.Keyword(0)+" without a full definition: "+
+		pv.report(module, name, o.FirstPlaceholder, "a placeholder in an object defined by "+o.Definition.Keyword(0)+
+			" without a full definition: "+
 			"refresh takes it from the server, which shows the values; write the object with a full CREATE")
 	case o.CopiedPlaceholders:
 		pv.report(module, name, nil, "the object copies (… AS other, also through another copy) an object with "+
@@ -537,7 +547,8 @@ func (pv *provenance) hiddenViewArg(module, name string) {
 	if o := pv.origins[name]; o != nil {
 		at = o.LastAlter
 	}
-	pv.report(module, name, at, "the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: "+
+	pv.report(module, name, at,
+		"the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: "+
 		"define it with a full CREATE in a migration, not an ALTER of its query")
 }
 

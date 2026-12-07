@@ -18,6 +18,8 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
+var errProofMissingObject = errors.New("proof: object missing")
+
 // proveWritten proves the dumps (docs/DESIGN.md, "Schema refresh"): the modules, with
 // their schema/ and schema.lock as the dumps write them, are installed into a second
 // scratch database, and every object of the dumps there is compared with the object of
@@ -71,7 +73,7 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump, fa
 			}
 			live, ok := history[name]
 			if !ok {
-				return nil, fmt.Errorf("schema.lock of %s: object missing from the history database", obj)
+				return nil, fmt.Errorf("%w from the history database: schema.lock of %s", errProofMissingObject, obj)
 			}
 			if diff, err := compareDDL(ctx, k, obj+" (schema.lock)", live, entry); err != nil {
 				return nil, err
@@ -167,6 +169,18 @@ func writtenFS(fsys fs.FS, p *Project, dumps []*Dump) (fstest.MapFS, error) {
 	return out, nil
 }
 
+// proofFiles returns the schema files in the executed bootstrap order.
+func proofFiles(plan *Plan) []*FilePlan {
+	var files []*FilePlan
+	for _, mp := range plan.Modules {
+		files = append(files, mp.Schema...)
+	}
+	if plan.Tail != nil {
+		files = append(files, plan.Tail.Objects...)
+	}
+	return files
+}
+
 // proofDrops projects the executed fresh-install plan onto refreshed objects.
 // All planned schema objects, including dependency modules, participate in the
 // order check; only refreshed objects are dropped from the history database.
@@ -184,13 +198,7 @@ func proofDrops(plan *Plan, dumps []*Dump) ([]ddl.Dropped, error) {
 			selected[name] = entry{d.Module, lo}
 		}
 	}
-	var files []*FilePlan
-	for _, mp := range plan.Modules {
-		files = append(files, mp.Schema...)
-	}
-	if plan.Tail != nil {
-		files = append(files, plan.Tail.Objects...)
-	}
+	files := proofFiles(plan)
 	rank := make(map[string]int, len(files))
 	for i, f := range files {
 		if !f.Skipped {
@@ -213,7 +221,7 @@ func proofDrops(plan *Plan, dumps []*Dump) ([]ddl.Dropped, error) {
 		delete(selected, f.Object)
 	}
 	if len(selected) > 0 {
-		return nil, fmt.Errorf("order proof: refreshed objects missing from install plan: %s",
+		return nil, fmt.Errorf("%w from the install plan: %s", errProofMissingObject,
 			strings.Join(slices.Sorted(maps.Keys(selected)), ", "))
 	}
 	slices.Reverse(drops)

@@ -130,11 +130,17 @@ func KnownSource(typ string) bool { return knownSources[typ] }
   switch c.Kind{
   case Table:
    i,ok:=tableEngineHead(st,c.End)
-   if ok&&i+3<len(toks)&&collectionEngines[toks[i].Value]&&toks[i+1].Is("(")&&toks[i+2].Kind==Word&&(toks[i+3].Is(",")||toks[i+3].Is(")")){return toks[i+2].Value}
+   if ok && i+3 < len(toks) && collectionEngines[toks[i].Value] &&
+    toks[i+1].Is("(") && toks[i+2].Kind == Word && (toks[i+3].Is(",") || toks[i+3].Is(")") ) {
+    return toks[i+2].Value
+   }
   case Dictionary:
    _,fields:=sourceSpec(st,c.End)
    for _,f:=range fields{
-    if toks[f[0]].Is("NAME")&&f[2]-f[1]==1&&(toks[f[1]].IsName()||toks[f[1]].IsQuoted()){return Unquote(toks[f[1]].Text)}
+    if toks[f[0]].Is("NAME") && f[2]-f[1] == 1 &&
+     (toks[f[1]].IsName() || toks[f[1]].IsQuoted()) {
+     return Unquote(toks[f[1]].Text)
+    }
    }
   }
   return ""

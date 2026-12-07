@@ -106,7 +106,7 @@ func tablePlaces(st Statement,after int)[]Place{
   k,end:=r[0],r[1]
   switch st.Keyword(k){
   case "ENGINE":out=append(out,enginePlaces(st.Tokens,k+1,end)...)
-  case "TTL":
+  case kwTTL:
    if k+1<end{out=append(out,Place{Address:"ttl",Off:st.Tokens[k+1].Off,End:st.Tokens[end-1].End})}
   case "SETTINGS":out=append(out,settingPlaces(st.Tokens,k+1,end)...)
   }
@@ -156,43 +156,59 @@ func settingPlaces(toks []Token, from, to int) []Place {
 }
 
 // sourceSpec reads the type and top-level scalar entries of a dictionary SOURCE.
- // Nested calls (such as HTTP HEADERS) are not promoted to source keys.
- func sourceSpec(st Statement,after int)(string,[][3]int){
-  toks:=st.Tokens
-  for k,t:=range topLevel(toks){
-   if t.Off<after||!t.Is("SOURCE")||k+2>=len(toks)||!toks[k+1].Is("(")||!toks[k+2].IsName(){continue}
-   typ:=strings.ToUpper(toks[k+2].Value)
-   if k+3>=len(toks)||!toks[k+3].Is("("){return typ,nil}
-   var fields [][3]int // key, value start, value end
-   closing:=closingParen(toks,k+3)
-   for i:=k+4;i<closing;{
-    switch {
-    case !toks[i].IsName()||i+1>=closing:i++
-    case toks[i+1].Is("("):i=closingParen(toks,i+1)+1
-    default:
-     n:=1
-     if _,p:=PlaceholderAt(toks,i+1);p>0{n=p}
-     if i+1+n>closing{return typ,fields}
-     fields=append(fields,[3]int{i,i+1,i+1+n})
-     i+=1+n
-    }
-   }
-   return typ,fields
-  }
-  return "",nil
- }
+// Nested calls (such as HTTP HEADERS) are not promoted to source keys.
+func sourceSpec(st Statement, after int) (string, [][3]int) {
+	toks := st.Tokens
+	for k, t := range topLevel(toks) {
+		if t.Off < after || !t.Is("SOURCE") || k+2 >= len(toks) ||
+			!toks[k+1].Is("(") || !toks[k+2].IsName() {
+			continue
+		}
+		typ := strings.ToUpper(toks[k+2].Value)
+		if k+3 >= len(toks) || !toks[k+3].Is("(") {
+			return typ, nil
+		}
+		return typ, sourceFields(toks, k+3)
+	}
+	return "", nil
+}
 
- func sourcePlaces(st Statement,after int)[]Place{
-  _,fields:=sourceSpec(st,after)
-  var out []Place
-  for _,f:=range fields{
-   name:=strings.ToLower(st.Tokens[f[0]].Value)
-   if off,end,ok:=valueRange(st.Tokens,f[1],f[2]);ok&&sourceKeys[name]{
-    out=append(out,Place{Address:"source."+name,Off:off,End:end})
-   }
-  }
-  return out
- }
+// sourceFields returns the scalar key and value ranges within SOURCE's inner call.
+func sourceFields(toks []Token, open int) [][3]int {
+	var fields [][3]int
+	closing := closingParen(toks, open)
+	for i := open+1; i < closing; {
+		switch {
+		case !toks[i].IsName() || i+1 >= closing:
+			i++
+		case toks[i+1].Is("("):
+			i = closingParen(toks, i+1)+1
+		default:
+			n := 1
+			if _, p := PlaceholderAt(toks, i+1); p > 0 {
+				n = p
+			}
+			if i+1+n > closing {
+				return fields
+			}
+			fields = append(fields, [3]int{i, i+1, i+1+n})
+			i += 1+n
+		}
+	}
+	return fields
+}
+
+func sourcePlaces(st Statement, after int) []Place {
+	_, fields := sourceSpec(st, after)
+	var out []Place
+	for _, f := range fields {
+		name := strings.ToLower(st.Tokens[f[0]].Value)
+		if off, end, ok := valueRange(st.Tokens, f[1], f[2]); ok && sourceKeys[name] {
+			out = append(out, Place{Address: "source."+name, Off: off, End: end})
+		}
+	}
+	return out
+}
 
 // alterVerbs are the first words of the commands of an ALTER TABLE; a part between commas
 // that starts otherwise continues the command before it (the next setting of MODIFY
@@ -239,7 +255,7 @@ func alterPlaces(st Statement) []Place {
 		switch st.Keyword(from + 1) {
 		case "SETTING":
 			out = append(out, settingPlaces(st.Tokens, from+2, to)...)
-		case "TTL":
+		case kwTTL:
 			out = append(out, Place{Address: "ttl", Off: st.Tokens[from+2].Off, End: st.Tokens[to-1].End})
 		}
 	}
