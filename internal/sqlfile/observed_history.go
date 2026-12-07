@@ -3,6 +3,7 @@ package sqlfile
 import (
  "fmt"
  "maps"
+ "github.com/gchernikov/modhouse/internal/envsub"
 )
 
 // ObservedHistory is a scratch-only experiment: object identity and name
@@ -48,9 +49,20 @@ func (h *ObservedHistory) Observe(l Located,raw string,after map[string]string)e
    if defines(st)||origin==nil{origin=&Origin{Definition:l}}
    delete(h.archive,id)
   case !existed:
-   // Unknown creation cannot safely inherit any bindings.
+   // Other kinds (e.g. LIVE VIEW on 25.5) are deliberately not represented
+   // in lexical History. Track their server identity, but do not invent a
+   // modeled Origin. The normal graph/dump/proof path handles their DDL.
+   // Reject variables here rather than infer their provenance.
+   c,ok:=ParseCreateOf(st,name)
+   if !created&&ok&&c.Kind==Other&&c.Name==name&&len(st.Tokens)>0&&len(envsub.Scan(raw[st.Tokens[0].Off:st.Tokens[len(st.Tokens)-1].End]))==0{
+    continue
+   }
    return fmt.Errorf("unexpected new object identity")
   case origin==nil:
+   // An already observed Other object has no modeled Origin. An unchanged
+   // identity/name is not a new creation. Don't infer a binding or accept a
+   // change to it based on a snapshot alone.
+   if oldName==name&&(!altered||alter!=name){continue}
    return fmt.Errorf("missing prior object origin")
   case oldName!=name:
    origin.Renamed=true
