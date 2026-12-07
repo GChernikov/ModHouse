@@ -6,6 +6,9 @@ on:
       - '.github/workflows/ast-range-only.yml'
       - 'internal/sqlfile/places_ast.go'
       - 'internal/sqlfile/inspect_ast.go'
+      - 'internal/sqlfile/misplaced*.go'
+      - 'internal/sqlfile/places.go'
+      - 'internal/rules/migrations.go'
       - 'internal/ddl/portable*.go'
       - 'internal/engine/portable.go'
       - 'internal/chast/**'
@@ -25,16 +28,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - mode: spans
-            bind: render
-            history: '1'
+        version: ['25.5', '26.8', '26.11']
     env:
       MODHOUSE_AST_MATRIX: '1'
       MODHOUSE_AST_CONSUMERS: '1'
       MODHOUSE_AST_SPANS: '1'
-      MODHOUSE_AST_BIND: ${{ matrix.bind }}
-      MODHOUSE_AST_HISTORY: ${{ matrix.history }}
+      MODHOUSE_AST_BIND: render
+      MODHOUSE_AST_HISTORY: '1'
+      VERSION: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -68,7 +69,7 @@ jobs:
         run: |
           go mod edit -require=github.com/tetratelabs/wazero@v1.12.0
           go mod download github.com/tetratelabs/wazero
-          gofmt -w internal/chast/runtime.go internal/ddl/bind_spans.go internal/ddl/bind_default.go internal/ddl/bind_experiment.go internal/ci/suites.go internal/sqlfile/history*.go internal/sqlfile/places_ast.go internal/sqlfile/inspect_ast.go internal/ddl/portable*.go internal/engine/portable.go internal/engine/refresh.go
+          gofmt -w internal/chast/runtime.go internal/ddl/bind_spans.go internal/ddl/bind_default.go internal/ddl/bind_experiment.go internal/ci/suites.go internal/sqlfile/history*.go internal/sqlfile/places_ast.go internal/sqlfile/inspect_ast.go internal/ddl/portable*.go internal/engine/portable.go internal/engine/refresh.go internal/sqlfile/misplaced*.go internal/sqlfile/places.go internal/rules/migrations.go
           CGO_ENABLED=0 go build -mod=mod -ldflags '-s -w' -o /tmp/mh-baseline ./cmd/modhouse
           CGO_ENABLED=0 go build -mod=mod -tags astresearch -ldflags '-s -w' -o /tmp/mh-ast ./cmd/modhouse
           stat -c '%n %s bytes' /tmp/mh-baseline /tmp/mh-ast
@@ -80,7 +81,7 @@ jobs:
           from pathlib import Path
           baseline = '3e5ae8c9dda88621a0a1f97053da4cf1838579e0'
           hybrid = '90a4b1aea4932c64d4f2cd059559662b2d2bba42'
-          core = ['internal/sqlfile/places.go','internal/sqlfile/history.go','internal/ddl/bind.go','internal/chast/runtime.go','internal/sqlfile/history_ast.go','internal/sqlfile/places_ast.go','internal/sqlfile/inspect_ast.go','internal/ddl/portable.go','internal/ddl/portable_ast.go','internal/ddl/portable_default.go','internal/engine/portable.go','internal/ddl/bind_ast.go','internal/ddl/bind_spans.go','internal/ddl/bind_default.go','internal/ddl/bind_experiment.go','internal/sqlfile/history_default.go']
+          core = ['internal/sqlfile/places.go','internal/sqlfile/history.go','internal/ddl/bind.go','internal/chast/runtime.go','internal/sqlfile/history_ast.go','internal/sqlfile/places_ast.go','internal/sqlfile/inspect_ast.go','internal/sqlfile/misplaced_ast.go','internal/sqlfile/misplaced_default.go','internal/rules/migrations.go','internal/engine/refresh.go','internal/ddl/portable.go','internal/ddl/portable_ast.go','internal/ddl/portable_default.go','internal/engine/portable.go','internal/ddl/bind_ast.go','internal/ddl/bind_spans.go','internal/ddl/bind_default.go','internal/ddl/bind_experiment.go','internal/sqlfile/history_default.go']
           def count(ref,p):
               if ref:
                   r=subprocess.run(['git','show',f'{ref}:{p}'],capture_output=True)
@@ -103,28 +104,32 @@ jobs:
         env:
           MODHOUSE_AST_HISTORY: '0'
           MODHOUSE_AST_SPANS: '0'
+          MODHOUSE_AST_CONSUMERS: '0'
         run: go test -tags astresearch -skip '^TestASTHistoryWrites$' ./internal/ddl ./internal/sqlfile
       - name: AST history unit compatibility
         id: historyunit
-        if: matrix.history == '1'
         continue-on-error: true
         env:
           MODHOUSE_AST_TEST_DIAGNOSTICS: '1'
         run: go test -tags astresearch ./internal/sqlfile -run '^(TestHistory|TestHistoryPlaces|TestHistoryDictionaries|TestASTHistoryWrites)$' -v -count=1
+      - name: Placement lint compatibility
+        id: lintunit
+        continue-on-error: true
+        run: go test -tags astresearch ./internal/rules ./internal/sqlfile -count=1 -v
       - name: Start repository test environment
-        run: make up CH_VERSION=26.8 TOPOLOGY=single
+        run: make up CH_VERSION="$VERSION" TOPOLOGY=single
       - name: Run unchanged PR19 regression tests
         run: |
           set -o pipefail
-          go run ./internal/ci test -version 26.8 -topology single -suite integration -race=false 2>&1 | tee ast-regression.log
+          go run ./internal/ci test -version "$VERSION" -topology single -suite integration -race=false 2>&1 | tee ast-regression.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ast-range-only-regression
+          name: ast-range-only-regression-${{ matrix.version }}
           path: ast-regression.log
       - name: Propagate AST unit failures
-        if: always() && steps.historyunit.outcome == 'failure'
+        if: always() && (steps.historyunit.outcome == 'failure' || steps.lintunit.outcome == 'failure')
         run: exit 1
       - name: Stop environment
         if: always()
-        run: make down CH_VERSION=26.8 TOPOLOGY=single
+        run: make down CH_VERSION="$VERSION" TOPOLOGY=single
