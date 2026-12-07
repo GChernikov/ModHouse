@@ -318,6 +318,8 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	}
 	execMigrations(t, a, s.migrations(t, corpusVars{db: dbName(t, a), password: "modhouse"}))
 	timed("1 (migrations by the schema's own tool)")
+	compareCatalogDDL(t, a)
+	timed("catalog DDL comparison")
 
 	// The history of the schema was written without the policy of modhouse: its
 	// migrations are not idempotent (a team taking it over keeps them).
