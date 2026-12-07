@@ -114,10 +114,9 @@ func (k *Canonicalizer) LineDiff(ctx context.Context, a, b string) string {
 }
 
 // Same reports whether two canonical DDLs of this database describe the same object:
-// equal text, or text that differs only in parentheses with equal EXPLAIN AST on the
-// server of the Canonicalizer. 26.x keeps parentheses as written ((if(…)), f((a))), 25.x
-// drops redundant ones; the server's own parser tells which are redundant, its AST hides
-// values of SETTINGS, so the rest of the text must be equal. A string literal with
+// equal text, or text that differs only in parentheses with equal local JSON AST. 26.x keeps parentheses as written ((if(…)), f((a))), 25.x
+// drops redundant ones; the embedded parser checks structural equality including SETTINGS values.
+// Keep the lexical guard to restrict this change to the existing contract. A string literal with
 // '[HIDDEN]' — a secret one server shows and another does not (a Kafka SASL password,
 // credentials in a URL, s3 keys, a setting value: which ones depends on the release) —
 // matches a literal that is equal to it with each [HIDDEN] as any text (unhide).
@@ -131,16 +130,7 @@ func (k *Canonicalizer) Same(ctx context.Context, a, b string) (bool, error) {
 	if !slices.Equal(unparenthesised(a), unparenthesised(b)) {
 		return false, nil
 	}
-	astA, err := explainAST(ctx, k.Conn, a)
-	if err != nil {
-		return false, err
-	}
-	astB, err := explainAST(ctx, k.Conn, b)
-	if err != nil {
-		return false, err
-	}
-
-	return astA == astB, nil
+	return sameLocalAST(a, b)
 }
 
 // HidesViewArgs reports whether ddl shows an argument of a call of a parameterised view
@@ -222,29 +212,6 @@ func unparenthesised(ddl string) []string {
 	}
 
 	return out
-}
-
-func explainAST(ctx context.Context, c Conn, ddl string) (string, error) {
-	text, _ := hideURLs(ddl)
-	rows, err := c.QueryContext(readContext(ctx), "EXPLAIN AST "+text)
-	if err != nil {
-		return "", fmt.Errorf("explain ast: %w", err)
-	}
-	defer rows.Close()
-	var b strings.Builder
-	for rows.Next() {
-		var line string
-		if err := rows.Scan(&line); err != nil {
-			return "", fmt.Errorf("explain ast: %w", err)
-		}
-		b.WriteString(line)
-		b.WriteByte('\n')
-	}
-	if err := rows.Err(); err != nil {
-		return "", fmt.Errorf("explain ast: %w", err)
-	}
-
-	return b.String(), nil
 }
 
 // Placeholders of the parts of the DDL that differ between equivalent environments.
