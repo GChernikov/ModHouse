@@ -390,7 +390,7 @@ func TestHistory(t *testing.T) {
 		t.Errorf("gone %v", got)
 	}
 	isVar := func(envsub.Placeholder) bool { return true }
-	if o := h["a"]; o.Definition.Script != 0 || o.LastAlter == nil || o.LastAlter.Script != 1 || o.Verbatim() {
+	if o := h["a"]; o.Definition.Script != 0 || o.LastAlter == nil || o.LastAlter.Script != 2 || o.Verbatim() {
 		t.Errorf("a: %+v", o)
 	} else if l, ok := o.HasPlaceholder(scripts, isVar); !ok || l.Script != 2 {
 		t.Errorf("a: the ALTER has a placeholder: %+v", l)
