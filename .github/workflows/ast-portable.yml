@@ -1,0 +1,68 @@
+name: AST portable Go research
+on:
+  push:
+    branches: [research/clickhouse-ast]
+    paths:
+      - '.github/workflows/ast-portable.yml'
+      - 'docs/research/ast-portable/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: docs/research/ast-portable/go.mod
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: clickhouse-parser-exnref
+          run-id: '47843783441'
+          github-token: ${{ github.token }}
+          path: docs/research/ast-portable
+      - name: Verify pinned WASM and compile standalone Go binary
+        working-directory: docs/research/ast-portable
+        run: |
+          echo 'c58d221c8e23b97d8720d30be87d0bf682e8fab47d10ec4026888a118428c36e  parser.wasm' | sha256sum -c -
+          CGO_ENABLED=0 go build -mod=mod -o /tmp/ast-portable .
+          stat -c '%s bytes' /tmp/ast-portable
+          rm parser.wasm
+      - name: Run offline binary without external WASM file
+        working-directory: docs/research/ast-portable
+        run: |
+          set -o pipefail
+          /tmp/ast-portable fixtures.json | tee portable-go.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ast-portable-go-report
+          path: docs/research/ast-portable/portable-go.log
+  oracle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 3e5ae8c9dda88621a0a1f97053da4cf1838579e0
+          path: pr19
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: pr19/go.mod
+      - name: Export classifications from real PR19
+        run: |
+          cp docs/research/ast-portable/oracle_test.go.txt pr19/internal/ddl/ast_portable_oracle_test.go
+          export AST_PORTABLE_FIXTURES="$PWD/docs/research/ast-portable/fixtures.json"
+          cd pr19
+          set -o pipefail
+          go test ./internal/ddl -run '^TestASTPortableOracle$' -v -count=1 | tee ../portable-pr19.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ast-portable-pr19-report
+          path: portable-pr19.log
