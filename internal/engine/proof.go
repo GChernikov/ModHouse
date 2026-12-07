@@ -26,7 +26,11 @@ import (
 // compared with the history too. A file kept verbatim that does not reproduce the
 // history was edited without a migration (ProofError.Edited).
 func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump, facts *dumpFacts) error {
-	k, history := facts.k, facts.history
+	k := facts.k
+	history, err := facts.canonicalSchema(ctx)
+	if err != nil {
+		return err
+	}
 	rep := &ProofError{Edited: map[string]string{}}
 	objects := make(map[string]string) // object → module/object
 	for _, d := range dumps {
@@ -38,7 +42,7 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump, fa
 			}
 		}
 	}
-	err := e.installWritten(ctx, p, dumps, func(written *sql.DB) error {
+	err = e.installWritten(ctx, p, dumps, func(written *sql.DB) error {
 		diff, err := diffFrom(ctx, e.db, written, history)
 		if err != nil {
 			return err

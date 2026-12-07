@@ -72,9 +72,6 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	if err := facts.captureHistory(ctx); err != nil {
-		return nil, err
-	}
 	out := make([]*Dump, 0, len(modules))
 	for _, name := range modules {
 		d, err := head.dump(ctx, p, facts, name, runOptions{}, pv)

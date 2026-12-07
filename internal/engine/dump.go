@@ -73,26 +73,35 @@ type dumpFacts struct {
 	// defaults are default_replica_path and default_replica_name of the server
 	// (serverReplicaDefaults).
 	defaults server.ReplicaDefault
-	// Refresh canonicalizes the entire graph catalog once, including dependencies
-	// outside the refreshed modules. The original DDL is already in graph.Objects.
-	history map[string]string
+	// Canonical DDL is derived from the graph on demand. Partial dumps only
+	// need selected objects; refresh proof also needs their dependencies.
+	canonical map[string]string
 }
 
-// captureHistory canonicalizes the catalog already read for the graph. The
-// independent proof still reads the second database with SHOW CREATE.
-func (f *dumpFacts) captureHistory(ctx context.Context) error {
-	f.history = make(map[string]string, len(f.tables))
-	for _, t := range f.tables {
-		if DefaultStateTables().Has(t.Name) {
-			continue
-		}
-		c, err := f.k.Canonical(ctx, f.graph.Objects[t.Name].Create)
-		if err != nil {
-			return fmt.Errorf("%s: %w", t.Name, err)
-		}
-		f.history[t.Name] = c
+// canonicalDDL returns the canonical form of an object in this fixed catalog.
+func (f *dumpFacts) canonicalDDL(ctx context.Context, name string) (string, error) {
+	if c, ok := f.canonical[name]; ok {
+		return c, nil
 	}
-	return nil
+	c, err := f.k.Canonical(ctx, f.graph.Objects[name].Create)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+	f.canonical[name] = c
+	return c, nil
+}
+
+// canonicalSchema completes the snapshot for proof, including objects of
+// dependencies that were not selected for regeneration.
+func (f *dumpFacts) canonicalSchema(ctx context.Context) (map[string]string, error) {
+	for _, t := range f.tables {
+		if !DefaultStateTables().Has(t.Name) {
+			if _, err := f.canonicalDDL(ctx, t.Name); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return f.canonical, nil
 }
 
 // dumpFacts reuses the graph proved by refresh. A standalone dump reads its own.
@@ -100,7 +109,7 @@ func (e *Engine) dumpFacts(ctx context.Context, p *Project, g *ddl.Graph, record
 	if e.db == nil {
 		return nil, ErrNoDatabase
 	}
-	f := &dumpFacts{}
+	f := &dumpFacts{canonical: make(map[string]string)}
 	var err error
 	if f.version, err = ddl.Version(ctx, e.db); err != nil {
 		return nil, err
@@ -177,13 +186,10 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		if why := project.NotFileName(t.Name); why != "" {
 			return fmt.Errorf("%w: %q: %s", ErrNotFileName, t.Name, why)
 		}
-		src, canonical := g.Objects[t.Name].Create, facts.history[t.Name]
-		if facts.history == nil {
-			var err error
-			canonical, err = k.Canonical(ctx, src)
-			if err != nil {
-				return fmt.Errorf("%s: %w", t.Name, err)
-			}
+		src := g.Objects[t.Name].Create
+		canonical, err := facts.canonicalDDL(ctx, t.Name)
+		if err != nil {
+			return err
 		}
 		f := DumpFile{Object: t.Name, Kind: ddl.KindOf(t.Engine, src)}
 		lo := project.LockObject{
