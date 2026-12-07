@@ -32,8 +32,29 @@ jobs:
         env:
           MODHOUSE_AST_CORPUS_JSONL: /tmp/mh-corpus.jsonl
         run: go test -tags integration,corpus,astresearch ./internal/engine -run '^TestExportASTResearchCorpus$' -count=1 -timeout=20m
-      - name: Measure corpus round-trip
-        run: node research/clickhouse-ast/probe.mjs /tmp/parser.wasm /tmp/mh-corpus.jsonl ast-report.json
+      - name: Checkout PR19 oracle
+        uses: actions/checkout@v4
+        with:
+          ref: a8c9f773a45cc392ab6fd5dfd0fa81bf72fa6dc6
+          path: .ast-pr19
+          persist-credentials: false
+      - name: Export PR19 place addresses for the same corpus
+        run: |
+          cp research/clickhouse-ast/oracle_test.go.txt .ast-pr19/internal/sqlfile/ast_research_oracle_test.go
+          cd .ast-pr19
+          MODHOUSE_AST_ORACLE_IN=/tmp/mh-corpus.jsonl MODHOUSE_AST_ORACLE_OUT=/tmp/pr19-corpus.jsonl go test -tags astresearch ./internal/sqlfile -run '^TestExportASTPlacesOracle
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ast-research-report
+          path: |
+            focused-report.json
+            ast-report.json
+          if-no-files-found: warn
+ -count=1
+      - name: Measure corpus round-trip and compare addresses with PR19
+        run: node research/clickhouse-ast/probe.mjs /tmp/parser.wasm /tmp/pr19-corpus.jsonl ast-report.json
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@v4
