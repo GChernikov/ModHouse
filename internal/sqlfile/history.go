@@ -38,12 +38,11 @@ type Origin struct {
 	Renamed bool
 	// LastAlter is the last ALTER that changes the definition (not data).
 	LastAlter *Located
-	// Changes are the statements after Definition that touched the object: ALTER,
-	// RENAME, EXCHANGE.
-	Changes []Located
-	// Places are the places of the object (Places) by address, as the statement that
-	// wrote each last wrote its value: a placeholder or a plain value. A place a statement
-	// removed (RESET SETTING, REMOVE TTL) is absent.
+	Touched bool // any ALTER, RENAME or EXCHANGE after Definition
+	FirstParameter *Located // first accepted placeholder in Definition or a change
+	// Places retains active bindings and the last writer of plain values
+	// (empty Text is a tombstone, also needed to shadow inherited bindings).
+	// A reset/removal is absent, as in the original History.
 	Places map[string]Written
 	// Reset are the settings a RESET SETTING removed after Definition.
 	Reset map[string]bool
@@ -61,7 +60,7 @@ type Origin struct {
 
 // Written is the value a statement wrote at a place of an object.
 type Written struct {
-	Text string // as written, placeholders not expanded
+	Text string // original parameterized text, or empty for a plain write
 	At   Located
 }
 
@@ -69,29 +68,30 @@ type Written struct {
 // changed by nothing but its name.
 func (o *Origin) Verbatim() bool { return o.Full && o.LastAlter == nil }
 
-// Placeholders returns the texts of the places whose value has a placeholder that isVar
-// accepts, by address: what schema refresh writes back at each place.
-func (o *Origin) Placeholders(isVar func(envsub.Placeholder) bool) map[string]string {
-	out := make(map[string]string)
-	for a, w := range o.Places {
-		if slices.ContainsFunc(envsub.Scan(w.Text), isVar) {
-			out[a] = w.Text
-		}
-	}
-
-	return out
+// Placeholders returns the active bindings, filtered when history was built.
+func (o *Origin) Placeholders() map[string]string {
+ out:=make(map[string]string)
+ for a,w:=range o.Places{if w.Text!=""{out[a]=w.Text}}
+ return out
 }
 
-// HasPlaceholder reports whether a statement of the history (Definition, Changes) has a
-// placeholder that isVar accepts, and returns the first one.
-func (o *Origin) HasPlaceholder(scripts []Script, isVar func(envsub.Placeholder) bool) (Located, bool) {
-	for _, l := range append([]Located{o.Definition}, o.Changes...) {
-		if slices.ContainsFunc(envsub.Scan(l.Source(scripts)), isVar) {
-			return l, true
-		}
-	}
-
-	return Located{}, false
+// record tracks only the first parameterized statement, not all changes.
+// The same filter is used for diagnostics and active bindings.
+func (h *Trace) record(o *Origin,l Located,raw string){
+ if o.FirstParameter==nil && len(l.Tokens)>0 && h.hasVar(raw[l.Tokens[0].Off:l.Tokens[len(l.Tokens)-1].End]){
+  o.FirstParameter=&l
+ }
+}
+func (h *Trace) hasVar(text string)bool{
+ return slices.ContainsFunc(envsub.Scan(text),h.isVar)
+}
+func(h *Trace) written(text string,l Located)Written{
+ if !h.hasVar(text){text=""}
+ return Written{Text:text,At:l}
+}
+func(h *Trace) change(o *Origin,l Located,raw string){
+ o.Touched=true
+ h.record(o,l,raw)
 }
 
 // Source is the text of the statement in its script, from its first token to its last
@@ -114,6 +114,7 @@ type Trace struct {
 	// detached are the origins of the objects DETACH removed, by name: an ATTACH of the
 	// name without a definition brings the object back as it was.
 	detached map[string]*Origin
+	isVar func(envsub.Placeholder)bool
 }
 
 // History follows the objects through the statements of scripts in the order they ran
@@ -123,8 +124,9 @@ type Trace struct {
 // statement does not tell (Origin.Full false: it comes from the server, never from a
 // definition before it); statements it does not know leave the objects alone. A
 // database qualifier is ignored (one database per project).
-func History(scripts []Script) *Trace {
-	h := &Trace{Origins: map[string]*Origin{}, Gone: map[string]Located{}, detached: map[string]*Origin{}}
+func History(scripts []Script,isVar func(envsub.Placeholder)bool) *Trace {
+ if isVar==nil{isVar=func(envsub.Placeholder)bool{return true}}
+ h:=&Trace{Origins:map[string]*Origin{},Gone:map[string]Located{},detached:map[string]*Origin{},isVar:isVar}
 	for i, sc := range scripts {
 		for _, st := range Statements(sc.Raw) {
 			if st.Section == Up {
@@ -156,7 +158,7 @@ func (h *Trace) statement(l Located, raw string) {
 			h.set(c.Name, h.created(l, c, raw), l)
 		}
 	case kwReplace, kwAttach:
-		h.attached(l)
+		h.attached(l,raw)
 	case kwDrop:
 		if d, ok := ParseDrop(st); ok {
 			for _, n := range d.Names {
@@ -166,28 +168,28 @@ func (h *Trace) statement(l Located, raw string) {
 	case kwDetach:
 		h.detach(l)
 	case kwRename:
-		h.rename(l)
+		h.rename(l,raw)
 	case kwExchange:
 		if a, b, ok := exchange(st); ok {
 			oa, ob := h.Origins[a], h.Origins[b]
-			h.moved(a, ob, l)
-			h.moved(b, oa, l)
+			h.moved(a, ob, l,raw)
+			h.moved(b, oa, l,raw)
 		}
 	case kwAlter:
 		if name, defines, ok := alterOf(st); ok && h.Origins[name] != nil {
 			o := h.Origins[name]
-			o.Changes = append(o.Changes, l)
+			h.change(o,l,raw)
 			if defines {
 				o.LastAlter = &l
 			}
-			o.alter(l, raw)
+			h.alter(o,l,raw)
 		}
 	}
 }
 
 // attached records a REPLACE TABLE or an ATTACH: an object whose definition the statement
 // does not tell, or for an ATTACH of a name alone, the object DETACH removed.
-func (h *Trace) attached(l Located) {
+func (h *Trace) attached(l Located,raw string) {
 	for _, n := range Changes(l.Statement) {
 		if o := h.detached[n.Name]; o != nil && l.Keyword(0) == kwAttach && !defines(l.Statement) {
 			h.set(n.Name, o, l)
@@ -195,6 +197,7 @@ func (h *Trace) attached(l Located) {
 			continue
 		}
 		o := &Origin{Definition: l}
+        h.record(o,l,raw)
 		if _, _, last, ok := objectNameAt(l.Statement, 2); ok && l.Keyword(0) == kwReplace {
 			h.copies(o, asSource(l.Statement, l.Tokens[last].End)) // REPLACE TABLE name …
 		}
@@ -214,9 +217,10 @@ func (h *Trace) detach(l Located) {
 // statement writes them, and for a CREATE … AS the places of the object it copies.
 func (h *Trace) created(l Located, c Create, raw string) *Origin {
 	o := &Origin{Definition: l, Create: c, Full: !createsAs(l.Statement, c), Places: map[string]Written{}}
+    h.record(o,l,raw)
 	for _, p := range Places(l.Statement) {
 		if p.Address != "on_cluster" {
-			o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
+			o.Places[p.Address] = h.written(raw[p.Off:p.End],l)
 		}
 	}
 	if !o.Full {
@@ -244,32 +248,34 @@ func (h *Trace) copies(o *Origin, src string) {
 	if o.Copied == nil {
 		o.Copied = map[string]Written{}
 	}
-	maps.Copy(o.Copied, from.Places)
+	for a,w:=range from.Places{
+  if w.Text==""{delete(o.Copied,a)}else{o.Copied[a]=w}
+ }
 	o.CopiesUnknown = from.CopiesUnknown
 }
 
 // alter records what the commands of an ALTER TABLE write at the places of o: MODIFY
 // SETTING and MODIFY TTL their values, RESET SETTING and REMOVE TTL the absence; a RENAME
 // COLUMN of a column its TTL names makes that TTL stale.
-func (o *Origin) alter(l Located, raw string) {
+func (h *Trace) alter(o *Origin,l Located, raw string) {
 	if o.Places == nil {
 		o.Places = map[string]Written{}
 	}
 	places := Places(l.Statement)
 	for _, c := range Commands(l.Statement) {
-		o.write(l, raw, places, c)
+		h.write(o,l,raw,places,c)
 		o.remove(l, c)
 	}
 }
 
 // write records the places of the command c of the ALTER at l that it writes.
-func (o *Origin) write(l Located, raw string, places []Place, c [2]int) {
+func (h *Trace) write(o *Origin,l Located, raw string, places []Place, c [2]int) {
 	from, to := l.Tokens[c[0]].Off, l.Tokens[c[1]-1].End
 	for _, p := range places {
 		if p.Off < from || p.End > to || p.Address == "on_cluster" {
 			continue
 		}
-		o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
+		o.Places[p.Address] = h.written(raw[p.Off:p.End],l)
 		if p.Address == "ttl" {
 			o.StaleTTL = nil
 		}
@@ -348,21 +354,21 @@ func asSource(st Statement, after int) string {
 }
 
 // rename moves the objects of RENAME TABLE | DICTIONARY a TO b[, …].
-func (h *Trace) rename(l Located) {
+func (h *Trace) rename(l Located,raw string) {
 	for _, p := range renames(l.Statement) {
 		if o := h.Origins[p[0]]; o != nil {
 			h.set(p[0], nil, l)
-			h.moved(p[1], o, l)
+			h.moved(p[1], o, l,raw)
 		}
 	}
 }
 
 // moved records that l gave the object o the name (nil: the name is free).
-func (h *Trace) moved(name string, o *Origin, l Located) {
+func (h *Trace) moved(name string, o *Origin, l Located,raw string) {
 	h.set(name, o, l)
 	if o != nil {
 		o.Renamed = true
-		o.Changes = append(o.Changes, l)
+		h.change(o,l,raw)
 	}
 }
 

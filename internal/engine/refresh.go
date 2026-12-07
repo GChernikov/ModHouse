@@ -58,7 +58,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	trace := sqlfile.History(scripts)
+	trace := sqlfile.History(scripts,head.isVar)
 	proven, err := head.proveGraph(ctx, scripts, trace, graph.Modules(p).Closure(modules...))
 	if err != nil {
 		return nil, err
@@ -352,7 +352,7 @@ type provenance struct {
 func (pv *provenance) fromSchemaFile(name string) bool {
 	o := pv.origins[name]
 
-	return o != nil && o.Full && !o.Renamed && len(o.Changes) == 0 && pv.scripts[o.Definition.Script].Schema
+	return o != nil && o.Full && !o.Renamed && !o.Touched && pv.scripts[o.Definition.Script].Schema
 }
 
 // touched reports whether a migration of the history touched the object: it is not as a
@@ -439,11 +439,11 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
  }
  if o!=nil {
   if !o.Full {
-   switch l,ok:=o.HasPlaceholder(pv.scripts,pv.e.isVar);{
-   case ok:
-    report(&l,"a placeholder in an object defined by "+o.Definition.Keyword(0)+" without a full definition: "+
+   switch l:=o.FirstParameter;{
+   case l!=nil:
+    report(l,"a placeholder in an object defined by "+o.Definition.Keyword(0)+" without a full definition: "+
       "refresh takes it from the server, which shows the values; write the object with a full CREATE")
-   case len((&sqlfile.Origin{Places:o.Copied}).Placeholders(pv.e.isVar))>0:
+   case len(o.Copied)>0:
     report(nil,"the object copies (… AS other, also through another copy) an object with "+
       "placeholders, which refresh cannot write into the file of the copy: write it with a full CREATE")
    case o.CopiesUnknown:
@@ -451,7 +451,7 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
       "placeholders refresh cannot know: write it with a full CREATE")
    }
   } else {
-   bound=o.Placeholders(pv.e.isVar)
+   bound=o.Placeholders()
    if l:=o.StaleTTL;l!=nil&&bound["ttl"]!=""{
     report(l,"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
      "refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")

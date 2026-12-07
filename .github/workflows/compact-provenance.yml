@@ -1,0 +1,74 @@
+name: Compact provenance
+on:
+  push:
+    branches: [research/compact-provenance]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '25.5'
+            topology: single
+            suites: integration
+          - version: '26.10'
+            topology: cluster
+            suites: integration
+          - version: '26.3'
+            topology: single
+            suites: corpus
+    env:
+      VERSION: ${{ matrix.version }}
+      TOPOLOGY: ${{ matrix.topology }}
+      SUITES: ${{ matrix.suites }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build and format for comparison
+        run: |
+          git ls-files '*.go' | xargs gofmt -w
+          CGO_ENABLED=0 go build ./cmd/modhouse
+      - name: Measure formatted non-test Go source
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          base='43b79d509a8192ada45c2639995e494f4a3f4d83'
+          def files(ref):
+              args=['git','ls-tree','-r','--name-only',ref] if ref else ['git','ls-files']
+              return {p for p in subprocess.check_output(args,text=True).splitlines() if p.endswith('.go') and not p.endswith('_test.go') and p.startswith(('internal/','cmd/'))}
+          def count(ref,p):
+              data=subprocess.check_output(['git','show',f'{ref}:{p}']) if ref else Path(p).read_bytes()
+              return len(subprocess.check_output(['gofmt'],input=data).splitlines())
+          a={p:count(base,p) for p in files(base)}
+          b={p:count(None,p) for p in files(None)}
+          for p in sorted(a.keys()|b.keys()):
+              if a.get(p,0)!=b.get(p,0):
+                  print(p,a.get(p,0),b.get(p,0),b.get(p,0)-a.get(p,0),sep=' | ')
+          print('TOTAL',sum(a.values()),sum(b.values()),sum(b.values())-sum(a.values()),sep=' | ')
+          PY
+      - name: Full unit suite
+        run: go test ./... -count=1
+      - name: Compile integration and corpus tests
+        run: go test -tags integration,corpus ./... -run '^$'
+      - name: Repository integration or corpus suite
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          go run ./internal/ci env -version "$VERSION" -topology "$TOPOLOGY" -suites "$SUITES" -race=false 2>&1 | tee simplification.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simplify-${{ matrix.version }}-${{ matrix.topology }}-${{ matrix.suites }}
+          path: simplification.log
