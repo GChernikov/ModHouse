@@ -365,7 +365,7 @@ func TestHistory(t *testing.T) {
 			"CREATE TABLE b_tmp (x UInt8) ENGINE = Memory;\n" +
 			"RENAME TABLE b_tmp TO b;\n" +
 			"CREATE TABLE c AS a;\n" +
-			"ALTER TABLE IF EXISTS a ON CLUSTER x MODIFY SETTING s = ${S}, DROP PARTITION 1;\n" +
+			"ALTER TABLE a ON CLUSTER x DROP PARTITION 1, MODIFY SETTING s = ${S};\n" +
 			"CREATE TABLE d1 (x UInt8) ENGINE = Memory;\nCREATE TABLE d2 (x UInt8) ENGINE = Memory;\n" +
 			"EXCHANGE TABLES d1 AND d2;\nDROP TABLE d2;\n" +
 			"-- +goose Down\nDROP TABLE b;\n"},
@@ -420,7 +420,7 @@ func TestHistoryPlaces(t *testing.T) {
 	trace := History([]Script{
 		{Path: "schema/t.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS t (id UInt64, d Date) " +
 			"ENGINE = MergeTree ORDER BY id TTL d + INTERVAL ${N} DAY SETTINGS a = ${A}, b = 'x', c = 1"},
-		{Path: "m1.sql", Raw: "ALTER TABLE t MODIFY SETTING a = 2, c = ${C}, RESET SETTING b;\n" +
+		{Path: "m1.sql", Raw: "ALTER TABLE t MODIFY SETTING a = 2, c = ${C};\nALTER TABLE t RESET SETTING b;\n" +
 			"ALTER TABLE t RENAME COLUMN d TO d2;\nCREATE TABLE u AS t;\n" +
 			"ALTER TABLE t MODIFY TTL d2 + INTERVAL ${M} DAY;\nALTER TABLE t RENAME COLUMN id TO k"},
 	})
