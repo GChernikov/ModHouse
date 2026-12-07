@@ -34,23 +34,6 @@ type Portable struct {
 	Unclassified bool
 }
 
-// PortableOf classifies the places (sqlfile.Places) of ddl, the DDL of object with the
-// engine as the dump writes it: a value with [HIDDEN] is required, the value of a place
-// whose role is an address is a variable, a cluster and a storage policy other than
-// default are dependencies; a value with the database variable dbVar, which the dump
-// wrote itself, stays. Any other ${ in a value is what the server shows, not a
-// placeholder.
-func PortableOf(object, engine, ddl, dbVar string) Portable {
-	var out Portable
-	sts := sqlfile.Statements(ddl)
-	if len(sts) == 0 {
-		return out
-	}
-	st := sts[0]
-	c, ok := sqlfile.ParseCreate(st)
-	return classifyPortable(object, engine, ddl, dbVar, sqlfile.Places(st), sqlfile.NamedCollection(st), ok && c.Kind == sqlfile.Dictionary, sqlfile.SourceType(st))
-}
-
 func classifyPortable(object, engine, ddl, dbVar string, places []sqlfile.Place, collection string, dictionary bool, source string) Portable {
 	var out Portable
 	for _, p := range places {

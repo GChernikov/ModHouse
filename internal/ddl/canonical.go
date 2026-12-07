@@ -27,7 +27,8 @@ func formatLine(ctx context.Context, c Conn, ddl string) (string, error) {
 }
 
 func format(ctx context.Context, c Conn, function, ddl string) (string, error) {
-	text, markers := hideURLs(ddl)
+	text, markers, err := hideURLs(ddl)
+	if err != nil { return "",err }
 	var out string
 	if err := c.QueryRowContext(readContext(ctx), "SELECT "+function+"(?)", text).Scan(&out); err != nil {
 		return "", fmt.Errorf("%s: %w", function, err)

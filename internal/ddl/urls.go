@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -28,15 +29,10 @@ var urlKey = func() []byte {
 // (releases before 26.10 show it, and no release hides a token in a query). The marker
 // is derived from that text, so two URLs that differ have different markers: EXPLAIN AST
 // still tells them apart. A marker occurs nowhere in ddl.
-func hideURLs(ddl string) (string, map[string]string) {
-	sts := sqlfile.Statements(ddl)
-	if len(sts) != 1 {
-		return ddl, nil
-	}
-	places := sqlfile.URLPlaces(sts[0])
-	if len(places) == 0 {
-		return ddl, nil
-	}
+func hideURLs(ddl string) (string, map[string]string, error) {
+    places,err:=urlPlacesChecked(ddl)
+    if err!=nil{return "",nil,err}
+    if len(places)==0{return ddl,nil,nil}
 	prefix := "modhouse_url_"
 	for strings.Contains(ddl, prefix) {
 		prefix += "x_"
@@ -57,7 +53,7 @@ func hideURLs(ddl string) (string, map[string]string) {
 	}
 	slices.SortFunc(edits, func(a, b edit) int { return a.off - b.off })
 
-	return apply(ddl, edits), markers
+	return apply(ddl, edits), markers, nil
 }
 
 // maskPassword returns url with the password of its userinfo (scheme://user:password@)
@@ -90,12 +86,11 @@ func maskPassword(url string) string {
 // from the query with the key of the process. A token in a query reaches no terminal and
 // no log of a CI; two queries that differ still show different tags.
 func ShowURLs(ddl string) string {
-	sts := sqlfile.Statements(ddl)
-	if len(sts) != 1 {
-		return ddl
-	}
-	var edits []edit
-	for _, p := range sqlfile.URLPlaces(sts[0]) {
+    if ddl==""{return ""}
+    places,err:=urlPlacesChecked(ddl)
+    if err!=nil{return "[DDL hidden: URL inspection failed]"}
+    var edits []edit
+    for _, p := range places {
 		v := ddl[p.Off:p.End]
 		if !strings.HasPrefix(v, "'") {
 			continue
@@ -113,4 +108,16 @@ func ShowURLs(ddl string) string {
 	slices.SortFunc(edits, func(a, b edit) int { return a.off - b.off })
 
 	return apply(ddl, edits)
+}
+
+// Only an inspected statement may reach the remote formatter. No legacy
+// fallback, and no raw SQL in errors. Role classification is unchanged.
+func urlPlacesChecked(text string)([]sqlfile.Place,error){
+ sts:=sqlfile.Statements(text)
+ if len(sts)!=1{return nil,fmt.Errorf("cannot verify URL locations in DDL")}
+ in,err:=sqlfile.InspectAST(sts[0],text)
+ if err!=nil{return nil,fmt.Errorf("cannot verify URL locations in DDL")}
+ var out []sqlfile.Place
+ for _,p:=range in.Places{if sqlfile.PlaceRole(in.Engine,p.Address).Kind==sqlfile.RoleURL{out=append(out,p)}}
+ return out,nil
 }

@@ -765,12 +765,16 @@ func TestPortableOf(t *testing.T) {
 		},
 		{"ReplacingMergeTree", "CREATE TABLE r (`id` UInt64, `v` UInt8) ENGINE = ReplacingMergeTree(v) ORDER BY id", nil},
 	} {
-		if got := places(PortableOf("o", c.engine, c.ddl, "CH_DB")); !slices.Equal(got, c.want) {
+		p, err := PortableOfChecked("o",c.engine,c.ddl,"CH_DB")
+		if err != nil {t.Fatal(err)}
+		if got := places(p); !slices.Equal(got, c.want) {
 			t.Errorf("%s:\n got %q\nwant %q", c.ddl, got, c.want)
 		}
 	}
 	// A ${ the server shows is not a placeholder: a URL is required, an address its value.
-	got := places(PortableOf("o", "URL", "CREATE TABLE u (`id` UInt64) ENGINE = URL('http://h/x?t=${T}', 'CSV')", "CH_DB"))
+	p,err := PortableOfChecked("o","URL","CREATE TABLE u (`id` UInt64) ENGINE = URL('http://h/x?t=${T}', 'CSV')","CH_DB")
+    if err!=nil{t.Fatal(err)}
+    got:=places(p)
 	if !slices.Equal(got, []string{"engine.0=URL//true"}) {
 		t.Errorf("a literal ${ in a URL: %q", got)
 	}
@@ -793,7 +797,8 @@ func TestHideURLs(t *testing.T) {
 		"CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(HTTP(URL 'http://h/d?key=k' FORMAT 'TSV')) " +
 			"LIFETIME(0) LAYOUT(FLAT())": "'http://h/d?key=k'",
 	} {
-		hidden, markers := hideURLs(in)
+		hidden, markers, err := hideURLs(in)
+		if err!=nil{t.Fatal(err)}
 		if want == "" {
 			if hidden != in || len(markers) != 0 {
 				t.Errorf("not a URL place: %s → %s", in, hidden)
@@ -808,10 +813,11 @@ func TestHideURLs(t *testing.T) {
 			t.Errorf("unmark(hideURLs(%s)) = %s, want %s", in, back, want)
 		}
 	}
-	a, _ := hideURLs(url("'https://h/x?dataset=orders'"))
-	b, _ := hideURLs(url("'https://h/x?dataset=customers'"))
-	c, _ := hideURLs(url("'https://u:one@h/x'"))
-	d, _ := hideURLs(url("'https://u:two@h/x'"))
+	a, _, erra := hideURLs(url("'https://h/x?dataset=orders'"))
+	b, _, errb := hideURLs(url("'https://h/x?dataset=customers'"))
+	c, _, errc := hideURLs(url("'https://u:one@h/x'"))
+	d, _, errd := hideURLs(url("'https://u:two@h/x'"))
+	if erra!=nil||errb!=nil||errc!=nil||errd!=nil{t.Fatal("URL inspection failed",erra,errb,errc,errd)}
 	if a == b || c != d {
 		t.Errorf("markers: query %v, password %v", a == b, c == d)
 	}

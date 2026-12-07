@@ -68,16 +68,19 @@ func TestPlacesAgreeWithTheServer(t *testing.T) {
 		if got := serverPlace(t, db, c.sql); !slices.Contains(strings.Split(c.server, "|"), got) {
 			t.Errorf("the server puts the literal in %s, want %s: %s", got, c.server, c.sql)
 		}
-		if got := lexerPlace(c.sql); got != c.lexer {
+		if got := lexerPlace(t,c.sql); got != c.lexer {
 			t.Errorf("the lexer finds the literal in %q, want %q: %s", got, c.lexer, c.sql)
 		}
 	}
 }
 
 // lexerPlace returns the address of the place of the marker, "" when it is in none.
-func lexerPlace(src string) string {
+func lexerPlace(t *testing.T,src string) string {
+	t.Helper()
 	at := strings.Index(src, "'"+marker+"'")
-	for _, p := range sqlfile.Places(sqlfile.Statements(src)[0]) {
+	in,err:=sqlfile.InspectAST(sqlfile.Statements(src)[0],src)
+	if err!=nil{t.Fatal(err)}
+	for _, p := range in.Places {
 		if at >= p.Off && at < p.End {
 			return p.Address
 		}
