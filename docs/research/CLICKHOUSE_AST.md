@@ -71,3 +71,60 @@ error handling, and distribution/build maintenance).
 AST supplies grammar, not executed DDL semantics or parameter provenance.
 If unsupported cases require a second full SQL parser, or if version drift
 makes the coverage unacceptable, do not adopt the AST backend for production.
+
+## Results, 2026-12-07
+
+- Original and exnref WASM outputs matched on the corpus; both wazero compiler
+  and interpreter passed, including recovery from parser errors:
+  https://github.com/GChernikov/ModHouse/actions/runs/47843783441
+- Compiler cold compilation 540 ms, 100 parses 72 ms; interpreter 64 ms and
+  712 ms respectively. Single runner measurements, not benchmarks.
+- 11 focused Bind cases passed (7 transformations, 4 expected refusals):
+  https://github.com/GChernikov/ModHouse/actions/runs/47845015693
+- 24 fresh-install vs upgrade comparisons passed (4 MergeTree cases, 2
+  parameter sets, 3 server release lines):
+  https://github.com/GChernikov/ModHouse/actions/runs/47845314126
+- Go embedded portable prototype (docs/research/ast-portable) passed 13 fixtures
+  (9 transformations, 4 expected refusals), built with CGO_ENABLED=0, no
+  external WASM file at runtime. 10,301,083 bytes unstripped on Linux amd64;
+  not incremental ModHouse size:
+  https://github.com/GChernikov/ModHouse/actions/runs/47846584853
+- Portable classification oracle uses PR19 head
+  3e5ae8c9dda88621a0a1f97053da4cf1838579e0. Address corpus oracle remains
+  pinned to a8c9f77, for reproducibility.
+
+### Corpus diagnosis
+
+Of 1109 inputs, 1067 strictly stable, 32 formatter spelling differences
+with identical reparsed AST, 9 AST changes only in is_operator flags,
+1 unsupported inline INSERT. Thus no structural difference beyond those
+flags was observed by this diagnostic; this is not a semantic proof.
+https://github.com/GChernikov/ModHouse/actions/runs/47846658623
+
+7 residual address differences: 5 CREATE OR REPLACE DICTIONARY cases
+excluded by the experimental replace_table filter, 2 clustered Langfuse
+ALTER MODIFY SETTING statements where the pinned Places oracle misses
+enable_block_offset_column after enable_block_number_column. Verify the
+second discrepancy against latest PR and distinguish CREATE OR REPLACE
+from bare REPLACE. Never train the AST extractor simply to reproduce a bug.
+
+PortableOf oracle reports a named_collection dependency "Authorization"
+for nested HTTP HEADERS(HEADER(NAME 'Authorization' VALUE ...)).
+This is a false positive in classification, not a demonstrated complete
+dump failure. The Go prototype deliberately refuses nested headers and
+unclassified engines, and marks known cleartext passwords required even
+when not masked. Those are policy choices, not capabilities of AST itself.
+Prototype is NOT a general-purpose secret sanitizer: unknown literals,
+external functions, engine/settings roles, and arbitrary SQL require
+separate review and tests before production use.
+
+### Next gate
+
+Live portable Dictionary (including dictGet before/after credential rotation)
+and Kafka metadata export/restore on 25.5, 26.8, 26.11:
+https://github.com/GChernikov/ModHouse/actions/runs/47847037824
+This workflow was started, results pending at the time of writing.
+Kafka test uses loopback addresses and no consumer view; it cannot prove
+message delivery. Then move to a Go AST Places/Bind backend behind a narrow
+interface and run updated PR19 history/refresh tests with alternate values.
+No production package or dependency was modified.
