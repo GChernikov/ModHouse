@@ -12,22 +12,59 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - name: Download pinned ClickHouse WASM artifact
+        id: wasm
+        continue-on-error: true
         run: |
-          curl --fail --location --retry 3 --max-time 120 -o /tmp/parser.wasm https://clickhouse-builds.s3.amazonaws.com/REFs/master/79416bcb2e7ae36b59adf4679b96586e99966462/build_wasm_parser/parser.wasm
-          sha256sum /tmp/parser.wasm
+          curl --fail --location --retry 2 --max-time 120 -o /tmp/parser.wasm https://clickhouse-builds.s3.amazonaws.com/REFs/master/79416bcb2e7ae36b59adf4679b96586e99966462/build_wasm_parser/parser.wasm
+      - name: Checkout pinned upstream source if no CI artifact
+        if: steps.wasm.outcome != 'success'
+        uses: actions/checkout@v4
+        with:
+          repository: ClickHouse/ClickHouse
+          ref: 79416bcb2e7ae36b59adf4679b96586e99966462
+          path: .ast-clickhouse
+          persist-credentials: false
+      - name: Build official standalone WASM parser if needed
+        if: steps.wasm.outcome != 'success'
+        working-directory: .ast-clickhouse
+        run: |
+          git submodule update --init --depth 1 --single-branch --jobs 8 -- contrib/abseil-cpp contrib/boost contrib/cctz contrib/croaring contrib/double-conversion contrib/fast_float contrib/fmtlib contrib/libdivide contrib/magic_enum contrib/miniselect contrib/re2 contrib/sparsehash-c11 contrib/wyhash contrib/xxHash contrib/zmij
+          curl --fail --location --retry 3 -o /tmp/wasi-sdk.tar.gz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-33/wasi-sdk-33.0-x86_64-linux.tar.gz
+          tar -xzf /tmp/wasi-sdk.tar.gz -C /tmp
+          export WASI_SDK=/tmp/wasi-sdk-33.0-x86_64-linux
+          cmake -S utils/wasm-parser -B /tmp/ch-wasm-build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$WASI_SDK/share/cmake/wasi-sdk-p1.cmake" -DWASI_SDK_PREFIX="$WASI_SDK"
+          cmake --build /tmp/ch-wasm-build --parallel 2
+          ctest --test-dir /tmp/ch-wasm-build --output-on-failure
+          cp /tmp/ch-wasm-build/parser.wasm /tmp/parser.wasm
+      - name: Identify parser binary
+        run: sha256sum /tmp/parser.wasm
       - name: Focused parser checks
         continue-on-error: true
         run: node research/clickhouse-ast/probe.mjs /tmp/parser.wasm '' focused-report.json
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Check Go embedding (isolated module, experimental EH)
+        continue-on-error: true
+        working-directory: research/clickhouse-ast/go-probe
+        run: |
+          set -o pipefail
+          go build -mod=mod -o /tmp/ast-go-probe .
+          stat -c '%s bytes' /tmp/ast-go-probe
+          set +e
+          /tmp/ast-go-probe /tmp/parser.wasm compiler 2>&1 | tee ../go-compiler.log
+          compiler_status=${PIPESTATUS[0]}
+          /tmp/ast-go-probe /tmp/parser.wasm interpreter 2>&1 | tee ../go-interpreter.log
+          interpreter_status=${PIPESTATUS[0]}
+          echo "compiler=$compiler_status interpreter=$interpreter_status"
+          test "$compiler_status" = 0 -a "$interpreter_status" = 0
       - name: Export pinned corpus (no ClickHouse server)
         env:
           MODHOUSE_AST_CORPUS_JSONL: /tmp/mh-corpus.jsonl
@@ -51,6 +88,8 @@ jobs:
           path: |
             focused-report.json
             ast-report.json
+            research/clickhouse-ast/go-compiler.log
+            research/clickhouse-ast/go-interpreter.log
           if-no-files-found: warn
  -count=1
       - name: Measure corpus round-trip and compare addresses with PR19
