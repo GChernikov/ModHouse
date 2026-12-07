@@ -1,0 +1,48 @@
+name: AST corpus diagnostics
+on:
+  push:
+    branches: [research/clickhouse-ast]
+    paths:
+      - '.github/workflows/ast-diagnostics.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ast-bind-report
+          run-id: '47845015693'
+          github-token: ${{ github.token }}
+          path: report
+      - uses: actions/download-artifact@v4
+        with:
+          name: ast-corpus
+          run-id: '47841232879'
+          github-token: ${{ github.token }}
+          path: corpus
+      - name: Print all mismatches with exact SQL and AST differences
+        run: |
+          python3 - <<'PY'
+          import json
+          from collections import Counter
+          from pathlib import Path
+          report=json.loads(Path("report/bind-report.json").read_text())["diagnostics"]
+          corpus={(r["suite"],r["path"],r["index"]):r["sql"] for l in Path("corpus/pr19-corpus.jsonl").read_text().splitlines() if l.strip() for r in [json.loads(l)]}
+          print("AST diff paths:", Counter(d["path"] for r in report for d in r.get("diff",[])))
+          for r in report:
+              if "actual" in r:
+                  print("ADDRESS", r["suite"],r["path"],r["index"],r["expected"],r["actual"],corpus[(r["suite"],r["path"],r["index"])])
+          for r in report:
+              if "direct" in r or "diff" in r or "error" in r:
+                  print("ROUNDTRIP",r["suite"],r["path"],r["index"],json.dumps({k:r[k] for k in ("diff","error") if k in r}))
+                  if "direct" in r:
+                      import difflib
+                      a=r["direct"].split()
+                      b=r["round"].split()
+                      print("TEXT_DIFF", " ".join(difflib.unified_diff(a,b,n=2)))
+          PY
