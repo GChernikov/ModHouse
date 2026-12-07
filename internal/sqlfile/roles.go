@@ -126,12 +126,7 @@ var collectionEngines = map[string]bool{
 func EngineOf(st Statement) string {
  c,ok:=ParseCreate(st)
  if ok&&c.Kind==Table{
-  for _,r:=range storageClauses(st,c.End){
-   if st.Tokens[r[0]].Is("ENGINE"){
-    if i,ok:=engineHead(st.Tokens,r[0]+1,r[1]);ok{return st.Tokens[i].Value}
-   }
-  }
+  if i,ok:=tableEngineHead(st,c.End);ok{return st.Tokens[i].Value}
  }
  return ""
 }
-
