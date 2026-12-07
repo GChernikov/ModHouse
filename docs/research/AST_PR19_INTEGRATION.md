@@ -1,0 +1,47 @@
+# AST integration experiment on PR #19
+
+Base: 3e5ae8c9dda88621a0a1f97053da4cf1838579e0.
+The original PR and main are not changed. The previously validated parser
+(exnref SHA256 c58d221c8e23b97d8720d30be87d0bf682e8fab47d10ec4026888a118428c36e)
+is obtained from the research workflow artifacts and embedded only in the
+astresearch build. The CI adds the pinned wazero v1.12.0 dependency locally.
+
+## A/B scope
+
+Same TestRefreshParams and TestRefreshKeepsSchemaPlaceholders, same repository
+environment (26.8 single), same code outside Bind. Legacy uses the existing
+source splice. Render uses AST slots, rejects absent/duplicate addresses,
+respects whole-value masks, and checks AST stability before and after mutation.
+There is no fallback to legacy. Both variants retain the existing placeholder
+grammar and LockEntry's server canonicalization. History and Places remain
+unchanged; this is intentionally not an end-to-end replacement of the lexer.
+
+CI: https://github.com/GChernikov/ModHouse/actions/runs/47848526334
+
+## Evaluation
+
+- Compare test outcomes (including expected refusals) and alternate-value
+  schema/lock equivalence. The tests already verify repeated refresh and
+  byte-identical files on the second run.
+- Compare size of stripped normal vs astresearch CLI binaries on the same runner.
+- Count implementation lines only after gofmt and deletion of genuinely
+  obsolete code; at this stage the prototype adds source code rather than
+  removing it.
+- Investigate failure classes rather than reproducing the existing parser's bugs.
+  Whole-tree rendering can alter formatting, quoted identifiers, and operator
+  spelling even if the resulting AST is equivalent. An existing placeholder
+  in an identifier or an unsupported server AST is not yet handled.
+- For a later step, compare a span-based design (if official parser can expose
+  reliable offsets) against whole-AST rendering. It must preserve the exact
+  original template text, including quoted/escaped placeholders, command order
+  and file bytes. AST values alone cannot recover source spelling or DDL
+  execution semantics.
+
+## Boundaries
+
+The experimental runtime serializes calls around a single WASM result buffer.
+It does not yet have cancellation/timeouts, pool sizing, resource lifecycle or
+cross-platform CI. No production dependency change or release is proposed.
+The AST API's unsupported Field CustomType and inline INSERT cases remain
+known upstream issues. The runtime artifact is pinned by checksum but CI
+artifact retention is not a release distribution strategy.
