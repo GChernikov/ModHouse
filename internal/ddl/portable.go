@@ -47,7 +47,13 @@ func PortableOf(object, engine, ddl, dbVar string) Portable {
 		return out
 	}
 	st := sts[0]
-	for _, p := range sqlfile.Places(st) {
+	c, ok := sqlfile.ParseCreate(st)
+	return classifyPortable(object, engine, ddl, dbVar, sqlfile.Places(st), sqlfile.NamedCollection(st), ok && c.Kind == sqlfile.Dictionary, sqlfile.SourceType(st))
+}
+
+func classifyPortable(object, engine, ddl, dbVar string, places []sqlfile.Place, collection string, dictionary bool, source string) Portable {
+	var out Portable
+	for _, p := range places {
 		v := ddl[p.Off:p.End]
 		role := sqlfile.PlaceRole(engine, p.Address)
 		quoted := strings.HasPrefix(v, "'")
@@ -72,11 +78,11 @@ func PortableOf(object, engine, ddl, dbVar string) Portable {
 			})
 		}
 	}
-	if nc := sqlfile.NamedCollection(st); nc != "" {
+	if nc := collection; nc != "" {
 		out.Dependencies = append(out.Dependencies, Dependency{Kind: "named_collection", Name: nc, Object: object})
 	}
-	if c, ok := sqlfile.ParseCreate(st); ok && c.Kind == sqlfile.Dictionary {
-		out.Unclassified = !sqlfile.KnownSource(sqlfile.SourceType(st))
+	if dictionary {
+		out.Unclassified = !sqlfile.KnownSource(source)
 	} else if engine != "" {
 		out.Unclassified = !sqlfile.Classified(engine)
 	}
