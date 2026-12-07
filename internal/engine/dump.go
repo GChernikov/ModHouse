@@ -10,7 +10,6 @@ import (
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/server"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // SchemaLock is the content of schema.lock (docs/spec/MODULE_FORMAT.md).
@@ -157,6 +156,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 ) error {
 	k, g, db, defaults, facts := f.k, f.graph, f.k.DB, f.defaults, f
 	classes := g.Classes(cc)
+	files := schemaObjects(m)
 	for _, t := range f.tables {
 		if !keep[t.Name] {
 			continue
@@ -184,11 +184,11 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			lo.Unconfirmed, lo.TableFunctions = o.Unconfirmed(), o.TableFunctions
 			lo.Aggregates, lo.PicksRows = o.Aggregates, o.PicksRows
 		}
-		sf := schemaFile(m, t.Name)
+		sf := files[t.Name]
 		f.Path = t.Name + ".sql"
 		if sf != nil {
 			f.Path = m.SchemaPath(sf)
-		} else if old := pv.renamedFrom(m, t.Name); old != nil {
+		} else if old := pv.renamedFrom(files, t.Name); old != nil {
 			// A renamed object moves to a file of its new name in the folder of its old one.
 			f.Path = path.Join(path.Dir(m.SchemaPath(old)), f.Path)
 		}
@@ -335,23 +335,6 @@ func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, ro *runO
 	}
 
 	return keep, nil
-}
-
-// schemaFile is the file of the module that creates the object, nil when none.
-func schemaFile(m *Module, name string) *File {
-	for _, f := range m.Schema {
-		for _, st := range sqlfile.Statements(string(f.Content)) {
-			if c, ok := sqlfile.ParseCreateOf(st, name); ok {
-				if c.Name == name {
-					return f
-				}
-
-				break
-			}
-		}
-	}
-
-	return nil
 }
 
 // keepConfirmed keeps in the entry of an unchanged object what the server that wrote its

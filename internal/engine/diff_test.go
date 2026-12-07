@@ -137,3 +137,24 @@ func TestKeptCreationSettings(t *testing.T) {
 		t.Fatalf("restored settings: %s", got)
 	}
 }
+
+// The file catalog used by refresh and dump recognizes modeled and newer
+// object kinds; renaming uses the same catalog to preserve the old folder.
+func TestSchemaFileCatalog(t *testing.T) {
+	p := orderRun(t, orderFS()).p
+	m := p.Module("core")
+	files := schemaObjects(m)
+	if f := files["raw"]; f == nil || m.SchemaPath(f) != "tables/raw.sql" {
+		t.Fatalf("raw file: %+v", f)
+	}
+	scripts := []sqlfile.Script{{Raw: "CREATE TABLE raw (id UInt64) ENGINE = Memory; RENAME TABLE raw TO renamed"}}
+	pv := &provenance{origins: sqlfile.History(scripts, nil)}
+	if pv.renamedFrom(files, "renamed") != files["raw"] || pv.renamedFrom(files, "raw") != nil {
+		t.Fatal("rename must use the existing file catalog")
+	}
+	other := &File{Path: "m/schema/idx.sql", Content: []byte("CREATE INVERTED INDEX IF NOT EXISTS idx")}
+	catalog := schemaObjects(&Module{Schema: []*File{other}})
+	if catalog["idx"] != other {
+		t.Fatalf("unmodeled object: %+v", catalog)
+	}
+}

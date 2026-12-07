@@ -564,9 +564,9 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 	return sqlfile.WithSettings(dumped, add)
 }
 
-// renamedFrom returns the schema file of m of the name a renamed object had at its
+// renamedFrom returns the schema file of the name a renamed object had at its
 // definition; nil without a history, a rename or such a file.
-func (pv *provenance) renamedFrom(m *Module, name string) *File {
+func (pv *provenance) renamedFrom(files map[string]*File, name string) *File {
 	if pv == nil {
 		return nil
 	}
@@ -575,7 +575,7 @@ func (pv *provenance) renamedFrom(m *Module, name string) *File {
 		return nil
 	}
 
-	return schemaFile(m, o.Create.Name)
+	return files[o.Create.Name]
 }
 
 // defined returns the Keeper arguments of the replicated engine as the definition of
