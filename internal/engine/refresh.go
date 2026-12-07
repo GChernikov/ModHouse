@@ -391,13 +391,20 @@ func (pv *provenance) lost(module, name string, sf *File, content string) {
 	if len(sts) == 0 {
 		return
 	}
-	written := make(map[string]string)
-	if cs := sqlfile.Statements(content); len(cs) > 0 {
-		for _, p := range sqlfile.Places(cs[0]) {
-			written[p.Address] = content[p.Off:p.End]
-		}
-	}
-	for _, p := range sqlfile.Places(sts[0]) {
+    // No provenance comparison is necessary for a file with no variables.
+    if !slices.ContainsFunc(envsub.Scan(string(sf.Content)), pv.e.isVar) { return }
+    refuse := func() {
+        pv.problems = append(pv.problems, ProvenanceProblem{Module:module,Object:name,Path:sf.Path,Reason:"cannot verify retained placeholder positions with ClickHouse AST"})
+    }
+    source,err := sqlfile.InspectAST(sts[0],string(sf.Content))
+    if err != nil { refuse();return }
+    written := make(map[string]string)
+    if cs := sqlfile.Statements(content); len(cs) > 0 {
+        dest,err := sqlfile.InspectAST(cs[0],content)
+        if err != nil { refuse();return }
+        for _,p := range dest.Places { written[p.Address]=content[p.Off:p.End] }
+    }
+    for _,p := range source.Places {
 		text := string(sf.Content[p.Off:p.End])
 		if !slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) || written[p.Address] == text {
 			continue
