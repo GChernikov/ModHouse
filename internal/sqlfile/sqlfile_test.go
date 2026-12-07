@@ -376,6 +376,7 @@ func TestHistory(t *testing.T) {
 			"DROP TABLE IF EXISTS x1, `x2` SYNC;\nDETACH TABLE e;\nATTACH TABLE e;\n"},
 	}
 	trace := History(scripts)
+	if trace.Err != nil { t.Fatal(trace.Err) }
 	h := trace.Origins
 	if got := slices.Sorted(maps.Keys(h)); !slices.Equal(got, []string{"a", "b", "c", "d1", "e", "k", "r"}) {
 		t.Fatalf("objects %v", got)
@@ -423,6 +424,7 @@ func TestHistoryPlaces(t *testing.T) {
 			"ALTER TABLE t RENAME COLUMN d TO d2;\nCREATE TABLE u AS t;\n" +
 			"ALTER TABLE t MODIFY TTL d2 + INTERVAL ${M} DAY;\nALTER TABLE t RENAME COLUMN id TO k"},
 	})
+	if trace.Err != nil { t.Fatal(trace.Err) }
 	o := trace.Origins["t"]
 	got := map[string]string{}
 	for a, w := range o.Places {
