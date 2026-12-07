@@ -1,0 +1,54 @@
+name: AST live portable proof
+on:
+  push:
+    branches: [research/clickhouse-ast]
+    paths:
+      - '.github/workflows/ast-live-portable.yml'
+      - 'docs/research/ast-portable/live-proof.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['25.5', '26.8', '26.11']
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: docs/research/ast-portable/go.mod
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: clickhouse-parser-exnref
+          run-id: '47843783441'
+          github-token: ${{ github.token }}
+          path: docs/research/ast-portable
+      - name: Build standalone prototype
+        working-directory: docs/research/ast-portable
+        run: |
+          echo 'c58d221c8e23b97d8720d30be87d0bf682e8fab47d10ec4026888a118428c36e  parser.wasm' | sha256sum -c -
+          CGO_ENABLED=0 go build -mod=mod -o /tmp/ast-portable .
+          rm parser.wasm
+      - name: Start isolated ClickHouse
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          docker pull "clickhouse/clickhouse-server:$VERSION"
+          docker run -d --name ast-ch "clickhouse/clickhouse-server:$VERSION"
+          for i in $(seq 1 60); do
+            if docker exec ast-ch clickhouse-client --query 'CREATE DATABASE IF NOT EXISTS ast_test'; then exit 0; fi
+            sleep 1
+          done
+          docker logs ast-ch
+          exit 1
+      - name: Test real metadata export and restore
+        run: python3 docs/research/ast-portable/live-proof.py
+      - name: Stop isolated server
+        if: always()
+        run: docker rm -f ast-ch || true
