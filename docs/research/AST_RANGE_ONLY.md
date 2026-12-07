@@ -31,3 +31,37 @@ The latter waits for a successful former run in CI (bounded timeout);
 neither expanded parser support nor range-only parity was confirmed at writing.
 Tests add same-valued engine and dictionary arguments and exact untouched bytes.
 No production branch or upstream repository was modified.
+
+## Verified range-only and checked consumers
+
+Expanded parser run 47857556999: 10/10 targeted source-range fixtures and
+2/2 upstream tests. Engine argument and top-level dictionary value ranges
+work, including same-valued literals and nested HTTP HEADERS separation.
+
+Range-only run 47858985420: 78/78 refresh cases, single 26.8, unit tests passed.
+Formatted LOC for selected core files: PR19 1051, hybrid 1951, range-only
+1705. This measures retained legacy plus research implementation and not a
+production deletion. Reduction versus hybrid is 246, increase versus PR19
+654.
+
+Run 47859813010: 78/78 refresh cases plus existing TestPortableDump,
+TestURLQueryCompared, TestLockErrorHidesValues and
+TestRefreshKeepsSchemaPlaceholders passed. TestPortableDumpHiddenViewArg
+skipped on 26.8 because that server shows the argument. Portable inspection
+uses the same checked AST source mapping and preserves existing classification
+policy, refuses nested SOURCE (rather than misidentifying headers or claiming
+to sanitize them), and propagates errors before writing files. Redaction
+remains the original implementation. LOC including portable files:
+PR19 1259, hybrid 2159, range-only with portable 2040.
+
+Added checked lint and refresh preflight mode using the same adapter and
+original source. Lexical command scope and ON CLUSTER detection retained.
+On AST refusal, pending relevant placeholders are rejected with a diagnostic,
+never treated as absent. New targeted tests and a 25.5/26.8/26.11 matrix
+were committed; not yet verified. Existing provenance.lost and URL masking
+still use legacy Places. A complete deletion has not been demonstrated.
+
+Decision gate: measure a single-path implementation, including parser
+distribution/patch maintenance, not just the core algorithm. Do not ship a
+custom parser fork by default. A green single topology does not prove all
+cluster/replicated behavior.
