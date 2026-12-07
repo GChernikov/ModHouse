@@ -34,14 +34,24 @@ import (
 // database.
 func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump, error) {
 	ro := newRunOptions(opts)
-	modules, err := e.refreshModules(ro.modules)
+	p, err := e.Load()
 	if err != nil {
 		return nil, err
 	}
-	if err := e.checkBase(ro.base, modules); err != nil {
+	modules, err := refreshModules(p, ro.modules)
+	if err != nil {
 		return nil, err
 	}
-	if err := e.checkModeled(ro.base, modules); err != nil {
+	installed := graph.Modules(p).Closure(modules...)
+	order := slices.Sorted(maps.Keys(installed))
+	base, err := e.refreshBase(ro.base)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkBase(p, base, order); err != nil {
+		return nil, err
+	}
+	if err := e.checkModeled(p, base, modules, order); err != nil {
 		return nil, err
 	}
 	owners := make(map[string]string)
@@ -54,12 +64,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	p, err := head.Load()
-	if err != nil {
-		return nil, err
-	}
 	trace := sqlfile.History(scripts, head.isVar)
-	proven, err := head.proveGraph(ctx, scripts, trace, graph.Modules(p).Closure(modules...))
+	proven, err := head.proveGraph(ctx, p, scripts, trace, installed)
 	if err != nil {
 		return nil, err
 	}
@@ -101,13 +107,9 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 
 // refreshModules returns the modules to refresh: those selected, else every module with
 // schema files (ErrNoSchema when there is none).
-func (e *Engine) refreshModules(selected []string) ([]string, error) {
+func refreshModules(p *Project, selected []string) ([]string, error) {
 	if len(selected) > 0 {
 		return selected, nil
-	}
-	p, err := e.Load()
-	if err != nil {
-		return nil, err
 	}
 	var out []string
 	for _, m := range p.Modules {
@@ -122,30 +124,33 @@ func (e *Engine) refreshModules(selected []string) ([]string, error) {
 	return out, nil
 }
 
+// refreshBase loads the optional base once for both pre-install checks.
+func (e *Engine) refreshBase(base fs.FS) (*Project, error) {
+	if base == nil {
+		return nil, nil
+	}
+	p, err := (&Engine{fsys: base, opts: e.opts}).Load()
+	if errors.Is(err, ErrNoModules) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("base: %w", err)
+	}
+	return p, nil
+}
+
 // checkBase refuses a base whose schema is not a base for the migrations of HEAD, for
 // the modules with their dependencies: a module whose schema.lock at the base records
 // an older migration than its newest one at the base (the schema leaves it out, so it
 // would not run), and a migration at the base that HEAD does not have (its change would
 // be written into schema/ of HEAD without it). A lock of the base that cannot be read
 // is not checked.
-func (e *Engine) checkBase(base fs.FS, modules []string) error {
-	if base == nil {
+func checkBase(head, bp *Project, installed []string) error {
+	if bp == nil {
 		return nil
-	}
-	head, err := e.Load()
-	if err != nil {
-		return err
-	}
-	bp, err := (&Engine{fsys: base, opts: e.opts}).Load()
-	if errors.Is(err, ErrNoModules) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("base: %w", err)
 	}
 	rep := &BaseRefError{}
-	closure := graph.Modules(head).Closure(modules...)
-	for _, name := range slices.Sorted(maps.Keys(closure)) {
+	for _, name := range installed {
 		bm, hm := bp.Module(name), head.Module(name)
 		if bm == nil || hm == nil {
 			continue
@@ -180,19 +185,7 @@ func (e *Engine) checkBase(base fs.FS, modules []string) error {
 // schema files, which a fresh install runs), CREATE FUNCTION, a new migration of a
 // module that is installed and not refreshed, and a statement that changes an object
 // declared by the schema files of a module not refreshed.
-func (e *Engine) checkModeled(base fs.FS, modules []string) error {
-	head, err := e.Load()
-	if err != nil {
-		return err
-	}
-	var bp *Project
-	if base != nil {
-		if bp, err = (&Engine{fsys: base, opts: e.opts}).Load(); errors.Is(err, ErrNoModules) {
-			bp = nil
-		} else if err != nil {
-			return fmt.Errorf("base: %w", err)
-		}
-	}
+func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) error {
 	refreshed := make(map[string]bool, len(modules))
 	for _, m := range modules {
 		refreshed[m] = true
@@ -204,7 +197,7 @@ func (e *Engine) checkModeled(base fs.FS, modules []string) error {
 		}
 	}
 	rep := &UnmodeledError{}
-	for _, name := range slices.Sorted(maps.Keys(graph.Modules(head).Closure(modules...))) {
+	for _, name := range installed {
 		if refreshed[name] {
 			rep.Problems = append(rep.Problems, e.misplaced(installedSchema(head, bp, name))...)
 		}

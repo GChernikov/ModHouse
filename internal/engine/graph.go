@@ -24,14 +24,10 @@ import (
 // dropped or renamed is no problem (schema refresh removes it), a file the install did
 // not run creates nothing. installed are the modules of the install: the files of
 // another one (a module depending on those refreshed) are not expected in it.
-func (e *Engine) proveGraph(ctx context.Context, scripts []sqlfile.Script, trace sqlfile.Trace,
+func (e *Engine) proveGraph(ctx context.Context, p *Project, scripts []sqlfile.Script, trace sqlfile.Trace,
 	installed map[string]bool,
 ) (*ddl.Graph, error) {
 	g, err := ddl.ReadGraph(ctx, e.db)
-	if err != nil {
-		return nil, err
-	}
-	p, err := e.Load()
 	if err != nil {
 		return nil, err
 	}
