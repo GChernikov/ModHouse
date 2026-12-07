@@ -233,7 +233,7 @@ func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, r
 		if st.Section != sqlfile.Up {
 			continue
 		}
-		out = append(out, e.misplacedIn(mig.Path, st)...)
+		out = append(out, e.misplacedIn(mig.Path, st, string(mig.Content))...)
 		if sqlfile.IsCreateFunction(st) {
 			out = append(out, fmt.Sprintf("%s:%d: CREATE FUNCTION: a function is global, not an object of the "+
 				"database: it stays on the test server and a fresh install of schema/ does not create it; until "+
@@ -279,7 +279,7 @@ func (e *Engine) misplaced(files []*File) []string {
 	var out []string
 	for _, f := range files {
 		for _, st := range sqlfile.Statements(string(f.Content)) {
-			out = append(out, e.misplacedIn(f.Path, st)...)
+			out = append(out, e.misplacedIn(f.Path, st, string(f.Content))...)
 		}
 	}
 
@@ -288,9 +288,10 @@ func (e *Engine) misplaced(files []*File) []string {
 
 // misplacedIn lists the placeholders of a statement of the file at path that stand where
 // refresh cannot write them back.
-func (e *Engine) misplacedIn(path string, st sqlfile.Statement) []string {
-	ps := sqlfile.Misplaced(st, e.isVar)
-	out := make([]string, 0, len(ps))
+func (e *Engine) misplacedIn(path string, st sqlfile.Statement, raw string) []string {
+    ps, err := sqlfile.MisplacedChecked(st, raw, e.isVar)
+    out := make([]string, 0, len(ps))
+    if err != nil { out = append(out, fmt.Sprintf("%s:%d: %v",path,st.Line,err)) }
 	for _, p := range ps {
 		out = append(out, fmt.Sprintf("%s:%d: ${%s} stands where schema refresh cannot write it back: %s", path,
 			p.Line, p.Name, sqlfile.MisplacedHelp))
