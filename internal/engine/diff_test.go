@@ -173,3 +173,29 @@ func TestHistoryVerbatimNeedsNoServerTransform(t *testing.T) {
 		t.Fatalf("history: %q %q %v %+v", content, entry, err, pv.problems)
 	}
 }
+
+
+func TestUnchangedBindingContract(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
+	e := &Engine{}
+	scripts := []sqlfile.Script{{Path: "m/schema/t.sql", Schema: true, Raw: prefix + "${N}"}}
+	for _, tc := range []struct {
+		name, source, lock string
+		fileOK, lockOK bool
+	}{
+		{"unchanged", prefix + "${N}", prefix + "${N}", true, true},
+		{"comments", "-- comment\n" + prefix + "${N}", prefix + "${N}", true, true},
+		{"renamed", prefix + "${M}", prefix + "${M}", false, false},
+		{"literal", prefix + "300", prefix + "300", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+			if got := pv.checkKeptBindings("m", "t", &File{Content: []byte(tc.source)}); got != tc.fileOK {
+				t.Fatalf("file bindings: %v, problems %+v", got, pv.problems)
+			}
+			if got := pv.lockBindingsMatch("t", prefix + "300", tc.lock); got != tc.lockOK {
+				t.Fatalf("lock bindings: %v", got)
+			}
+		})
+	}
+}

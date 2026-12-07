@@ -218,6 +218,9 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			old, ok = e.unchanged(ctx, k, pv, m, sf, t.Name, canonical)
 		}
 		if ok {
+			if !pv.checkKeptBindings(m.Name, t.Name, sf) {
+				continue
+			}
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
 		} else if pv != nil {
@@ -305,6 +308,11 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *proven
 	}
 	old, ok := m.Lock.Objects[name]
 	if !ok {
+		return project.LockObject{}, false
+	}
+	// Values in one environment cannot distinguish stale lock bindings from
+	// current ones. Derive the expected bindings, including canonical masking.
+	if !pv.lockBindingsMatch(name, live, old.DDL) {
 		return project.LockObject{}, false
 	}
 	// An entry this run cannot compare (a variable it does not define, a text this

@@ -375,6 +375,50 @@ func (pv *provenance) touched(name string) bool {
 	return pv.origins[name] != nil && !pv.fromSchemaFile(name)
 }
 
+// bindings returns only environment-dependent places of a single definition.
+func (pv *provenance) bindings(src string) map[string]string {
+	var out map[string]string
+	if sts := sqlfile.Statements(src); len(sts) > 0 {
+		for _, p := range sqlfile.Places(sts[0]) {
+			text := src[p.Off:p.End]
+			if slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) {
+				if out == nil {
+					out = make(map[string]string)
+				}
+				out[p.Address] = text
+			}
+		}
+	}
+	return out
+}
+
+// checkKeptBindings catches edits that the expanded DDL proof cannot see,
+// including replacing a variable by a literal with the same current value.
+func (pv *provenance) checkKeptBindings(module, name string, sf *File) bool {
+	if !pv.fromSchemaFile(name) {
+		return true
+	}
+	base := pv.scripts[pv.origins[name].Definition.Script].Raw
+	head := string(sf.Content)
+	if base == head || maps.EqualFunc(pv.bindings(base), pv.bindings(head), sqlfile.SameStatements) {
+		return true
+	}
+	pv.report(module, name, nil, "schema file changed its placeholder bindings without a migration: "+
+		"write the change in a migration or revert the file")
+	return false
+}
+
+// lockBindingsMatch checks the lexical contract, not equality of expanded
+// values. Bind preserves fully masked places, exactly as for a newly written lock.
+func (pv *provenance) lockBindingsMatch(name, live, old string) bool {
+	o := pv.origins[name]
+	if o == nil {
+		return true
+	}
+	expected, err := ddl.Bind(ddl.LockDDL(live), o.Placeholders(pv.e.isVar), true)
+	return err == nil && maps.EqualFunc(pv.bindings(expected), pv.bindings(old), sqlfile.SameStatements)
+}
+
 // ran reports whether the history ran the schema file sf as it is: a file of the base
 // that the scratch install created its object with, not edited since.
 func (pv *provenance) ran(sf *File) bool {
