@@ -47,8 +47,10 @@ type Origin struct {
 	// wrote each last wrote its value: a placeholder or a plain value. A place a statement
 	// removed (RESET SETTING, REMOVE TTL) is absent.
 	Places map[string]Written
-	// Reset are the settings a RESET SETTING removed after Definition.
-	Reset map[string]bool
+	// CreationSettings are settings of the defining CREATE that may still be
+	// restored when the server omits them. RESET SETTING removes them permanently
+	// for this definition; a later MODIFY does not revive its original text.
+	CreationSettings []Setting
 	// CopiedPlaceholders is the set of parameterized addresses inherited at CREATE … AS
 	// or REPLACE TABLE … AS, including through chains of copies. Only their presence
 	// matters: refresh refuses to reconstruct an incomplete definition with them.
@@ -210,7 +212,8 @@ func (h *historyBuilder) detach(l Located) {
 // created returns the origin of the object a CREATE c defines: its places as the
 // statement writes them, and for a CREATE … AS the places of the object it copies.
 func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
-	o := &Origin{Definition: l, Create: c, Full: !createsAs(l.Statement, c), Places: map[string]Written{}}
+	o := &Origin{Definition: l, Create: c, Full: !createsAs(l.Statement, c), Places: map[string]Written{},
+		CreationSettings: TableSettings(l.Statement)}
 	for _, p := range Places(l.Statement) {
 		if p.Address != "on_cluster" {
 			o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
@@ -294,10 +297,7 @@ func (o *Origin) remove(l Located, c [2]int) {
 			}
 			name := st.Tokens[e[0]].Value
 			delete(o.Places, "setting."+name)
-			if o.Reset == nil {
-				o.Reset = map[string]bool{}
-			}
-			o.Reset[name] = true
+			o.CreationSettings = slices.DeleteFunc(o.CreationSettings, func(s Setting) bool { return s.Name == name })
 		}
 	case "REMOVE TTL":
 		delete(o.Places, "ttl")

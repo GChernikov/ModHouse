@@ -2,6 +2,7 @@ package engine
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/project"
@@ -120,5 +121,19 @@ func TestHistoryRefusalHasNoOutput(t *testing.T) {
 				t.Fatalf("unexpected result: %q %q %v %+v", content, entry, ok, pv.problems)
 			}
 		})
+	}
+}
+
+// CREATE-only settings can be absent from SHOW CREATE. A RESET must not revive
+// the original setting, even if the name is subsequently modified again.
+func TestKeptCreationSettings(t *testing.T) {
+	const create = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
+	scripts := []sqlfile.Script{{Raw: create + " SETTINGS a = 1, b = 2, c = 3; " +
+		"ALTER TABLE t RESET SETTING a; ALTER TABLE t MODIFY SETTING a = 4"}}
+	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil)}
+	got := pv.kept(pv.origins["t"], create + " SETTINGS b = 20;")
+	if strings.Contains(got, "a =") || !strings.Contains(got, "b = 20") ||
+		!strings.Contains(got, "c = 3") || strings.Count(got, "b =") != 1 {
+		t.Fatalf("restored settings: %s", got)
 	}
 }

@@ -552,7 +552,6 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 	if o == nil {
 		return dumped
 	}
-	def := o.Definition.Statement
 	if o.Create.Kind == sqlfile.MaterializedView && sqlfile.ScanRefs(o.Definition.Source(pv.scripts)).Empty {
 		dumped = sqlfile.WithEmpty(dumped)
 	}
@@ -563,8 +562,8 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 		}
 	}
 	var add []sqlfile.Setting
-	for _, s := range sqlfile.TableSettings(def) {
-		if !shown[s.Name] && !o.Reset[s.Name] {
+	for _, s := range o.CreationSettings {
+		if !shown[s.Name] {
 			add = append(add, s)
 		}
 	}

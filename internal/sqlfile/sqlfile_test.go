@@ -428,8 +428,11 @@ func TestHistoryPlaces(t *testing.T) {
 		got[a] = w.Text
 	}
 	want := map[string]string{"setting.a": "2", "setting.c": "${C}", "ttl": "d2 + INTERVAL ${M} DAY"}
-	if !maps.Equal(got, want) || !o.Reset["b"] || o.StaleTTL != nil {
-		t.Errorf("t: places %v, reset %v, stale %v", got, o.Reset, o.StaleTTL)
+	if !maps.Equal(got, want) || o.StaleTTL != nil {
+		t.Errorf("t: places %v, stale %v", got, o.StaleTTL)
+	}
+	if got := o.CreationSettings; len(got) != 2 || got[0].Name != "a" || got[1].Name != "c" {
+		t.Errorf("creation settings: %+v", got)
 	}
 	if p := o.Placeholders(func(envsub.Placeholder) bool { return true }); len(p) != 2 || p["setting.a"] != "" {
 		t.Errorf("placeholders %v", p)
