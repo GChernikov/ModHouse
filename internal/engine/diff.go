@@ -95,9 +95,15 @@ func Diff(ctx context.Context, source, target *sql.DB) (*DiffReport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
+	return diffWithSource(ctx, source, target, src)
+}
+
+// diffWithSource compares against the canonical source snapshot taken for this
+// proof, not the earlier dump. Both schema and lock checks can use that snapshot.
+func diffWithSource(ctx context.Context, source, target *sql.DB, src map[string]string) (*DiffReport, error) {
 	// Same and LineDiff need only the formatting server: the DDL is canonical already.
 	k := &ddl.Canonicalizer{Conn: source}
-	tgt, err := canonicalDDL(ctx, target, source, tables)
+	tgt, err := canonicalDDL(ctx, target, source, DefaultStateTables())
 	if err != nil {
 		return nil, fmt.Errorf("target: %w", err)
 	}

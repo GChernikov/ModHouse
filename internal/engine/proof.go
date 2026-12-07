@@ -54,8 +54,12 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump) er
 			}
 		}
 	}
+	var source map[string]string
 	err = e.installWritten(ctx, p, dumps, func(written *sql.DB) error {
-		diff, err := Diff(ctx, e.db, written)
+        var err error
+        source,err=canonicalDDL(ctx,e.db,e.db,DefaultStateTables())
+        if err!=nil{return fmt.Errorf("source: %w",err)}
+		diff, err := diffWithSource(ctx, e.db, written,source)
 		if err != nil {
 			return err
 		}
@@ -73,14 +77,8 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump) er
 			if err != nil {
 				return fmt.Errorf("schema.lock of %s: %w", obj, err)
 			}
-			raw, err := ddl.ShowCreate(ctx, e.db, name)
-			if err != nil {
-				return err
-			}
-			history, err := k.Canonical(ctx, raw)
-			if err != nil {
-				return fmt.Errorf("%s: %w", obj, err)
-			}
+			history,ok:=source[name]
+            if !ok{return fmt.Errorf("%s: object missing from proof source snapshot",obj)}
 			if diff, err := compareDDL(ctx, k, obj+" (schema.lock)", history, entry); err != nil {
 				return err
 			} else if diff != nil {
