@@ -98,7 +98,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err := head.proveWritten(ctx, p, out, facts); err != nil {
 		return nil, err
 	}
-	if err := head.proveOrder(ctx, out); err != nil {
+	if err := head.proveOrder(ctx, p, out); err != nil {
 		return nil, err
 	}
 

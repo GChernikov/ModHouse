@@ -350,3 +350,42 @@ func TestDumpSelectionWithoutInstallGraph(t *testing.T) {
 		t.Fatalf("pattern selection %+v, want %+v", got, want)
 	}
 }
+
+// The lock proof follows the installer body and tail, not a global class sort.
+func TestLockOrderMatchesBootstrap(t *testing.T) {
+	r := orderRun(t, orderFS())
+	body, tail, err := r.bootstrapOrder([]string{"core", "reports"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dumps []*Dump
+	for _, m := range r.p.Modules {
+		lock := &SchemaLock{Objects: map[string]project.LockObject{}}
+		for _, o := range r.objects().byModule[m.Name] {
+			entry := m.Lock.Objects[o.name]
+			entry.Class = string(o.class.Class)
+			lock.Objects[o.name] = entry
+		}
+		dumps = append(dumps, &Dump{Module: m.Name, Lock: lock})
+	}
+	got, err := lockOrder(r.p, dumps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append(append(slices.Clone(body["core"]), body["reports"]...), tail...)
+	if !slices.Equal(names(got), names(want)) {
+		t.Fatalf("proof %v, install %v", names(got), names(want))
+	}
+	// A backward cross-module dependency cannot be repaired by a global sort:
+	// install would still create the earlier module before the later one.
+	for _, d := range dumps {
+		if d.Module == "core" {
+			entry := d.Lock.Objects["raw"]
+			entry.After = map[string]string{"agg": "ref"}
+			d.Lock.Objects["raw"] = entry
+		}
+	}
+	if _, err := lockOrder(r.p, dumps); err == nil {
+		t.Fatal("a backward cross-module edge must fail the order proof")
+	}
+}

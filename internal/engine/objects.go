@@ -267,7 +267,11 @@ func (r *run) declaredNames(m *Module) []string {
 // of everything that references one, by module. Ties are broken by name. Skipped
 // objects keep their place.
 func (r *run) bootstrapOrder(modules []string) (map[string][]*object, []*object, error) {
-	set := r.objects()
+	return r.objects().bootstrapOrder(modules)
+}
+
+// bootstrapOrder uses the same order C for install and the proof of a new lock.
+func (set *objectSet) bootstrapOrder(modules []string) (map[string][]*object, []*object, error) {
 	rank := make(map[string]int, len(modules))
 	in := make(map[string]bool)
 	for i, m := range modules {

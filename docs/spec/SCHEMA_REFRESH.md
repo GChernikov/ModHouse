@@ -235,8 +235,9 @@ statement; what to do: [If schema refresh refuses](../guides/MIGRATION_PLAYBOOK.
 ## The order of the lock
 
 **The order of the lock is proven after the dump.** The objects of the refreshed modules
-are dropped from the scratch database in the reverse of the order of their new
-`schema.lock` (`after`), with `check_referential_table_dependencies = 1`. The server
+are dropped from the scratch database in reverse order C, using the classes and
+edges (`after`) of their new `schema.lock` and the same ordering algorithm as
+installation for the refreshed modules, with `check_referential_table_dependencies = 1`. The server
 refuses (code 630) to drop an object a view, an MV or a dictionary still depends on.
 Such a refusal is an edge the lock lacks, which `install` could break: refresh fails
 naming the object (exit 1, `unexpected`). It is a defect of ModHouse's graph, to be

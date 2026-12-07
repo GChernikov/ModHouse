@@ -18,19 +18,6 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// dropRank orders the creation proveOrder reverses: passive objects, triggers, then
-// initiators (as install does).
-func dropRank(o *object) int {
-	switch o.class.Class {
-	case ddl.Passive:
-		return 0
-	case ddl.Initiator:
-		return 2
-	default:
-		return 1
-	}
-}
-
 // proveWritten proves the dumps (docs/DESIGN.md, "Schema refresh"): the modules, with
 // their schema/ and schema.lock as the dumps write them, are installed into a second
 // scratch database, and every object of the dumps there is compared with the object of
@@ -162,24 +149,60 @@ func writtenFS(fsys fs.FS, p *Project, dumps []*Dump) (fstest.MapFS, error) {
 	return out, nil
 }
 
-// proveOrder drops the objects of the dumps from the scratch database in the reverse of
-// the order their schema.lock gives (After), with check_referential_table_dependencies:
-// a refusal (*ddl.UnprovedOrderError) is an object that depends on another without an
-// edge in the lock, which install could create before it. As install creates the
-// initiators last, they are dropped first.
-func (e *Engine) proveOrder(ctx context.Context, dumps []*Dump) error {
-	var nodes []*object
+// lockOrder plans the refreshed objects by the same order C as install, using
+// the classes and edges of the new locks. Other modules are outside this proof.
+func lockOrder(p *Project, dumps []*Dump) ([]*object, error) {
+	set := &objectSet{byName: make(map[string]*object), byModule: make(map[string][]*object)}
+	modules := make([]string, 0, len(dumps))
 	for _, d := range dumps {
+		modules = append(modules, d.Module)
 		for name, lo := range d.Lock.Objects {
-			nodes = append(nodes, &object{
+			if set.byName[name] != nil {
+				return nil, fmt.Errorf("%w: duplicate object %s/%s", ErrReferenceCycle, d.Module, name)
+			}
+			o := &object{
 				module: d.Module, name: name, kind: lo.Kind, after: slices.Sorted(maps.Keys(lo.After)),
 				class: ddl.ClassOf{Class: ddl.Class(lo.Class)},
-			})
+			}
+			set.byName[name] = o
+			set.byModule[d.Module] = append(set.byModule[d.Module], o)
 		}
 	}
-	sorted, err := topo(nodes, func(a, b *object) int {
-		return cmp.Or(cmp.Compare(dropRank(a), dropRank(b)), cmp.Compare(a.name, b.name))
-	})
+	order, err := InstallOrder(p, modules...)
+	if err != nil {
+		return nil, err
+	}
+	body, tail, err := set.bootstrapOrder(order)
+	if err != nil {
+		return nil, err
+	}
+	var sorted []*object
+	for _, m := range order {
+		sorted = append(sorted, body[m]...)
+	}
+	sorted = append(sorted, tail...)
+	// Order C sorts the body of each module separately. Reject a lock whose
+	// cross-module edges contradict that order, rather than proving another order.
+	rank := make(map[string]int, len(sorted))
+	for i, o := range sorted {
+		rank[o.name] = i
+	}
+	for i, o := range sorted {
+		for _, to := range o.after {
+			if j, ok := rank[to]; ok && j >= i {
+				return nil, fmt.Errorf("%w: %s/%s references %s, which is not earlier in install order",
+					ErrReferenceCycle, o.module, o.name, to)
+			}
+		}
+	}
+	return sorted, nil
+}
+
+// proveOrder drops the refreshed objects from the scratch database in reverse
+// order C of their new locks, with check_referential_table_dependencies. The
+// server independently refuses a drop while another object still depends on it.
+func (e *Engine) proveOrder(ctx context.Context, p *Project, dumps []*Dump) error {
+	sorted, err := lockOrder(p, dumps)
 	if err != nil {
 		return err
 	}
