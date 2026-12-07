@@ -100,3 +100,25 @@ func TestLostBindings(t *testing.T) {
 		})
 	}
 }
+
+// Once history proves that an object cannot be restored, no fallback SQL is
+// produced and no server facts are needed. Other objects can still be examined.
+func TestHistoryRefusalHasNoOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, sql, object string
+	}{
+		{"copy", "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = ${N}; CREATE TABLE t AS src", "t"},
+		{"stale TTL", "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d TTL d + INTERVAL ${N} DAY; ALTER TABLE t RENAME COLUMN d TO e", "t"},
+		{"missing binding", "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = ${N}", "t"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &Engine{}
+			scripts := []sqlfile.Script{{Path: "migration.sql", Raw: tc.sql}}
+			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar).Origins}
+			content, entry, ok := e.historyFile(pv, nil, "m", tc.object, "", "", "")
+			if ok || content != "" || entry != "" || len(pv.problems) != 1 || pv.problems[0].Path != "migration.sql" {
+				t.Fatalf("unexpected result: %q %q %v %+v", content, entry, ok, pv.problems)
+			}
+		})
+	}
+}

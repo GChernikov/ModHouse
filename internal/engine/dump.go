@@ -206,9 +206,9 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
 		case pv != nil:
-			content, entry, err := e.historyFile(pv, facts, m.Name, t.Name, src, canonical, cluster)
-			if err != nil {
-				return err
+			content, entry, ok := e.historyFile(pv, facts, m.Name, t.Name, src, canonical, cluster)
+			if !ok {
+				continue // refresh reports the collected provenance problems before proof
 			}
 			pv.lost(m.Name, t.Name, sf, content)
 			f.Content, lo.DDL = []byte(content), entry

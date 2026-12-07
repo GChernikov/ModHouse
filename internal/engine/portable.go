@@ -91,8 +91,11 @@ func (p *PortableDump) take(t ddl.Table, content, entry string,
 		p.hidden = append(p.hidden, t.Name)
 	}
 	entry, err = ddl.Bind(entry, bound, true)
+	if err != nil {
+		return "", "", err
+	}
 
-	return content, entry, err
+	return content, entry, nil
 }
 
 // name returns the variable of a place of an object: the object and the role of the
