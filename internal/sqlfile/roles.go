@@ -114,72 +114,35 @@ var knownSources = map[string]bool{"CLICKHOUSE": true, "MYSQL": true, "POSTGRESQ
 // KnownSource reports whether a portable dump knows a type of dictionary SOURCE.
 func KnownSource(typ string) bool { return knownSources[typ] }
 
-// SourceType returns the type of the SOURCE of a CREATE DICTIONARY, upper-cased: "" for
-// another statement.
-func SourceType(st Statement) string {
-	c, ok := ParseCreate(st)
-	if !ok || c.Kind != Dictionary {
-		return ""
-	}
-	for k, t := range topLevel(st.Tokens) {
-		if t.Off >= c.End && t.Is("SOURCE") && k+2 < len(st.Tokens) && st.Tokens[k+1].Is("(") &&
-			st.Tokens[k+2].IsName() {
-			return strings.ToUpper(st.Tokens[k+2].Value)
-		}
-	}
+// SourceType returns the top-level dictionary source type.
+ func SourceType(st Statement)string{
+  if c,ok:=ParseCreate(st);ok&&c.Kind==Dictionary{
+   typ,_:=sourceSpec(st,c.End);return typ
+  }
+  return ""
+ }
 
-	return ""
-}
-
-// NamedCollection returns the named collection a CREATE names for its connection: the
-// first argument of its engine written as a name (Kafka(my_collection), S3(nc, …)), or
-// the NAME of the SOURCE of a dictionary; "" when it names none.
-func NamedCollection(st Statement) string {
-	c, ok := ParseCreate(st)
-	if !ok {
-		return ""
-	}
-	for k, t := range topLevel(st.Tokens) {
-		switch {
-		case t.Off < c.End:
-		case c.Kind == Table && t.Is("ENGINE"):
-			return engineCollection(st.Tokens, k+1)
-		case c.Kind == Dictionary && t.Is("SOURCE"):
-			return sourceCollection(st.Tokens, k+3)
-		}
-	}
-
-	return ""
-}
-
-// engineCollection returns the first argument of `[=] Engine(name, …)` from toks[i]
-// when the engine takes a named collection and the argument is a name.
-func engineCollection(toks []Token, i int) string {
-	if i < len(toks) && toks[i].Is("=") {
-		i++
-	}
-	if i+3 < len(toks) && toks[i].IsName() && collectionEngines[toks[i].Value] && toks[i+1].Is("(") &&
-		toks[i+2].Kind == Word && (toks[i+3].Is(",") || toks[i+3].Is(")")) {
-		return toks[i+2].Value
-	}
-
-	return ""
-}
-
-// sourceCollection returns the NAME of the type of a SOURCE whose parentheses open at
-// toks[open].
-func sourceCollection(toks []Token, open int) string {
-	if open >= len(toks) || !toks[open].Is("(") {
-		return ""
-	}
-	for i := open + 1; i+1 < closingParen(toks, open); i++ {
-		if toks[i].Is("NAME") && (toks[i+1].IsName() || toks[i+1].IsQuoted()) {
-			return Unquote(toks[i+1].Text)
-		}
-	}
-
-	return ""
-}
+ // NamedCollection returns the collection in a table engine or dictionary SOURCE.
+ func NamedCollection(st Statement)string{
+  c,ok:=ParseCreate(st)
+  if !ok{return ""}
+  toks:=st.Tokens
+  switch c.Kind{
+  case Table:
+   for _,r:=range storageClauses(st,c.End){
+    if !toks[r[0]].Is("ENGINE"){continue}
+    i,ok:=engineHead(toks,r[0]+1,r[1])
+    if ok&&i+3<r[1]&&collectionEngines[toks[i].Value]&&toks[i+1].Is("(")&&toks[i+2].Kind==Word&&(toks[i+3].Is(",")||toks[i+3].Is(")")){return toks[i+2].Value}
+    return ""
+   }
+  case Dictionary:
+   _,fields:=sourceSpec(st,c.End)
+   for _,f:=range fields{
+    if toks[f[0]].Is("NAME")&&f[2]-f[1]==1&&(toks[f[1]].IsName()||toks[f[1]].IsQuoted()){return Unquote(toks[f[1]].Text)}
+   }
+  }
+  return ""
+ }
 
 // collectionEngines are the engines that take a named collection as their first
 // argument.
@@ -191,27 +154,15 @@ var collectionEngines = map[string]bool{
 // EngineOf returns the engine of a CREATE TABLE as written (ENGINE = Name), "" for
 // another statement.
 func EngineOf(st Statement) string {
-	c, ok := ParseCreate(st)
-	if !ok || c.Kind != Table {
-		return ""
-	}
-	toks := st.Tokens
-	for k, t := range topLevel(toks) {
-		if t.Off < c.End || !t.Is("ENGINE") {
-			continue
-		}
-		i := k + 1
-		if i < len(toks) && toks[i].Is("=") {
-			i++
-		}
-		if i < len(toks) && toks[i].IsName() {
-			return toks[i].Value
-		}
-
-		return ""
-	}
-
-	return ""
+ c,ok:=ParseCreate(st)
+ if ok&&c.Kind==Table{
+  for _,r:=range storageClauses(st,c.End){
+   if st.Tokens[r[0]].Is("ENGINE"){
+    if i,ok:=engineHead(st.Tokens,r[0]+1,r[1]);ok{return st.Tokens[i].Value}
+   }
+  }
+ }
+ return ""
 }
 
 // URLPlaces returns the places of a statement whose value is a URL: the URL argument of an
