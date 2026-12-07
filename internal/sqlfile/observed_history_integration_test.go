@@ -63,14 +63,14 @@ func runExecutionProvenance(t *testing.T,replicated bool){
  var count int
  var sameVisible bool
  rn:=&runner.Runner{DB:db,State:state.New(db,state.Config{Database:"scratch"})}
- rn.AfterStatement=func(ctx context.Context,c *sql.Conn,_ string,i int,source string)error{
+ rn.AfterStatement=func(ctx context.Context,c *sql.Conn,_ string,i int,source string,section sqlfile.Section)error{
   started:=time.Now()
   now,err:=observedCatalog(ctx,c)
   readTime+=time.Since(started);count++
   if err!=nil{return err}
   st:=stmts[i-1]
   l:=sqlfile.Located{Script:0,Statement:st}
-  if source!=l.Source([]sqlfile.Script{{Raw:raw}}){t.Fatal("source statement mismatch")}
+  if source!=raw||section!=sqlfile.Up{t.Fatal("source statement mismatch")}
   ids:=map[string]string{}
   for name,o:=range now{ids[name]=o.id}
   if i==3||i==4||i==7{

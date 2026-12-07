@@ -89,11 +89,12 @@ func (r *Runner) RunSuite(ctx context.Context, e Env, suite string, t Tests) err
 	var args []string
 	switch suite {
 	case SuiteIntegration:
+		if os.Getenv("MODHOUSE_OBSERVED_HISTORY")=="1"{env=append(env,"MODHOUSE_OBSERVED_HISTORY=1")}
 		var only []string
 		if e.Topology == topoReplicated {
 			only = []string{"-run", "^TestReplicated"}
 		}
-		args = slices.Concat([]string{"test"}, race(), []string{"-tags", "integration", "-count=1"},
+		args = slices.Concat([]string{"test"}, race(), []string{"-tags", "integration", "-count=1", "-v"},
 			cover(e.Topology), only, []string{"./..."})
 	case SuiteFault:
 		if e.Topology == topoReplicated {

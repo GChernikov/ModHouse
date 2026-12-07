@@ -151,9 +151,11 @@ func (r *run) runner() *runner.Runner {
 		}
 	}
 
-	return &runner.Runner{
+	rn := &runner.Runner{
 		DB: r.e.db, State: r.st, Settings: settings, Logger: r.e.opts.logger, Redact: r.redactor(),
 	}
+	if r.ro.observed != nil { rn.AfterStatement = r.ro.observed.after }
+	return rn
 }
 
 // snapshot is the state read from the database.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -46,8 +47,13 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 	owners := make(map[string]string)
 	var scripts []sqlfile.Script
-	if err := e.InstallScratch(ctx, BaseFS(ro.base), Modules(modules...), Owners(owners),
-		recordHistory(&scripts), oneByOne()); err != nil {
+    opts := []RunOption{BaseFS(ro.base), Modules(modules...), Owners(owners), recordHistory(&scripts), oneByOne()}
+    var observed *executionObserver
+    if os.Getenv("MODHOUSE_OBSERVED_HISTORY") == "1" {
+        observed = newExecutionObserver(&scripts)
+        opts = append(opts, func(o *runOptions){o.observed=observed})
+    }
+    if err := e.InstallScratch(ctx, opts...); err != nil {
 		return nil, err
 	}
 	head, err := e.ForScratch(ctx)
@@ -59,6 +65,10 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	trace := sqlfile.History(scripts)
+	if observed != nil {
+		if err:=observed.compare(trace);err!=nil{return nil,err}
+		trace=observed.tracker.Trace
+	}
 	proven, err := head.proveGraph(ctx, scripts, trace, graph.Modules(p).Closure(modules...))
 	if err != nil {
 		return nil, err

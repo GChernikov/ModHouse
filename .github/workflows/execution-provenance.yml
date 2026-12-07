@@ -30,6 +30,7 @@ jobs:
       VERSION: ${{ matrix.version }}
       TOPOLOGY: ${{ matrix.topology }}
       SUITES: ${{ matrix.suites }}
+      MODHOUSE_OBSERVED_HISTORY: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,7 +47,7 @@ jobs:
           python3 - <<'PY'
           import subprocess
           from pathlib import Path
-          base='3e5ae8c9dda88621a0a1f97053da4cf1838579e0'
+          base='43b79d509a8192ada45c2639995e494f4a3f4d83'
           def files(ref):
               args=['git','ls-tree','-r','--name-only',ref] if ref else ['git','ls-files']
               return {p for p in subprocess.check_output(args,text=True).splitlines() if p.endswith('.go') and not p.endswith('_test.go') and p.startswith(('internal/','cmd/'))}

@@ -43,7 +43,7 @@ type Runner struct {
 	Redact *sqlfile.Redactor
     // Research-only observer. Receives the same connection, after successful
     // execution, and the original statement text (not expanded SQL).
-    AfterStatement func(context.Context,*sql.Conn,string,int,string)error
+    AfterStatement func(context.Context,*sql.Conn,string,int,string,sqlfile.Section)error
 }
 
 // Script is a prepared SQL file.
@@ -180,7 +180,7 @@ func (r *Runner) exec(ctx context.Context, name, src, source string, section sql
 			return serr
 		}
         if r.AfterStatement!=nil{
-            if err:=r.AfterStatement(ctx,conn,name,i+1,shown[i].text);err!=nil{
+            if err:=r.AfterStatement(ctx,conn,name,i+1,source,section);err!=nil{
                 return errcode.Wrap("outcome_unknown",fmt.Errorf("statement executed, observer failed: %w",r.Redact.Wrap(err)))
             }
         }

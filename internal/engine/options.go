@@ -330,6 +330,7 @@ type runOptions struct {
 	sourceOrder     bool
 	oneByOne        bool
 	history         *[]sqlfile.Script
+	observed        *executionObserver
 }
 
 // Explain makes Plan / Install explain the objects of the modules they bootstrap: the
