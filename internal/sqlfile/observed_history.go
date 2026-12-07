@@ -3,6 +3,7 @@ package sqlfile
 import (
  "fmt"
  "maps"
+ "slices"
  "github.com/gchernikov/modhouse/internal/envsub"
 )
 
@@ -99,6 +100,14 @@ func CanReuseIdentity(st Statement)bool{
 
 // VerifyIdentity guards the final snapshot against missed lifecycle effects.
 func(h *ObservedHistory) VerifyIdentity(ids map[string]string)error{
- if !maps.Equal(h.ids,ids){return fmt.Errorf("final object identity differs from observed catalog")}
+ var added,removed,changed []string
+ for name,id:=range ids{
+  if old,ok:=h.ids[name];!ok{added=append(added,name)}else if old!=id{changed=append(changed,name)}
+ }
+ for name:=range h.ids{if _,ok:=ids[name];!ok{removed=append(removed,name)}}
+ if len(added)+len(removed)+len(changed)>0{
+  slices.Sort(added);slices.Sort(removed);slices.Sort(changed)
+  return fmt.Errorf("final object identity differs: added=%v removed=%v changed_uuid=%v",added,removed,changed)
+ }
  return nil
 }

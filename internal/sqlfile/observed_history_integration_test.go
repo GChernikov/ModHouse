@@ -95,3 +95,24 @@ func runExecutionProvenance(t *testing.T,replicated bool){
  if err:=rn.Exec(t.Context(),runner.Script{Name:"probe.sql",SQL:prepared,Source:raw});err!=nil{t.Fatal(err)}
  t.Logf("PROVENANCE snapshots=%d total=%s mean=%s same-visible-write=%v",count,readTime,readTime/time.Duration(count),sameVisible)
 }
+
+ // A refreshable MV may perform its own lifecycle operations asynchronously.
+ // Record actual identities before/after a forced refresh, without relying on
+ // the lexical history oracle or assuming that a swap must happen.
+ func TestExecutionRMVIdentity(t *testing.T){
+  env:=chtest.LoadEnv(t)
+  if env.IsCluster()||env.IsReplicated(){t.Skip("single server probe")}
+  ctx:=t.Context()
+  db:=chtest.Database(t,env)
+  c,err:=db.Conn(ctx);if err!=nil{t.Fatal(err)};defer c.Close()
+  for _,q:=range []string{
+   "CREATE TABLE dst (id UInt64) ENGINE=MergeTree ORDER BY id",
+   "CREATE MATERIALIZED VIEW rv REFRESH EVERY 1 HOUR TO dst EMPTY AS SELECT toUInt64(1) AS id",
+  }{if _,err:=c.ExecContext(ctx,q);err!=nil{t.Fatal(err)}}
+  before,err:=observedCatalog(ctx,c);if err!=nil{t.Fatal(err)}
+  for _,q:=range []string{"SYSTEM REFRESH VIEW rv","SYSTEM WAIT VIEW rv"}{if _,err:=c.ExecContext(ctx,q);err!=nil{t.Fatal(err)}}
+  after,err:=observedCatalog(ctx,c);if err!=nil{t.Fatal(err)}
+  t.Logf("RMV_IDENTITY target_uuid_changed=%v view_uuid_changed=%v before_count=%d after_count=%d",before["dst"].id!=after["dst"].id,before["rv"].id!=after["rv"].id,len(before),len(after))
+  var n uint64
+  if err:=c.QueryRowContext(ctx,"SELECT count() FROM dst").Scan(&n);err!=nil||n!=1{t.Fatalf("refresh result: rows=%d error=%v",n,err)}
+ }
