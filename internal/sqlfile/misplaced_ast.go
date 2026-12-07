@@ -1,10 +1,7 @@
-//go:build astresearch
-
 package sqlfile
 
 import (
  "fmt"
- "os"
 
  "github.com/gchernikov/modhouse/internal/envsub"
 )
@@ -13,7 +10,6 @@ import (
 // If a relevant placeholder cannot be checked by the parser, report failure
 // instead of allowing it through. Never send the original SQL to a remote parser.
 func MisplacedChecked(st Statement,raw string,isVar func(envsub.Placeholder)bool)([]Misplacement,error){
- if os.Getenv("MODHOUSE_AST_CONSUMERS")!="1"{return Misplaced(st,isVar),nil}
  pending:=misplacedAt(st,isVar,nil)
  if len(pending)==0{return nil,nil}
  in,err:=InspectAST(st,raw)
