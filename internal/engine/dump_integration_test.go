@@ -390,6 +390,14 @@ func compareCatalogDDL(t *testing.T, db *sql.DB) {
 		if err != nil {
 			t.Fatalf("catalog experiment: SHOW CREATE failed for %s (%s)", name, o.Engine)
 		}
+		// In addition to the unmasked comparison below, check the exact lock
+		// representation used by production, rather than Same's tolerant comparison.
+		k := ddl.CanonicalizerForTables(db, g.Database, g.Tables())
+		catalog, errA := k.Canonical(ctx, o.Create)
+		reference, errB := k.Canonical(ctx, show)
+		if errA != nil || errB != nil || catalog != reference {
+			t.Errorf("catalog DDL: canonical mismatch: %s (%s)", name, o.Engine)
+		}
 		if o.Create == show {
 			exact++
 			continue
@@ -409,7 +417,7 @@ func compareCatalogDDL(t *testing.T, db *sql.DB) {
 }
 
 // Include a wide range of DDL kinds and an ALTER, which on older servers can
-// expose implicit indexes in SHOW CREATE. Neither source is changed in this test.
+// expose implicit indexes in SHOW CREATE. Test both catalog and independent SHOW CREATE.
 func TestCatalogDDLExperiment(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
@@ -418,7 +426,7 @@ func TestCatalogDDLExperiment(t *testing.T) {
 		t.Fatal(err)
 	}
 	compareCatalogDDL(t, db)
-	execOK(t, db, "CREATE TABLE catalog_altered (id UInt64, n UInt64) ENGINE = MergeTree ORDER BY id")
+	execOK(t, db, "CREATE TABLE catalog_altered (id UInt64, n UInt64) ENGINE = MergeTree ORDER BY id SETTINGS add_minmax_index_for_numeric_columns = 1")
 	execOK(t, db, "ALTER TABLE catalog_altered ADD COLUMN extra UInt32")
 	compareCatalogDDL(t, db)
 }

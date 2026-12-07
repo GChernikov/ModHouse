@@ -73,18 +73,26 @@ type dumpFacts struct {
 	// defaults are default_replica_path and default_replica_name of the server
 	// (serverReplicaDefaults).
 	defaults server.ReplicaDefault
-	// Refresh captures the entire history database once, including dependencies
-	// outside the refreshed modules. A standalone dump reads only selected DDL.
-	raw, history map[string]string
+	// Refresh canonicalizes the entire graph catalog once, including dependencies
+	// outside the refreshed modules. The original DDL is already in graph.Objects.
+	history map[string]string
 }
 
-// captureHistory fixes the source of both generation and proof after the graph
-// probes and before installing the generated files into the second database.
-func (f *dumpFacts) captureHistory(ctx context.Context, e *Engine) error {
-	f.raw = make(map[string]string, len(f.tables))
-	var err error
-	f.history, err = readCanonicalDDL(ctx, e.db, f.k, DefaultStateTables(), f.raw)
-	return err
+// captureHistory canonicalizes the catalog already read for the graph. The
+// independent proof still reads the second database with SHOW CREATE.
+func (f *dumpFacts) captureHistory(ctx context.Context) error {
+	f.history = make(map[string]string, len(f.tables))
+	for _, t := range f.tables {
+		if DefaultStateTables().Has(t.Name) {
+			continue
+		}
+		c, err := f.k.Canonical(ctx, f.graph.Objects[t.Name].Create)
+		if err != nil {
+			return fmt.Errorf("%s: %w", t.Name, err)
+		}
+		f.history[t.Name] = c
+	}
+	return nil
 }
 
 // dumpFacts reuses the graph proved by refresh. A standalone dump reads its own.
@@ -169,13 +177,9 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		if why := project.NotFileName(t.Name); why != "" {
 			return fmt.Errorf("%w: %q: %s", ErrNotFileName, t.Name, why)
 		}
-		src, canonical := facts.raw[t.Name], facts.history[t.Name]
+		src, canonical := g.Objects[t.Name].Create, facts.history[t.Name]
 		if facts.history == nil {
 			var err error
-			src, err = ddl.ShowCreate(ctx, e.db, t.Name)
-			if err != nil {
-				return err
-			}
 			canonical, err = k.Canonical(ctx, src)
 			if err != nil {
 				return fmt.Errorf("%s: %w", t.Name, err)
@@ -206,18 +210,25 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		if pv != nil {
 			old, ok = e.unchanged(ctx, k, pv, m, sf, t.Name, canonical)
 		}
-		switch {
-		case ok:
+		if ok {
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
-		case pv != nil:
+		} else {
+			// The catalog is often single-line; keep the readable form of schema files
+			// using the server formatter, without fetching the object a second time.
+			var err error
+			src, err = ddl.Format(ctx, e.db, src)
+			if err != nil {
+				return fmt.Errorf("format %s: %w", t.Name, err)
+			}
+			if pv != nil {
 			content, entry, ok := e.historyFile(pv, facts, m.Name, t.Name, src, canonical, cluster)
 			if !ok {
 				continue // refresh reports the collected provenance problems before proof
 			}
 			pv.lost(m.Name, t.Name, sf, content)
 			f.Content, lo.DDL = []byte(content), entry
-		default:
+			} else {
 			o := e.transformOptions(t.Name, db, k.Objects, cluster)
 			o.DefaultReplicaPath, o.DefaultReplicaName = defaults.Path, defaults.Name
 			content, entry, err := d.liveFile(t, ddl.Transform(src, o), ddl.LockDDL(canonical))
@@ -225,6 +236,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 				return fmt.Errorf("%s: %w", t.Name, err)
 			}
 			f.Content, lo.DDL = []byte(content), entry
+			}
 		}
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo

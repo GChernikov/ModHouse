@@ -176,14 +176,7 @@ func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables) (m
 	if err != nil {
 		return nil, err
 	}
-	return readCanonicalDDL(ctx, db, k, st, nil)
-}
 
-// readCanonicalDDL reads a catalog once. Refresh also keeps the raw DDL needed
-// to generate files; ordinary Diff only needs the canonical representation.
-func readCanonicalDDL(ctx context.Context, db *sql.DB, k *ddl.Canonicalizer, st StateTables,
-	rawDDL map[string]string,
-) (map[string]string, error) {
 	out := make(map[string]string, len(k.Objects))
 	for _, name := range slices.Sorted(maps.Keys(k.Objects)) {
 		if st.Has(name) {
@@ -192,9 +185,6 @@ func readCanonicalDDL(ctx context.Context, db *sql.DB, k *ddl.Canonicalizer, st 
 		raw, err := ddl.ShowCreate(ctx, db, name)
 		if err != nil {
 			return nil, err
-		}
-		if rawDDL != nil {
-			rawDDL[name] = raw
 		}
 		if out[name], err = k.Canonical(ctx, raw); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
