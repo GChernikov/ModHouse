@@ -75,7 +75,10 @@ edit("utils/wasm-parser/wasm_parser.cpp","#include <Parsers/IAST.h>",
 #include <Parsers/ASTCreateQuery.h>
 #include <Parsers/ASTAlterQuery.h>
 #include <Parsers/ASTExpressionList.h>
-#include <Parsers/ASTSetQuery.h>""")
+#include <Parsers/ASTSetQuery.h>
+#include <Parsers/ASTDictionary.h>
+#include <Parsers/ASTFunction.h>
+#include <Parsers/ASTLiteral.h>""")
 edit("utils/wasm-parser/wasm_parser.cpp","    diagnostics.expected.enable_highlighting = true;",
      "    diagnostics.expected.enable_highlighting = true;\n    diagnostics.expected.source_range_begin = query;")
 # Sidecar keyed by structural address and ALTER command index, not SQL text.
@@ -103,11 +106,31 @@ edit("utils/wasm-parser/wasm_parser.cpp","    writeHighlights(diagnostics, query
     };
     if (parsed == 1 && ast)
     {
-        if (const auto * create = ast->as<DB::ASTCreateQuery>(); create && create->storage)
+        if (const auto * create = ast->as<DB::ASTCreateQuery>())
         {
-            emit_settings(create->storage->settings, -1);
-            if (create->storage->ttl_table)
-                emit("ttl", -1, create->storage->ttl_table->source_range);
+            if (create->storage)
+            {
+                emit_settings(create->storage->settings, -1);
+                if (create->storage->ttl_table)
+                    emit("ttl", -1, create->storage->ttl_table->source_range);
+                const auto * engine = create->storage->engine;
+                if (engine && engine->arguments)
+                {
+                    size_t index = 0;
+                    for (const auto & arg : engine->arguments->children)
+                    {
+                        if (arg->as<DB::ASTLiteral>())
+                            emit("engine." + std::to_string(index), -1, arg->source_range);
+                        ++index;
+                    }
+                }
+            }
+            if (create->dictionary && create->dictionary->source && create->dictionary->source->elements)
+            {
+                for (const auto & element : create->dictionary->source->elements->children)
+                    if (const auto * pair = element->as<DB::ASTPair>(); pair && pair->second && pair->second->as<DB::ASTLiteral>())
+                        emit("source." + pair->first, -1, pair->second->source_range);
+            }
         }
         if (const auto * alter = ast->as<DB::ASTAlterQuery>(); alter && alter->command_list)
         {
