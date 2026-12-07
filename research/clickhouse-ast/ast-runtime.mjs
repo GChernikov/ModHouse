@@ -37,21 +37,24 @@ const sourceKeys=new Set(['host','port','user','password','db','url']);
 export function slots(a) {
   const out=[];
   const put=(address,value)=>out.push({address,value});
-  const settings=n=>{for(const c of n?.changes??[])put('setting.'+c.name,c.value);};
-  if(a.type==='CreateQuery'){
-    if(a.cluster) put('on_cluster',a.cluster);
-    if(a.storage){
-      const s=a.storage, e=s.engine;
+  const field=v=>v && ['String','UInt64','Int64','Float64','Bool','NumberLiteral'].includes(v.field_type);
+  const literal=v=>v?.type==='Literal' && field(v.value);
+  const settings=n=>{for(const c of n?.changes??[])if(!c.shorthand&&field(c.value))put('setting.'+c.name,c.value);};
+  // ON CLUSTER belongs to the statement, not necessarily a CREATE or ALTER.
+  if(a.cluster)put('on_cluster',a.cluster);
+  if(a.type==='CreateQuery'&&!a.attach&&!a.replace_table&&!a.is_ordinary_view&&!a.is_materialized_view&&!a.refresh_strategy){
+    // CREATE AS other precedes the engine in the author SQL, unlike an ordinary CREATE AS SELECT.
+    if(a.storage&&!a.as_table){
+      const s=a.storage,e=s.engine;
       const positions=/^Replicated.*MergeTree$/.test(e?.name??'')?[0,1]:(engines[e?.name]??[]);
-      for(const i of positions)if(children(e?.arguments)[i])put('engine.'+i,children(e.arguments)[i]);
+      for(const i of positions){const v=children(e?.arguments)[i];if(literal(v))put('engine.'+i,v);}
       if(s.ttl_table)put('ttl',s.ttl_table);
       settings(s.settings);
     }
     for(const p of children(a.dictionary?.source?.elements))
-      if(sourceKeys.has(p.first))put('source.'+p.first,p.second);
+      if(sourceKeys.has(p.first)&&literal(p.second))put('source.'+p.first,p.second);
   }
   if(a.type==='AlterQuery'){
-    if(a.cluster) put('on_cluster',a.cluster);
     for(const c of children(a.command_list)){
       if(c.command_type==='MODIFY_SETTING')settings(c.settings_changes);
       if(c.command_type==='MODIFY_TTL')put('ttl',c.ttl);
