@@ -116,7 +116,14 @@ func urlPlacesChecked(text string)([]sqlfile.Place,error){
  sts:=sqlfile.Statements(text)
  if len(sts)!=1{return nil,fmt.Errorf("cannot verify URL locations in DDL")}
  in,err:=sqlfile.InspectAST(sts[0],text)
- if err!=nil{return nil,fmt.Errorf("cannot verify URL locations in DDL")}
+ if err!=nil{
+  // An older server may accept a statement the newer grammar removed (LIVE
+  // VIEW). A statement without any string-delimiter, escape, template or URL
+  // syntax has no literal URL to mask. Keep this deliberately conservative:
+  // do not attempt to classify an unsupported statement containing literals.
+  if !strings.ContainsAny(text, "'\"$\\?") && !strings.Contains(text,"://"){return nil,nil}
+  return nil,fmt.Errorf("cannot verify URL locations in DDL")
+ }
  var out []sqlfile.Place
  for _,p:=range in.Places{if sqlfile.PlaceRole(in.Engine,p.Address).Kind==sqlfile.RoleURL{out=append(out,p)}}
  return out,nil
