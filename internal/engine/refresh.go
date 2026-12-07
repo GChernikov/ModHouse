@@ -402,7 +402,7 @@ func (pv *provenance) lockBindingsMatch(name, live, old string) bool {
 	if o == nil {
 		return true
 	}
-	expected, err := ddl.Bind(ddl.LockDDL(live), o.Placeholders(pv.e.isVar), true)
+	expected, err := ddl.Bind(ddl.LockDDL(live), o.Placeholders(), true)
 	return err == nil && maps.EqualFunc(pv.bindings(expected), pv.bindings(old), sqlfile.SameStatements)
 }
 
@@ -465,7 +465,7 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 				return "", "", nil
 			}
 		} else {
-			bound = o.Placeholders(pv.e.isVar)
+			bound = o.Placeholders()
 			if o.StaleTTL != nil && bound["ttl"] != "" {
 				pv.report(module, name, o.StaleTTL,
 					"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
@@ -519,7 +519,7 @@ func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) bo
 	case o.FirstPlaceholder != nil:
 		pv.report(module, name, o.FirstPlaceholder, "a placeholder in an object defined by "+o.Definition.Keyword(0)+" without a full definition: "+
 			"refresh takes it from the server, which shows the values; write the object with a full CREATE")
-	case len(o.CopiedPlaceholders) > 0:
+	case o.CopiedPlaceholders:
 		pv.report(module, name, nil, "the object copies (… AS other, also through another copy) an object with "+
 			"placeholders, which refresh cannot write into the file of the copy: write it with a full CREATE")
 	case o.CopiesUnknown:

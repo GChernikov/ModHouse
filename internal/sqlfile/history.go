@@ -1,7 +1,6 @@
 package sqlfile
 
 import (
-	"maps"
 	"slices"
 	"strings"
 
@@ -43,18 +42,17 @@ type Origin struct {
 	// FirstPlaceholder is the first statement containing a variable accepted by History
 	// for an incomplete definition; those definitions cannot safely be reconstructed.
 	FirstPlaceholder *Located
-	// Places are the places of the object (Places) by address, as the statement that
-	// wrote each last wrote its value: a placeholder or a plain value. A place a statement
-	// removed (RESET SETTING, REMOVE TTL) is absent.
+	// Places holds the current bindings by address, including inherited ones.
+	// A literal write keeps its location but no text; a removed place is absent.
 	Places map[string]Written
 	// CreationSettings are settings of the defining CREATE that may still be
 	// restored when the server omits them. RESET SETTING removes them permanently
 	// for this definition; a later MODIFY does not revive its original text.
 	CreationSettings []Setting
-	// CopiedPlaceholders is the set of parameterized addresses inherited at CREATE … AS
-	// or REPLACE TABLE … AS, including through chains of copies. Only their presence
-	// matters: refresh refuses to reconstruct an incomplete definition with them.
-	CopiedPlaceholders map[string]struct{}
+	// CopiedPlaceholders records that the definition inherited bindings at creation.
+	// It is historical evidence for refusing the incomplete definition, even if a
+	// later ALTER replaces them. The current bindings themselves are in Places.
+	CopiedPlaceholders bool
 	// CopiesUnknown is set when the object copies one the history does not follow (no
 	// definition seen), or a copy of such an object: its placeholders cannot be known.
 	CopiesUnknown bool
@@ -66,7 +64,7 @@ type Origin struct {
 
 // Written is the value a statement wrote at a place of an object.
 type Written struct {
-	Text string // as written, placeholders not expanded
+	Text string // parameterized text as written; empty for a literal write
 	At   Located
 }
 
@@ -74,16 +72,15 @@ type Written struct {
 // changed by nothing but its name.
 func (o *Origin) Verbatim() bool { return o.Full && o.LastAlter == nil }
 
-// Placeholders returns the texts of the places whose value has a placeholder that isVar
-// accepts, by address: what schema refresh writes back at each place.
-func (o *Origin) Placeholders(isVar func(envsub.Placeholder) bool) map[string]string {
+// Placeholders projects the current bindings to their text for schema refresh.
+// History has already filtered the variables.
+func (o *Origin) Placeholders() map[string]string {
 	out := make(map[string]string)
 	for a, w := range o.Places {
-		if slices.ContainsFunc(envsub.Scan(w.Text), isVar) {
+		if w.Text != "" {
 			out[a] = w.Text
 		}
 	}
-
 	return out
 }
 
@@ -178,7 +175,7 @@ func (h *historyBuilder) statement(l Located, raw string) {
 			o := h.trace[name]
 			o.Touched = true
 			h.rememberPlaceholder(o, l)
-			o.alter(l, raw)
+			h.alter(o, l, raw)
 		}
 	}
 }
@@ -214,14 +211,14 @@ func (h *historyBuilder) detach(l Located) {
 func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
 	o := &Origin{Definition: l, Create: c, Full: !createsAs(l.Statement, c), Places: map[string]Written{},
 		CreationSettings: TableSettings(l.Statement)}
-	for _, p := range Places(l.Statement) {
-		if p.Address != "on_cluster" {
-			o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
-		}
-	}
 	if !o.Full {
 		h.rememberPlaceholder(o, l)
 		h.copies(o, asSource(l.Statement, c.End))
+	}
+	for _, p := range Places(l.Statement) {
+		if p.Address != "on_cluster" {
+			h.writePlace(o, p.Address, raw[p.Off:p.End], l)
+		}
 	}
 
 	return o
@@ -240,16 +237,15 @@ func (h *historyBuilder) copies(o *Origin, src string) {
 
 		return
 	}
-	o.CopiedPlaceholders = maps.Clone(from.CopiedPlaceholders)
 	for address, w := range from.Places {
-		if slices.ContainsFunc(envsub.Scan(w.Text), h.isVar) {
-			if o.CopiedPlaceholders == nil {
-				o.CopiedPlaceholders = make(map[string]struct{})
-			}
-			o.CopiedPlaceholders[address] = struct{}{}
-		} else {
-			delete(o.CopiedPlaceholders, address)
+		if w.Text == "" {
+			continue
 		}
+		if o.Places == nil {
+			o.Places = make(map[string]Written)
+		}
+		o.Places[address] = w
+		o.CopiedPlaceholders = true
 	}
 	o.CopiesUnknown = from.CopiesUnknown
 }
@@ -258,7 +254,7 @@ func (h *historyBuilder) copies(o *Origin, src string) {
 // SETTING and MODIFY TTL their values, RESET SETTING and REMOVE TTL the absence; a RENAME
 // COLUMN of a column its TTL names makes that TTL stale. The same traversal records
 // whether the ALTER changed the definition (rather than only data).
-func (o *Origin) alter(l Located, raw string) {
+func (h *historyBuilder) alter(o *Origin, l Located, raw string) {
 	if o.Places == nil {
 		o.Places = map[string]Written{}
 	}
@@ -267,23 +263,32 @@ func (o *Origin) alter(l Located, raw string) {
 		if definesCommand(l.Statement, c[0]) {
 			o.LastAlter = &l
 		}
-		o.write(l, raw, places, c)
+		h.write(o, l, raw, places, c)
 		o.remove(l, c)
 	}
 }
 
 // write records the places of the command c of the ALTER at l that it writes.
-func (o *Origin) write(l Located, raw string, places []Place, c [2]int) {
+func (h *historyBuilder) write(o *Origin, l Located, raw string, places []Place, c [2]int) {
 	from, to := l.Tokens[c[0]].Off, l.Tokens[c[1]-1].End
 	for _, p := range places {
 		if p.Off < from || p.End > to || p.Address == "on_cluster" {
 			continue
 		}
-		o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
+		h.writePlace(o, p.Address, raw[p.Off:p.End], l)
 		if p.Address == "ttl" {
 			o.StaleTTL = nil
 		}
 	}
+}
+
+// writePlace keeps the last writer for diagnostics, but retains text only for
+// a binding. A literal overrides any inherited binding at the same address.
+func (h *historyBuilder) writePlace(o *Origin, address, text string, l Located) {
+	if !slices.ContainsFunc(envsub.Scan(text), h.isVar) {
+		text = ""
+	}
+	o.Places[address] = Written{Text: text, At: l}
 }
 
 // remove records what the command c of the ALTER at l removes or makes stale.

@@ -427,18 +427,18 @@ func TestHistoryPlaces(t *testing.T) {
 	for a, w := range o.Places {
 		got[a] = w.Text
 	}
-	want := map[string]string{"setting.a": "2", "setting.c": "${C}", "ttl": "d2 + INTERVAL ${M} DAY"}
+	want := map[string]string{"setting.a": "", "setting.c": "${C}", "ttl": "d2 + INTERVAL ${M} DAY"}
 	if !maps.Equal(got, want) || o.StaleTTL != nil {
 		t.Errorf("t: places %v, stale %v", got, o.StaleTTL)
 	}
 	if got := o.CreationSettings; len(got) != 2 || got[0].Name != "a" || got[1].Name != "c" {
 		t.Errorf("creation settings: %+v", got)
 	}
-	if p := o.Placeholders(func(envsub.Placeholder) bool { return true }); len(p) != 2 || p["setting.a"] != "" {
+	if p := o.Placeholders(); len(p) != 2 || p["setting.a"] != "" {
 		t.Errorf("placeholders %v", p)
 	}
 	u := trace["u"]
-	if _, ok := u.CopiedPlaceholders["ttl"]; u.Full || !ok {
+	if u.Full || !u.CopiedPlaceholders || u.Placeholders()["ttl"] == "" {
 		t.Errorf("u copies the parameterized TTL of t: %+v", u.CopiedPlaceholders)
 	}
 	stale := history([]Script{{Path: "m.sql", Raw: "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d " +
@@ -618,11 +618,11 @@ func TestHistoryCopies(t *testing.T) {
 			"CREATE TABLE u AS outside;\nCREATE TABLE v AS u;\nCREATE TABLE w AS SELECT 1 AS id"},
 	})
 	for _, name := range []string{"mid", "t", "r"} {
-		if _, ok := h[name].CopiedPlaceholders["setting.a"]; !ok || h[name].CopiesUnknown {
+		if !h[name].CopiedPlaceholders || h[name].Placeholders()["setting.a"] == "" || h[name].CopiesUnknown {
 			t.Errorf("%s copies %+v (unknown %v)", name, h[name].CopiedPlaceholders, h[name].CopiesUnknown)
 		}
 	}
-	if !h["u"].CopiesUnknown || !h["v"].CopiesUnknown || h["w"].CopiesUnknown || len(h["w"].CopiedPlaceholders) > 0 {
+	if !h["u"].CopiesUnknown || !h["v"].CopiesUnknown || h["w"].CopiesUnknown || h["w"].CopiedPlaceholders {
 		t.Errorf("unknown sources: u %v, v %v, w %v", h["u"].CopiesUnknown, h["v"].CopiesUnknown, h["w"].CopiesUnknown)
 	}
 }
@@ -663,17 +663,29 @@ func TestCopiedPlaceholderOverrides(t *testing.T) {
 		{Raw: "ALTER TABLE mid MODIFY SETTING a = 2"},
 		{Raw: "CREATE TABLE after_override AS mid"},
 		{Raw: "CREATE TABLE copy_of_src AS src"},
+		{Raw: "CREATE TABLE reset_mid AS before_override"},
+		{Raw: "ALTER TABLE reset_mid RESET SETTING a"},
+		{Raw: "CREATE TABLE after_reset AS reset_mid"},
 	}
 	h := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" })
 	for _, name := range []string{"mid", "before_override"} {
-		if _, ok := h[name].CopiedPlaceholders["setting.a"]; !ok || len(h[name].CopiedPlaceholders) != 1 {
-			t.Errorf("%s: %+v", name, h[name].CopiedPlaceholders)
+		if !h[name].CopiedPlaceholders {
+			t.Errorf("%s: no evidence of inherited bindings", name)
 		}
 	}
-	for _, name := range []string{"after_override", "copy_of_src"} {
-		if len(h[name].CopiedPlaceholders) != 0 {
-			t.Errorf("%s: %+v", name, h[name].CopiedPlaceholders)
+	for _, name := range []string{"after_override", "copy_of_src", "after_reset"} {
+		if h[name].CopiedPlaceholders || len(h[name].Placeholders()) != 0 {
+			t.Errorf("%s: unexpected inherited bindings %+v", name, h[name].Placeholders())
 		}
+	}
+	if h["mid"].Places["setting.a"].At.Script != 4 || len(h["mid"].Placeholders()) != 0 {
+		t.Fatal("literal overwrite must keep its writer and remove the binding")
+	}
+	if h["before_override"].Placeholders()["setting.a"] != "${N}" {
+		t.Fatal("later writes to the source changed the snapshot")
+	}
+	if !h["reset_mid"].CopiedPlaceholders || len(h["reset_mid"].Placeholders()) != 0 {
+		t.Fatal("RESET must clear the active binding, not the historical refusal evidence")
 	}
 }
 
