@@ -60,6 +60,30 @@ func(s historySource) slice(off,end int)string{
  }
  b.WriteString(s.raw[last:end]);return b.String()
 }
+// originalRange maps byte boundaries from the rewritten statement to the
+// original script. A parser boundary inside a synthetic token is ambiguous.
+func(s historySource) originalRange(start,end,lo,hi int)(int,int,error){
+ boundary:=func(x int)(int,error){
+  if x<0{return 0,fmt.Errorf("negative source offset")}
+  src,dst:=start,0
+  for _,e:=range s.edits{
+   if e.end<=start||e.off>=end{continue}
+   if e.off<src||e.end>end{return 0,fmt.Errorf("invalid source edit")}
+   next:=dst+e.off-src
+   if x<=next{return src+x-dst,nil}
+   after:=next+len(e.text)
+   if x<after{return 0,fmt.Errorf("source boundary inside synthetic token")}
+   if x==after{return e.end,nil}
+   dst,src=after,e.end
+  }
+  if x>dst+end-src{return 0,fmt.Errorf("source offset out of bounds")}
+  return src+x-dst,nil
+ }
+ a,err:=boundary(lo);if err!=nil{return 0,0,err}
+ b,err:=boundary(hi);if err!=nil{return 0,0,err}
+ if a<start||b>end||b<=a{return 0,0,fmt.Errorf("invalid mapped source range")}
+ return a,b,nil
+}
 func(s historySource) scalar(n historyNode)(string,bool,error){
  kind:=hs(n["field_type"])
  switch kind{case "String","UInt64","Int64","Float64","Bool","NumberLiteral":default:return "",false,nil}
@@ -76,7 +100,13 @@ func(s historySource) scalar(n historyNode)(string,bool,error){
 func astHistoryWrites(o *Origin,l Located,raw string,create bool)error{
  return chast.WithParser(func(p chast.Parser)error{
   s:=newHistorySource(l,raw)
-  a,err:=p.Parse(s.slice(l.Tokens[0].Off,l.Tokens[len(l.Tokens)-1].End))
+  start,end:=l.Tokens[0].Off,l.Tokens[len(l.Tokens)-1].End
+  input:=s.slice(start,end)
+  useRanges:=os.Getenv("MODHOUSE_AST_SPANS")=="1"
+  var a historyNode
+  var ranges []chast.SourceRange
+  var err error
+  if useRanges{a,ranges,err=p.ParseWithRanges(input)}else{a,err=p.Parse(input)}
   if err!=nil{return fmt.Errorf("AST history parse: %w",err)}
   if o.Places==nil{o.Places=map[string]Written{}}
   write:=func(address string,n historyNode)error{
@@ -84,18 +114,39 @@ func astHistoryWrites(o *Origin,l Located,raw string,create bool)error{
    if ok{o.Places[address]=Written{Text:v,At:l}}
    return nil
   }
+  command:=-1
+  takeRange:=func(address string)(string,error){
+   for i,r:=range ranges{
+    if r.Address!=address||r.Command!=command{continue}
+    lo,hi,err:=s.originalRange(start,end,r.Begin,r.End);if err!=nil{return "",err}
+    ranges=append(ranges[:i],ranges[i+1:]...)
+    return raw[lo:hi],nil
+   }
+   return "",fmt.Errorf("missing source range for %s command %d",address,command)
+  }
   settings:=func(n historyNode)error{
    for _,v:=range hl(n["changes"]){
     c:=hn(v)
     if c["shorthand"]==true{continue}
-    if err:=write("setting."+hs(c["name"]),hc(c,"value"));err!=nil{return err}
+    address:="setting."+hs(c["name"])
+    if useRanges{
+     text,err:=takeRange(address);if err!=nil{return err}
+     // Preserve the established literal-only placement policy, not arbitrary expressions.
+     _,ok,err:=s.scalar(hc(c,"value"));if err!=nil{return err}
+     if ok{o.Places[address]=Written{Text:text,At:l}}
+    }else if err:=write(address,hc(c,"value"));err!=nil{return err}
    }
    return nil
   }
   var ttlRanges []Place
-  for _,v:=range Places(l.Statement){if v.Address=="ttl"{ttlRanges=append(ttlRanges,v)}}
+  if !useRanges{for _,v:=range Places(l.Statement){if v.Address=="ttl"{ttlRanges=append(ttlRanges,v)}}}
   ttl:=func(n historyNode)error{
    if n==nil{return fmt.Errorf("missing AST TTL")}
+   if useRanges{
+    text,err:=takeRange("ttl");if err!=nil{return err}
+    o.Places["ttl"]=Written{Text:text,At:l};o.StaleTTL=nil
+    return nil
+   }
    if len(ttlRanges)==0{return fmt.Errorf("missing source range for AST TTL")}
    r:=ttlRanges[0];ttlRanges=ttlRanges[1:]
    d,e:=p.Parse("CREATE TABLE mh_history_donor (id UInt64, d Date) ENGINE=MergeTree ORDER BY id TTL "+s.slice(r.Off,r.End))
@@ -118,7 +169,8 @@ func astHistoryWrites(o *Origin,l Located,raw string,create bool)error{
    }
   }else{
    if a["type"]!="AlterQuery"{return fmt.Errorf("unexpected ALTER AST")}
-   for _,v:=range hk(hc(a,"command_list")){
+   for i,v:=range hk(hc(a,"command_list")){
+    command=i
     c:=hn(v)
     switch c["command_type"]{
     case "MODIFY_SETTING":
@@ -139,6 +191,7 @@ func astHistoryWrites(o *Origin,l Located,raw string,create bool)error{
    }
   }
   if len(ttlRanges)!=0{return fmt.Errorf("unconsumed TTL source range")}
+  if useRanges&&len(ranges)!=0{return fmt.Errorf("unconsumed AST source ranges")}
   return nil
  })
 }
