@@ -1,0 +1,45 @@
+name: AST research
+on:
+  push:
+    branches: [research/clickhouse-ast]
+    paths:
+      - 'research/clickhouse-ast/**'
+      - 'internal/engine/ast_research_corpus_test.go'
+      - '.github/workflows/ast-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Download pinned ClickHouse WASM artifact
+        run: |
+          curl --fail --location --retry 3 --max-time 120 -o /tmp/parser.wasm https://clickhouse-builds.s3.amazonaws.com/REFs/master/79416bcb2e7ae36b59adf4679b96586e99966462/build_wasm_parser/parser.wasm
+          sha256sum /tmp/parser.wasm
+      - name: Focused parser checks
+        continue-on-error: true
+        run: node research/clickhouse-ast/probe.mjs /tmp/parser.wasm '' focused-report.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Export pinned corpus (no ClickHouse server)
+        env:
+          MODHOUSE_AST_CORPUS_JSONL: /tmp/mh-corpus.jsonl
+        run: go test -tags integration,corpus,astresearch ./internal/engine -run '^TestExportASTResearchCorpus$' -count=1 -timeout=20m
+      - name: Measure corpus round-trip
+        run: node research/clickhouse-ast/probe.mjs /tmp/parser.wasm /tmp/mh-corpus.jsonl ast-report.json
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ast-research-report
+          path: |
+            focused-report.json
+            ast-report.json
+          if-no-files-found: warn
