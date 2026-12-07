@@ -1,5 +1,3 @@
-//go:build astresearch
-
 package sqlfile
 
 import (
