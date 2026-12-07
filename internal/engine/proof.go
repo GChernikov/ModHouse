@@ -73,7 +73,15 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump) er
 		return err
 	}
 	for _, d := range dumps {
-		for _, name := range slices.Sorted(maps.Keys(d.changed)) {
+		// Preserve the diagnostic order by object name, independent of file paths.
+		files := slices.SortedFunc(slices.Values(d.Files), func(a, b DumpFile) int {
+			return cmp.Compare(a.Object, b.Object)
+		})
+		for _, f := range files {
+			if f.Verbatim {
+				continue
+			}
+			name := f.Object
 			obj := d.Module + "/" + name
 			entry, err := e.lockDDL(ctx, k, d.Lock.Objects[name].DDL)
 			if err != nil {

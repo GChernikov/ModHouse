@@ -26,8 +26,6 @@ type Dump struct {
 	// Portable is what a portable dump (Portable) wrote as variables and found the
 	// environment needs; nil for another dump.
 	Portable *PortableDump `json:"portable,omitempty"`
-	// changed are the objects not kept verbatim.
-	changed map[string]bool
 }
 
 // DumpFile is one generated schema file.
@@ -126,7 +124,6 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 			Version: project.LockVersion, ServerVersion: f.version, Migration: m.LastMigration(),
 			Objects: map[string]project.LockObject{},
 		},
-		changed: map[string]bool{},
 	}
 	if ro.portable && pv == nil {
 		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar}
@@ -151,17 +148,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 	pv *provenance, cc ddl.ClassConfig,
 ) error {
 	k, g, db, defaults, facts := f.k, f.graph, f.k.DB, f.defaults, f
-	var collect []string
-	for _, t := range f.tables {
-		if keep[t.Name] || t.Engine == "MaterializedView" {
-			collect = append(collect, t.Name)
-		}
-	}
 	classes := g.Classes(cc)
-	raw, err := ddl.Collect(ctx, e.db, collect)
-	if err != nil {
-		return err
-	}
 	for _, t := range f.tables {
 		if !keep[t.Name] {
 			continue
@@ -169,12 +156,15 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		if why := project.NotFileName(t.Name); why != "" {
 			return fmt.Errorf("%w: %q: %s", ErrNotFileName, t.Name, why)
 		}
-		src := raw[t.Name]
+		src, err := ddl.ShowCreate(ctx, e.db, t.Name)
+		if err != nil {
+			return err
+		}
 		canonical, err := k.Canonical(ctx, src)
 		if err != nil {
 			return fmt.Errorf("%s: %w", t.Name, err)
 		}
-		f := DumpFile{Object: t.Name, Kind: ddl.KindOf(t.Engine, raw[t.Name])}
+		f := DumpFile{Object: t.Name, Kind: ddl.KindOf(t.Engine, src)}
 		lo := project.LockObject{
 			Kind: f.Kind, Class: string(classes[t.Name].Class), After: lockAfter(g.Objects[t.Name]),
 		}
@@ -204,7 +194,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
 		case pv != nil:
-			content, entry, err := e.historyFile(pv, facts, m.Name, t.Name, raw[t.Name], canonical, cluster)
+			content, entry, err := e.historyFile(pv, facts, m.Name, t.Name, src, canonical, cluster)
 			if err != nil {
 				return err
 			}
@@ -223,11 +213,6 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		d.Lock.Objects[t.Name] = lo
 	}
 	slices.SortFunc(d.Files, func(a, b DumpFile) int { return strings.Compare(a.Path, b.Path) })
-	for _, f := range d.Files {
-		if !f.Verbatim {
-			d.changed[f.Object] = true
-		}
-	}
 
 	return nil
 }

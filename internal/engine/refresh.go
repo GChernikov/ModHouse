@@ -79,7 +79,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		}
 		out = append(out, d)
 		// The version that wrote the entries: kept when every entry is kept.
-		if m := p.Module(d.Module); len(d.changed) == 0 && m.Lock != nil {
+		if m := p.Module(d.Module); m.Lock != nil && !slices.ContainsFunc(d.Files, func(f DumpFile) bool { return !f.Verbatim }) {
 			d.Lock.ServerVersion = m.Lock.ServerVersion
 		}
 	}
