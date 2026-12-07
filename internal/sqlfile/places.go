@@ -288,6 +288,11 @@ type Misplacement struct {
 // TABLE or an ATTACH, whose object refresh takes from the server. Another statement
 // (data, access) has none: what it writes is no part of the schema.
 func Misplaced(st Statement, isVar func(envsub.Placeholder) bool) []Misplacement {
+	return misplacedAt(st, isVar, Places(st))
+}
+
+// misplacedAt checks the same DDL scope with either placement backend.
+func misplacedAt(st Statement, isVar func(envsub.Placeholder) bool, places []Place) []Misplacement {
 	var ranges [][2]int // token ranges checked
 	if _, ok := ParseCreate(st); ok || st.Keyword(0) == kwReplace || st.Keyword(0) == kwAttach {
 		ranges = [][2]int{{0, len(st.Tokens)}} // REPLACE TABLE and ATTACH: no place
@@ -297,7 +302,6 @@ func Misplaced(st Statement, isVar func(envsub.Placeholder) bool) []Misplacement
 			ranges = append(ranges, c)
 		}
 	}
-	places := Places(st)
 	placed := func(off int) bool {
 		return slices.ContainsFunc(places, func(p Place) bool { return off >= p.Off && off < p.End })
 	}
