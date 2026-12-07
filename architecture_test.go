@@ -54,9 +54,12 @@ var layers = []layer{
 	// The kinds of objects: the vocabulary of both stacks.
 	{name: "kind", pkgs: []string{"internal/kind"}},
 
+	// The local ClickHouse parser: embedded WASM, no server or project dependencies.
+	{name: "parser", pkgs: []string{"internal/chast"}},
+
 	// The text of SQL: placeholders, lexer, statements, normalisation, object names.
 	{
-		name: "text", pkgs: []string{"internal/envsub", "internal/sqlfile"}, imports: []string{"errors", "kind"},
+		name: "text", pkgs: []string{"internal/envsub", "internal/sqlfile"}, imports: []string{"errors", "kind", "parser"},
 		within: [][2]string{{"internal/sqlfile", "internal/envsub"}},
 	},
 	// The model of a project and its graph: modules, files, schema.lock, policies,
@@ -76,7 +79,7 @@ var layers = []layer{
 	// the model of the server is apart from the lock format.
 	{
 		name: "catalog", pkgs: []string{"internal/server", "internal/ddl"},
-		imports: []string{"errors", "kind", "text", "driver"}, db: true,
+		imports: []string{"errors", "kind", "text", "driver", "parser"}, db: true,
 	},
 	// modhouse's own tables: the journal, the lock, the runner that records migrations.
 	{
