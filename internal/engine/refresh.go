@@ -59,6 +59,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	trace := sqlfile.History(scripts)
+	if trace.Err != nil { return nil, fmt.Errorf("history: %w",trace.Err) }
 	proven, err := head.proveGraph(ctx, scripts, trace, graph.Modules(p).Closure(modules...))
 	if err != nil {
 		return nil, err
