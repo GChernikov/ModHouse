@@ -1,0 +1,75 @@
+name: AST source range research
+on:
+  push:
+    branches: [research/ast-pr19]
+    paths:
+      - '.github/workflows/ast-source-ranges.yml'
+      - 'docs/research/source-ranges/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['25.5', '26.8', '26.11']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start isolated server
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          docker run -d --name ast-ch "clickhouse/clickhouse-server:$VERSION"
+          for i in $(seq 1 60); do
+            if docker exec ast-ch clickhouse-client --query 'SELECT version()'; then exit 0; fi
+            sleep 1
+          done
+          docker logs ast-ch
+          exit 1
+      - name: Compare real SQL syntax
+        run: python3 docs/research/source-ranges/syntax.py
+      - name: Stop server
+        if: always()
+        run: docker rm -f ast-ch || true
+  source-ranges:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/checkout@v4
+        with:
+          repository: ClickHouse/ClickHouse
+          ref: 79416bcb2e7ae36b59adf4679b96586e99966462
+          path: upstream
+          persist-credentials: false
+      - name: Apply research-only patch
+        run: |
+          python3 docs/research/source-ranges/patch.py upstream
+          git -C upstream diff --stat
+          git -C upstream diff --check
+          git -C upstream diff > /tmp/source-ranges.patch
+      - name: Build patched standalone parser
+        working-directory: upstream
+        run: |
+          git submodule update --init --depth 1 --single-branch --jobs 8 -- contrib/abseil-cpp contrib/boost contrib/cctz contrib/croaring contrib/double-conversion contrib/fast_float contrib/fmtlib contrib/libdivide contrib/magic_enum contrib/miniselect contrib/re2 contrib/sparsehash-c11 contrib/wyhash contrib/xxHash contrib/zmij
+          curl --fail --location --retry 3 -o /tmp/wasi-sdk.tar.gz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-33/wasi-sdk-33.0-x86_64-linux.tar.gz
+          tar -xzf /tmp/wasi-sdk.tar.gz -C /tmp
+          export WASI_SDK=/tmp/wasi-sdk-33.0-x86_64-linux
+          cmake -S utils/wasm-parser -B /tmp/ch-wasm-build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$WASI_SDK/share/cmake/wasi-sdk-p1.cmake" -DWASI_SDK_PREFIX="$WASI_SDK"
+          cmake --build /tmp/ch-wasm-build --parallel 2
+          ctest --test-dir /tmp/ch-wasm-build --output-on-failure
+      - name: Verify exact source slices
+        run: node docs/research/source-ranges/probe.mjs /tmp/ch-wasm-build/parser.wasm
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-ranges-experiment
+          path: |
+            /tmp/source-ranges.patch
+            /tmp/ch-wasm-build/parser.wasm
