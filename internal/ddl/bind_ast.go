@@ -67,9 +67,30 @@ func astBind(target string,bound map[string]string,mask bool)(string,error){
   initial,err:=p.Render(a);if err!=nil{return err}
   check,err:=p.Parse(initial);if err!=nil||!reflect.DeepEqual(a,check){return fmt.Errorf("AST input not stable")}
   slots:=astSlots(a)
-  all:=map[string]string{}
-  changed:=false
+  // Parse the author's entire slot as written, but render a unique marker
+  // for the whole slot, not a marker for each variable. This preserves the
+  // author's expression spelling (INTERVAL vs toIntervalDay, etc.) without
+  // reproducing the grammar or inferring source offsets.
+  type replacement struct{slot astSlot; node astObj}
+  var replacements []replacement
+  rawText:=map[string]string{}
+  markedText:=map[string]string{}
   serial:=0
+  donorValue:=func(slot astSlot, text string)(astObj,error){
+   donor:="CREATE TABLE mh_ast_donor (id UInt64, d Date) ENGINE = MergeTree ORDER BY id "
+   if slot.ttl{donor+="TTL "+text}else{donor+="SETTINGS mh_ast_value = "+text}
+   d,err:=p.Parse(donor);if err!=nil{return nil,err}
+   ds:=astChild(d,"storage")
+   if slot.ttl{
+    if v:=astChild(ds,"ttl_table");v!=nil{return v,nil}
+   }else{
+    changes:=astList(astChild(ds,"settings")["changes"])
+    if len(changes)==1{
+     if v:=astChild(astMap(changes[0]),"value");v!=nil{return v,nil}
+    }
+   }
+   return nil,fmt.Errorf("missing AST binding")
+  }
   for _,address:=range slices.Sorted(maps.Keys(bound)){
    found:=slots[address]
    if len(found)!=1{return &BindError{Address:address}}
@@ -77,41 +98,35 @@ func astBind(target string,bound map[string]string,mask bool)(string,error){
    if mask&&slot.value["field_type"]=="String"{
     switch slot.value["value"]{case "[HIDDEN]","<path>","<replica>","<db>":continue}
    }
-   // Reuse ModHouse's template grammar only, not Places or its DDL parser.
-   marked,local:=markPlaceholders(bound[address])
-   remap:=map[string]string{}
-   for _,old:=range slices.Sorted(maps.Keys(local)){
-    var next string
-    for {
-     serial++
-     if strings.HasPrefix(old,"'"){next=sqlfile.QuoteString(fmt.Sprintf("mh_ast_bind_%d",serial))}else{next=strconv.FormatInt(9138000000000000+int64(serial),10)}
-     if !strings.Contains(target,next)&&!strings.Contains(marked,next)&&!strings.Contains(bound[address],next){break}
-    }
-    remap[old]=next
-    all[next]=local[old]
+   marked,_:=markPlaceholders(bound[address])
+   node,err:=donorValue(slot,marked);if err!=nil{return fmt.Errorf("AST binding %s: %w",address,err)}
+   var marker string
+   for {
+    serial++
+    marker=sqlfile.QuoteString(fmt.Sprintf("mh_ast_whole_slot_%d",serial))
+    if !strings.Contains(target,marker)&&!strings.Contains(marked,marker)&&!strings.Contains(bound[address],marker){break}
    }
-   marked=unmark(marked,remap)
-   donor:="CREATE TABLE mh_ast_donor (id UInt64, d Date) ENGINE = MergeTree ORDER BY id "
-   if slot.ttl{donor+="TTL "+marked}else{donor+="SETTINGS mh_ast_value = "+marked}
-   d,err:=p.Parse(donor);if err!=nil{return fmt.Errorf("AST binding %s: %w",address,err)}
-   ds:=astChild(d,"storage")
-   var replacement astObj
-   if slot.ttl{replacement=astChild(ds,"ttl_table")}else{
-    changes:=astList(astChild(ds,"settings")["changes"])
-    if len(changes)!=1{return fmt.Errorf("invalid AST binding")}
-    replacement=astChild(astMap(changes[0]),"value")
-   }
-   if replacement==nil{return fmt.Errorf("missing AST binding")}
-   slot.parent[slot.key]=replacement
-   changed=true
+   markerNode,err:=donorValue(slot,marker);if err!=nil{return fmt.Errorf("AST slot marker %s: %w",address,err)}
+   rawText[marker]=bound[address]
+   markedText[marker]=marked
+   replacements=append(replacements,replacement{slot,markerNode})
+   slot.parent[slot.key]=node
   }
-  if !changed{out=target;return nil}
+  if len(replacements)==0{out=target;return nil}
+  // Snapshot the intended complete AST before replacing slots with markers.
+  expectedSQL,err:=p.Render(a);if err!=nil{return err}
+  expected,err:=p.Parse(expectedSQL);if err!=nil||!reflect.DeepEqual(a,expected){return fmt.Errorf("AST mutation not stable")}
+  for _,r:=range replacements{r.slot.parent[r.slot.key]=r.node}
   rendered,err:=p.Render(a);if err!=nil{return err}
-  check,err=p.Parse(rendered);if err!=nil||!reflect.DeepEqual(a,check){return fmt.Errorf("AST mutation not stable")}
+  check,err=p.Parse(rendered);if err!=nil||!reflect.DeepEqual(a,check){return fmt.Errorf("AST marker tree not stable")}
   counts:=map[string]int{}
-  for _,t:=range sqlfile.LexCode(rendered){if _,ok:=all[t.Text];ok{counts[t.Text]++}}
-  for k:=range all{if counts[k]!=1{return fmt.Errorf("AST marker missing or ambiguous")}}
-  out=unmark(rendered,all)
+  for _,t:=range sqlfile.LexCode(rendered){if _,ok:=rawText[t.Text];ok{counts[t.Text]++}}
+  for k:=range rawText{if counts[k]!=1{return fmt.Errorf("AST slot marker missing or ambiguous")}}
+  // Prove that splicing complete original slot text (temporarily replacing
+  // ModHouse placeholders for parsing) yields exactly the intended AST.
+  restored,err:=p.Parse(unmark(rendered,markedText))
+  if err!=nil||!reflect.DeepEqual(expected,restored){return fmt.Errorf("AST slot text changed intended tree")}
+  out=unmark(rendered,rawText)
   trimmed:=strings.TrimSpace(target)
   if strings.HasSuffix(trimmed,";")&&!strings.HasSuffix(strings.TrimSpace(out),";"){out+=";"}
   if strings.HasSuffix(target,"\n"){out+="\n"}
