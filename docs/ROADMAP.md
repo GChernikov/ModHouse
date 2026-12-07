@@ -2052,7 +2052,13 @@ what consumers need; both depend on the contract the consumer declares).
     edited after the base) must be in the file refresh writes, whatever wrote it (a
     copy, the server): otherwise refused (`provenance.lost`, which replaces the check of
     full CREATEs only). The matrix runs every case also as a takeover, and again with
-    other values (the same bytes, or the same refusal).
+    other values (the same bytes, or the same refusal). A new migration that changes an
+    object of another database is refused (the history follows names). A diff shows
+    the query of a URL as a tag; an error about a lock entry hides the values of the
+    variables; `diff` lists objects equal only through a hidden value (`unverified`).
+    Left for later: a URL in a table function inside a query still reaches the
+    formatter, and a plain dump on 25.x keeps a token of a URL query in its files and
+    lock, as on `main`.
   - **Compared** (2026-12-06, [PARAMETRISATION_COMPARISON.md](research/PARAMETRISATION_COMPARISON.md)):
     of the 33 cases of `TestRefreshParams`, 13 are silently wrong on `main`, 9 on PR #16,
     none on the branch; four placeholders `main` handles in a column, a comment or a query
