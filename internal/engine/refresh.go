@@ -87,10 +87,11 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if len(pv.problems) > 0 {
 		return nil, &ProvenanceError{Problems: pv.problems}
 	}
-	if err := head.proveWritten(ctx, p, out, facts); err != nil {
+	plan, err := head.proveWritten(ctx, p, out, facts)
+	if err != nil {
 		return nil, err
 	}
-	if err := head.proveOrder(ctx, p, out); err != nil {
+	if err := head.proveOrder(ctx, plan, out); err != nil {
 		return nil, err
 	}
 

@@ -355,42 +355,37 @@ func TestDumpSelectionWithoutInstallGraph(t *testing.T) {
 	}
 }
 
-// The lock proof follows the installer body and tail, not a global class sort.
-func TestLockOrderMatchesBootstrap(t *testing.T) {
-	r := orderRun(t, orderFS())
-	body, tail, err := r.bootstrapOrder([]string{"core", "reports"})
-	if err != nil {
-		t.Fatal(err)
+// A partial refresh must use the full executed plan, including the tail of
+// dependency modules, rather than re-planning only the refreshed locks.
+func TestProofDropsFromExecutedPlan(t *testing.T) {
+	plan := &Plan{
+		Modules: []*ModulePlan{
+			{Name: "core", Schema: []*FilePlan{{Module: "core", Object: "raw"}}},
+			{Name: "reports", Schema: []*FilePlan{{Module: "reports", Object: "agg"}}},
+		},
+		Tail: &TailPlan{Objects: []*FilePlan{
+			{Module: "core", Object: "initiator"},
+			{Module: "reports", Object: "a_view"},
+		}},
 	}
-	var dumps []*Dump
-	for _, m := range r.p.Modules {
-		lock := &SchemaLock{Objects: map[string]project.LockObject{}}
-		for _, o := range r.objects().byModule[m.Name] {
-			entry := m.Lock.Objects[o.name]
-			entry.Class = string(o.class.Class)
-			lock.Objects[o.name] = entry
-		}
-		dumps = append(dumps, &Dump{Module: m.Name, Lock: lock})
+	lock := &SchemaLock{Objects: map[string]project.LockObject{
+		"agg": {Kind: "table"},
+		"a_view": {Kind: "view", After: map[string]string{"initiator": "ref", "agg": "ref"}},
+	}}
+	dumps := []*Dump{{Module: "reports", Lock: lock}}
+	got, err := proofDrops(plan, dumps)
+	want := []ddl.Dropped{{Name: "a_view", Kind: "view"}, {Name: "agg", Kind: "table"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("drops %v, want %v: %v", got, want, err)
 	}
-	got, err := lockOrder(r.p, dumps)
-	if err != nil {
-		t.Fatal(err)
+	// The dependency is not refreshed, but an incorrect order still fails.
+	slices.Reverse(plan.Tail.Objects)
+	if _, err := proofDrops(plan, dumps); err == nil {
+		t.Fatal("backward dependency into an unrefreshed module")
 	}
-	want := append(append(slices.Clone(body["core"]), body["reports"]...), tail...)
-	if !slices.Equal(names(got), names(want)) {
-		t.Fatalf("proof %v, install %v", names(got), names(want))
-	}
-	// A backward cross-module dependency cannot be repaired by a global sort:
-	// install would still create the earlier module before the later one.
-	for _, d := range dumps {
-		if d.Module == "core" {
-			entry := d.Lock.Objects["raw"]
-			entry.After = map[string]string{"agg": "ref"}
-			d.Lock.Objects["raw"] = entry
-		}
-	}
-	if _, err := lockOrder(r.p, dumps); err == nil {
-		t.Fatal("a backward cross-module edge must fail the order proof")
+	plan.Tail.Objects = plan.Tail.Objects[1:]
+	if _, err := proofDrops(plan, dumps); err == nil {
+		t.Fatal("refreshed object missing from the executed plan")
 	}
 }
 

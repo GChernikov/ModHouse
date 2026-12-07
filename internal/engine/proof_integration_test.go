@@ -67,7 +67,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if _, ok := facts.canonical["t"]; !ok {
 			t.Fatal("dump must populate the shared canonical snapshot")
 		}
-		if err := head.proveWritten(ctx, p, []*Dump{d}, facts); err != nil {
+		if _, err := head.proveWritten(ctx, p, []*Dump{d}, facts); err != nil {
 			t.Fatalf("the files of the history: %v", err)
 		}
 
@@ -85,7 +85,8 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		t.Parallel()
 		head, p, d, facts := dump(t)
 		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "ORDER BY id", "ORDER BY (id, s)", 1))
-		wantProof(t, head.proveWritten(ctx, p, []*Dump{d}, facts), "m/t")
+		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
+		wantProof(t, err, "m/t")
 	})
 	t.Run("kept file", func(t *testing.T) {
 		t.Parallel()
@@ -94,7 +95,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		head, p, d, facts := dump(t)
 		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "ORDER BY id", "ORDER BY (id, s)", 1))
 		d.Files[0].Verbatim = true
-		err := head.proveWritten(ctx, p, []*Dump{d}, facts)
+		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
 		wantProof(t, err, "m/t")
 		if !strings.Contains(err.Error(), "m/schema/t.sql does not create what the migrations give: "+EditHint) {
 			t.Errorf("no hint: %v", err)
@@ -109,6 +110,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		}
 		lo.DDL = strings.Replace(lo.DDL, "parts_to_throw_insert = ${N}", "parts_to_throw_insert = 400", 1)
 		d.Lock.Objects["t"] = lo
-		wantProof(t, head.proveWritten(ctx, p, []*Dump{d}, facts), "m/t (schema.lock)")
+		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
+		wantProof(t, err, "m/t (schema.lock)")
 	})
 }
