@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"cmp"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -226,5 +228,58 @@ func TestLevels(t *testing.T) {
 		if got := levels(tc.objs); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// A newly ready higher-priority node must precede an already ready lower-priority
+// node; external dependencies and duplicate edges do not affect readiness.
+func TestTopoReadyPriority(t *testing.T) {
+	nodes := []*object{
+		{name: "z"},
+		{name: "a", after: []string{"b", "b", "outside"}},
+		{name: "b"},
+		{name: "c", after: []string{"a"}},
+	}
+	got, err := topo(nodes, func(a, b *object) int { return cmp.Compare(a.name, b.name) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"b", "a", "c", "z"}; !slices.Equal(names(got), want) {
+		t.Fatalf("order %v, want %v", names(got), want)
+	}
+}
+
+// A cycle reports all blocked objects, including descendants, but no ready object.
+func TestTopoBlocked(t *testing.T) {
+	nodes := []*object{
+		{module: "m", name: "a", after: []string{"b"}},
+		{module: "m", name: "b", after: []string{"a"}},
+		{module: "m", name: "c", after: []string{"a"}},
+		{module: "m", name: "z"},
+	}
+	_, err := topo(nodes, func(a, b *object) int { return cmp.Compare(a.name, b.name) })
+	if err == nil || !strings.HasSuffix(err.Error(), "m/a, m/b, m/c") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func BenchmarkTopo(b *testing.B) {
+	for _, n := range []int{100, 1000, 10000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			nodes := make([]*object, n)
+			for i := range nodes {
+				o := &object{name: fmt.Sprintf("t%06d", n-i)}
+				if i > 0 {
+					o.after = []string{nodes[i-1].name}
+				}
+				nodes[i] = o
+			}
+			b.ResetTimer()
+			for range b.N {
+				if _, err := topo(nodes, func(a, b *object) int { return cmp.Compare(a.name, b.name) }); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

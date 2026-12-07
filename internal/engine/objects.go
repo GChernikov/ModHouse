@@ -2,6 +2,7 @@ package engine
 
 import (
 	"cmp"
+	"container/heap"
 	"fmt"
 	"slices"
 	"strings"
@@ -283,38 +284,68 @@ func classRank(o *object) int {
 }
 
 // topo sorts nodes so that every node comes after the nodes of the set it references,
-// taking the least ready node by less each time.
+// taking the least ready node by less each time. Kahn's algorithm visits each edge
+// once; a heap preserves the priority among ready nodes in O(log V).
 func topo(nodes []*object, less func(a, b *object) int) ([]*object, error) {
-	in := make(map[string]bool, len(nodes))
-	for _, o := range nodes {
-		in[o.name] = true
+	ranked := slices.Clone(nodes)
+	slices.SortStableFunc(ranked, less)
+	index := make(map[string]int, len(ranked))
+	for i, o := range ranked {
+		if _, exists := index[o.name]; exists {
+			return nil, fmt.Errorf("%w: duplicate object %s/%s", ErrReferenceCycle, o.module, o.name)
+		}
+		index[o.name] = i
 	}
-	done := make(map[string]bool, len(nodes))
+	pending := make([]int, len(ranked))
+	dependents := make([][]int, len(ranked))
+	ready := &readyRanks{}
+	for i, o := range ranked {
+		for _, to := range o.after {
+			if j, ok := index[to]; ok {
+				pending[i]++
+				dependents[j] = append(dependents[j], i)
+			}
+		}
+		if pending[i] == 0 {
+			*ready = append(*ready, i)
+		}
+	}
+	heap.Init(ready)
 	out := make([]*object, 0, len(nodes))
-	for len(out) < len(nodes) {
-		var next *object
-		for _, o := range nodes {
-			if done[o.name] || slices.ContainsFunc(o.after, func(to string) bool { return in[to] && !done[to] }) {
-				continue
-			}
-			if next == nil || less(o, next) < 0 {
-				next = o
+	for ready.Len() > 0 {
+		i := heap.Pop(ready).(int)
+		out = append(out, ranked[i])
+		for _, j := range dependents[i] {
+			pending[j]--
+			if pending[j] == 0 {
+				heap.Push(ready, j)
 			}
 		}
-		if next == nil {
-			var left []string
-			for _, o := range nodes {
-				if !done[o.name] {
-					left = append(left, o.module+"/"+o.name)
-				}
+	}
+	if len(out) != len(nodes) {
+		var left []string
+		for i, o := range ranked {
+			if pending[i] > 0 {
+				left = append(left, o.module+"/"+o.name)
 			}
-			slices.Sort(left)
-
-			return nil, fmt.Errorf("%w: %s", ErrReferenceCycle, strings.Join(left, ", "))
 		}
-		done[next.name] = true
-		out = append(out, next)
+		slices.Sort(left)
+		return nil, fmt.Errorf("%w: %s", ErrReferenceCycle, strings.Join(left, ", "))
 	}
 
 	return out, nil
+}
+
+// readyRanks holds the positions of ready objects in the sorted priority order.
+type readyRanks []int
+
+func (r readyRanks) Len() int           { return len(r) }
+func (r readyRanks) Less(i, j int) bool { return r[i] < r[j] }
+func (r readyRanks) Swap(i, j int)      { r[i], r[j] = r[j], r[i] }
+func (r *readyRanks) Push(x any)        { *r = append(*r, x.(int)) }
+func (r *readyRanks) Pop() any {
+	a := *r
+	x := a[len(a)-1]
+	*r = a[:len(a)-1]
+	return x
 }
