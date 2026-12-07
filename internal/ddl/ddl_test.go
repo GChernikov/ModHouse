@@ -700,11 +700,10 @@ func TestBind(t *testing.T) {
 		be.Address != "ttl" {
 		t.Errorf("a place the DDL does not show: %v", err)
 	}
-	marked, markers := markPlaceholders("CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d " +
-		"TTL d + INTERVAL ${N} DAY SETTINGS s = 'modhouse_placeholder_0', p = '${P}x'")
-	if strings.Contains(marked, "${") || len(markers) != 2 || unmark(marked, markers) != "CREATE TABLE t (d Date) "+
-		"ENGINE = MergeTree ORDER BY d TTL d + INTERVAL ${N} DAY SETTINGS s = 'modhouse_placeholder_0', p = '${P}x'" {
-		t.Errorf("markers %s %v", marked, markers)
+	ttl := "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d TTL d + toIntervalDay(300)"
+	wantTTL := "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d TTL d + INTERVAL ${N} DAY"
+	if got, err := Bind(ttl, map[string]string{"ttl": "d + INTERVAL ${N} DAY"}, true); err != nil || got != wantTTL {
+		t.Errorf("lock TTL: %q, want %q: %v", got, wantTTL, err)
 	}
 }
 

@@ -25,6 +25,7 @@ type paramsCase struct {
 	migration string
 	object    string // the object whose file is checked
 	want      []string
+	wantLock  []string // exact author spelling retained in the lock
 	unwanted  []string
 	refused   bool        // refresh must refuse the migration
 	run, alt  engine.Vars // override the defaults
@@ -149,16 +150,16 @@ func TestRefreshParams(t *testing.T) {
 		// The TTL.
 		{
 			name: "create: a placeholder in the TTL (code)", schema: map[string]string{"t": ttlTable("30")},
-			migration: re("t", ttlTable("${N}")), object: "t", want: []string{"INTERVAL ${N} DAY"},
+			migration: re("t", ttlTable("${N}")), object: "t", want: []string{"INTERVAL ${N} DAY"}, wantLock: []string{"INTERVAL ${N} DAY"},
 		},
 		{
 			name: "alter ttl: a literal to a placeholder", schema: map[string]string{"t": ttlTable("30")},
-			migration: "ALTER TABLE t@on MODIFY TTL d + INTERVAL ${N} DAY", object: "t", want: []string{"${N}"},
+			migration: "ALTER TABLE t@on MODIFY TTL d + INTERVAL ${N} DAY", object: "t", want: []string{"${N}"}, wantLock: []string{"INTERVAL ${N} DAY"},
 		},
 		{
 			name: "alter ttl: a placeholder to another of an equal value", schema: map[string]string{"t": ttlTable("${N}")},
 			migration: "ALTER TABLE t@on MODIFY TTL d + INTERVAL ${M} DAY", object: "t",
-			want: []string{"${M}"}, unwanted: []string{"${N}"},
+			want: []string{"${M}"}, unwanted: []string{"${N}"}, wantLock: []string{"INTERVAL ${M} DAY"},
 		},
 		{
 			name: "alter ttl: remove", schema: map[string]string{"t": ttlTable("${N}")},
@@ -421,6 +422,11 @@ func paramsRun(t *testing.T, env chtest.Env, c paramsCase) (string, string) {
 	}
 	if err := newEngine(fresh, result, alt).CheckSchemaLock(ctx); err != nil {
 		return "lock", "schema.lock with other values: " + err.Error()
+	}
+	for _, w := range c.wantLock {
+		if lock := got.Lock.Objects[c.object].DDL; !strings.Contains(lock, w) {
+			return "lock", "lock without "+w+": "+lock
+		}
 	}
 	var miss []string
 	for _, w := range c.want {

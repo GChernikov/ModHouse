@@ -457,7 +457,7 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
      "refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
     bound=nil
    }else{
-    lock,err:=ddl.LockEntry(ctx,k,entry,bound)
+    lock,err:=ddl.Bind(entry,bound,true)
     var be *ddl.BindError
     switch{
     case errors.As(err,&be):

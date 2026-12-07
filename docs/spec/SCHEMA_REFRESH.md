@@ -198,9 +198,10 @@ wrote there, placeholders not expanded:
   after a `DETACH` brings them back.
 
 At each place with a placeholder, its text replaces the value the server shows there:
-in the file of an object dumped from the server, and in the lock entry, which the server
-then formats with a marker for each placeholder (`INTERVAL ${N} DAY` becomes
-`toIntervalDay(${N})`) and which keeps what canonical DDL masks as a whole (`'[HIDDEN]'`
+in the file of an object dumped from the server, and in the lock entry. Both retain
+that text as written (`INTERVAL ${N} DAY` stays `INTERVAL ${N} DAY`). The lock is
+canonicalized after expansion when compared, not while binding. It keeps what canonical
+DDL masks as a whole (`'[HIDDEN]'`
 of a password, so that comparing needs no secret; the Keeper path `'<path>'`). A value the
 server hides in part, a URL with the password of its userinfo hidden, gets its
 placeholder: the rest of it is compared. A place with a plain value keeps the value of the
