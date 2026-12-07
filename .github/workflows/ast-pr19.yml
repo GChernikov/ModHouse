@@ -7,6 +7,7 @@ on:
       - 'internal/chast/**'
       - 'internal/ddl/bind*.go'
       - 'internal/sqlfile/history*.go'
+      - 'internal/sqlfile/sqlfile_test.go'
       - 'internal/engine/refresh.go'
       - 'internal/ci/suites.go'
   workflow_dispatch:
