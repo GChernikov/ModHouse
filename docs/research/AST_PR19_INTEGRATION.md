@@ -103,3 +103,53 @@ No source reduction measured yet. The experiment adds code and retains
 lexical range discovery for TTL and other consumers of Places; production
 adoption depends on making source mapping and failure handling simpler
 than the original code rather than layering two complete parsers.
+
+## AST History integration result and source range experiment
+
+Run https://github.com/GChernikov/ModHouse/actions/runs/47851713242:
+78/78 TestRefreshParams in all three modes (legacy, render, history+render).
+All three passed TestRefreshKeepsSchemaPlaceholders. History job was red
+because the original lexical unit fixtures contained invalid compound ALTERs.
+
+Independent real-server grammar/execution proof:
+https://github.com/GChernikov/ModHouse/actions/runs/47852765477
+All three syntax jobs passed (25.5.11.15, 26.8.57.3, 26.11.13.2).
+Both ALTER TABLE IF EXISTS and MODIFY SETTING a=..., b=..., RESET SETTING b
+are rejected with SYNTAX_ERROR by each server; controls for separate MODIFY,
+RESET and ADD COLUMN followed by MODIFY TTL passed. Corrected the two unit
+fixture queries without changing their assertions. The combined regression
+rerun is https://github.com/GChernikov/ModHouse/actions/runs/47852982773.
+
+### Source ranges
+
+The upstream WASM API returns byte offsets for syntax highlighting, not
+structural node-to-source mappings. Upstream Expected::literal_token_map
+tracks ASTLiteral positions for ValuesBlockInputFormat and highlighting.
+It is not sufficient for settings converted into Field or for whole TTL
+expressions. IParserBase::parse already has successful parse start/end
+token positions.
+
+Research patch at docs/research/source-ranges/patch.py, against ClickHouse
+79416bcb2e7ae36b59adf4679b96586e99966462, captures opt-in node source ranges
+and separate ASTSetQuery setting value ranges, then emits a WASM envelope
+sidecar for CREATE storage and ALTER command settings/TTL. It does not
+change AST JSON, metadata persistence, or execution. Patch application
+succeeded; standalone parser compilation and exact-byte probes still pending.
+See the same source range research workflow above.
+
+The experiment adds offsets to IAST and a vector to ASTSetQuery; these are
+not yet appropriate as an upstream production design. A generic upstream API
+should use AST paths or stable node/occurrence identifiers rather than
+ModHouse-specific addresses, preserve duplicate occurrences, account for
+parser backtracking and synthesized/rewritten nodes, and avoid memory and
+runtime overhead when source mapping is not requested. Missing or ambiguous
+source spans must fail closed. Test UTF-8 offsets, nested expressions,
+comments, duplicate settings, quoted/escaped strings, marker offset mapping
+back to original templates and grammar versions. Engine arguments,
+dictionary SOURCE, identifiers, cluster and general command ranges are
+not yet covered by the patch.
+
+If these checks succeed, compare source-span extraction and editing against
+whole-tree rendering. Do not adopt a permanently patched ClickHouse
+distribution merely to avoid a small lexical adapter. Quantify removed
+code and maintainability before proposing upstream API changes.
