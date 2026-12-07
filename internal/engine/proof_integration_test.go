@@ -59,7 +59,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		facts, err := head.dumpFacts(ctx)
+		facts, err := head.dumpFacts(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

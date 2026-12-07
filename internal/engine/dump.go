@@ -53,7 +53,7 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	if err != nil {
 		return nil, err
 	}
-	f, err := e.dumpFacts(ctx)
+	f, err := e.dumpFacts(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +74,8 @@ type dumpFacts struct {
 	defaults server.ReplicaDefault
 }
 
-func (e *Engine) dumpFacts(ctx context.Context) (*dumpFacts, error) {
+// dumpFacts reuses the graph proved by refresh. A standalone dump reads its own.
+func (e *Engine) dumpFacts(ctx context.Context, g *ddl.Graph) (*dumpFacts, error) {
 	if e.db == nil {
 		return nil, ErrNoDatabase
 	}
@@ -89,9 +90,13 @@ func (e *Engine) dumpFacts(ctx context.Context) (*dumpFacts, error) {
 	if f.version, err = ddl.Version(ctx, e.db); err != nil {
 		return nil, err
 	}
-	if f.graph, err = ddl.ReadGraph(ctx, e.db); err != nil {
-		return nil, err
+	if g == nil {
+		g, err = ddl.ReadGraph(ctx, e.db)
+		if err != nil {
+			return nil, err
+		}
 	}
+	f.graph = g
 	if err := ddl.MarkAggregates(ctx, e.db, f.graph); err != nil {
 		return nil, err
 	}

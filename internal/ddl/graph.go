@@ -87,17 +87,6 @@ func (o *Object) Unconfirmed() []string {
 	return slices.Compact(out)
 }
 
-// Confirm copies what the server confirmed about the objects of from (a graph of the
-// same database read before, then probed) to the objects of g.
-func (g *Graph) Confirm(from *Graph) {
-	for name, o := range g.Objects {
-		if f := from.Objects[name]; f != nil {
-			o.confirm(slices.Collect(maps.Keys(f.Confirmed))...)
-			o.Described, o.TableFunctions = f.Described, f.TableFunctions
-		}
-	}
-}
-
 // RefFiresOn is the reference of a materialized view to the table it fires on.
 const RefFiresOn sqlfile.RefKind = "fires_on"
 
