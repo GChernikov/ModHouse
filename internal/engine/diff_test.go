@@ -116,9 +116,9 @@ func TestHistoryRefusalHasNoOutput(t *testing.T) {
 			e := &Engine{}
 			scripts := []sqlfile.Script{{Path: "migration.sql", Raw: tc.sql}}
 			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
-			content, entry, ok := e.historyFile(pv, nil, "m", tc.object, "", "", "")
-			if ok || content != "" || entry != "" || len(pv.problems) != 1 || pv.problems[0].Path != "migration.sql" {
-				t.Fatalf("unexpected result: %q %q %v %+v", content, entry, ok, pv.problems)
+			content, entry, err := e.historyFile(t.Context(), pv, nil, "m", tc.object, "", "", "")
+			if err != nil || content != "" || entry != "" || len(pv.problems) != 1 || pv.problems[0].Path != "migration.sql" {
+				t.Fatalf("unexpected result: %q %q %v %+v", content, entry, err, pv.problems)
 			}
 		})
 	}
@@ -156,5 +156,20 @@ func TestSchemaFileCatalog(t *testing.T) {
 	catalog := schemaObjects(&Module{Schema: []*File{other}})
 	if catalog["idx"] != other {
 		t.Fatalf("unmodeled object: %+v", catalog)
+	}
+}
+
+
+// A complete unchanged definition is authoritative: the server formatter is
+// not needed, even if the server catalog cannot be formatted. The lock still
+// comes from canonical DDL; the independent proof checks the file.
+func TestHistoryVerbatimNeedsNoServerTransform(t *testing.T) {
+	e := &Engine{}
+	const source = "CREATE TABLE t (id UInt64) ENGINE = Memory;\n"
+	scripts := []sqlfile.Script{{Path: "t.sql", Schema: true, Raw: source}}
+	pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+	content, entry, err := e.historyFile(t.Context(), pv, nil, "m", "t", "not server SQL", source, "")
+	if err != nil || content != source || entry != source || len(pv.problems) != 0 {
+		t.Fatalf("history: %q %q %v %+v", content, entry, err, pv.problems)
 	}
 }

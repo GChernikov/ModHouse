@@ -10,6 +10,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/server"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // SchemaLock is the content of schema.lock (docs/spec/MODULE_FORMAT.md).
@@ -177,7 +178,7 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep map[string]bool, d *Dump,
 	pv *provenance,
 ) error {
-	k, g, db, defaults, facts := f.k, f.graph, f.k.DB, f.defaults, f
+	k, g, facts := f.k, f.graph, f
 	files := schemaObjects(m)
 	for _, t := range f.tables {
 		if !keep[t.Name] {
@@ -219,30 +220,26 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		if ok {
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
-		} else {
-			// The catalog is often single-line; keep the readable form of schema files
-			// using the server formatter, without fetching the object a second time.
-			var err error
-			src, err = ddl.Format(ctx, e.db, src)
+		} else if pv != nil {
+			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, src, canonical, cluster)
 			if err != nil {
-				return fmt.Errorf("format %s: %w", t.Name, err)
+				return err
 			}
-			if pv != nil {
-			content, entry, ok := e.historyFile(pv, facts, m.Name, t.Name, src, canonical, cluster)
-			if !ok {
+			if content == "" {
 				continue // refresh reports the collected provenance problems before proof
 			}
 			pv.lost(m.Name, t.Name, sf, content)
 			f.Content, lo.DDL = []byte(content), entry
-			} else {
-			o := e.transformOptions(t.Name, db, k.Objects, cluster)
-			o.DefaultReplicaPath, o.DefaultReplicaName = defaults.Path, defaults.Name
-			content, entry, err := d.liveFile(t, ddl.Transform(src, o), ddl.LockDDL(canonical))
+		} else {
+			dumped, err := e.serverFile(ctx, facts, t.Name, src, cluster, nil)
+			if err != nil {
+				return err
+			}
+			content, entry, err := d.liveFile(t, dumped, ddl.LockDDL(canonical))
 			if err != nil {
 				return fmt.Errorf("%s: %w", t.Name, err)
 			}
 			f.Content, lo.DDL = []byte(content), entry
-			}
 		}
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo
@@ -278,13 +275,20 @@ func (e *Engine) dumpCluster(m *Module, name, kind, engine string) string {
 	return ""
 }
 
-func (e *Engine) transformOptions(name, db string, objects map[string]bool, cluster string) ddl.TransformOptions {
-	dc := e.opts.dump
-
-	return ddl.TransformOptions{
-		DB: db, Objects: objects, Name: name, OnCluster: cluster, ReplicatedArgs: dc.ReplicatedArgs,
-		DatabaseVar: dc.DatabaseVar,
+// serverFile is the common server-to-file path for live, portable and history
+// dumps. A verbatim definition never enters it.
+func (e *Engine) serverFile(ctx context.Context, facts *dumpFacts, name, raw, cluster string, origin *sqlfile.Origin) (string, error) {
+	formatted, err := ddl.Format(ctx, e.db, raw)
+	if err != nil {
+		return "", fmt.Errorf("format %s: %w", name, err)
 	}
+	dc := e.opts.dump
+	return ddl.Transform(formatted, ddl.TransformOptions{
+		DB: facts.k.DB, Objects: facts.k.Objects, Name: name, OnCluster: cluster,
+		ReplicatedArgs: dc.ReplicatedArgs, DatabaseVar: dc.DatabaseVar,
+		DefaultReplicaPath: facts.defaults.Path, DefaultReplicaName: facts.defaults.Name,
+		Defined: defined(origin),
+	}), nil
 }
 
 // unchanged returns the schema.lock entry of an object when no migration of the history

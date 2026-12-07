@@ -430,16 +430,16 @@ func (pv *provenance) lost(module, name string, sf *File, content string) {
 }
 
 // historyFile restores a changed object from history and server DDL. A refusal
-// records its cause and returns no output; only successfully restored objects
-// proceed to the retained-binding check and the final proof.
-func (e *Engine) historyFile(pv *provenance, facts *dumpFacts, module, name, raw, canonical, cluster string) (string, string, bool) {
+// records its cause and returns empty content without an error; operational errors
+// are returned immediately. A successful file always contains non-empty SQL.
+func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFacts, module, name, raw, canonical, cluster string) (string, string, error) {
 	o := pv.origins[name]
 	entry := ddl.LockDDL(canonical)
 	var bound map[string]string
 	if o != nil {
 		if !o.Full {
 			if !pv.checkIncomplete(module, name, o) {
-				return "", "", false
+				return "", "", nil
 			}
 		} else {
 			bound = o.Placeholders(pv.e.isVar)
@@ -447,47 +447,46 @@ func (e *Engine) historyFile(pv *provenance, facts *dumpFacts, module, name, raw
 				pv.report(module, name, o.StaleTTL,
 					"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
 						"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
-				return "", "", false
+				return "", "", nil
 			}
 			lock, err := ddl.Bind(entry, bound, true)
 			if err != nil {
 				pv.report(module, name, pv.writer(name, err.Address),
 					err.Error()+" ("+bound[err.Address]+"): write the object with a full CREATE in a migration")
-				return "", "", false
+				return "", "", nil
 			}
 			entry = lock
 			if o.Verbatim() {
 				if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
-					return sc.Raw, entry, true
+					return sc.Raw, entry, nil
 				}
 				def := o.Definition.Source(pv.scripts)
-				return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", entry, true
+				return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", entry, nil
 			}
 		}
 	}
 
-	k := facts.k
-	opts := e.transformOptions(name, k.DB, k.Objects, cluster)
-	opts.DefaultReplicaPath, opts.DefaultReplicaName = facts.defaults.Path, facts.defaults.Name
-	opts.Defined = defined(o)
-	dumped := pv.kept(o, ddl.Transform(raw, opts))
-	content, err := ddl.Bind(dumped, bound, false)
+	dumped, err := e.serverFile(ctx, facts, name, raw, cluster, o)
 	if err != nil {
-		pv.report(module, name, pv.writer(name, err.Address),
-			err.Error()+" in the DDL refresh dumps: write the object with a full CREATE in a migration")
-		return "", "", false
+		return "", "", err
+	}
+	content, bindErr := ddl.Bind(pv.kept(o, dumped), bound, false)
+	if bindErr != nil {
+		pv.report(module, name, pv.writer(name, bindErr.Address),
+			bindErr.Error()+" in the DDL refresh dumps: write the object with a full CREATE in a migration")
+		return "", "", nil
 	}
 	switch {
-	case k.HidesViewArgs(raw):
+	case facts.k.HidesViewArgs(raw):
 		pv.hiddenViewArg(module, name)
-		return "", "", false
+		return "", "", nil
 	case hiddenLiteral(content):
 		pv.report(module, name, nil, "the server hides a value (a password, a key) "+
 			"that no statement of the history writes as a placeholder at its place, and the file would hold "+
 			"'[HIDDEN]': write the object with a full CREATE in a migration, the value as a placeholder")
-		return "", "", false
+		return "", "", nil
 	}
-	return content, entry, true
+	return content, entry, nil
 }
 
 // checkIncomplete accepts an incomplete definition only if its history contains
