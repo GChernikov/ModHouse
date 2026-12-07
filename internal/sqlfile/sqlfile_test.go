@@ -435,8 +435,8 @@ func TestHistoryPlaces(t *testing.T) {
 		t.Errorf("placeholders %v", p)
 	}
 	u := trace.Origins["u"]
-	if u.Full || u.Copied["ttl"].Text != "d + INTERVAL ${N} DAY" {
-		t.Errorf("u copies the places of t as they were: %+v", u.Copied)
+	if _, ok := u.CopiedPlaceholders["ttl"]; u.Full || !ok {
+		t.Errorf("u copies the parameterized TTL of t: %+v", u.CopiedPlaceholders)
 	}
 	stale := history([]Script{{Path: "m.sql", Raw: "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d " +
 		"TTL d + INTERVAL ${N} DAY;\nALTER TABLE t RENAME COLUMN d TO e"}}).Origins["t"]
@@ -614,12 +614,12 @@ func TestHistoryCopies(t *testing.T) {
 		{Path: "m.sql", Raw: "CREATE TABLE mid AS peer;\nCREATE TABLE t AS mid;\nREPLACE TABLE r AS peer;\n" +
 			"CREATE TABLE u AS outside;\nCREATE TABLE v AS u;\nCREATE TABLE w AS SELECT 1 AS id"},
 	}).Origins
-	for name, want := range map[string]string{"mid": "${N}", "t": "${N}", "r": "${N}"} {
-		if got := h[name].Copied["setting.a"].Text; got != want || h[name].CopiesUnknown {
-			t.Errorf("%s copies %q (unknown %v), want %q", name, got, h[name].CopiesUnknown, want)
+	for _, name := range []string{"mid", "t", "r"} {
+		if _, ok := h[name].CopiedPlaceholders["setting.a"]; !ok || h[name].CopiesUnknown {
+			t.Errorf("%s copies %+v (unknown %v)", name, h[name].CopiedPlaceholders, h[name].CopiesUnknown)
 		}
 	}
-	if !h["u"].CopiesUnknown || !h["v"].CopiesUnknown || h["w"].CopiesUnknown || len(h["w"].Copied) > 0 {
+	if !h["u"].CopiesUnknown || !h["v"].CopiesUnknown || h["w"].CopiesUnknown || len(h["w"].CopiedPlaceholders) > 0 {
 		t.Errorf("unknown sources: u %v, v %v, w %v", h["u"].CopiesUnknown, h["v"].CopiesUnknown, h["w"].CopiesUnknown)
 	}
 }
@@ -645,5 +645,31 @@ func TestIncompleteHistoryFirstPlaceholder(t *testing.T) {
 	}
 	if o := history(scripts).Origins["renamed"]; o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 1 {
 		t.Fatalf("unfiltered definition: %+v", o)
+	}
+}
+
+// A copy snapshots only the inherited placeholder addresses. Later changes of its
+// source cannot mutate the snapshot, and a literal overrides an inherited address
+// when another object copies the intermediate table.
+func TestCopiedPlaceholderOverrides(t *testing.T) {
+	scripts := []Script{
+		{Raw: "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}, b = '${DB}'"},
+		{Raw: "CREATE TABLE mid AS src"},
+		{Raw: "ALTER TABLE src MODIFY SETTING a = 1"},
+		{Raw: "CREATE TABLE before_override AS mid"},
+		{Raw: "ALTER TABLE mid MODIFY SETTING a = 2"},
+		{Raw: "CREATE TABLE after_override AS mid"},
+		{Raw: "CREATE TABLE copy_of_src AS src"},
+	}
+	h := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" }).Origins
+	for _, name := range []string{"mid", "before_override"} {
+		if _, ok := h[name].CopiedPlaceholders["setting.a"]; !ok || len(h[name].CopiedPlaceholders) != 1 {
+			t.Errorf("%s: %+v", name, h[name].CopiedPlaceholders)
+		}
+	}
+	for _, name := range []string{"after_override", "copy_of_src"} {
+		if len(h[name].CopiedPlaceholders) != 0 {
+			t.Errorf("%s: %+v", name, h[name].CopiedPlaceholders)
+		}
 	}
 }

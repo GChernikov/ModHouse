@@ -49,9 +49,10 @@ type Origin struct {
 	Places map[string]Written
 	// Reset are the settings a RESET SETTING removed after Definition.
 	Reset map[string]bool
-	// Copied are the places of the object a CREATE … AS or REPLACE TABLE … AS copied, as
-	// they were then, with what that object copied itself (a chain of copies).
-	Copied map[string]Written
+	// CopiedPlaceholders is the set of parameterized addresses inherited at CREATE … AS
+	// or REPLACE TABLE … AS, including through chains of copies. Only their presence
+	// matters: refresh refuses to reconstruct an incomplete definition with them.
+	CopiedPlaceholders map[string]struct{}
 	// CopiesUnknown is set when the object copies one the history does not follow (no
 	// definition seen), or a copy of such an object: its placeholders cannot be known.
 	CopiesUnknown bool
@@ -236,10 +237,9 @@ func (h *Trace) created(l Located, c Create, raw string) *Origin {
 	return o
 }
 
-// copies records that o copies the object named src (CREATE … AS src, REPLACE TABLE … AS
-// src): the places of src and what src copied itself; an object the history does not
-// follow, or a copy of one, makes o a copy of an unknown source. "" (AS SELECT, a table
-// function) copies nothing.
+// copies snapshots the parameterized addresses of src, including those inherited
+// through a chain of copies. A locally written value overrides an inherited address.
+// An unknown source remains unknown; AS SELECT and table functions copy nothing.
 func (h *Trace) copies(o *Origin, src string) {
 	if src == "" {
 		return
@@ -250,11 +250,17 @@ func (h *Trace) copies(o *Origin, src string) {
 
 		return
 	}
-	o.Copied = maps.Clone(from.Copied)
-	if o.Copied == nil {
-		o.Copied = map[string]Written{}
+	o.CopiedPlaceholders = maps.Clone(from.CopiedPlaceholders)
+	for address, w := range from.Places {
+		if slices.ContainsFunc(envsub.Scan(w.Text), h.isVar) {
+			if o.CopiedPlaceholders == nil {
+				o.CopiedPlaceholders = make(map[string]struct{})
+			}
+			o.CopiedPlaceholders[address] = struct{}{}
+		} else {
+			delete(o.CopiedPlaceholders, address)
+		}
 	}
-	maps.Copy(o.Copied, from.Places)
 	o.CopiesUnknown = from.CopiesUnknown
 }
 
