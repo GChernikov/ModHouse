@@ -79,12 +79,6 @@ func (e *Engine) dumpFacts(ctx context.Context, g *ddl.Graph) (*dumpFacts, error
 	}
 	f := &dumpFacts{}
 	var err error
-	if f.tables, err = ddl.Tables(ctx, e.db); err != nil {
-		return nil, err
-	}
-	if f.k, err = ddl.NewCanonicalizer(ctx, e.db, nil); err != nil {
-		return nil, err
-	}
 	if f.version, err = ddl.Version(ctx, e.db); err != nil {
 		return nil, err
 	}
@@ -95,6 +89,8 @@ func (e *Engine) dumpFacts(ctx context.Context, g *ddl.Graph) (*dumpFacts, error
 		}
 	}
 	f.graph = g
+	f.tables = g.Tables()
+	f.k = ddl.CanonicalizerForTables(e.db, g.Database, f.tables)
 	if err := ddl.MarkAggregates(ctx, e.db, f.graph); err != nil {
 		return nil, err
 	}

@@ -143,6 +143,17 @@ func (o *Object) refers(name string) bool {
 // Names returns the names of the objects, sorted.
 func (g *Graph) Names() []string { return slices.Sorted(maps.Keys(g.Objects)) }
 
+// Tables projects the same catalog as Tables(ctx, conn) from a graph already read
+// from that database: names in order, engines, and parameterized view flags.
+func (g *Graph) Tables() []Table {
+	out := make([]Table, 0, len(g.Objects))
+	for _, name := range g.Names() {
+		o := g.Objects[name]
+		out = append(out, Table{Name: name, Engine: o.Engine, Parameterized: len(o.Params) > 0})
+	}
+	return out
+}
+
 // ReadGraph reads the objects of the current database and scans their DDL. Temporary
 // tables and .inner tables are skipped.
 func ReadGraph(ctx context.Context, c Conn) (*Graph, error) {

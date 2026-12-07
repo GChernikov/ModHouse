@@ -176,21 +176,17 @@ func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables) (m
 	if err != nil {
 		return nil, err
 	}
-	tables, err := ddl.Tables(ctx, db)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]string, len(tables))
-	for _, t := range tables {
-		if st.Has(t.Name) {
+	out := make(map[string]string, len(k.Objects))
+	for _, name := range slices.Sorted(maps.Keys(k.Objects)) {
+		if st.Has(name) {
 			continue
 		}
-		raw, err := ddl.ShowCreate(ctx, db, t.Name)
+		raw, err := ddl.ShowCreate(ctx, db, name)
 		if err != nil {
 			return nil, err
 		}
-		if out[t.Name], err = k.Canonical(ctx, raw); err != nil {
-			return nil, fmt.Errorf("%s: %w", t.Name, err)
+		if out[name], err = k.Canonical(ctx, raw); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 	}
 

@@ -831,3 +831,21 @@ func TestHiddenOnly(t *testing.T) {
 		}
 	}
 }
+
+// A graph already has every field needed by the dump catalog and canonicalizer.
+func TestGraphCatalog(t *testing.T) {
+	g := &Graph{Database: "scratch", Objects: map[string]*Object{
+		"z": {Name: "z", Engine: "View", Params: map[string]string{"id": "UInt64"}},
+		"a": {Name: "a", Engine: "MergeTree"},
+	}}
+	tables := g.Tables()
+	want := []Table{{Name: "a", Engine: "MergeTree"}, {Name: "z", Engine: "View", Parameterized: true}}
+	if !slices.Equal(tables, want) {
+		t.Fatalf("tables: %+v, want %+v", tables, want)
+	}
+	k := CanonicalizerForTables(nil, g.Database, tables)
+	if k.DB != "scratch" || !maps.Equal(k.Objects, map[string]bool{"a": true, "z": true}) ||
+		!maps.Equal(k.Parameterized, map[string]bool{"z": true}) {
+		t.Fatalf("canonicalizer: %+v", k)
+	}
+}
