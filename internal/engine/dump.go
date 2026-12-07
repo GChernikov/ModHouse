@@ -270,7 +270,7 @@ func (e *Engine) transformOptions(name, db string, objects map[string]bool, clus
 func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *provenance, m *Module, sf *File,
 	name, live string,
 ) (project.LockObject, bool) {
-	if sf == nil || m.Lock == nil {
+	if sf == nil || m.Lock == nil || pv.touched(name) {
 		return project.LockObject{}, false
 	}
 	old, ok := m.Lock.Objects[name]
@@ -292,9 +292,6 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *proven
 			e.redact.Wrap(err))
 
 		return project.LockObject{}, false
-	}
-	if same && pv.touched(name) {
-		return project.LockObject{}, false // written from the history
 	}
 
 	return old, same
