@@ -1,0 +1,131 @@
+name: AST exnref compatibility
+on:
+  push:
+    branches: [research/clickhouse-ast]
+    paths:
+      - '.github/workflows/ast-exnref.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE_RUN: '47841232879'
+  BINARYEN_VERSION: '133'
+jobs:
+  translate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: clickhouse-parser
+          run-id: ${{ env.SOURCE_RUN }}
+          github-token: ${{ github.token }}
+          path: original
+      - name: Install pinned Binaryen
+        run: |
+          archive="binaryen-version_${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+          base="https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}"
+          curl --fail --location --retry 3 -o "$archive" "$base/$archive"
+          curl --fail --location --retry 3 -o "$archive.sha256" "$base/$archive.sha256"
+          expected="$(awk 'NR==1 {print $1}' "$archive.sha256")"
+          printf '%s  %s\n' "$expected" "$archive" | sha256sum -c -
+          tar -xzf "$archive"
+          echo "$PWD/binaryen-version_${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
+      - name: Convert legacy EH to exnref (no optimization passes)
+        run: |
+          wasm-opt --version
+          mkdir -p converted
+          wasm-opt original/parser.wasm --enable-exception-handling --emit-exnref -o converted/parser.wasm
+          sha256sum original/parser.wasm converted/parser.wasm
+          wc -c original/parser.wasm converted/parser.wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clickhouse-parser-exnref
+          path: converted/parser.wasm
+          if-no-files-found: error
+  node-parity:
+    needs: translate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: clickhouse-parser
+          run-id: ${{ env.SOURCE_RUN }}
+          github-token: ${{ github.token }}
+          path: original
+      - uses: actions/download-artifact@v4
+        with:
+          name: ast-corpus
+          run-id: ${{ env.SOURCE_RUN }}
+          github-token: ${{ github.token }}
+          path: corpus
+      - uses: actions/download-artifact@v4
+        with:
+          name: clickhouse-parser-exnref
+          path: converted
+      - name: Compare original and translated parser on same inputs
+        run: |
+          node research/clickhouse-ast/probe.mjs original/parser.wasm corpus/pr19-corpus.jsonl original-report.json
+          node research/clickhouse-ast/probe.mjs converted/parser.wasm corpus/pr19-corpus.jsonl converted-report.json
+          diff -u original-report.json converted-report.json
+      - name: Print address coverage and non-stable cases
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          from collections import Counter
+          from pathlib import Path
+          p = Path("converted-report.json")
+          if p.exists():
+              rows = json.loads(p.read_text())["results"]
+              foreign = [r for r in rows if r["suite"] != "focused"]
+              print("Foreign corpus status:", dict(Counter(r["status"] for r in foreign)))
+              print("Address comparison:", dict(Counter(str(r.get("addressMatch", "not compared")) for r in foreign)))
+              for r in foreign:
+                  if r["status"] != "ast-stable" or r.get("addressMatch") is False:
+                      print(r["suite"], r["path"], r["index"], r["status"], r.get("addressMatch"), r.get("error", ""))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exnref-parity-report
+          path: |
+            original-report.json
+            converted-report.json
+  go-runtime:
+    needs: translate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [compiler, interpreter]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ast-go-probe
+          run-id: ${{ env.SOURCE_RUN }}
+          github-token: ${{ github.token }}
+          path: go-probe
+      - uses: actions/download-artifact@v4
+        with:
+          name: clickhouse-parser-exnref
+          path: converted
+      - name: Run existing Go probe on translated WASM
+        env:
+          MODE: ${{ matrix.runtime }}
+        run: |
+          set -o pipefail
+          chmod +x go-probe/ast-go-probe
+          go-probe/ast-go-probe converted/parser.wasm "$MODE" 2>&1 | tee go-runtime.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exnref-go-${{ matrix.runtime }}-report
+          path: go-runtime.log
