@@ -54,8 +54,50 @@ jobs:
           CGO_ENABLED=0 go build -mod=mod -ldflags '-s -w' -o /tmp/mh-baseline ./cmd/modhouse
           CGO_ENABLED=0 go build -mod=mod -tags astresearch -ldflags '-s -w' -o /tmp/mh-ast ./cmd/modhouse
           stat -c '%n %s bytes' /tmp/mh-baseline /tmp/mh-ast
-      - name: Unit tests
-        run: go test -tags astresearch ./internal/ddl ./internal/sqlfile
+      - name: Original unit tests
+        env:
+          MODHOUSE_AST_HISTORY: '0'
+        run: go test -tags astresearch -skip '^TestASTHistoryWrites
+      - name: Start repository test environment
+        run: make up CH_VERSION=26.8 TOPOLOGY=single
+      - name: Run unchanged PR19 regression tests
+        run: |
+          set -o pipefail
+          go run ./internal/ci test -version 26.8 -topology single -suite integration -race=false 2>&1 | tee ast-regression.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ast-pr19-${{ matrix.mode }}
+          path: ast-regression.log
+      - name: Propagate AST unit failures
+        if: always() && steps.historyunit.outcome == 'failure'
+        run: exit 1
+      - name: Stop environment
+        if: always()
+        run: make down CH_VERSION=26.8 TOPOLOGY=single
+ ./internal/ddl ./internal/sqlfile
+      - name: AST history unit compatibility
+        id: historyunit
+        if: matrix.history == '1'
+        continue-on-error: true
+        env:
+          MODHOUSE_AST_TEST_DIAGNOSTICS: '1'
+        run: go test -tags astresearch ./internal/sqlfile -run '^(TestHistory|TestHistoryPlaces|TestHistoryDictionaries|TestASTHistoryWrites)
+      - name: Start repository test environment
+        run: make up CH_VERSION=26.8 TOPOLOGY=single
+      - name: Run unchanged PR19 regression tests
+        run: |
+          set -o pipefail
+          go run ./internal/ci test -version 26.8 -topology single -suite integration -race=false 2>&1 | tee ast-regression.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ast-pr19-${{ matrix.mode }}
+          path: ast-regression.log
+      - name: Stop environment
+        if: always()
+        run: make down CH_VERSION=26.8 TOPOLOGY=single
+ -v -count=1
       - name: Start repository test environment
         run: make up CH_VERSION=26.8 TOPOLOGY=single
       - name: Run unchanged PR19 regression tests
