@@ -199,10 +199,11 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
 		case pv != nil:
-			content, entry, err := e.historyFile(pv, facts, m.Name, t.Name, raw[t.Name], canonical, cluster, sf)
+			content, entry, err := e.historyFile(pv, facts, m.Name, t.Name, raw[t.Name], canonical, cluster)
 			if err != nil {
 				return err
 			}
+			pv.lost(m.Name, t.Name, sf, content)
 			f.Content, lo.DDL = []byte(content), entry
 		default:
 			o := e.transformOptions(t.Name, db, k.Objects, cluster)

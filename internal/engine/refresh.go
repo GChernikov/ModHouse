@@ -344,7 +344,30 @@ type provenance struct {
 	scripts  []sqlfile.Script
 	origins  map[string]*sqlfile.Origin
 	problems []ProvenanceProblem
+}
 
+// report records a refusal, preferring the responsible statement to the definition.
+func (pv *provenance) report(module, name string, at *sqlfile.Located, reason string) {
+	p := ProvenanceProblem{Module: module, Object: name, Reason: reason}
+	if at == nil {
+		if o := pv.origins[name]; o != nil {
+			at = &o.Definition
+		}
+	}
+	if at != nil {
+		p.Path, p.Line = pv.scripts[at.Script].Path, at.Line
+	}
+	pv.problems = append(pv.problems, p)
+}
+
+// writer locates the last statement that wrote a parameterized place.
+func (pv *provenance) writer(name, address string) *sqlfile.Located {
+	if o := pv.origins[name]; o != nil {
+		if w, ok := o.Places[address]; ok {
+			return &w.At
+		}
+	}
+	return nil
 }
 
 // fromSchemaFile reports whether the object is as a schema file created it: no
@@ -398,118 +421,104 @@ func (pv *provenance) lost(module, name string, sf *File, content string) {
 		if !slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) || written[p.Address] == text {
 			continue
 		}
-		problem := ProvenanceProblem{
-			Module: module, Object: name,
-			Reason: "schema/ holds " + text + " at " + p.Address + ", which the file refresh writes does not hold " +
-				"(the migrations, replayed from a base without schema.lock, write otherwise, or the object copies " +
-				"another): refresh from the commit whose schema/ holds it (--base-ref), or write the object with a " +
-				"full CREATE with the placeholder in a migration (if you changed it, remove the file of the object)",
-		}
-		if o := pv.origins[name]; o != nil {
-			l := o.Definition
-			if w, ok := o.Places[p.Address]; ok {
-				l = w.At
-			}
-			problem.Path, problem.Line = pv.scripts[l.Script].Path, l.Line
-		}
-		pv.problems = append(pv.problems, problem)
+		pv.report(module, name, pv.writer(name, p.Address),
+			"schema/ holds "+text+" at "+p.Address+", which the file refresh writes does not hold "+
+				"(the migrations, replayed from a base without schema.lock, write otherwise, or the object copies "+
+				"another): refresh from the commit whose schema/ holds it (--base-ref), or write the object with a "+
+				"full CREATE with the placeholder in a migration (if you changed it, remove the file of the object)")
 	}
 }
 
-// historyFile restores one changed object and its lock entry from the history
-// and server DDL. Every successful result passes the retained-binding check.
-// A provenance problem is accumulated for the caller; it prevents publication.
-func (e *Engine) historyFile(pv *provenance, facts *dumpFacts, module, name, raw, canonical, cluster string, sf *File) (string, string, error) {
- k:=facts.k
- o:=pv.origins[name]
- entry:=ddl.LockDDL(canonical)
- var bound map[string]string
- report:=func(l *sqlfile.Located,reason string){
-  p:=ProvenanceProblem{Module:module,Object:name,Reason:reason}
-  if l!=nil{p.Path,p.Line=pv.scripts[l.Script].Path,l.Line}else if o!=nil{p.Path,p.Line=pv.scripts[o.Definition.Script].Path,o.Definition.Line}
-  pv.problems=append(pv.problems,p)
- }
- at:=func(address string)*sqlfile.Located{
-  if o!=nil{if w,ok:=o.Places[address];ok{return &w.At}}
-  return nil
- }
- finish:=func(content string)(string,string,error){
-  pv.lost(module,name,sf,content)
-  return content,entry,nil
- }
- if o!=nil {
-  if !o.Full {
-   switch l,ok:=o.HasPlaceholder(pv.scripts,pv.e.isVar);{
-   case ok:
-    report(&l,"a placeholder in an object defined by "+o.Definition.Keyword(0)+" without a full definition: "+
-      "refresh takes it from the server, which shows the values; write the object with a full CREATE")
-   case len((&sqlfile.Origin{Places:o.Copied}).Placeholders(pv.e.isVar))>0:
-    report(nil,"the object copies (… AS other, also through another copy) an object with "+
-      "placeholders, which refresh cannot write into the file of the copy: write it with a full CREATE")
-   case o.CopiesUnknown:
-    report(nil,"the object copies (… AS other) an object the history does not define, whose "+
-      "placeholders refresh cannot know: write it with a full CREATE")
-   }
-  } else {
-   bound=o.Placeholders(pv.e.isVar)
-   if l:=o.StaleTTL;l!=nil&&bound["ttl"]!=""{
-    report(l,"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
-     "refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
-    bound=nil
-   }else{
-    lock,err:=ddl.Bind(entry,bound,true)
-    var be *ddl.BindError
-    switch{
-    case errors.As(err,&be):
-     report(at(be.Address),err.Error()+" ("+bound[be.Address]+"): write the object with a full CREATE in a migration")
-     bound=nil
-    case err!=nil:
-     return "","",fmt.Errorf("%s: %w",name,err)
-    default:
-     entry=lock
-     if o.Verbatim(){
-      if sc:=pv.scripts[o.Definition.Script];sc.Schema&&!o.Renamed{return finish(sc.Raw)}
-      def:=o.Definition.Source(pv.scripts)
-      return finish(ddl.OnCluster(sqlfile.NameEdit(def,name),name,cluster)+";\n")
-     }
-    }
-   }
-  }
- }
- opts:=e.transformOptions(name,k.DB,k.Objects,cluster)
- opts.DefaultReplicaPath,opts.DefaultReplicaName=facts.defaults.Path,facts.defaults.Name
- opts.Defined=defined(o)
- dumped:=pv.kept(o,ddl.Transform(raw,opts))
- content,err:=ddl.Bind(dumped,bound,false)
- if err!=nil{
-  var be *ddl.BindError
-  var l *sqlfile.Located
-  if errors.As(err,&be){l=at(be.Address)}
-  report(l,err.Error()+" in the DDL refresh dumps: write the object with a full CREATE in a migration")
-  content=dumped
- }
- switch{
- case k.HidesViewArgs(raw):
-  pv.hiddenViewArg(module,name)
- case hiddenLiteral(content):
-  report(nil,"the server hides a value (a password, a key) "+
-   "that no statement of the history writes as a placeholder at its place, and the file would hold "+
-   "'[HIDDEN]': write the object with a full CREATE in a migration, the value as a placeholder")
- }
- return finish(content)
+// historyFile restores one changed object and its lock entry from history and server DDL.
+// The caller checks the retained bindings of the resulting file before publication.
+func (e *Engine) historyFile(pv *provenance, facts *dumpFacts, module, name, raw, canonical, cluster string) (string, string, error) {
+	k := facts.k
+	o := pv.origins[name]
+	entry := ddl.LockDDL(canonical)
+	var bound map[string]string
+	switch {
+	case o == nil:
+	case !o.Full:
+		pv.checkIncomplete(module, name, o)
+	default:
+		bound = o.Placeholders(pv.e.isVar)
+		if o.StaleTTL != nil && bound["ttl"] != "" {
+			pv.report(module, name, o.StaleTTL,
+				"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
+					"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
+			bound = nil
+		} else {
+			lock, err := ddl.Bind(entry, bound, true)
+			var be *ddl.BindError
+			switch {
+			case errors.As(err, &be):
+				pv.report(module, name, pv.writer(name, be.Address),
+					err.Error()+" ("+bound[be.Address]+"): write the object with a full CREATE in a migration")
+				bound = nil
+			case err != nil:
+				return "", "", fmt.Errorf("%s: %w", name, err)
+			default:
+				entry = lock
+				if o.Verbatim() {
+					if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
+						return sc.Raw, entry, nil
+					}
+					def := o.Definition.Source(pv.scripts)
+					return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", entry, nil
+				}
+			}
+		}
+	}
+
+	opts := e.transformOptions(name, k.DB, k.Objects, cluster)
+	opts.DefaultReplicaPath, opts.DefaultReplicaName = facts.defaults.Path, facts.defaults.Name
+	opts.Defined = defined(o)
+	dumped := pv.kept(o, ddl.Transform(raw, opts))
+	content, err := ddl.Bind(dumped, bound, false)
+	if err != nil {
+		var be *ddl.BindError
+		var at *sqlfile.Located
+		if errors.As(err, &be) {
+			at = pv.writer(name, be.Address)
+		}
+		pv.report(module, name, at, err.Error()+" in the DDL refresh dumps: write the object with a full CREATE in a migration")
+		content = dumped
+	}
+	switch {
+	case k.HidesViewArgs(raw):
+		pv.hiddenViewArg(module, name)
+	case hiddenLiteral(content):
+		pv.report(module, name, nil, "the server hides a value (a password, a key) "+
+			"that no statement of the history writes as a placeholder at its place, and the file would hold "+
+			"'[HIDDEN]': write the object with a full CREATE in a migration, the value as a placeholder")
+	}
+	return content, entry, nil
+}
+
+// checkIncomplete refuses an object whose definition cannot be recovered from history.
+func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) {
+	switch l, ok := o.HasPlaceholder(pv.scripts, pv.e.isVar); {
+	case ok:
+		pv.report(module, name, &l, "a placeholder in an object defined by "+o.Definition.Keyword(0)+" without a full definition: "+
+			"refresh takes it from the server, which shows the values; write the object with a full CREATE")
+	case len((&sqlfile.Origin{Places: o.Copied}).Placeholders(pv.e.isVar)) > 0:
+		pv.report(module, name, nil, "the object copies (… AS other, also through another copy) an object with "+
+			"placeholders, which refresh cannot write into the file of the copy: write it with a full CREATE")
+	case o.CopiesUnknown:
+		pv.report(module, name, nil, "the object copies (… AS other) an object the history does not define, whose "+
+			"placeholders refresh cannot know: write it with a full CREATE")
+	}
 }
 
 // hiddenViewArg refuses server-dumped DDL with a hidden view argument, even
 // when the object has no recorded origin.
-func (pv *provenance) hiddenViewArg(module,name string){
- p:=ProvenanceProblem{Module:module,Object:name,Reason:"the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: "+
-  "define it with a full CREATE in a migration, not an ALTER of its query"}
- if o:=pv.origins[name];o!=nil{
-  l:=o.Definition
-  if o.LastAlter!=nil{l=*o.LastAlter}
-  p.Path,p.Line=pv.scripts[l.Script].Path,l.Line
- }
- pv.problems=append(pv.problems,p)
+func (pv *provenance) hiddenViewArg(module, name string) {
+	var at *sqlfile.Located
+	if o := pv.origins[name]; o != nil {
+		at = o.LastAlter
+	}
+	pv.report(module, name, at, "the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: "+
+		"define it with a full CREATE in a migration, not an ALTER of its query")
 }
 
 // hiddenLiteral reports whether a string literal of ddl holds [HIDDEN].

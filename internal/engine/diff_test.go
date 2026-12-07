@@ -57,3 +57,23 @@ func TestUnchangedSkipsTouchedObject(t *testing.T) {
 		}
 	}
 }
+
+// Refusals point to the last writer if known, otherwise the definition, otherwise
+// only the object. A hidden view argument prefers the last defining ALTER.
+func TestProvenanceProblemLocation(t *testing.T) {
+	scripts := []sqlfile.Script{
+		{Path: "create.sql", Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"},
+		{Path: "alter.sql", Raw: "ALTER TABLE t MODIFY SETTING parts_to_throw_insert = ${N}"},
+	}
+	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts).Origins}
+	pv.report("m", "t", pv.writer("t", "setting.parts_to_throw_insert"), "writer")
+	pv.report("m", "t", nil, "definition")
+	pv.hiddenViewArg("m", "t")
+	pv.report("m", "unknown", nil, "unknown")
+	want := []string{"alter.sql", "create.sql", "alter.sql", ""}
+	for i, p := range pv.problems {
+		if p.Path != want[i] || (p.Path != "" && p.Line != 1) {
+			t.Errorf("problem %d: %+v, want path %q", i, p, want[i])
+		}
+	}
+}
