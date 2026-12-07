@@ -47,13 +47,13 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 	owners := make(map[string]string)
 	var scripts []sqlfile.Script
-    opts := []RunOption{BaseFS(ro.base), Modules(modules...), Owners(owners), recordHistory(&scripts), oneByOne()}
+    installOpts := []RunOption{BaseFS(ro.base), Modules(modules...), Owners(owners), recordHistory(&scripts), oneByOne()}
     var observed *executionObserver
     if os.Getenv("MODHOUSE_OBSERVED_HISTORY") == "1" {
         observed = newExecutionObserver(&scripts)
-        opts = append(opts, func(o *runOptions){o.observed=observed})
+        installOpts = append(installOpts, func(o *runOptions){o.observed=observed})
     }
-    if err := e.InstallScratch(ctx, opts...); err != nil {
+    if err := e.InstallScratch(ctx, installOpts...); err != nil {
 		return nil, err
 	}
 	head, err := e.ForScratch(ctx)
