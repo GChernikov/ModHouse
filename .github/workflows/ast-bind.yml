@@ -1,0 +1,39 @@
+name: AST bind research
+on:
+  push:
+    branches: [research/clickhouse-ast]
+    paths:
+      - '.github/workflows/ast-bind.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: clickhouse-parser-exnref
+          run-id: '47843783441'
+          github-token: ${{ github.token }}
+          path: parser
+      - uses: actions/download-artifact@v4
+        with:
+          name: ast-corpus
+          run-id: '47841232879'
+          github-token: ${{ github.token }}
+          path: corpus
+      - name: Run structural mutation and corpus diagnostics
+        run: node research/clickhouse-ast/bind-probe.mjs parser/parser.wasm corpus/pr19-corpus.jsonl bind-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ast-bind-report
+          path: bind-report.json
+          if-no-files-found: error
