@@ -709,3 +709,38 @@ func TestTraceStates(t *testing.T) {
 		t.Fatalf("trace states: %+v", trace)
 	}
 }
+
+
+// A qualified external table must not alias a tracked local table; unknown
+// attachment metadata must also remain unknown through a chain of copies.
+func TestHistoryUnknownSources(t *testing.T) {
+	scripts := []Script{{Raw: "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id; " +
+		"CREATE TABLE external_copy AS external.src; " +
+		"CREATE TABLE indirect AS external_copy; " +
+		"CREATE TABLE local_copy AS ${DB}.src; " +
+		"REPLACE TABLE src AS external.src; " +
+		"ATTACH TABLE attached; CREATE TABLE attached_copy AS attached"}}
+	h := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" })
+	for _, name := range []string{"external_copy", "indirect", "src", "attached", "attached_copy"} {
+		if !h[name].CopiesUnknown {
+			t.Errorf("%s: expected unknown origin", name)
+		}
+	}
+	if h["local_copy"].CopiesUnknown {
+		t.Fatal("project database variable must resolve to the local source")
+	}
+}
+
+// DETACH metadata is consumed on ATTACH; a later recreation or DROP must not
+// leave a stale origin available to a subsequent attachment.
+func TestHistoryDetachedOriginLifecycle(t *testing.T) {
+	h := history([]Script{{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}; " +
+		"DETACH TABLE t; ATTACH TABLE t; CREATE TABLE before_drop AS t; " +
+		"DROP TABLE t; ATTACH TABLE t; CREATE TABLE after_drop AS t"}})
+	if !h["before_drop"].CopiedPlaceholders || h["before_drop"].CopiesUnknown {
+		t.Fatal("known detached definition must preserve its binding")
+	}
+	if !h["after_drop"].CopiesUnknown || len(h["after_drop"].Placeholders()) != 0 {
+		t.Fatal("attachment must not resurrect a stale definition")
+	}
+}

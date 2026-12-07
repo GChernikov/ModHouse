@@ -217,7 +217,8 @@ statement; what to do: [If schema refresh refuses](../guides/MIGRATION_PLAYBOOK.
 - a placeholder in an object defined without a full definition (`CREATE … AS`,
   `REPLACE TABLE`, `ATTACH` with a definition); a copy (`CREATE … AS other`, `REPLACE
   TABLE … AS other`) of an object with placeholders, also through another copy, or of an
-  object the history does not define: the copy has the values;
+  object the history does not define (including a qualified external source), or an
+  attachment of unknown origin: the values cannot be traced back to their placeholders;
 - a placeholder of the file in `schema/` that the file refresh writes does not hold at
   its place, whatever wrote the file (a statement, the server, a copy), when the scratch
   install did not run that file as it is: the base has no `schema.lock` of the module

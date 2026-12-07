@@ -53,8 +53,8 @@ type Origin struct {
 	// It is historical evidence for refusing the incomplete definition, even if a
 	// later ALTER replaces them. The current bindings themselves are in Places.
 	CopiedPlaceholders bool
-	// CopiesUnknown is set when the object copies one the history does not follow (no
-	// definition seen), or a copy of such an object: its placeholders cannot be known.
+	// CopiesUnknown is set for an attachment of unknown origin, a copy of an
+	// unknown or external source, or a copy of such an object.
 	CopiesUnknown bool
 	// StaleTTL is a RENAME COLUMN of a column the TTL of Places names, after the
 	// statement that wrote that TTL: the server rewrites its TTL, the written text does not
@@ -151,6 +151,7 @@ func (h *historyBuilder) statement(l Located, raw string) {
 	case kwCreate:
 		if c, ok := ParseCreate(st); ok && (!c.IfNotExists || c.OrReplace || h.trace[c.Name] == nil) {
 			h.trace[c.Name] = h.created(l, c, raw)
+			delete(h.detached, c.Name)
 		}
 	case kwReplace, kwAttach:
 		h.attached(l)
@@ -158,6 +159,7 @@ func (h *historyBuilder) statement(l Located, raw string) {
 		if d, ok := ParseDrop(st); ok {
 			for _, n := range d.Names {
 				h.trace[n.Name] = nil
+				delete(h.detached, n.Name)
 			}
 		}
 	case kwDetach:
@@ -184,17 +186,26 @@ func (h *historyBuilder) statement(l Located, raw string) {
 // does not tell, or for an ATTACH of a name alone, the object DETACH removed.
 func (h *historyBuilder) attached(l Located) {
 	for _, n := range Changes(l.Statement) {
-		if o := h.detached[n.Name]; o != nil && l.Keyword(0) == kwAttach && !defines(l.Statement) {
-			h.trace[n.Name] = o
-
-			continue
+		if l.Keyword(0) == kwAttach && !defines(l.Statement) {
+			if h.trace[n.Name] != nil && l.Keyword(2) == kwIf {
+				continue // ATTACH TABLE IF NOT EXISTS of a live object
+			}
+			if o := h.detached[n.Name]; o != nil {
+				h.trace[n.Name] = o
+				delete(h.detached, n.Name)
+				continue
+			}
 		}
 		o := &Origin{Definition: l}
 		h.rememberPlaceholder(o, l)
+		if l.Keyword(0) == kwAttach && !defines(l.Statement) {
+			o.CopiesUnknown = true
+		}
 		if _, _, last, ok := objectNameAt(l.Statement, 2); ok && l.Keyword(0) == kwReplace {
 			h.copies(o, asSource(l.Statement, l.Tokens[last].End)) // REPLACE TABLE name …
 		}
 		h.trace[n.Name] = o
+		delete(h.detached, n.Name)
 	}
 }
 
@@ -227,11 +238,21 @@ func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
 // copies snapshots the parameterized addresses of src, including those inherited
 // through a chain of copies. A locally written value overrides an inherited address.
 // An unknown source remains unknown; AS SELECT and table functions copy nothing.
-func (h *historyBuilder) copies(o *Origin, src string) {
-	if src == "" {
+func (h *historyBuilder) copies(o *Origin, src Name) {
+	if src.Name == "" {
 		return
 	}
-	from := h.trace[src]
+	// Only an unqualified name or the project's database variable names a
+	// source in this trace. A literal database qualifier may name an external
+	// table even when a local table has the same name.
+	if src.Database != "" {
+		vars := envsub.Scan(src.Database)
+		if len(vars) != 1 || !vars[0].Valid || vars[0].Text() != src.Database || h.isVar(vars[0]) {
+			o.CopiesUnknown = true
+			return
+		}
+	}
+	from := h.trace[src.Name]
 	if from == nil {
 		o.CopiesUnknown = true
 
@@ -340,23 +361,20 @@ func defines(st Statement) bool {
 	return slices.ContainsFunc(st.Tokens, func(t Token) bool { return t.Is("(") })
 }
 
-// asSource returns the name of the object a CREATE TABLE … AS other or REPLACE TABLE …
-// AS other copies, the name of the table ending at byte after; "" for AS SELECT, a table
-// function or another statement.
-func asSource(st Statement, after int) string {
+// asSource returns the qualified name copied by CREATE TABLE … AS other or
+// REPLACE TABLE … AS other; an empty Name for AS SELECT or a table function.
+func asSource(st Statement, after int) Name {
 	for i, t := range topLevel(st.Tokens) {
 		if t.Off < after || !t.Is("AS") {
 			continue
 		}
-		if _, name, last, ok := objectNameAt(st, i+1); ok && (last+1 >= len(st.Tokens) || !st.Tokens[last+1].Is("(")) &&
+		if db, name, last, ok := objectNameAt(st, i+1); ok && (last+1 >= len(st.Tokens) || !st.Tokens[last+1].Is("(")) &&
 			!strings.EqualFold(name, "SELECT") && !strings.EqualFold(name, "WITH") {
-			return name
+			return Name{Database: db, Name: name}
 		}
-
-		return ""
+		return Name{}
 	}
-
-	return ""
+	return Name{}
 }
 
 // rename moves the objects of RENAME TABLE | DICTIONARY a TO b[, …].

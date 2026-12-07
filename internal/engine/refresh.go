@@ -523,7 +523,7 @@ func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) bo
 		pv.report(module, name, nil, "the object copies (… AS other, also through another copy) an object with "+
 			"placeholders, which refresh cannot write into the file of the copy: write it with a full CREATE")
 	case o.CopiesUnknown:
-		pv.report(module, name, nil, "the object copies (… AS other) an object the history does not define, whose "+
+		pv.report(module, name, nil, "the object attaches or copies (… AS other) an object of unknown origin, whose "+
 			"placeholders refresh cannot know: write it with a full CREATE")
 	default:
 		return true
