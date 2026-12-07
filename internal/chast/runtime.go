@@ -8,6 +8,7 @@ import (
  _ "embed"
  "encoding/json"
  "fmt"
+ "os"
  "sync"
  "github.com/tetratelabs/wazero"
  "github.com/tetratelabs/wazero/api"
@@ -36,7 +37,7 @@ func(p Parser) invoke(name string,input []byte,extra ...uint64)([]byte,error){
 	n,e:=p.call("ch_result_size");if e!=nil{return nil,e}
 	b,read:=p.mod.Memory().Read(uint32(d[0]),uint32(n[0]))
 	if !read{return nil,fmt.Errorf("out of bounds")}
-	if ok[0]==0{return nil,fmt.Errorf("%s refused input",name)}
+	if ok[0]==0{if os.Getenv("MODHOUSE_AST_TEST_DIAGNOSTICS")=="1"{return nil,fmt.Errorf("%s: %s",name,b)};return nil,fmt.Errorf("%s refused input",name)}
 	return bytes.Clone(b),nil
 }
 func(p Parser) Parse(sql string)(obj,error){
@@ -44,7 +45,7 @@ func(p Parser) Parse(sql string)(obj,error){
 	var doc obj
 	d:=json.NewDecoder(bytes.NewReader(b));d.UseNumber()
 	if e=d.Decode(&doc);e!=nil{return nil,e}
-	a:=asObj(doc["ast"]);if a==nil{return nil,fmt.Errorf("AST unavailable")}
+	a:=asObj(doc["ast"]);if a==nil{if os.Getenv("MODHOUSE_AST_TEST_DIAGNOSTICS")=="1"{return nil,fmt.Errorf("AST unavailable: %v",doc["ast_error"])};return nil,fmt.Errorf("AST unavailable")}
 	return a,nil
 }
 func(p Parser) Render(a obj)(string,error){
