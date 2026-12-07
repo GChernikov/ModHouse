@@ -416,137 +416,90 @@ func (pv *provenance) lost(module, name string, sf *File, content string) {
 	}
 }
 
-// hiddenViewArg records an object dumped from the server whose DDL shows an argument of
-// a parameterised view hidden (26.11+): its file would pass '[HIDDEN]' to the view, which
-// a String parameter takes as a value, so no proof fails on it. The problem is at the
-// statement that changed its definition last, without a place when no statement of the
-// history defined it.
-func (pv *provenance) hiddenViewArg(module, name string) {
-	p := ProvenanceProblem{
-		Module: module, Object: name,
-		Reason: "the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: " +
-			"define it with a full CREATE in a migration, not an ALTER of its query",
-	}
-	if o := pv.origins[name]; o != nil {
-		l := o.Definition
-		if o.LastAlter != nil {
-			l = *o.LastAlter
-		}
-		p.Path, p.Line = pv.scripts[l.Script].Path, l.Line
-	}
-	pv.problems = append(pv.problems, p)
-}
-
-// fromHistory returns the file and the schema.lock entry of a changed object from its
-// history (docs/DESIGN.md, "Schema refresh"); entry is its canonical DDL (LockDDL). The
-// placeholders the history wrote last at the places of the object are written into the
-// entry at those places (ddl.LockEntry), and so into the file of an object dumped from
-// the server (placeFile):
-//
-//   - a full CREATE changed by nothing but its name: the schema file that ran it
-//     verbatim, or the statement (a migration, a renamed object) with the final name,
-//     IF NOT EXISTS where idempotent_ddl needs it and ON CLUSTER where cluster is set;
-//   - otherwise (ALTERed after its definition, CREATE … AS, no definition seen): ""
-//     (dumped from the server). A definition that is no full CREATE (CREATE … AS,
-//     REPLACE TABLE, ATTACH) has no places: a placeholder in its history, or in the
-//     object it copies, is a problem.
-func (pv *provenance) fromHistory(ctx context.Context, k *ddl.Canonicalizer, module, name, entry, cluster string,
-) (string, string, map[string]string, error) {
-	o := pv.origins[name]
-	problem := func(l sqlfile.Located, reason string) {
-		pv.problems = append(pv.problems, ProvenanceProblem{
-			Module: module, Object: name, Path: pv.scripts[l.Script].Path, Line: l.Line, Reason: reason,
-		})
-	}
-	if o == nil {
-		return "", entry, nil, nil
-	}
-	if !o.Full {
-		switch l, ok := o.HasPlaceholder(pv.scripts, pv.e.isVar); {
-		case ok:
-			problem(l, "a placeholder in an object defined by "+o.Definition.Keyword(0)+" without a full definition: "+
-				"refresh takes it from the server, which shows the values; write the object with a full CREATE")
-		case len((&sqlfile.Origin{Places: o.Copied}).Placeholders(pv.e.isVar)) > 0:
-			problem(o.Definition, "the object copies (… AS other, also through another copy) an object with "+
-				"placeholders, which refresh cannot write into the file of the copy: write it with a full CREATE")
-		case o.CopiesUnknown:
-			problem(o.Definition, "the object copies (… AS other) an object the history does not define, whose "+
-				"placeholders refresh cannot know: write it with a full CREATE")
-		}
-
-		return "", entry, nil, nil
-	}
-	bound := o.Placeholders(pv.e.isVar)
-	if l := o.StaleTTL; l != nil && bound["ttl"] != "" {
-		problem(*l, "RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
-			"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
-
-		return "", entry, nil, nil
-	}
-	lock, err := ddl.LockEntry(ctx, k, entry, bound)
-	if be := (*ddl.BindError)(nil); errors.As(err, &be) {
-		problem(o.Places[be.Address].At, err.Error()+" ("+bound[be.Address]+"): write the object with a full "+
-			"CREATE in a migration")
-
-		return "", entry, nil, nil
-	} else if err != nil {
-		return "", "", nil, fmt.Errorf("%s: %w", name, err)
-	}
-	if o.Verbatim() {
-		def := o.Definition.Source(pv.scripts)
-		if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
-			return sc.Raw, lock, nil, nil
-		}
-
-		return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", lock, nil, nil
-	}
-	return "", lock, bound, nil
-}
-
-// serverFile is the file of an object refresh dumps from the server (raw, its DDL there,
-// transformed by o): the Keeper arguments as its definition wrote them, what the server
-// does not keep (kept) and the placeholders of its history at their places (placeFile).
-func (pv *provenance) serverFile(module, name, raw string, o ddl.TransformOptions, bound map[string]string) string {
-	o.Defined = pv.defined(name)
-
-	return pv.placeFile(module, name, pv.kept(name, ddl.Transform(raw, o)), bound)
-}
-
-// placeFile writes the placeholders of the history of an object at their places in its
-// file dumped from the server (ddl.Bind), as into its lock entry (fromHistory, which
-// reports a place the server does not show).
-func (pv *provenance) placeFile(module, name, dumped string, bound map[string]string) string {
-	out, err := ddl.Bind(dumped, bound, false)
-	if err == nil {
-		return out
-	}
-	p := ProvenanceProblem{Module: module, Object: name, Reason: err.Error() + " in the DDL refresh dumps: write " +
-		"the object with a full CREATE in a migration"}
-	if o := pv.origins[name]; o != nil {
-		var be *ddl.BindError
-		l := o.Definition
-		if errors.As(err, &be) {
-			if w, ok := o.Places[be.Address]; ok {
-				l = w.At
-			}
-		}
-		p.Path, p.Line = pv.scripts[l.Script].Path, l.Line
-	}
-	pv.problems = append(pv.problems, p)
-
-	return dumped
-}
-
-// hiddenValue records an object dumped from the server whose file would hold a value the
-// server hides ('[HIDDEN]': a password, a key) that no placeholder of its history replaces.
-func (pv *provenance) hiddenValue(module, name string) {
-	p := ProvenanceProblem{Module: module, Object: name, Reason: "the server hides a value (a password, a key) " +
-		"that no statement of the history writes as a placeholder at its place, and the file would hold " +
-		"'[HIDDEN]': write the object with a full CREATE in a migration, the value as a placeholder"}
-	if o := pv.origins[name]; o != nil {
-		p.Path, p.Line = pv.scripts[o.Definition.Script].Path, o.Definition.Line
-	}
-	pv.problems = append(pv.problems, p)
+// historyFile restores one changed object and its lock entry from the history
+// and server DDL. Every successful result passes the retained-binding check.
+// A provenance problem is accumulated for the caller; it prevents publication.
+func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFacts, module, name, raw, canonical, cluster string, sf *File) (string, string, error) {
+ k:=facts.k
+ o:=pv.origins[name]
+ entry:=ddl.LockDDL(canonical)
+ var bound map[string]string
+ report:=func(l *sqlfile.Located,reason string){
+  p:=ProvenanceProblem{Module:module,Object:name,Reason:reason}
+  if l!=nil{p.Path,p.Line=pv.scripts[l.Script].Path,l.Line}else if o!=nil{p.Path,p.Line=pv.scripts[o.Definition.Script].Path,o.Definition.Line}
+  pv.problems=append(pv.problems,p)
+ }
+ at:=func(address string)*sqlfile.Located{
+  if o!=nil{if w,ok:=o.Places[address];ok{return &w.At}}
+  return nil
+ }
+ finish:=func(content string)(string,string,error){
+  pv.lost(module,name,sf,content)
+  return content,entry,nil
+ }
+ if o!=nil {
+  if !o.Full {
+   switch l,ok:=o.HasPlaceholder(pv.scripts,pv.e.isVar);{
+   case ok:
+    report(&l,"a placeholder in an object defined by "+o.Definition.Keyword(0)+" without a full definition: "+
+      "refresh takes it from the server, which shows the values; write the object with a full CREATE")
+   case len((&sqlfile.Origin{Places:o.Copied}).Placeholders(pv.e.isVar))>0:
+    report(nil,"the object copies (… AS other, also through another copy) an object with "+
+      "placeholders, which refresh cannot write into the file of the copy: write it with a full CREATE")
+   case o.CopiesUnknown:
+    report(nil,"the object copies (… AS other) an object the history does not define, whose "+
+      "placeholders refresh cannot know: write it with a full CREATE")
+   }
+  } else {
+   bound=o.Placeholders(pv.e.isVar)
+   if l:=o.StaleTTL;l!=nil&&bound["ttl"]!=""{
+    report(l,"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
+     "refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
+    bound=nil
+   }else{
+    lock,err:=ddl.LockEntry(ctx,k,entry,bound)
+    var be *ddl.BindError
+    switch{
+    case errors.As(err,&be):
+     report(at(be.Address),err.Error()+" ("+bound[be.Address]+"): write the object with a full CREATE in a migration")
+     bound=nil
+    case err!=nil:
+     return "","",fmt.Errorf("%s: %w",name,err)
+    default:
+     entry=lock
+     if o.Verbatim(){
+      if sc:=pv.scripts[o.Definition.Script];sc.Schema&&!o.Renamed{return finish(sc.Raw)}
+      def:=o.Definition.Source(pv.scripts)
+      return finish(ddl.OnCluster(sqlfile.NameEdit(def,name),name,cluster)+";\n")
+     }
+    }
+   }
+  }
+ }
+ opts:=e.transformOptions(name,k.DB,k.Objects,cluster)
+ opts.DefaultReplicaPath,opts.DefaultReplicaName=facts.defaults.Path,facts.defaults.Name
+ opts.Defined=defined(o)
+ dumped:=pv.kept(o,ddl.Transform(raw,opts))
+ content,err:=ddl.Bind(dumped,bound,false)
+ if err!=nil{
+  var be *ddl.BindError
+  var l *sqlfile.Located
+  if errors.As(err,&be){l=at(be.Address)}
+  report(l,err.Error()+" in the DDL refresh dumps: write the object with a full CREATE in a migration")
+  content=dumped
+ }
+ switch{
+ case k.HidesViewArgs(raw):
+  var l *sqlfile.Located
+  if o!=nil{l=o.LastAlter}
+  report(l,"the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: "+
+   "define it with a full CREATE in a migration, not an ALTER of its query")
+ case hiddenLiteral(content):
+  report(nil,"the server hides a value (a password, a key) "+
+   "that no statement of the history writes as a placeholder at its place, and the file would hold "+
+   "'[HIDDEN]': write the object with a full CREATE in a migration, the value as a placeholder")
+ }
+ return finish(content)
 }
 
 // hiddenLiteral reports whether a string literal of ddl holds [HIDDEN].
@@ -562,8 +515,7 @@ func hiddenLiteral(ddl string) bool {
 // does not show: the server shows the settings of the table, not those of the query,
 // such as allow_suspicious_low_cardinality_types, without which the table cannot be
 // created again; not a setting a RESET SETTING of the history removed.
-func (pv *provenance) kept(name, dumped string) string {
-	o := pv.origins[name]
+func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 	if o == nil {
 		return dumped
 	}
@@ -604,8 +556,7 @@ func (pv *provenance) renamedFrom(m *Module, name string) *File {
 // defined returns the Keeper arguments of the replicated engine as the definition of
 // the object wrote them, "" when it left them out (sqlfile.ReplicatedArgs); nil without
 // a definition or such an engine.
-func (pv *provenance) defined(name string) *string {
-	o := pv.origins[name]
+func defined(o *sqlfile.Origin) *string {
 	if o == nil {
 		return nil
 	}

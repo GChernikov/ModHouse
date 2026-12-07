@@ -199,11 +199,10 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
 		case pv != nil:
-			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, raw[t.Name], canonical, cluster)
+			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, raw[t.Name], canonical, cluster, sf)
 			if err != nil {
 				return err
 			}
-			pv.lost(m.Name, t.Name, sf, content)
 			f.Content, lo.DDL = []byte(content), entry
 		default:
 			o := e.transformOptions(t.Name, db, k.Objects, cluster)
@@ -225,30 +224,6 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 	}
 
 	return nil
-}
-
-// historyFile returns the file and the lock entry of an object of schema refresh that is
-// not kept verbatim: the statement that defined it, else its DDL on the server (raw)
-// dumped with what the history adds (serverFile).
-func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFacts, module, name, raw, canonical,
-	cluster string,
-) (string, string, error) {
-	k := facts.k
-	content, entry, bound, err := pv.fromHistory(ctx, k, module, name, ddl.LockDDL(canonical), cluster)
-	if err != nil || content != "" {
-		return content, entry, err
-	}
-	o := e.transformOptions(name, k.DB, k.Objects, cluster)
-	o.DefaultReplicaPath, o.DefaultReplicaName = facts.defaults.Path, facts.defaults.Name
-	content = pv.serverFile(module, name, raw, o, bound)
-	switch {
-	case k.HidesViewArgs(raw):
-		pv.hiddenViewArg(module, name)
-	case hiddenLiteral(content):
-		pv.hiddenValue(module, name)
-	}
-
-	return content, entry, nil
 }
 
 // serverReplicaDefaults are default_replica_path and default_replica_name of the
