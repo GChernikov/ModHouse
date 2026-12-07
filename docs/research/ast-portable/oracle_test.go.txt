@@ -1,0 +1,21 @@
+package ddl
+
+import (
+ "encoding/json"
+ "fmt"
+ "os"
+ "testing"
+ "github.com/gchernikov/modhouse/internal/sqlfile"
+)
+func TestASTPortableOracle(t *testing.T) {
+ var rows []struct{Name,SQL string}
+ b,err:=os.ReadFile(os.Getenv("AST_PORTABLE_FIXTURES"));if err!=nil{t.Fatal(err)}
+ if err=json.Unmarshal(b,&rows);err!=nil{t.Fatal(err)}
+ for _,r:=range rows{
+  sts:=sqlfile.Statements(r.SQL)
+  if len(sts)!=1{t.Fatal(r.Name)}
+  o:=PortableOf("fixture",sqlfile.EngineOf(sts[0]),r.SQL,"CH_DB")
+  j,err:=json.Marshal(o);if err!=nil{t.Fatal(err)}
+  fmt.Printf("PR19 %s %s\n",r.Name,j)
+ }
+}
