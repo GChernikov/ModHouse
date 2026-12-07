@@ -30,7 +30,7 @@ func (*BindError) Code() string { return "project_invalid" }
 // (docs/DESIGN.md, "Schema refresh"). Nothing is compared with a value: the address
 // alone tells where. With mask, a place whose value target masks as a whole keeps it
 // (masked).
-func Bind(target string, bound map[string]string, mask bool) (string, error) {
+func bindLegacy(target string, bound map[string]string, mask bool) (string, error) {
 	if len(bound) == 0 {
 		return target, nil
 	}
