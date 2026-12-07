@@ -1,7 +1,7 @@
-name: Execution provenance experiment
+name: Execution single path
 on:
   push:
-    branches: [research/execution-provenance]
+    branches: [research/execution-single-path]
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,11 +26,13 @@ jobs:
           - version: '26.10'
             topology: replicated
             suites: integration
+          - version: '26.3'
+            topology: single
+            suites: corpus
     env:
       VERSION: ${{ matrix.version }}
       TOPOLOGY: ${{ matrix.topology }}
       SUITES: ${{ matrix.suites }}
-      MODHOUSE_OBSERVED_HISTORY: '1'
     steps:
       - uses: actions/checkout@v4
         with:

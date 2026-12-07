@@ -45,7 +45,8 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		var scripts []sqlfile.Script
-		if err := eng.InstallScratch(ctx, recordHistory(&scripts)); err != nil {
+		observed:=newExecutionObserver(&scripts)
+        if err := eng.InstallScratch(ctx, recordHistory(&scripts),oneByOne(),func(o *runOptions){o.observed=observed}); err != nil {
 			t.Fatal(err)
 		}
 		head, err := eng.ForScratch(ctx)
@@ -53,7 +54,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		pv := &provenance{
-			e: head, scripts: scripts, origins: sqlfile.History(scripts).Origins,
+			e: head, scripts: scripts, origins: observed.tracker.Trace.Origins,
 		}
 		p, err := head.Load()
 		if err != nil {

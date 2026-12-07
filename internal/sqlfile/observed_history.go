@@ -23,6 +23,7 @@ func NewObservedHistory()*ObservedHistory{
 func (h *ObservedHistory) Observe(l Located,raw string,after map[string]string)error{
  // Validate identities before touching the ledger. Ordinary databases or
  // objects with a nil UUID cannot use this backend.
+ if after==nil { after=h.ids }
  previous:=map[string]string{}
  seen:=map[string]bool{}
  for name,id:=range h.ids{previous[id]=name}
@@ -78,8 +79,26 @@ func (h *ObservedHistory) Observe(l Located,raw string,after map[string]string)e
   if _,ok:=after[name];!ok{h.Trace.Gone[name]=l}
   if st.Keyword(0)==kwDetach&&!seen[id]{h.archive[id]=before[name]}
  }
+ // Preserve explicit DROP IF EXISTS intent even if the object never existed.
+ if st.Keyword(0)==kwDrop { if d,ok:=ParseDrop(st);ok{for _,n:=range d.Names{if _,exists:=after[n.Name];!exists{h.Trace.Gone[n.Name]=l}}} }
  for name:=range after{delete(h.Trace.Gone,name)}
  h.Trace.Origins=next
  h.ids=maps.Clone(after)
+ return nil
+}
+
+// CanReuseIdentity is limited to known statements which do not create, drop,
+// rename or exchange catalog objects. Explicit ALTER writers still run.
+func CanReuseIdentity(st Statement)bool{
+ switch st.Keyword(0){
+ case "SELECT","INSERT":return true
+ case kwAlter:_,_,ok:=alterOf(st);return ok
+ }
+ return false
+}
+
+// VerifyIdentity guards the final snapshot against missed lifecycle effects.
+func(h *ObservedHistory) VerifyIdentity(ids map[string]string)error{
+ if !maps.Equal(h.ids,ids){return fmt.Errorf("final object identity differs from observed catalog")}
  return nil
 }

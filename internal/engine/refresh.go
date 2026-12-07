@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"os"
 	"path"
 	"slices"
 	"strings"
@@ -47,12 +46,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 	owners := make(map[string]string)
 	var scripts []sqlfile.Script
-    installOpts := []RunOption{BaseFS(ro.base), Modules(modules...), Owners(owners), recordHistory(&scripts), oneByOne()}
-    var observed *executionObserver
-    if os.Getenv("MODHOUSE_OBSERVED_HISTORY") == "1" {
-        observed = newExecutionObserver(&scripts)
-        installOpts = append(installOpts, func(o *runOptions){o.observed=observed})
-    }
+ observed:=newExecutionObserver(&scripts)
+ installOpts:=[]RunOption{BaseFS(ro.base),Modules(modules...),Owners(owners),recordHistory(&scripts),oneByOne(),func(o *runOptions){o.observed=observed}}
     if err := e.InstallScratch(ctx, installOpts...); err != nil {
 		return nil, err
 	}
@@ -64,11 +59,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	trace := sqlfile.History(scripts)
-	if observed != nil {
-		if err:=observed.compare(trace);err!=nil{return nil,err}
-		trace=observed.tracker.Trace
-	}
+ if err:=observed.finish(ctx,head.db,head.opts.logger);err!=nil{return nil,err}
+ trace:=observed.tracker.Trace
 	proven, err := head.proveGraph(ctx, scripts, trace, graph.Modules(p).Closure(modules...))
 	if err != nil {
 		return nil, err
