@@ -123,7 +123,9 @@ separate review and tests before production use.
 Live portable Dictionary (including dictGet before/after credential rotation)
 and Kafka metadata export/restore on 25.5, 26.8, 26.11:
 https://github.com/GChernikov/ModHouse/actions/runs/47847037824
-This workflow was started, results pending at the time of writing.
+All three jobs passed: six live export/restore cases in total. Dictionary
+lookup returned the expected value before and after credential rotation;
+Kafka was restored with the changed broker, preserving topic and group.
 Kafka test uses loopback addresses and no consumer view; it cannot prove
 message delivery. Then move to a Go AST Places/Bind backend behind a narrow
 interface and run updated PR19 history/refresh tests with alternate values.
