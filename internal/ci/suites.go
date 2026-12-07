@@ -93,8 +93,13 @@ func (r *Runner) RunSuite(ctx context.Context, e Env, suite string, t Tests) err
 		if e.Topology == topoReplicated {
 			only = []string{"-run", "^TestReplicated"}
 		}
-		args = slices.Concat([]string{"test"}, race(), []string{"-tags", "integration", "-count=1"},
-			cover(e.Topology), only, []string{"./..."})
+		if os.Getenv("MODHOUSE_AST_MATRIX") == "1" {
+            args = []string{"test", "-tags", "integration,astresearch", "-count=1", "-timeout", "20m", "-v", "-run", "^(TestRefreshParams|TestRefreshKeepsSchemaPlaceholders)$", "./internal/engine"}
+            env = append(env, "MODHOUSE_AST_BIND="+os.Getenv("MODHOUSE_AST_BIND"))
+        } else {
+            args = slices.Concat([]string{"test"}, race(), []string{"-tags", "integration", "-count=1"},
+                cover(e.Topology), only, []string{"./..."})
+        }
 	case SuiteFault:
 		if e.Topology == topoReplicated {
 			args = slices.Concat([]string{"test", "-tags", "integration,fault", "-count=1"}, cover(e.Topology+"-fault"),
