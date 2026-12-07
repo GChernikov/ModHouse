@@ -187,7 +187,11 @@ func (placeholderPlace) Check(c *Context) []Violation {
 		}
 		for _, f := range m.SQLFiles() {
 			for _, st := range c.Statements(f) {
-				for _, p := range sqlfile.Misplaced(st, isVar) {
+				ps, err := sqlfile.MisplacedChecked(st, string(f.Content), isVar)
+                if err != nil {
+                    out = append(out, Violation{Module: m.Name, Path: f.Path, Line: st.Line, Message: err.Error()})
+                }
+                for _, p := range ps {
 					out = append(out, Violation{
 						Module: m.Name, Path: f.Path, Line: p.Line,
 						Message: fmt.Sprintf("${%s} stands where schema refresh cannot write it back: %s",
