@@ -1,6 +1,3 @@
-// Experimental backend, only built with the astresearch tag.
-//go:build astresearch
-
 package chast
 import (
  "bytes"
@@ -8,7 +5,6 @@ import (
  _ "embed"
  "encoding/json"
  "fmt"
- "os"
  "sync"
  "github.com/tetratelabs/wazero"
  "github.com/tetratelabs/wazero/api"
@@ -37,7 +33,7 @@ func(p Parser) invoke(name string,input []byte,extra ...uint64)([]byte,error){
 	n,e:=p.call("ch_result_size");if e!=nil{return nil,e}
 	b,read:=p.mod.Memory().Read(uint32(d[0]),uint32(n[0]))
 	if !read{return nil,fmt.Errorf("out of bounds")}
-	if ok[0]==0{if os.Getenv("MODHOUSE_AST_TEST_DIAGNOSTICS")=="1"{return nil,fmt.Errorf("%s: %s",name,b)};return nil,fmt.Errorf("%s refused input",name)}
+	if ok[0]==0{return nil,fmt.Errorf("%s refused input",name)}
 	return bytes.Clone(b),nil
 }
 // SourceRange is an occurrence, not a unique address. Offsets are byte offsets
@@ -65,24 +61,12 @@ func(p Parser) parseDocument(sql string)(obj,[]SourceRange,error){
  }
  d:=json.NewDecoder(bytes.NewReader(b));d.UseNumber()
  if e=d.Decode(&doc);e!=nil{return nil,nil,e}
- if doc.AST==nil{if os.Getenv("MODHOUSE_AST_TEST_DIAGNOSTICS")=="1"{return nil,nil,fmt.Errorf("AST unavailable: %s",doc.ASTError)};return nil,nil,fmt.Errorf("AST unavailable")}
+ if doc.AST==nil{return nil,nil,fmt.Errorf("AST unavailable")}
  for _,r:=range doc.Ranges{
   if r.Address==""||r.Begin<0||r.End<=r.Begin||r.End>len(sql)||r.Command< -1{return nil,nil,fmt.Errorf("invalid source range")}
  }
  return doc.AST,doc.Ranges,nil
 }
-func(p Parser) Render(a obj)(string,error){
-	b,e:=json.Marshal(a);if e!=nil{return "",e}
-	out,e:=p.invoke("ch_format_json",b,1);return string(out),e
-}
-func asObj(v any)obj{x,_:=v.(map[string]any);return x}
-func str(v any)string{x,_:=v.(string);return x}
-func list(v any)[]any{x,_:=v.([]any);return x}
-func child(a obj,key string)obj{return asObj(a[key])}
-func truth(a obj,key string)bool{return a[key]==true}
-func children(a obj)[]any{return list(a["children"])}
-
-
 var mu sync.Mutex
 var once sync.Once
 var instance Parser
