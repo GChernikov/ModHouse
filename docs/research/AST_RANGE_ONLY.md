@@ -65,3 +65,50 @@ Decision gate: measure a single-path implementation, including parser
 distribution/patch maintenance, not just the core algorithm. Do not ship a
 custom parser fork by default. A green single topology does not prove all
 cluster/replicated behavior.
+
+
+## Single-path, canonical comparison, and final removal experiments
+
+Range-only consumer matrix 47860417928 passed 78 parameter cases on each
+25.5/26.8/26.11 single server, unit lint, portable and URL regressions.
+Single-path branch removed legacy Bind and History write paths and
+registered internal/chast in an explicit dependency layer.
+Run 47864313064 passed the full unit suite and targeted integration matrix.
+Full non-test internal/ and cmd/ Go LOC after gofmt: PR19 30,443;
+single-path 31,108 (+665, +2.18%).
+
+Canonical branch (research/ast-canonical) retains normalization, hidden
+literal matching, and the unparenthesised token guard, replacing remote
+EXPLAIN AST only with exact local JSON AST comparison. No normalization
+of AST metadata flags, no value erasure. Focused comparison tests cover
+grouping, settings, UInt64 precision and URL values. Run 47867485750
+compiled, passed unit tests, but full integration failed the same six
+engine tests on all three releases: TestVarValues,
+TestDatabaseNamedLikeSchemaWords, TestMutatedKeywordCase,
+TestRefreshViewArgChanged, TestGraphHiddenViewArgs and
+TestGraphBareParameterisedViewInRMV. All six report AST history parser
+refusal, rather than a demonstrated Same regression. The narrower prior
+test set did not cover these cases. LOC 31,098 (+655 vs PR19).
+
+No-legacy-places branch (research/ast-no-legacy-places) moves historical
+Places/NamedCollection/SourceType implementation into a test oracle,
+removes old portable classifier API, switches independent server-place
+comparison to AST inspection and replaces URL range discovery with checked
+AST inspection. Formatter refuses unverified SQL before server contact,
+and display hides it rather than returning raw DDL. Unit suites pass on
+all three jobs in run 47867888239; integration pending at writing.
+The URL logic remains limited to the existing role policy; not a universal
+SQL secret sanitizer.
+
+Identified qualified database templates (e.g. ${CH_DB}.pv) as a likely
+source of the history refusal: the adapter substituted a number instead
+of an identifier. Follow-up 49b9d31 tests qualified database placeholders
+and uses identifier-shaped markers for them. Full rerun 47868217310
+pending; do not claim that all six failures are resolved before its result.
+
+Decision: no release integration while full suite is red, and no permanent
+custom parser distribution solely for this feature. Remaining evidence needed:
+full matrix including topology/corpus, measured net LOC after removal,
+source mapping API maintenance, compatibility with older grammar and safe
+handling of unsupported JSON AST. Preserve the known-green single-path
+targeted experiment independently from the later full-suite findings.
