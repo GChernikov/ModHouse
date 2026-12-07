@@ -1,0 +1,124 @@
+[
+  {
+    "Name": "Kafka broker",
+    "SQL": "CREATE TABLE k (s String) ENGINE = Kafka SETTINGS kafka_broker_list = 'broker:9092', kafka_topic_list = 'events', kafka_group_name = 'group', kafka_format = 'JSONEachRow'",
+    "Vars": 1,
+    "Want": [
+      "${K_KAFKA_BROKER_LIST}",
+      "broker:9092",
+      "events",
+      "JSONEachRow"
+    ]
+  },
+  {
+    "Name": "Kafka masked password",
+    "SQL": "CREATE TABLE k (s String) ENGINE = Kafka SETTINGS kafka_broker_list = 'broker:9092', kafka_topic_list = 'events', kafka_group_name = 'group', kafka_format = 'JSONEachRow', kafka_sasl_password = '[HIDDEN]'",
+    "Vars": 2,
+    "Want": [
+      "${K_KAFKA_SASL_PASSWORD}",
+      "\"Required\":true"
+    ],
+    "Absent": [
+      "[HIDDEN]"
+    ]
+  },
+  {
+    "Name": "Kafka clear password",
+    "SQL": "CREATE TABLE k (s String) ENGINE = Kafka SETTINGS kafka_broker_list = 'broker:9092', kafka_topic_list = 'events', kafka_group_name = 'group', kafka_format = 'JSONEachRow', kafka_sasl_password = 'synthetic-secret-123'",
+    "Vars": 2,
+    "Want": [
+      "${K_KAFKA_SASL_PASSWORD}",
+      "\"Required\":true"
+    ],
+    "Absent": [
+      "synthetic-secret-123"
+    ]
+  },
+  {
+    "Name": "Dictionary",
+    "SQL": "CREATE DICTIONARY d (id UInt64, v String) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'local' PORT 9000 USER 'u' PASSWORD '[HIDDEN]' DB 'db' TABLE 't')) LAYOUT(HASHED()) LIFETIME(60)",
+    "Vars": 2,
+    "Want": [
+      "${D_SOURCE_HOST}",
+      "${D_SOURCE_PASSWORD}",
+      "local",
+      "\"Required\":true"
+    ],
+    "Absent": [
+      "[HIDDEN]"
+    ]
+  },
+  {
+    "Name": "Dictionary clear password",
+    "SQL": "CREATE DICTIONARY d (id UInt64, v String) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'local' PORT 9000 USER 'u' PASSWORD 'synthetic-secret-456' DB 'db' TABLE 't')) LAYOUT(HASHED()) LIFETIME(60)",
+    "Vars": 2,
+    "Want": [
+      "${D_SOURCE_PASSWORD}",
+      "\"Required\":true"
+    ],
+    "Absent": [
+      "synthetic-secret-456"
+    ]
+  },
+  {
+    "Name": "URL credentials",
+    "SQL": "CREATE TABLE u (id UInt64) ENGINE = URL('https://example.invalid/?token=synthetic-token', 'CSV')",
+    "Vars": 1,
+    "Want": [
+      "${U_URL}",
+      "\"Required\":true"
+    ],
+    "Absent": [
+      "synthetic-token",
+      "example.invalid"
+    ]
+  },
+  {
+    "Name": "Distributed cluster",
+    "SQL": "CREATE TABLE dist (id UInt64) ENGINE = Distributed('cluster1', db, src)",
+    "Vars": 0,
+    "Want": [
+      "\"Kind\":\"cluster\"",
+      "cluster1"
+    ]
+  },
+  {
+    "Name": "Storage policy and UInt64",
+    "SQL": "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS storage_policy = 'tiered', max_bytes_to_merge_at_max_space_in_pool = 18446744073709551615",
+    "Vars": 0,
+    "Want": [
+      "\"Kind\":\"storage_policy\"",
+      "tiered",
+      "18446744073709551615"
+    ]
+  },
+  {
+    "Name": "Named collection",
+    "SQL": "CREATE TABLE k (s String) ENGINE = Kafka(my_collection)",
+    "Vars": 0,
+    "Want": [
+      "\"Kind\":\"named_collection\"",
+      "my_collection"
+    ]
+  },
+  {
+    "Name": "Duplicate broker",
+    "SQL": "CREATE TABLE k (s String) ENGINE = Kafka SETTINGS kafka_broker_list = 'first', kafka_broker_list = 'second'",
+    "Refuse": true
+  },
+  {
+    "Name": "Unsupported engine",
+    "SQL": "CREATE TABLE t (id UInt64) ENGINE = FileLog('/tmp/log', 'CSV')",
+    "Refuse": true
+  },
+  {
+    "Name": "Unknown hidden literal",
+    "SQL": "CREATE TABLE t (s String DEFAULT '[HIDDEN]') ENGINE = Memory",
+    "Refuse": true
+  },
+  {
+    "Name": "Nested headers",
+    "SQL": "CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(HTTP(URL 'https://example.invalid' FORMAT 'TSV' HEADERS(HEADER(NAME 'Authorization' VALUE 'synthetic-secret')))) LIFETIME(0) LAYOUT(FLAT())",
+    "Refuse": true
+  }
+]
