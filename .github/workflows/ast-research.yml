@@ -9,8 +9,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ast-research-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  probe:
+  parser:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -23,7 +26,7 @@ jobs:
         continue-on-error: true
         run: |
           curl --fail --location --retry 2 --max-time 120 -o /tmp/parser.wasm https://clickhouse-builds.s3.amazonaws.com/REFs/master/79416bcb2e7ae36b59adf4679b96586e99966462/build_wasm_parser/parser.wasm
-      - name: Checkout pinned upstream source if no CI artifact
+      - name: Checkout pinned upstream source if no artifact
         if: steps.wasm.outcome != 'success'
         uses: actions/checkout@v4
         with:
@@ -31,7 +34,7 @@ jobs:
           ref: 79416bcb2e7ae36b59adf4679b96586e99966462
           path: .ast-clickhouse
           persist-credentials: false
-      - name: Build official standalone WASM parser if needed
+      - name: Build official standalone WASM parser
         if: steps.wasm.outcome != 'success'
         working-directory: .ast-clickhouse
         run: |
@@ -45,26 +48,19 @@ jobs:
           cp /tmp/ch-wasm-build/parser.wasm /tmp/parser.wasm
       - name: Identify parser binary
         run: sha256sum /tmp/parser.wasm
-      - name: Focused parser checks
-        continue-on-error: true
-        run: node research/clickhouse-ast/probe.mjs /tmp/parser.wasm '' focused-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clickhouse-parser
+          path: /tmp/parser.wasm
+          if-no-files-found: error
+  corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Check Go embedding (isolated module, experimental EH)
-        continue-on-error: true
-        working-directory: research/clickhouse-ast/go-probe
-        run: |
-          set -o pipefail
-          go build -mod=mod -o /tmp/ast-go-probe .
-          stat -c '%s bytes' /tmp/ast-go-probe
-          set +e
-          /tmp/ast-go-probe /tmp/parser.wasm compiler 2>&1 | tee ../go-compiler.log
-          compiler_status=${PIPESTATUS[0]}
-          /tmp/ast-go-probe /tmp/parser.wasm interpreter 2>&1 | tee ../go-interpreter.log
-          interpreter_status=${PIPESTATUS[0]}
-          echo "compiler=$compiler_status interpreter=$interpreter_status"
-          test "$compiler_status" = 0 -a "$interpreter_status" = 0
       - name: Export pinned corpus (no ClickHouse server)
         env:
           MODHOUSE_AST_CORPUS_JSONL: /tmp/mh-corpus.jsonl
@@ -75,31 +71,105 @@ jobs:
           ref: a8c9f773a45cc392ab6fd5dfd0fa81bf72fa6dc6
           path: .ast-pr19
           persist-credentials: false
-      - name: Export PR19 place addresses for the same corpus
+      - name: Export PR19 place addresses for same corpus
         run: |
           cp research/clickhouse-ast/oracle_test.go.txt .ast-pr19/internal/sqlfile/ast_research_oracle_test.go
           cd .ast-pr19
-          MODHOUSE_AST_ORACLE_IN=/tmp/mh-corpus.jsonl MODHOUSE_AST_ORACLE_OUT=/tmp/pr19-corpus.jsonl go test -tags astresearch ./internal/sqlfile -run '^TestExportASTPlacesOracle
-      - name: Upload report
-        if: always()
-        uses: actions/upload-artifact@v4
+          MODHOUSE_AST_ORACLE_IN=/tmp/mh-corpus.jsonl MODHOUSE_AST_ORACLE_OUT=/tmp/pr19-corpus.jsonl go test -tags astresearch ./internal/sqlfile -run '^TestExportASTPlacesOracle$' -count=1
+      - uses: actions/upload-artifact@v4
         with:
-          name: ast-research-report
-          path: |
-            focused-report.json
-            ast-report.json
-            research/clickhouse-ast/go-compiler.log
-            research/clickhouse-ast/go-interpreter.log
-          if-no-files-found: warn
- -count=1
-      - name: Measure corpus round-trip and compare addresses with PR19
-        run: node research/clickhouse-ast/probe.mjs /tmp/parser.wasm /tmp/pr19-corpus.jsonl ast-report.json
-      - name: Upload report
-        if: always()
-        uses: actions/upload-artifact@v4
+          name: ast-corpus
+          path: /tmp/pr19-corpus.jsonl
+          if-no-files-found: error
+  go-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
-          name: ast-research-report
-          path: |
-            focused-report.json
-            ast-report.json
-          if-no-files-found: warn
+          go-version-file: research/clickhouse-ast/go-probe/go.mod
+          cache: false
+      - name: Build isolated Go runtime probe
+        working-directory: research/clickhouse-ast/go-probe
+        run: |
+          go build -mod=mod -o /tmp/ast-go-probe .
+          stat -c '%s bytes' /tmp/ast-go-probe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ast-go-probe
+          path: /tmp/ast-go-probe
+          if-no-files-found: error
+  focused:
+    needs: parser
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: clickhouse-parser
+          path: /tmp/ast-parser
+      - name: Focused parser checks
+        run: node research/clickhouse-ast/probe.mjs /tmp/ast-parser/parser.wasm '' focused-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ast-focused-report
+          path: focused-report.json
+  roundtrip:
+    needs: [parser, corpus]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: clickhouse-parser
+          path: /tmp/ast-parser
+      - uses: actions/download-artifact@v4
+        with:
+          name: ast-corpus
+          path: /tmp/ast-corpus
+      - name: Measure corpus round-trip and compare with PR19
+        run: node research/clickhouse-ast/probe.mjs /tmp/ast-parser/parser.wasm /tmp/ast-corpus/pr19-corpus.jsonl ast-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ast-corpus-report
+          path: ast-report.json
+  go-runtime:
+    needs: [parser, go-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [compiler, interpreter]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: clickhouse-parser
+          path: /tmp/ast-parser
+      - uses: actions/download-artifact@v4
+        with:
+          name: ast-go-probe
+          path: /tmp/ast-go
+      - name: Run Go probe
+        env:
+          MODE: ${{ matrix.runtime }}
+        run: |
+          set -o pipefail
+          chmod +x /tmp/ast-go/ast-go-probe
+          /tmp/ast-go/ast-go-probe /tmp/ast-parser/parser.wasm "$MODE" 2>&1 | tee go-runtime.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ast-go-${{ matrix.runtime }}-report
+          path: go-runtime.log
