@@ -48,7 +48,7 @@ func InspectAST(st Statement,raw string)(ASTInspection,error){
 }
 func inspectStatement(p chast.Parser,st Statement,raw string)(historyNode,[]ASTPlace,error){
  if len(st.Tokens)==0{return nil,nil,fmt.Errorf("empty DDL")}
- source:=newHistorySource(Located{Statement:st},raw)
+ source:=prepareTemplate(st.Tokens,raw,true)
  start,end:=st.Tokens[0].Off,st.Tokens[len(st.Tokens)-1].End
  a,ranges,err:=p.ParseWithRanges(source.slice(start,end))
  if err!=nil{return nil,nil,fmt.Errorf("cannot inspect DDL AST")}
