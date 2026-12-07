@@ -39,3 +39,16 @@ func TestASTHistoryWrites(t *testing.T){
   if !reflect.DeepEqual(o.Reset,c.resets){t.Errorf("resets: got %v want %v",o.Reset,c.resets)}
  })}
 }
+
+func TestASTHistoryQualifiedDatabase(t *testing.T){
+ for _,sql:=range []string{
+  "CREATE VIEW v AS SELECT k FROM ${CH_DB}.pv(n = 10)",
+  "CREATE TABLE ${CH_DB}.t (id UInt64) ENGINE=MergeTree ORDER BY id SETTINGS a = ${N}",
+  "CREATE MATERIALIZED VIEW m TO out AS SELECT k FROM ${CH_DB}.pv(n = {n:UInt64})",
+ }{
+  sts:=Statements(sql);if len(sts)!=1{t.Fatal("fixture split")}
+  o:=&Origin{}
+  if err:=astHistoryWrites(o,Located{Statement:sts[0]},sql,true);err!=nil{t.Fatal(err)}
+  if w,ok:=o.Places["setting.a"];ok&&w.Text!="${N}"{t.Fatal("setting text lost")}
+ }
+}
