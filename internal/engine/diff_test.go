@@ -48,7 +48,7 @@ func TestUnchangedSkipsTouchedObject(t *testing.T) {
 			{Raw: "ALTER TABLE t ADD COLUMN x UInt8"},
 		},
 	} {
-		pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts).Origins}
+		pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil).Origins}
 		m := &Module{Lock: &project.Lock{Objects: map[string]project.LockObject{
 			"t": {DDL: "CREATE TABLE t (id UInt64) ENGINE = Memory"},
 		}}}
@@ -65,7 +65,7 @@ func TestProvenanceProblemLocation(t *testing.T) {
 		{Path: "create.sql", Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"},
 		{Path: "alter.sql", Raw: "ALTER TABLE t MODIFY SETTING parts_to_throw_insert = ${N}"},
 	}
-	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts).Origins}
+	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil).Origins}
 	pv.report("m", "t", pv.writer("t", "setting.parts_to_throw_insert"), "writer")
 	pv.report("m", "t", nil, "definition")
 	pv.hiddenViewArg("m", "t")

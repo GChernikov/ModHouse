@@ -58,7 +58,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	trace := sqlfile.History(scripts)
+	trace := sqlfile.History(scripts, head.isVar)
 	proven, err := head.proveGraph(ctx, scripts, trace, graph.Modules(p).Closure(modules...))
 	if err != nil {
 		return nil, err
@@ -375,7 +375,7 @@ func (pv *provenance) writer(name, address string) *sqlfile.Located {
 func (pv *provenance) fromSchemaFile(name string) bool {
 	o := pv.origins[name]
 
-	return o != nil && o.Full && !o.Renamed && len(o.Changes) == 0 && pv.scripts[o.Definition.Script].Schema
+	return o != nil && o.Full && !o.Touched && pv.scripts[o.Definition.Script].Schema
 }
 
 // touched reports whether a migration of the history touched the object: it is not as a
@@ -497,9 +497,9 @@ func (e *Engine) historyFile(pv *provenance, facts *dumpFacts, module, name, raw
 
 // checkIncomplete refuses an object whose definition cannot be recovered from history.
 func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) {
-	switch l, ok := o.HasPlaceholder(pv.scripts, pv.e.isVar); {
-	case ok:
-		pv.report(module, name, &l, "a placeholder in an object defined by "+o.Definition.Keyword(0)+" without a full definition: "+
+	switch {
+	case o.FirstPlaceholder != nil:
+		pv.report(module, name, o.FirstPlaceholder, "a placeholder in an object defined by "+o.Definition.Keyword(0)+" without a full definition: "+
 			"refresh takes it from the server, which shows the values; write the object with a full CREATE")
 	case len((&sqlfile.Origin{Places: o.Copied}).Placeholders(pv.e.isVar)) > 0:
 		pv.report(module, name, nil, "the object copies (… AS other, also through another copy) an object with "+

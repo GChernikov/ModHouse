@@ -340,7 +340,7 @@ func TestParseCreateOf(t *testing.T) {
 // Dictionaries are renamed and exchanged like tables.
 func TestHistoryDictionaries(t *testing.T) {
 	const d = " (k UInt64) PRIMARY KEY k SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0);\n"
-	trace := History([]Script{{Path: "m.sql", Raw: "CREATE DICTIONARY d_tmp" + d +
+	trace := history([]Script{{Path: "m.sql", Raw: "CREATE DICTIONARY d_tmp" + d +
 		"RENAME DICTIONARY d_tmp TO d;\nCREATE DICTIONARY e1" + d + "CREATE DICTIONARY e2" + d +
 		"EXCHANGE DICTIONARIES e1 AND e2;\nDROP DICTIONARY e2;\n"}})
 	if got := slices.Sorted(maps.Keys(trace.Origins)); !slices.Equal(got, []string{"d", "e1"}) {
@@ -375,7 +375,7 @@ func TestHistory(t *testing.T) {
 			"CREATE TABLE x1 (x UInt8) ENGINE = Memory;\nCREATE TABLE x2 (x UInt8) ENGINE = Memory;\n" +
 			"DROP TABLE IF EXISTS x1, `x2` SYNC;\nDETACH TABLE e;\nATTACH TABLE e;\n"},
 	}
-	trace := History(scripts)
+	trace := history(scripts)
 	h := trace.Origins
 	if got := slices.Sorted(maps.Keys(h)); !slices.Equal(got, []string{"a", "b", "c", "d1", "e", "k", "r"}) {
 		t.Fatalf("objects %v", got)
@@ -389,13 +389,12 @@ func TestHistory(t *testing.T) {
 	if got := slices.Sorted(maps.Keys(trace.Gone)); !slices.Equal(got, []string{"b_tmp", "d2", "x1", "x2"}) {
 		t.Errorf("gone %v", got)
 	}
-	isVar := func(envsub.Placeholder) bool { return true }
 	if o := h["a"]; o.Definition.Script != 0 || o.LastAlter == nil || o.LastAlter.Script != 2 || o.Verbatim() {
 		t.Errorf("a: %+v", o)
-	} else if l, ok := o.HasPlaceholder(scripts, isVar); !ok || l.Script != 2 {
-		t.Errorf("a: the ALTER has a placeholder: %+v", l)
+	} else if w := o.Places["setting.s"]; w.Text != "${S}" || w.At.Script != 2 {
+		t.Errorf("a: the ALTER has a placeholder: %+v", w)
 	}
-	if o := h["k"]; !o.Verbatim() || len(o.Changes) != 1 || o.Renamed {
+	if o := h["k"]; !o.Verbatim() || !o.Touched || o.Renamed {
 		t.Errorf("k: %+v", o)
 	}
 	if o := h["b"]; !o.Verbatim() || !o.Renamed || o.Definition.Source(scripts) != "CREATE TABLE b_tmp (x UInt8) ENGINE = Memory" {
@@ -403,7 +402,7 @@ func TestHistory(t *testing.T) {
 	}
 	if o := h["c"]; o.Full || o.Verbatim() {
 		t.Errorf("c: %+v", o)
-	} else if _, ok := o.HasPlaceholder(scripts, isVar); ok {
+	} else if o.FirstPlaceholder != nil {
 		t.Errorf("c: no placeholder")
 	}
 	if o := h["d1"]; !o.Renamed || o.Definition.Source(scripts) != "CREATE TABLE d2 (x UInt8) ENGINE = Memory" {
@@ -416,7 +415,7 @@ func TestHistory(t *testing.T) {
 // RESET SETTING and REMOVE TTL remove one; a RENAME COLUMN of a column the TTL names
 // leaves the TTL stale until a MODIFY TTL; a CREATE … AS copies the places of its source.
 func TestHistoryPlaces(t *testing.T) {
-	trace := History([]Script{
+	trace := history([]Script{
 		{Path: "schema/t.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS t (id UInt64, d Date) " +
 			"ENGINE = MergeTree ORDER BY id TTL d + INTERVAL ${N} DAY SETTINGS a = ${A}, b = 'x', c = 1"},
 		{Path: "m1.sql", Raw: "ALTER TABLE t MODIFY SETTING a = 2, c = ${C}, RESET SETTING b;\n" +
@@ -439,7 +438,7 @@ func TestHistoryPlaces(t *testing.T) {
 	if u.Full || u.Copied["ttl"].Text != "d + INTERVAL ${N} DAY" {
 		t.Errorf("u copies the places of t as they were: %+v", u.Copied)
 	}
-	stale := History([]Script{{Path: "m.sql", Raw: "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d " +
+	stale := history([]Script{{Path: "m.sql", Raw: "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d " +
 		"TTL d + INTERVAL ${N} DAY;\nALTER TABLE t RENAME COLUMN d TO e"}}).Origins["t"]
 	if stale.StaleTTL == nil || stale.StaleTTL.Line != 2 {
 		t.Errorf("a rename of the column of the TTL: %+v", stale.StaleTTL)
@@ -609,7 +608,7 @@ func TestKeep(t *testing.T) {
 // copies and REPLACE TABLE … AS; a copy of an object the history does not define, or of
 // such a copy, copies an unknown source.
 func TestHistoryCopies(t *testing.T) {
-	h := History([]Script{
+	h := history([]Script{
 		{Path: "schema/peer.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS peer (id UInt64) ENGINE = MergeTree " +
 			"ORDER BY id SETTINGS a = ${N}"},
 		{Path: "m.sql", Raw: "CREATE TABLE mid AS peer;\nCREATE TABLE t AS mid;\nREPLACE TABLE r AS peer;\n" +
@@ -622,5 +621,29 @@ func TestHistoryCopies(t *testing.T) {
 	}
 	if !h["u"].CopiesUnknown || !h["v"].CopiesUnknown || h["w"].CopiesUnknown || len(h["w"].Copied) > 0 {
 		t.Errorf("unknown sources: u %v, v %v, w %v", h["u"].CopiesUnknown, h["v"].CopiesUnknown, h["w"].CopiesUnknown)
+	}
+}
+
+
+// history is the unfiltered trace used by the lexical unit tests.
+func history(scripts []Script) *Trace { return History(scripts, nil) }
+
+// Keep the earliest relevant placeholder of an incomplete definition, even if a
+// later ALTER overwrites it. Ignore the special database variable.
+func TestIncompleteHistoryFirstPlaceholder(t *testing.T) {
+	scripts := []Script{
+		{Raw: "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id"},
+		{Raw: "CREATE TABLE copy AS ${DB}.src"},
+		{Raw: "ALTER TABLE copy MODIFY SETTING parts_to_throw_insert = ${N}"},
+		{Raw: "ALTER TABLE copy MODIFY SETTING parts_to_throw_insert = 300"},
+		{Raw: "ALTER TABLE copy MODIFY SETTING parts_to_throw_insert = ${M}"},
+		{Raw: "RENAME TABLE copy TO renamed"},
+	}
+	o := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" }).Origins["renamed"]
+	if o == nil || !o.Touched || !o.Renamed || o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 2 {
+		t.Fatalf("incomplete definition: %+v", o)
+	}
+	if o := history(scripts).Origins["renamed"]; o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 1 {
+		t.Fatalf("unfiltered definition: %+v", o)
 	}
 }

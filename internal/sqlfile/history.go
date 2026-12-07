@@ -38,9 +38,11 @@ type Origin struct {
 	Renamed bool
 	// LastAlter is the last ALTER that changes the definition (not data).
 	LastAlter *Located
-	// Changes are the statements after Definition that touched the object: ALTER,
-	// RENAME, EXCHANGE.
-	Changes []Located
+	// Touched records any ALTER, RENAME or EXCHANGE after Definition.
+	Touched bool
+	// FirstPlaceholder is the first statement containing a variable accepted by History
+	// for an incomplete definition; those definitions cannot safely be reconstructed.
+	FirstPlaceholder *Located
 	// Places are the places of the object (Places) by address, as the statement that
 	// wrote each last wrote its value: a placeholder or a plain value. A place a statement
 	// removed (RESET SETTING, REMOVE TTL) is absent.
@@ -82,18 +84,6 @@ func (o *Origin) Placeholders(isVar func(envsub.Placeholder) bool) map[string]st
 	return out
 }
 
-// HasPlaceholder reports whether a statement of the history (Definition, Changes) has a
-// placeholder that isVar accepts, and returns the first one.
-func (o *Origin) HasPlaceholder(scripts []Script, isVar func(envsub.Placeholder) bool) (Located, bool) {
-	for _, l := range append([]Located{o.Definition}, o.Changes...) {
-		if slices.ContainsFunc(envsub.Scan(l.Source(scripts)), isVar) {
-			return l, true
-		}
-	}
-
-	return Located{}, false
-}
-
 // Source is the text of the statement in its script, from its first token to its last
 // (comments inside it kept).
 func (l Located) Source(scripts []Script) string {
@@ -114,6 +104,9 @@ type Trace struct {
 	// detached are the origins of the objects DETACH removed, by name: an ATTACH of the
 	// name without a definition brings the object back as it was.
 	detached map[string]*Origin
+	// Needed only while folding the scripts.
+	scripts []Script
+	isVar func(envsub.Placeholder) bool
 }
 
 // History follows the objects through the statements of scripts in the order they ran
@@ -122,9 +115,14 @@ type Trace struct {
 // records a change; REPLACE TABLE and ATTACH make an object whose definition the
 // statement does not tell (Origin.Full false: it comes from the server, never from a
 // definition before it); statements it does not know leave the objects alone. A
-// database qualifier is ignored (one database per project).
-func History(scripts []Script) *Trace {
-	h := &Trace{Origins: map[string]*Origin{}, Gone: map[string]Located{}, detached: map[string]*Origin{}}
+// database qualifier is ignored (one database per project). isVar selects the variables
+// that make an incomplete definition unsafe; nil accepts every placeholder.
+func History(scripts []Script, isVar func(envsub.Placeholder) bool) *Trace {
+	if isVar == nil {
+		isVar = func(envsub.Placeholder) bool { return true }
+	}
+	h := &Trace{Origins: map[string]*Origin{}, Gone: map[string]Located{}, detached: map[string]*Origin{},
+		scripts: scripts, isVar: isVar}
 	for i, sc := range scripts {
 		for _, st := range Statements(sc.Raw) {
 			if st.Section == Up {
@@ -133,7 +131,16 @@ func History(scripts []Script) *Trace {
 		}
 	}
 
+	h.scripts, h.isVar = nil, nil
 	return h
+}
+
+// rememberPlaceholder keeps only the first offending statement, and only when the
+// object has no full definition. Full definitions use the last writer at each place.
+func (h *Trace) rememberPlaceholder(o *Origin, l Located) {
+	if !o.Full && o.FirstPlaceholder == nil && slices.ContainsFunc(envsub.Scan(l.Source(h.scripts)), h.isVar) {
+		o.FirstPlaceholder = &l
+	}
 }
 
 // set makes name the object of origin o (nil: no object, l removed it).
@@ -176,7 +183,8 @@ func (h *Trace) statement(l Located, raw string) {
 	case kwAlter:
 		if name, defines, ok := alterOf(st); ok && h.Origins[name] != nil {
 			o := h.Origins[name]
-			o.Changes = append(o.Changes, l)
+			o.Touched = true
+			h.rememberPlaceholder(o, l)
 			if defines {
 				o.LastAlter = &l
 			}
@@ -195,6 +203,7 @@ func (h *Trace) attached(l Located) {
 			continue
 		}
 		o := &Origin{Definition: l}
+		h.rememberPlaceholder(o, l)
 		if _, _, last, ok := objectNameAt(l.Statement, 2); ok && l.Keyword(0) == kwReplace {
 			h.copies(o, asSource(l.Statement, l.Tokens[last].End)) // REPLACE TABLE name …
 		}
@@ -220,6 +229,7 @@ func (h *Trace) created(l Located, c Create, raw string) *Origin {
 		}
 	}
 	if !o.Full {
+		h.rememberPlaceholder(o, l)
 		h.copies(o, asSource(l.Statement, c.End))
 	}
 
@@ -362,7 +372,8 @@ func (h *Trace) moved(name string, o *Origin, l Located) {
 	h.set(name, o, l)
 	if o != nil {
 		o.Renamed = true
-		o.Changes = append(o.Changes, l)
+		o.Touched = true
+		h.rememberPlaceholder(o, l)
 	}
 }
 
