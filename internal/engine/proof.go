@@ -38,11 +38,8 @@ func dropRank(o *object) int {
 // the lock entry of every object not kept verbatim, its placeholders expanded, is
 // compared with the history too. A file kept verbatim that does not reproduce the
 // history was edited without a migration (ProofError.Edited).
-func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump) error {
-	k, err := ddl.NewCanonicalizer(ctx, e.db, nil)
-	if err != nil {
-		return err
-	}
+func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump, facts *dumpFacts) error {
+	k, history := facts.k, facts.history
 	rep := &ProofError{Edited: map[string]string{}}
 	objects := make(map[string]string) // object → module/object
 	for _, d := range dumps {
@@ -54,13 +51,7 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump) er
 			}
 		}
 	}
-	var history map[string]string
-	err = e.installWritten(ctx, p, dumps, func(written *sql.DB) error {
-		var err error
-		history, err = canonicalDDL(ctx, e.db, e.db, DefaultStateTables())
-		if err != nil {
-			return fmt.Errorf("source: %w", err)
-		}
+	err := e.installWritten(ctx, p, dumps, func(written *sql.DB) error {
 		diff, err := diffFrom(ctx, e.db, written, history)
 		if err != nil {
 			return err

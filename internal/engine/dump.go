@@ -70,6 +70,18 @@ type dumpFacts struct {
 	// defaults are default_replica_path and default_replica_name of the server
 	// (serverReplicaDefaults).
 	defaults server.ReplicaDefault
+	// Refresh captures the entire history database once, including dependencies
+	// outside the refreshed modules. A standalone dump reads only selected DDL.
+	raw, history map[string]string
+}
+
+// captureHistory fixes the source of both generation and proof after the graph
+// probes and before installing the generated files into the second database.
+func (f *dumpFacts) captureHistory(ctx context.Context, e *Engine) error {
+	f.raw = make(map[string]string, len(f.tables))
+	var err error
+	f.history, err = readCanonicalDDL(ctx, e.db, f.k, DefaultStateTables(), f.raw)
+	return err
 }
 
 // dumpFacts reuses the graph proved by refresh. A standalone dump reads its own.
@@ -152,13 +164,17 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		if why := project.NotFileName(t.Name); why != "" {
 			return fmt.Errorf("%w: %q: %s", ErrNotFileName, t.Name, why)
 		}
-		src, err := ddl.ShowCreate(ctx, e.db, t.Name)
-		if err != nil {
-			return err
-		}
-		canonical, err := k.Canonical(ctx, src)
-		if err != nil {
-			return fmt.Errorf("%s: %w", t.Name, err)
+		src, canonical := facts.raw[t.Name], facts.history[t.Name]
+		if facts.history == nil {
+			var err error
+			src, err = ddl.ShowCreate(ctx, e.db, t.Name)
+			if err != nil {
+				return err
+			}
+			canonical, err = k.Canonical(ctx, src)
+			if err != nil {
+				return fmt.Errorf("%s: %w", t.Name, err)
+			}
 		}
 		f := DumpFile{Object: t.Name, Kind: ddl.KindOf(t.Engine, src)}
 		lo := project.LockObject{
@@ -190,9 +206,9 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
 		case pv != nil:
-			content, entry, err := e.historyFile(pv, facts, m.Name, t.Name, src, canonical, cluster)
-			if err != nil {
-				return err
+			content, entry, ok := e.historyFile(pv, facts, m.Name, t.Name, src, canonical, cluster)
+			if !ok {
+				continue // refresh reports the collected provenance problems before proof
 			}
 			pv.lost(m.Name, t.Name, sf, content)
 			f.Content, lo.DDL = []byte(content), entry

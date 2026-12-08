@@ -343,13 +343,13 @@ func TestHistoryDictionaries(t *testing.T) {
 	trace := history([]Script{{Path: "m.sql", Raw: "CREATE DICTIONARY d_tmp" + d +
 		"RENAME DICTIONARY d_tmp TO d;\nCREATE DICTIONARY e1" + d + "CREATE DICTIONARY e2" + d +
 		"EXCHANGE DICTIONARIES e1 AND e2;\nDROP DICTIONARY e2;\n"}})
-	if got := slices.Sorted(maps.Keys(trace.Origins)); !slices.Equal(got, []string{"d", "e1"}) {
+	if got := traceNames(trace, false); !slices.Equal(got, []string{"d", "e1"}) {
 		t.Errorf("objects %v", got)
 	}
-	if got := slices.Sorted(maps.Keys(trace.Gone)); !slices.Equal(got, []string{"d_tmp", "e2"}) {
+	if got := traceNames(trace, true); !slices.Equal(got, []string{"d_tmp", "e2"}) {
 		t.Errorf("gone %v", got)
 	}
-	if line := trace.Origins["e1"].Definition.Statement.Line; line != 4 {
+	if line := trace["e1"].Definition.Statement.Line; line != 4 {
 		t.Errorf("e1 after the exchange is defined on line %d, want 4 (CREATE DICTIONARY e2)", line)
 	}
 }
@@ -376,8 +376,8 @@ func TestHistory(t *testing.T) {
 			"DROP TABLE IF EXISTS x1, `x2` SYNC;\nDETACH TABLE e;\nATTACH TABLE e;\n"},
 	}
 	trace := history(scripts)
-	h := trace.Origins
-	if got := slices.Sorted(maps.Keys(h)); !slices.Equal(got, []string{"a", "b", "c", "d1", "e", "k", "r"}) {
+	h := trace
+	if got := traceNames(h, false); !slices.Equal(got, []string{"a", "b", "c", "d1", "e", "k", "r"}) {
 		t.Fatalf("objects %v", got)
 	}
 	if o := h["r"]; o.Full || o.Verbatim() || o.Definition.Script != 5 {
@@ -386,7 +386,7 @@ func TestHistory(t *testing.T) {
 	if o := h["e"]; !o.Full || o.Definition.Script != 4 {
 		t.Errorf("e, detached and attached again: %+v", o)
 	}
-	if got := slices.Sorted(maps.Keys(trace.Gone)); !slices.Equal(got, []string{"b_tmp", "d2", "x1", "x2"}) {
+	if got := traceNames(trace, true); !slices.Equal(got, []string{"b_tmp", "d2", "x1", "x2"}) {
 		t.Errorf("gone %v", got)
 	}
 	if o := h["a"]; o.Definition.Script != 0 || o.LastAlter == nil || o.LastAlter.Script != 2 || o.Verbatim() {
@@ -422,24 +422,27 @@ func TestHistoryPlaces(t *testing.T) {
 			"ALTER TABLE t RENAME COLUMN d TO d2;\nCREATE TABLE u AS t;\n" +
 			"ALTER TABLE t MODIFY TTL d2 + INTERVAL ${M} DAY;\nALTER TABLE t RENAME COLUMN id TO k"},
 	})
-	o := trace.Origins["t"]
+	o := trace["t"]
 	got := map[string]string{}
 	for a, w := range o.Places {
 		got[a] = w.Text
 	}
 	want := map[string]string{"setting.a": "2", "setting.c": "${C}", "ttl": "d2 + INTERVAL ${M} DAY"}
-	if !maps.Equal(got, want) || !o.Reset["b"] || o.StaleTTL != nil {
-		t.Errorf("t: places %v, reset %v, stale %v", got, o.Reset, o.StaleTTL)
+	if !maps.Equal(got, want) || o.StaleTTL != nil {
+		t.Errorf("t: places %v, stale %v", got, o.StaleTTL)
+	}
+	if got := o.CreationSettings; len(got) != 2 || got[0].Name != "a" || got[1].Name != "c" {
+		t.Errorf("creation settings: %+v", got)
 	}
 	if p := o.Placeholders(func(envsub.Placeholder) bool { return true }); len(p) != 2 || p["setting.a"] != "" {
 		t.Errorf("placeholders %v", p)
 	}
-	u := trace.Origins["u"]
+	u := trace["u"]
 	if _, ok := u.CopiedPlaceholders["ttl"]; u.Full || !ok {
 		t.Errorf("u copies the parameterized TTL of t: %+v", u.CopiedPlaceholders)
 	}
 	stale := history([]Script{{Path: "m.sql", Raw: "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d " +
-		"TTL d + INTERVAL ${N} DAY;\nALTER TABLE t RENAME COLUMN d TO e"}}).Origins["t"]
+		"TTL d + INTERVAL ${N} DAY;\nALTER TABLE t RENAME COLUMN d TO e"}})["t"]
 	if stale.StaleTTL == nil || stale.StaleTTL.Line != 2 {
 		t.Errorf("a rename of the column of the TTL: %+v", stale.StaleTTL)
 	}
@@ -613,7 +616,7 @@ func TestHistoryCopies(t *testing.T) {
 			"ORDER BY id SETTINGS a = ${N}"},
 		{Path: "m.sql", Raw: "CREATE TABLE mid AS peer;\nCREATE TABLE t AS mid;\nREPLACE TABLE r AS peer;\n" +
 			"CREATE TABLE u AS outside;\nCREATE TABLE v AS u;\nCREATE TABLE w AS SELECT 1 AS id"},
-	}).Origins
+	})
 	for _, name := range []string{"mid", "t", "r"} {
 		if _, ok := h[name].CopiedPlaceholders["setting.a"]; !ok || h[name].CopiesUnknown {
 			t.Errorf("%s copies %+v (unknown %v)", name, h[name].CopiedPlaceholders, h[name].CopiesUnknown)
@@ -626,7 +629,7 @@ func TestHistoryCopies(t *testing.T) {
 
 
 // history is the unfiltered trace used by the lexical unit tests.
-func history(scripts []Script) *Trace { return History(scripts, nil) }
+func history(scripts []Script) Trace { return History(scripts, nil) }
 
 // Keep the earliest relevant placeholder of an incomplete definition, even if a
 // later ALTER overwrites it. Ignore the special database variable.
@@ -639,11 +642,11 @@ func TestIncompleteHistoryFirstPlaceholder(t *testing.T) {
 		{Raw: "ALTER TABLE copy MODIFY SETTING parts_to_throw_insert = ${M}"},
 		{Raw: "RENAME TABLE copy TO renamed"},
 	}
-	o := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" }).Origins["renamed"]
+	o := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" })["renamed"]
 	if o == nil || !o.Touched || !o.Renamed || o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 2 {
 		t.Fatalf("incomplete definition: %+v", o)
 	}
-	if o := history(scripts).Origins["renamed"]; o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 1 {
+	if o := history(scripts)["renamed"]; o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 1 {
 		t.Fatalf("unfiltered definition: %+v", o)
 	}
 }
@@ -661,7 +664,7 @@ func TestCopiedPlaceholderOverrides(t *testing.T) {
 		{Raw: "CREATE TABLE after_override AS mid"},
 		{Raw: "CREATE TABLE copy_of_src AS src"},
 	}
-	h := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" }).Origins
+	h := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" })
 	for _, name := range []string{"mid", "before_override"} {
 		if _, ok := h[name].CopiedPlaceholders["setting.a"]; !ok || len(h[name].CopiedPlaceholders) != 1 {
 			t.Errorf("%s: %+v", name, h[name].CopiedPlaceholders)
@@ -671,5 +674,26 @@ func TestCopiedPlaceholderOverrides(t *testing.T) {
 		if len(h[name].CopiedPlaceholders) != 0 {
 			t.Errorf("%s: %+v", name, h[name].CopiedPlaceholders)
 		}
+	}
+}
+
+// traceNames selects names by their final state for assertions.
+func traceNames(trace Trace, gone bool) []string {
+	var names []string
+	for name, o := range trace {
+		if (o == nil) == gone {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func TestTraceStates(t *testing.T) {
+	trace := history([]Script{{Raw: "CREATE TABLE live (id UInt64) ENGINE = Memory; DROP TABLE gone; CREATE TABLE again (id UInt64) ENGINE = Memory; DROP TABLE again; CREATE TABLE again (id UInt64) ENGINE = Memory"}})
+	if trace.Gone("unknown") || trace["unknown"] != nil || !trace.Gone("gone") ||
+		trace["gone"] != nil || trace.Gone("live") || trace["live"] == nil ||
+		trace.Gone("again") || trace["again"] == nil {
+		t.Fatalf("trace states: %+v", trace)
 	}
 }

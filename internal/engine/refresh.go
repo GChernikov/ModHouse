@@ -64,10 +64,13 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	pv := &provenance{
-		e: head, scripts: scripts, origins: trace.Origins,
+		e: head, scripts: scripts, origins: trace,
 	}
 	facts, err := head.dumpFacts(ctx, proven)
 	if err != nil {
+		return nil, err
+	}
+	if err := facts.captureHistory(ctx, head); err != nil {
 		return nil, err
 	}
 	dumpOpts := runOptions{owners: owners}
@@ -86,7 +89,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if len(pv.problems) > 0 {
 		return nil, &ProvenanceError{Problems: pv.problems}
 	}
-	if err := head.proveWritten(ctx, p, out); err != nil {
+	if err := head.proveWritten(ctx, p, out, facts); err != nil {
 		return nil, err
 	}
 	if err := head.proveOrder(ctx, out); err != nil {
@@ -441,74 +444,70 @@ func (pv *provenance) lost(module, name string, sf *File, content string) {
 	}
 }
 
-// historyFile restores one changed object and its lock entry from history and server DDL.
-// The caller checks the retained bindings of the resulting file before publication.
-func (e *Engine) historyFile(pv *provenance, facts *dumpFacts, module, name, raw, canonical, cluster string) (string, string, error) {
-	k := facts.k
+// historyFile restores a changed object from history and server DDL. A refusal
+// records its cause and returns no output; only successfully restored objects
+// proceed to the retained-binding check and the final proof.
+func (e *Engine) historyFile(pv *provenance, facts *dumpFacts, module, name, raw, canonical, cluster string) (string, string, bool) {
 	o := pv.origins[name]
 	entry := ddl.LockDDL(canonical)
 	var bound map[string]string
-	switch {
-	case o == nil:
-	case !o.Full:
-		pv.checkIncomplete(module, name, o)
-	default:
-		bound = o.Placeholders(pv.e.isVar)
-		if o.StaleTTL != nil && bound["ttl"] != "" {
-			pv.report(module, name, o.StaleTTL,
-				"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
-					"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
-			bound = nil
+	if o != nil {
+		if !o.Full {
+			if !pv.checkIncomplete(module, name, o) {
+				return "", "", false
+			}
 		} else {
+			bound = o.Placeholders(pv.e.isVar)
+			if o.StaleTTL != nil && bound["ttl"] != "" {
+				pv.report(module, name, o.StaleTTL,
+					"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
+						"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
+				return "", "", false
+			}
 			lock, err := ddl.Bind(entry, bound, true)
-			var be *ddl.BindError
-			switch {
-			case errors.As(err, &be):
-				pv.report(module, name, pv.writer(name, be.Address),
-					err.Error()+" ("+bound[be.Address]+"): write the object with a full CREATE in a migration")
-				bound = nil
-			case err != nil:
-				return "", "", fmt.Errorf("%s: %w", name, err)
-			default:
-				entry = lock
-				if o.Verbatim() {
-					if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
-						return sc.Raw, entry, nil
-					}
-					def := o.Definition.Source(pv.scripts)
-					return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", entry, nil
+			if err != nil {
+				pv.report(module, name, pv.writer(name, err.Address),
+					err.Error()+" ("+bound[err.Address]+"): write the object with a full CREATE in a migration")
+				return "", "", false
+			}
+			entry = lock
+			if o.Verbatim() {
+				if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
+					return sc.Raw, entry, true
 				}
+				def := o.Definition.Source(pv.scripts)
+				return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", entry, true
 			}
 		}
 	}
 
+	k := facts.k
 	opts := e.transformOptions(name, k.DB, k.Objects, cluster)
 	opts.DefaultReplicaPath, opts.DefaultReplicaName = facts.defaults.Path, facts.defaults.Name
 	opts.Defined = defined(o)
 	dumped := pv.kept(o, ddl.Transform(raw, opts))
 	content, err := ddl.Bind(dumped, bound, false)
 	if err != nil {
-		var be *ddl.BindError
-		var at *sqlfile.Located
-		if errors.As(err, &be) {
-			at = pv.writer(name, be.Address)
-		}
-		pv.report(module, name, at, err.Error()+" in the DDL refresh dumps: write the object with a full CREATE in a migration")
-		content = dumped
+		pv.report(module, name, pv.writer(name, err.Address),
+			err.Error()+" in the DDL refresh dumps: write the object with a full CREATE in a migration")
+		return "", "", false
 	}
 	switch {
 	case k.HidesViewArgs(raw):
 		pv.hiddenViewArg(module, name)
+		return "", "", false
 	case hiddenLiteral(content):
 		pv.report(module, name, nil, "the server hides a value (a password, a key) "+
 			"that no statement of the history writes as a placeholder at its place, and the file would hold "+
 			"'[HIDDEN]': write the object with a full CREATE in a migration, the value as a placeholder")
+		return "", "", false
 	}
-	return content, entry, nil
+	return content, entry, true
 }
 
-// checkIncomplete refuses an object whose definition cannot be recovered from history.
-func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) {
+// checkIncomplete accepts an incomplete definition only if its history contains
+// no evidence of an unresolved placeholder.
+func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) bool {
 	switch {
 	case o.FirstPlaceholder != nil:
 		pv.report(module, name, o.FirstPlaceholder, "a placeholder in an object defined by "+o.Definition.Keyword(0)+" without a full definition: "+
@@ -519,7 +518,10 @@ func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) {
 	case o.CopiesUnknown:
 		pv.report(module, name, nil, "the object copies (… AS other) an object the history does not define, whose "+
 			"placeholders refresh cannot know: write it with a full CREATE")
+	default:
+		return true
 	}
+	return false
 }
 
 // hiddenViewArg refuses server-dumped DDL with a hidden view argument, even
@@ -550,7 +552,6 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 	if o == nil {
 		return dumped
 	}
-	def := o.Definition.Statement
 	if o.Create.Kind == sqlfile.MaterializedView && sqlfile.ScanRefs(o.Definition.Source(pv.scripts)).Empty {
 		dumped = sqlfile.WithEmpty(dumped)
 	}
@@ -561,8 +562,8 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 		}
 	}
 	var add []sqlfile.Setting
-	for _, s := range sqlfile.TableSettings(def) {
-		if !shown[s.Name] && !o.Reset[s.Name] {
+	for _, s := range o.CreationSettings {
+		if !shown[s.Name] {
 			add = append(add, s)
 		}
 	}

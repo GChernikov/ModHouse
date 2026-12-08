@@ -47,8 +47,10 @@ type Origin struct {
 	// wrote each last wrote its value: a placeholder or a plain value. A place a statement
 	// removed (RESET SETTING, REMOVE TTL) is absent.
 	Places map[string]Written
-	// Reset are the settings a RESET SETTING removed after Definition.
-	Reset map[string]bool
+	// CreationSettings are settings of the defining CREATE that may still be
+	// restored when the server omits them. RESET SETTING removes them permanently
+	// for this definition; a later MODIFY does not revive its original text.
+	CreationSettings []Setting
 	// CopiedPlaceholders is the set of parameterized addresses inherited at CREATE … AS
 	// or REPLACE TABLE … AS, including through chains of copies. Only their presence
 	// matters: refresh refuses to reconstruct an incomplete definition with them.
@@ -95,17 +97,20 @@ func (l Located) Source(scripts []Script) string {
 	return scripts[l.Script].Raw[l.Tokens[0].Off:l.Tokens[len(l.Tokens)-1].End]
 }
 
-// Trace is what History follows through the scripts.
-type Trace struct {
-	// Origins are the origins of the objects that exist at the end, by name.
-	Origins map[string]*Origin
-	// Gone are the names a statement dropped, detached or renamed away and nothing
-	// created again.
-	Gone map[string]struct{}
-	// detached are the origins of the objects DETACH removed, by name: an ATTACH of the
-	// name without a definition brings the object back as it was.
+// Trace records the final known state of each object name. An absent key has
+// never been tracked, a nil origin was removed, and a non-nil origin exists.
+type Trace map[string]*Origin
+
+// Gone reports whether history removed a name without recreating it.
+func (t Trace) Gone(name string) bool {
+	o, seen := t[name]
+	return seen && o == nil
+}
+
+// historyBuilder is the temporary state used only while folding scripts.
+type historyBuilder struct {
+	trace Trace
 	detached map[string]*Origin
-	// Needed only while folding the scripts.
 	scripts []Script
 	isVar func(envsub.Placeholder) bool
 }
@@ -118,11 +123,11 @@ type Trace struct {
 // definition before it); statements it does not know leave the objects alone. A
 // database qualifier is ignored (one database per project). isVar selects the variables
 // that make an incomplete definition unsafe; nil accepts every placeholder.
-func History(scripts []Script, isVar func(envsub.Placeholder) bool) *Trace {
+func History(scripts []Script, isVar func(envsub.Placeholder) bool) Trace {
 	if isVar == nil {
 		isVar = func(envsub.Placeholder) bool { return true }
 	}
-	h := &Trace{Origins: map[string]*Origin{}, Gone: map[string]struct{}{}, detached: map[string]*Origin{},
+	h := &historyBuilder{trace: make(Trace), detached: map[string]*Origin{},
 		scripts: scripts, isVar: isVar}
 	for i, sc := range scripts {
 		for _, st := range Statements(sc.Raw) {
@@ -132,43 +137,30 @@ func History(scripts []Script, isVar func(envsub.Placeholder) bool) *Trace {
 		}
 	}
 
-	h.scripts, h.isVar, h.detached = nil, nil, nil
-	return h
+	return h.trace
 }
 
 // rememberPlaceholder keeps only the first offending statement, and only when the
 // object has no full definition. Full definitions use the last writer at each place.
-func (h *Trace) rememberPlaceholder(o *Origin, l Located) {
+func (h *historyBuilder) rememberPlaceholder(o *Origin, l Located) {
 	if !o.Full && o.FirstPlaceholder == nil && slices.ContainsFunc(envsub.Scan(l.Source(h.scripts)), h.isVar) {
 		o.FirstPlaceholder = &l
 	}
 }
 
-// set makes name the object of origin o (nil: no object).
-func (h *Trace) set(name string, o *Origin) {
-	if o == nil {
-		delete(h.Origins, name)
-		h.Gone[name] = struct{}{}
-
-		return
-	}
-	h.Origins[name] = o
-	delete(h.Gone, name)
-}
-
-func (h *Trace) statement(l Located, raw string) {
+func (h *historyBuilder) statement(l Located, raw string) {
 	st := l.Statement
 	switch st.Keyword(0) {
 	case kwCreate:
-		if c, ok := ParseCreate(st); ok && (!c.IfNotExists || c.OrReplace || h.Origins[c.Name] == nil) {
-			h.set(c.Name, h.created(l, c, raw))
+		if c, ok := ParseCreate(st); ok && (!c.IfNotExists || c.OrReplace || h.trace[c.Name] == nil) {
+			h.trace[c.Name] = h.created(l, c, raw)
 		}
 	case kwReplace, kwAttach:
 		h.attached(l)
 	case kwDrop:
 		if d, ok := ParseDrop(st); ok {
 			for _, n := range d.Names {
-				h.set(n.Name, nil)
+				h.trace[n.Name] = nil
 			}
 		}
 	case kwDetach:
@@ -177,13 +169,13 @@ func (h *Trace) statement(l Located, raw string) {
 		h.rename(l)
 	case kwExchange:
 		if a, b, ok := exchange(st); ok {
-			oa, ob := h.Origins[a], h.Origins[b]
+			oa, ob := h.trace[a], h.trace[b]
 			h.moved(a, ob, l)
 			h.moved(b, oa, l)
 		}
 	case kwAlter:
-		if name, _, ok := alterHeader(st); ok && h.Origins[name] != nil {
-			o := h.Origins[name]
+		if name, _, ok := alterHeader(st); ok && h.trace[name] != nil {
+			o := h.trace[name]
 			o.Touched = true
 			h.rememberPlaceholder(o, l)
 			o.alter(l, raw)
@@ -193,10 +185,10 @@ func (h *Trace) statement(l Located, raw string) {
 
 // attached records a REPLACE TABLE or an ATTACH: an object whose definition the statement
 // does not tell, or for an ATTACH of a name alone, the object DETACH removed.
-func (h *Trace) attached(l Located) {
+func (h *historyBuilder) attached(l Located) {
 	for _, n := range Changes(l.Statement) {
 		if o := h.detached[n.Name]; o != nil && l.Keyword(0) == kwAttach && !defines(l.Statement) {
-			h.set(n.Name, o)
+			h.trace[n.Name] = o
 
 			continue
 		}
@@ -205,22 +197,23 @@ func (h *Trace) attached(l Located) {
 		if _, _, last, ok := objectNameAt(l.Statement, 2); ok && l.Keyword(0) == kwReplace {
 			h.copies(o, asSource(l.Statement, l.Tokens[last].End)) // REPLACE TABLE name …
 		}
-		h.set(n.Name, o)
+		h.trace[n.Name] = o
 	}
 }
 
 // detach records a DETACH: the object is gone, and kept for an ATTACH of its name.
-func (h *Trace) detach(l Located) {
+func (h *historyBuilder) detach(l Located) {
 	for _, n := range Changes(l.Statement) {
-		h.detached[n.Name] = h.Origins[n.Name]
-		h.set(n.Name, nil)
+		h.detached[n.Name] = h.trace[n.Name]
+		h.trace[n.Name] = nil
 	}
 }
 
 // created returns the origin of the object a CREATE c defines: its places as the
 // statement writes them, and for a CREATE … AS the places of the object it copies.
-func (h *Trace) created(l Located, c Create, raw string) *Origin {
-	o := &Origin{Definition: l, Create: c, Full: !createsAs(l.Statement, c), Places: map[string]Written{}}
+func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
+	o := &Origin{Definition: l, Create: c, Full: !createsAs(l.Statement, c), Places: map[string]Written{},
+		CreationSettings: TableSettings(l.Statement)}
 	for _, p := range Places(l.Statement) {
 		if p.Address != "on_cluster" {
 			o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
@@ -237,11 +230,11 @@ func (h *Trace) created(l Located, c Create, raw string) *Origin {
 // copies snapshots the parameterized addresses of src, including those inherited
 // through a chain of copies. A locally written value overrides an inherited address.
 // An unknown source remains unknown; AS SELECT and table functions copy nothing.
-func (h *Trace) copies(o *Origin, src string) {
+func (h *historyBuilder) copies(o *Origin, src string) {
 	if src == "" {
 		return
 	}
-	from := h.Origins[src]
+	from := h.trace[src]
 	if from == nil {
 		o.CopiesUnknown = true
 
@@ -304,10 +297,7 @@ func (o *Origin) remove(l Located, c [2]int) {
 			}
 			name := st.Tokens[e[0]].Value
 			delete(o.Places, "setting."+name)
-			if o.Reset == nil {
-				o.Reset = map[string]bool{}
-			}
-			o.Reset[name] = true
+			o.CreationSettings = slices.DeleteFunc(o.CreationSettings, func(s Setting) bool { return s.Name == name })
 		}
 	case "REMOVE TTL":
 		delete(o.Places, "ttl")
@@ -365,18 +355,18 @@ func asSource(st Statement, after int) string {
 }
 
 // rename moves the objects of RENAME TABLE | DICTIONARY a TO b[, …].
-func (h *Trace) rename(l Located) {
+func (h *historyBuilder) rename(l Located) {
 	for _, p := range renames(l.Statement) {
-		if o := h.Origins[p[0]]; o != nil {
-			h.set(p[0], nil)
+		if o := h.trace[p[0]]; o != nil {
+			h.trace[p[0]] = nil
 			h.moved(p[1], o, l)
 		}
 	}
 }
 
 // moved records that l gave the object o the name (nil: the name is free).
-func (h *Trace) moved(name string, o *Origin, l Located) {
-	h.set(name, o)
+func (h *historyBuilder) moved(name string, o *Origin, l Located) {
+	h.trace[name] = o
 	if o != nil {
 		o.Renamed = true
 		o.Touched = true

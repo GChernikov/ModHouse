@@ -24,7 +24,7 @@ import (
 // dropped or renamed is no problem (schema refresh removes it), a file the install did
 // not run creates nothing. installed are the modules of the install: the files of
 // another one (a module depending on those refreshed) are not expected in it.
-func (e *Engine) proveGraph(ctx context.Context, scripts []sqlfile.Script, trace *sqlfile.Trace,
+func (e *Engine) proveGraph(ctx context.Context, scripts []sqlfile.Script, trace sqlfile.Trace,
 	installed map[string]bool,
 ) (*ddl.Graph, error) {
 	g, err := ddl.ReadGraph(ctx, e.db)
@@ -40,7 +40,7 @@ func (e *Engine) proveGraph(ctx context.Context, scripts []sqlfile.Script, trace
 	cc := e.classesWith(p, g)
 	problems := g.Check(cc.Opaque)
 	for _, name := range slices.Sorted(maps.Keys(files)) {
-		_, gone := trace.Gone[name]
+		gone := trace.Gone(name)
 		ran := slices.ContainsFunc(scripts, func(s sqlfile.Script) bool {
 			return s.Schema && s.Path == files[name].Path
 		})
@@ -151,12 +151,12 @@ func schemaFilesOf(p *Project, modules map[string]bool) map[string]*File {
 
 // markEmpty sets Empty of the refreshable views of g: the server does not keep EMPTY in
 // their DDL, the statement that defined a view last tells, else its file.
-func markEmpty(g *ddl.Graph, files map[string]*File, scripts []sqlfile.Script, trace *sqlfile.Trace) {
+func markEmpty(g *ddl.Graph, files map[string]*File, scripts []sqlfile.Script, trace sqlfile.Trace) {
 	for name, o := range g.Objects {
 		if !o.IsRMV() {
 			continue
 		}
-		if def := trace.Origins[name]; def != nil {
+		if def := trace[name]; def != nil {
 			o.Empty = sqlfile.ScanRefs(def.Definition.Source(scripts)).Empty
 		} else if f := files[name]; f != nil {
 			o.Empty = sqlfile.ScanRefs(string(f.Content)).Empty

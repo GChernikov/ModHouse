@@ -2,6 +2,7 @@ package engine
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/project"
@@ -48,7 +49,7 @@ func TestUnchangedSkipsTouchedObject(t *testing.T) {
 			{Raw: "ALTER TABLE t ADD COLUMN x UInt8"},
 		},
 	} {
-		pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil).Origins}
+		pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil)}
 		m := &Module{Lock: &project.Lock{Objects: map[string]project.LockObject{
 			"t": {DDL: "CREATE TABLE t (id UInt64) ENGINE = Memory"},
 		}}}
@@ -65,7 +66,7 @@ func TestProvenanceProblemLocation(t *testing.T) {
 		{Path: "create.sql", Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"},
 		{Path: "alter.sql", Raw: "ALTER TABLE t MODIFY SETTING parts_to_throw_insert = ${N}"},
 	}
-	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil).Origins}
+	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil)}
 	pv.report("m", "t", pv.writer("t", "setting.parts_to_throw_insert"), "writer")
 	pv.report("m", "t", nil, "definition")
 	pv.hiddenViewArg("m", "t")
@@ -98,5 +99,41 @@ func TestLostBindings(t *testing.T) {
 				t.Fatalf("problems: %+v, want %d", pv.problems, tc.want)
 			}
 		})
+	}
+}
+
+// Once history proves that an object cannot be restored, no fallback SQL is
+// produced and no server facts are needed. Other objects can still be examined.
+func TestHistoryRefusalHasNoOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, sql, object string
+	}{
+		{"copy", "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = ${N}; CREATE TABLE t AS src", "t"},
+		{"stale TTL", "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d TTL d + INTERVAL ${N} DAY; ALTER TABLE t RENAME COLUMN d TO e", "t"},
+		{"missing binding", "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = ${N}", "t"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &Engine{}
+			scripts := []sqlfile.Script{{Path: "migration.sql", Raw: tc.sql}}
+			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+			content, entry, ok := e.historyFile(pv, nil, "m", tc.object, "", "", "")
+			if ok || content != "" || entry != "" || len(pv.problems) != 1 || pv.problems[0].Path != "migration.sql" {
+				t.Fatalf("unexpected result: %q %q %v %+v", content, entry, ok, pv.problems)
+			}
+		})
+	}
+}
+
+// CREATE-only settings can be absent from SHOW CREATE. A RESET must not revive
+// the original setting, even if the name is subsequently modified again.
+func TestKeptCreationSettings(t *testing.T) {
+	const create = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
+	scripts := []sqlfile.Script{{Raw: create + " SETTINGS a = 1, b = 2, c = 3; " +
+		"ALTER TABLE t RESET SETTING a; ALTER TABLE t MODIFY SETTING a = 4"}}
+	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil)}
+	got := pv.kept(pv.origins["t"], create + " SETTINGS b = 20;")
+	if strings.Contains(got, "a =") || !strings.Contains(got, "b = 20") ||
+		!strings.Contains(got, "c = 3") || strings.Count(got, "b =") != 1 {
+		t.Fatalf("restored settings: %s", got)
 	}
 }
