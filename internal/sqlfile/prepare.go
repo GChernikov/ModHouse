@@ -46,10 +46,11 @@ func Prepare(raw string, lookup envsub.Lookup) (string, error) {
 const codeExpansionRefused = "refresh_refused"
 
 var (
-	errExpansionStatements = errcode.New(codeExpansionRefused, "variable substitution changes the number of Up statements")
-	errExpansionKind       = errcode.New(codeExpansionRefused, "variable substitution changes the statement kind")
-	errExpansionPlaces     = errcode.New(codeExpansionRefused, "variable substitution changes DDL parameter addresses")
-	errExpansionDDL        = errcode.New(codeExpansionRefused, "variable substitution changes DDL targets or commands")
+	errExpansionStatements = errcode.New(codeExpansionRefused,
+		"variable substitution changes the number of Up statements")
+	errExpansionKind   = errcode.New(codeExpansionRefused, "variable substitution changes the statement kind")
+	errExpansionPlaces = errcode.New(codeExpansionRefused, "variable substitution changes DDL parameter addresses")
+	errExpansionDDL    = errcode.New(codeExpansionRefused, "variable substitution changes DDL targets or commands")
 )
 
 // CheckRefreshExpansion ensures that lexical history sees the same statement

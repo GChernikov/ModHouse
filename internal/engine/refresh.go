@@ -452,9 +452,12 @@ func (pv *provenance) checkUntouchedEdits(ctx context.Context, p *Project, modul
 			}
 			// Dependencies are not dumped, but equal expanded values can hide
 			// a change of their variable identity just as for refreshed objects.
-			before := len(pv.problems)
-			pv.checkFileBindings(module, name, files[name], source)
-			if len(pv.problems) != before || sqlfile.SameStatements(base, source) {
+			if !maps.EqualFunc(pv.bindings(base), pv.bindings(source), sqlfile.SameStatements) {
+				pv.report(module, name, nil, "schema file changed its placeholder bindings without a migration: "+
+					"write the change in a migration or revert the file")
+				continue
+			}
+			if sqlfile.SameStatements(base, source) {
 				continue
 			}
 			live, err := facts.canonicalDDL(ctx, name)
@@ -537,23 +540,14 @@ func (pv *provenance) ran(sf *File) bool {
 	})
 }
 
-// checkFileBindings verifies the author-side contract once, regardless of how the
-// output file was selected. An untouched base definition must have exactly the
-// same bindings in HEAD. Otherwise a HEAD file not executed as-is protects each
-// of its bindings against loss, but may gain bindings from a migration.
+// checkFileBindings protects the bindings of a HEAD file not executed as-is
+// against loss in the generated output. Untouched BASE/HEAD binding identity
+// was already checked by checkUntouchedEdits, including dependencies.
 func (pv *provenance) checkFileBindings(module, name string, sf *File, content string) {
 	if sf == nil {
 		return
 	}
 	source := string(sf.Content)
-	if pv.fromSchemaFile(name) {
-		base := pv.scripts[pv.origins[name].Definition.Script].Raw
-		if base != source && !maps.EqualFunc(pv.bindings(base), pv.bindings(source), sqlfile.SameStatements) {
-			pv.report(module, name, nil, "schema file changed its placeholder bindings without a migration: "+
-				"write the change in a migration or revert the file")
-			return
-		}
-	}
 	if source == content || !strings.Contains(source, "${") || pv.ran(sf) {
 		return
 	}

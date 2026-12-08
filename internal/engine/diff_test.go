@@ -213,11 +213,22 @@ func TestUnchangedBindingContract(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
-			// The same HEAD file must be checked both when kept and when
-			// regenerated from history because its old lock is stale.
+			// BASE/HEAD identity is checked once, before either output path.
+			p := &project.Project{Modules: []*project.Module{{Name: "m", Schema: []*project.File{
+				{Path: scripts[0].Path, Content: []byte(tc.source)},
+			}}}}
+			facts := &dumpFacts{
+				graph:     &ddl.Graph{Objects: map[string]*ddl.Object{"t": {Name: "t"}}},
+				canonical: map[string]string{"t": prefix + "300"},
+			}
 			for _, output := range []string{tc.source, scripts[0].Raw} {
 				pv.problems = nil
-				pv.checkFileBindings("m", "t", &File{Content: []byte(tc.source)}, output)
+				if err := pv.checkUntouchedEdits(t.Context(), p, []string{"m"}, facts); err != nil {
+					t.Fatal(err)
+				}
+				if len(pv.problems) == 0 {
+					pv.checkFileBindings("m", "t", p.Module("m").Schema[0], output)
+				}
 				if got := len(pv.problems) == 0; got != tc.fileOK {
 					t.Fatalf("file bindings: %v, problems %+v", got, pv.problems)
 				}
