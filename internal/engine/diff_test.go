@@ -154,11 +154,11 @@ func TestHistoryRefusalHasNoOutput(t *testing.T) {
 func TestKeptCreationSettings(t *testing.T) {
 	const create = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
 	scripts := []sqlfile.Script{{Raw: create + " SETTINGS a = 1, b = 2, c = 3; " +
-		"ALTER TABLE t RESET SETTING a; ALTER TABLE t MODIFY SETTING a = 4"}}
+		"ALTER TABLE t RESET SETTING a; ALTER TABLE t MODIFY SETTING a = 4; ALTER TABLE t MODIFY SETTING c = +5"}}
 	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil)}
 	got := pv.kept(pv.origins["t"], create+" SETTINGS b = 20;")
 	if strings.Contains(got, "a =") || !strings.Contains(got, "b = 20") ||
-		!strings.Contains(got, "c = 3") || strings.Count(got, "b =") != 1 {
+		!strings.Contains(got, "c = +5") || strings.Count(got, "b =") != 1 {
 		t.Fatalf("restored settings: %s", got)
 	}
 }

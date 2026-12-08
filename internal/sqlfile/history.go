@@ -46,8 +46,8 @@ type Origin struct {
 	// A literal write keeps its location but no text; a removed place is absent.
 	Places map[string]Written
 	// CreationSettings are settings of the defining CREATE that may still be
-	// restored when the server omits them. RESET SETTING removes them permanently
-	// for this definition; a later MODIFY does not revive its original text.
+	// restored when the server omits them. MODIFY updates their text; RESET SETTING
+	// removes them permanently for this definition.
 	CreationSettings []Setting
 	// StaleTTL is a RENAME COLUMN of a column the TTL of Places names, after the
 	// statement that wrote that TTL: the server rewrites its TTL, the written text does not
@@ -288,24 +288,35 @@ func (h *historyBuilder) alter(o *Origin, l Located, raw string) {
 	}
 	places := Places(l.Statement)
 	for _, c := range Commands(l.Statement) {
-		if l.Keyword(c[0]) == "MODIFY" && l.Keyword(c[0]+1) == "SETTING" {
-			h.settingWrites(o, l, c)
-		}
 		if definesCommand(l.Statement, c[0]) {
 			o.LastAlter = &l
+		}
+		if l.Keyword(c[0]) == "MODIFY" && l.Keyword(c[0]+1) == "SETTING" {
+			h.settingWrites(o, l, raw, c)
+			continue
 		}
 		h.write(o, l, raw, places, c)
 		o.remove(l, c)
 	}
 }
 
-// settingWrites clears previous bindings for every assigned setting, even
-// when the new literal has no parameterizable place. write then restores
-// the bindings of supported values.
-func (h *historyBuilder) settingWrites(o *Origin, l Located, c [2]int) {
+// settingWrites follows assignments in order, even when the value has no
+// parameterizable place. A later literal clears a previous binding.
+func (h *historyBuilder) settingWrites(o *Origin, l Located, raw string, c [2]int) {
 	for _, e := range settingEntries(l.Tokens, c[0]+2, c[1]) {
+		p, ok := settingPlace(l.Tokens, e)
+		value := ""
+		if ok {
+			value = raw[p.Off:p.End]
+		}
+		h.writePlace(o, p.Address, value, l)
+		// If the server omits this setting, do not restore its old CREATE value.
 		name := l.Tokens[e[0]].Value
-		o.Places["setting."+name] = Written{At: l}
+		for i := range o.CreationSettings {
+			if o.CreationSettings[i].Name == name {
+				o.CreationSettings[i].Text = raw[l.Tokens[e[0]].Off:l.Tokens[e[1]-1].End]
+			}
+		}
 	}
 }
 

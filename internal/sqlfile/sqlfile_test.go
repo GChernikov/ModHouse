@@ -467,6 +467,17 @@ func TestHistoryComplexSettingOverwrite(t *testing.T) {
 	}
 }
 
+func TestHistorySettingWriteOrder(t *testing.T) {
+	o := history([]Script{
+		{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}"},
+		{Raw: "ALTER TABLE t MODIFY SETTING a = ${M}, a = disk(type = 's3')"},
+	})["t"]
+	if len(o.Placeholders()) != 0 || len(o.CreationSettings) != 1 ||
+		o.CreationSettings[0].Text != "a = disk(type = 's3')" {
+		t.Fatalf("last assignment lost: %+v", o)
+	}
+}
+
 func TestHistoryNumericSettingOverwrite(t *testing.T) {
 	for _, value := range []string{"+300", "-1", "3e+2", "1e-3", ".5", "-.5"} {
 		t.Run(value, func(t *testing.T) {

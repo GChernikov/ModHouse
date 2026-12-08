@@ -144,19 +144,20 @@ func enginePlaces(toks []Token, from, to int) []Place {
 func settingPlaces(toks []Token, from, to int) []Place {
 	var out []Place
 	for _, e := range settingEntries(toks, from, to) {
-		off, end, ok := valueRange(toks, e[0]+2, e[1])
-		if !ok && settingNumber(toks[e[0]+2:e[1]]) {
-			off, end, ok = toks[e[0]+2].Off, toks[e[1]-1].End, true
-		}
-		if !ok && e[1]-e[0] == 3 && toks[e[0]+2].Kind == Word { // a word: true, false
-			off, end, ok = toks[e[0]+2].Off, toks[e[0]+2].End, true
-		}
-		if ok {
-			out = append(out, Place{Address: "setting." + toks[e[0]].Value, Off: off, End: end})
+		if p, ok := settingPlace(toks, e); ok {
+			out = append(out, p)
 		}
 	}
 
 	return out
+}
+
+func settingPlace(toks []Token, e [2]int) (Place, bool) {
+	off, end, ok := valueRange(toks, e[0]+2, e[1])
+	if !ok && (settingNumber(toks[e[0]+2:e[1]]) || e[1]-e[0] == 3 && toks[e[0]+2].Kind == Word) {
+		off, end, ok = toks[e[0]+2].Off, toks[e[1]-1].End, true
+	}
+	return Place{Address: "setting." + toks[e[0]].Value, Off: off, End: end}, ok
 }
 
 // settingEntries finds assignments independently of the value's syntax.
