@@ -254,7 +254,7 @@ func TestCreationOnlyBindingContract(t *testing.T) {
 	scripts := []sqlfile.Script{{Raw: prefix + setting + "${N}"}}
 	pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
 	o := pv.origins["t"]
-	if got := pv.bindHistoryLock("m", "t", prefix, o, o.Placeholders()); got != prefix {
+	if got := pv.bindHistoryLock("m", "t", prefix, o); got != prefix {
 		t.Fatalf("CREATE-only setting should be absent from the lock: %q, %+v", got, pv.problems)
 	}
 	if got := pv.kept(o, prefix); got != prefix+setting+"${N}" {
@@ -269,12 +269,12 @@ func TestCreationOnlyBindingContract(t *testing.T) {
 		t.Fatalf("missing file binding was accepted: %+v", pv.problems)
 	}
 	// A setting actually shown by the server must remain in the lock.
-	if got := pv.bindHistoryLock("m", "t", prefix+setting+"1", o, o.Placeholders()); got != prefix+setting+"${N}" {
+	if got := pv.bindHistoryLock("m", "t", prefix+setting+"1", o); got != prefix+setting+"${N}" {
 		t.Fatalf("visible binding lost: %q", got)
 	}
 	scripts[0].Raw = prefix + " SETTINGS parts_to_throw_insert = ${N}"
 	o = sqlfile.History(scripts, e.isVar)["t"]
-	if got := pv.bindHistoryLock("m", "t", prefix, o, o.Placeholders()); got != "" {
+	if got := pv.bindHistoryLock("m", "t", prefix, o); got != "" {
 		t.Fatalf("missing storage setting was accepted: %q", got)
 	}
 }
