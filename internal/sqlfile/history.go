@@ -368,7 +368,7 @@ func asSource(st Statement, after int) Name {
 		if db, name, last, ok := objectNameAt(st, i+1); ok &&
 			(last+1 >= len(st.Tokens) || !st.Tokens[last+1].Is("(")) &&
 			!strings.EqualFold(name, "SELECT") && !strings.EqualFold(name, "WITH") {
-			if st.Keyword(0) == kwCreate && st.Keyword(last+1) == "ENGINE" {
+			if EngineOf(st) != "" {
 				return Name{}
 			}
 			return Name{Database: db, Name: name}
