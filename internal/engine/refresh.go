@@ -71,6 +71,12 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
+	if err := pv.checkHiddenEdits(ctx, p, installedNames, facts); err != nil {
+		return nil, err
+	}
+	if len(pv.problems) > 0 {
+		return nil, &ProvenanceError{Problems: pv.problems}
+	}
 	out := make([]*Dump, 0, len(modules))
 	for _, name := range modules {
 		d, err := head.dump(ctx, p, facts, name, runOptions{}, pv)
@@ -373,6 +379,34 @@ func (pv *provenance) fromSchemaFile(name string) bool {
 	o := pv.origins[name]
 
 	return o != nil && o.Full && !o.Touched && pv.scripts[o.Definition.Script].Schema
+}
+
+// checkHiddenEdits checks untouched source files, including dependency modules.
+// When canonical DDL masks a value, the scratch comparison cannot establish that
+// a changed file has the same semantics. Compare the original statements instead.
+func (pv *provenance) checkHiddenEdits(ctx context.Context, p *Project, modules []string, facts *dumpFacts) error {
+	for _, module := range modules {
+		files := schemaObjects(p.Module(module))
+		for _, name := range slices.Sorted(maps.Keys(files)) {
+			if !pv.fromSchemaFile(name) || facts.graph.Objects[name] == nil {
+				continue
+			}
+			base := pv.scripts[pv.origins[name].Definition.Script].Raw
+			source := string(files[name].Content)
+			if base == source || sqlfile.SameStatements(base, source) {
+				continue
+			}
+			live, err := facts.canonicalDDL(ctx, name)
+			if err != nil {
+				return err
+			}
+			if hiddenLiteral(live) {
+				pv.report(module, name, nil, "schema file with values hidden by canonical DDL changed without a migration: "+
+					"write the change in a migration or revert the file")
+			}
+		}
+	}
+	return nil
 }
 
 // touched reports whether a migration of the history touched the object: it is not as a
