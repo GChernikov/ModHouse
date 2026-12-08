@@ -112,6 +112,12 @@ func TestRefreshParams(t *testing.T) {
 			want: []string{"= 300"}, unwanted: []string{"${N}"},
 		},
 		{
+			name:      "alter setting: a placeholder to a signed literal",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "ALTER TABLE t@on MODIFY SETTING parts_to_throw_insert = +300", object: "t",
+			want: []string{"= 300"}, unwanted: []string{"${N}"},
+		},
+		{
 			name: "alter setting: reset", schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
 			migration: "ALTER TABLE t@on RESET SETTING parts_to_throw_insert", object: "t",
 			unwanted: []string{"${N}", "parts_to_throw_insert"},

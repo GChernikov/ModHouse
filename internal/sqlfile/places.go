@@ -140,7 +140,7 @@ func enginePlaces(toks []Token, from, to int) []Place {
 }
 
 // settingPlaces returns the entries `name = value` of a list of settings in
-// toks[from:to] whose value is one literal (also a word: true, false) or one placeholder.
+// toks[from:to] whose value is one literal (including signed numbers) or one placeholder.
 func settingPlaces(toks []Token, from, to int) []Place {
 	var out []Place
 	for _, e := range split(toks, from, to) {
@@ -148,6 +148,9 @@ func settingPlaces(toks []Token, from, to int) []Place {
 			continue
 		}
 		off, end, ok := valueRange(toks, e[0]+2, e[1])
+		if !ok && settingNumber(toks[e[0]+2:e[1]]) {
+			off, end, ok = toks[e[0]+2].Off, toks[e[1]-1].End, true
+		}
 		if !ok && e[1]-e[0] == 3 && toks[e[0]+2].Kind == Word { // a word: true, false
 			off, end, ok = toks[e[0]+2].Off, toks[e[0]+2].End, true
 		}
@@ -157,6 +160,23 @@ func settingPlaces(toks []Token, from, to int) []Place {
 	}
 
 	return out
+}
+
+// settingNumber recognizes numeric literal spellings split by our lexer:
+// +300, -1, 1e+3, 1e-3, .5. The server validates their syntax and range.
+func settingNumber(toks []Token) bool {
+	if len(toks) > 0 && (toks[0].Is("+") || toks[0].Is("-")) {
+		toks = toks[1:]
+	}
+	if len(toks) == 2 && toks[0].Is(".") && toks[1].Kind == Number {
+		return true
+	}
+	if len(toks) == 1 {
+		return toks[0].Kind == Number
+	}
+	return len(toks) == 3 && toks[0].Kind == Number &&
+		strings.HasSuffix(strings.ToLower(toks[0].Text), "e") &&
+		(toks[1].Is("+") || toks[1].Is("-")) && toks[2].Kind == Number
 }
 
 // sourceSpec reads the type and top-level scalar entries of a dictionary SOURCE.

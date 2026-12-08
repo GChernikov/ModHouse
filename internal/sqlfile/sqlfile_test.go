@@ -448,6 +448,20 @@ func TestHistoryPlaces(t *testing.T) {
 	}
 }
 
+func TestHistoryNumericSettingOverwrite(t *testing.T) {
+	for _, value := range []string{"+300", "-1", "3e+2", "1e-3", ".5", "-.5"} {
+		t.Run(value, func(t *testing.T) {
+			o := history([]Script{
+				{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}"},
+				{Raw: "ALTER TABLE t MODIFY SETTING a = " + value},
+			})["t"]
+			if w := o.Places["setting.a"]; w.Text != "" || w.At.Script != 1 {
+				t.Fatalf("literal %s did not override binding: %+v", value, w)
+			}
+		})
+	}
+}
+
 func TestNameEdit(t *testing.T) {
 	for _, c := range []struct{ in, name, want string }{
 		{
