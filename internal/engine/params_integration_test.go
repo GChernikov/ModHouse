@@ -217,6 +217,18 @@ func TestRefreshParams(t *testing.T) {
 			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t", object: "t2", refused: true,
 		},
 		{
+			name:      "create as with explicit engine and a setting equal to the source variable",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t ENGINE = MergeTree ORDER BY id" + setting("300"),
+			object:    "t2", want: []string{"= 300"}, unwanted: []string{"${N}"},
+		},
+		{
+			name:      "create as with explicit engine and no inherited ttl",
+			schema:    map[string]string{"t": ttlTable("${N}")},
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t ENGINE = MergeTree ORDER BY id",
+			object:    "t2", unwanted: []string{"${N}", "TTL"},
+		},
+		{
 			name:      "create as through a copy of a table with a placeholder",
 			schema:    map[string]string{"t": tbl("t", "", setting("300")), "peer": tbl("peer", "", setting("${N}"))},
 			migration: "CREATE TABLE IF NOT EXISTS mid@on AS peer;\nDROP TABLE IF EXISTS t@on SYNC;\nCREATE TABLE IF NOT EXISTS t@on AS mid",
