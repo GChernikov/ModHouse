@@ -100,8 +100,8 @@ type Trace struct {
 	// Origins are the origins of the objects that exist at the end, by name.
 	Origins map[string]*Origin
 	// Gone are the names a statement dropped, detached or renamed away and nothing
-	// created again, with that statement.
-	Gone map[string]Located
+	// created again.
+	Gone map[string]struct{}
 	// detached are the origins of the objects DETACH removed, by name: an ATTACH of the
 	// name without a definition brings the object back as it was.
 	detached map[string]*Origin
@@ -122,7 +122,7 @@ func History(scripts []Script, isVar func(envsub.Placeholder) bool) *Trace {
 	if isVar == nil {
 		isVar = func(envsub.Placeholder) bool { return true }
 	}
-	h := &Trace{Origins: map[string]*Origin{}, Gone: map[string]Located{}, detached: map[string]*Origin{},
+	h := &Trace{Origins: map[string]*Origin{}, Gone: map[string]struct{}{}, detached: map[string]*Origin{},
 		scripts: scripts, isVar: isVar}
 	for i, sc := range scripts {
 		for _, st := range Statements(sc.Raw) {
@@ -132,7 +132,7 @@ func History(scripts []Script, isVar func(envsub.Placeholder) bool) *Trace {
 		}
 	}
 
-	h.scripts, h.isVar = nil, nil
+	h.scripts, h.isVar, h.detached = nil, nil, nil
 	return h
 }
 
@@ -144,11 +144,11 @@ func (h *Trace) rememberPlaceholder(o *Origin, l Located) {
 	}
 }
 
-// set makes name the object of origin o (nil: no object, l removed it).
-func (h *Trace) set(name string, o *Origin, l Located) {
+// set makes name the object of origin o (nil: no object).
+func (h *Trace) set(name string, o *Origin) {
 	if o == nil {
 		delete(h.Origins, name)
-		h.Gone[name] = l
+		h.Gone[name] = struct{}{}
 
 		return
 	}
@@ -161,14 +161,14 @@ func (h *Trace) statement(l Located, raw string) {
 	switch st.Keyword(0) {
 	case kwCreate:
 		if c, ok := ParseCreate(st); ok && (!c.IfNotExists || c.OrReplace || h.Origins[c.Name] == nil) {
-			h.set(c.Name, h.created(l, c, raw), l)
+			h.set(c.Name, h.created(l, c, raw))
 		}
 	case kwReplace, kwAttach:
 		h.attached(l)
 	case kwDrop:
 		if d, ok := ParseDrop(st); ok {
 			for _, n := range d.Names {
-				h.set(n.Name, nil, l)
+				h.set(n.Name, nil)
 			}
 		}
 	case kwDetach:
@@ -182,13 +182,10 @@ func (h *Trace) statement(l Located, raw string) {
 			h.moved(b, oa, l)
 		}
 	case kwAlter:
-		if name, defines, ok := alterOf(st); ok && h.Origins[name] != nil {
+		if name, _, ok := alterHeader(st); ok && h.Origins[name] != nil {
 			o := h.Origins[name]
 			o.Touched = true
 			h.rememberPlaceholder(o, l)
-			if defines {
-				o.LastAlter = &l
-			}
 			o.alter(l, raw)
 		}
 	}
@@ -199,7 +196,7 @@ func (h *Trace) statement(l Located, raw string) {
 func (h *Trace) attached(l Located) {
 	for _, n := range Changes(l.Statement) {
 		if o := h.detached[n.Name]; o != nil && l.Keyword(0) == kwAttach && !defines(l.Statement) {
-			h.set(n.Name, o, l)
+			h.set(n.Name, o)
 
 			continue
 		}
@@ -208,7 +205,7 @@ func (h *Trace) attached(l Located) {
 		if _, _, last, ok := objectNameAt(l.Statement, 2); ok && l.Keyword(0) == kwReplace {
 			h.copies(o, asSource(l.Statement, l.Tokens[last].End)) // REPLACE TABLE name …
 		}
-		h.set(n.Name, o, l)
+		h.set(n.Name, o)
 	}
 }
 
@@ -216,7 +213,7 @@ func (h *Trace) attached(l Located) {
 func (h *Trace) detach(l Located) {
 	for _, n := range Changes(l.Statement) {
 		h.detached[n.Name] = h.Origins[n.Name]
-		h.set(n.Name, nil, l)
+		h.set(n.Name, nil)
 	}
 }
 
@@ -266,13 +263,17 @@ func (h *Trace) copies(o *Origin, src string) {
 
 // alter records what the commands of an ALTER TABLE write at the places of o: MODIFY
 // SETTING and MODIFY TTL their values, RESET SETTING and REMOVE TTL the absence; a RENAME
-// COLUMN of a column its TTL names makes that TTL stale.
+// COLUMN of a column its TTL names makes that TTL stale. The same traversal records
+// whether the ALTER changed the definition (rather than only data).
 func (o *Origin) alter(l Located, raw string) {
 	if o.Places == nil {
 		o.Places = map[string]Written{}
 	}
 	places := Places(l.Statement)
 	for _, c := range Commands(l.Statement) {
+		if definesCommand(l.Statement, c[0]) {
+			o.LastAlter = &l
+		}
 		o.write(l, raw, places, c)
 		o.remove(l, c)
 	}
@@ -367,7 +368,7 @@ func asSource(st Statement, after int) string {
 func (h *Trace) rename(l Located) {
 	for _, p := range renames(l.Statement) {
 		if o := h.Origins[p[0]]; o != nil {
-			h.set(p[0], nil, l)
+			h.set(p[0], nil)
 			h.moved(p[1], o, l)
 		}
 	}
@@ -375,7 +376,7 @@ func (h *Trace) rename(l Located) {
 
 // moved records that l gave the object o the name (nil: the name is free).
 func (h *Trace) moved(name string, o *Origin, l Located) {
-	h.set(name, o, l)
+	h.set(name, o)
 	if o != nil {
 		o.Renamed = true
 		o.Touched = true
@@ -424,22 +425,6 @@ func exchange(st Statement)(string,string,bool){
  names:=namePairs(st)
  if len(names)<2{return "","",false}
  return names[0].Name,names[1].Name,true
-}
-
-// alterOf returns the object of ALTER TABLE [IF EXISTS] [db.]name and whether one of its
-// commands changes the definition: any command but a mutation (DELETE, UPDATE) or an
-// operation on parts and partitions, whose data changes and definition does not.
-func alterOf(st Statement) (string, bool, bool) {
-	name, _, ok := alterHeader(st)
-	if !ok {
-		return "", false, false
-	}
-	defines := false
-	for _, cmd := range Commands(st) {
-		defines = defines || definesCommand(st, cmd[0])
-	}
-
-	return name, defines, true
 }
 
 // dataCommands are the first words of the ALTER commands that leave the definition

@@ -63,11 +63,18 @@ func NewCanonicalizer(ctx context.Context, c, formatter Conn) (*Canonicalizer, e
 	if err != nil {
 		return nil, err
 	}
+	if formatter == nil {
+		formatter = c
+	}
+
+	return CanonicalizerForTables(formatter, db, tables), nil
+}
+
+// CanonicalizerForTables uses an already collected catalog of the database. The
+// formatter is the connection on which DDL will be formatted.
+func CanonicalizerForTables(formatter Conn, db string, tables []Table) *Canonicalizer {
 	k := &Canonicalizer{
 		Conn: formatter, DB: db, Objects: make(map[string]bool, len(tables)), Parameterized: make(map[string]bool),
-	}
-	if k.Conn == nil {
-		k.Conn = c
 	}
 	for _, t := range tables {
 		k.Objects[t.Name] = true
@@ -76,7 +83,7 @@ func NewCanonicalizer(ctx context.Context, c, formatter Conn) (*Canonicalizer, e
 		}
 	}
 
-	return k, nil
+	return k
 }
 
 // Canonical returns the canonical DDL of ddl: formatted on one line, normalised, and

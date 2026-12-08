@@ -66,11 +66,10 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	pv := &provenance{
 		e: head, scripts: scripts, origins: trace.Origins,
 	}
-	facts, err := head.dumpFacts(ctx)
+	facts, err := head.dumpFacts(ctx, proven)
 	if err != nil {
 		return nil, err
 	}
-	facts.graph.Confirm(proven)
 	dumpOpts := runOptions{owners: owners}
 	out := make([]*Dump, 0, len(modules))
 	for _, name := range modules {
@@ -80,7 +79,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		}
 		out = append(out, d)
 		// The version that wrote the entries: kept when every entry is kept.
-		if m := p.Module(d.Module); len(d.changed) == 0 && m.Lock != nil {
+		if m := p.Module(d.Module); m.Lock != nil && !slices.ContainsFunc(d.Files, func(f DumpFile) bool { return !f.Verbatim }) {
 			d.Lock.ServerVersion = m.Lock.ServerVersion
 		}
 	}
@@ -403,22 +402,35 @@ func (pv *provenance) ran(sf *File) bool {
 // silently. A file the history ran is accounted for by it: a statement after it wrote
 // the place.
 func (pv *provenance) lost(module, name string, sf *File, content string) {
-	if sf == nil || pv.ran(sf) {
+	if sf == nil {
 		return
 	}
-	sts := sqlfile.Statements(string(sf.Content))
+	source := string(sf.Content)
+	// An identical file cannot lose a binding. A file without placeholder syntax
+	// cannot have one. Neither needs a scan of the install history or SQL.
+	if source == content || !strings.Contains(source, "${") || pv.ran(sf) {
+		return
+	}
+	sts := sqlfile.Statements(source)
 	if len(sts) == 0 {
 		return
 	}
-	written := make(map[string]string)
-	if cs := sqlfile.Statements(content); len(cs) > 0 {
-		for _, p := range sqlfile.Places(cs[0]) {
-			written[p.Address] = content[p.Off:p.End]
-		}
-	}
+	var written map[string]string
 	for _, p := range sqlfile.Places(sts[0]) {
-		text := string(sf.Content[p.Off:p.End])
-		if !slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) || written[p.Address] == text {
+		text := source[p.Off:p.End]
+		if !slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) {
+			continue
+		}
+		// Read the output only if the original has a binding to check.
+		if written == nil {
+			written = make(map[string]string)
+			if cs := sqlfile.Statements(content); len(cs) > 0 {
+				for _, place := range sqlfile.Places(cs[0]) {
+					written[place.Address] = content[place.Off:place.End]
+				}
+			}
+		}
+		if written[p.Address] == text {
 			continue
 		}
 		pv.report(module, name, pv.writer(name, p.Address),

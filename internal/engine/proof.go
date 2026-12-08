@@ -54,8 +54,14 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump) er
 			}
 		}
 	}
+	var history map[string]string
 	err = e.installWritten(ctx, p, dumps, func(written *sql.DB) error {
-		diff, err := Diff(ctx, e.db, written)
+		var err error
+		history, err = canonicalDDL(ctx, e.db, e.db, DefaultStateTables())
+		if err != nil {
+			return fmt.Errorf("source: %w", err)
+		}
+		diff, err := diffFrom(ctx, e.db, written, history)
 		if err != nil {
 			return err
 		}
@@ -67,21 +73,25 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump) er
 		return err
 	}
 	for _, d := range dumps {
-		for _, name := range slices.Sorted(maps.Keys(d.changed)) {
+		// Preserve the diagnostic order by object name, independent of file paths.
+		files := slices.SortedFunc(slices.Values(d.Files), func(a, b DumpFile) int {
+			return cmp.Compare(a.Object, b.Object)
+		})
+		for _, f := range files {
+			if f.Verbatim {
+				continue
+			}
+			name := f.Object
 			obj := d.Module + "/" + name
 			entry, err := e.lockDDL(ctx, k, d.Lock.Objects[name].DDL)
 			if err != nil {
 				return fmt.Errorf("schema.lock of %s: %w", obj, err)
 			}
-			raw, err := ddl.ShowCreate(ctx, e.db, name)
-			if err != nil {
-				return err
+			live, ok := history[name]
+			if !ok {
+				return fmt.Errorf("schema.lock of %s: object missing from the history database", obj)
 			}
-			history, err := k.Canonical(ctx, raw)
-			if err != nil {
-				return fmt.Errorf("%s: %w", obj, err)
-			}
-			if diff, err := compareDDL(ctx, k, obj+" (schema.lock)", history, entry); err != nil {
+			if diff, err := compareDDL(ctx, k, obj+" (schema.lock)", live, entry); err != nil {
 				return err
 			} else if diff != nil {
 				rep.Diffs = append(rep.Diffs, *diff)
