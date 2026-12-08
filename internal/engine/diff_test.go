@@ -245,3 +245,27 @@ func TestGeneratedBindingContract(t *testing.T) {
 		})
 	}
 }
+
+// A missing origin alone is not evidence of lost parameterization. A known
+// binding in an incomplete definition still prevents unsafe reconstruction.
+func TestIncompleteImportPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name, sql string
+		want      bool
+	}{
+		{"attach", "ATTACH TABLE t", true},
+		{"external copy", "CREATE TABLE t AS external.src", true},
+		{"unknown local source", "CREATE TABLE t AS src", true},
+		{"known binding", "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}; CREATE TABLE t AS src", false},
+		{"new binding", "ATTACH TABLE t; ALTER TABLE t MODIFY SETTING a = ${N}", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &Engine{}
+			scripts := []sqlfile.Script{{Raw: tc.sql}}
+			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+			if got := pv.checkIncomplete("m", "t", pv.origins["t"]); got != tc.want {
+				t.Fatalf("accepted %v, want %v: %+v", got, tc.want, pv.problems)
+			}
+		})
+	}
+}

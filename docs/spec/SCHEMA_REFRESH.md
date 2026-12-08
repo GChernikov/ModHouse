@@ -217,14 +217,20 @@ server. No value is compared: the values of the test server may be empty, equal 
 other or to another literal, or normalised by the server (`0.950` shown `0.95`), and a
 password the server hides comes back from the statement that wrote it.
 
+**Importing an unknown origin.** A copy of an external or otherwise untracked source,
+or an attachment without a known detached definition, is imported from its actual
+server DDL. ModHouse does not infer variables from values in metadata it did not
+parameterize. Known local bindings are not inherited from a different database with
+the same object name. Known author bindings and hidden values remain subject to the
+checks below. The normal scratch install and equivalence proofs still apply.
+
 **Refused** (exit 2, `refresh_refused`, naming the object and the file and line of the
 statement; what to do: [If schema refresh refuses](../guides/MIGRATION_PLAYBOOK.md#if-schema-refresh-refuses)):
 
 - a placeholder in an object defined without a full definition (`CREATE … AS`,
   `REPLACE TABLE`, `ATTACH` with a definition); a copy (`CREATE … AS other`, `REPLACE
-  TABLE … AS other`) of an object with placeholders, also through another copy, or of an
-  object the history does not define (including a qualified external source), or an
-  attachment of unknown origin: the values cannot be traced back to their placeholders;
+  TABLE … AS other`) of an object with known placeholders, also through another copy:
+  the values cannot safely be traced back to their placeholders in the copied definition;
 - a placeholder of the file in `schema/` that the file refresh writes does not hold at
   its place, whatever wrote the file (a statement, the server, a copy), when the scratch
   install did not run that file as it is: the base has no `schema.lock` of the module

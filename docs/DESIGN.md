@@ -574,8 +574,8 @@ placeholder):
   silently when values were equal (research of 2026-12, 16 of 32 cases). **Refused**
   (the object, the file and the line of the statement): a placeholder in a definition
   that is no full `CREATE` (`CREATE … AS`, `REPLACE TABLE`, `ATTACH`); a copy (`CREATE
-  … AS`, `REPLACE TABLE … AS`) of an object with placeholders, also through a chain of
-  copies, or of an unknown/external source; an attachment of unknown origin; a
+  … AS`, `REPLACE TABLE … AS`) of an object with known placeholders, also through a chain of
+  copies; a
   placeholder of a file in `schema/` that the written file does not hold, when the
   scratch install did not run that file as it is (a base without `schema.lock` after a
   takeover, a file edited after the base): checked on the written file whatever wrote it
@@ -583,7 +583,9 @@ placeholder):
   placeholder to that the DDL of the server does not show (another number of engine
   arguments); a `RENAME COLUMN` of a column the TTL with a placeholder names, unless a
   `MODIFY TTL` writes it again after; a file that would hold a value the server hides
-  that no placeholder replaces (`'[HIDDEN]'`).
+  that no placeholder replaces (`'[HIDDEN]'`). An unknown attachment or an external or
+  untracked copy is instead imported from the server as concrete DDL: no variables
+  are invented, and the existing checks still protect known author bindings.
 
   Rejected: the second install with sentinel values of H5 (`__modhouse_<NAME>_end__`):
   a dictionary could not load at `CREATE` with a sentinel password, a sentinel outside a

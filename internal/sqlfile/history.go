@@ -53,9 +53,6 @@ type Origin struct {
 	// It is historical evidence for refusing the incomplete definition, even if a
 	// later ALTER replaces them. The current bindings themselves are in Places.
 	CopiedPlaceholders bool
-	// CopiesUnknown is set for an attachment of unknown origin, a copy of an
-	// unknown or external source, or a copy of such an object.
-	CopiesUnknown bool
 	// StaleTTL is a RENAME COLUMN of a column the TTL of Places names, after the
 	// statement that wrote that TTL: the server rewrites its TTL, the written text does not
 	// follow.
@@ -200,9 +197,6 @@ func (h *historyBuilder) attached(l Located) {
 		}
 		o := &Origin{Definition: l}
 		h.rememberPlaceholder(o, l)
-		if l.Keyword(0) == kwAttach && !defines(l.Statement) {
-			o.CopiesUnknown = true
-		}
 		if _, _, last, ok := objectNameAt(l.Statement, 2); ok && l.Keyword(0) == kwReplace {
 			h.copies(o, asSource(l.Statement, l.Tokens[last].End)) // REPLACE TABLE name …
 		}
@@ -241,7 +235,8 @@ func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
 
 // copies snapshots the parameterized addresses of src, including those inherited
 // through a chain of copies. A locally written value overrides an inherited address.
-// An unknown source remains unknown; AS SELECT and table functions copy nothing.
+// A source outside this history contributes no known bindings: import its actual
+// server definition. AS SELECT and table functions copy no bindings.
 func (h *historyBuilder) copies(o *Origin, src Name) {
 	if src.Name == "" {
 		return
@@ -252,14 +247,11 @@ func (h *historyBuilder) copies(o *Origin, src Name) {
 	if src.Database != "" {
 		vars := envsub.Scan(src.Database)
 		if len(vars) != 1 || !vars[0].Valid || vars[0].Text() != src.Database || h.isVar(vars[0]) {
-			o.CopiesUnknown = true
 			return
 		}
 	}
 	from := h.trace[src.Name]
 	if from == nil {
-		o.CopiesUnknown = true
-
 		return
 	}
 	for address, w := range from.Places {
@@ -272,7 +264,6 @@ func (h *historyBuilder) copies(o *Origin, src Name) {
 		o.Places[address] = w
 		o.CopiedPlaceholders = true
 	}
-	o.CopiesUnknown = from.CopiesUnknown
 }
 
 // alter records what the commands of an ALTER TABLE write at the places of o: MODIFY

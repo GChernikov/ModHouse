@@ -608,8 +608,8 @@ func TestKeep(t *testing.T) {
 }
 
 // TestHistoryCopies: a copy inherits the places of what it copies, through a chain of
-// copies and REPLACE TABLE … AS; a copy of an object the history does not define, or of
-// such a copy, copies an unknown source.
+// copies and REPLACE TABLE … AS. Sources outside the history contribute no
+// known bindings.
 func TestHistoryCopies(t *testing.T) {
 	h := history([]Script{
 		{Path: "schema/peer.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS peer (id UInt64) ENGINE = MergeTree " +
@@ -618,12 +618,14 @@ func TestHistoryCopies(t *testing.T) {
 			"CREATE TABLE u AS outside;\nCREATE TABLE v AS u;\nCREATE TABLE w AS SELECT 1 AS id"},
 	})
 	for _, name := range []string{"mid", "t", "r"} {
-		if !h[name].CopiedPlaceholders || h[name].Placeholders()["setting.a"] == "" || h[name].CopiesUnknown {
-			t.Errorf("%s copies %+v (unknown %v)", name, h[name].CopiedPlaceholders, h[name].CopiesUnknown)
+		if !h[name].CopiedPlaceholders || h[name].Placeholders()["setting.a"] == "" {
+			t.Errorf("%s copies %+v", name, h[name].Placeholders())
 		}
 	}
-	if !h["u"].CopiesUnknown || !h["v"].CopiesUnknown || h["w"].CopiesUnknown || h["w"].CopiedPlaceholders {
-		t.Errorf("unknown sources: u %v, v %v, w %v", h["u"].CopiesUnknown, h["v"].CopiesUnknown, h["w"].CopiesUnknown)
+	for _, name := range []string{"u", "v", "w"} {
+		if h[name].CopiedPlaceholders || len(h[name].Placeholders()) != 0 {
+			t.Errorf("%s: invented bindings %+v", name, h[name].Placeholders())
+		}
 	}
 }
 
@@ -709,10 +711,10 @@ func TestTraceStates(t *testing.T) {
 	}
 }
 
-// A qualified external table must not alias a tracked local table; unknown
-// attachment metadata must also remain unknown through a chain of copies.
+// A qualified external table must not inherit the bindings of a local namesake.
+// Unknown attachments and their copies contribute no bindings.
 func TestHistoryUnknownSources(t *testing.T) {
-	scripts := []Script{{Raw: "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id; " +
+	scripts := []Script{{Raw: "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}; " +
 		"CREATE TABLE external_copy AS external.src; " +
 		"CREATE TABLE indirect AS external_copy; " +
 		"CREATE TABLE local_copy AS ${DB}.src; " +
@@ -720,11 +722,11 @@ func TestHistoryUnknownSources(t *testing.T) {
 		"ATTACH TABLE attached; CREATE TABLE attached_copy AS attached"}}
 	h := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" })
 	for _, name := range []string{"external_copy", "indirect", "src", "attached", "attached_copy"} {
-		if !h[name].CopiesUnknown {
-			t.Errorf("%s: expected unknown origin", name)
+		if h[name].CopiedPlaceholders || len(h[name].Placeholders()) != 0 {
+			t.Errorf("%s: invented bindings %+v", name, h[name].Placeholders())
 		}
 	}
-	if h["local_copy"].CopiesUnknown {
+	if !h["local_copy"].CopiedPlaceholders || h["local_copy"].Placeholders()["setting.a"] != "${N}" {
 		t.Fatal("project database variable must resolve to the local source")
 	}
 }
@@ -735,10 +737,10 @@ func TestHistoryDetachedOriginLifecycle(t *testing.T) {
 	h := history([]Script{{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}; " +
 		"DETACH TABLE t; ATTACH TABLE t; CREATE TABLE before_drop AS t; " +
 		"DROP TABLE t; ATTACH TABLE t; CREATE TABLE after_drop AS t"}})
-	if !h["before_drop"].CopiedPlaceholders || h["before_drop"].CopiesUnknown {
+	if !h["before_drop"].CopiedPlaceholders || h["before_drop"].Placeholders()["setting.a"] != "${N}" {
 		t.Fatal("known detached definition must preserve its binding")
 	}
-	if !h["after_drop"].CopiesUnknown || len(h["after_drop"].Placeholders()) != 0 {
+	if h["after_drop"].CopiedPlaceholders || len(h["after_drop"].Placeholders()) != 0 {
 		t.Fatal("attachment must not resurrect a stale definition")
 	}
 }
