@@ -1,13 +1,37 @@
 package engine
 
 import (
+	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
+
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
+
+func TestVanishedReplacement(t *testing.T) {
+	const name = "_tmp_replace_4a63128a04297a6b_iaykreng454a637c"
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name, fmt.Errorf("show create: %w", &clickhouse.Exception{Code: 390}), true},
+		{name, &clickhouse.Exception{Code: 60}, true},
+		{name, &clickhouse.Exception{Code: 497}, false},
+		{"orders", &clickhouse.Exception{Code: 390}, false},
+		{"_tmp_replace_orders", &clickhouse.Exception{Code: 60}, false},
+		{name, errors.New("connection lost"), false},
+	} {
+		if got := vanishedReplacement(tc.name, tc.err); got != tc.want {
+			t.Errorf("%s: %v: got %v, want %v", tc.name, tc.err, got, tc.want)
+		}
+	}
+}
 
 // TestDiffFires: a view of both databases that fires on other tables differs, in any
 // order of the tables; a view of one database only is left to OnlySource / OnlyTarget.
