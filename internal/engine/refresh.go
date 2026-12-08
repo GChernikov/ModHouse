@@ -445,31 +445,35 @@ func (pv *provenance) checkUntouchedEdits(ctx context.Context, p *Project, modul
 			if !pv.fromSchemaFile(name) || facts.graph.Objects[name] == nil {
 				continue
 			}
-			base := pv.scripts[pv.origins[name].Definition.Script].Raw
-			source := string(files[name].Content)
-			if base == source {
-				continue
-			}
-			// Dependencies are not dumped, but equal expanded values can hide
-			// a change of their variable identity just as for refreshed objects.
-			if !maps.EqualFunc(pv.bindings(base), pv.bindings(source), sqlfile.SameStatements) {
-				pv.report(module, name, nil, "schema file changed its placeholder bindings without a migration: "+
-					"write the change in a migration or revert the file")
-				continue
-			}
-			if sqlfile.SameStatements(base, source) {
-				continue
-			}
-			live, err := facts.canonicalDDL(ctx, name)
-			if err != nil {
+			if err := pv.checkUntouchedEdit(ctx, module, name, string(files[name].Content), facts); err != nil {
 				return err
 			}
-			if hiddenLiteral(live) {
-				pv.report(module, name, nil, "schema file with values hidden by canonical DDL "+
-					"changed without a migration: "+
-					"write the change in a migration or revert the file")
-			}
 		}
+	}
+	return nil
+}
+
+func (pv *provenance) checkUntouchedEdit(ctx context.Context, module, name, source string, facts *dumpFacts) error {
+	base := pv.scripts[pv.origins[name].Definition.Script].Raw
+	if base == source {
+		return nil
+	}
+	if !maps.EqualFunc(pv.bindings(base), pv.bindings(source), sqlfile.SameStatements) {
+		pv.report(module, name, nil, "schema file changed its placeholder bindings without a migration: "+
+			"write the change in a migration or revert the file")
+		return nil
+	}
+	if sqlfile.SameStatements(base, source) {
+		return nil
+	}
+	live, err := facts.canonicalDDL(ctx, name)
+	if err != nil {
+		return err
+	}
+	if hiddenLiteral(live) {
+		pv.report(module, name, nil, "schema file with values hidden by canonical DDL "+
+			"changed without a migration: "+
+			"write the change in a migration or revert the file")
 	}
 	return nil
 }
