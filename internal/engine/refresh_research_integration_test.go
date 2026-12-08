@@ -74,6 +74,31 @@ func TestResearchQueryOnlySetting(t *testing.T) {
 	const prefix = "CREATE TABLE IF NOT EXISTS t (x LowCardinality(UInt8)) ENGINE = MergeTree ORDER BY tuple() "
 	const setting = "SETTINGS allow_suspicious_low_cardinality_types = "
 	db := chtest.Database(t, env)
+	// Test whether settings metadata distinguishes query-only CREATE options
+	// from persisted MergeTree settings, including settings equal to defaults.
+	for _, c := range []struct {
+		name, first, second string
+	}{
+		{"allow_suspicious_low_cardinality_types", "0", "1"},
+		{"max_threads", "1", "2"},
+		{"parts_to_throw_insert", "300", "400"},
+		{"index_granularity", "8192", "4096"},
+	} {
+		where := " WHERE name = '" + c.name + "'"
+		query := chtest.Scalar[uint64](t, db, "SELECT count() FROM system.settings"+where)
+		storage := chtest.Scalar[uint64](t, db, "SELECT count() FROM system.merge_tree_settings"+where)
+		t.Logf("SETTING_KIND %s query=%d merge_tree=%d", c.name, query, storage)
+		for _, value := range []string{c.first, c.second} {
+			q := "CREATE TABLE probe (x UInt8) ENGINE = MergeTree ORDER BY x SETTINGS " + c.name + " = " + value
+			if _, err := db.ExecContext(t.Context(), q); err != nil {
+				t.Logf("SETTING_KIND %s=%s SQL error: %v", c.name, value, err)
+				continue
+			}
+			ddl := chtest.Scalar[string](t, db, "SHOW CREATE TABLE probe")
+			t.Logf("SETTING_KIND %s=%s persisted=%t", c.name, value, strings.Contains(ddl, c.name+" ="))
+			execOK(t, db, "DROP TABLE probe SYNC")
+		}
+	}
 	execOK(t, db, prefix+setting+"1")
 	t.Logf("QUERY_ONLY initial: %s", chtest.Scalar[string](t, db, "SHOW CREATE TABLE t"))
 	execOK(t, db, "ALTER TABLE t ADD COLUMN y UInt8")
