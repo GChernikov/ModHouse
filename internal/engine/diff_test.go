@@ -379,6 +379,20 @@ func TestModeledChecksReplayedBaseMigrations(t *testing.T) {
 	}
 }
 
+func TestModeledChecksHeadSchema(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64 DEFAULT "
+	const suffix = ") ENGINE = MergeTree ORDER BY id"
+	p := func(value string) *Project {
+		return &project.Project{Modules: []*project.Module{{Name: "m", Schema: []*project.File{
+			{Path: "m/schema/t.sql", Content: []byte(prefix + value + suffix)},
+		}}}}
+	}
+	err := (&Engine{}).checkModeled(p("${N}"), p("300"), []string{"m"}, []string{"m"})
+	if err == nil || !strings.Contains(err.Error(), "m/schema/t.sql:1: ${N}") {
+		t.Fatalf("expected HEAD placeholder refusal: %v", err)
+	}
+}
+
 // A missing origin alone is not evidence of lost parameterization. Known
 // inherited settings and TTL can be reconstructed; unresolved bindings cannot.
 func TestIncompleteImportPolicy(t *testing.T) {

@@ -279,6 +279,12 @@ func TestRefreshParams(t *testing.T) {
 			object:    "t2", want: []string{"= 300"}, unwanted: []string{"${N}"},
 		},
 		{
+			name:      "copy with a new parameterized setting",
+			schema:    map[string]string{"t": tbl("t", "", setting("300"))},
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t;\nALTER TABLE t2@on MODIFY SETTING parts_to_throw_insert = ${N}",
+			object:    "t2", want: []string{"= ${N}"},
+		},
+		{
 			name:      "copy with inherited setting reset",
 			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
 			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t;\nALTER TABLE t2@on RESET SETTING parts_to_throw_insert",

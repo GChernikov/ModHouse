@@ -230,6 +230,9 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 	for _, name := range installed {
 		if refreshed[name] {
 			rep.Problems = append(rep.Problems, e.misplaced(installedSchema(head, bp, name))...)
+			if bp != nil {
+				rep.Problems = append(rep.Problems, e.misplaced(head.Module(name).Schema)...)
+			}
 			for _, mig := range replayedBaseMigrations(bp, name) {
 				rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed)...)
 			}
@@ -566,7 +569,7 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	o := pv.origins[name]
 	entry := ddl.LockDDL(canonical)
 	var bound map[string]string
-	if o != nil && !o.Full && !pv.checkIncomplete(module, name, o) {
+	if o != nil && (o.FirstPlaceholder != nil || !o.Full) && !pv.checkIncomplete(module, name, o) {
 		return "", "", nil
 	}
 	if o != nil {
@@ -649,9 +652,8 @@ func bindLock(o *sqlfile.Origin, entry string) (string, *ddl.BindError) {
 func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) bool {
 	switch {
 	case o.FirstPlaceholder != nil:
-		pv.report(module, name, o.FirstPlaceholder, "a placeholder in an object defined by "+o.Definition.Keyword(0)+
-			" without a full definition: "+
-			"refresh takes it from the server, which shows the values; write the object with a full CREATE")
+		pv.report(module, name, o.FirstPlaceholder, "an unresolved placeholder in the definition or its source: "+
+			"refresh cannot restore it by address; write the object with a full CREATE using supported places")
 	case len(o.Placeholders()) != 0 && !supportedCopyBindings(o):
 		pv.report(module, name, nil, "the object copies a parameterized definition outside the supported CREATE AS "+
 			"settings and TTL: write it with a full CREATE")

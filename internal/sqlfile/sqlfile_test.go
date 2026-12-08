@@ -717,8 +717,8 @@ func TestHistoryCopies(t *testing.T) {
 // history is the unfiltered trace used by the lexical unit tests.
 func history(scripts []Script) Trace { return History(scripts, nil) }
 
-// Keep the earliest relevant placeholder of an incomplete definition, even if a
-// later ALTER overwrites it. Ignore the special database variable.
+// Supported writes on an incomplete definition do not create unresolved provenance.
+// Ignore the special database variable.
 func TestIncompleteHistoryFirstPlaceholder(t *testing.T) {
 	scripts := []Script{
 		{Raw: "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id"},
@@ -729,11 +729,26 @@ func TestIncompleteHistoryFirstPlaceholder(t *testing.T) {
 		{Raw: "RENAME TABLE copy TO renamed"},
 	}
 	o := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" })["renamed"]
-	if o == nil || !o.Touched || !o.Renamed || o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 2 {
+	if o == nil || !o.Touched || !o.Renamed || o.FirstPlaceholder != nil || o.Placeholders()["setting.parts_to_throw_insert"] != "${M}" {
 		t.Fatalf("incomplete definition: %+v", o)
 	}
 	if o := history(scripts)["renamed"]; o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 1 {
 		t.Fatalf("unfiltered definition: %+v", o)
+	}
+}
+
+// Unresolved column bindings follow copies even when storage is explicit.
+func TestCopyUnresolvedColumnBinding(t *testing.T) {
+	h := history([]Script{
+		{Raw: "CREATE TABLE src (id UInt64 DEFAULT ${N}) ENGINE = MergeTree ORDER BY id"},
+		{Raw: "CREATE TABLE implicit AS src"},
+		{Raw: "CREATE TABLE explicit AS src ENGINE = MergeTree ORDER BY id"},
+		{Raw: "CREATE TABLE indirect AS explicit"},
+	})
+	for _, name := range []string{"src", "implicit", "explicit", "indirect"} {
+		if o := h[name]; o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 0 {
+			t.Fatalf("%s: unresolved binding lost: %+v", name, o)
+		}
 	}
 }
 
