@@ -50,8 +50,8 @@ type Origin struct {
 	// for this definition; a later MODIFY does not revive its original text.
 	CreationSettings []Setting
 	// CopiedPlaceholders records that the definition inherited bindings at creation.
-	// It is historical evidence for refusing the incomplete definition, even if a
-	// later ALTER replaces them. The current bindings themselves are in Places.
+	// The current bindings are in Places; refresh can import the object once none
+	// of the inherited bindings remain.
 	CopiedPlaceholders bool
 	// StaleTTL is a RENAME COLUMN of a column the TTL of Places names, after the
 	// statement that wrote that TTL: the server rewrites its TTL, the written text does not
