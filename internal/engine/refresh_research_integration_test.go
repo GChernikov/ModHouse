@@ -79,7 +79,7 @@ func TestResearchQueryOnlySetting(t *testing.T) {
 	execOK(t, db, "ALTER TABLE t ADD COLUMN y UInt8")
 	t.Logf("QUERY_ONLY altered: %s", chtest.Scalar[string](t, db, "SHOW CREATE TABLE t"))
 	fsys := fstest.MapFS{
-		"m/schema/t.sql": file(prefix + setting + "${ALLOW}"),
+		"m/schema/t.sql":                       file(prefix + setting + "${ALLOW}"),
 		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
 	}
 	d, err := one(testEngine(t, env, chtest.Database(t, env), fsys, engine.WithVars(engine.Vars{"ALLOW": "1"})).
