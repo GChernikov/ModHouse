@@ -618,8 +618,8 @@ func TestRefreshImportsExternalCopy(t *testing.T) {
 	head["m/migrations/20260102000000_copy.sql"] = file("CREATE TABLE IF NOT EXISTS copied AS " +
 		dbName(t, external) + ".src;\nCREATE TABLE IF NOT EXISTS indirect AS copied;")
 	refresh := func(fsys fstest.MapFS) (*engine.Dump, error) {
-		return one(testEngine(t, env, chtest.Database(t, env), fsys, vars). //nolint:contextcheck // test-scoped DB
-			RefreshSchemas(ctx, engine.BaseFS(base), engine.Modules("m")))
+		eng := testEngine(t, env, chtest.Database(t, env), fsys, vars) //nolint:contextcheck // test-scoped DB
+		return one(eng.RefreshSchemas(ctx, engine.BaseFS(base), engine.Modules("m")))
 	}
 	d, err := refresh(head)
 	if err != nil {
