@@ -176,7 +176,11 @@ query in the `SETTINGS` of a `CREATE TABLE`, such as
 again.
 
 The placeholders of its history are written back [at their places](#placeholders-by-place),
-in the file and in the lock entry.
+in the file and in the lock entry. A CREATE-only setting absent from server DDL is
+an exception for the lock, not for the file: on MergeTree tables,
+`allow_suspicious_low_cardinality_types` and `max_threads` written by the defining CREATE
+are preserved in the file and omitted from the lock only if the server omits them.
+Other missing parameterized places still cause a refusal.
 
 ### Placeholders by place
 

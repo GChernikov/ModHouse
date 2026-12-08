@@ -86,6 +86,18 @@ func TestRefreshParams(t *testing.T) {
 			migration: "CREATE OR REPLACE TABLE t@on (id UInt64) ENGINE = MergeTree ORDER BY id" + setting("${M}"),
 			object:    "t", want: []string{"${M}"}, unwanted: []string{"${N}"},
 		},
+		{
+			name:      "create-only setting survives alter",
+			schema:    map[string]string{"t": tbl("t", "", " SETTINGS max_threads = ${N}")},
+			migration: "ALTER TABLE t@on ADD COLUMN c UInt8", object: "t",
+			want: []string{"max_threads = ${N}"}, run: engine.Vars{"N": "1"}, alt: engine.Vars{"N": "2"},
+		},
+		{
+			name:      "required create-only setting survives alter",
+			schema:    map[string]string{"t": tbl("t", ", x LowCardinality(UInt8)", " SETTINGS allow_suspicious_low_cardinality_types = ${N}")},
+			migration: "ALTER TABLE t@on ADD COLUMN c UInt8", object: "t",
+			want: []string{"allow_suspicious_low_cardinality_types = ${N}"}, run: engine.Vars{"N": "1"}, alt: engine.Vars{"N": "1"},
+		},
 		// MODIFY SETTING and RESET SETTING.
 		{
 			name:      "alter setting: a placeholder to another of an equal value",

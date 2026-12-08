@@ -246,6 +246,39 @@ func TestGeneratedBindingContract(t *testing.T) {
 	}
 }
 
+// A CREATE-only setting may be absent from the lock but never from the file.
+func TestCreationOnlyBindingContract(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
+	const setting = " SETTINGS max_threads = "
+	e := &Engine{}
+	scripts := []sqlfile.Script{{Raw: prefix + setting + "${N}"}}
+	pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+	o := pv.origins["t"]
+	if got := pv.bindHistoryLock("m", "t", prefix, o, o.Placeholders()); got != prefix {
+		t.Fatalf("CREATE-only setting should be absent from the lock: %q, %+v", got, pv.problems)
+	}
+	if got := pv.kept(o, prefix); got != prefix+setting+"${N}" {
+		t.Fatalf("CREATE-only setting lost from file: %q", got)
+	}
+	pv.checkOutputBindings("m", "t", prefix+setting+"${N}", prefix, prefix)
+	if len(pv.problems) != 0 {
+		t.Fatalf("unexpected problems: %+v", pv.problems)
+	}
+	pv.checkOutputBindings("m", "t", prefix, prefix, prefix)
+	if len(pv.problems) != 1 {
+		t.Fatalf("missing file binding was accepted: %+v", pv.problems)
+	}
+	// A setting actually shown by the server must remain in the lock.
+	if got := pv.bindHistoryLock("m", "t", prefix+setting+"1", o, o.Placeholders()); got != prefix+setting+"${N}" {
+		t.Fatalf("visible binding lost: %q", got)
+	}
+	scripts[0].Raw = prefix + " SETTINGS parts_to_throw_insert = ${N}"
+	o = sqlfile.History(scripts, e.isVar)["t"]
+	if got := pv.bindHistoryLock("m", "t", prefix, o, o.Placeholders()); got != "" {
+		t.Fatalf("missing storage setting was accepted: %q", got)
+	}
+}
+
 // A missing origin alone is not evidence of lost parameterization. Known
 // inherited settings and TTL can be reconstructed; unresolved bindings cannot.
 func TestIncompleteImportPolicy(t *testing.T) {

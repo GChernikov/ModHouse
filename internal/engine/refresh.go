@@ -402,7 +402,7 @@ func (pv *provenance) lockBindingsMatch(name, live, old string) bool {
 	if o == nil {
 		return true
 	}
-	expected, err := ddl.Bind(ddl.LockDDL(live), o.Placeholders(), true)
+	expected, err := ddl.Bind(ddl.LockDDL(live), lockBindings(o, ddl.LockDDL(live)), true)
 	return err == nil && maps.EqualFunc(pv.bindings(expected), pv.bindings(old), sqlfile.SameStatements)
 }
 
@@ -529,13 +529,35 @@ func (pv *provenance) bindHistoryLock(module, name, entry string, o *sqlfile.Ori
 				"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
 		return ""
 	}
-	lock, err := ddl.Bind(entry, bound, true)
+	lock, err := ddl.Bind(entry, lockBindings(o, entry), true)
 	if err != nil {
 		pv.report(module, name, pv.writer(name, err.Address),
 			err.Error()+" ("+bound[err.Address]+"): write the object with a full CREATE in a migration")
 		return ""
 	}
 	return lock
+}
+
+// lockBindings excludes only experimentally confirmed CREATE-only settings absent
+// from the server DDL. They remain mandatory in the schema file, not in the lock.
+// Do not infer that an arbitrary missing storage place is a query setting.
+func lockBindings(o *sqlfile.Origin, entry string) map[string]string {
+	bound := o.Placeholders()
+	if !o.Full || !strings.HasSuffix(sqlfile.EngineOf(o.Definition.Statement), "MergeTree") {
+		return bound
+	}
+	for _, name := range []string{"allow_suspicious_low_cardinality_types", "max_threads"} {
+		address := "setting." + name
+		w, ok := o.Places[address]
+		if !ok || w.Text == "" || w.At.Keyword(0) != "CREATE" {
+			continue
+		}
+		if sts := sqlfile.Statements(entry); len(sts) > 0 &&
+			!slices.ContainsFunc(sqlfile.Places(sts[0]), func(p sqlfile.Place) bool { return p.Address == address }) {
+			delete(bound, address)
+		}
+	}
+	return bound
 }
 
 // checkIncomplete accepts an incomplete definition only if its history contains
@@ -610,6 +632,9 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 	var add []sqlfile.Setting
 	for _, s := range o.CreationSettings {
 		if !shown[s.Name] {
+			if w := o.Places["setting."+s.Name]; w.Text != "" {
+				s.Text = s.Name + " = " + w.Text
+			}
 			add = append(add, s)
 		}
 	}
