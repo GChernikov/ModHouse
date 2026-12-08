@@ -111,7 +111,7 @@ func tablePlaces(st Statement, after int) []Place {
 			if k+1 < end {
 				out = append(out, Place{Address: "ttl", Off: st.Tokens[k+1].Off, End: st.Tokens[end-1].End})
 			}
-		case "SETTINGS":
+		case kwSettings:
 			out = append(out, settingPlaces(st.Tokens, k+1, end)...)
 		}
 	}

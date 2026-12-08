@@ -233,7 +233,7 @@ func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
 	}
 	if c.Kind == Table {
 		for _, r := range storageClauses(l.Statement, c.End) {
-			if l.Keyword(r[0]) == "SETTINGS" {
+			if l.Keyword(r[0]) == kwSettings {
 				h.settingWrites(o, l, raw, r[0]+1, r[1])
 			}
 		}
