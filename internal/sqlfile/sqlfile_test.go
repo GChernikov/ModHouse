@@ -690,6 +690,25 @@ func TestCopiedPlaceholderOverrides(t *testing.T) {
 	}
 }
 
+// Copying an incomplete origin must not erase a refusal, even if the source
+// is dropped; a stale TTL is also part of the inherited provenance.
+func TestCopyPreservesUnresolvedProvenance(t *testing.T) {
+	h := history([]Script{
+		{Raw: "CREATE TABLE src (id UInt64, d Date) ENGINE = MergeTree ORDER BY id TTL d + INTERVAL ${N} DAY"},
+		{Raw: "ALTER TABLE src RENAME COLUMN d TO d2"},
+		{Raw: "CREATE TABLE copy AS src"},
+		{Raw: "REPLACE TABLE repl AS src"},
+		{Raw: "CREATE TABLE indirect AS repl"},
+		{Raw: "DROP TABLE src; DROP TABLE repl"},
+	})
+	if o := h["copy"]; o.StaleTTL == nil || o.StaleTTL.Script != 1 {
+		t.Fatalf("copy lost stale TTL: %+v", o)
+	}
+	if o := h["indirect"]; o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 3 {
+		t.Fatalf("copy lost unresolved REPLACE provenance: %+v", o)
+	}
+}
+
 // traceNames selects names by their final state for assertions.
 func traceNames(trace Trace, gone bool) []string {
 	var names []string
