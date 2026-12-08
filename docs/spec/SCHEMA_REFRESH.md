@@ -208,6 +208,8 @@ A placeholder stands only in a place of its object
 the value of a named setting, the TTL of a table, an argument of the engine that names
 a resource of the environment, a key of the `SOURCE` of a dictionary. One elsewhere is
 refused before anything is installed ([CLI.md](CLI.md#schema-refresh)).
+Both the BASE and HEAD schema files of refreshed modules are checked, including
+a HEAD file that would otherwise be retained without regeneration.
 
 The lexical pass keeps, per object and place, the last writer and the
 unexpanded parameterized text (if any). Literal writes replace bindings but
@@ -224,7 +226,11 @@ retain the writer for diagnostics:
   with an explicit engine does not inherit storage places. A literal overwrite or
   removal clears the current binding, including for subsequent copies. Inherited
   settings and TTL of a `CREATE TABLE … AS` are restored by address; a stale TTL
-  also carries its refusal evidence into the copy.
+  also carries its refusal evidence into the copy. A later supported
+  `MODIFY SETTING` or `MODIFY TTL` on a copied table records the new binding
+  in the same way as on a fully defined table. An unresolved binding in a source
+  definition (including a migration-only dependency) is carried into a copy,
+  even with an explicit engine, because the columns may still be inherited.
 
 At each place with a placeholder, its text replaces the value the server shows there:
 in the file of an object dumped from the server, and in the lock entry. Both retain
@@ -248,10 +254,11 @@ checks below. The normal scratch install and equivalence proofs still apply.
 **Refused** (exit 2, `refresh_refused`, naming the object and the file and line of the
 statement; what to do: [If schema refresh refuses](../guides/MIGRATION_PLAYBOOK.md#if-schema-refresh-refuses)):
 
-- a placeholder in an object defined without a full definition (`CREATE … AS`,
-  `REPLACE TABLE`, `ATTACH` with a definition); a copy (`CREATE … AS other`, `REPLACE
-  TABLE … AS other`) with remaining inherited placeholders outside the supported
-  `CREATE TABLE … AS` settings and TTL, also through another copy;
+- an unresolved placeholder in the defining statement or in the history of a
+  source of a copy, including one in an unsupported place in a migration-only
+  dependency; a copy (`CREATE … AS other`, `REPLACE TABLE … AS other`) with
+  remaining inherited placeholders outside the supported `CREATE TABLE … AS`
+  settings and TTL, also through another copy;
 - a placeholder of the file in `schema/` that the file refresh writes does not hold at
   its place, whatever wrote the file (a statement, the server, a copy), when the scratch
   install did not run that file as it is: the base has no `schema.lock` of the module

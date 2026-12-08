@@ -229,10 +229,7 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 	rep := &UnmodeledError{}
 	for _, name := range installed {
 		if refreshed[name] {
-			rep.Problems = append(rep.Problems, e.misplaced(installedSchema(head, bp, name))...)
-			if bp != nil {
-				rep.Problems = append(rep.Problems, e.misplaced(head.Module(name).Schema)...)
-			}
+			rep.Problems = append(rep.Problems, e.schemaPlaces(head, bp, name)...)
 			for _, mig := range replayedBaseMigrations(bp, name) {
 				rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed)...)
 			}
@@ -301,6 +298,23 @@ func installedSchema(head, bp *Project, name string) []*File {
 	}
 
 	return nil
+}
+
+// schemaPlaces validates both executed and authored schema files. Do not
+// report the same unchanged file twice.
+func (e *Engine) schemaPlaces(head, bp *Project, name string) []string {
+	files := head.Module(name).Schema
+	out := e.misplaced(files)
+	if bp != nil {
+		for _, f := range installedSchema(head, bp, name) {
+			if !slices.ContainsFunc(files, func(h *File) bool {
+				return h.Path == f.Path && string(h.Content) == string(f.Content)
+			}) {
+				out = append(out, e.misplaced([]*File{f})...)
+			}
+		}
+	}
+	return out
 }
 
 // misplaced lists the placeholders of schema files that stand where refresh cannot write

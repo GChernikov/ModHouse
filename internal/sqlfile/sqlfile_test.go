@@ -729,7 +729,8 @@ func TestIncompleteHistoryFirstPlaceholder(t *testing.T) {
 		{Raw: "RENAME TABLE copy TO renamed"},
 	}
 	o := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" })["renamed"]
-	if o == nil || !o.Touched || !o.Renamed || o.FirstPlaceholder != nil || o.Placeholders()["setting.parts_to_throw_insert"] != "${M}" {
+	if o == nil || !o.Touched || !o.Renamed || o.FirstPlaceholder != nil ||
+		o.Placeholders()["setting.parts_to_throw_insert"] != "${M}" {
 		t.Fatalf("incomplete definition: %+v", o)
 	}
 	if o := history(scripts)["renamed"]; o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 1 {
