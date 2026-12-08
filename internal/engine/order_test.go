@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"cmp"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -225,6 +227,100 @@ func TestLevels(t *testing.T) {
 	} {
 		if got := levels(tc.objs); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// A newly ready higher-priority node must precede an already ready lower-priority
+// node; external dependencies and duplicate edges do not affect readiness.
+func TestTopoReadyPriority(t *testing.T) {
+	nodes := []*object{
+		{name: "z"},
+		{name: "a", after: []string{"b", "b", "outside"}},
+		{name: "b"},
+		{name: "c", after: []string{"a"}},
+	}
+	got, err := topo(nodes, func(a, b *object) int { return cmp.Compare(a.name, b.name) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"b", "a", "c", "z"}; !slices.Equal(names(got), want) {
+		t.Fatalf("order %v, want %v", names(got), want)
+	}
+}
+
+// A cycle reports all blocked objects, including descendants, but no ready object.
+func TestTopoBlocked(t *testing.T) {
+	nodes := []*object{
+		{module: "m", name: "a", after: []string{"b"}},
+		{module: "m", name: "b", after: []string{"a"}},
+		{module: "m", name: "c", after: []string{"a"}},
+		{module: "m", name: "z"},
+	}
+	_, err := topo(nodes, func(a, b *object) int { return cmp.Compare(a.name, b.name) })
+	if err == nil || !strings.HasSuffix(err.Error(), "m/a, m/b, m/c") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func BenchmarkTopo(b *testing.B) {
+	for _, n := range []int{100, 1000, 10000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			nodes := make([]*object, n)
+			for i := range nodes {
+				o := &object{name: fmt.Sprintf("t%06d", n-i)}
+				if i > 0 {
+					o.after = []string{nodes[i-1].name}
+				}
+				nodes[i] = o
+			}
+			b.ResetTimer()
+			for range b.N {
+				if _, err := topo(nodes, func(a, b *object) int { return cmp.Compare(a.name, b.name) }); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// Closure traverses reverse edges, handles cycles and multiple seeds, and does
+// not cross the boundary of the selected modules.
+func TestDependentClosure(t *testing.T) {
+	nodes := map[string]*object{
+		"a": {name: "a", after: []string{"c"}},
+		"b": {name: "b", after: []string{"a"}},
+		"c": {name: "c", after: []string{"b", "x"}},
+		"d": {name: "d", after: []string{"c"}},
+		"x": {name: "x", after: []string{"outside"}},
+		"z": {name: "z", after: []string{"x"}},
+	}
+	want := map[string]int{"a": 1, "x": 1, "b": 2, "c": 2, "d": 3, "z": 2}
+	if got := dependentClosure(nodes, nil, []string{"a", "x", "a", "outside"}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("closure %+v, want %+v", got, want)
+	}
+	selected := map[string]bool{"a": true, "b": true, "c": true, "d": true, "z": true}
+	want = map[string]int{"a": 1, "b": 2, "c": 3, "d": 4}
+	if got := dependentClosure(nodes, selected, []string{"a", "x"}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("selected closure %+v, want %+v", got, want)
+	}
+}
+
+func TestSkipReasonShortestPath(t *testing.T) {
+	nodes := map[string]*object{
+		"a": {name: "a", tags: []string{"external"}},
+		"b": {name: "b", tags: []string{"external"}},
+		"c": {name: "c", after: []string{"a", "b"}},
+		"d": {name: "d", after: []string{"c", "b"}},
+	}
+	r := &run{ro: newRunOptions([]RunOption{SkipTags("external")})}
+	r.skip(&objectSet{byName: nodes})
+	for n, want := range map[string]string{
+		"a": "tag external", "b": "tag external",
+		"c": "references skipped a", "d": "references skipped b",
+	} {
+		if got := nodes[n].skipped; got != want {
+			t.Errorf("%s: %q, want %q", n, got, want)
 		}
 	}
 }
