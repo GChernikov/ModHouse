@@ -600,6 +600,10 @@ placeholder):
   too. Generation uses the graph's server catalog; the second database is
   independently read with SHOW CREATE. Finally the refreshed objects are dropped
   from the first database in reverse of the actual second install plan.
+  This proves the serial order, not every parallel schedule: the server graph
+  checks and integration tests of parallel installs complement it.
+  Generated complete definitions and their visible lock bindings must also
+  match the history lexically, even when different variables have equal values.
   A difference fails refresh naming the object (`ProofError`, exit 2) and nothing
   is written. A file kept verbatim that differs was edited without a migration; the
   error says so (write a migration and run refresh, or revert the edit) instead of

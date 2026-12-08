@@ -563,7 +563,6 @@ func TestRefreshPartialWithDependency(t *testing.T) {
 	}
 }
 
-
 // Refreshing a consumer must not silently accept a hand-edited dependency.
 // Both scratch installs succeed, but only the second sees the edited HEAD file.
 func TestRefreshRefusesEditedDependency(t *testing.T) {
@@ -571,10 +570,10 @@ func TestRefreshRefusesEditedDependency(t *testing.T) {
 	env := chtest.LoadEnv(t)
 	ctx := t.Context()
 	base := fstest.MapFS{
-		"core/schema/t.sql":                         file(env.SQL("CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY id")),
-		"core/migrations/20260101000000_init.sql":   file("SELECT 1"),
-		"reports/module.yaml":                       file("depends_on: [core]\n"),
-		"reports/schema/v.sql":                      file(env.SQL("CREATE OR REPLACE VIEW v@on AS SELECT id FROM t")),
+		"core/schema/t.sql":                          file(env.SQL("CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY id")),
+		"core/migrations/20260101000000_init.sql":    file("SELECT 1"),
+		"reports/module.yaml":                        file("depends_on: [core]\n"),
+		"reports/schema/v.sql":                       file(env.SQL("CREATE OR REPLACE VIEW v@on AS SELECT id FROM t")),
 		"reports/migrations/20260102000000_init.sql": file("SELECT 1"),
 	}
 	d, err := one(testEngine(t, env, chtest.Database(t, env), base).RefreshSchemas(ctx, engine.Modules("core")))

@@ -406,6 +406,24 @@ func (pv *provenance) lockBindingsMatch(name, live, old string) bool {
 	return err == nil && maps.EqualFunc(pv.bindings(expected), pv.bindings(old), sqlfile.SameStatements)
 }
 
+// checkOutputBindings validates the emitted object against its history, even
+// when there was no HEAD schema file. Values in a single environment cannot
+// distinguish a lost variable from a literal or another variable.
+func (pv *provenance) checkOutputBindings(module, name, content, entry, live string) {
+	o := pv.origins[name]
+	if o == nil || !o.Full {
+		return
+	}
+	actual := pv.bindings(content)
+	delete(actual, "on_cluster") // deployment topology, not an object binding
+	if !maps.EqualFunc(o.Placeholders(), actual, sqlfile.SameStatements) {
+		pv.report(module, name, nil, "generated schema file bindings do not match the executed history")
+	}
+	if !pv.lockBindingsMatch(name, live, entry) {
+		pv.report(module, name, nil, "generated schema.lock bindings do not match the executed history")
+	}
+}
+
 // ran reports whether the history ran the schema file sf as it is: a file of the base
 // that the scratch install created its object with, not edited since.
 func (pv *provenance) ran(sf *File) bool {

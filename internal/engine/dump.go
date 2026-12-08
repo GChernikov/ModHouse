@@ -245,6 +245,9 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		}
 		if pv != nil {
 			pv.checkFileBindings(m.Name, t.Name, sf, string(f.Content))
+			if !f.Verbatim {
+				pv.checkOutputBindings(m.Name, t.Name, string(f.Content), lo.DDL, canonical)
+			}
 		}
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo
