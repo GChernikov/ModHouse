@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -106,7 +107,10 @@ func (e *Engine) lockDDL(ctx context.Context, k *ddl.Canonicalizer, entry string
 // CheckSchemaLock compares the objects of schema/ of the selected modules (without
 // their dependencies; not skipped by tag) in the Engine's database with
 // schema.lock of their modules, as adopt does. Modules without schema objects need no
-// schema.lock. Differences are returned as *SchemaLockError. No modhouse state is read.
+// schema.lock. So are the migrations a schema.lock does not include (Stale): a fresh
+// install runs them after the bootstrap; even when both databases agree, no schema
+// file includes the migration. Differences are returned as *SchemaLockError. No modhouse
+// state is read.
 func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
 	r, err := e.begin(ctx, opts, unvalidated)
 	if err != nil {
@@ -115,7 +119,36 @@ func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
 	if selected := r.ro.modules; len(selected) > 0 {
 		r.order = slices.DeleteFunc(r.order, func(n string) bool { return !slices.Contains(selected, n) })
 	}
+	var stale []string
+	for _, n := range r.order {
+		stale = append(stale, staleLockMigrations(r.p.Module(n))...)
+	}
 	r.order = slices.DeleteFunc(r.order, func(n string) bool { return len(r.moduleObjects(r.p.Module(n))) == 0 })
+	err = r.checkLocks(ctx, r.order, nil)
+	if len(stale) == 0 {
+		return err
+	}
+	lockErr := &SchemaLockError{}
+	if err != nil && !errors.As(err, &lockErr) {
+		return err
+	}
+	lockErr.Stale = stale
 
-	return r.checkLocks(ctx, r.order, nil)
+	return lockErr
+}
+
+// staleLockMigrations returns the valid migrations beyond the lock boundary,
+// even when all schema objects are skipped by tag.
+func staleLockMigrations(m *Module) []string {
+	if m.Lock == nil {
+		return nil
+	}
+	var out []string
+	for _, mig := range m.Migrations {
+		if mig.Valid && mig.Version > m.Lock.Migration {
+			out = append(out, m.Name+"/"+mig.Path)
+		}
+	}
+
+	return out
 }

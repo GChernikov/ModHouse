@@ -96,7 +96,7 @@ func partlyVerifiedText(p *engine.Plan) string {
 		"create them", p.AfterTarget(), p.To)
 }
 
-// printModules prints what the plan does with each module, then its tail.
+// printModules prints the module steps, the tail and the deferred migrations in order.
 func printModules(w io.Writer, p *engine.Plan, sql shownSQL) {
 	for _, m := range p.Modules {
 		if m.Action == engine.ActionMigrate && len(m.Migrations) == 0 {
@@ -111,18 +111,45 @@ func printModules(w io.Writer, p *engine.Plan, sql shownSQL) {
 		}
 		printObjects(w, m.Objects)
 		for _, mig := range m.Migrations {
-			fprintf(w, "  migration %s (%s%s)\n", mig.Path, mig.Step, aliasNote(mig.Aliases))
-			for _, d := range mig.Destructive {
-				fprintf(w, "    destructive, line %d: %s\n", d.Line, d.What)
+			if m.MigrationsAfterTail() && mig.Step == engine.StepExecute {
+				continue
 			}
-			if sql != nil && mig.SQL != "" {
-				printSQL(w, sql(mig.SQL, mig.Source))
-			}
+			printMigration(w, mig, sql)
 		}
 	}
 	if t := p.Tail; t != nil {
 		fprintf(w, "tail: %s\n", countFiles(t.Objects))
 		printFiles(w, t.Objects, sql, true)
+	}
+	printDeferredMigrations(w, p, sql)
+}
+
+func printDeferredMigrations(w io.Writer, p *engine.Plan, sql shownSQL) {
+	for _, m := range p.Modules {
+		if !m.MigrationsAfterTail() {
+			continue
+		}
+		var started bool
+		for _, mig := range m.Migrations {
+			if mig.Step != engine.StepExecute {
+				continue
+			}
+			if !started {
+				fprintf(w, "%s: deferred migrations\n", m.Name)
+				started = true
+			}
+			printMigration(w, mig, sql)
+		}
+	}
+}
+
+func printMigration(w io.Writer, mig *engine.MigrationPlan, sql shownSQL) {
+	fprintf(w, "  migration %s (%s%s)\n", mig.Path, mig.Step, aliasNote(mig.Aliases))
+	for _, d := range mig.Destructive {
+		fprintf(w, "    destructive, line %d: %s\n", d.Line, d.What)
+	}
+	if sql != nil && mig.SQL != "" {
+		printSQL(w, sql(mig.SQL, mig.Source))
 	}
 }
 

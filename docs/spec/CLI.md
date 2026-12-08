@@ -77,8 +77,7 @@ migration of HEAD (`migration`, [MODULE_FORMAT.md](MODULE_FORMAT.md)).
 - `REF` is no base for the migrations of HEAD, in the refreshed modules and their
   dependencies:
     - a module whose `schema.lock` at `REF` records an older `migration` than its newest
-      migration at `REF`: its schema leaves that migration out, which would then not run.
-      Pick an earlier ref. A lock at `REF` that cannot be read is not checked;
+      migration at `REF`: deferred base refresh is not supported. Pick an earlier ref. A lock at `REF` that cannot be read is not checked;
     - a migration at `REF` that HEAD does not have: its change would be written into
       `schema/` of HEAD without it. Rebase the branch first.
 - A placeholder of a refreshed module where refresh cannot write it back, in the schema
@@ -532,13 +531,24 @@ modhouse install --dry-run   # print the statements only
     - not installed: **bootstrap** — its passive objects and triggers in the order of
       `schema.lock`, by levels of the graph, `install.parallel` at a time
       ([DESIGN.md, "Order"](https://github.com/gchernikov/modhouse/blob/main/docs/DESIGN.md#order)),
-      and its migrations recorded as applied;
+      and the migrations its `schema.lock` includes (up to its `migration`) recorded as
+      applied;
     - installed: its pending migrations are applied.
 
     **The tail** of the run follows: the initiators of the bootstrapped modules and what
     references them; then the bootstrapped modules are recorded installed
     ([MODULE_FORMAT.md, "Order of a fresh install"](MODULE_FORMAT.md)). A run that fails
-    before that leaves them not installed, and a re-run completes them.
+    before that leaves them not installed, and a re-run completes them. Last, the
+    migrations of the bootstrapped modules after the `migration` of their `schema.lock`
+    (`schema refresh` not run, rule `schema_lock_current`) are applied, module by module,
+    as on a database that has the modules: never recorded without running. A failure
+    leaves them pending, and a re-run applies them. This avoids recording unexecuted
+    migrations; it is not support for deploying an arbitrary stale schema. The tail
+    may already have started data flows, and dependent schema files may require a
+    change that the stale lock does not include. A plan that would execute a
+    dependent module's migrations before the deferred migrations of its dependency
+    is refused. The text plan and dry run show deferred migrations after the tail.
+    Refresh and check the project before deployment.
 
     A pending migration older than the latest applied one of its module stops the run
     (exit 2), unless `--allow-out-of-order` (development databases only). So does an

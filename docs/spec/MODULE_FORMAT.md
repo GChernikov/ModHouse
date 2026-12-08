@@ -206,7 +206,9 @@ an unchanged object verbatim.
   (absent: none). It is the last migration of HEAD for `schema refresh`, of the module's
   files for `schema dump`; a partial dump keeps the one of the lock. Rule
   `schema_lock_current` reports a migration after it, and `schema refresh` refuses a base
-  ref whose lock records an older migration than the ref has ([CLI.md](CLI.md)).
+  ref whose lock records an older migration than the ref has ([CLI.md](CLI.md)). A
+  bootstrap records the migrations up to it and runs the later ones after the module is
+  installed ([CLI.md, "install"](CLI.md#install)).
 
 ```yaml
 version: 6

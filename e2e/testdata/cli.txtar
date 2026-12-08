@@ -119,12 +119,13 @@ grep 'PASSWORD ''\[HIDDEN\]''' dump/schema/orders_dict.sql
 grep '`\$\{CH_DB\}`.orders' dump/schema/orders_dict.sql
 exists dump/schema.lock
 
-# schema refresh. schema/ lacks the new migration: a fresh install differs from the
-# upgraded one until schema refresh.
-! modhouse check consistency --base-ref base
+# schema refresh. schema/ lacks the new migration: a fresh install runs it after the
+# bootstrap and agrees with the upgraded one, but schema.lock does not include it.
+! modhouse check consistency --module shop --base-ref base
 code 2
-stdout 'object orders: DDL mismatch'
-stdout '2 module\(s\), 1 inconsistent'
+stdout '20260601000000_add_status.sql: not included by schema.lock'
+stdout 'shop/orders: differs from a fresh install'
+stdout '1 module\(s\), 1 inconsistent'
 # modhouse check finds the forgotten refresh in lint, without a database: the lock does
 # not include the new migration.
 ! modhouse check --base-ref base
@@ -134,11 +135,15 @@ stdout '\[schema_lock_current\]'
 stdout '== install: not run'
 stdout 'did not pass: lint'
 db b
+! modhouse install
+code 2
+stderr 'before dependency shop'
+modhouse install --module shop --dry-run
+stdout 'tail: [0-9]+ object\(s\)[\s\S]*shop: deferred migrations\n  migration shop/migrations/20260601000000_add_status.sql \(execute\)'
+modhouse install --module shop
 modhouse install
 db a
-! modhouse diff --source $A_DSN --target $B_DSN
-code 2
-stdout 'different: orders'
+modhouse diff --source $A_DSN --target $B_DSN
 modhouse schema refresh --module shop --base-ref base
 stdout '9 object\(s\) of shop'
 grep '`status` String DEFAULT ''new''' modules/shop/schema/orders.sql

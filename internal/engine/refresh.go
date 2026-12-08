@@ -172,8 +172,8 @@ func (e *Engine) refreshBase(base fs.FS) (*Project, error) {
 
 // checkBase refuses a base whose schema is not a base for the migrations of HEAD, for
 // the modules with their dependencies: a module whose schema.lock at the base records
-// an older migration than its newest one at the base (the schema leaves it out, so it
-// would not run), and a migration at the base that HEAD does not have (its change would
+// an older migration than its newest one at the base (a deferred base refresh
+// is not supported), and a migration at the base that HEAD does not have (its change would
 // be written into schema/ of HEAD without it). A lock of the base that cannot be read
 // is not checked.
 func checkBase(head, bp *Project, installed []string) error {
@@ -356,18 +356,18 @@ func replayedBaseMigrations(bp *Project, name string) []*project.Migration {
 }
 
 // newMigrations returns the migrations of m that a scratch install on top of the base
-// bp runs: those the base does not have; without a base, all of them when m has no
-// schema files (a fresh install bootstraps the others from schema/).
+// bp runs: those the base does not have; without a base, those a fresh
+// bootstrap executes rather than records.
 func newMigrations(m *Module, bp *Project) []*project.Migration {
-	applied := make(map[int64]bool)
-	if bp == nil && len(m.Schema) > 0 {
-		return nil
+	if bp == nil {
+		return slices.DeleteFunc(slices.Clone(m.Migrations), func(mig *Migration) bool {
+			return bootstrapStep(m, mig) == StepRecord
+		})
 	}
-	if bp != nil {
-		if bm := bp.Module(m.Name); bm != nil {
-			for _, mig := range bm.Migrations {
-				applied[mig.Version] = true
-			}
+	applied := make(map[int64]bool)
+	if bm := bp.Module(m.Name); bm != nil {
+		for _, mig := range bm.Migrations {
+			applied[mig.Version] = true
 		}
 	}
 	var out []*project.Migration

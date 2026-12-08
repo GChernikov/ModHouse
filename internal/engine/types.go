@@ -88,7 +88,7 @@ type ModuleAction string
 const (
 	// ActionBootstrap installs a module that is not installed: its schema objects in the
 	// order of schema.lock (the initiators in the tail of the plan), then the migrations
-	// are recorded (or, for a module without schema/, executed).
+	// included by its lock are recorded; other migrations are executed.
 	ActionBootstrap ModuleAction = "bootstrap"
 	// ActionMigrate executes the pending migrations of an installed module.
 	ActionMigrate ModuleAction = "migrate"
@@ -112,7 +112,7 @@ type Plan struct {
 	Modules []*ModulePlan `json:"modules"`
 	// Tail runs after every module (docs/DESIGN.md, "Order"): the initiators of the
 	// bootstrapped modules and what references them. A bootstrapped module is recorded
-	// installed once the tail is done.
+	// installed once the tail is done; migrations newer than its lock run next.
 	Tail *TailPlan `json:"tail,omitempty"`
 	// To is the target version of the run (To): later migrations stay pending.
 	To int64 `json:"to,omitempty"`
@@ -175,6 +175,12 @@ type ModulePlan struct {
 	// checkAfter: an adopted module with migrations to execute, compared with
 	// schema.lock after them and recorded installed only then.
 	checkAfter bool
+}
+
+// MigrationsAfterTail reports whether this module's executable migrations run after the
+// bootstrap tail and its installed marker.
+func (m *ModulePlan) MigrationsAfterTail() bool {
+	return m.Action == ActionBootstrap && m.hasSchema
 }
 
 // RunStep is a journal event of the run as the document of the CLI shows it.
