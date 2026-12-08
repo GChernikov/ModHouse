@@ -254,6 +254,14 @@ func (h *historyBuilder) copies(o *Origin, src Name) {
 	if from == nil {
 		return
 	}
+	// A later copy cannot make an unresolved definition safe by hiding its
+	// origin, for example when the intermediate object is then dropped.
+	if o.FirstPlaceholder == nil {
+		o.FirstPlaceholder = from.FirstPlaceholder
+		if o.FirstPlaceholder == nil && from.Create.Kind != Table && len(from.Placeholders()) != 0 {
+			o.FirstPlaceholder = &from.Definition
+		}
+	}
 	for address, w := range from.Places {
 		if w.Text == "" {
 			continue
