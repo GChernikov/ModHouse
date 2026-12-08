@@ -116,9 +116,9 @@ func TestHistoryRefusalHasNoOutput(t *testing.T) {
 			e := &Engine{}
 			scripts := []sqlfile.Script{{Path: "migration.sql", Raw: tc.sql}}
 			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
-			content, entry, ok := e.historyFile(pv, nil, "m", tc.object, "", "", "")
-			if ok || content != "" || entry != "" || len(pv.problems) != 1 || pv.problems[0].Path != "migration.sql" {
-				t.Fatalf("unexpected result: %q %q %v %+v", content, entry, ok, pv.problems)
+			content, entry, err := e.historyFile(t.Context(), pv, nil, "m", tc.object, "", "", "")
+			if err != nil || content != "" || entry != "" || len(pv.problems) != 1 || pv.problems[0].Path != "migration.sql" {
+				t.Fatalf("unexpected result: %q %q %v %+v", content, entry, err, pv.problems)
 			}
 		})
 	}
@@ -135,5 +135,41 @@ func TestKeptCreationSettings(t *testing.T) {
 	if strings.Contains(got, "a =") || !strings.Contains(got, "b = 20") ||
 		!strings.Contains(got, "c = 3") || strings.Count(got, "b =") != 1 {
 		t.Fatalf("restored settings: %s", got)
+	}
+}
+
+// The file catalog used by refresh and dump recognizes modeled and newer
+// object kinds; renaming uses the same catalog to preserve the old folder.
+func TestSchemaFileCatalog(t *testing.T) {
+	p := orderRun(t, orderFS()).p
+	m := p.Module("core")
+	files := schemaObjects(m)
+	if f := files["raw"]; f == nil || m.SchemaPath(f) != "tables/raw.sql" {
+		t.Fatalf("raw file: %+v", f)
+	}
+	scripts := []sqlfile.Script{{Raw: "CREATE TABLE raw (id UInt64) ENGINE = Memory; RENAME TABLE raw TO renamed"}}
+	pv := &provenance{origins: sqlfile.History(scripts, nil)}
+	if pv.renamedFrom(files, "renamed") != files["raw"] || pv.renamedFrom(files, "raw") != nil {
+		t.Fatal("rename must use the existing file catalog")
+	}
+	other := &File{Path: "m/schema/idx.sql", Content: []byte("CREATE INVERTED INDEX IF NOT EXISTS idx")}
+	catalog := schemaObjects(&Module{Schema: []*File{other}})
+	if catalog["idx"] != other {
+		t.Fatalf("unmodeled object: %+v", catalog)
+	}
+}
+
+
+// A complete unchanged definition is authoritative: the server formatter is
+// not needed, even if the server catalog cannot be formatted. The lock still
+// comes from canonical DDL; the independent proof checks the file.
+func TestHistoryVerbatimNeedsNoServerTransform(t *testing.T) {
+	e := &Engine{}
+	const source = "CREATE TABLE t (id UInt64) ENGINE = Memory;\n"
+	scripts := []sqlfile.Script{{Path: "t.sql", Schema: true, Raw: source}}
+	pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+	content, entry, err := e.historyFile(t.Context(), pv, nil, "m", "t", "not server SQL", source, "")
+	if err != nil || content != source || entry != source || len(pv.problems) != 0 {
+		t.Fatalf("history: %q %q %v %+v", content, entry, err, pv.problems)
 	}
 }

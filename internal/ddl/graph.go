@@ -23,7 +23,7 @@ type Graph struct {
 type Object struct {
 	Name   string
 	Engine string
-	// Create is create_table_query (read settings pinned); Select its as_select.
+	// Create is create_table_query (read settings pinned, implicit indexes removed); Select its as_select.
 	Create, Select string
 	// Params are the parameters of a parameterised view, name to type
 	// (system.tables.parameterized_view_parameters).
@@ -198,6 +198,7 @@ ORDER BY name`)
 			}
 			o.Params[p] = types[i]
 		}
+		o.Create = dropImplicitIndexes(o.Create)
 		g.Objects[o.Name] = o
 		dependents[o.Name] = deps
 	}

@@ -472,3 +472,65 @@ func TestRefreshKeepsWhatTheServerDoesNot(t *testing.T) {
 		t.Errorf("lc.sql:\n%s", lc)
 	}
 }
+
+
+// Partial refresh uses the actual fresh-install plan of the selected module and
+// its dependencies. A migration-only dependency has no FilePlan, but its
+// migrations execute before the dependent module; it must not be dumped or dropped.
+func TestRefreshPartialWithDependency(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	for _, migrationOnly := range []bool{false, true} {
+		name := "schema_dependency"
+		if migrationOnly {
+			name = "migration_only_dependency"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			base := fstest.MapFS{
+				"reports/module.yaml": file("depends_on: [core]\n"),
+				"reports/schema/v.sql": file(env.SQL("CREATE OR REPLACE VIEW v@on AS SELECT id FROM t")),
+				"reports/migrations/20260102000000_init.sql": file("SELECT 1"),
+			}
+			table := env.SQL("CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY id")
+			if migrationOnly {
+				base["core/migrations/20260101000000_init.sql"] = file(table)
+			} else {
+				base["core/schema/t.sql"] = file(table)
+				base["core/migrations/20260101000000_init.sql"] = file("SELECT 1")
+				// Use a real unchanged lock for the dependency, as a normal
+				// project does when refreshing only its consumer.
+				d, err := one(testEngine(t, env, chtest.Database(t, env), base).
+					RefreshSchemas(ctx, engine.Modules("core")))
+				if err != nil {
+					t.Fatal(err)
+				}
+				base = withDump(base, d)
+			}
+			head := maps.Clone(base)
+			head["reports/migrations/20260103000000_change.sql"] = file(env.SQL(
+				"CREATE OR REPLACE VIEW v@on AS SELECT id, id + 1 AS next_id FROM t"))
+			history := chtest.Database(t, env)
+			d, err := one(testEngine(t, env, history, head).RefreshSchemas(ctx,
+				engine.BaseFS(base), engine.Modules("reports")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Module != "reports" || len(d.Files) != 1 || d.Files[0].Object != "v" ||
+				!strings.Contains(string(d.Files[0].Content), "next_id") {
+				t.Fatalf("unexpected refreshed files: %+v", d.Files)
+			}
+			if d.Lock.Objects["v"].After["t"] == "" {
+				t.Fatal("missing dependency on t in refreshed lock")
+			}
+			// The reverse DROP proof removes only reports' objects.
+			if n := chtest.Scalar[uint64](t, history, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 't'"); n != 1 {
+				t.Fatalf("unrefreshed dependency t was dropped: count %d", n)
+			}
+			if n := chtest.Scalar[uint64](t, history, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'v'"); n != 0 {
+				t.Fatalf("refreshed view v was not dropped: count %d", n)
+			}
+		})
+	}
+}

@@ -16,7 +16,6 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
 
@@ -329,7 +328,6 @@ type runOptions struct {
 	explain         bool
 	sourceOrder     bool
 	oneByOne        bool
-	history         *[]sqlfile.Script
 }
 
 // Explain makes Plan / Install explain the objects of the modules they bootstrap: the
@@ -427,10 +425,6 @@ func sourceOrder() RunOption { return func(o *runOptions) { o.sourceOrder = true
 // scratch installs of schema refresh, whose references are those refresh is about to
 // check against the server.
 func oneByOne() RunOption { return func(o *runOptions) { o.oneByOne = true } }
-
-// recordHistory records in h every script the run executes, as written, in order: the
-// history schema refresh takes the definitions of objects from (sqlfile.History).
-func recordHistory(h *[]sqlfile.Script) RunOption { return func(o *runOptions) { o.history = h } }
 
 func newRunOptions(opts []RunOption) runOptions {
 	var o runOptions

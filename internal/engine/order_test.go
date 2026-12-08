@@ -9,7 +9,9 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // orderFS is a project of two modules with schema.lock: core reads a Kafka topic into
@@ -322,5 +324,93 @@ func TestSkipReasonShortestPath(t *testing.T) {
 		if got := nodes[n].skipped; got != want {
 			t.Errorf("%s: %q, want %q", n, got, want)
 		}
+	}
+}
+
+// Dump selection uses declarations and migration ownership, not the install
+// plan. In particular, a declared object wins over recorded migration ownership.
+func TestDumpSelectionWithoutInstallGraph(t *testing.T) {
+	r := orderRun(t, orderFS())
+	tables := []ddl.Table{{Name: "raw"}, {Name: "agg"}, {Name: "new_core"}, {Name: "new_reports"}, {Name: "unowned"}}
+	recorded := map[string]string{"raw": "reports", "new_core": "core", "new_reports": "reports"}
+	owners := r.e.dumpOwners(r.p, recorded)
+	if owners["raw"] != "core" || owners["agg"] != "reports" || recorded["raw"] != "reports" {
+		t.Fatalf("resolved owners %+v, recorded %+v", owners, recorded)
+	}
+	got, err := dumpObjects(r.p.Module("core"), tables, owners, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"raw": true, "new_core": true, "unowned": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("selection %+v, want %+v", got, want)
+	}
+	got, err = dumpObjects(r.p.Module("core"), tables, owners, []string{"new_*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = map[string]bool{"raw": false, "new_core": true, "unowned": false}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("pattern selection %+v, want %+v", got, want)
+	}
+}
+
+// A partial refresh must use the full executed plan, including the tail of
+// dependency modules, rather than re-planning only the refreshed locks.
+func TestProofDropsFromExecutedPlan(t *testing.T) {
+	plan := &Plan{
+		Modules: []*ModulePlan{
+			{Name: "core", Schema: []*FilePlan{{Module: "core", Object: "raw"}}},
+			{Name: "reports", Schema: []*FilePlan{{Module: "reports", Object: "agg"}}},
+		},
+		Tail: &TailPlan{Objects: []*FilePlan{
+			{Module: "core", Object: "initiator"},
+			{Module: "reports", Object: "a_view"},
+		}},
+	}
+	lock := &SchemaLock{Objects: map[string]project.LockObject{
+		"agg": {Kind: "table"},
+		"a_view": {Kind: "view", After: map[string]string{"initiator": "ref", "agg": "ref"}},
+	}}
+	dumps := []*Dump{{Module: "reports", Lock: lock}}
+	got, err := proofDrops(plan, dumps)
+	want := []ddl.Dropped{{Name: "a_view", Kind: "view"}, {Name: "agg", Kind: "table"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("drops %v, want %v: %v", got, want, err)
+	}
+	// The dependency is not refreshed, but an incorrect order still fails.
+	slices.Reverse(plan.Tail.Objects)
+	if _, err := proofDrops(plan, dumps); err == nil {
+		t.Fatal("backward dependency into an unrefreshed module")
+	}
+	plan.Tail.Objects = plan.Tail.Objects[1:]
+	if _, err := proofDrops(plan, dumps); err == nil {
+		t.Fatal("refreshed object missing from the executed plan")
+	}
+}
+
+// Preflight and history see the same executed plan: skipped files and recorded
+// migrations are absent; source text is retained only for history.
+func TestPlanHistory(t *testing.T) {
+	p := &Plan{Modules: []*ModulePlan{
+		{Name: "a", Schema: []*FilePlan{
+			{Module: "a", Path: "a.sql", Source: "raw a", SQL: "expanded a"},
+			{Module: "a", Path: "skip.sql", Skipped: true},
+		}, Migrations: []*MigrationPlan{{Path: "record.sql", Step: StepRecord}}},
+		{Name: "b", Migrations: []*MigrationPlan{{Path: "b.sql", Step: StepExecute, Source: "raw b", SQL: "expanded b"}}},
+	}, Tail: &TailPlan{Objects: []*FilePlan{{Module: "a", Path: "tail.sql", Source: "raw tail", SQL: "expanded tail"}}}}
+	history := []sqlfile.Script{{Path: "base.sql"}}
+	p.appendHistory(&history)
+	want := []sqlfile.Script{
+		{Path: "base.sql"},
+		{Module: "a", Path: "a.sql", Raw: "raw a", Schema: true},
+		{Module: "b", Path: "b.sql", Raw: "raw b"},
+		{Module: "a", Path: "tail.sql", Raw: "raw tail", Schema: true},
+	}
+	if !reflect.DeepEqual(history, want) {
+		t.Fatalf("history %+v, want %+v", history, want)
+	}
+	if got := p.scripts(); !reflect.DeepEqual(got, []script{{"expanded a", sqlfile.Up}, {"expanded b", sqlfile.Up}, {"expanded tail", sqlfile.Up}}) {
+		t.Fatalf("preflight %+v", got)
 	}
 }

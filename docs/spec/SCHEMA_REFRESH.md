@@ -235,8 +235,9 @@ statement; what to do: [If schema refresh refuses](../guides/MIGRATION_PLAYBOOK.
 ## The order of the lock
 
 **The order of the lock is proven after the dump.** The objects of the refreshed modules
-are dropped from the scratch database in the reverse of the order of their new
-`schema.lock` (`after`), with `check_referential_table_dependencies = 1`. The server
+are dropped from the first scratch database in the reverse of the actual executed
+fresh-install plan of the second scratch database (including the order of
+dependency modules), with `check_referential_table_dependencies = 1`. The server
 refuses (code 630) to drop an object a view, an MV or a dictionary still depends on.
 Such a refusal is an edge the lock lacks, which `install` could break: refresh fails
 naming the object (exit 1, `unexpected`). It is a defect of ModHouse's graph, to be
@@ -246,8 +247,8 @@ reported. The scratch database is empty afterwards.
 
 **The proof** runs after every refresh, also when no file changed. The written
 `schema/` and `schema.lock` of the modules are installed into a second scratch database,
-created like the first, with the same values: fresh, in order C by the references of
-the files. Then:
+created like the first, with the same values: fresh, in order C by the new locks,
+using the normal installer without the production lock or verification. Then:
 
 - every object of the refreshed modules there is compared with the first install, as
   `check consistency` compares: canonical DDL, objects on one side only, the tables a

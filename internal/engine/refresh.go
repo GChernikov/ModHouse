@@ -34,49 +34,47 @@ import (
 // database.
 func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump, error) {
 	ro := newRunOptions(opts)
-	modules, err := e.refreshModules(ro.modules)
+	p, err := e.Load()
 	if err != nil {
 		return nil, err
 	}
-	if err := e.checkBase(ro.base, modules); err != nil {
+	modules, err := refreshModules(p, ro.modules)
+	if err != nil {
 		return nil, err
 	}
-	if err := e.checkModeled(ro.base, modules); err != nil {
+	installed := graph.Modules(p).Closure(modules...)
+	order := slices.Sorted(maps.Keys(installed))
+	base, err := e.refreshBase(ro.base)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkBase(p, base, order); err != nil {
+		return nil, err
+	}
+	if err := e.checkModeled(p, base, modules, order); err != nil {
 		return nil, err
 	}
 	owners := make(map[string]string)
 	var scripts []sqlfile.Script
-	if err := e.InstallScratch(ctx, BaseFS(ro.base), Modules(modules...), Owners(owners),
-		recordHistory(&scripts), oneByOne()); err != nil {
-		return nil, err
-	}
-	head, err := e.ForScratch(ctx)
-	if err != nil {
-		return nil, err
-	}
-	p, err := head.Load()
+	head, err := e.installScratch(ctx, &scripts, BaseFS(ro.base), Modules(modules...), Owners(owners))
 	if err != nil {
 		return nil, err
 	}
 	trace := sqlfile.History(scripts, head.isVar)
-	proven, err := head.proveGraph(ctx, scripts, trace, graph.Modules(p).Closure(modules...))
+	proven, err := head.proveGraph(ctx, p, scripts, trace, installed)
 	if err != nil {
 		return nil, err
 	}
 	pv := &provenance{
 		e: head, scripts: scripts, origins: trace,
 	}
-	facts, err := head.dumpFacts(ctx, proven)
+	facts, err := head.dumpFacts(ctx, p, proven, owners)
 	if err != nil {
 		return nil, err
 	}
-	if err := facts.captureHistory(ctx, head); err != nil {
-		return nil, err
-	}
-	dumpOpts := runOptions{owners: owners}
 	out := make([]*Dump, 0, len(modules))
 	for _, name := range modules {
-		d, err := head.dump(ctx, p, facts, name, dumpOpts, pv)
+		d, err := head.dump(ctx, p, facts, name, runOptions{}, pv)
 		if err != nil {
 			return nil, err
 		}
@@ -89,10 +87,11 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if len(pv.problems) > 0 {
 		return nil, &ProvenanceError{Problems: pv.problems}
 	}
-	if err := head.proveWritten(ctx, p, out, facts); err != nil {
+	plan, err := head.proveWritten(ctx, p, out, facts)
+	if err != nil {
 		return nil, err
 	}
-	if err := head.proveOrder(ctx, out); err != nil {
+	if err := head.proveOrder(ctx, plan, out); err != nil {
 		return nil, err
 	}
 
@@ -101,13 +100,9 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 
 // refreshModules returns the modules to refresh: those selected, else every module with
 // schema files (ErrNoSchema when there is none).
-func (e *Engine) refreshModules(selected []string) ([]string, error) {
+func refreshModules(p *Project, selected []string) ([]string, error) {
 	if len(selected) > 0 {
 		return selected, nil
-	}
-	p, err := e.Load()
-	if err != nil {
-		return nil, err
 	}
 	var out []string
 	for _, m := range p.Modules {
@@ -122,30 +117,33 @@ func (e *Engine) refreshModules(selected []string) ([]string, error) {
 	return out, nil
 }
 
+// refreshBase loads the optional base once for both pre-install checks.
+func (e *Engine) refreshBase(base fs.FS) (*Project, error) {
+	if base == nil {
+		return nil, nil
+	}
+	p, err := (&Engine{fsys: base, opts: e.opts}).Load()
+	if errors.Is(err, ErrNoModules) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("base: %w", err)
+	}
+	return p, nil
+}
+
 // checkBase refuses a base whose schema is not a base for the migrations of HEAD, for
 // the modules with their dependencies: a module whose schema.lock at the base records
 // an older migration than its newest one at the base (the schema leaves it out, so it
 // would not run), and a migration at the base that HEAD does not have (its change would
 // be written into schema/ of HEAD without it). A lock of the base that cannot be read
 // is not checked.
-func (e *Engine) checkBase(base fs.FS, modules []string) error {
-	if base == nil {
+func checkBase(head, bp *Project, installed []string) error {
+	if bp == nil {
 		return nil
-	}
-	head, err := e.Load()
-	if err != nil {
-		return err
-	}
-	bp, err := (&Engine{fsys: base, opts: e.opts}).Load()
-	if errors.Is(err, ErrNoModules) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("base: %w", err)
 	}
 	rep := &BaseRefError{}
-	closure := graph.Modules(head).Closure(modules...)
-	for _, name := range slices.Sorted(maps.Keys(closure)) {
+	for _, name := range installed {
 		bm, hm := bp.Module(name), head.Module(name)
 		if bm == nil || hm == nil {
 			continue
@@ -180,19 +178,7 @@ func (e *Engine) checkBase(base fs.FS, modules []string) error {
 // schema files, which a fresh install runs), CREATE FUNCTION, a new migration of a
 // module that is installed and not refreshed, and a statement that changes an object
 // declared by the schema files of a module not refreshed.
-func (e *Engine) checkModeled(base fs.FS, modules []string) error {
-	head, err := e.Load()
-	if err != nil {
-		return err
-	}
-	var bp *Project
-	if base != nil {
-		if bp, err = (&Engine{fsys: base, opts: e.opts}).Load(); errors.Is(err, ErrNoModules) {
-			bp = nil
-		} else if err != nil {
-			return fmt.Errorf("base: %w", err)
-		}
-	}
+func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) error {
 	refreshed := make(map[string]bool, len(modules))
 	for _, m := range modules {
 		refreshed[m] = true
@@ -204,7 +190,7 @@ func (e *Engine) checkModeled(base fs.FS, modules []string) error {
 		}
 	}
 	rep := &UnmodeledError{}
-	for _, name := range slices.Sorted(maps.Keys(graph.Modules(head).Closure(modules...))) {
+	for _, name := range installed {
 		if refreshed[name] {
 			rep.Problems = append(rep.Problems, e.misplaced(installedSchema(head, bp, name))...)
 		}
@@ -445,16 +431,16 @@ func (pv *provenance) lost(module, name string, sf *File, content string) {
 }
 
 // historyFile restores a changed object from history and server DDL. A refusal
-// records its cause and returns no output; only successfully restored objects
-// proceed to the retained-binding check and the final proof.
-func (e *Engine) historyFile(pv *provenance, facts *dumpFacts, module, name, raw, canonical, cluster string) (string, string, bool) {
+// records its cause and returns empty content without an error; operational errors
+// are returned immediately. A successful file always contains non-empty SQL.
+func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFacts, module, name, raw, canonical, cluster string) (string, string, error) {
 	o := pv.origins[name]
 	entry := ddl.LockDDL(canonical)
 	var bound map[string]string
 	if o != nil {
 		if !o.Full {
 			if !pv.checkIncomplete(module, name, o) {
-				return "", "", false
+				return "", "", nil
 			}
 		} else {
 			bound = o.Placeholders(pv.e.isVar)
@@ -462,47 +448,46 @@ func (e *Engine) historyFile(pv *provenance, facts *dumpFacts, module, name, raw
 				pv.report(module, name, o.StaleTTL,
 					"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
 						"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
-				return "", "", false
+				return "", "", nil
 			}
 			lock, err := ddl.Bind(entry, bound, true)
 			if err != nil {
 				pv.report(module, name, pv.writer(name, err.Address),
 					err.Error()+" ("+bound[err.Address]+"): write the object with a full CREATE in a migration")
-				return "", "", false
+				return "", "", nil
 			}
 			entry = lock
 			if o.Verbatim() {
 				if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
-					return sc.Raw, entry, true
+					return sc.Raw, entry, nil
 				}
 				def := o.Definition.Source(pv.scripts)
-				return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", entry, true
+				return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", entry, nil
 			}
 		}
 	}
 
-	k := facts.k
-	opts := e.transformOptions(name, k.DB, k.Objects, cluster)
-	opts.DefaultReplicaPath, opts.DefaultReplicaName = facts.defaults.Path, facts.defaults.Name
-	opts.Defined = defined(o)
-	dumped := pv.kept(o, ddl.Transform(raw, opts))
-	content, err := ddl.Bind(dumped, bound, false)
+	dumped, err := e.serverFile(ctx, facts, name, raw, cluster, o)
 	if err != nil {
-		pv.report(module, name, pv.writer(name, err.Address),
-			err.Error()+" in the DDL refresh dumps: write the object with a full CREATE in a migration")
-		return "", "", false
+		return "", "", err
+	}
+	content, bindErr := ddl.Bind(pv.kept(o, dumped), bound, false)
+	if bindErr != nil {
+		pv.report(module, name, pv.writer(name, bindErr.Address),
+			bindErr.Error()+" in the DDL refresh dumps: write the object with a full CREATE in a migration")
+		return "", "", nil
 	}
 	switch {
-	case k.HidesViewArgs(raw):
+	case facts.k.HidesViewArgs(raw):
 		pv.hiddenViewArg(module, name)
-		return "", "", false
+		return "", "", nil
 	case hiddenLiteral(content):
 		pv.report(module, name, nil, "the server hides a value (a password, a key) "+
 			"that no statement of the history writes as a placeholder at its place, and the file would hold "+
 			"'[HIDDEN]': write the object with a full CREATE in a migration, the value as a placeholder")
-		return "", "", false
+		return "", "", nil
 	}
-	return content, entry, true
+	return content, entry, nil
 }
 
 // checkIncomplete accepts an incomplete definition only if its history contains
@@ -571,9 +556,9 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 	return sqlfile.WithSettings(dumped, add)
 }
 
-// renamedFrom returns the schema file of m of the name a renamed object had at its
+// renamedFrom returns the schema file of the name a renamed object had at its
 // definition; nil without a history, a rename or such a file.
-func (pv *provenance) renamedFrom(m *Module, name string) *File {
+func (pv *provenance) renamedFrom(files map[string]*File, name string) *File {
 	if pv == nil {
 		return nil
 	}
@@ -582,7 +567,7 @@ func (pv *provenance) renamedFrom(m *Module, name string) *File {
 		return nil
 	}
 
-	return schemaFile(m, o.Create.Name)
+	return files[o.Create.Name]
 }
 
 // defined returns the Keeper arguments of the replicated engine as the definition of
