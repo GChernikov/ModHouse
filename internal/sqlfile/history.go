@@ -153,6 +153,10 @@ func (h *historyBuilder) statement(l Located, raw string) {
 	case kwDrop:
 		if d, ok := ParseDrop(st); ok {
 			for _, n := range d.Names {
+				// DROP IF EXISTS of a detached table does not drop its metadata.
+				if d.IfExists && h.detached[n.Name] != nil {
+					continue
+				}
 				h.trace[n.Name] = nil
 				delete(h.detached, n.Name)
 			}
@@ -181,10 +185,10 @@ func (h *historyBuilder) statement(l Located, raw string) {
 // does not tell, or for an ATTACH of a name alone, the object DETACH removed.
 func (h *historyBuilder) attached(l Located) {
 	for _, n := range Changes(l.Statement) {
+		if l.Keyword(0) == kwAttach && h.trace[n.Name] != nil && l.Keyword(2) == kwIf {
+			continue // ATTACH IF NOT EXISTS of a live object, also with a definition
+		}
 		if l.Keyword(0) == kwAttach && !defines(l.Statement) {
-			if h.trace[n.Name] != nil && l.Keyword(2) == kwIf {
-				continue // ATTACH TABLE IF NOT EXISTS of a live object
-			}
 			if o := h.detached[n.Name]; o != nil {
 				h.trace[n.Name] = o
 				delete(h.detached, n.Name)
@@ -204,7 +208,9 @@ func (h *historyBuilder) attached(l Located) {
 // detach records a DETACH: the object is gone, and kept for an ATTACH of its name.
 func (h *historyBuilder) detach(l Located) {
 	for _, n := range Changes(l.Statement) {
-		h.detached[n.Name] = h.trace[n.Name]
+		if o := h.trace[n.Name]; o != nil {
+			h.detached[n.Name] = o
+		}
 		h.trace[n.Name] = nil
 	}
 }

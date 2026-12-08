@@ -745,6 +745,25 @@ func TestHistoryUnknownSources(t *testing.T) {
 	}
 }
 
+// Conditional no-op DDL must not erase a live or detached definition.
+func TestHistoryConditionalAttachDetach(t *testing.T) {
+	const create = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}"
+	for _, tc := range []struct {
+		name, sql string
+	}{
+		{"repeat detach", "DETACH TABLE t; DETACH TABLE IF EXISTS t; ATTACH TABLE t"},
+		{"drop detached", "DETACH TABLE t; DROP TABLE IF EXISTS t; ATTACH TABLE t"},
+		{"attach live", "ATTACH TABLE IF NOT EXISTS t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = 300"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := history([]Script{{Raw: create + "; " + tc.sql}})["t"]
+			if o == nil || !o.Full || o.Placeholders()["setting.a"] != "${N}" {
+				t.Fatalf("no-op lost original definition: %+v", o)
+			}
+		})
+	}
+}
+
 // DETACH metadata is consumed on ATTACH; a later recreation or DROP must not
 // leave a stale origin available to a subsequent attachment.
 func TestHistoryDetachedOriginLifecycle(t *testing.T) {
