@@ -199,14 +199,8 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 	for _, name := range installed {
 		if refreshed[name] {
 			rep.Problems = append(rep.Problems, e.misplaced(installedSchema(head, bp, name))...)
-			// A migration-only base is bootstrapped by executing its migrations,
-			// not by recording them. They are also input to schema generation.
-			if bp != nil {
-				if bm := bp.Module(name); bm != nil && len(bm.Schema) == 0 {
-					for _, mig := range bm.Migrations {
-						rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed)...)
-					}
-				}
+			for _, mig := range replayedBaseMigrations(bp, name) {
+				rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed)...)
 			}
 		}
 		for _, mig := range newMigrations(head.Module(name), bp) {
@@ -299,6 +293,17 @@ func (e *Engine) misplacedIn(path string, st sqlfile.Statement) []string {
 	}
 
 	return out
+}
+
+// replayedBaseMigrations returns the migrations that a migration-only base
+// executes during bootstrap, rather than records as already applied.
+func replayedBaseMigrations(bp *Project, name string) []*project.Migration {
+	if bp != nil {
+		if bm := bp.Module(name); bm != nil && len(bm.Schema) == 0 {
+			return bm.Migrations
+		}
+	}
+	return nil
 }
 
 // newMigrations returns the migrations of m that a scratch install on top of the base
@@ -408,7 +413,8 @@ func (pv *provenance) checkUntouchedEdits(ctx context.Context, p *Project, modul
 				return err
 			}
 			if hiddenLiteral(live) {
-				pv.report(module, name, nil, "schema file with values hidden by canonical DDL changed without a migration: "+
+				pv.report(module, name, nil, "schema file with values hidden by canonical DDL "+
+					"changed without a migration: "+
 					"write the change in a migration or revert the file")
 			}
 		}
