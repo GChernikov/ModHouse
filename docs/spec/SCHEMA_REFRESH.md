@@ -201,9 +201,10 @@ retain the writer for diagnostics:
   the `SOURCE` of a dictionary have no `ALTER`;
 - `RENAME` and `EXCHANGE` move the places with the object; an `ATTACH` of a name alone
   after a known `DETACH` brings them back;
-- a copy snapshots the current parameterized places of its source. A literal
-  overwrite or removal clears the current binding for subsequent copies; it
-  does not erase the evidence that an incomplete definition inherited bindings.
+- a copy snapshots the current parameterized places of its source. `CREATE … AS`
+  with an explicit engine does not inherit storage places. A literal overwrite or
+  removal clears the current binding, including for subsequent copies; a copy
+  with no remaining bindings can be dumped from the server.
 
 At each place with a placeholder, its text replaces the value the server shows there:
 in the file of an object dumped from the server, and in the lock entry. Both retain
