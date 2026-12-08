@@ -229,6 +229,18 @@ func TestRefreshParams(t *testing.T) {
 			object:    "t2", unwanted: []string{"${N}", "TTL"},
 		},
 		{
+			name:      "copy with inherited setting overwritten by an equal literal",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t;\nALTER TABLE t2@on MODIFY SETTING parts_to_throw_insert = 300",
+			object:    "t2", want: []string{"= 300"}, unwanted: []string{"${N}"},
+		},
+		{
+			name:      "copy with inherited setting reset",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t;\nALTER TABLE t2@on RESET SETTING parts_to_throw_insert",
+			object:    "t2", unwanted: []string{"${N}", "parts_to_throw_insert"},
+		},
+		{
 			name:      "create as through a copy of a table with a placeholder",
 			schema:    map[string]string{"t": tbl("t", "", setting("300")), "peer": tbl("peer", "", setting("${N}"))},
 			migration: "CREATE TABLE IF NOT EXISTS mid@on AS peer;\nDROP TABLE IF EXISTS t@on SYNC;\nCREATE TABLE IF NOT EXISTS t@on AS mid",
