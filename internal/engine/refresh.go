@@ -650,7 +650,8 @@ func bindLock(o *sqlfile.Origin, entry string) (string, *ddl.BindError) {
 		if sts := sqlfile.Statements(entry); len(sts) > 0 {
 			places := sqlfile.DefinitionPlaces(sts[0])
 			for _, address := range []string{"setting.allow_suspicious_low_cardinality_types", "setting.max_threads"} {
-				if _, shown := places[address]; !shown && bound[address] != "" && o.Places[address].At.Keyword(0) == "CREATE" {
+				if _, shown := places[address]; !shown && bound[address] != "" &&
+					o.Places[address].At.Keyword(0) == "CREATE" {
 					delete(bound, address)
 				}
 			}
@@ -730,9 +731,6 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 	var add []sqlfile.Setting
 	for _, s := range o.CreationSettings {
 		if !shown[s.Name] {
-			if w := o.Places["setting."+s.Name]; w.Text != "" {
-				s.Text = s.Name + " = " + w.Text
-			}
 			add = append(add, s)
 		}
 	}

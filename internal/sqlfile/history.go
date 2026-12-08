@@ -46,8 +46,9 @@ type Origin struct {
 	// A literal write keeps its location but no text; a removed place is absent.
 	Places map[string]Written
 	// CreationSettings are settings of the defining CREATE that may still be
-	// restored when the server omits them. MODIFY updates their text; RESET SETTING
-	// removes them permanently for this definition.
+	// restored when the server omits them. Their text is the raw assignment,
+	// including its placeholder, if any. MODIFY updates it; RESET SETTING
+	// removes the setting permanently for this definition.
 	CreationSettings []Setting
 	// StaleTTL is a RENAME COLUMN of a column the TTL of Places names, after the
 	// statement that wrote that TTL: the server rewrites its TTL, the written text does not

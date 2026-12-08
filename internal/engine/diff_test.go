@@ -163,6 +163,18 @@ func TestKeptCreationSettings(t *testing.T) {
 	}
 }
 
+// Restoring a CREATE-only setting uses the original SQL, not a reconstruction
+// from its binding. The original identifier quoting and numeric spelling survive.
+func TestKeptCreationSettingSpelling(t *testing.T) {
+	const create = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
+	const settings = " SETTINGS `max_threads`=${N}, a=1e-3"
+	scripts := []sqlfile.Script{{Raw: create + settings}}
+	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil)}
+	if got := pv.kept(pv.origins["t"], create); got != create+" SETTINGS `max_threads`=${N}, a=1e-3" {
+		t.Fatalf("restored settings spelling: %s", got)
+	}
+}
+
 // The file catalog used by refresh and dump recognizes modeled and newer
 // object kinds; renaming uses the same catalog to preserve the old folder.
 func TestSchemaFileCatalog(t *testing.T) {
