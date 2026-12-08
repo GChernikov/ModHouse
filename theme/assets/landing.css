@@ -328,7 +328,7 @@ h2 {font-size:24px}
 .hero .actions {margin-top:18px}
 .hero .hero-meta {margin-top:13px}
 .figure-command {display:block;margin:0 0 16px;line-height:1.4}
-.figure-command code {display:inline-flex;align-items:center;gap:9px;background:#e7eefb;color:#172641;border:1px solid #d6e2f4;border-radius:8px;padding:8px 13px;font:650 14px/1.5 var(--mono);max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.figure-command code {display:inline-flex;align-items:center;gap:9px;background:#e7eefb;color:#172641;border:0;box-shadow:none;border-radius:8px;padding:9px 14px;font:650 14px/1.5 var(--mono);max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .figure-command .dollar {color:#647ba7;font-weight:500}
 .demo .figure-command {margin-bottom:22px}
 .quality-section .checks .figure-command {margin-bottom:15px}
@@ -472,3 +472,15 @@ main {--section-heading-size:28px;--body-size:16px;--detail-size:14px;--note-siz
 .compat-v29 {grid-template-columns:minmax(0,1fr);gap:12px}
 }
 
+/* Separate the heading from the two hero columns and balance their height. */
+@media(min-width:1001px) {
+.hero {row-gap:28px}
+}
+@media(min-width:1101px) {
+.hero .migration-leaf.expanded pre {line-height:1.30;padding-block:4px 5px}
+.hero .migration-leaf.folded .file {padding-block:2px}
+.hero .migration-leaf+.migration-leaf {margin-top:-4px}
+.hero>div>p:not(.deployment-benefit) {margin-bottom:13px}
+.hero .actions {margin-top:24px}
+.hero .hero-meta {margin-top:17px}
+}
