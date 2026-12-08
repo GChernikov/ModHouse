@@ -73,8 +73,19 @@ when a change breaks a reader: [Contracts](CONTRACTS.md).
 
 ## Scenarios
 
-A scenario is a folder of ordinary files: data to load, queries, and the results they
-must give. There is no format to learn.
+A successful migration does not guarantee the expected data behavior. Scenarios can
+exercise an entire chain of materialized views using a small set of fixtures on a
+real ClickHouse server. A scenario is a folder of ordinary files: data to load,
+queries, and the results they must give.
+
+![Scenario testing: three purchase fixtures are inserted into orders, pass through
+a materialized view into daily revenue, and yield 11.00 on June 1 and 12.00 on June 2.
+The actual query output is compared with the independent expected CSV file.](../images/scenario-testing.svg)
+
+In this illustrative example, the query in `expect/revenue.sql` reads and aggregates
+daily revenue by UTC date. ModHouse compares the query output to the expected rows
+in `expect/revenue.csv`, which you maintain independently of the execution.
+The objects and fixtures in a real scenario are defined by your project.
 
 ```text
 modules/shop/tests/scenarios/enrichment/

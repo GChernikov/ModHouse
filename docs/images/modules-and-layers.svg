@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="wide" viewBox="0 0 680 246" role="img" aria-labelledby="mod-title mod-desc">
+        <title id="mod-title">Modules and layers of examples/shop</title>
+        <desc id="mod-desc">Module shop holds raw_order_v1_event in the raw layer, private, and orders in the core layer, exposed; data flows from raw_order_v1_event into orders. Module reports declares depends_on shop and holds reports__daily_revenue in the mart layer, public, read by consumers. Allowed: data flows from orders, exposed, into reports__daily_revenue through a materialized view. A detected dependency of reports on raw_order_v1_event violates the module dependency rule when enabled; it is not a ClickHouse access restriction.</desc>
+        <style>
+    svg { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
+    .box { fill: #fff; stroke: #cbd6e7; stroke-width: 1.2; }
+    .layer { fill: #eef3fb; }
+    .layer.exposed { fill: #fff3c4; }
+    .t { font-size: 16px; font-weight: 700; fill: #141c37; }
+    .s { font-size: 13px; fill: #5d6f91; }
+    .s.bad { fill: #b42318; font-weight: 600; }
+    .c, .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .c { font-size: 14px; fill: #141c37; }
+    .c.small { font-size: 13px; fill: #4c5e7a; }
+    .narrow .t { font-size: 17px; }
+    .narrow .s { font-size: 14px; }
+    .narrow .c { font-size: 15px; }
+    .narrow .c.small { font-size: 14px; }
+    .edge { fill: none; stroke: #647ba7; stroke-width: 1.6; }
+    .edge.bad { stroke: #b42318; stroke-dasharray: 6 5; }
+    .cross { fill: #fff; stroke: #b42318; stroke-width: 1.6; }
+    .crossmark { stroke: #b42318; stroke-width: 2; stroke-linecap: round; }
+  </style>
+        <defs><marker id="ma" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#647ba7"></path></marker><marker id="mx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#b42318"></path></marker></defs>
+        <rect class="box" x="10" y="10" width="280" height="226" rx="14"></rect><text class="t" x="26" y="38">Module <tspan class="code">shop</tspan></text>
+        <rect class="layer" x="26" y="54" width="248" height="62" rx="10"></rect><text class="s" x="40" y="78">raw layer · private</text><text class="c" x="40" y="102">raw_order_v1_event</text>
+        <rect class="layer exposed" x="26" y="150" width="248" height="62" rx="10"></rect><text class="s" x="40" y="174">core layer · exposed</text><text class="c" x="40" y="198">orders</text>
+        <rect class="box" x="390" y="10" width="280" height="226" rx="14"></rect><text class="t" x="406" y="38">Module <tspan class="code">reports</tspan></text>
+        <text class="c small" x="406" y="64">depends_on: [shop]</text>
+        <rect class="layer" x="406" y="96" width="248" height="62" rx="10"></rect><text class="s" x="420" y="120">mart layer · public</text><text class="c" x="420" y="144">reports__daily_revenue</text>
+        <text class="s" x="406" y="186">Read by consumers.</text>
+        <g class="edge"><path d="M150 116V146" marker-end="url(#ma)"></path><path d="M274 181H332V137H402" marker-end="url(#ma)"></path></g>
+        <text class="s" x="338" y="166">allowed</text>
+        <path class="edge bad" d="M274 85H360V112H402" marker-end="url(#mx)"></path>
+        <circle class="cross" cx="328" cy="85" r="9"></circle><path class="crossmark" d="M324 81l8 8M332 81l-8 8"></path>
+        <text class="s bad" x="340" y="66" text-anchor="middle">not exposed</text>
+      </svg>

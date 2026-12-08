@@ -1,495 +1,83 @@
-{#-
-The landing of the site (docs/index.md), after the owner's layout of 2026-11-30: the
-hero, the workflow of four steps, linked to their sections and back; the two diagrams,
-the rules, testing, deployment, the project in git, the audience and CI, the
-tested versions, a closing call (starter, adoption, another migrator). The text of the cards is checked against docs/spec/ (its
-departures from the design: docs/ROADMAP.md, S); every command runs in the job
-examples of the CI.
--#}
-{% extends "main.html" %}
-{% block htmltitle %}<title>{{ config.site_name }} — {{ config.site_description }}</title>{% endblock %}
-{% block styles %}{{ super() }}<link rel="stylesheet" href="{{ 'assets/landing.css' | url }}">
+{# Landing page: standalone Zensical home override, with shared site assets and local documentation URLs. #}
+<!DOCTYPE html>
 
-<style id="mh-schema-preview-v2">
-  /* The hero has two independent columns: copy and actions, then the SQL example. */
-  .mh-home .hero.hero-schema{display:grid;grid-template-columns:minmax(0,1fr);gap:0;align-items:start}
-  .mh-home .hero.hero-schema h1{grid-column:1/-1;margin:0 0 12px}
-  .mh-home .hero-schema .herotext{grid-column:1;grid-row:2;min-width:0}
-  .mh-home .hero-schema .herotext .lead{margin:0 0 12px;max-width:none}
-  .mh-home .hero-schema .hero-meta{min-width:0;margin-top:14px}
-  .mh-home .hero-schema .hero-meta .badges{margin:0 0 14px;gap:4px 18px}
-  .mh-home .hero-schema .hero-meta .actions{margin:0;align-items:baseline;gap:8px 16px}
-  .mh-home .hero-schema .hero-meta .migration-link{font-size:var(--fs-body);font-weight:600;color:var(--link);display:inline-block}
-  .mh-home .hero-schema .hero-schema-figure{grid-column:1;grid-row:3;min-width:0;width:100%;max-width:650px;margin:20px 0 0;color:var(--ink)}
-  .mh-home .hero-schema-figure .schema-illustration{display:block;width:100%;height:auto;max-width:620px;margin-inline:auto;overflow:visible}
-  .mh-home .hero.hero-schema+#schema{margin-top:32px}
-  .mh-home #schema+.workflow-intro{margin-top:48px}
-  .mh-home #schema .storytext code{white-space:nowrap}
-  /* Keep the shared figure edges; limit only the drawing inside the panel. */
-  .mh-home #schema > .diagram.paths{width:100%;max-width:none;justify-self:stretch}
-  .mh-home #schema > .diagram.paths > picture{display:block}
-  .mh-home #schema > .diagram.paths > picture > img{display:block;width:100%;height:auto;max-width:600px;margin-inline:auto}
-  @media(max-width:700px){.mh-home #schema > .diagram.paths > picture > img{max-width:none}}
-  @media(min-width:1100px){
-    .mh-home .hero.hero-schema{grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);column-gap:32px;row-gap:0}
-    .mh-home .hero-schema .hero-schema-figure{grid-column:2;grid-row:2;align-self:center;margin:0;max-width:none}
-  }
-  @media print{
-    .mh-home .hero.hero-schema{display:block}
-    .mh-home .hero-schema-figure{break-inside:avoid}
-  }
-  .mh-home .flow .point strong small.optional {
-    display: inline;
-    font-size: 0.8em;
-    font-weight: 400;
-    color: #667085;
-    margin-inline-start: 0.2em;
-    white-space: nowrap;
-  }
-</style>
-{% endblock %}
-{% block site_nav %}{% endblock %}
-{% block container %}{% endblock %}
-{% block footer %}{% endblock %}
-{% macro point(title, text) %}<div class="point"><span class="dot"></span><div><strong>{{ title }}</strong><span>{{ text }}</span></div></div>{% endmacro %}
-{% block hero %}
-<div class="mh-home">
-  <a id="__skip" tabindex="-1"></a>
-  <section class="hero hero-schema">
-    <h1>Evolve your <mark>ClickHouse</mark> data model with confidence.</h1>
-    <div class="herotext">
-      <p class="lead">ModHouse is an open-source, SQL-first migration tool designed specifically for ClickHouse.</p>
-      <p class="lead">Turn your migrations into an up-to-date schema, preserving their variable placeholders. Apply migrations to existing databases. Set up new databases directly from the current schema, without replaying migration history.</p>
-      <p class="lead">Beyond migrations, ModHouse lets you test data transformations on real ClickHouse and enforce architectural boundaries within your data model.</p>
-      <div class="hero-meta">
-        <p class="badges">
-          <span>Apache 2.0</span>
-          <span>Single binary</span>
-          <span>No service to run</span>
-          <span>Text and JSON output</span>
-        </p>
-        <div class="actions">
-          <a class="button primary" href="{{ 'GET_STARTED/' | url }}">Get started</a>
-          <a class="migration-link" href="{{ 'guides/MIGRATING/#from-another-migration-tool' | url }}">Switch from another migrator →</a>
-        </div>
-      </div>
-    </div>
-    <figure class="hero-schema-figure">
-      <svg class="schema-illustration" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 250" role="img" aria-labelledby="hero-schema-title hero-schema-desc">
-        <title id="hero-schema-title">SQL migrations become the current schema</title>
-        <desc id="hero-schema-desc">A CREATE TABLE migration followed by two ALTER TABLE migrations produces a generated CREATE TABLE definition and a schema lock. A SQL variable placeholder in the initial CREATE TABLE is preserved in the generated schema after the ALTER TABLE migrations. The original migration files remain in the project.</desc>
-        <g font-family="system-ui, sans-serif" font-size="17" font-weight="600" fill="#45536a" text-anchor="middle">
-          <text x="151" y="23">SQL migrations</text>
-          <text x="464" y="23">Generated schema</text>
-        </g>
-        <!-- Parallel thin sheets in a shared axonometric projection. -->
-        <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="600" fill="#344763" stroke-linejoin="round">
-          <g transform="matrix(.96 .22 -.38 .82 68 37)">
-            <path d="M0 0H184V76H0Z" transform="translate(2 5)" fill="#dce4ee" stroke="#c6d1df" stroke-width=".8"/>
-            <rect width="184" height="76" rx="2.5" fill="#fdfefe" stroke="#b6c4d6" stroke-width="1.15"/>
-            <text x="16" y="27">CREATE TABLE</text>
-            <path d="M17 40H47 M122 40H155 M17 53H112" fill="none" stroke="#b7c5d6" stroke-width="2.6" stroke-linecap="round"/>
-            <text x="55" y="44" font-size="14" font-weight="700" fill="#8b660c">${VAR}</text>
-          </g>
-          <g transform="matrix(.96 .22 -.38 .82 80 85)">
-            <path d="M0 0H184V76H0Z" transform="translate(2 5)" fill="#dce4ee" stroke="#c6d1df" stroke-width=".8"/>
-            <rect width="184" height="76" rx="2.5" fill="#fdfefe" stroke="#b6c4d6" stroke-width="1.15"/>
-            <text x="16" y="27">ALTER TABLE</text>
-            <path d="M17 40H139 M17 53H112" fill="none" stroke="#b7c5d6" stroke-width="2.6" stroke-linecap="round"/>
-          </g>
-          <g transform="matrix(.96 .22 -.38 .82 92 133)">
-            <path d="M0 0H184V76H0Z" transform="translate(2 5)" fill="#dce4ee" stroke="#c6d1df" stroke-width=".8"/>
-            <rect width="184" height="76" rx="2.5" fill="#fdfefe" stroke="#b6c4d6" stroke-width="1.15"/>
-            <text x="16" y="27">ALTER TABLE</text>
-            <path d="M17 40H139 M17 53H112 M17 66H128" fill="none" stroke="#b7c5d6" stroke-width="2.6" stroke-linecap="round"/>
-          </g>
-        </g>
-        <!-- A single understated arrow communicates derivation, not deletion. -->
-        <path d="M278 132H337 M327 123L337 132L327 141" fill="none" stroke="#647ba7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <!-- The generated DDL uses exactly the same projection as the input. -->
-        <g transform="matrix(.96 .22 -.38 .82 399 60)">
-          <rect x="2" y="6" width="186" height="126" rx="3" fill="#e9bb39" stroke="#d6ad37" stroke-width=".8"/>
-          <rect width="186" height="126" rx="3" fill="#fff4c6" stroke="#dcb84a" stroke-width="1.15"/>
-          <path d="M3 1H183" stroke="#f2c327" stroke-width="3" stroke-linecap="round"/>
-          <text x="16" y="29" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="600" fill="#26364f">CREATE TABLE</text>
-          <g fill="none" stroke="#b49b51" stroke-width="2.6" stroke-linecap="round">
-            <path d="M17 44H146 M27 59H121 M27 73H49 M124 73H146 M27 87H112 M17 102H135"/>
-          </g>
-          <text x="57" y="77" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#8b660c">${VAR}</text>
-        </g>
-        <text x="464" y="239" text-anchor="middle" fill="#596a83" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">schema/ · schema.lock</text>
-      </svg>
-    </figure>
-  </section>
-  <section class="block story" id="schema">
-    <div class="storytext">
-      <div class="section-heading" id="workflow-to-schema">
-        <h2 class="blockhead">Two paths. One schema</h2>
-        <a class="workflow-return" href="#step-schema">↓ Back to workflow</a>
-      </div>
-      <p class="bridge">Upgrading an existing database and installing one from scratch should produce the same schema. ModHouse verifies that they do.</p>
-      <p>The current schema is derived by applying your SQL migrations on real ClickHouse. Canonical DDL and server-confirmed dependencies are captured, and the installation order is recorded in <code>schema.lock</code>.</p>
-      <p>Variable placeholders from your migrations are preserved, so you can deploy the same schema with different configuration values in each environment.</p>
-      <p>The generated schema lives in Git alongside your migrations. <code>modhouse check</code> verifies that applying the branch migrations to the base schema reproduces the committed schema.</p>
-      <div class="story-links"><a class="storylink" href="{{ 'spec/SCHEMA_REFRESH/' | url }}">Explore schema refresh →</a><a class="storylink" href="{{ 'spec/CLI/#check-consistency' | url }}">Consistency checks →</a></div></div>
-    <figure class="diagram paths">
-      <picture>
-        <source media="(max-width: 700px)" srcset="{{ 'assets/diagrams/schema-consistency-narrow.svg' | url }}">
-        <img src="{{ 'assets/diagrams/schema-consistency.svg' | url }}" alt="Two paths to one schema: apply new migrations to the base schema in scratch ClickHouse database A, derive schema/ and schema.lock, install the generated schema in scratch database B, and compare the objects.">
-      </picture>
-      <figcaption>ModHouse compares the objects present, their canonical DDL and the tables that trigger each view; values the server hides, such as passwords, are left out of the comparison. If the schemas differ, refresh stops before writing the generated files.</figcaption>
-    </figure>
-  </section>
-  <div class="workflow-intro"><h2 class="blockhead" id="workflow-title">The schema change workflow</h2><p>Start with SQL migrations. Add tests, consumer contracts, and model rules as needed.</p></div>
-  <section class="flow" aria-labelledby="workflow-title">
-    <div class="holder">
-      <article id="step-project" tabindex="-1" class="step warm">
-        <div class="stephead"><span class="stepnum">01</span><svg class="ico" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8 4 12l4 4M16 8l4 4-4 4M14 4l-4 16"></path></svg><div class="titlewrap"><h2>Define changes</h2><p>Describe the changes and expectations</p></div></div>
-        <div class="stepbody">
-          <div class="point"><span class="dot"></span><div><strong>SQL migrations</strong><span>Write SQL changes manually; use variables from project configuration.</span></div></div>
-          <div class="point"><span class="dot"></span><div><strong>Data tests <small class="optional">(optional)</small></strong><span>Describe input data and expected results for transformations.</span></div></div>
-          <div class="point"><span class="dot"></span><div><strong>Consumer contracts <small class="optional">(optional)</small></strong><span>Pin the columns and types consumers rely on, or bring the queries they run.</span></div></div>
-        </div>
-        <a class="stepnav" href="#workflow-to-project">Project files in Git ↓</a></article>
-      <div class="arrow" aria-hidden="true">➜</div>
-    </div>
-    <div class="holder">
-      <article id="step-schema" tabindex="-1" class="step blue">
-        <div class="stephead"><span class="stepnum">02</span><svg class="ico" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"></path></svg><div class="titlewrap"><h2>Build schema</h2><p>Generate and validate the target schema</p></div></div>
-        <div class="stepbody">
-          <div class="cmd">$ modhouse schema refresh</div>
-          <div class="point"><span class="dot"></span><div><strong>Generate target schema</strong><span>Derive <code>schema/</code> and <code>schema.lock</code> from migrations.</span></div></div>
-          <div class="point"><span class="dot"></span><div><strong>Verify schema consistency</strong><span>Base schema + branch migrations = target schema.</span></div></div>
-          <div class="point"><span class="dot"></span><div><strong>Resolve dependencies</strong><span>Compute a dependency-aware creation order for fresh installs, activating data flows last.</span></div></div>
-        </div>
-        <a class="stepnav" href="#workflow-to-schema">Schema building ↑</a></article>
-      <div class="arrow" aria-hidden="true">➜</div>
-    </div>
-    <div class="holder">
-      <article id="step-architecture" tabindex="-1" class="step violet">
-        <div class="stephead"><span class="stepnum">03</span><svg class="ico" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path><path d="m9 12 2 2 4-4"></path></svg><div class="titlewrap"><h2>Validate</h2><p>Check engineering rules and data behavior</p></div></div>
-        <div class="stepbody">
-          <div class="cmd">$ modhouse check</div>
-          <div class="point"><span class="dot"></span><div><strong>Architecture boundaries</strong><span>Check module dependencies and restrictions between DWH layers.</span></div></div>
-          <div class="point"><span class="dot"></span><div><strong>Engineering standards</strong><span>Apply naming conventions, migration safety and DWH best practices.</span></div></div>
-          <div class="point"><span class="dot"></span><div><strong>Install and test</strong><span>Recheck schema consistency and perform a fresh install. Run tests and consumer contracts when defined.</span></div></div>
-        </div>
-        <a class="stepnav" href="#workflow-to-architecture">Modules and ownership ↓</a></article>
-      <div class="arrow" aria-hidden="true">➜</div>
-    </div>
-    <div class="holder">
-      <article id="step-deployment" tabindex="-1" class="step green">
-        <div class="stephead"><span class="stepnum">04</span><svg class="ico" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5M3 12c0 1.7 4 3 9 3s9-1.3 9-3"></path></svg><div class="titlewrap"><h2>Deploy</h2><p>Apply the verified changes</p></div></div>
-        <div class="stepbody">
-          <div class="cmd">$ modhouse install</div>
-          <div class="point"><span class="dot"></span><div><strong>Apply migrations</strong><span>Execute pending SQL changes in the correct order.</span></div></div>
-          <div class="point"><span class="dot"></span><div><strong>Prevent concurrent deployments</strong><span>Ensure exclusive execution and track migration history.</span></div></div>
-          <div class="point"><span class="dot"></span><div><strong>Verify the environment</strong><span>Check topology, permissions, object presence and replica placement.</span></div></div>
-        </div>
-        <a class="stepnav" href="#workflow-to-deployment">Deployment ↓</a></article>
-    </div>
-  </section>
-
-
-  <section class="block story" id="testing">
-    <div class="storytext">
-      <h2 class="blockhead">Test your data model</h2>
-      <p class="bridge">A successful migration does not guarantee that your data model behaves as expected.</p>
-      <p>Keep tests alongside your data model and run them on real ClickHouse. Use CSV or JSONL fixtures and SQL assertions to test data transformations across entire materialized view chains.</p>
-      <ul class="reading-list">
-        <li class="point">
-          <span class="dot" aria-hidden="true"></span>
-          <div>
-            <strong>Smoke tests</strong>
-            <span>Verify that all expected schema objects exist.</span>
-          </div>
-        </li>
-        <li class="point">
-          <span class="dot" aria-hidden="true"></span>
-          <div>
-            <strong>Scenario tests</strong>
-            <span>Verify that data transformations produce the expected results.</span>
-          </div>
-        </li>
-        <li class="point">
-          <span class="dot" aria-hidden="true"></span>
-          <div>
-            <strong>Migration tests</strong>
-            <span>Verify the effects of migrations on existing data.</span>
-          </div>
-        </li>
-        <li class="point">
-          <span class="dot" aria-hidden="true"></span>
-          <div>
-            <strong>Consumer contracts</strong>
-            <span>Pin the columns and types consumers rely on, or validate the queries they run.</span>
-          </div>
-        </li>
-      </ul>
-      <a class="storylink" href="{{ 'guides/TESTING/' | url }}">Explore testing →</a>
-    </div>
-    <figure class="test-figure">
-      <div class="test-input">
-        <strong>Order fixtures</strong>
-        <table>
-          <thead>
-          <tr>
-            <th scope="col">Purchased at (UTC)</th>
-            <th scope="col">Product</th>
-            <th scope="col">Price (USD)</th>
-          </tr>
-          </thead>
-          <tbody>
-          <tr>
-            <td>Jun 1, 09:15</td>
-            <td>Notebook</td>
-            <td>8.50</td>
-          </tr>
-          <tr>
-            <td>Jun 1, 16:40</td>
-            <td>Pen</td>
-            <td>2.50</td>
-          </tr>
-          <tr>
-            <td>Jun 2, 11:05</td>
-            <td>Mug</td>
-            <td>12.00</td>
-          </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="down" aria-hidden="true">↓</div>
-
-      <div class="test-engine">
-        Real ClickHouse
-        <div class="test-pipeline">
-          <span>Orders</span>
-          <span aria-hidden="true">→</span>
-          <span>Materialized view</span>
-          <span aria-hidden="true">→</span>
-          <span>Daily revenue</span>
-        </div>
-      </div>
-
-      <div class="down" aria-hidden="true">↓</div>
-
-      <div class="test-compare">
-        <div>
-          <strong>Expected</strong>
-          <small>Test assertion</small>
-          <p>Jun 1: $11.00<br>Jun 2: $12.00</p>
-        </div>
-
-        <b aria-label="equals">=</b>
-
-        <div>
-          <strong>Actual</strong>
-          <small>Query result</small>
-          <p>Jun 1: $11.00<br>Jun 2: $12.00</p>
-        </div>
-      </div>
-
-      <figcaption>
-        In this example, the materialized view groups purchases by UTC date
-        and sums their prices. The test compares the daily totals with the
-        expected values.
-      </figcaption>
-    </figure>
-  </section>
-  <section class="block story reverse" id="architecture">
-    <div class="storytext">
-      <div class="section-heading" id="workflow-to-architecture"><h2 class="blockhead">One database. Clear ownership</h2><a class="workflow-return" href="#step-architecture">↑ Back to workflow</a></div>
-      <p class="bridge">As your data model grows, clear ownership and explicit dependencies become essential for making changes safely.</p>
-      <p>ModHouse lets you organize your data model into modules, each with its own migrations, schema, and tests. Layers organize objects by their role in data processing.</p>
-      <p>You define which objects other modules can depend on and which dependencies are allowed between layers. ModHouse enforces these architectural boundaries.</p>
-      <a class="storylink" href="{{ 'CONCEPTS/#modules-and-layers' | url }}">Explore modules and layers →</a>
-    </div>
-
-    <figure class="diagram modules">
-      <svg class="wide" viewBox="0 0 680 246" role="img" aria-labelledby="mod-title mod-desc">
-        <title id="mod-title">Modules and layers of examples/shop</title>
-        <desc id="mod-desc">Module shop holds raw_orders in the raw layer, private, and orders in the core layer, exposed; data flows from raw_orders into orders. Module reports declares depends_on shop and holds reports__daily_revenue in the mart layer, public, read by the application billing. Allowed: data flows from orders, exposed, into reports__daily_revenue. Rejected by a rule of ModHouse: an object of reports reading raw_orders, which shop does not expose.</desc>
-        <defs><marker id="ma" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#647ba7"></path></marker><marker id="mx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#b42318"></path></marker></defs>
-        <rect class="box" x="10" y="10" width="280" height="226" rx="14"></rect><text class="t" x="26" y="38">Module <tspan class="code">shop</tspan></text>
-        <rect class="layer" x="26" y="54" width="248" height="62" rx="10"></rect><text class="s" x="40" y="78">raw layer · private</text><text class="c" x="40" y="102">raw_orders</text>
-        <rect class="layer exposed" x="26" y="150" width="248" height="62" rx="10"></rect><text class="s" x="40" y="174">core layer · exposed</text><text class="c" x="40" y="198">orders</text>
-        <rect class="box" x="390" y="10" width="280" height="226" rx="14"></rect><text class="t" x="406" y="38">Module <tspan class="code">reports</tspan></text>
-        <text class="c small" x="406" y="64">depends_on: [shop]</text>
-        <rect class="layer" x="406" y="96" width="248" height="62" rx="10"></rect><text class="s" x="420" y="120">mart layer · public</text><text class="c" x="420" y="144">reports__daily_revenue</text>
-        <text class="s" x="406" y="186">Read by the application billing.</text>
-        <g class="edge"><path d="M150 116V146" marker-end="url(#ma)"></path><path d="M274 181H332V137H402" marker-end="url(#ma)"></path></g>
-        <text class="s" x="338" y="166">allowed</text>
-        <path class="edge bad" d="M274 85H360V112H402" marker-end="url(#mx)"></path>
-        <circle class="cross" cx="328" cy="85" r="9"></circle><path class="crossmark" d="M324 81l8 8M332 81l-8 8"></path>
-        <text class="s bad" x="340" y="66" text-anchor="middle">not exposed</text>
-      </svg>
-      <svg class="narrow" viewBox="0 0 310 470" role="img" aria-labelledby="mod-title-n mod-desc-n">
-        <title id="mod-title-n">Modules and layers of examples/shop</title>
-        <desc id="mod-desc-n">Module shop holds raw_orders in the raw layer, private, and orders in the core layer, exposed; data flows from raw_orders into orders. Module reports declares depends_on shop and holds reports__daily_revenue in the mart layer, public, read by the application billing. Allowed: data flows from orders, exposed, into reports__daily_revenue. Rejected by a rule of ModHouse: an object of reports reading raw_orders, which shop does not expose.</desc>
-        <defs><marker id="mna" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#647ba7"></path></marker><marker id="mnx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#b42318"></path></marker></defs>
-        <rect class="box" x="10" y="10" width="290" height="196" rx="14"></rect><text class="t" x="24" y="36">Module <tspan class="code">shop</tspan></text>
-        <rect class="layer" x="24" y="50" width="228" height="56" rx="10"></rect><text class="s" x="36" y="72">raw layer · private</text><text class="c" x="36" y="94">raw_orders</text>
-        <rect class="layer exposed" x="24" y="134" width="228" height="56" rx="10"></rect><text class="s" x="36" y="156">core layer · exposed</text><text class="c" x="36" y="178">orders</text>
-        <rect class="box" x="10" y="270" width="290" height="190" rx="14"></rect><text class="t" x="24" y="296">Module <tspan class="code">reports</tspan></text>
-        <text class="c small" x="24" y="320">depends_on: [shop]</text>
-        <rect class="layer" x="24" y="336" width="228" height="56" rx="10"></rect><text class="s" x="36" y="358">mart layer · public</text><text class="c" x="36" y="380">reports__daily_revenue</text>
-        <text class="s" x="24" y="422">Read by the application billing.</text>
-        <g class="edge"><path d="M138 106V130" marker-end="url(#mna)"></path><path d="M210 190V332" marker-end="url(#mna)"></path></g>
-        <text class="s" x="218" y="260">allowed</text>
-        <path class="edge bad" d="M252 78H284V364H256" marker-end="url(#mnx)"></path>
-        <circle class="cross" cx="284" cy="227" r="9"></circle><path class="crossmark" d="M280 223l8 8M288 223l-8 8"></path>
-        <text class="s bad" x="270" y="232" text-anchor="end">not exposed</text>
-      </svg>
-      <figcaption>Arrows show data flow. Reading from the exposed <code>orders</code> is allowed. ModHouse rejects dependencies on the private <code>raw_orders</code>.</figcaption>
-    </figure>
-  </section>
-  <section class="block compact" id="rules">
-    <div class="storytext">
-      <h2 class="blockhead">Enforce engineering standards</h2>
-      <p class="bridge">Valid SQL does not guarantee a well-designed data model.</p>
-      <p>ModHouse checks your data model against configurable engineering rules. Enable them from the start or introduce them gradually in an existing project.</p>
-      <a class="storylink" href="{{ 'spec/RULES/' | url }}">Explore model rules →</a>
-    </div>
-    <ul class="reading-list">
-      <li class="point">
-        <span class="dot" aria-hidden="true"></span>
-        <div>
-          <strong>Architecture</strong>
-          <span>Verify module dependencies, object visibility, ownership, and layer order.</span>
-        </div>
-      </li>
-      <li class="point">
-        <span class="dot" aria-hidden="true"></span>
-        <div>
-          <strong>Naming and storage</strong>
-          <span>Enforce naming conventions and detect inappropriate table engines for aggregation, such as a plain MergeTree.</span>
-        </div>
-      </li>
-      <li class="point">
-        <span class="dot" aria-hidden="true"></span>
-        <div>
-          <strong>Streaming and hygiene</strong>
-          <span>Detect streaming inputs that silently discard malformed messages and tables that nobody reads.</span>
-        </div>
-      </li>
-    </ul>
-  </section>
-
-
-  <section class="block compact" id="deployment">
-    <div class="storytext">
-      <div class="section-heading" id="workflow-to-deployment">
-        <h2 class="blockhead">Verified changes. Controlled deployments</h2>
-        <a class="workflow-return" href="#step-deployment">↑ Back to workflow</a>
-      </div>
-      <p class="bridge">ModHouse applies migrations to existing environments and deploys the generated schema directly to new ones.</p>
-      <p>Deployment takes into account object dependencies, ClickHouse topology, permissions, and the activation of data flows.</p>
-      <div class="story-links">
-        <a class="storylink" href="{{ 'spec/CLI/#install' | url }}">Installation and deployment →</a>
-        <a class="storylink" href="{{ 'guides/CONFIGURATION/#topology' | url }}">Supported topologies →</a>
-      </div>
-    </div>
-    <ul class="reading-list">
-      <li class="point">
-        <span class="dot" aria-hidden="true"></span>
-        <div>
-          <strong>Migration execution</strong>
-          <span>Apply pending migrations, prevent concurrent deployments, and track migration history.</span>
-        </div>
-      </li>
-      <li class="point">
-        <span class="dot" aria-hidden="true"></span>
-        <div>
-          <strong>Fresh installs without migration replay</strong>
-          <span>Deploy the current schema directly. Avoid replaying historical migrations, including those that may no longer be compatible with newer ClickHouse versions.</span>
-        </div>
-      </li>
-      <li class="point">
-        <span class="dot" aria-hidden="true"></span>
-        <div>
-          <strong>Safe activation of data flows</strong>
-          <span>Create downstream objects before activating data flows on fresh installations, reducing the risk of message loss.</span>
-        </div>
-      </li>
-      <li class="point">
-        <span class="dot" aria-hidden="true"></span>
-        <div>
-          <strong>Clusters and replication</strong>
-          <span>Account for distributed DDL, Replicated databases, and refreshable materialized views. Three topologies are tested: single, cluster, and replicated.</span>
-        </div>
-      </li>
-      <li class="point">
-        <span class="dot" aria-hidden="true"></span>
-        <div>
-          <strong>Environment checks</strong>
-          <span>Check grants and macros before installation. Verify deployed objects and replica placement afterward.</span>
-        </div>
-      </li>
-    </ul>
-  </section>
-  <section class="block story reverse" id="project">
-    <div class="storytext">
-      <div class="section-heading" id="workflow-to-project">
-        <h2 class="blockhead">Your data model in Git</h2>
-        <a class="workflow-return" href="#step-project">↑ Back to workflow</a>
-      </div>
-      <p class="bridge">Your SQL migrations and the generated schema live together in Git, alongside project and module configuration and any tests you define.</p>
-      <p>Review migrations and the resulting schema changes together in a pull request. The same files drive validation and deployment.</p>
-      <div class="story-links">
-        <a class="storylink" href="https://github.com/gchernikov/modhouse/tree/main/examples/shop">Explore example project →</a>
-        <a class="storylink" href="{{ 'guides/CONFIGURATION/' | url }}">Project configuration →</a>
-      </div>
-    </div>
-    <figure class="tree">
-  <pre>examples/shop/
-├── modules/
-│   ├── reports/
-│   └── shop/
-│       ├── <span class="authored">migrations/</span>
-│       ├── <span class="generated">schema/</span>
-│       ├── <span class="authored">tests/</span>
-│       ├── <span class="authored">module.yaml</span>
-│       └── <span class="generated">schema.lock</span>
-└── <span class="authored">modhouse.yaml</span></pre>
-      <figcaption>
-        <span class="authored">● You maintain</span>
-        &nbsp;
-        <span class="generated">● ModHouse generates</span>
-        <br/>
-        Example project structure (abridged).
-      </figcaption>
-    </figure>
-  </section>
-  <section class="block two">
-    <div class="panel">
-      <h2 class="blockhead">Who it is for</h2>
-      <div class="point"><span class="dot"></span><div><strong>Data and analytics engineers</strong><span>Evolve data models with SQL migrations. Add transformation tests and architectural rules as needed.</span></div></div>
-      <div class="point"><span class="dot"></span><div><strong>Platform and backend engineers</strong><span>Integrate schema validation and deployment into existing pipelines with a single binary and JSON output.</span></div></div>
-    </div>
-    <div class="panel">
-      <h2 class="blockhead">Where it fits into CI</h2><p class="more ci-intro">With changes in Git, verification and deployment fit into your existing pipelines.</p>
-      <div class="ci">
-        <div class="cistep"><span class="cilabel">Pull request</span><div class="cmd">$ modhouse check</div><span class="cinote">Check model rules and schema consistency, verify a fresh install, and run tests.</span></div>
-        <div aria-hidden="true" class="ciarrow">➜</div>
-        <div class="cistep"><span class="cilabel">Deployment, per environment</span><div class="cmd">$ modhouse install</div><span class="cinote">Apply pending migrations or deploy the generated schema under a lock. Verify deployed objects and replica placement.</span></div>
-      </div>
-      <p class="more">Examples for <a href="https://github.com/gchernikov/modhouse/blob/main/examples/starter/.github/workflows/schema.yml">GitHub Actions</a> and <a href="https://github.com/gchernikov/modhouse/blob/main/examples/starter/.gitlab-ci.yml">GitLab CI</a> in <code>examples/starter</code> include diagnostics in pull and merge requests.</p>
-    </div>
-  </section>
-  <section class="block">
-    <h2 class="blockhead">ClickHouse compatibility</h2>
-    <p>ModHouse supports self-hosted ClickHouse, including single servers, clusters, and <code>Replicated</code> databases. ClickHouse Cloud is not yet supported.</p>
-    <div class="versions">
-      {% for v, why in [("25.5", "minimum supported"), ("25.8", "LTS"), ("26.3", "LTS"), ("26.8", "LTS"), ("26.9", "stable"), ("26.10", "stable"), ("26.11", "stable")] %}
-      <span class="version"><strong>{{ v }}</strong>{{ why }}</span>
-      {% endfor %}
-    </div>
-    <p class="more">Versions below the minimum are rejected. Versions newer than the tested range trigger a warning. <a href="{{ 'spec/VERSIONS/' | url }}">Supported versions</a></p>
-  </section><section class="block closing"><h2 class="blockhead">Get started with ModHouse</h2><div class="actions"><a class="button primary" href="https://github.com/gchernikov/modhouse/tree/main/examples/starter#readme">Try the starter project</a><a class="button" href="{{ 'guides/MIGRATING/' | url }}">Adopt an existing database</a><a class="button" href="{{ 'guides/MIGRATING/#from-another-migration-tool' | url }}">Switch from another migrator</a></div></section>
+<html lang="en">
+<head>
+<meta charset="utf-8"/><meta content="width=device-width, initial-scale=1" name="viewport"/>
+<title>{{ config.site_name }} — SQL-first migration tool for ClickHouse</title>
+<meta content="Generate a deployable ClickHouse schema from SQL migrations and verify changes before deployment." name="description"/>
+<link rel="stylesheet" href="{{ 'assets/landing.css' | url }}">
+<link rel="icon" href="{{ 'assets/logo.svg' | url }}">
+<link rel="icon" href="{{ 'assets/icons/favicon.ico' | url }}" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/png" sizes="192x192" href="{{ 'assets/icons/icon-192.png' | url }}">
+<link rel="apple-touch-icon" href="{{ 'assets/icons/apple-touch-icon.png' | url }}"></head><body>
+<header><nav aria-label="Main navigation" class="nav"><a class="brand" href="{{ nav.homepage.url | url }}"><svg aria-hidden="true" class="mh-logo" height="38" viewBox="20 20 88 88" width="38" xmlns="http://www.w3.org/2000/svg"><rect fill="#000000" height="8" rx="1.5" width="37" x="67" y="32"></rect><rect fill="#f2382b" height="8" rx="1.5" width="37" x="24" y="46"></rect><rect fill="#000000" height="8" rx="1.5" width="37" x="67" y="46"></rect><rect fill="#f6be00" height="8" rx="1.5" width="80" x="24" y="60"></rect><rect fill="#f6be00" height="8" rx="1.5" width="80" x="24" y="74"></rect><rect fill="#f6be00" height="8" rx="1.5" width="80" x="24" y="88"></rect></svg>ModHouse</a><div class="navlinks"><a href="{{ 'CONCEPTS/' | url }}">Docs</a><a href="{{ 'COMPARISON/' | url }}">Comparison</a><a href="https://github.com/GChernikov/ModHouse">GitHub</a></div></nav></header>
+<main>
+<section aria-labelledby="hero-title" class="hero"><h1 id="hero-title">Turn SQL migrations into a deployable <mark>ClickHouse</mark> schema.</h1><div><p class="lead">ModHouse is an open-source, SQL-first migration tool for data engineers and backend engineers who develop and maintain ClickHouse data models.</p><p>As migrations accumulate, the current schema gets harder to understand and new environments take longer to set up.</p><p>ModHouse preserves variable placeholders for environment-specific settings and validates the generated schema on real ClickHouse.</p><p class="deployment-benefit">Apply migrations to existing databases. Set up new databases directly from the generated schema, <strong>without replaying migration history.</strong></p><div class="actions"><a class="button primary" href="{{ 'GET_STARTED/' | url }}">Get started</a><a class="textlink" href="#starting-point">Choose your starting point →</a></div><div aria-label="Product characteristics" class="hero-meta"><span>Apache 2.0</span><span>Single binary</span><span>No service to run</span><span>Text and JSON output</span></div></div>
+<figure class="demo" aria-describedby="sql-example-note"><div class="figure-command"><code><span class="dollar">$</span> modhouse schema refresh</code></div><div class="code-grid"><div class="migration-side"><div class="pane-label stack-title">You write · SQL migrations</div><div class="migration-stack open-stack">
+<div class="migration-leaves">
+<div class="migration-leaf folded" style="--i:0"><div class="file">001_…sql</div></div>
+<div class="migration-leaf folded" style="--i:1"><div class="file">002_…sql</div></div>
+<div class="migration-leaf folded" style="--i:2"><div class="file">003_…sql</div></div>
+<div class="migration-leaf expanded" style="--i:3"><div class="file">004_create_revenue.sql</div><pre class="mv-code"><span class="kw">CREATE MATERIALIZED VIEW</span>
+reports__mv_daily_revenue
+… AS <span class="kw">SELECT</span>
+  …,
+  dictGet('<span class="var">${CH_DB}</span>.dict_customers', …),
+  …
+<span class="kw">FROM</span> orders <span class="kw">GROUP BY</span> …;</pre></div>
+<div class="migration-leaf expanded" style="--i:4"><div class="file">005_paid_orders.sql</div><pre class="mv-code"><span class="kw">ALTER TABLE</span> reports__mv_daily_revenue
+<span class="kw">MODIFY QUERY SELECT</span>
+  …,
+  dictGet('<span class="var">${CH_DB}</span>.dict_customers', …),
+  …
+<span class="kw">FROM</span> orders
+<span class="added changed-line">WHERE state = 'paid'</span>
+<span class="kw">GROUP BY</span> …;</pre></div>
+</div></div></div><div aria-hidden="true" class="derive-connector"><svg height="28" viewBox="0 0 62 28" width="62"><path d="M3 14H57M48 5L57 14L48 23" fill="none" stroke="#647ba7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></div><div class="generated-side"><div class="pane-label stack-title">ModHouse generates · Schema</div><div class="pane out"><div class="file">schema/mart/<wbr/>reports__mv_daily_revenue.sql</div><pre class="mv-code"><span class="kw">CREATE MATERIALIZED VIEW</span>
+reports__mv_daily_revenue
+… AS <span class="kw">SELECT</span>
+  …,
+  dictGet('<span class="var">${CH_DB}</span>.dict_customers', …),
+  …
+<span class="kw">FROM</span> orders
+<span class="added changed-line">WHERE state = 'paid'</span>
+<span class="kw">GROUP BY</span> …;</pre><div class="file split">+ schema.lock</div><div class="schema-legend"><span><i class="legend-dot changed"></i> Query updated</span><span><i class="legend-dot preserved"></i> Database placeholder preserved</span></div></div><p class="example-note" id="sql-example-note">SQL example based on <a href="https://github.com/GChernikov/ModHouse/blob/main/examples/shop/modules/reports/schema/mart/reports__mv_daily_revenue.sql">examples/shop</a>.</p></div></div></figure></section>
+<section aria-labelledby="comparison-title" class="section deployment-section"><div><h2 id="comparison-title">One command. Two deployment paths.</h2><p>Unlike conventional migration runners, ModHouse maintains a deployable schema alongside your hand-written migrations.</p><p>The same command handles both incremental upgrades and fresh installations.</p><div aria-label="Typical migration workflows" class="comparison-brief"><div><strong>Migration runners</strong><span class="workflow-input">SQL migrations</span><i aria-hidden="true">→</i><span class="workflow-output">Database</span></div><div><strong>Schema-first</strong><span class="workflow-input">Desired schema</span><i aria-hidden="true">→</i><span class="workflow-output">Change plan</span></div><div class="modhouse-approach"><strong>ModHouse</strong><span class="workflow-input">SQL migrations</span><i aria-hidden="true">→</i><span class="workflow-output">Verified, deployable schema</span></div></div><a class="textlink" href="{{ 'COMPARISON/' | url }}">Compare with other migration tools →</a></div>
+<figure class="deployment-figure"><div class="figure-command"><code><span class="dollar">$</span> modhouse install</code></div><div class="deploy-paths" role="group" aria-label="Deploy to an existing database using pending migrations, or to a new database using the generated schema"><div class="deploy-path"><h3>Existing environment</h3><svg class="deploy-artifact" viewBox="0 0 80 52" width="80" height="52" aria-hidden="true"><g stroke="#b9c8dc" stroke-width="1.2"><rect x="9" y="2" width="54" height="36" rx="4" fill="#f0f4fa"/><rect x="14" y="7" width="54" height="36" rx="4" fill="#f7f9fc"/><rect x="19" y="12" width="54" height="36" rx="4" fill="#fff"/></g><g stroke="#8195b4" stroke-width="1.7" stroke-linecap="round"><path d="M28 22h34m-34 7h25m-25 7h30"/></g></svg><strong>Pending migrations</strong><svg class="deploy-arrow" viewBox="0 0 24 29" width="24" height="29" aria-hidden="true"><path d="M12 1V25M6 19l6 6 6-6" fill="none" stroke="#647ba7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="deploy-db" viewBox="0 0 64 48" width="64" height="48" aria-hidden="true"><path d="M5 12v25c0 6 12 10 27 10s27-4 27-10V12" fill="#fff" stroke="#8195b4" stroke-width="1.5"/><ellipse cx="32" cy="12" rx="27" ry="10" fill="#fff" stroke="#8195b4" stroke-width="1.5"/><path d="M5 24c0 6 12 10 27 10s27-4 27-10" fill="none" stroke="#8195b4" stroke-width="1.2"/></svg><span class="deploy-target">Existing ClickHouse database</span><span class="deploy-detail">Apply pending changes</span></div><div class="deploy-path"><h3>New environment</h3><svg class="deploy-artifact" viewBox="0 0 80 52" width="80" height="52" aria-hidden="true"><rect x="13" y="2" width="54" height="46" rx="4" fill="#fff6d6" stroke="#dcb84a" stroke-width="1.4"/><g stroke="#ac8b38" stroke-width="1.7" stroke-linecap="round"><path d="M22 13h35m-35 8h27m-27 8h31m-31 8h22"/></g></svg><strong>Generated schema</strong><svg class="deploy-arrow" viewBox="0 0 24 29" width="24" height="29" aria-hidden="true"><path d="M12 1V25M6 19l6 6 6-6" fill="none" stroke="#647ba7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="deploy-db" viewBox="0 0 64 48" width="64" height="48" aria-hidden="true"><path d="M5 12v25c0 6 12 10 27 10s27-4 27-10V12" fill="#fff" stroke="#8195b4" stroke-width="1.5"/><ellipse cx="32" cy="12" rx="27" ry="10" fill="#fff" stroke="#8195b4" stroke-width="1.5"/><path d="M5 24c0 6 12 10 27 10s27-4 27-10" fill="none" stroke="#8195b4" stroke-width="1.2"/></svg><span class="deploy-target">New ClickHouse database</span><span class="deploy-detail">No migration history replay</span></div></div><figcaption class="locking-note"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span>ModHouse uses deployment locks to prevent simultaneous changes to the same database.</span></figcaption></figure></section>
+<section aria-labelledby="quality-title" class="section quality-section"><div><h2 id="quality-title">Keep your data model in check.</h2><p>Verify that an incremental upgrade and a fresh installation produce equivalent schemas on real ClickHouse. Add tests, contracts and engineering rules as your project grows.</p><p class="integration">Run checks in pull requests and deploy from your existing CI/CD pipeline.</p><div class="storylinks"><a class="textlink" href="{{ 'CONCEPTS/#what-checks-what' | url }}">Explore validation →</a><a class="textlink" href="{{ 'guides/CI/' | url }}">CI/CD integration →</a></div></div><figure class="checks"><div class="figure-command"><code><span class="dollar">$</span> modhouse check</code></div><div class="schema-check"><svg aria-hidden="true" class="check-icon" fill="none" height="30" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" viewBox="0 0 24 24" width="30"><rect x="2.5" y="3" width="7" height="8" rx="1.2"/><rect x="14.5" y="3" width="7" height="8" rx="1.2"/><path d="M6 11v3h12v-3m-6 3v3m-3 2 2.5 2.5 5-5"/></svg><div><strong>Schema equivalence</strong><small>Built-in validation of both deployment paths</small></div></div><div class="quality-label">Optional quality checks</div><div class="check-grid"><div class="check-item"><svg aria-hidden="true" class="check-icon" fill="none" height="29" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" viewBox="0 0 24 24" width="29"><path d="M9 3h6m-5 0v7l-6 9a1.4 1.4 0 0 0 1.2 2h13.6a1.4 1.4 0 0 0 1.2-2l-6-9V3M7.5 15h9"></path></svg><div>SQL tests<small>Data transformations &amp; migrations</small></div></div><div class="check-item"><svg aria-hidden="true" class="check-icon" fill="none" height="29" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" viewBox="0 0 24 24" width="29"><path d="M6 3h9l4 4v14H6zM15 3v5h4m-10 6 2 2 5-5"></path></svg><div>Consumer contracts<small>Queries, columns &amp; types</small></div></div><div class="check-item"><svg aria-hidden="true" class="check-icon" fill="none" height="29" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" viewBox="0 0 24 24" width="29"><rect height="6" rx="1" width="7" x="3" y="4"></rect><rect height="6" rx="1" width="7" x="14" y="14"></rect><path d="M10 7h7v7M7 10v7h7"></path></svg><div>Architecture boundaries<small>Modules, visibility &amp; layers</small></div></div><div class="check-item"><svg aria-hidden="true" class="check-icon" fill="none" height="29" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" viewBox="0 0 24 24" width="29"><path d="M4 6h16M4 12h16M4 18h16"></path><circle cx="9" cy="6" fill="white" r="2"></circle><circle cx="15" cy="12" fill="white" r="2"></circle><circle cx="9" cy="18" fill="white" r="2"></circle></svg><div>Engineering conventions<small>Naming, storage &amp; model rules</small></div></div></div></figure></section>
+<aside aria-labelledby="compat-title" class="compatibility compat-v10 compat-v29">
+<div>
+<h2 id="compat-title">Self-hosted ClickHouse 25.5+</h2>
+<p class="compat-summary">Single servers, clusters and Replicated databases. No Cloud support yet.</p>
 </div>
-<footer class="mh-footer">
-  <span>ModHouse · Apache License 2.0 · under development, v0.x</span>
-  <span><a href="{{ 'CONCEPTS/' | url }}">Docs</a><a href="https://github.com/gchernikov/modhouse">GitHub</a></span>
-</footer>
-{% endblock %}
+<div>
+<h3>Tested versions</h3>
+<p class="compat-tested"><span class="tested-releases">25.5 · 25.8 · 26.3 · 26.8 · 26.9 · 26.10 · 26.11</span><a class="textlink compat-versions-link" href="{{ 'spec/VERSIONS/' | url }}">Supported versions →</a></p>
+</div>
+</aside><section class="closing starting-points" id="starting-point" aria-labelledby="starting-title">
+<h2 id="starting-title">Choose your starting point.</h2>
+<div class="starting-grid">
+<article class="starting-option">
+<svg class="starting-icon" viewBox="0 0 28 28" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h10l5 5v17H7zM17 3v6h5M10.5 16h8M14.5 12v8"/></svg>
+<h3>Start a new project</h3>
+<p>Write SQL migrations and let ModHouse maintain your deployable schema.</p>
+<a class="textlink" href="{{ 'GET_STARTED/' | url }}">Get started →</a>
+</article>
+<article class="starting-option">
+<svg class="starting-icon" viewBox="0 0 28 28" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="14" cy="6.5" rx="9" ry="4"/><path d="M5 6.5v15c0 2.2 4 4 9 4s9-1.8 9-4v-15M5 14c0 2.2 4 4 9 4s9-1.8 9-4"/></svg>
+<h3>Bring an existing database</h3>
+<p>Export your live schema and deploy it with environment-specific settings. Adopt the existing database when you’re ready.</p>
+<a class="textlink" href="{{ 'guides/MIGRATING/' | url }}">Adopt an existing database →</a>
+</article>
+<article class="starting-option">
+<svg class="starting-icon" viewBox="0 0 28 28" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h20m-5-5 5 5-5 5M24 19H4m5-5-5 5 5 5"/></svg>
+<h3>Switch migration tools</h3>
+<p>Bring your existing schema under ModHouse management without replaying migration history.</p>
+<a class="textlink" href="{{ 'guides/MIGRATING/#from-another-migration-tool' | url }}">Switch from another migrator →</a>
+</article>
+</div>
+<div class="starter-note"><span>Want to see ModHouse in action?</span> <a class="textlink" href="https://github.com/GChernikov/ModHouse/tree/main/examples/starter#readme">Try the starter project →</a></div>
+</section>
+</main><footer><div class="foot"><span>ModHouse · Under development (v0.x)</span><nav class="navlinks" aria-label="Footer navigation"><a href="{{ 'CONCEPTS/' | url }}">Docs</a><a href="{{ 'COMPARISON/' | url }}">Comparison</a><a href="https://github.com/GChernikov/ModHouse">GitHub</a></nav></div></footer>
+</body></html>

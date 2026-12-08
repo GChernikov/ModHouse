@@ -69,9 +69,8 @@ func TestTestedIsTheMatrix(t *testing.T) {
 }
 
 // TestTestedIsDocumented: the table of docs/spec/VERSIONS.md, "Tested releases", and the
-// section "Tested on" of the landing of the site (theme/home.html) list the
-// releases of Tested (and head), so the documentation cannot disagree with what the CI
-// runs.
+// "Tested versions" list on the landing (theme/home.html) list the releases of Tested,
+// so the documentation cannot disagree with what the CI runs.
 func TestTestedIsDocumented(t *testing.T) {
 	doc, err := os.ReadFile("../../docs/spec/VERSIONS.md")
 	if err != nil {
@@ -97,11 +96,19 @@ func TestTestedIsDocumented(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The releases of "Tested on" are a list of the template: ("25.5", "oldest supported").
-	shown := regexp.MustCompile(`\("(\d+\.\d+)", "`).FindAllStringSubmatch(string(landing), -1)
+	// Check the visible list, not version numbers elsewhere on the landing.
+	shown := regexp.MustCompile(`<span class="tested-releases">([^<]*)</span>`).FindAllStringSubmatch(string(landing), -1)
+	if len(shown) != 1 {
+		t.Fatalf("theme/home.html: want one tested-releases list, got %d", len(shown))
+	}
 	got = got[:0]
-	for _, m := range shown {
-		got = append(got, m[1])
+	version := regexp.MustCompile(`^\d+\.\d+$`)
+	for value := range strings.SplitSeq(shown[0][1], "·") {
+		v := strings.TrimSpace(value)
+		if !version.MatchString(v) {
+			t.Fatalf("theme/home.html: invalid tested release %q", v)
+		}
+		got = append(got, v)
 	}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {

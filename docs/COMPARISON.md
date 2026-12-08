@@ -44,15 +44,31 @@ environment values. Unsupported or ambiguous placements fail refresh rather than
 silently producing an incorrect template. See [configuration](guides/CONFIGURATION.md#values-from-the-environment)
 and [placeholder limitations](spec/SCHEMA_REFRESH.md#files-from-the-history).
 
+### Portable export from a live database
+
+The migration history is not required to copy an existing schema.
+`modhouse schema dump --module shop --portable` exports SQL and the installation
+lock, parameterizes supported addresses, credentials and URLs, and reports the
+values and infrastructure the target environment needs. Review the dump, supply
+the target configuration and use `install` to create a new database's objects.
+The source can remain managed by another migrator. See
+[Portable schema export](guides/PORTABLE_SCHEMA.md) for the workflow and its limits.
+
 ### Fresh install and upgrade are checked against each other
 
-On real ClickHouse, ModHouse compares two scratch installations:
+On real ClickHouse, ModHouse compares two scratch installations. The diagram shows
+schema generation and its equivalence check at a high level:
 
-![Two paths to one schema: apply new migrations to the base schema in scratch ClickHouse database A, derive schema/ and schema.lock, install the generated schema in scratch database B, and compare the objects.](assets/diagrams/schema-consistency.svg)
+<picture>
+  <source media="(max-width: 700px)" srcset="assets/diagrams/schema-consistency-narrow.svg">
+  <img src="assets/diagrams/schema-consistency.svg" alt="Two paths to one schema: apply new migrations to the base schema in scratch database A, derive schema/ and schema.lock, install the generated schema in scratch database B, and compare the objects.">
+</picture>
 
 `schema refresh` verifies this equivalence before writing files; `modhouse check`
-rechecks it against the committed schema and runs any migration tests. The comparison
-is about schema, not equality of historical data. See [schema refresh](spec/SCHEMA_REFRESH.md).
+repeats the comparison using the current project files and runs any migration tests.
+It does not regenerate the schema. The comparison is about schema, not equality of
+historical data. See [How schema refresh works](spec/SCHEMA_REFRESH.md) for the full
+algorithm and [Concepts](CONCEPTS.md#two-paths-one-schema) for the limits of the proof.
 
 ### ClickHouse-aware deployment
 
@@ -78,8 +94,8 @@ and an opt-in lock.
 
 | Workflow | clickhouse-migrations | ModHouse |
 |---|---|---|
-| Current schema | Dump a live database with `dump` | Derive per-object SQL from the base and new migrations with `schema refresh` |
-| Environment values | `migrate` and `down` substitute variables; `dump` does not reconstruct placeholders | Supported placeholders survive refresh |
+| Current schema | Dump a live database with `dump` | Derive per-object SQL with `schema refresh`, or export a live schema with `schema dump` |
+| Environment values | `migrate` and `down` substitute variables; `dump` does not reconstruct placeholders | Supported placeholders survive refresh; `schema dump --portable` parameterizes supported values in a live schema |
 | Fresh installation | Apply dumped SQL and record a baseline separately | `install` deploys schema and records migration history |
 | Validation | `dump --check` compares the live dump with a file | `check` compares fresh and upgraded schemas and runs tests |
 
