@@ -130,7 +130,7 @@ func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump, 
 	if err := proof.checkHistorySettings(ctx); err != nil {
 		return nil, errors.Join(err, drop())
 	}
-	plan, err := proof.Install(ctx, Modules(modules...), NoVerify(), NoLock(), oneByOne())
+	plan, err := proof.Install(ctx, Modules(modules...), NoVerify(), NoLock(), oneByOne(), checkSource())
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("install of the written schema: %w", err), drop())
 	}

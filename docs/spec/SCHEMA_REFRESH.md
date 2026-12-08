@@ -25,6 +25,11 @@ otherwise successful DDL can be skipped without an explicit guard in the SQL.
 Refresh refuses these settings rather than silently overriding them. This is a
 necessary condition for lexical history, not a proof of arbitrary server-side behavior.
 
+The SQL executed in scratch must retain the Up statement boundaries, statement
+kinds and parameterizable addresses of the source after variable substitution.
+For example, a setting placeholder may not expand to two assignments. Refresh
+refuses such changes before executing that file. Ordinary install is unchanged.
+
 ## The object graph
 
 **The object graph is proven before the dump**

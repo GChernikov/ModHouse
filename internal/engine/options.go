@@ -328,6 +328,7 @@ type runOptions struct {
 	explain         bool
 	sourceOrder     bool
 	oneByOne        bool
+	checkSource     bool
 }
 
 // Explain makes Plan / Install explain the objects of the modules they bootstrap: the
@@ -425,6 +426,10 @@ func sourceOrder() RunOption { return func(o *runOptions) { o.sourceOrder = true
 // scratch installs of schema refresh, whose references are those refresh is about to
 // check against the server.
 func oneByOne() RunOption { return func(o *runOptions) { o.oneByOne = true } }
+
+// checkSource checks that expansion does not change the shape of the source
+// statements used by schema refresh.
+func checkSource() RunOption { return func(o *runOptions) { o.checkSource = true } }
 
 func newRunOptions(opts []RunOption) runOptions {
 	var o runOptions

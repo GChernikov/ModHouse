@@ -47,7 +47,7 @@ func (e *Engine) installScratch(ctx context.Context, history *[]sqlfile.Script, 
 	if history != nil {
 		// History is only used by refresh, where no script can be skipped by
 		// a dry run or an AroundMigration callback, and execution is serial.
-		scratchOpts = append(scratchOpts, oneByOne())
+		scratchOpts = append(scratchOpts, oneByOne(), checkSource())
 	}
 	if base := ro.base; base != nil {
 		baseEng := &Engine{db: e.db, fsys: base, opts: head.opts}

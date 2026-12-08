@@ -42,6 +42,33 @@ func Prepare(raw string, lookup envsub.Lookup) (string, error) {
 	return src, nil
 }
 
+// CheckRefreshExpansion ensures that lexical history sees the same statement
+// boundaries and parameterizable addresses as the SQL actually executed.
+// It does not compare values or require data expressions to be identical.
+func CheckRefreshExpansion(raw, expanded string) error {
+	if raw == expanded {
+		return nil
+	}
+	up := func(src string) []Statement {
+		return slices.DeleteFunc(Statements(src), func(s Statement) bool { return s.Section != Up })
+	}
+	before, after := up(raw), up(expanded)
+	if len(before) != len(after) {
+		return fmt.Errorf("variable substitution changes the number of Up statements")
+	}
+	for i, s := range before {
+		if s.Keyword(0) != after[i].Keyword(0) {
+			return fmt.Errorf("line %d: variable substitution changes the statement kind", s.Line)
+		}
+		if !slices.EqualFunc(Places(s), Places(after[i]), func(a, b Place) bool {
+			return a.Address == b.Address
+		}) {
+			return fmt.Errorf("line %d: variable substitution changes DDL parameter addresses", s.Line)
+		}
+	}
+	return nil
+}
+
 // HasDown reports whether the file has a Down section with at least one
 // statement.
 func HasDown(raw string) bool {

@@ -529,6 +529,32 @@ func TestNameEdit(t *testing.T) {
 
 // A value inside a string literal means its characters: escaped once per level of
 // literals, so the SQL stays valid and the server reads the value back.
+func TestCheckRefreshExpansion(t *testing.T) {
+	const create = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
+	for _, tc := range []struct {
+		name, raw, value string
+		wantError        bool
+	}{
+		{"scalar", create + "${N}", "+300", false},
+		{"extra setting", create + "${N}", "300, max_parts_in_total = 1000", true},
+		{"quoted string", "SELECT '${N}'", "a'; DROP TABLE t; --", false},
+		{"data expression", "SELECT ${N}", "1 + 2", false},
+		{"extra statement", "SELECT ${N}", "1; DROP TABLE t", true},
+		{"new statement kind", "${N}", "DROP TABLE t", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expanded, err := Prepare(tc.raw, envsub.MapLookup(map[string]string{"N": tc.value}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = CheckRefreshExpansion(tc.raw, expanded)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("got %v, want error %v", err, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestExpandEscapesLiterals(t *testing.T) {
 	lookup := envsub.MapLookup(map[string]string{"P": `co'h\use`, "N": "1"})
 	for _, c := range []struct{ in, want string }{
