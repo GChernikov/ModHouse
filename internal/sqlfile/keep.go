@@ -23,10 +23,7 @@ func TableSettings(st Statement) []Setting {
 		if !st.Tokens[r[0]].Is("SETTINGS") {
 			continue
 		}
-		for _, e := range split(st.Tokens, r[0]+1, r[1]) {
-			if e[0] == e[1] || !st.Tokens[e[0]].IsName() {
-				continue
-			}
+		for _, e := range settingEntries(st.Tokens, r[0]+1, r[1]) {
 			texts := make([]string, 0, e[1]-e[0])
 			for _, t := range st.Tokens[e[0]:e[1]] {
 				texts = append(texts, t.Text)

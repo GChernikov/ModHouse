@@ -288,11 +288,24 @@ func (h *historyBuilder) alter(o *Origin, l Located, raw string) {
 	}
 	places := Places(l.Statement)
 	for _, c := range Commands(l.Statement) {
+		if l.Keyword(c[0]) == "MODIFY" && l.Keyword(c[0]+1) == "SETTING" {
+			h.settingWrites(o, l, c)
+		}
 		if definesCommand(l.Statement, c[0]) {
 			o.LastAlter = &l
 		}
 		h.write(o, l, raw, places, c)
 		o.remove(l, c)
+	}
+}
+
+// settingWrites clears previous bindings for every assigned setting, even
+// when the new literal has no parameterizable place. write then restores
+// the bindings of supported values.
+func (h *historyBuilder) settingWrites(o *Origin, l Located, c [2]int) {
+	for _, e := range settingEntries(l.Tokens, c[0]+2, c[1]) {
+		name := l.Tokens[e[0]].Value
+		o.Places["setting."+name] = Written{At: l}
 	}
 }
 

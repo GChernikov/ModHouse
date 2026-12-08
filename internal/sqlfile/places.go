@@ -143,10 +143,7 @@ func enginePlaces(toks []Token, from, to int) []Place {
 // toks[from:to] whose value is one literal (including signed numbers) or one placeholder.
 func settingPlaces(toks []Token, from, to int) []Place {
 	var out []Place
-	for _, e := range split(toks, from, to) {
-		if e[1]-e[0] < 3 || !toks[e[0]].IsName() || !toks[e[0]+1].Is("=") {
-			continue
-		}
+	for _, e := range settingEntries(toks, from, to) {
 		off, end, ok := valueRange(toks, e[0]+2, e[1])
 		if !ok && settingNumber(toks[e[0]+2:e[1]]) {
 			off, end, ok = toks[e[0]+2].Off, toks[e[1]-1].End, true
@@ -160,6 +157,14 @@ func settingPlaces(toks []Token, from, to int) []Place {
 	}
 
 	return out
+}
+
+// settingEntries finds assignments independently of the value's syntax.
+// History needs to recognize writes even where a placeholder is not supported.
+func settingEntries(toks []Token, from, to int) [][2]int {
+	return slices.DeleteFunc(split(toks, from, to), func(e [2]int) bool {
+		return e[1]-e[0] < 3 || !toks[e[0]].IsName() || !toks[e[0]+1].Is("=")
+	})
 }
 
 // settingNumber recognizes numeric literal spellings split by our lexer:
@@ -382,9 +387,9 @@ func split(toks []Token, from, to int) [][2]int {
 	start, depth := from, 0
 	for i := from; i < to; i++ {
 		switch {
-		case toks[i].Is("("):
+		case toks[i].Is("(") || toks[i].Is("[") || toks[i].Is("{"):
 			depth++
-		case toks[i].Is(")"):
+		case toks[i].Is(")") || toks[i].Is("]") || toks[i].Is("}"):
 			depth--
 		case depth == 0 && toks[i].Is(","):
 			out = append(out, [2]int{start, i})

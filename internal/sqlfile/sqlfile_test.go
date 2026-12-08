@@ -448,6 +448,25 @@ func TestHistoryPlaces(t *testing.T) {
 	}
 }
 
+// The history must observe a write even when its value is not a supported
+// placeholder place. Commas within maps and arrays must not split assignments.
+func TestHistoryComplexSettingOverwrite(t *testing.T) {
+	for _, value := range []string{"disk(type = 's3', path = 'x')", "{'a': 1, 'b': 2}", "[1, 2]"} {
+		t.Run(value, func(t *testing.T) {
+			o := history([]Script{
+				{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}, b = ${M}"},
+				{Raw: "ALTER TABLE t MODIFY SETTING a = " + value + ", b = ${K}"},
+			})["t"]
+			if w := o.Places["setting.a"]; w.Text != "" || w.At.Script != 1 {
+				t.Fatalf("literal did not override binding: %+v", w)
+			}
+			if o.Placeholders()["setting.b"] != "${K}" {
+				t.Fatalf("next assignment lost: %+v", o.Placeholders())
+			}
+		})
+	}
+}
+
 func TestHistoryNumericSettingOverwrite(t *testing.T) {
 	for _, value := range []string{"+300", "-1", "3e+2", "1e-3", ".5", "-.5"} {
 		t.Run(value, func(t *testing.T) {
