@@ -203,3 +203,45 @@ func TestUnchangedBindingContract(t *testing.T) {
 		})
 	}
 }
+
+// Known names are qualified, but no difference may disappear just because the
+// object is not among the generated files.
+func TestProofRetainsUnexpectedDifferences(t *testing.T) {
+	rep := &ProofError{}
+	rep.add(&DiffReport{
+		Different:  []DDLDiff{{Object: "dependency"}, {Object: "known"}},
+		OnlySource: []string{"missing"},
+		OnlyTarget: []string{"extra"},
+		Fires:      []FiresDiff{{View: "unknown_view"}},
+	}, map[string]string{"known": "m/known"})
+	if rep.empty() || len(rep.Diffs) != 2 || rep.Diffs[0].Object != "dependency" ||
+		rep.Diffs[1].Object != "m/known" || !reflect.DeepEqual(rep.Missing, []string{"missing"}) ||
+		!reflect.DeepEqual(rep.Extra, []string{"extra"}) || len(rep.Fires) != 1 || rep.Fires[0].View != "unknown_view" {
+		t.Fatalf("proof discarded a difference: %+v", rep)
+	}
+}
+
+// A generated definition must preserve the last writer's variable identity.
+// Concrete values (here N and M can both be 300) are not part of this check.
+func TestGeneratedBindingContract(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
+	e := &Engine{}
+	scripts := []sqlfile.Script{{Raw: prefix + "${N}; ALTER TABLE t MODIFY SETTING parts_to_throw_insert = ${M}"}}
+	for _, tc := range []struct {
+		name, file, lock string
+		want             int
+	}{
+		{"correct", "${M}", "${M}", 0},
+		{"wrong file variable", "${N}", "${M}", 1},
+		{"wrong lock variable", "${M}", "${N}", 1},
+		{"literal file and lock", "300", "300", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+			pv.checkOutputBindings("m", "t", prefix+tc.file, prefix+tc.lock, prefix+"300")
+			if len(pv.problems) != tc.want {
+				t.Fatalf("problems: %+v, want %d", pv.problems, tc.want)
+			}
+		})
+	}
+}

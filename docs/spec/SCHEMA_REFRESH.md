@@ -251,7 +251,13 @@ refuses (code 630) to drop an object a view, an MV or a dictionary still depends
 Such a refusal is an edge the lock lacks, which `install` could break: refresh fails
 naming the object (exit 1, `unexpected`). It is a defect of ModHouse's graph, to be
 reported. Only the refreshed modules' objects are dropped; objects of unrefreshed
- dependencies remain until the caller drops the scratch database.
+dependencies remain until the caller drops the scratch database.
+
+This is a serial order proof, not a proof of every parallel schedule. The installer
+runs dependency levels in order and can run objects of the same level concurrently.
+A missing edge between objects of one level can escape a successful serial install
+and reverse drop if their serial order happens to be valid. The server graph checks
+and parallel-install integration tests complement this proof.
 
 ## The proof
 
@@ -266,7 +272,10 @@ using the normal installer without the production lock or verification. Then:
   `system.tables.create_table_query`; the second is read independently with
   `SHOW CREATE`;
 - the lock entry of every object not kept verbatim, its placeholders expanded, is
-  compared with its object too.
+  compared with its object too. Generated definitions with a complete origin also
+  pass a lexical check against the current bindings of that origin, with the
+  lock's intentional masking applied. This catches equal-valued substitutions
+  that the server comparison cannot distinguish.
 
 A difference fails the refresh (exit 2, `refresh_refused`, with the diff
 "- history, + written"), and nothing is written.

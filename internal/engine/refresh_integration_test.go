@@ -562,3 +562,31 @@ func TestRefreshPartialWithDependency(t *testing.T) {
 		})
 	}
 }
+
+// Refreshing a consumer must not silently accept a hand-edited dependency.
+// Both scratch installs succeed, but only the second sees the edited HEAD file.
+func TestRefreshRefusesEditedDependency(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	ctx := t.Context()
+	base := fstest.MapFS{
+		"core/schema/t.sql":                          file(env.SQL("CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY id")),
+		"core/migrations/20260101000000_init.sql":    file("SELECT 1"),
+		"reports/module.yaml":                        file("depends_on: [core]\n"),
+		"reports/schema/v.sql":                       file(env.SQL("CREATE OR REPLACE VIEW v@on AS SELECT id FROM t")),
+		"reports/migrations/20260102000000_init.sql": file("SELECT 1"),
+	}
+	d, err := one(testEngine(t, env, chtest.Database(t, env), base).RefreshSchemas(ctx, engine.Modules("core")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base = withDump(base, d)
+	head := maps.Clone(base)
+	head["core/schema/t.sql"] = file(env.SQL("CREATE TABLE IF NOT EXISTS t@on (id UInt64, extra UInt8) ENGINE = MergeTree ORDER BY id"))
+	_, err = one(testEngine(t, env, chtest.Database(t, env), head).RefreshSchemas(ctx,
+		engine.BaseFS(base), engine.Modules("reports")))
+	var pe *engine.ProofError
+	if !errors.As(err, &pe) || len(pe.Diffs) != 1 || pe.Diffs[0].Object != "core/t" {
+		t.Fatalf("expected a dependency proof failure, got %v", err)
+	}
+}
