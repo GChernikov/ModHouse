@@ -209,10 +209,10 @@ func TestUnchangedBindingContract(t *testing.T) {
 func TestProofRetainsUnexpectedDifferences(t *testing.T) {
 	rep := &ProofError{}
 	rep.add(&DiffReport{
-		Different: []DDLDiff{{Object: "dependency"}, {Object: "known"}},
+		Different:  []DDLDiff{{Object: "dependency"}, {Object: "known"}},
 		OnlySource: []string{"missing"},
 		OnlyTarget: []string{"extra"},
-		Fires: []FiresDiff{{View: "unknown_view"}},
+		Fires:      []FiresDiff{{View: "unknown_view"}},
 	}, map[string]string{"known": "m/known"})
 	if rep.empty() || len(rep.Diffs) != 2 || rep.Diffs[0].Object != "dependency" ||
 		rep.Diffs[1].Object != "m/known" || !reflect.DeepEqual(rep.Missing, []string{"missing"}) ||
