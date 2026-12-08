@@ -559,7 +559,7 @@ func TestDistributedOnShards(t *testing.T) {
 // that changed it, with its placeholder, not from the old file, and the installed view
 // reads with the new value; an unchanged object keeps its file; the arguments are not
 // compared on any release, as a hidden password (canonical DDL hides them): diff sees
-// two values as the same and a hand edit of the schema file passes; an MV ALTERed
+// two values as the same, but refresh rejects an unprovable hand edit; an MV ALTERed
 // by MODIFY QUERY, dumped from the server, is refused where the server hides an
 // argument, of a String parameter too: the file would pass '[HIDDEN]', which a String
 // takes as a value.
@@ -657,8 +657,19 @@ func TestRefreshViewArgChanged(t *testing.T) {
 	// The argument edited by hand in the schema file, without a migration.
 	edited := maps.Clone(base)
 	edited["g/schema/04_view/c.sql"] = file(env.SQL("CREATE OR REPLACE VIEW c@on AS SELECT k FROM ${CH_DB}.pv(n = 30)"))
-	if _, err := run(edited); err != nil {
-		t.Errorf("the arguments are not compared, a hand edit fails refresh: %v", err)
+	var hiddenEdit *engine.ProvenanceError
+	if _, err := run(edited); !errors.As(err, &hiddenEdit) || !strings.Contains(err.Error(), "values hidden by canonical DDL") {
+		t.Errorf("hand edit of a hidden argument must be refused: %v", err)
+	}
+	// Even without the HEAD lock, the source contract must be checked.
+	delete(edited, "g/schema.lock")
+	if _, err := run(edited); !errors.As(err, &hiddenEdit) {
+		t.Errorf("hand edit of a hidden argument without HEAD lock: %v", err)
+	}
+	cosmetic := maps.Clone(base)
+	cosmetic["g/schema/04_view/c.sql"] = file("-- comment\n" + string(base["g/schema/04_view/c.sql"].Data))
+	if _, err := run(cosmetic); err != nil {
+		t.Errorf("cosmetic edit of a view with a hidden argument: %v", err)
 	}
 
 	// The query of an MV changed by ALTER … MODIFY QUERY: dumped from the server.

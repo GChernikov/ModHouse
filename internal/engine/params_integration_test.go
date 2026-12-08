@@ -112,6 +112,12 @@ func TestRefreshParams(t *testing.T) {
 			want: []string{"= 300"}, unwanted: []string{"${N}"},
 		},
 		{
+			name:      "alter setting: a placeholder to a signed literal",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "ALTER TABLE t@on MODIFY SETTING parts_to_throw_insert = +300", object: "t",
+			want: []string{"= 300"}, unwanted: []string{"${N}"},
+		},
+		{
 			name: "alter setting: reset", schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
 			migration: "ALTER TABLE t@on RESET SETTING parts_to_throw_insert", object: "t",
 			unwanted: []string{"${N}", "parts_to_throw_insert"},
@@ -331,6 +337,20 @@ func TestRefreshParams(t *testing.T) {
 				"USER 'default' PASSWORD '${CH_PASSWORD}' QUERY 'SELECT id FROM t WHERE id != ${N}')) LIFETIME(0) LAYOUT(FLAT())",
 			object: "d", refused: true,
 		},
+	}
+	if !env.IsCluster() && !env.IsReplicated() {
+		cases = append(cases, paramsCase{
+			name:      "clone as inherits a parameterized setting",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "CREATE TABLE IF NOT EXISTS t2 CLONE AS t",
+			object:    "t2", want: []string{"parts_to_throw_insert = ${N}"},
+		}, paramsCase{
+			name:   "conditional no-op DDL preserves detached metadata",
+			schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "DETACH TABLE t; DETACH TABLE IF EXISTS t; DROP TABLE IF EXISTS t; " +
+				"ATTACH TABLE t; ALTER TABLE t ADD COLUMN c UInt8",
+			object: "t", want: []string{"parts_to_throw_insert = ${N}", "`c` UInt8"},
+		})
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

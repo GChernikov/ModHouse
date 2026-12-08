@@ -46,8 +46,8 @@ type Origin struct {
 	// A literal write keeps its location but no text; a removed place is absent.
 	Places map[string]Written
 	// CreationSettings are settings of the defining CREATE that may still be
-	// restored when the server omits them. RESET SETTING removes them permanently
-	// for this definition; a later MODIFY does not revive its original text.
+	// restored when the server omits them. MODIFY updates their text; RESET SETTING
+	// removes them permanently for this definition.
 	CreationSettings []Setting
 	// StaleTTL is a RENAME COLUMN of a column the TTL of Places names, after the
 	// statement that wrote that TTL: the server rewrites its TTL, the written text does not
@@ -153,6 +153,10 @@ func (h *historyBuilder) statement(l Located, raw string) {
 	case kwDrop:
 		if d, ok := ParseDrop(st); ok {
 			for _, n := range d.Names {
+				// DROP IF EXISTS of a detached table does not drop its metadata.
+				if d.IfExists && h.detached[n.Name] != nil {
+					continue
+				}
 				h.trace[n.Name] = nil
 				delete(h.detached, n.Name)
 			}
@@ -181,10 +185,10 @@ func (h *historyBuilder) statement(l Located, raw string) {
 // does not tell, or for an ATTACH of a name alone, the object DETACH removed.
 func (h *historyBuilder) attached(l Located) {
 	for _, n := range Changes(l.Statement) {
+		if l.Keyword(0) == kwAttach && h.trace[n.Name] != nil && l.Keyword(2) == kwIf {
+			continue // ATTACH IF NOT EXISTS of a live object, also with a definition
+		}
 		if l.Keyword(0) == kwAttach && !defines(l.Statement) {
-			if h.trace[n.Name] != nil && l.Keyword(2) == kwIf {
-				continue // ATTACH TABLE IF NOT EXISTS of a live object
-			}
 			if o := h.detached[n.Name]; o != nil {
 				h.trace[n.Name] = o
 				delete(h.detached, n.Name)
@@ -204,7 +208,9 @@ func (h *historyBuilder) attached(l Located) {
 // detach records a DETACH: the object is gone, and kept for an ATTACH of its name.
 func (h *historyBuilder) detach(l Located) {
 	for _, n := range Changes(l.Statement) {
-		h.detached[n.Name] = h.trace[n.Name]
+		if o := h.trace[n.Name]; o != nil {
+			h.detached[n.Name] = o
+		}
 		h.trace[n.Name] = nil
 	}
 }
@@ -221,8 +227,15 @@ func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
 		h.copies(o, asSource(l.Statement, c.End))
 	}
 	for _, p := range Places(l.Statement) {
-		if p.Address != "on_cluster" {
+		if p.Address != "on_cluster" && !strings.HasPrefix(p.Address, "setting.") {
 			h.writePlace(o, p.Address, raw[p.Off:p.End], l)
+		}
+	}
+	if c.Kind == Table {
+		for _, r := range storageClauses(l.Statement, c.End) {
+			if l.Keyword(r[0]) == kwSettings {
+				h.settingWrites(o, l, raw, r[0]+1, r[1])
+			}
 		}
 	}
 
@@ -285,8 +298,32 @@ func (h *historyBuilder) alter(o *Origin, l Located, raw string) {
 		if definesCommand(l.Statement, c[0]) {
 			o.LastAlter = &l
 		}
+		if l.Keyword(c[0]) == "MODIFY" && l.Keyword(c[0]+1) == "SETTING" {
+			h.settingWrites(o, l, raw, c[0]+2, c[1])
+			continue
+		}
 		h.write(o, l, raw, places, c)
 		o.remove(l, c)
+	}
+}
+
+// settingWrites follows assignments in order, even when the value has no
+// parameterizable place. A later literal clears a previous binding.
+func (h *historyBuilder) settingWrites(o *Origin, l Located, raw string, from, to int) {
+	for _, e := range settingEntries(l.Tokens, from, to) {
+		p, ok := settingPlace(l.Tokens, e)
+		value := ""
+		if ok {
+			value = raw[p.Off:p.End]
+		}
+		h.writePlace(o, p.Address, value, l)
+		// If the server omits this setting, do not restore its old CREATE value.
+		name := l.Tokens[e[0]].Value
+		for i := range o.CreationSettings {
+			if o.CreationSettings[i].Name == name {
+				o.CreationSettings[i].Text = raw[l.Tokens[e[0]].Off:l.Tokens[e[1]-1].End]
+			}
+		}
 	}
 }
 

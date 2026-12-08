@@ -111,7 +111,7 @@ func tablePlaces(st Statement, after int) []Place {
 			if k+1 < end {
 				out = append(out, Place{Address: "ttl", Off: st.Tokens[k+1].Off, End: st.Tokens[end-1].End})
 			}
-		case "SETTINGS":
+		case kwSettings:
 			out = append(out, settingPlaces(st.Tokens, k+1, end)...)
 		}
 	}
@@ -140,23 +140,49 @@ func enginePlaces(toks []Token, from, to int) []Place {
 }
 
 // settingPlaces returns the entries `name = value` of a list of settings in
-// toks[from:to] whose value is one literal (also a word: true, false) or one placeholder.
+// toks[from:to] whose value is one literal (including signed numbers) or one placeholder.
 func settingPlaces(toks []Token, from, to int) []Place {
 	var out []Place
-	for _, e := range split(toks, from, to) {
-		if e[1]-e[0] < 3 || !toks[e[0]].IsName() || !toks[e[0]+1].Is("=") {
-			continue
-		}
-		off, end, ok := valueRange(toks, e[0]+2, e[1])
-		if !ok && e[1]-e[0] == 3 && toks[e[0]+2].Kind == Word { // a word: true, false
-			off, end, ok = toks[e[0]+2].Off, toks[e[0]+2].End, true
-		}
-		if ok {
-			out = append(out, Place{Address: "setting." + toks[e[0]].Value, Off: off, End: end})
+	for _, e := range settingEntries(toks, from, to) {
+		if p, ok := settingPlace(toks, e); ok {
+			out = append(out, p)
 		}
 	}
 
 	return out
+}
+
+func settingPlace(toks []Token, e [2]int) (Place, bool) {
+	off, end, ok := valueRange(toks, e[0]+2, e[1])
+	if !ok && (settingNumber(toks[e[0]+2:e[1]]) || e[1]-e[0] == 3 && toks[e[0]+2].Kind == Word) {
+		off, end, ok = toks[e[0]+2].Off, toks[e[1]-1].End, true
+	}
+	return Place{Address: "setting." + toks[e[0]].Value, Off: off, End: end}, ok
+}
+
+// settingEntries finds assignments independently of the value's syntax.
+// History needs to recognize writes even where a placeholder is not supported.
+func settingEntries(toks []Token, from, to int) [][2]int {
+	return slices.DeleteFunc(split(toks, from, to), func(e [2]int) bool {
+		return e[1]-e[0] < 3 || !toks[e[0]].IsName() || !toks[e[0]+1].Is("=")
+	})
+}
+
+// settingNumber recognizes numeric literal spellings split by our lexer:
+// +300, -1, 1e+3, 1e-3, .5. The server validates their syntax and range.
+func settingNumber(toks []Token) bool {
+	if len(toks) > 0 && (toks[0].Is("+") || toks[0].Is("-")) {
+		toks = toks[1:]
+	}
+	if len(toks) == 2 && toks[0].Is(".") && toks[1].Kind == Number {
+		return true
+	}
+	if len(toks) == 1 {
+		return toks[0].Kind == Number
+	}
+	return len(toks) == 3 && toks[0].Kind == Number &&
+		strings.HasSuffix(strings.ToLower(toks[0].Text), "e") &&
+		(toks[1].Is("+") || toks[1].Is("-")) && toks[2].Kind == Number
 }
 
 // sourceSpec reads the type and top-level scalar entries of a dictionary SOURCE.
@@ -362,9 +388,9 @@ func split(toks []Token, from, to int) [][2]int {
 	start, depth := from, 0
 	for i := from; i < to; i++ {
 		switch {
-		case toks[i].Is("("):
+		case toks[i].Is("(") || toks[i].Is("[") || toks[i].Is("{"):
 			depth++
-		case toks[i].Is(")"):
+		case toks[i].Is(")") || toks[i].Is("]") || toks[i].Is("}"):
 			depth--
 		case depth == 0 && toks[i].Is(","):
 			out = append(out, [2]int{start, i})

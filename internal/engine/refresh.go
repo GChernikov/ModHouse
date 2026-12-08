@@ -10,6 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/graph"
@@ -53,6 +56,9 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err := e.checkModeled(p, base, modules, installedNames); err != nil {
 		return nil, err
 	}
+	if err := e.checkHistorySettings(ctx); err != nil {
+		return nil, err
+	}
 	owners := make(map[string]string)
 	var scripts []sqlfile.Script
 	head, err := e.installScratch(ctx, &scripts, BaseFS(ro.base), Modules(modules...), Owners(owners))
@@ -70,6 +76,12 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	facts, err := head.dumpFacts(ctx, p, proven, owners)
 	if err != nil {
 		return nil, err
+	}
+	if err := pv.checkUntouchedEdits(ctx, p, installedNames, facts); err != nil {
+		return nil, err
+	}
+	if len(pv.problems) > 0 {
+		return nil, &ProvenanceError{Problems: pv.problems}
 	}
 	out := make([]*Dump, 0, len(modules))
 	for _, name := range modules {
@@ -96,6 +108,31 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 
 	return out, nil
+}
+
+// checkHistorySettings refuses settings that can turn successful DDL into a
+// no-op not expressed by its SQL. Inspect the effective settings, including
+// connection defaults and the per-query overrides used by the runner.
+func (e *Engine) checkHistorySettings(ctx context.Context) error {
+	if e.db == nil {
+		return ErrNoDatabase
+	}
+	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(e.opts.ddlSettings))
+	names, err := chsql.Set(ctx, e.db, `SELECT name FROM system.settings
+WHERE name IN ('create_if_not_exists', 'ignore_drop_queries_probability')
+AND coalesce(toFloat64OrNull(value), 1) != 0`)
+	if err != nil {
+		return fmt.Errorf("read schema refresh DDL settings: %w", err)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	rep := &UnmodeledError{}
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		rep.Problems = append(rep.Problems, name+" must be 0 for schema refresh: "+
+			"it can change the outcome of DDL without changing its source")
+	}
+	return rep
 }
 
 // refreshModules returns the modules to refresh: those selected, else every module with
@@ -193,6 +230,9 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 	for _, name := range installed {
 		if refreshed[name] {
 			rep.Problems = append(rep.Problems, e.misplaced(installedSchema(head, bp, name))...)
+			for _, mig := range replayedBaseMigrations(bp, name) {
+				rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed)...)
+			}
 		}
 		for _, mig := range newMigrations(head.Module(name), bp) {
 			if !refreshed[name] {
@@ -286,6 +326,17 @@ func (e *Engine) misplacedIn(path string, st sqlfile.Statement) []string {
 	return out
 }
 
+// replayedBaseMigrations returns the migrations that a migration-only base
+// executes during bootstrap, rather than records as already applied.
+func replayedBaseMigrations(bp *Project, name string) []*project.Migration {
+	if bp != nil {
+		if bm := bp.Module(name); bm != nil && len(bm.Schema) == 0 {
+			return bm.Migrations
+		}
+	}
+	return nil
+}
+
 // newMigrations returns the migrations of m that a scratch install on top of the base
 // bp runs: those the base does not have; without a base, all of them when m has no
 // schema files (a fresh install bootstraps the others from schema/).
@@ -364,6 +415,42 @@ func (pv *provenance) fromSchemaFile(name string) bool {
 	o := pv.origins[name]
 
 	return o != nil && o.Full && !o.Touched && pv.scripts[o.Definition.Script].Schema
+}
+
+// checkUntouchedEdits checks untouched source files, including dependency modules.
+// When canonical DDL masks a value, the scratch comparison cannot establish that
+// a changed file has the same semantics. Compare the original statements instead.
+func (pv *provenance) checkUntouchedEdits(ctx context.Context, p *Project, modules []string, facts *dumpFacts) error {
+	for _, module := range modules {
+		files := schemaObjects(p.Module(module))
+		for _, name := range slices.Sorted(maps.Keys(files)) {
+			if !pv.fromSchemaFile(name) || facts.graph.Objects[name] == nil {
+				continue
+			}
+			base := pv.scripts[pv.origins[name].Definition.Script].Raw
+			source := string(files[name].Content)
+			if base == source {
+				continue
+			}
+			// Dependencies are not dumped, but equal expanded values can hide
+			// a change of their variable identity just as for refreshed objects.
+			before := len(pv.problems)
+			pv.checkFileBindings(module, name, files[name], source)
+			if len(pv.problems) != before || sqlfile.SameStatements(base, source) {
+				continue
+			}
+			live, err := facts.canonicalDDL(ctx, name)
+			if err != nil {
+				return err
+			}
+			if hiddenLiteral(live) {
+				pv.report(module, name, nil, "schema file with values hidden by canonical DDL "+
+					"changed without a migration: "+
+					"write the change in a migration or revert the file")
+			}
+		}
+	}
+	return nil
 }
 
 // touched reports whether a migration of the history touched the object: it is not as a

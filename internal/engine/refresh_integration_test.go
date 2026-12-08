@@ -18,6 +18,35 @@ import (
 	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
+// The effective per-query settings must be compatible with lexical history.
+func TestRefreshRejectsNoopDDLSettings(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("one server suffices to check the effective settings")
+	}
+	fsys := fstest.MapFS{
+		"m/schema/t.sql":                       file("CREATE TABLE IF NOT EXISTS t (id UInt64) ENGINE = MergeTree ORDER BY id"),
+		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
+	}
+	for _, name := range []string{"create_if_not_exists", "ignore_drop_queries_probability"} {
+		t.Run(name, func(t *testing.T) {
+			db := chtest.Database(t, env)
+			topology := engine.Topology{Settings: map[string]string{name: "1"}}
+			e := testEngine(t, env, db, fsys, engine.WithTopology(topology))
+			_, err := e.RefreshSchemas(t.Context(), engine.Modules("m"))
+			var ue *engine.UnmodeledError
+			if !errors.As(err, &ue) || !strings.Contains(err.Error(), name+" must be 0") {
+				t.Fatalf("expected setting refusal: %v", err)
+			}
+			if n := chtest.Scalar[uint64](t, db,
+				"SELECT count() FROM system.tables WHERE database = currentDatabase()"); n != 0 {
+				t.Fatalf("refresh executed DDL before refusing: %d tables", n)
+			}
+		})
+	}
+}
+
 // TestRefreshFromHistory (docs/DESIGN.md, "Schema refresh"): the file of a changed object
 // is the statement that defined it, with its placeholders (a schema file verbatim, a
 // migration statement renamed, EMPTY and comments kept), and its lock entry has the

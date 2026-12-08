@@ -448,6 +448,65 @@ func TestHistoryPlaces(t *testing.T) {
 	}
 }
 
+// The history must observe a write even when its value is not a supported
+// placeholder place. Commas within maps and arrays must not split assignments.
+func TestHistoryComplexSettingOverwrite(t *testing.T) {
+	for _, value := range []string{"disk(type = 's3', path = 'x')", "{'a': 1, 'b': 2}", "[1, 2]"} {
+		t.Run(value, func(t *testing.T) {
+			o := history([]Script{
+				{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}, b = ${M}"},
+				{Raw: "ALTER TABLE t MODIFY SETTING a = " + value + ", b = ${K}"},
+			})["t"]
+			if w := o.Places["setting.a"]; w.Text != "" || w.At.Script != 1 {
+				t.Fatalf("literal did not override binding: %+v", w)
+			}
+			if o.Placeholders()["setting.b"] != "${K}" {
+				t.Fatalf("next assignment lost: %+v", o.Placeholders())
+			}
+		})
+	}
+}
+
+func TestHistoryCreateSettingWriteOrder(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS "
+	for _, tc := range []struct {
+		sql, want string
+	}{
+		{"a = ${N}, a = disk(type = 's3')", ""},
+		{"a = 300, a = ${N}", "${N}"},
+	} {
+		o := history([]Script{{Raw: prefix + tc.sql}})["t"]
+		if o.Placeholders()["setting.a"] != tc.want || len(o.CreationSettings) != 1 {
+			t.Fatalf("%s: %+v", tc.sql, o)
+		}
+	}
+}
+
+func TestHistorySettingWriteOrder(t *testing.T) {
+	o := history([]Script{
+		{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}"},
+		{Raw: "ALTER TABLE t MODIFY SETTING a = ${M}, a = disk(type = 's3')"},
+	})["t"]
+	if len(o.Placeholders()) != 0 || len(o.CreationSettings) != 1 ||
+		o.CreationSettings[0].Text != "a = disk(type = 's3')" {
+		t.Fatalf("last assignment lost: %+v", o)
+	}
+}
+
+func TestHistoryNumericSettingOverwrite(t *testing.T) {
+	for _, value := range []string{"+300", "-1", "3e+2", "1e-3", ".5", "-.5"} {
+		t.Run(value, func(t *testing.T) {
+			o := history([]Script{
+				{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}"},
+				{Raw: "ALTER TABLE t MODIFY SETTING a = " + value},
+			})["t"]
+			if w := o.Places["setting.a"]; w.Text != "" || w.At.Script != 1 {
+				t.Fatalf("literal %s did not override binding: %+v", value, w)
+			}
+		})
+	}
+}
+
 func TestNameEdit(t *testing.T) {
 	for _, c := range []struct{ in, name, want string }{
 		{
@@ -742,6 +801,25 @@ func TestHistoryUnknownSources(t *testing.T) {
 	}
 	if h["local_copy"].Placeholders()["setting.a"] != "${N}" {
 		t.Fatal("project database variable must resolve to the local source")
+	}
+}
+
+// Conditional no-op DDL must not erase a live or detached definition.
+func TestHistoryConditionalAttachDetach(t *testing.T) {
+	const create = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}"
+	for _, tc := range []struct {
+		name, sql string
+	}{
+		{"repeat detach", "DETACH TABLE t; DETACH TABLE IF EXISTS t; ATTACH TABLE t"},
+		{"drop detached", "DETACH TABLE t; DROP TABLE IF EXISTS t; ATTACH TABLE t"},
+		{"attach live", "ATTACH TABLE IF NOT EXISTS t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = 300"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := history([]Script{{Raw: create + "; " + tc.sql}})["t"]
+			if o == nil || !o.Full || o.Placeholders()["setting.a"] != "${N}" {
+				t.Fatalf("no-op lost original definition: %+v", o)
+			}
+		})
 	}
 }
 

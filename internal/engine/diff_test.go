@@ -9,6 +9,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -153,11 +154,11 @@ func TestHistoryRefusalHasNoOutput(t *testing.T) {
 func TestKeptCreationSettings(t *testing.T) {
 	const create = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
 	scripts := []sqlfile.Script{{Raw: create + " SETTINGS a = 1, b = 2, c = 3; " +
-		"ALTER TABLE t RESET SETTING a; ALTER TABLE t MODIFY SETTING a = 4"}}
+		"ALTER TABLE t RESET SETTING a; ALTER TABLE t MODIFY SETTING a = 4; ALTER TABLE t MODIFY SETTING c = +5"}}
 	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil)}
 	got := pv.kept(pv.origins["t"], create+" SETTINGS b = 20;")
 	if strings.Contains(got, "a =") || !strings.Contains(got, "b = 20") ||
-		!strings.Contains(got, "c = 3") || strings.Count(got, "b =") != 1 {
+		!strings.Contains(got, "c = +5") || strings.Count(got, "b =") != 1 {
 		t.Fatalf("restored settings: %s", got)
 	}
 }
@@ -300,6 +301,81 @@ func TestCreationOnlyBindingContract(t *testing.T) {
 	o = sqlfile.History(scripts, e.isVar)["t"]
 	if got := pv.bindHistoryLock("m", "t", prefix, o); got != "" {
 		t.Fatalf("missing storage setting was accepted: %q", got)
+	}
+}
+
+func TestUntouchedDependencySourceContract(t *testing.T) {
+	const view = "CREATE VIEW v AS SELECT id FROM pv(n = 10)"
+	const table = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
+	for _, tc := range []struct {
+		name, object, base, head, canonical, want string
+	}{
+		{
+			"hidden argument", "v", view, strings.ReplaceAll(view, "10", "20"),
+			"CREATE VIEW v AS SELECT id FROM pv(n = '[HIDDEN]')", "values hidden by canonical DDL",
+		},
+		{"comment", "v", view, "-- comment\n" + view, "CREATE VIEW v AS SELECT id FROM pv(n = '[HIDDEN]')", ""},
+		{
+			"equal-valued binding", "t", table + "${N}", table + "${M}",
+			table + "300", "placeholder bindings without a migration",
+		},
+		{"visible ddl", "v", view, strings.ReplaceAll(view, "10", "20"), view, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &Engine{}
+			path := "core/schema/" + tc.object + ".sql"
+			scripts := []sqlfile.Script{{Path: path, Schema: true, Raw: tc.base}}
+			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+			p := &project.Project{Modules: []*project.Module{
+				{Name: "core", Schema: []*project.File{{Path: path, Content: []byte(tc.head)}}},
+				{Name: "reports", DependsOn: []string{"core"}},
+			}}
+			facts := &dumpFacts{
+				graph:     &ddl.Graph{Objects: map[string]*ddl.Object{tc.object: {Name: tc.object}}},
+				canonical: map[string]string{tc.object: tc.canonical},
+			}
+			if err := pv.checkUntouchedEdits(t.Context(), p, []string{"core", "reports"}, facts); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if len(pv.problems) != 0 {
+					t.Fatalf("unexpected problems: %+v", pv.problems)
+				}
+			} else if len(pv.problems) != 1 || !strings.Contains(pv.problems[0].Reason, tc.want) {
+				t.Fatalf("want %s, got %+v", tc.want, pv.problems)
+			}
+		})
+	}
+}
+
+// A migrations-only BASE executes its old migrations before HEAD. A forbidden
+// placeholder in that history must not be silently frozen into server DDL.
+func TestModeledChecksReplayedBaseMigrations(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
+	for _, tc := range []struct {
+		name, sql         string
+		schema, wantError bool
+	}{
+		{"replayed default", "CREATE TABLE t (id UInt64 DEFAULT ${N}) ENGINE = MergeTree ORDER BY id", false, true},
+		{"recorded default", "CREATE TABLE t (id UInt64 DEFAULT ${N}) ENGINE = MergeTree ORDER BY id", true, false},
+		{"replayed setting", prefix + " SETTINGS parts_to_throw_insert = ${N}", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mig := &project.Migration{File: project.File{Path: "m/migrations/1_init.sql", Content: []byte(tc.sql)}, Version: 1}
+			bm := &project.Module{Name: "m", Migrations: []*project.Migration{mig}}
+			if tc.schema {
+				bm.Schema = []*project.File{{Path: "m/schema/t.sql", Content: []byte(prefix)}}
+			}
+			base := &project.Project{Modules: []*project.Module{bm}}
+			head := &project.Project{Modules: []*project.Module{{Name: "m", Migrations: []*project.Migration{mig}}}}
+			err := (&Engine{}).checkModeled(head, base, []string{"m"}, []string{"m"})
+			if (err != nil) != tc.wantError {
+				t.Fatalf("got %v, want error %v", err, tc.wantError)
+			}
+			if tc.wantError && !strings.Contains(err.Error(), "m/migrations/1_init.sql:1:") {
+				t.Fatalf("missing migration location: %v", err)
+			}
+		})
 	}
 }
 

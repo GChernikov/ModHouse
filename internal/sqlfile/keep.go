@@ -2,7 +2,10 @@ package sqlfile
 
 import "strings"
 
-const kwTTL = "TTL"
+const (
+	kwTTL      = "TTL"
+	kwSettings = "SETTINGS"
+)
 
 // Setting is one entry `name = value` of a SETTINGS clause, as written.
 type Setting struct {
@@ -19,19 +22,23 @@ func TableSettings(st Statement) []Setting {
 		return nil
 	}
 	var out []Setting
+	index := make(map[string]int)
 	for _, r := range storageClauses(st, c.End) {
-		if !st.Tokens[r[0]].Is("SETTINGS") {
+		if !st.Tokens[r[0]].Is(kwSettings) {
 			continue
 		}
-		for _, e := range split(st.Tokens, r[0]+1, r[1]) {
-			if e[0] == e[1] || !st.Tokens[e[0]].IsName() {
-				continue
-			}
+		for _, e := range settingEntries(st.Tokens, r[0]+1, r[1]) {
 			texts := make([]string, 0, e[1]-e[0])
 			for _, t := range st.Tokens[e[0]:e[1]] {
 				texts = append(texts, t.Text)
 			}
-			out = append(out, Setting{Name: st.Tokens[e[0]].Value, Text: strings.Join(texts, " ")})
+			s := Setting{Name: st.Tokens[e[0]].Value, Text: strings.Join(texts, " ")}
+			if i, ok := index[s.Name]; ok {
+				out[i] = s
+			} else {
+				index[s.Name] = len(out)
+				out = append(out, s)
+			}
 		}
 	}
 	return out
@@ -63,7 +70,7 @@ func WithSettings(src string, add []Setting) string {
 		if t.Is("AS") {
 			break
 		}
-		if t.Is("SETTINGS") {
+		if t.Is(kwSettings) {
 			return src[:t.End] + " " + list + "," + src[t.End:]
 		}
 		if t.Is("COMMENT") {
@@ -110,7 +117,7 @@ func storageClauses(st Statement, after int) [][2]int {
 			continue
 		}
 		switch strings.ToUpper(t.Text) {
-		case "ENGINE", "PARTITION", "PRIMARY", "ORDER", "SAMPLE", kwTTL, "SETTINGS", "COMMENT", "AS", "EMPTY":
+		case "ENGINE", "PARTITION", "PRIMARY", "ORDER", "SAMPLE", kwTTL, kwSettings, "COMMENT", "AS", "EMPTY":
 			if len(out) > 0 {
 				out[len(out)-1][1] = i
 			}

@@ -19,6 +19,12 @@ In short:
 
 A failure of any of them fails the refresh, and nothing is written.
 
+The effective session settings `create_if_not_exists` and
+`ignore_drop_queries_probability` must be zero on the scratch connections:
+otherwise successful DDL can be skipped without an explicit guard in the SQL.
+Refresh refuses these settings rather than silently overriding them. This is a
+necessary condition for lexical history, not a proof of arbitrary server-side behavior.
+
 ## The object graph
 
 **The object graph is proven before the dump**
@@ -155,8 +161,12 @@ hides is left out of the comparison: a password, and the arguments of the calls 
 parameterised views, which 26.11+ hides and canonical DDL hides on every release
 ([TESTS_FORMAT.md](TESTS_FORMAT.md), "Canonical DDL"). So no comparison sees a changed
 argument, on any release: the comparisons with the lock (`install` over existing
-objects, `adopt`), the proof of `schema refresh`, `check consistency` and `diff`. A
-schema file edited by hand in an argument passes them. Generation keeps what is known: a
+objects, `adopt`), the proof of `schema refresh`, `check consistency` and `diff`.
+Refresh additionally compares the original BASE and HEAD statements for an untouched
+object whose canonical DDL contains a hidden value, including installed dependency
+modules. The identity of placeholder bindings is checked in those dependency files too.
+A non-cosmetic edit of an object with hidden values is refused because equivalence cannot be proven from
+the catalog; change it with a migration instead. Generation keeps what is known: a
 file is written from the statement that defined the object, with its values and
 placeholders, never with `'[HIDDEN]'`; an object whose file would come from the server
 with a hidden argument fails the refresh (below).
