@@ -303,6 +303,37 @@ func TestCreationOnlyBindingContract(t *testing.T) {
 	}
 }
 
+// A migrations-only BASE executes its old migrations before HEAD. A forbidden
+// placeholder in that history must not be silently frozen into server DDL.
+func TestModeledChecksReplayedBaseMigrations(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
+	for _, tc := range []struct {
+		name, sql string
+		schema, wantError bool
+	}{
+		{"replayed default", "CREATE TABLE t (id UInt64 DEFAULT ${N}) ENGINE = MergeTree ORDER BY id", false, true},
+		{"recorded default", "CREATE TABLE t (id UInt64 DEFAULT ${N}) ENGINE = MergeTree ORDER BY id", true, false},
+		{"replayed setting", prefix + " SETTINGS parts_to_throw_insert = ${N}", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mig := &project.Migration{File: project.File{Path: "m/migrations/1_init.sql", Content: []byte(tc.sql)}, Version: 1}
+			bm := &project.Module{Name: "m", Migrations: []*project.Migration{mig}}
+			if tc.schema {
+				bm.Schema = []*project.File{{Path: "m/schema/t.sql", Content: []byte(prefix)}}
+			}
+			base := &project.Project{Modules: []*project.Module{bm}}
+			head := &project.Project{Modules: []*project.Module{{Name: "m", Migrations: []*project.Migration{mig}}}}
+			err := (&Engine{}).checkModeled(head, base, []string{"m"}, []string{"m"})
+			if (err != nil) != tc.wantError {
+				t.Fatalf("got %v, want error %v", err, tc.wantError)
+			}
+			if tc.wantError && !strings.Contains(err.Error(), "m/migrations/1_init.sql:1:") {
+				t.Fatalf("missing migration location: %v", err)
+			}
+		})
+	}
+}
+
 // A missing origin alone is not evidence of lost parameterization. Known
 // inherited settings and TTL can be reconstructed; unresolved bindings cannot.
 func TestIncompleteImportPolicy(t *testing.T) {

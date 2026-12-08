@@ -193,6 +193,15 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 	for _, name := range installed {
 		if refreshed[name] {
 			rep.Problems = append(rep.Problems, e.misplaced(installedSchema(head, bp, name))...)
+			// A migration-only base is bootstrapped by executing its migrations,
+			// not by recording them. They are also input to schema generation.
+			if bp != nil {
+				if bm := bp.Module(name); bm != nil && len(bm.Schema) == 0 {
+					for _, mig := range bm.Migrations {
+						rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed)...)
+					}
+				}
+			}
 		}
 		for _, mig := range newMigrations(head.Module(name), bp) {
 			if !refreshed[name] {
