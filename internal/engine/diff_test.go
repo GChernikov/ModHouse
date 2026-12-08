@@ -203,3 +203,21 @@ func TestUnchangedBindingContract(t *testing.T) {
 		})
 	}
 }
+
+
+// Known names are qualified, but no difference may disappear just because the
+// object is not among the generated files.
+func TestProofRetainsUnexpectedDifferences(t *testing.T) {
+	rep := &ProofError{}
+	rep.add(&DiffReport{
+		Different: []DDLDiff{{Object: "dependency"}, {Object: "known"}},
+		OnlySource: []string{"missing"},
+		OnlyTarget: []string{"extra"},
+		Fires: []FiresDiff{{View: "unknown_view"}},
+	}, map[string]string{"known": "m/known"})
+	if rep.empty() || len(rep.Diffs) != 2 || rep.Diffs[0].Object != "dependency" ||
+		rep.Diffs[1].Object != "m/known" || !reflect.DeepEqual(rep.Missing, []string{"missing"}) ||
+		!reflect.DeepEqual(rep.Extra, []string{"extra"}) || len(rep.Fires) != 1 || rep.Fires[0].View != "unknown_view" {
+		t.Fatalf("proof discarded a difference: %+v", rep)
+	}
+}

@@ -23,8 +23,8 @@ var errProofMissingObject = errcode.New("unexpected", "proof: object missing")
 
 // proveWritten proves the dumps (docs/DESIGN.md, "Schema refresh"): the modules, with
 // their schema/ and schema.lock as the dumps write them, are installed into a second
-// scratch database, and every object of the dumps there is compared with the object of
-// e's database (the history) by Diff, as check consistency compares its two databases;
+// scratch database, and every managed object there is compared with the object of
+// e's database (the history), including unrefreshed dependencies;
 // the lock entry of every object not kept verbatim, its placeholders expanded, is
 // compared with the history too. A file kept verbatim that does not reproduce the
 // history was edited without a migration (ProofError.Edited).
@@ -36,6 +36,11 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump, fa
 	}
 	rep := &ProofError{Edited: map[string]string{}}
 	objects := make(map[string]string) // object → module/object
+	for _, m := range p.Modules {
+		for name := range schemaObjects(m) {
+			objects[name] = m.Name + "/" + name
+		}
+	}
 	for _, d := range dumps {
 		dir := path.Join(p.Module(d.Module).Dir, project.SchemaDir)
 		for _, f := range d.Files {
