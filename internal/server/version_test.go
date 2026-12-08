@@ -103,7 +103,7 @@ func TestTestedIsDocumented(t *testing.T) {
 	}
 	got = got[:0]
 	version := regexp.MustCompile(`^\d+\.\d+$`)
-	for _, value := range strings.Split(shown[0][1], "·") {
+	for value := range strings.SplitSeq(shown[0][1], "·") {
 		v := strings.TrimSpace(value)
 		if !version.MatchString(v) {
 			t.Fatalf("theme/home.html: invalid tested release %q", v)
