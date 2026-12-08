@@ -203,8 +203,9 @@ retain the writer for diagnostics:
   after a known `DETACH` brings them back;
 - a copy snapshots the current parameterized places of its source. `CREATE … AS`
   with an explicit engine does not inherit storage places. A literal overwrite or
-  removal clears the current binding, including for subsequent copies; a copy
-  with no remaining bindings can be dumped from the server.
+  removal clears the current binding, including for subsequent copies. Inherited
+  settings and TTL of a `CREATE TABLE … AS` are restored by address; a stale TTL
+  also carries its refusal evidence into the copy.
 
 At each place with a placeholder, its text replaces the value the server shows there:
 in the file of an object dumped from the server, and in the lock entry. Both retain
