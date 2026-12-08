@@ -49,10 +49,6 @@ type Origin struct {
 	// restored when the server omits them. RESET SETTING removes them permanently
 	// for this definition; a later MODIFY does not revive its original text.
 	CreationSettings []Setting
-	// CopiedPlaceholders records that the definition inherited bindings at creation.
-	// The current bindings are in Places; refresh can import the object once none
-	// of the inherited bindings remain.
-	CopiedPlaceholders bool
 	// StaleTTL is a RENAME COLUMN of a column the TTL of Places names, after the
 	// statement that wrote that TTL: the server rewrites its TTL, the written text does not
 	// follow.
@@ -270,7 +266,6 @@ func (h *historyBuilder) copies(o *Origin, src Name) {
 			o.Places = make(map[string]Written)
 		}
 		o.Places[address] = w
-		o.CopiedPlaceholders = true
 		if address == "ttl" {
 			o.StaleTTL = from.StaleTTL
 		}
