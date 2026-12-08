@@ -546,7 +546,7 @@ func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) bo
 		pv.report(module, name, o.FirstPlaceholder, "a placeholder in an object defined by "+o.Definition.Keyword(0)+
 			" without a full definition: "+
 			"refresh takes it from the server, which shows the values; write the object with a full CREATE")
-	case o.CopiedPlaceholders:
+	case o.CopiedPlaceholders && len(o.Placeholders()) != 0:
 		pv.report(module, name, nil, "the object copies (… AS other, also through another copy) an object with "+
 			"placeholders, which refresh cannot write into the file of the copy: write it with a full CREATE")
 	default:
