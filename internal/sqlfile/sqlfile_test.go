@@ -473,11 +473,23 @@ func TestHistoryCreateSettingWriteOrder(t *testing.T) {
 		sql, want string
 	}{
 		{"a = ${N}, a = disk(type = 's3')", ""},
+		{"a = ${N}, a = 300", ""},
+		{"a = ${N}, a = ${M}", "${M}"},
 		{"a = 300, a = ${N}", "${N}"},
 	} {
-		o := history([]Script{{Raw: prefix + tc.sql}})["t"]
+		raw := prefix + tc.sql
+		o := history([]Script{{Raw: raw}})["t"]
 		if o.Placeholders()["setting.a"] != tc.want || len(o.CreationSettings) != 1 {
 			t.Fatalf("%s: %+v", tc.sql, o)
+		}
+		var got string
+		if p, ok := DefinitionPlaces(Statements(raw)[0])["setting.a"]; ok {
+			if text := raw[p.Off:p.End]; len(envsub.Scan(text)) > 0 {
+				got = text
+			}
+		}
+		if got != tc.want {
+			t.Fatalf("%s: effective binding %q, want %q", tc.sql, got, tc.want)
 		}
 	}
 }

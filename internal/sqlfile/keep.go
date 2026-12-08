@@ -23,22 +23,29 @@ func TableSettings(st Statement) []Setting {
 	}
 	var out []Setting
 	index := make(map[string]int)
-	for _, r := range storageClauses(st, c.End) {
-		if !st.Tokens[r[0]].Is(kwSettings) {
-			continue
+	for _, e := range tableSettingEntries(st, c.End) {
+		texts := make([]string, 0, e[1]-e[0])
+		for _, t := range st.Tokens[e[0]:e[1]] {
+			texts = append(texts, t.Text)
 		}
-		for _, e := range settingEntries(st.Tokens, r[0]+1, r[1]) {
-			texts := make([]string, 0, e[1]-e[0])
-			for _, t := range st.Tokens[e[0]:e[1]] {
-				texts = append(texts, t.Text)
-			}
-			s := Setting{Name: st.Tokens[e[0]].Value, Text: strings.Join(texts, " ")}
-			if i, ok := index[s.Name]; ok {
-				out[i] = s
-			} else {
-				index[s.Name] = len(out)
-				out = append(out, s)
-			}
+		s := Setting{Name: st.Tokens[e[0]].Value, Text: strings.Join(texts, " ")}
+		if i, ok := index[s.Name]; ok {
+			out[i] = s
+		} else {
+			index[s.Name] = len(out)
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// tableSettingEntries returns all assignments in source order, including
+// assignments whose values cannot be parameterized.
+func tableSettingEntries(st Statement, after int) [][2]int {
+	var out [][2]int
+	for _, r := range storageClauses(st, after) {
+		if st.Keyword(r[0]) == kwSettings {
+			out = append(out, settingEntries(st.Tokens, r[0]+1, r[1])...)
 		}
 	}
 	return out

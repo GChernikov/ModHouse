@@ -268,6 +268,8 @@ func TestGeneratedBindingContract(t *testing.T) {
 		want             int
 	}{
 		{"correct", "${M}", "${M}", 0},
+		{"earlier overwritten variable", "${N}, parts_to_throw_insert = ${M}", "${M}", 0},
+		{"later literal clears binding", "${M}, parts_to_throw_insert = 300", "${M}", 1},
 		{"wrong file variable", "${N}", "${M}", 1},
 		{"wrong lock variable", "${M}", "${N}", 1},
 		{"literal file and lock", "300", "300", 2},

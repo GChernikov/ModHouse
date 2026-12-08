@@ -30,11 +30,9 @@ func Bind(target string, bound map[string]string, mask bool) (string, *BindError
 	if len(bound) == 0 {
 		return target, nil
 	}
-	places := make(map[string]sqlfile.Place)
+	var places map[string]sqlfile.Place
 	if sts := sqlfile.Statements(target); len(sts) > 0 {
-		for _, p := range sqlfile.Places(sts[0]) {
-			places[p.Address] = p
-		}
+		places = sqlfile.DefinitionPlaces(sts[0])
 	}
 	edits := make([]edit, 0, len(bound))
 	for _, a := range slices.Sorted(maps.Keys(bound)) {

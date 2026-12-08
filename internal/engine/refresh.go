@@ -494,7 +494,7 @@ func (pv *provenance) bindings(src string) map[string]string {
 	}
 	var out map[string]string
 	if sts := sqlfile.Statements(src); len(sts) > 0 {
-		for _, p := range sqlfile.Places(sts[0]) {
+		for _, p := range sqlfile.DefinitionPlaces(sts[0]) {
 			text := src[p.Off:p.End]
 			if slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) {
 				if out == nil {
@@ -648,10 +648,9 @@ func bindLock(o *sqlfile.Origin, entry string) (string, *ddl.BindError) {
 	bound := o.Placeholders()
 	if o.Full && strings.HasSuffix(sqlfile.EngineOf(o.Definition.Statement), "MergeTree") {
 		if sts := sqlfile.Statements(entry); len(sts) > 0 {
-			places := sqlfile.Places(sts[0])
+			places := sqlfile.DefinitionPlaces(sts[0])
 			for _, address := range []string{"setting.allow_suspicious_low_cardinality_types", "setting.max_threads"} {
-				if bound[address] != "" && o.Places[address].At.Keyword(0) == "CREATE" &&
-					!slices.ContainsFunc(places, func(p sqlfile.Place) bool { return p.Address == address }) {
+				if _, shown := places[address]; !shown && bound[address] != "" && o.Places[address].At.Keyword(0) == "CREATE" {
 					delete(bound, address)
 				}
 			}
