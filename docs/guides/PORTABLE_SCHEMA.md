@@ -15,35 +15,48 @@ empty. For your own database, use its actual topology and review the dump before
 ## 1. Prepare the example
 
 Install ModHouse as described in [Get started](../GET_STARTED.md#install). Start a
-separate disposable server (native port 19000):
+separate disposable server (native port 19000 and HTTP port 18124):
 
 ```bash
 docker run -d --name modhouse-portable -p 127.0.0.1:19000:9000 \
-  -e CLICKHOUSE_DB=source_db -e CLICKHOUSE_USER=default \
-  -e CLICKHOUSE_PASSWORD=demo_password clickhouse/clickhouse-server:26.8
+  -p 127.0.0.1:18124:8123 -e CLICKHOUSE_DB=source_db \
+  -e CLICKHOUSE_USER=default -e CLICKHOUSE_PASSWORD=demo_password \
+  clickhouse/clickhouse-server:26.8
 until docker exec modhouse-portable clickhouse-client --user default \
   --password demo_password -q 'SELECT 1' >/dev/null 2>&1
 do sleep 1; done
+docker exec modhouse-portable clickhouse-client --user default \
+  --password demo_password -q 'CREATE DATABASE target_db'
 
-docker exec -i modhouse-portable clickhouse-client --user default \
-  --password demo_password --database source_db --multiquery <<'SQL'
-CREATE DATABASE target_db;
-CREATE TABLE countries (id UInt64, name String)
-ENGINE = MergeTree ORDER BY id;
-INSERT INTO countries VALUES (1, 'France');
-CREATE DICTIONARY dict_countries (id UInt64, name String)
-PRIMARY KEY id
-SOURCE(CLICKHOUSE(USER 'default' PASSWORD 'demo_password'
-                  DB 'source_db' TABLE 'countries'))
-LIFETIME(0) LAYOUT(FLAT());
-SQL
+export SOURCE_DB=source_db TARGET_DB=target_db
+export CH_USER=default CH_PASSWORD=demo_password
+export CH_HTTP_URL=http://localhost:18124
+export SOURCE_DSN=clickhouse://default:demo_password@localhost:19000/source_db
+export TARGET_DSN=clickhouse://default:demo_password@localhost:19000/target_db
 ```
 
-The credentials here are only for this disposable example. In a real environment use
-your own credentials, supplied securely rather than committed to files.
+These are disposable example credentials. The following commands use `curl` to send
+SQL to ClickHouse's HTTP endpoint; ModHouse itself uses the native DSN.
+
+<!-- e2e -->
+```bash
+ch_sql() {
+  curl --fail-with-body --silent --show-error --user "$CH_USER:$CH_PASSWORD" \
+    --data-binary "$2" "$CH_HTTP_URL/?database=$1"
+}
+ch_sql "$SOURCE_DB" 'CREATE TABLE countries (id UInt64, name String)
+ENGINE = MergeTree ORDER BY id'
+ch_sql "$SOURCE_DB" "INSERT INTO countries VALUES (1, 'France')"
+ch_sql "$SOURCE_DB" "CREATE DICTIONARY dict_countries (id UInt64, name String)
+PRIMARY KEY id
+SOURCE(CLICKHOUSE(USER '$CH_USER' PASSWORD '$CH_PASSWORD'
+                  DB '$SOURCE_DB' TABLE 'countries'))
+LIFETIME(0) LAYOUT(FLAT())"
+```
 
 Prepare an empty ModHouse project. A single module is enough; no migrations are needed:
 
+<!-- e2e -->
 ```bash
 mkdir -p portable-schema/modules/shop
 cd portable-schema
@@ -55,8 +68,8 @@ dump:
   database_var: CH_DB
 YAML
 
-export CLICKHOUSE_DB=source_db
-export MODHOUSE_DSN=clickhouse://default:demo_password@localhost:19000/source_db
+export CLICKHOUSE_DB="$SOURCE_DB"
+export MODHOUSE_DSN="$SOURCE_DSN"
 ```
 
 The `dump.database_var` setting tells ModHouse how to preserve the database name
@@ -64,6 +77,7 @@ where the DDL requires it, including the dictionary source.
 
 ## 2. Export the source schema
 
+<!-- e2e -->
 ```bash
 modhouse schema dump --module shop --portable
 ```
@@ -106,6 +120,7 @@ exclude its metadata tables with `--objects` or module prefixes as needed.
 
 Replace the example's configuration with:
 
+<!-- e2e -->
 ```bash
 cat > modhouse.yaml <<'YAML'
 vars:
@@ -115,9 +130,9 @@ dump:
   database_var: CH_DB
 YAML
 
-export CLICKHOUSE_DB=target_db
-export DICT_PASSWORD=demo_password
-export MODHOUSE_DSN=clickhouse://default:demo_password@localhost:19000/target_db
+export CLICKHOUSE_DB="$TARGET_DB"
+export DICT_PASSWORD="$CH_PASSWORD"
+export MODHOUSE_DSN="$TARGET_DSN"
 ```
 
 The generated SQL and lock do not need to be changed for this example. The same
@@ -137,6 +152,7 @@ that were not automatically parameterized before sharing or committing it.
 
 Confirm that the connection now points to the empty target database:
 
+<!-- e2e -->
 ```bash
 modhouse plan
 modhouse install
@@ -151,16 +167,22 @@ for this one-time installation.
 The target table starts empty. To demonstrate that the dictionary reads from the
 target rather than the source, insert a different row into the target and reload it:
 
+<!-- e2e -->
 ```bash
-docker exec -i modhouse-portable clickhouse-client --user default \
-  --password demo_password --database target_db --multiquery <<'SQL'
-INSERT INTO countries VALUES (1, 'Germany');
-SYSTEM RELOAD DICTIONARY dict_countries;
-SELECT dictGet('target_db.dict_countries', 'name', toUInt64(1));
-SQL
+ch_sql "$TARGET_DB" 'SELECT count() FROM countries'
+ch_sql "$TARGET_DB" "INSERT INTO countries VALUES (1, 'Germany')"
+ch_sql "$TARGET_DB" 'SYSTEM RELOAD DICTIONARY dict_countries'
+ch_sql "$TARGET_DB" "SELECT dictGet('$TARGET_DB.dict_countries', 'name', toUInt64(1))"
 ```
 
-The expected result is `Germany`, not the source value `France`. This is a
+<!-- e2e output -->
+```text
+0
+Germany
+```
+
+The first result is `0`: no rows were copied. The dictionary returns `Germany`,
+not the source value `France`. This is a
 functional demonstration, not a data restore.
 
 When finished, remove the disposable server with `docker rm -f modhouse-portable`.

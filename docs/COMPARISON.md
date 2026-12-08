@@ -94,8 +94,8 @@ and an opt-in lock.
 
 | Workflow | clickhouse-migrations | ModHouse |
 |---|---|---|
-| Current schema | Dump a live database with `dump` | Derive per-object SQL from the base and new migrations with `schema refresh` |
-| Environment values | `migrate` and `down` substitute variables; `dump` does not reconstruct placeholders | Supported placeholders survive refresh |
+| Current schema | Dump a live database with `dump` | Derive per-object SQL with `schema refresh`, or export a live schema with `schema dump` |
+| Environment values | `migrate` and `down` substitute variables; `dump` does not reconstruct placeholders | Supported placeholders survive refresh; `schema dump --portable` parameterizes supported values in a live schema |
 | Fresh installation | Apply dumped SQL and record a baseline separately | `install` deploys schema and records migration history |
 | Validation | `dump --check` compares the live dump with a file | `check` compares fresh and upgraded schemas and runs tests |
 

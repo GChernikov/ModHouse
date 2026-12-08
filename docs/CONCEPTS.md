@@ -71,14 +71,14 @@ standalone workflow. [Moving to ModHouse](guides/MIGRATING.md) covers adoption.
 
 ### The server is the oracle
 
-ModHouse does not guess what an object depends on from the text of its SQL. `schema
-refresh` builds the schema on a real ClickHouse (a scratch database, dropped afterwards)
-and asks the server: the canonical DDL, the tables a view fires on, the dictionaries a
-query looks up, the targets of materialized views. What the server confirms goes into
-`schema.lock`; what it cannot confirm is marked so, and the checks that need it skip it
-with a note instead of guessing.
+`schema refresh` builds the schema on a real ClickHouse in a scratch database.
+It scans the DDL for dependencies and checks the resulting object graph against
+server metadata and runtime probes. It refuses unresolved references it cannot
+track unless they are explicitly declared opaque; some probes that cannot run
+are reported as warnings. The generated `schema.lock` records canonical DDL,
+dependencies and installation order. See [The object graph](spec/SCHEMA_REFRESH.md#the-object-graph).
 
-This is why the order of a fresh install is right: every table, view and dictionary is
+For a successfully refreshed schema, every table, view and dictionary is
 created in dependency order; objects that start data flows (Kafka and other streaming
 consumers, refreshable views) are activated last, when their targets are ready. This
 reduces the risk of losing messages when a fresh installation connects to live flows.
