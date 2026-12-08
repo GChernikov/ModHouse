@@ -467,6 +467,21 @@ func TestHistoryComplexSettingOverwrite(t *testing.T) {
 	}
 }
 
+func TestHistoryCreateSettingWriteOrder(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS "
+	for _, tc := range []struct {
+		sql, want string
+	}{
+		{"a = ${N}, a = disk(type = 's3')", ""},
+		{"a = 300, a = ${N}", "${N}"},
+	} {
+		o := history([]Script{{Raw: prefix + tc.sql}})["t"]
+		if o.Placeholders()["setting.a"] != tc.want || len(o.CreationSettings) != 1 {
+			t.Fatalf("%s: %+v", tc.sql, o)
+		}
+	}
+}
+
 func TestHistorySettingWriteOrder(t *testing.T) {
 	o := history([]Script{
 		{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}"},

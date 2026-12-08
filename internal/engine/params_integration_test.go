@@ -340,6 +340,11 @@ func TestRefreshParams(t *testing.T) {
 	}
 	if !env.IsCluster() && !env.IsReplicated() {
 		cases = append(cases, paramsCase{
+			name:      "clone as inherits a parameterized setting",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "CREATE TABLE IF NOT EXISTS t2 CLONE AS t",
+			object:    "t2", want: []string{"parts_to_throw_insert = ${N}"},
+		}, paramsCase{
 			name:   "conditional no-op DDL preserves detached metadata",
 			schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
 			migration: "DETACH TABLE t; DETACH TABLE IF EXISTS t; DROP TABLE IF EXISTS t; " +

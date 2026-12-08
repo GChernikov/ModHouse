@@ -227,8 +227,15 @@ func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
 		h.copies(o, asSource(l.Statement, c.End))
 	}
 	for _, p := range Places(l.Statement) {
-		if p.Address != "on_cluster" {
+		if p.Address != "on_cluster" && !strings.HasPrefix(p.Address, "setting.") {
 			h.writePlace(o, p.Address, raw[p.Off:p.End], l)
+		}
+	}
+	if c.Kind == Table {
+		for _, r := range storageClauses(l.Statement, c.End) {
+			if l.Keyword(r[0]) == "SETTINGS" {
+				h.settingWrites(o, l, raw, r[0]+1, r[1])
+			}
 		}
 	}
 
@@ -292,7 +299,7 @@ func (h *historyBuilder) alter(o *Origin, l Located, raw string) {
 			o.LastAlter = &l
 		}
 		if l.Keyword(c[0]) == "MODIFY" && l.Keyword(c[0]+1) == "SETTING" {
-			h.settingWrites(o, l, raw, c)
+			h.settingWrites(o, l, raw, c[0]+2, c[1])
 			continue
 		}
 		h.write(o, l, raw, places, c)
@@ -302,8 +309,8 @@ func (h *historyBuilder) alter(o *Origin, l Located, raw string) {
 
 // settingWrites follows assignments in order, even when the value has no
 // parameterizable place. A later literal clears a previous binding.
-func (h *historyBuilder) settingWrites(o *Origin, l Located, raw string, c [2]int) {
-	for _, e := range settingEntries(l.Tokens, c[0]+2, c[1]) {
+func (h *historyBuilder) settingWrites(o *Origin, l Located, raw string, from, to int) {
+	for _, e := range settingEntries(l.Tokens, from, to) {
 		p, ok := settingPlace(l.Tokens, e)
 		value := ""
 		if ok {

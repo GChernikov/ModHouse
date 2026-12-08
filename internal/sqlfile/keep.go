@@ -19,6 +19,7 @@ func TableSettings(st Statement) []Setting {
 		return nil
 	}
 	var out []Setting
+	index := make(map[string]int)
 	for _, r := range storageClauses(st, c.End) {
 		if !st.Tokens[r[0]].Is("SETTINGS") {
 			continue
@@ -28,7 +29,13 @@ func TableSettings(st Statement) []Setting {
 			for _, t := range st.Tokens[e[0]:e[1]] {
 				texts = append(texts, t.Text)
 			}
-			out = append(out, Setting{Name: st.Tokens[e[0]].Value, Text: strings.Join(texts, " ")})
+			s := Setting{Name: st.Tokens[e[0]].Value, Text: strings.Join(texts, " ")}
+			if i, ok := index[s.Name]; ok {
+				out[i] = s
+			} else {
+				index[s.Name] = len(out)
+				out = append(out, s)
+			}
 		}
 	}
 	return out
