@@ -9,6 +9,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -300,6 +301,45 @@ func TestCreationOnlyBindingContract(t *testing.T) {
 	o = sqlfile.History(scripts, e.isVar)["t"]
 	if got := pv.bindHistoryLock("m", "t", prefix, o); got != "" {
 		t.Fatalf("missing storage setting was accepted: %q", got)
+	}
+}
+
+func TestUntouchedDependencySourceContract(t *testing.T) {
+	const view = "CREATE VIEW v AS SELECT * FROM pv(n = 10)"
+	const table = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
+	for _, tc := range []struct {
+		name, object, base, head, canonical, want string
+	}{
+		{"hidden argument", "v", view, strings.ReplaceAll(view, "10", "20"),
+			"CREATE VIEW v AS SELECT * FROM pv(n = '[HIDDEN]')", "values hidden by canonical DDL"},
+		{"comment", "v", view, "-- comment\n" + view, "CREATE VIEW v AS SELECT * FROM pv(n = '[HIDDEN]')", ""},
+		{"equal-valued binding", "t", table + "${N}", table + "${M}", table + "300", "placeholder bindings without a migration"},
+		{"visible ddl", "v", view, strings.ReplaceAll(view, "10", "20"), view, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &Engine{}
+			path := "core/schema/" + tc.object + ".sql"
+			scripts := []sqlfile.Script{{Path: path, Schema: true, Raw: tc.base}}
+			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+			p := &project.Project{Modules: []*project.Module{
+				{Name: "core", Schema: []*project.File{{Path: path, Content: []byte(tc.head)}}},
+				{Name: "reports", DependsOn: []string{"core"}},
+			}}
+			facts := &dumpFacts{
+				graph: &ddl.Graph{Objects: map[string]*ddl.Object{tc.object: {Name: tc.object}}},
+				canonical: map[string]string{tc.object: tc.canonical},
+			}
+			if err := pv.checkUntouchedEdits(t.Context(), p, []string{"core", "reports"}, facts); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if len(pv.problems) != 0 {
+					t.Fatalf("unexpected problems: %+v", pv.problems)
+				}
+			} else if len(pv.problems) != 1 || !strings.Contains(pv.problems[0].Reason, tc.want) {
+				t.Fatalf("want %s, got %+v", tc.want, pv.problems)
+			}
+		})
 	}
 }
 

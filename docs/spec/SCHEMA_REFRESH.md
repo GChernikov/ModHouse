@@ -158,7 +158,8 @@ argument, on any release: the comparisons with the lock (`install` over existing
 objects, `adopt`), the proof of `schema refresh`, `check consistency` and `diff`.
 Refresh additionally compares the original BASE and HEAD statements for an untouched
 object whose canonical DDL contains a hidden value, including installed dependency
-modules. A non-cosmetic edit is refused because equivalence cannot be proven from
+modules. The identity of placeholder bindings is checked in those dependency files too.
+A non-cosmetic edit of an object with hidden values is refused because equivalence cannot be proven from
 the catalog; change it with a migration instead. Generation keeps what is known: a
 file is written from the statement that defined the object, with its values and
 placeholders, never with `'[HIDDEN]'`; an object whose file would come from the server

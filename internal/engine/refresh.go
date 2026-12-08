@@ -71,7 +71,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	if err := pv.checkHiddenEdits(ctx, p, installedNames, facts); err != nil {
+	if err := pv.checkUntouchedEdits(ctx, p, installedNames, facts); err != nil {
 		return nil, err
 	}
 	if len(pv.problems) > 0 {
@@ -381,10 +381,10 @@ func (pv *provenance) fromSchemaFile(name string) bool {
 	return o != nil && o.Full && !o.Touched && pv.scripts[o.Definition.Script].Schema
 }
 
-// checkHiddenEdits checks untouched source files, including dependency modules.
+// checkUntouchedEdits checks untouched source files, including dependency modules.
 // When canonical DDL masks a value, the scratch comparison cannot establish that
 // a changed file has the same semantics. Compare the original statements instead.
-func (pv *provenance) checkHiddenEdits(ctx context.Context, p *Project, modules []string, facts *dumpFacts) error {
+func (pv *provenance) checkUntouchedEdits(ctx context.Context, p *Project, modules []string, facts *dumpFacts) error {
 	for _, module := range modules {
 		files := schemaObjects(p.Module(module))
 		for _, name := range slices.Sorted(maps.Keys(files)) {
@@ -393,7 +393,14 @@ func (pv *provenance) checkHiddenEdits(ctx context.Context, p *Project, modules 
 			}
 			base := pv.scripts[pv.origins[name].Definition.Script].Raw
 			source := string(files[name].Content)
-			if base == source || sqlfile.SameStatements(base, source) {
+			if base == source {
+				continue
+			}
+			// Dependencies are not dumped, but equal expanded values can hide
+			// a change of their variable identity just as for refreshed objects.
+			before := len(pv.problems)
+			pv.checkFileBindings(module, name, files[name], source)
+			if len(pv.problems) != before || sqlfile.SameStatements(base, source) {
 				continue
 			}
 			live, err := facts.canonicalDDL(ctx, name)
