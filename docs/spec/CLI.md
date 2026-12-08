@@ -7,8 +7,10 @@ details. What the commands print and how they exit: [Output and exit codes](OUTP
 
 | Command | What it does | What it changes |
 |---|---|---|
-| **Changes** | | |
+| **Schema** | | |
+| [`schema dump`](#schema-dump) | write `schema/` and `schema.lock` of a module from a live database | files |
 | [`schema refresh`](#schema-refresh) | rewrite `schema/` and `schema.lock` of the modules from their migrations | files; scratch databases |
+| **Checks** | | |
 | [`lint`](#lint) | check the files of the project against the rules, without a database | nothing |
 | [`check`](#check) | run the checks of a pull request: lint, consistency, a fresh install and the tests | scratch databases |
 | [`check consistency`](#check-consistency) | prove that the base schema plus the new migrations gives `schema/` | scratch databases |
@@ -19,7 +21,6 @@ details. What the commands print and how they exit: [Output and exit codes](OUTP
 | [`status`](#status) | show the installed modules and their applied and pending migrations | nothing |
 | [`verify`](#verify) | check that every object of `schema/` exists where it should | nothing |
 | **Takeover** | | |
-| [`schema dump`](#schema-dump) | write `schema/` and `schema.lock` of a module from a live database | files |
 | [`adopt`](#adopt) | take over a database that already has the schema of the modules | the state tables; from a previous migrator, the migrations it missed |
 | **Rollback** | | |
 | [`rollback`](#rollback) | roll back applied migrations on a database where rollback is allowed | the database |
@@ -663,8 +664,11 @@ replica of every shard with `replicas: one_per_shard`). Differences → exit 2.
 
 Write `schema/` and `schema.lock` of a module from a live database.
 
-The first step of taking an existing database over: it describes what is there. Afterwards
-`schema/` changes only through migrations and `schema refresh`.
+Use it to describe a live schema, copy it to a new environment, or prepare a database
+for adoption. With `--portable` it parameterizes supported environment-specific
+values and reports what the target needs. See [Portable schema export](../guides/PORTABLE_SCHEMA.md).
+If you adopt the database, subsequent schema changes go through migrations and
+`schema refresh`.
 
 ```
 modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--portable] [--format text|json]

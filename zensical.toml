@@ -30,6 +30,7 @@ nav = [
     { "Testing" = "guides/TESTING.md" },
     { "Consumer contracts" = "guides/CONTRACTS.md" },
     { "Configuring a project" = "guides/CONFIGURATION.md" },
+    { "Portable schema export" = "guides/PORTABLE_SCHEMA.md" },
     { "Moving to ModHouse" = "guides/MIGRATING.md" },
     { "From Goose" = "guides/FROM_GOOSE.md" },
   ] },

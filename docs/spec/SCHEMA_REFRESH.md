@@ -5,6 +5,17 @@ run the new migrations in a scratch database: how it writes each file, and what 
 proves before it writes anything. The command itself, its flags and what it needs are
 in its card.
 
+<picture>
+  <source media="(max-width: 700px)" srcset="../assets/diagrams/schema-consistency-narrow.svg">
+  <img src="../assets/diagrams/schema-consistency.svg" alt="Schema refresh derives the schema from the base and new migrations in scratch database A, installs it in scratch database B, and compares the objects.">
+</picture>
+
+The diagram shows the central schema-equivalence proof at a high level.
+The full refresh also validates the object graph, the generated bindings and the
+installation order before publishing the generated files.
+`check consistency` compares the two paths using the current project schema
+without regenerating it.
+
 In short:
 
 - **before the dump**, [the object graph](#the-object-graph) is proven against the

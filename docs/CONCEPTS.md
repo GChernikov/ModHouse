@@ -36,11 +36,6 @@ migration: ModHouse never writes migrations.
   `schema/` runs its migrations even on a fresh installation. `install` runs neither
   the rules nor the tests: those belong to the pull request.
 
-Starting with an existing database? [`schema dump`](spec/CLI.md#schema-dump) exports its
-schema rather than its data. Configure the values that differ between environments,
-then deploy the schema to a new database or take the existing one under ModHouse
-management with `adopt`. See [Moving to ModHouse](guides/MIGRATING.md).
-
 ### Your data model in Git
 
 Review the migration and the resulting schema changes together in a pull request.
@@ -58,6 +53,21 @@ first installed, you can also write its initial schema by hand. See
 
 Commit the generated files alongside the migrations and configuration. For the
 full layout, including the supported test files, see [Module format](spec/MODULE_FORMAT.md).
+
+### Portable schemas
+
+You can also start with a live ClickHouse database rather than migration history.
+[`schema dump --portable`](spec/CLI.md#portable-dump) writes per-object SQL files
+and `schema.lock`, replaces supported environment-specific values with placeholders,
+and reports the variables, infrastructure dependencies and objects to review.
+Supply the target environment's values and run `install` against a new database.
+
+This copies the schema, not its data. You can keep your existing migration tool
+and leave the source database under its management. ModHouse's `adopt` command is
+only needed if you later choose to take over an existing database.
+
+[Copy a schema between environments](guides/PORTABLE_SCHEMA.md) walks through this
+standalone workflow. [Moving to ModHouse](guides/MIGRATING.md) covers adoption.
 
 ### The server is the oracle
 
@@ -88,8 +98,7 @@ writing the files. A difference causes the refresh to fail.
 using the current project files (the proposed commit in CI). It does not derive
 or rewrite the schema.
 
-For the diagram, see [Fresh install and upgrade](COMPARISON.md#fresh-install-and-upgrade-are-checked-against-each-other).
-For the complete generation and validation process, see
+For the diagram and the complete generation and validation process, see
 [How schema refresh works](spec/SCHEMA_REFRESH.md). Canonical DDL comparison
 normalises or masks some environment-specific values, including passwords and
 arguments of calls of parameterised views. See
