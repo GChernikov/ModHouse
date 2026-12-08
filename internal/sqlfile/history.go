@@ -39,15 +39,16 @@ type Origin struct {
 	LastAlter *Located
 	// Touched records any ALTER, RENAME or EXCHANGE after Definition.
 	Touched bool
-	// FirstPlaceholder is the first statement containing a variable accepted by History
-	// for an incomplete definition; those definitions cannot safely be reconstructed.
+	// FirstPlaceholder is the first statement with an unresolved variable.
+	// Keep it even for full definitions: migration-only sources can be copied.
 	FirstPlaceholder *Located
 	// Places holds the current bindings by address, including inherited ones.
 	// A literal write keeps its location but no text; a removed place is absent.
 	Places map[string]Written
 	// CreationSettings are settings of the defining CREATE that may still be
-	// restored when the server omits them. MODIFY updates their text; RESET SETTING
-	// removes them permanently for this definition.
+	// restored when the server omits them. Their text is the raw assignment,
+	// including its placeholder, if any. MODIFY updates it; RESET SETTING
+	// removes the setting permanently for this definition.
 	CreationSettings []Setting
 	// StaleTTL is a RENAME COLUMN of a column the TTL of Places names, after the
 	// statement that wrote that TTL: the server rewrites its TTL, the written text does not
@@ -132,10 +133,14 @@ func History(scripts []Script, isVar func(envsub.Placeholder) bool) Trace {
 	return h.trace
 }
 
-// rememberPlaceholder keeps only the first offending statement, and only when the
-// object has no full definition. Full definitions use the last writer at each place.
+// rememberPlaceholder tracks unsupported DDL bindings even in migration-only
+// modules. Supported ALTER bindings are tracked by address, not by this marker.
 func (h *historyBuilder) rememberPlaceholder(o *Origin, l Located) {
-	if !o.Full && o.FirstPlaceholder == nil && slices.ContainsFunc(envsub.Scan(l.Source(h.scripts)), h.isVar) {
+	if o.FirstPlaceholder != nil {
+		return
+	}
+	if len(Misplaced(l.Statement, h.isVar)) > 0 ||
+		(!o.Full && l.Keyword(0) != kwAlter && slices.ContainsFunc(envsub.Scan(l.Source(h.scripts)), h.isVar)) {
 		o.FirstPlaceholder = &l
 	}
 }
@@ -198,7 +203,7 @@ func (h *historyBuilder) attached(l Located) {
 		o := &Origin{Definition: l}
 		h.rememberPlaceholder(o, l)
 		if _, _, last, ok := objectNameAt(l.Statement, 2); ok && l.Keyword(0) == kwReplace {
-			h.copies(o, asSource(l.Statement, l.Tokens[last].End)) // REPLACE TABLE name …
+			h.copies(o, asSource(l.Statement, l.Tokens[last].End), true) // REPLACE TABLE name …
 		}
 		h.trace[n.Name] = o
 		delete(h.detached, n.Name)
@@ -222,9 +227,9 @@ func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
 		Definition: l, Create: c, Full: !createsAs(l.Statement, c), Places: map[string]Written{},
 		CreationSettings: TableSettings(l.Statement),
 	}
+	h.rememberPlaceholder(o, l)
 	if !o.Full {
-		h.rememberPlaceholder(o, l)
-		h.copies(o, asSource(l.Statement, c.End))
+		h.copies(o, asSource(l.Statement, c.End), EngineOf(l.Statement) == "")
 	}
 	for _, p := range Places(l.Statement) {
 		if p.Address != "on_cluster" && !strings.HasPrefix(p.Address, "setting.") {
@@ -232,11 +237,7 @@ func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
 		}
 	}
 	if c.Kind == Table {
-		for _, r := range storageClauses(l.Statement, c.End) {
-			if l.Keyword(r[0]) == kwSettings {
-				h.settingWrites(o, l, raw, r[0]+1, r[1])
-			}
-		}
+		h.settingWrites(o, l, raw, tableSettingEntries(l.Statement, c.End))
 	}
 
 	return o
@@ -246,7 +247,7 @@ func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
 // through a chain of copies. A locally written value overrides an inherited address.
 // A source outside this history contributes no known bindings: import its actual
 // server definition. AS SELECT and table functions copy no bindings.
-func (h *historyBuilder) copies(o *Origin, src Name) {
+func (h *historyBuilder) copies(o *Origin, src Name, storage bool) {
 	if src.Name == "" {
 		return
 	}
@@ -267,9 +268,12 @@ func (h *historyBuilder) copies(o *Origin, src Name) {
 	// origin, for example when the intermediate object is then dropped.
 	if o.FirstPlaceholder == nil {
 		o.FirstPlaceholder = from.FirstPlaceholder
-		if o.FirstPlaceholder == nil && from.Create.Kind != Table && len(from.Placeholders()) != 0 {
+		if o.FirstPlaceholder == nil && storage && from.Create.Kind != Table && len(from.Placeholders()) != 0 {
 			o.FirstPlaceholder = &from.Definition
 		}
+	}
+	if !storage {
+		return // the columns can still carry unresolved bindings, but not storage
 	}
 	for address, w := range from.Places {
 		if w.Text == "" {
@@ -299,7 +303,7 @@ func (h *historyBuilder) alter(o *Origin, l Located, raw string) {
 			o.LastAlter = &l
 		}
 		if l.Keyword(c[0]) == "MODIFY" && l.Keyword(c[0]+1) == "SETTING" {
-			h.settingWrites(o, l, raw, c[0]+2, c[1])
+			h.settingWrites(o, l, raw, settingEntries(l.Tokens, c[0]+2, c[1]))
 			continue
 		}
 		h.write(o, l, raw, places, c)
@@ -309,8 +313,8 @@ func (h *historyBuilder) alter(o *Origin, l Located, raw string) {
 
 // settingWrites follows assignments in order, even when the value has no
 // parameterizable place. A later literal clears a previous binding.
-func (h *historyBuilder) settingWrites(o *Origin, l Located, raw string, from, to int) {
-	for _, e := range settingEntries(l.Tokens, from, to) {
+func (h *historyBuilder) settingWrites(o *Origin, l Located, raw string, entries [][2]int) {
+	for _, e := range entries {
 		p, ok := settingPlace(l.Tokens, e)
 		value := ""
 		if ok {
@@ -399,9 +403,9 @@ func defines(st Statement) bool {
 	return slices.ContainsFunc(st.Tokens, func(t Token) bool { return t.Is("(") })
 }
 
-// asSource returns the qualified name whose storage is inherited by CREATE TABLE … AS
-// other or REPLACE TABLE … AS other. An explicit ENGINE after the source of a CREATE
-// supplies its own storage, so it inherits no parameterized storage places.
+// asSource returns the qualified name whose structure is inherited by CREATE TABLE … AS
+// other or REPLACE TABLE … AS other. An explicit ENGINE supplies its own storage,
+// but the source columns may still contain unresolved bindings.
 // AS SELECT and table functions also return an empty Name.
 func asSource(st Statement, after int) Name {
 	for i, t := range topLevel(st.Tokens) {
@@ -411,9 +415,6 @@ func asSource(st Statement, after int) Name {
 		if db, name, last, ok := objectNameAt(st, i+1); ok &&
 			(last+1 >= len(st.Tokens) || !st.Tokens[last+1].Is("(")) &&
 			!strings.EqualFold(name, "SELECT") && !strings.EqualFold(name, "WITH") {
-			if EngineOf(st) != "" {
-				return Name{}
-			}
 			return Name{Database: db, Name: name}
 		}
 		return Name{}

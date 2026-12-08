@@ -165,6 +165,14 @@ func TestRefreshParams(t *testing.T) {
 			migration: re("t", tbl("t", "", " SETTINGS ratio_of_defaults_for_sparse_serialization = ${R}")), object: "t",
 			want: []string{"${R}"}, run: engine.Vars{"R": "0.950"}, alt: engine.Vars{"R": "0.9"},
 		},
+		{
+			name:      "refused: substitution adds a setting",
+			schema:    map[string]string{"t": tbl("t", "", setting("300"))},
+			migration: "ALTER TABLE t@on MODIFY SETTING parts_to_throw_insert = ${N}",
+			object:    "t", refused: true,
+			run: engine.Vars{"N": "300, max_parts_in_total = 1000"},
+			alt: engine.Vars{"N": "400, max_parts_in_total = 2000"},
+		},
 		// The TTL.
 		{
 			name: "create: a placeholder in the TTL (code)", schema: map[string]string{"t": ttlTable("30")},
@@ -269,6 +277,12 @@ func TestRefreshParams(t *testing.T) {
 			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
 			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t;\nALTER TABLE t2@on MODIFY SETTING parts_to_throw_insert = 300",
 			object:    "t2", want: []string{"= 300"}, unwanted: []string{"${N}"},
+		},
+		{
+			name:      "copy with a new parameterized setting",
+			schema:    map[string]string{"t": tbl("t", "", setting("300"))},
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t;\nALTER TABLE t2@on MODIFY SETTING parts_to_throw_insert = ${N}",
+			object:    "t2", want: []string{"= ${N}"},
 		},
 		{
 			name:      "copy with inherited setting reset",

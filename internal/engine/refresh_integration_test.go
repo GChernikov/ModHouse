@@ -620,6 +620,33 @@ func TestRefreshRefusesEditedDependency(t *testing.T) {
 	}
 }
 
+// A migration-only dependency may use placeholders outside refresh places.
+// Copying its columns must not freeze those values into a generated schema.
+func TestRefreshRefusesUnresolvedDependencyCopy(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("one server suffices for the provenance check")
+	}
+	base := fstest.MapFS{
+		"core/migrations/20260101000000_init.sql": file("CREATE TABLE IF NOT EXISTS src (id UInt64 DEFAULT ${N}) " +
+			"ENGINE = MergeTree ORDER BY id"),
+		"reports/module.yaml":                        file("depends_on: [core]\n"),
+		"reports/schema/v.sql":                       file("CREATE OR REPLACE VIEW v AS SELECT id FROM src"),
+		"reports/migrations/20260102000000_init.sql": file("SELECT 1"),
+	}
+	for _, tail := range []string{"", " ENGINE = MergeTree ORDER BY id"} {
+		head := maps.Clone(base)
+		head["reports/migrations/20260103000000_copy.sql"] = file("CREATE TABLE IF NOT EXISTS copy AS src" + tail)
+		e := testEngine(t, env, chtest.Database(t, env), head, engine.WithVars(engine.Vars{"N": "300"}))
+		_, err := e.RefreshSchemas(t.Context(), engine.BaseFS(base), engine.Modules("reports"))
+		var pe *engine.ProvenanceError
+		if !errors.As(err, &pe) || !strings.Contains(err.Error(), "unresolved placeholder") {
+			t.Fatalf("expected unresolved source refusal: %v", err)
+		}
+	}
+}
+
 // An external source is an import of concrete structure, not a reference to
 // the parameterization of a tracked local table with the same name.
 func TestRefreshImportsExternalCopy(t *testing.T) {

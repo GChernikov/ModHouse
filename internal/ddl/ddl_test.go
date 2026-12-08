@@ -696,6 +696,13 @@ func TestBind(t *testing.T) {
 		t.Errorf("masked: %s", got)
 	}
 	var be *BindError
+	const dup = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = 1, a = "
+	if _, err := Bind(dup+"disk(type = 's3')", map[string]string{"setting.a": "${N}"}, false); !errors.As(err, &be) {
+		t.Fatalf("must not bind an overwritten setting: %v", err)
+	}
+	if got, err := Bind(dup+"2", map[string]string{"setting.a": "${N}"}, false); err != nil || got != dup+"${N}" {
+		t.Fatalf("last setting: %s, %v", got, err)
+	}
 	if _, err := Bind(ddl, map[string]string{"ttl": "d + INTERVAL ${N} DAY"}, false); !errors.As(err, &be) ||
 		be.Address != "ttl" {
 		t.Errorf("a place the DDL does not show: %v", err)

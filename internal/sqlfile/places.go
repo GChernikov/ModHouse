@@ -99,6 +99,27 @@ func Places(st Statement) []Place {
 	return out
 }
 
+// DefinitionPlaces returns the effective parameterizable addresses of a single
+// definition. Unlike Places (which validates every occurrence), an overwritten
+// setting contributes only its final value, or no place for a complex value.
+func DefinitionPlaces(st Statement) map[string]Place {
+	out := make(map[string]Place)
+	for _, p := range Places(st) {
+		out[p.Address] = p
+	}
+	if c, ok := ParseCreate(st); ok && c.Kind == Table {
+		for _, e := range tableSettingEntries(st, c.End) {
+			p, ok := settingPlace(st.Tokens, e)
+			if ok {
+				out[p.Address] = p
+			} else {
+				delete(out, p.Address)
+			}
+		}
+	}
+	return out
+}
+
 // tablePlaces selects the parameterizable values from shared storage clauses.
 func tablePlaces(st Statement, after int) []Place {
 	var out []Place

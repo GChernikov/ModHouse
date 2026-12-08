@@ -163,6 +163,18 @@ func TestKeptCreationSettings(t *testing.T) {
 	}
 }
 
+// Restoring a CREATE-only setting uses the original SQL, not a reconstruction
+// from its binding. The original identifier quoting and numeric spelling survive.
+func TestKeptCreationSettingSpelling(t *testing.T) {
+	const create = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
+	const settings = " SETTINGS `max_threads`=${N}, a=1e-3"
+	scripts := []sqlfile.Script{{Raw: create + settings}}
+	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil)}
+	if got := pv.kept(pv.origins["t"], create); got != create+" SETTINGS `max_threads`=${N}, a=1e-3" {
+		t.Fatalf("restored settings spelling: %s", got)
+	}
+}
+
 // The file catalog used by refresh and dump recognizes modeled and newer
 // object kinds; renaming uses the same catalog to preserve the old folder.
 func TestSchemaFileCatalog(t *testing.T) {
@@ -213,11 +225,22 @@ func TestUnchangedBindingContract(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
-			// The same HEAD file must be checked both when kept and when
-			// regenerated from history because its old lock is stale.
+			// BASE/HEAD identity is checked once, before either output path.
+			p := &project.Project{Modules: []*project.Module{{Name: "m", Schema: []*project.File{
+				{Path: scripts[0].Path, Content: []byte(tc.source)},
+			}}}}
+			facts := &dumpFacts{
+				graph:     &ddl.Graph{Objects: map[string]*ddl.Object{"t": {Name: "t"}}},
+				canonical: map[string]string{"t": prefix + "300"},
+			}
 			for _, output := range []string{tc.source, scripts[0].Raw} {
 				pv.problems = nil
-				pv.checkFileBindings("m", "t", &File{Content: []byte(tc.source)}, output)
+				if err := pv.checkUntouchedEdits(t.Context(), p, []string{"m"}, facts); err != nil {
+					t.Fatal(err)
+				}
+				if len(pv.problems) == 0 {
+					pv.checkFileBindings("m", "t", p.Module("m").Schema[0], output)
+				}
 				if got := len(pv.problems) == 0; got != tc.fileOK {
 					t.Fatalf("file bindings: %v, problems %+v", got, pv.problems)
 				}
@@ -257,6 +280,8 @@ func TestGeneratedBindingContract(t *testing.T) {
 		want             int
 	}{
 		{"correct", "${M}", "${M}", 0},
+		{"earlier overwritten variable", "${N}, parts_to_throw_insert = ${M}", "${M}", 0},
+		{"later literal clears binding", "${M}, parts_to_throw_insert = 300", "${M}", 1},
 		{"wrong file variable", "${N}", "${M}", 1},
 		{"wrong lock variable", "${M}", "${N}", 1},
 		{"literal file and lock", "300", "300", 2},
@@ -376,6 +401,20 @@ func TestModeledChecksReplayedBaseMigrations(t *testing.T) {
 				t.Fatalf("missing migration location: %v", err)
 			}
 		})
+	}
+}
+
+func TestModeledChecksHeadSchema(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64 DEFAULT "
+	const suffix = ") ENGINE = MergeTree ORDER BY id"
+	p := func(value string) *Project {
+		return &project.Project{Modules: []*project.Module{{Name: "m", Schema: []*project.File{
+			{Path: "m/schema/t.sql", Content: []byte(prefix + value + suffix)},
+		}}}}
+	}
+	err := (&Engine{}).checkModeled(p("${N}"), p("300"), []string{"m"}, []string{"m"})
+	if err == nil || !strings.Contains(err.Error(), "m/schema/t.sql:1: ${N}") {
+		t.Fatalf("expected HEAD placeholder refusal: %v", err)
 	}
 }
 

@@ -576,8 +576,11 @@ placeholder):
   that is no full `CREATE` (`CREATE … AS`, `REPLACE TABLE`, `ATTACH`); a copy (`CREATE
   … AS`, `REPLACE TABLE … AS`) with remaining inherited bindings outside the supported
   `CREATE TABLE … AS` settings and TTL (also through a chain of copies). The supported
-  places are restored by address, like a full definition; an explicit engine on `CREATE … AS`
-  inherits no storage places, and literal overrides and resets may clear inherited bindings; a
+  places are restored by address, like a full definition, including later supported ALTERs;
+  an explicit engine on `CREATE … AS` inherits no storage places, and literal overrides and
+  resets may clear inherited bindings. Unresolved bindings of a source, even a migration-only
+  dependency, follow copies including those with an explicit engine (columns can be inherited);
+  both BASE and HEAD schema files of refreshed modules are checked for misplaced placeholders; a
   placeholder of a file in `schema/` that the written file does not hold, when the
   scratch install did not run that file as it is (a base without `schema.lock` after a
   takeover, a file edited after the base): checked on the written file whatever wrote it

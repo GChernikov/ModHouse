@@ -473,11 +473,23 @@ func TestHistoryCreateSettingWriteOrder(t *testing.T) {
 		sql, want string
 	}{
 		{"a = ${N}, a = disk(type = 's3')", ""},
+		{"a = ${N}, a = 300", ""},
+		{"a = ${N}, a = ${M}", "${M}"},
 		{"a = 300, a = ${N}", "${N}"},
 	} {
-		o := history([]Script{{Raw: prefix + tc.sql}})["t"]
+		raw := prefix + tc.sql
+		o := history([]Script{{Raw: raw}})["t"]
 		if o.Placeholders()["setting.a"] != tc.want || len(o.CreationSettings) != 1 {
 			t.Fatalf("%s: %+v", tc.sql, o)
+		}
+		var got string
+		if p, ok := DefinitionPlaces(Statements(raw)[0])["setting.a"]; ok {
+			if text := raw[p.Off:p.End]; len(envsub.Scan(text)) > 0 {
+				got = text
+			}
+		}
+		if got != tc.want {
+			t.Fatalf("%s: effective binding %q, want %q", tc.sql, got, tc.want)
 		}
 	}
 }
@@ -529,6 +541,37 @@ func TestNameEdit(t *testing.T) {
 
 // A value inside a string literal means its characters: escaped once per level of
 // literals, so the SQL stays valid and the server reads the value back.
+func TestCheckRefreshExpansion(t *testing.T) {
+	const create = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
+	for _, tc := range []struct {
+		name, raw, value string
+		wantError        bool
+	}{
+		{"scalar", create + "${N}", "+300", false},
+		{"extra setting", create + "${N}", "300, max_parts_in_total = 1000", true},
+		{"quoted string", "SELECT '${N}'", "a'; DROP TABLE t; --", false},
+		{"data expression", "SELECT ${N}", "1 + 2", false},
+		{"extra statement", "SELECT ${N}", "1; DROP TABLE t", true},
+		{"rename target", "RENAME TABLE t TO ${N}", "other", true},
+		{"extra alter command", "ALTER TABLE t MODIFY TTL ${N}", "d + INTERVAL 1 DAY, ADD COLUMN x UInt8", true},
+		{"ttl expression", "ALTER TABLE t MODIFY TTL d + INTERVAL ${N} DAY", "1", false},
+		{"database qualifier", "ALTER TABLE ${N}.t MODIFY SETTING a = 1", "scratch", false},
+		{"data target", "INSERT INTO ${N} VALUES (1)", "other", false},
+		{"new statement kind", "${N}", "DROP TABLE t", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expanded, err := Prepare(tc.raw, envsub.MapLookup(map[string]string{"N": tc.value}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = CheckRefreshExpansion(tc.raw, expanded, "N", tc.value)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("got %v, want error %v", err, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestExpandEscapesLiterals(t *testing.T) {
 	lookup := envsub.MapLookup(map[string]string{"P": `co'h\use`, "N": "1"})
 	for _, c := range []struct{ in, want string }{
@@ -691,8 +734,8 @@ func TestHistoryCopies(t *testing.T) {
 // history is the unfiltered trace used by the lexical unit tests.
 func history(scripts []Script) Trace { return History(scripts, nil) }
 
-// Keep the earliest relevant placeholder of an incomplete definition, even if a
-// later ALTER overwrites it. Ignore the special database variable.
+// Supported writes on an incomplete definition do not create unresolved provenance.
+// Ignore the special database variable.
 func TestIncompleteHistoryFirstPlaceholder(t *testing.T) {
 	scripts := []Script{
 		{Raw: "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id"},
@@ -703,11 +746,27 @@ func TestIncompleteHistoryFirstPlaceholder(t *testing.T) {
 		{Raw: "RENAME TABLE copy TO renamed"},
 	}
 	o := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" })["renamed"]
-	if o == nil || !o.Touched || !o.Renamed || o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 2 {
+	if o == nil || !o.Touched || !o.Renamed || o.FirstPlaceholder != nil ||
+		o.Placeholders()["setting.parts_to_throw_insert"] != "${M}" {
 		t.Fatalf("incomplete definition: %+v", o)
 	}
 	if o := history(scripts)["renamed"]; o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 1 {
 		t.Fatalf("unfiltered definition: %+v", o)
+	}
+}
+
+// Unresolved column bindings follow copies even when storage is explicit.
+func TestCopyUnresolvedColumnBinding(t *testing.T) {
+	h := history([]Script{
+		{Raw: "CREATE TABLE src (id UInt64 DEFAULT ${N}) ENGINE = MergeTree ORDER BY id"},
+		{Raw: "CREATE TABLE implicit AS src"},
+		{Raw: "CREATE TABLE explicit AS src ENGINE = MergeTree ORDER BY id"},
+		{Raw: "CREATE TABLE indirect AS explicit"},
+	})
+	for _, name := range []string{"src", "implicit", "explicit", "indirect"} {
+		if o := h[name]; o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 0 {
+			t.Fatalf("%s: unresolved binding lost: %+v", name, o)
+		}
 	}
 }
 

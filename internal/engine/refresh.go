@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -229,7 +230,7 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 	rep := &UnmodeledError{}
 	for _, name := range installed {
 		if refreshed[name] {
-			rep.Problems = append(rep.Problems, e.misplaced(installedSchema(head, bp, name))...)
+			rep.Problems = append(rep.Problems, e.schemaPlaces(head, bp, name)...)
 			for _, mig := range replayedBaseMigrations(bp, name) {
 				rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed)...)
 			}
@@ -298,6 +299,23 @@ func installedSchema(head, bp *Project, name string) []*File {
 	}
 
 	return nil
+}
+
+// schemaPlaces validates both executed and authored schema files. Do not
+// report the same unchanged file twice.
+func (e *Engine) schemaPlaces(head, bp *Project, name string) []string {
+	files := head.Module(name).Schema
+	out := e.misplaced(files)
+	if bp != nil {
+		for _, f := range installedSchema(head, bp, name) {
+			if !slices.ContainsFunc(files, func(h *File) bool {
+				return h.Path == f.Path && bytes.Equal(h.Content, f.Content)
+			}) {
+				out = append(out, e.misplaced([]*File{f})...)
+			}
+		}
+	}
+	return out
 }
 
 // misplaced lists the placeholders of schema files that stand where refresh cannot write
@@ -427,28 +445,35 @@ func (pv *provenance) checkUntouchedEdits(ctx context.Context, p *Project, modul
 			if !pv.fromSchemaFile(name) || facts.graph.Objects[name] == nil {
 				continue
 			}
-			base := pv.scripts[pv.origins[name].Definition.Script].Raw
-			source := string(files[name].Content)
-			if base == source {
-				continue
-			}
-			// Dependencies are not dumped, but equal expanded values can hide
-			// a change of their variable identity just as for refreshed objects.
-			before := len(pv.problems)
-			pv.checkFileBindings(module, name, files[name], source)
-			if len(pv.problems) != before || sqlfile.SameStatements(base, source) {
-				continue
-			}
-			live, err := facts.canonicalDDL(ctx, name)
-			if err != nil {
+			if err := pv.checkUntouchedEdit(ctx, module, name, string(files[name].Content), facts); err != nil {
 				return err
 			}
-			if hiddenLiteral(live) {
-				pv.report(module, name, nil, "schema file with values hidden by canonical DDL "+
-					"changed without a migration: "+
-					"write the change in a migration or revert the file")
-			}
 		}
+	}
+	return nil
+}
+
+func (pv *provenance) checkUntouchedEdit(ctx context.Context, module, name, source string, facts *dumpFacts) error {
+	base := pv.scripts[pv.origins[name].Definition.Script].Raw
+	if base == source {
+		return nil
+	}
+	if !maps.EqualFunc(pv.bindings(base), pv.bindings(source), sqlfile.SameStatements) {
+		pv.report(module, name, nil, "schema file changed its placeholder bindings without a migration: "+
+			"write the change in a migration or revert the file")
+		return nil
+	}
+	if sqlfile.SameStatements(base, source) {
+		return nil
+	}
+	live, err := facts.canonicalDDL(ctx, name)
+	if err != nil {
+		return err
+	}
+	if hiddenLiteral(live) {
+		pv.report(module, name, nil, "schema file with values hidden by canonical DDL "+
+			"changed without a migration: "+
+			"write the change in a migration or revert the file")
 	}
 	return nil
 }
@@ -469,7 +494,7 @@ func (pv *provenance) bindings(src string) map[string]string {
 	}
 	var out map[string]string
 	if sts := sqlfile.Statements(src); len(sts) > 0 {
-		for _, p := range sqlfile.Places(sts[0]) {
+		for _, p := range sqlfile.DefinitionPlaces(sts[0]) {
 			text := src[p.Off:p.End]
 			if slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) {
 				if out == nil {
@@ -519,23 +544,14 @@ func (pv *provenance) ran(sf *File) bool {
 	})
 }
 
-// checkFileBindings verifies the author-side contract once, regardless of how the
-// output file was selected. An untouched base definition must have exactly the
-// same bindings in HEAD. Otherwise a HEAD file not executed as-is protects each
-// of its bindings against loss, but may gain bindings from a migration.
+// checkFileBindings protects the bindings of a HEAD file not executed as-is
+// against loss in the generated output. Untouched BASE/HEAD binding identity
+// was already checked by checkUntouchedEdits, including dependencies.
 func (pv *provenance) checkFileBindings(module, name string, sf *File, content string) {
 	if sf == nil {
 		return
 	}
 	source := string(sf.Content)
-	if pv.fromSchemaFile(name) {
-		base := pv.scripts[pv.origins[name].Definition.Script].Raw
-		if base != source && !maps.EqualFunc(pv.bindings(base), pv.bindings(source), sqlfile.SameStatements) {
-			pv.report(module, name, nil, "schema file changed its placeholder bindings without a migration: "+
-				"write the change in a migration or revert the file")
-			return
-		}
-	}
 	if source == content || !strings.Contains(source, "${") || pv.ran(sf) {
 		return
 	}
@@ -566,7 +582,7 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	o := pv.origins[name]
 	entry := ddl.LockDDL(canonical)
 	var bound map[string]string
-	if o != nil && !o.Full && !pv.checkIncomplete(module, name, o) {
+	if o != nil && (o.FirstPlaceholder != nil || !o.Full) && !pv.checkIncomplete(module, name, o) {
 		return "", "", nil
 	}
 	if o != nil {
@@ -632,10 +648,10 @@ func bindLock(o *sqlfile.Origin, entry string) (string, *ddl.BindError) {
 	bound := o.Placeholders()
 	if o.Full && strings.HasSuffix(sqlfile.EngineOf(o.Definition.Statement), "MergeTree") {
 		if sts := sqlfile.Statements(entry); len(sts) > 0 {
-			places := sqlfile.Places(sts[0])
+			places := sqlfile.DefinitionPlaces(sts[0])
 			for _, address := range []string{"setting.allow_suspicious_low_cardinality_types", "setting.max_threads"} {
-				if bound[address] != "" && o.Places[address].At.Keyword(0) == "CREATE" &&
-					!slices.ContainsFunc(places, func(p sqlfile.Place) bool { return p.Address == address }) {
+				if _, shown := places[address]; !shown && bound[address] != "" &&
+					o.Places[address].At.Keyword(0) == "CREATE" {
 					delete(bound, address)
 				}
 			}
@@ -649,9 +665,8 @@ func bindLock(o *sqlfile.Origin, entry string) (string, *ddl.BindError) {
 func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) bool {
 	switch {
 	case o.FirstPlaceholder != nil:
-		pv.report(module, name, o.FirstPlaceholder, "a placeholder in an object defined by "+o.Definition.Keyword(0)+
-			" without a full definition: "+
-			"refresh takes it from the server, which shows the values; write the object with a full CREATE")
+		pv.report(module, name, o.FirstPlaceholder, "an unresolved placeholder in the definition or its source: "+
+			"refresh cannot restore it by address; write the object with a full CREATE using supported places")
 	case len(o.Placeholders()) != 0 && !supportedCopyBindings(o):
 		pv.report(module, name, nil, "the object copies a parameterized definition outside the supported CREATE AS "+
 			"settings and TTL: write it with a full CREATE")
@@ -716,9 +731,6 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 	var add []sqlfile.Setting
 	for _, s := range o.CreationSettings {
 		if !shown[s.Name] {
-			if w := o.Places["setting."+s.Name]; w.Text != "" {
-				s.Text = s.Name + " = " + w.Text
-			}
 			add = append(add, s)
 		}
 	}
