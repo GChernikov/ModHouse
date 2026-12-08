@@ -263,6 +263,9 @@ func (h *historyBuilder) copies(o *Origin, src Name) {
 		}
 		o.Places[address] = w
 		o.CopiedPlaceholders = true
+		if address == "ttl" {
+			o.StaleTTL = from.StaleTTL
+		}
 	}
 }
 
