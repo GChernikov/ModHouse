@@ -402,7 +402,7 @@ func (pv *provenance) lockBindingsMatch(name, live, old string) bool {
 	if o == nil {
 		return true
 	}
-	expected, err := ddl.Bind(ddl.LockDDL(live), o.Placeholders(), true)
+	expected, err := bindLock(o, ddl.LockDDL(live))
 	return err == nil && maps.EqualFunc(pv.bindings(expected), pv.bindings(old), sqlfile.SameStatements)
 }
 
@@ -484,7 +484,7 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	}
 	if o != nil {
 		bound = o.Placeholders()
-		entry = pv.bindHistoryLock(module, name, entry, o, bound)
+		entry = pv.bindHistoryLock(module, name, entry, o)
 		if entry == "" {
 			return "", "", nil
 		}
@@ -522,20 +522,39 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 
 // bindHistoryLock restores the visible bindings of a complete definition.
 // An empty entry means the history cannot be safely reconstructed.
-func (pv *provenance) bindHistoryLock(module, name, entry string, o *sqlfile.Origin, bound map[string]string) string {
-	if o.StaleTTL != nil && bound["ttl"] != "" {
+func (pv *provenance) bindHistoryLock(module, name, entry string, o *sqlfile.Origin) string {
+	if o.StaleTTL != nil && o.Places["ttl"].Text != "" {
 		pv.report(module, name, o.StaleTTL,
 			"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
 				"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
 		return ""
 	}
-	lock, err := ddl.Bind(entry, bound, true)
+	lock, err := bindLock(o, entry)
 	if err != nil {
 		pv.report(module, name, pv.writer(name, err.Address),
-			err.Error()+" ("+bound[err.Address]+"): write the object with a full CREATE in a migration")
+			err.Error()+" ("+o.Places[err.Address].Text+"): write the object with a full CREATE in a migration")
 		return ""
 	}
 	return lock
+}
+
+// bindLock restores visible bindings for both generation and retention. Only
+// experimentally confirmed CREATE-only settings absent from the server DDL
+// may be omitted; they remain mandatory in the schema file.
+func bindLock(o *sqlfile.Origin, entry string) (string, *ddl.BindError) {
+	bound := o.Placeholders()
+	if o.Full && strings.HasSuffix(sqlfile.EngineOf(o.Definition.Statement), "MergeTree") {
+		if sts := sqlfile.Statements(entry); len(sts) > 0 {
+			places := sqlfile.Places(sts[0])
+			for _, address := range []string{"setting.allow_suspicious_low_cardinality_types", "setting.max_threads"} {
+				if bound[address] != "" && o.Places[address].At.Keyword(0) == "CREATE" &&
+					!slices.ContainsFunc(places, func(p sqlfile.Place) bool { return p.Address == address }) {
+					delete(bound, address)
+				}
+			}
+		}
+	}
+	return ddl.Bind(entry, bound, true)
 }
 
 // checkIncomplete accepts an incomplete definition only if its history contains
@@ -610,6 +629,9 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 	var add []sqlfile.Setting
 	for _, s := range o.CreationSettings {
 		if !shown[s.Name] {
+			if w := o.Places["setting."+s.Name]; w.Text != "" {
+				s.Text = s.Name + " = " + w.Text
+			}
 			add = append(add, s)
 		}
 	}
