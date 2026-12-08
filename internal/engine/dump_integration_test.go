@@ -367,7 +367,6 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 	})
 }
 
-
 // compareCatalogDDL is an experiment, not the production DDL equivalence proof.
 // Compare the exact two representations first, then use the same server's
 // formatter without canonical normalization or hidden-value matching. A mismatch

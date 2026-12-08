@@ -106,7 +106,9 @@ func (f *dumpFacts) canonicalSchema(ctx context.Context) (map[string]string, err
 }
 
 // dumpFacts reuses the graph proved by refresh. A standalone dump reads its own.
-func (e *Engine) dumpFacts(ctx context.Context, p *Project, g *ddl.Graph, recorded map[string]string) (*dumpFacts, error) {
+func (e *Engine) dumpFacts(ctx context.Context, p *Project, g *ddl.Graph,
+	recorded map[string]string,
+) (*dumpFacts, error) {
 	if e.db == nil {
 		return nil, ErrNoDatabase
 	}
@@ -217,10 +219,11 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		if pv != nil {
 			old, ok = e.unchanged(ctx, k, pv, m, sf, t.Name, canonical)
 		}
-		if ok {
+		switch {
+		case ok:
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
-		} else if pv != nil {
+		case pv != nil:
 			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, src, canonical, cluster)
 			if err != nil {
 				return err
@@ -228,9 +231,8 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			if content == "" {
 				continue // refresh reports the collected provenance problems before proof
 			}
-			pv.lost(m.Name, t.Name, sf, content)
 			f.Content, lo.DDL = []byte(content), entry
-		} else {
+		default:
 			dumped, err := e.serverFile(ctx, facts, t.Name, src, cluster, nil)
 			if err != nil {
 				return err
@@ -240,6 +242,9 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 				return fmt.Errorf("%s: %w", t.Name, err)
 			}
 			f.Content, lo.DDL = []byte(content), entry
+		}
+		if pv != nil {
+			pv.checkFileBindings(m.Name, t.Name, sf, string(f.Content))
 		}
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo
@@ -277,7 +282,9 @@ func (e *Engine) dumpCluster(m *Module, name, kind, engine string) string {
 
 // serverFile is the common server-to-file path for live, portable and history
 // dumps. A verbatim definition never enters it.
-func (e *Engine) serverFile(ctx context.Context, facts *dumpFacts, name, raw, cluster string, origin *sqlfile.Origin) (string, error) {
+func (e *Engine) serverFile(ctx context.Context, facts *dumpFacts,
+	name, raw, cluster string, origin *sqlfile.Origin,
+) (string, error) {
 	formatted, err := ddl.Format(ctx, e.db, raw)
 	if err != nil {
 		return "", fmt.Errorf("format %s: %w", name, err)
@@ -305,6 +312,11 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *proven
 	}
 	old, ok := m.Lock.Objects[name]
 	if !ok {
+		return project.LockObject{}, false
+	}
+	// Values in one environment cannot distinguish stale lock bindings from
+	// current ones. Derive the expected bindings, including canonical masking.
+	if !pv.lockBindingsMatch(name, live, old.DDL) {
 		return project.LockObject{}, false
 	}
 	// An entry this run cannot compare (a variable it does not define, a text this

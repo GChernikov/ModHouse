@@ -425,7 +425,7 @@ func paramsRun(t *testing.T, env chtest.Env, c paramsCase) (string, string) {
 	}
 	for _, w := range c.wantLock {
 		if lock := got.Lock.Objects[c.object].DDL; !strings.Contains(lock, w) {
-			return "lock", "lock without "+w+": "+lock
+			return "lock", "lock without " + w + ": " + lock
 		}
 	}
 	var miss []string

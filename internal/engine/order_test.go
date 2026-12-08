@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -267,7 +268,7 @@ func TestTopoBlocked(t *testing.T) {
 
 func BenchmarkTopo(b *testing.B) {
 	for _, n := range []int{100, 1000, 10000} {
-		b.Run(fmt.Sprint(n), func(b *testing.B) {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
 			nodes := make([]*object, n)
 			for i := range nodes {
 				o := &object{name: fmt.Sprintf("t%06d", n-i)}
@@ -369,7 +370,7 @@ func TestProofDropsFromExecutedPlan(t *testing.T) {
 		}},
 	}
 	lock := &SchemaLock{Objects: map[string]project.LockObject{
-		"agg": {Kind: "table"},
+		"agg":    {Kind: "table"},
 		"a_view": {Kind: "view", After: map[string]string{"initiator": "ref", "agg": "ref"}},
 	}}
 	dumps := []*Dump{{Module: "reports", Lock: lock}}

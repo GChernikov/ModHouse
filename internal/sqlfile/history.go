@@ -1,7 +1,6 @@
 package sqlfile
 
 import (
-	"maps"
 	"slices"
 	"strings"
 
@@ -43,20 +42,19 @@ type Origin struct {
 	// FirstPlaceholder is the first statement containing a variable accepted by History
 	// for an incomplete definition; those definitions cannot safely be reconstructed.
 	FirstPlaceholder *Located
-	// Places are the places of the object (Places) by address, as the statement that
-	// wrote each last wrote its value: a placeholder or a plain value. A place a statement
-	// removed (RESET SETTING, REMOVE TTL) is absent.
+	// Places holds the current bindings by address, including inherited ones.
+	// A literal write keeps its location but no text; a removed place is absent.
 	Places map[string]Written
 	// CreationSettings are settings of the defining CREATE that may still be
 	// restored when the server omits them. RESET SETTING removes them permanently
 	// for this definition; a later MODIFY does not revive its original text.
 	CreationSettings []Setting
-	// CopiedPlaceholders is the set of parameterized addresses inherited at CREATE … AS
-	// or REPLACE TABLE … AS, including through chains of copies. Only their presence
-	// matters: refresh refuses to reconstruct an incomplete definition with them.
-	CopiedPlaceholders map[string]struct{}
-	// CopiesUnknown is set when the object copies one the history does not follow (no
-	// definition seen), or a copy of such an object: its placeholders cannot be known.
+	// CopiedPlaceholders records that the definition inherited bindings at creation.
+	// It is historical evidence for refusing the incomplete definition, even if a
+	// later ALTER replaces them. The current bindings themselves are in Places.
+	CopiedPlaceholders bool
+	// CopiesUnknown is set for an attachment of unknown origin, a copy of an
+	// unknown or external source, or a copy of such an object.
 	CopiesUnknown bool
 	// StaleTTL is a RENAME COLUMN of a column the TTL of Places names, after the
 	// statement that wrote that TTL: the server rewrites its TTL, the written text does not
@@ -66,7 +64,7 @@ type Origin struct {
 
 // Written is the value a statement wrote at a place of an object.
 type Written struct {
-	Text string // as written, placeholders not expanded
+	Text string // parameterized text as written; empty for a literal write
 	At   Located
 }
 
@@ -74,16 +72,15 @@ type Written struct {
 // changed by nothing but its name.
 func (o *Origin) Verbatim() bool { return o.Full && o.LastAlter == nil }
 
-// Placeholders returns the texts of the places whose value has a placeholder that isVar
-// accepts, by address: what schema refresh writes back at each place.
-func (o *Origin) Placeholders(isVar func(envsub.Placeholder) bool) map[string]string {
+// Placeholders projects the current bindings to their text for schema refresh.
+// History has already filtered the variables.
+func (o *Origin) Placeholders() map[string]string {
 	out := make(map[string]string)
 	for a, w := range o.Places {
-		if slices.ContainsFunc(envsub.Scan(w.Text), isVar) {
+		if w.Text != "" {
 			out[a] = w.Text
 		}
 	}
-
 	return out
 }
 
@@ -109,10 +106,10 @@ func (t Trace) Gone(name string) bool {
 
 // historyBuilder is the temporary state used only while folding scripts.
 type historyBuilder struct {
-	trace Trace
+	trace    Trace
 	detached map[string]*Origin
-	scripts []Script
-	isVar func(envsub.Placeholder) bool
+	scripts  []Script
+	isVar    func(envsub.Placeholder) bool
 }
 
 // History follows the objects through the statements of scripts in the order they ran
@@ -127,8 +124,10 @@ func History(scripts []Script, isVar func(envsub.Placeholder) bool) Trace {
 	if isVar == nil {
 		isVar = func(envsub.Placeholder) bool { return true }
 	}
-	h := &historyBuilder{trace: make(Trace), detached: map[string]*Origin{},
-		scripts: scripts, isVar: isVar}
+	h := &historyBuilder{
+		trace: make(Trace), detached: map[string]*Origin{},
+		scripts: scripts, isVar: isVar,
+	}
 	for i, sc := range scripts {
 		for _, st := range Statements(sc.Raw) {
 			if st.Section == Up {
@@ -154,6 +153,7 @@ func (h *historyBuilder) statement(l Located, raw string) {
 	case kwCreate:
 		if c, ok := ParseCreate(st); ok && (!c.IfNotExists || c.OrReplace || h.trace[c.Name] == nil) {
 			h.trace[c.Name] = h.created(l, c, raw)
+			delete(h.detached, c.Name)
 		}
 	case kwReplace, kwAttach:
 		h.attached(l)
@@ -161,6 +161,7 @@ func (h *historyBuilder) statement(l Located, raw string) {
 		if d, ok := ParseDrop(st); ok {
 			for _, n := range d.Names {
 				h.trace[n.Name] = nil
+				delete(h.detached, n.Name)
 			}
 		}
 	case kwDetach:
@@ -178,7 +179,7 @@ func (h *historyBuilder) statement(l Located, raw string) {
 			o := h.trace[name]
 			o.Touched = true
 			h.rememberPlaceholder(o, l)
-			o.alter(l, raw)
+			h.alter(o, l, raw)
 		}
 	}
 }
@@ -187,17 +188,26 @@ func (h *historyBuilder) statement(l Located, raw string) {
 // does not tell, or for an ATTACH of a name alone, the object DETACH removed.
 func (h *historyBuilder) attached(l Located) {
 	for _, n := range Changes(l.Statement) {
-		if o := h.detached[n.Name]; o != nil && l.Keyword(0) == kwAttach && !defines(l.Statement) {
-			h.trace[n.Name] = o
-
-			continue
+		if l.Keyword(0) == kwAttach && !defines(l.Statement) {
+			if h.trace[n.Name] != nil && l.Keyword(2) == kwIf {
+				continue // ATTACH TABLE IF NOT EXISTS of a live object
+			}
+			if o := h.detached[n.Name]; o != nil {
+				h.trace[n.Name] = o
+				delete(h.detached, n.Name)
+				continue
+			}
 		}
 		o := &Origin{Definition: l}
 		h.rememberPlaceholder(o, l)
+		if l.Keyword(0) == kwAttach && !defines(l.Statement) {
+			o.CopiesUnknown = true
+		}
 		if _, _, last, ok := objectNameAt(l.Statement, 2); ok && l.Keyword(0) == kwReplace {
 			h.copies(o, asSource(l.Statement, l.Tokens[last].End)) // REPLACE TABLE name …
 		}
 		h.trace[n.Name] = o
+		delete(h.detached, n.Name)
 	}
 }
 
@@ -212,16 +222,18 @@ func (h *historyBuilder) detach(l Located) {
 // created returns the origin of the object a CREATE c defines: its places as the
 // statement writes them, and for a CREATE … AS the places of the object it copies.
 func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
-	o := &Origin{Definition: l, Create: c, Full: !createsAs(l.Statement, c), Places: map[string]Written{},
-		CreationSettings: TableSettings(l.Statement)}
-	for _, p := range Places(l.Statement) {
-		if p.Address != "on_cluster" {
-			o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
-		}
+	o := &Origin{
+		Definition: l, Create: c, Full: !createsAs(l.Statement, c), Places: map[string]Written{},
+		CreationSettings: TableSettings(l.Statement),
 	}
 	if !o.Full {
 		h.rememberPlaceholder(o, l)
 		h.copies(o, asSource(l.Statement, c.End))
+	}
+	for _, p := range Places(l.Statement) {
+		if p.Address != "on_cluster" {
+			h.writePlace(o, p.Address, raw[p.Off:p.End], l)
+		}
 	}
 
 	return o
@@ -230,26 +242,35 @@ func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
 // copies snapshots the parameterized addresses of src, including those inherited
 // through a chain of copies. A locally written value overrides an inherited address.
 // An unknown source remains unknown; AS SELECT and table functions copy nothing.
-func (h *historyBuilder) copies(o *Origin, src string) {
-	if src == "" {
+func (h *historyBuilder) copies(o *Origin, src Name) {
+	if src.Name == "" {
 		return
 	}
-	from := h.trace[src]
+	// Only an unqualified name or the project's database variable names a
+	// source in this trace. A literal database qualifier may name an external
+	// table even when a local table has the same name.
+	if src.Database != "" {
+		vars := envsub.Scan(src.Database)
+		if len(vars) != 1 || !vars[0].Valid || vars[0].Text() != src.Database || h.isVar(vars[0]) {
+			o.CopiesUnknown = true
+			return
+		}
+	}
+	from := h.trace[src.Name]
 	if from == nil {
 		o.CopiesUnknown = true
 
 		return
 	}
-	o.CopiedPlaceholders = maps.Clone(from.CopiedPlaceholders)
 	for address, w := range from.Places {
-		if slices.ContainsFunc(envsub.Scan(w.Text), h.isVar) {
-			if o.CopiedPlaceholders == nil {
-				o.CopiedPlaceholders = make(map[string]struct{})
-			}
-			o.CopiedPlaceholders[address] = struct{}{}
-		} else {
-			delete(o.CopiedPlaceholders, address)
+		if w.Text == "" {
+			continue
 		}
+		if o.Places == nil {
+			o.Places = make(map[string]Written)
+		}
+		o.Places[address] = w
+		o.CopiedPlaceholders = true
 	}
 	o.CopiesUnknown = from.CopiesUnknown
 }
@@ -258,7 +279,7 @@ func (h *historyBuilder) copies(o *Origin, src string) {
 // SETTING and MODIFY TTL their values, RESET SETTING and REMOVE TTL the absence; a RENAME
 // COLUMN of a column its TTL names makes that TTL stale. The same traversal records
 // whether the ALTER changed the definition (rather than only data).
-func (o *Origin) alter(l Located, raw string) {
+func (h *historyBuilder) alter(o *Origin, l Located, raw string) {
 	if o.Places == nil {
 		o.Places = map[string]Written{}
 	}
@@ -267,23 +288,32 @@ func (o *Origin) alter(l Located, raw string) {
 		if definesCommand(l.Statement, c[0]) {
 			o.LastAlter = &l
 		}
-		o.write(l, raw, places, c)
+		h.write(o, l, raw, places, c)
 		o.remove(l, c)
 	}
 }
 
 // write records the places of the command c of the ALTER at l that it writes.
-func (o *Origin) write(l Located, raw string, places []Place, c [2]int) {
+func (h *historyBuilder) write(o *Origin, l Located, raw string, places []Place, c [2]int) {
 	from, to := l.Tokens[c[0]].Off, l.Tokens[c[1]-1].End
 	for _, p := range places {
 		if p.Off < from || p.End > to || p.Address == "on_cluster" {
 			continue
 		}
-		o.Places[p.Address] = Written{Text: raw[p.Off:p.End], At: l}
+		h.writePlace(o, p.Address, raw[p.Off:p.End], l)
 		if p.Address == "ttl" {
 			o.StaleTTL = nil
 		}
 	}
+}
+
+// writePlace keeps the last writer for diagnostics, but retains text only for
+// a binding. A literal overrides any inherited binding at the same address.
+func (h *historyBuilder) writePlace(o *Origin, address, text string, l Located) {
+	if !slices.ContainsFunc(envsub.Scan(text), h.isVar) {
+		text = ""
+	}
+	o.Places[address] = Written{Text: text, At: l}
 }
 
 // remove records what the command c of the ALTER at l removes or makes stale.
@@ -335,23 +365,21 @@ func defines(st Statement) bool {
 	return slices.ContainsFunc(st.Tokens, func(t Token) bool { return t.Is("(") })
 }
 
-// asSource returns the name of the object a CREATE TABLE … AS other or REPLACE TABLE …
-// AS other copies, the name of the table ending at byte after; "" for AS SELECT, a table
-// function or another statement.
-func asSource(st Statement, after int) string {
+// asSource returns the qualified name copied by CREATE TABLE … AS other or
+// REPLACE TABLE … AS other; an empty Name for AS SELECT or a table function.
+func asSource(st Statement, after int) Name {
 	for i, t := range topLevel(st.Tokens) {
 		if t.Off < after || !t.Is("AS") {
 			continue
 		}
-		if _, name, last, ok := objectNameAt(st, i+1); ok && (last+1 >= len(st.Tokens) || !st.Tokens[last+1].Is("(")) &&
+		if db, name, last, ok := objectNameAt(st, i+1); ok &&
+			(last+1 >= len(st.Tokens) || !st.Tokens[last+1].Is("(")) &&
 			!strings.EqualFold(name, "SELECT") && !strings.EqualFold(name, "WITH") {
-			return name
+			return Name{Database: db, Name: name}
 		}
-
-		return ""
+		return Name{}
 	}
-
-	return ""
+	return Name{}
 }
 
 // rename moves the objects of RENAME TABLE | DICTIONARY a TO b[, …].
@@ -402,19 +430,27 @@ func RenamedTables(st Statement) [][2]string {
 
 // renames projects the shared qualified-name parser onto the project database.
 func renames(st Statement) [][2]string {
- if k:=st.Keyword(1); k!=kwTable && k!=kwDict && k!=kwTables && k!="DICTIONARIES"{return nil}
- names:=namePairs(st)
- var out [][2]string
- for i:=0;i+1<len(names);i+=2{out=append(out,[2]string{names[i].Name,names[i+1].Name})}
- return out
+	if k := st.Keyword(1); k != kwTable && k != kwDict && k != kwTables && k != "DICTIONARIES" {
+		return nil
+	}
+	names := namePairs(st)
+	var out [][2]string
+	for i := 0; i+1 < len(names); i += 2 {
+		out = append(out, [2]string{names[i].Name, names[i+1].Name})
+	}
+	return out
 }
 
 // exchange returns the first pair of an EXCHANGE TABLES or DICTIONARIES.
-func exchange(st Statement)(string,string,bool){
- if k:=st.Keyword(1);k!=kwTables&&k!="DICTIONARIES"{return "","",false}
- names:=namePairs(st)
- if len(names)<2{return "","",false}
- return names[0].Name,names[1].Name,true
+func exchange(st Statement) (string, string, bool) {
+	if k := st.Keyword(1); k != kwTables && k != "DICTIONARIES" {
+		return "", "", false
+	}
+	names := namePairs(st)
+	if len(names) < 2 {
+		return "", "", false
+	}
+	return names[0].Name, names[1].Name, true
 }
 
 // dataCommands are the first words of the ALTER commands that leave the definition

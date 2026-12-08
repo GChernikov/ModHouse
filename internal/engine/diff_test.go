@@ -85,7 +85,7 @@ func TestLostBindings(t *testing.T) {
 	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
 	for _, tc := range []struct {
 		name, source, output string
-		want int
+		want                 int
 	}{
 		{"literal", "300", "400", 0},
 		{"identical", "${N}", "${N}", 0},
@@ -94,7 +94,7 @@ func TestLostBindings(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pv := &provenance{e: &Engine{}}
-			pv.lost("m", "t", &File{Content: []byte(prefix + tc.source)}, prefix + tc.output)
+			pv.checkFileBindings("m", "t", &File{Content: []byte(prefix + tc.source)}, prefix+tc.output)
 			if len(pv.problems) != tc.want {
 				t.Fatalf("problems: %+v, want %d", pv.problems, tc.want)
 			}
@@ -131,7 +131,7 @@ func TestKeptCreationSettings(t *testing.T) {
 	scripts := []sqlfile.Script{{Raw: create + " SETTINGS a = 1, b = 2, c = 3; " +
 		"ALTER TABLE t RESET SETTING a; ALTER TABLE t MODIFY SETTING a = 4"}}
 	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil)}
-	got := pv.kept(pv.origins["t"], create + " SETTINGS b = 20;")
+	got := pv.kept(pv.origins["t"], create+" SETTINGS b = 20;")
 	if strings.Contains(got, "a =") || !strings.Contains(got, "b = 20") ||
 		!strings.Contains(got, "c = 3") || strings.Count(got, "b =") != 1 {
 		t.Fatalf("restored settings: %s", got)
@@ -159,7 +159,6 @@ func TestSchemaFileCatalog(t *testing.T) {
 	}
 }
 
-
 // A complete unchanged definition is authoritative: the server formatter is
 // not needed, even if the server catalog cannot be formatted. The lock still
 // comes from canonical DDL; the independent proof checks the file.
@@ -171,5 +170,36 @@ func TestHistoryVerbatimNeedsNoServerTransform(t *testing.T) {
 	content, entry, err := e.historyFile(t.Context(), pv, nil, "m", "t", "not server SQL", source, "")
 	if err != nil || content != source || entry != source || len(pv.problems) != 0 {
 		t.Fatalf("history: %q %q %v %+v", content, entry, err, pv.problems)
+	}
+}
+
+func TestUnchangedBindingContract(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
+	e := &Engine{}
+	scripts := []sqlfile.Script{{Path: "m/schema/t.sql", Schema: true, Raw: prefix + "${N}"}}
+	for _, tc := range []struct {
+		name, source, lock string
+		fileOK, lockOK     bool
+	}{
+		{"unchanged", prefix + "${N}", prefix + "${N}", true, true},
+		{"comments", "-- comment\n" + prefix + "${N}", prefix + "${N}", true, true},
+		{"renamed", prefix + "${M}", prefix + "${M}", false, false},
+		{"literal", prefix + "300", prefix + "300", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+			// The same HEAD file must be checked both when kept and when
+			// regenerated from history because its old lock is stale.
+			for _, output := range []string{tc.source, scripts[0].Raw} {
+				pv.problems = nil
+				pv.checkFileBindings("m", "t", &File{Content: []byte(tc.source)}, output)
+				if got := len(pv.problems) == 0; got != tc.fileOK {
+					t.Fatalf("file bindings: %v, problems %+v", got, pv.problems)
+				}
+			}
+			if got := pv.lockBindingsMatch("t", prefix+"300", tc.lock); got != tc.lockOK {
+				t.Fatalf("lock bindings: %v", got)
+			}
+		})
 	}
 }

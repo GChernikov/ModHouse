@@ -20,16 +20,15 @@ import (
 // RefreshSchemas regenerates schema/ and schema.lock of several modules with one
 // scratch install (docs/spec/CLI.md, "schema refresh"): InstallScratch of the modules
 // (Modules, with their dependencies) from BaseFS with the real values of the variables,
-// recording
-// which module created each object (Owners) and every script it ran, the proof of the
-// object graph against the server (GraphError), then the dump of each module in the
-// order given. An object whose canonical DDL equals its schema.lock entry keeps its file
-// and entry verbatim; the file of another one is the statement that defined it last,
+// with server-observed ownership (Owners) and history from executed serial plans.
+// Prove the object graph against the server (GraphError), then dump each module
+// in the order given. An untouched object whose canonical DDL and visible lock
+// bindings agree keeps its file and entry verbatim; other files come from history,
 // with its placeholders (sqlfile.History; *ProvenanceError when that cannot be). Every
 // written module, changed or not, is proven by an install into a second scratch
 // database (WithScratch) compared with the first object by object, as check consistency
-// compares (*ProofError; docs/DESIGN.md, "Schema refresh"): a file kept verbatim that
-// was edited without a migration fails it. Without
+// compares (*ProofError; docs/DESIGN.md, "Schema refresh"). The reverse order
+// proof uses the executed lock-based install plan. Without
 // Modules: every module with schema files. The caller creates and drops the scratch
 // database.
 func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump, error) {
@@ -43,15 +42,15 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	installed := graph.Modules(p).Closure(modules...)
-	order := slices.Sorted(maps.Keys(installed))
+	installedNames := slices.Sorted(maps.Keys(installed))
 	base, err := e.refreshBase(ro.base)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkBase(p, base, order); err != nil {
+	if err := checkBase(p, base, installedNames); err != nil {
 		return nil, err
 	}
-	if err := e.checkModeled(p, base, modules, order); err != nil {
+	if err := e.checkModeled(p, base, modules, installedNames); err != nil {
 		return nil, err
 	}
 	owners := make(map[string]string)
@@ -80,7 +79,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		}
 		out = append(out, d)
 		// The version that wrote the entries: kept when every entry is kept.
-		if m := p.Module(d.Module); m.Lock != nil && !slices.ContainsFunc(d.Files, func(f DumpFile) bool { return !f.Verbatim }) {
+		if m := p.Module(d.Module); m.Lock != nil &&
+			!slices.ContainsFunc(d.Files, func(f DumpFile) bool { return !f.Verbatim }) {
 			d.Lock.ServerVersion = m.Lock.ServerVersion
 		}
 	}
@@ -120,11 +120,11 @@ func refreshModules(p *Project, selected []string) ([]string, error) {
 // refreshBase loads the optional base once for both pre-install checks.
 func (e *Engine) refreshBase(base fs.FS) (*Project, error) {
 	if base == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil represents the absence of a base, not an error
 	}
 	p, err := (&Engine{fsys: base, opts: e.opts}).Load()
 	if errors.Is(err, ErrNoModules) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // empty base has the same semantics
 	}
 	if err != nil {
 		return nil, fmt.Errorf("base: %w", err)
@@ -375,6 +375,37 @@ func (pv *provenance) touched(name string) bool {
 	return pv.origins[name] != nil && !pv.fromSchemaFile(name)
 }
 
+// bindings returns only environment-dependent places of a single definition.
+func (pv *provenance) bindings(src string) map[string]string {
+	if !strings.Contains(src, "${") {
+		return nil
+	}
+	var out map[string]string
+	if sts := sqlfile.Statements(src); len(sts) > 0 {
+		for _, p := range sqlfile.Places(sts[0]) {
+			text := src[p.Off:p.End]
+			if slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) {
+				if out == nil {
+					out = make(map[string]string)
+				}
+				out[p.Address] = text
+			}
+		}
+	}
+	return out
+}
+
+// lockBindingsMatch checks the lexical contract, not equality of expanded
+// values. Bind preserves fully masked places, exactly as for a newly written lock.
+func (pv *provenance) lockBindingsMatch(name, live, old string) bool {
+	o := pv.origins[name]
+	if o == nil {
+		return true
+	}
+	expected, err := ddl.Bind(ddl.LockDDL(live), o.Placeholders(), true)
+	return err == nil && maps.EqualFunc(pv.bindings(expected), pv.bindings(old), sqlfile.SameStatements)
+}
+
 // ran reports whether the history ran the schema file sf as it is: a file of the base
 // that the scratch install created its object with, not edited since.
 func (pv *provenance) ran(sf *File) bool {
@@ -383,47 +414,38 @@ func (pv *provenance) ran(sf *File) bool {
 	})
 }
 
-// lost records the places where the file sf of an object in schema/ holds a placeholder
-// that the file refresh writes (content) does not hold there, when the history did not
-// run sf as it is: the base has no schema.lock of the module (the migrations replay a
-// history from before schema/), or sf was edited after the base. Whatever path wrote the
-// file (a statement, the server, a copy), the placeholder of the author is not lost
-// silently. A file the history ran is accounted for by it: a statement after it wrote
-// the place.
-func (pv *provenance) lost(module, name string, sf *File, content string) {
+// checkFileBindings verifies the author-side contract once, regardless of how the
+// output file was selected. An untouched base definition must have exactly the
+// same bindings in HEAD. Otherwise a HEAD file not executed as-is protects each
+// of its bindings against loss, but may gain bindings from a migration.
+func (pv *provenance) checkFileBindings(module, name string, sf *File, content string) {
 	if sf == nil {
 		return
 	}
 	source := string(sf.Content)
-	// An identical file cannot lose a binding. A file without placeholder syntax
-	// cannot have one. Neither needs a scan of the install history or SQL.
+	if pv.fromSchemaFile(name) {
+		base := pv.scripts[pv.origins[name].Definition.Script].Raw
+		if base != source && !maps.EqualFunc(pv.bindings(base), pv.bindings(source), sqlfile.SameStatements) {
+			pv.report(module, name, nil, "schema file changed its placeholder bindings without a migration: "+
+				"write the change in a migration or revert the file")
+			return
+		}
+	}
 	if source == content || !strings.Contains(source, "${") || pv.ran(sf) {
 		return
 	}
-	sts := sqlfile.Statements(source)
-	if len(sts) == 0 {
+	required := pv.bindings(source)
+	if len(required) == 0 {
 		return
 	}
-	var written map[string]string
-	for _, p := range sqlfile.Places(sts[0]) {
-		text := source[p.Off:p.End]
-		if !slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) {
+	written := pv.bindings(content)
+	for _, address := range slices.Sorted(maps.Keys(required)) {
+		text := required[address]
+		if actual, ok := written[address]; ok && sqlfile.SameStatements(text, actual) {
 			continue
 		}
-		// Read the output only if the original has a binding to check.
-		if written == nil {
-			written = make(map[string]string)
-			if cs := sqlfile.Statements(content); len(cs) > 0 {
-				for _, place := range sqlfile.Places(cs[0]) {
-					written[place.Address] = content[place.Off:place.End]
-				}
-			}
-		}
-		if written[p.Address] == text {
-			continue
-		}
-		pv.report(module, name, pv.writer(name, p.Address),
-			"schema/ holds "+text+" at "+p.Address+", which the file refresh writes does not hold "+
+		pv.report(module, name, pv.writer(name, address),
+			"schema/ holds "+text+" at "+address+", which the file refresh writes does not hold "+
 				"(the migrations, replayed from a base without schema.lock, write otherwise, or the object copies "+
 				"another): refresh from the commit whose schema/ holds it (--base-ref), or write the object with a "+
 				"full CREATE with the placeholder in a migration (if you changed it, remove the file of the object)")
@@ -433,37 +455,27 @@ func (pv *provenance) lost(module, name string, sf *File, content string) {
 // historyFile restores a changed object from history and server DDL. A refusal
 // records its cause and returns empty content without an error; operational errors
 // are returned immediately. A successful file always contains non-empty SQL.
-func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFacts, module, name, raw, canonical, cluster string) (string, string, error) {
+func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFacts,
+	module, name, raw, canonical, cluster string,
+) (string, string, error) {
 	o := pv.origins[name]
 	entry := ddl.LockDDL(canonical)
 	var bound map[string]string
-	if o != nil {
-		if !o.Full {
-			if !pv.checkIncomplete(module, name, o) {
-				return "", "", nil
+	if o != nil && !o.Full && !pv.checkIncomplete(module, name, o) {
+		return "", "", nil
+	}
+	if o != nil && o.Full {
+		bound = o.Placeholders()
+		entry = pv.bindHistoryLock(module, name, entry, o, bound)
+		if entry == "" {
+			return "", "", nil
+		}
+		if o.Verbatim() {
+			if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
+				return sc.Raw, entry, nil
 			}
-		} else {
-			bound = o.Placeholders(pv.e.isVar)
-			if o.StaleTTL != nil && bound["ttl"] != "" {
-				pv.report(module, name, o.StaleTTL,
-					"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
-						"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
-				return "", "", nil
-			}
-			lock, err := ddl.Bind(entry, bound, true)
-			if err != nil {
-				pv.report(module, name, pv.writer(name, err.Address),
-					err.Error()+" ("+bound[err.Address]+"): write the object with a full CREATE in a migration")
-				return "", "", nil
-			}
-			entry = lock
-			if o.Verbatim() {
-				if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
-					return sc.Raw, entry, nil
-				}
-				def := o.Definition.Source(pv.scripts)
-				return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", entry, nil
-			}
+			def := o.Definition.Source(pv.scripts)
+			return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", entry, nil
 		}
 	}
 
@@ -490,18 +502,37 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	return content, entry, nil
 }
 
+// bindHistoryLock restores the visible bindings of a complete definition.
+// An empty entry means the history cannot be safely reconstructed.
+func (pv *provenance) bindHistoryLock(module, name, entry string, o *sqlfile.Origin, bound map[string]string) string {
+	if o.StaleTTL != nil && bound["ttl"] != "" {
+		pv.report(module, name, o.StaleTTL,
+			"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
+				"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
+		return ""
+	}
+	lock, err := ddl.Bind(entry, bound, true)
+	if err != nil {
+		pv.report(module, name, pv.writer(name, err.Address),
+			err.Error()+" ("+bound[err.Address]+"): write the object with a full CREATE in a migration")
+		return ""
+	}
+	return lock
+}
+
 // checkIncomplete accepts an incomplete definition only if its history contains
 // no evidence of an unresolved placeholder.
 func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) bool {
 	switch {
 	case o.FirstPlaceholder != nil:
-		pv.report(module, name, o.FirstPlaceholder, "a placeholder in an object defined by "+o.Definition.Keyword(0)+" without a full definition: "+
+		pv.report(module, name, o.FirstPlaceholder, "a placeholder in an object defined by "+o.Definition.Keyword(0)+
+			" without a full definition: "+
 			"refresh takes it from the server, which shows the values; write the object with a full CREATE")
-	case len(o.CopiedPlaceholders) > 0:
+	case o.CopiedPlaceholders:
 		pv.report(module, name, nil, "the object copies (… AS other, also through another copy) an object with "+
 			"placeholders, which refresh cannot write into the file of the copy: write it with a full CREATE")
 	case o.CopiesUnknown:
-		pv.report(module, name, nil, "the object copies (… AS other) an object the history does not define, whose "+
+		pv.report(module, name, nil, "the object attaches or copies (… AS other) an object of unknown origin, whose "+
 			"placeholders refresh cannot know: write it with a full CREATE")
 	default:
 		return true
@@ -516,8 +547,9 @@ func (pv *provenance) hiddenViewArg(module, name string) {
 	if o := pv.origins[name]; o != nil {
 		at = o.LastAlter
 	}
-	pv.report(module, name, at, "the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: "+
-		"define it with a full CREATE in a migration, not an ALTER of its query")
+	pv.report(module, name, at,
+		"the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: "+
+			"define it with a full CREATE in a migration, not an ALTER of its query")
 }
 
 // hiddenLiteral reports whether a string literal of ddl holds [HIDDEN].

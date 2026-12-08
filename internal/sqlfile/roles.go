@@ -115,30 +115,39 @@ var knownSources = map[string]bool{"CLICKHOUSE": true, "MYSQL": true, "POSTGRESQ
 func KnownSource(typ string) bool { return knownSources[typ] }
 
 // SourceType returns the top-level dictionary source type.
- func SourceType(st Statement)string{
-  if c,ok:=ParseCreate(st);ok&&c.Kind==Dictionary{
-   typ,_:=sourceSpec(st,c.End);return typ
-  }
-  return ""
- }
+func SourceType(st Statement) string {
+	if c, ok := ParseCreate(st); ok && c.Kind == Dictionary {
+		typ, _ := sourceSpec(st, c.End)
+		return typ
+	}
+	return ""
+}
 
- // NamedCollection returns the collection in a table engine or dictionary SOURCE.
- func NamedCollection(st Statement)string{
-  c,ok:=ParseCreate(st)
-  if !ok{return ""}
-  toks:=st.Tokens
-  switch c.Kind{
-  case Table:
-   i,ok:=tableEngineHead(st,c.End)
-   if ok&&i+3<len(toks)&&collectionEngines[toks[i].Value]&&toks[i+1].Is("(")&&toks[i+2].Kind==Word&&(toks[i+3].Is(",")||toks[i+3].Is(")")){return toks[i+2].Value}
-  case Dictionary:
-   _,fields:=sourceSpec(st,c.End)
-   for _,f:=range fields{
-    if toks[f[0]].Is("NAME")&&f[2]-f[1]==1&&(toks[f[1]].IsName()||toks[f[1]].IsQuoted()){return Unquote(toks[f[1]].Text)}
-   }
-  }
-  return ""
- }
+// NamedCollection returns the collection in a table engine or dictionary SOURCE.
+func NamedCollection(st Statement) string {
+	c, ok := ParseCreate(st)
+	if !ok {
+		return ""
+	}
+	toks := st.Tokens
+	switch c.Kind {
+	case Table:
+		i, ok := tableEngineHead(st, c.End)
+		if ok && i+3 < len(toks) && collectionEngines[toks[i].Value] &&
+			toks[i+1].Is("(") && toks[i+2].Kind == Word && (toks[i+3].Is(",") || toks[i+3].Is(")")) {
+			return toks[i+2].Value
+		}
+	case Dictionary:
+		_, fields := sourceSpec(st, c.End)
+		for _, f := range fields {
+			if toks[f[0]].Is("NAME") && f[2]-f[1] == 1 &&
+				(toks[f[1]].IsName() || toks[f[1]].IsQuoted()) {
+				return Unquote(toks[f[1]].Text)
+			}
+		}
+	}
+	return ""
+}
 
 // collectionEngines are the engines that take a named collection as their first
 // argument.
@@ -150,11 +159,13 @@ var collectionEngines = map[string]bool{
 // EngineOf returns the engine of a CREATE TABLE as written (ENGINE = Name), "" for
 // another statement.
 func EngineOf(st Statement) string {
- c,ok:=ParseCreate(st)
- if ok&&c.Kind==Table{
-  if i,ok:=tableEngineHead(st,c.End);ok{return st.Tokens[i].Value}
- }
- return ""
+	c, ok := ParseCreate(st)
+	if ok && c.Kind == Table {
+		if i, ok := tableEngineHead(st, c.End); ok {
+			return st.Tokens[i].Value
+		}
+	}
+	return ""
 }
 
 // URLPlaces returns the places of a statement whose value is a URL: the URL argument of an

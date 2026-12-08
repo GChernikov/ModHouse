@@ -138,6 +138,35 @@ func TestRefreshFromHistory(t *testing.T) {
 		t.Fatalf("a hand edit: %v", err)
 	}
 
+	// Equal prefixes in this scratch environment must not hide a manual
+	// replacement of one variable by another. With no base, the current file
+	// is the definition and the stale lock must be regenerated instead.
+	bindingEdit := maps.Clone(locked)
+	bindingEdit["m/schema/kafka/q.sql"] = file(strings.Replace(
+		string(locked["m/schema/kafka/q.sql"].Data), "${TOPIC_PREFIX}", "${GROUP_PREFIX}", 1))
+	_, err = one(newEngine(chtest.Database(t, env), bindingEdit, "q").RefreshSchemas(ctx,
+		engine.BaseFS(locked), engine.Modules("m")))
+	var provenanceErr *engine.ProvenanceError
+	if !errors.As(err, &provenanceErr) || !strings.Contains(err.Error(), "placeholder bindings without a migration") {
+		t.Fatalf("equal-valued binding edit: %v", err)
+	}
+	// A stale or absent HEAD lock must not bypass the same binding check.
+	withoutLock := maps.Clone(bindingEdit)
+	delete(withoutLock, "m/schema.lock")
+	_, err = one(newEngine(chtest.Database(t, env), withoutLock, "q").RefreshSchemas(ctx,
+		engine.BaseFS(locked), engine.Modules("m")))
+	if !errors.As(err, &provenanceErr) || !strings.Contains(err.Error(), "placeholder bindings without a migration") {
+		t.Fatalf("equal-valued binding edit without HEAD lock: %v", err)
+	}
+	rebound, err := one(newEngine(chtest.Database(t, env), bindingEdit, "q").
+		RefreshSchemas(ctx, engine.Modules("m")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rebound.Lock.Objects["q"].DDL, "kafka_topic_list = '${GROUP_PREFIX}orders'") {
+		t.Fatal("old lock kept the wrong placeholder")
+	}
+
 	// 3. Migrations recreate q, create q2 and d2 under other names and rename them,
 	// create an RMV with EMPTY and ALTER t (no placeholder): q, q2, d2 and r are their
 	// statements, t is dumped, d stays verbatim.
@@ -473,7 +502,6 @@ func TestRefreshKeepsWhatTheServerDoesNot(t *testing.T) {
 	}
 }
 
-
 // Partial refresh uses the actual fresh-install plan of the selected module and
 // its dependencies. A migration-only dependency has no FilePlan, but its
 // migrations execute before the dependent module; it must not be dumped or dropped.
@@ -489,8 +517,8 @@ func TestRefreshPartialWithDependency(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			base := fstest.MapFS{
-				"reports/module.yaml": file("depends_on: [core]\n"),
-				"reports/schema/v.sql": file(env.SQL("CREATE OR REPLACE VIEW v@on AS SELECT id FROM t")),
+				"reports/module.yaml":                        file("depends_on: [core]\n"),
+				"reports/schema/v.sql":                       file(env.SQL("CREATE OR REPLACE VIEW v@on AS SELECT id FROM t")),
 				"reports/migrations/20260102000000_init.sql": file("SELECT 1"),
 			}
 			table := env.SQL("CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY id")
