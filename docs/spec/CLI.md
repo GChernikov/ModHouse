@@ -80,13 +80,21 @@ migration of HEAD (`migration`, [MODULE_FORMAT.md](MODULE_FORMAT.md)).
       Pick an earlier ref. A lock at `REF` that cannot be read is not checked;
     - a migration at `REF` that HEAD does not have: its change would be written into
       `schema/` of HEAD without it. Rebase the branch first.
+- A placeholder of a refreshed module where refresh cannot write it back, in the schema
+  files and the new migrations the install runs: refresh writes a placeholder back by
+  its place, and a column, a query or a name is none
+  ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand)).
+  Rule `placeholder_place` of `lint` reports it first.
 - What refresh cannot write into `schema/`, in the migrations the install runs (those
   `REF` does not have):
     - `CREATE FUNCTION`: a function is global, it would stay on the test server, and a
       fresh install of `schema/` does not create it;
     - with `--module`, a new migration of a module that is installed as a dependency but
       not refreshed, or a statement that changes an object of such a module: its change
-      would be in no schema file. Refresh that module too.
+      would be in no schema file. Refresh that module too;
+    - a statement that changes an object of another database (`ALTER TABLE other.t`,
+      `DROP TABLE other.t`; the database variable is the project's): the history follows
+      names and would take the change for one of the project's object of that name.
 
 **The scratch install.** Every object is installed, `external` ones included, so that
 the dump is complete. The order is C, by the references of the schema files: the locks
@@ -659,7 +667,7 @@ The first step of taking an existing database over: it describes what is there. 
 `schema/` changes only through migrations and `schema refresh`.
 
 ```
-modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--format text|json]
+modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--portable] [--format text|json]
 ```
 
 - **Changes:** the files `schema/` and `schema.lock` of the module: a full dump removes
@@ -669,6 +677,7 @@ modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--format text|j
 ```bash
 modhouse schema dump --module shop
 modhouse schema dump --module shop --objects 'orders*'
+modhouse schema dump --module shop --portable   # for another environment
 ```
 
 | Flag | What it does |
@@ -676,6 +685,7 @@ modhouse schema dump --module shop --objects 'orders*'
 | `--module M` | the module to write (required) |
 | `--objects PATTERN` | only the objects matching these glob patterns; other files kept |
 | `--out DIR` | write into DIR instead of `schema/` of the module |
+| `--portable` | write the hidden secrets and the addresses as variables, and list what the target environment needs ([below](#portable-dump)) |
 
 **Details**
 
@@ -745,6 +755,55 @@ writes the placeholder. So is an argument of a parameterised view that 26.11+ hi
 `pv(n = '[HIDDEN]')`, until the author writes the value. `schema refresh` writes files from the history of each object
 instead ([How schema refresh works](SCHEMA_REFRESH.md)); it uses these transforms only
 for an object whose definition is not one statement.
+
+### Portable dump
+
+With `--portable`, the dump is a module another environment can install as it is, with
+its own values in `vars` (`install`): the places of each object that name the
+environment ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand))
+are written as placeholders, by their place, never by their value:
+
+- **a value the server hides** (`'[HIDDEN]'`: a password of a dictionary `SOURCE`, a
+  Kafka SASL password, the secret of S3, the password of MySQL or PostgreSQL) becomes a
+  variable **without a value**: the operator of the target environment gives it;
+- **a URL** (the URL argument of `URL`, `S3`, `S3Queue`, `HDFS`; the `URL` of a
+  dictionary `SOURCE`) becomes a variable **without a value** too: its credentials or its
+  query may hold a secret (a token) that releases before 26.3 show;
+- **the address of a service** (`kafka_broker_list`, `rabbitmq_host_port`, `nats_url`;
+  the address argument of `Kafka`, `MySQL`, `PostgreSQL`; the `HOST` of a dictionary
+  `SOURCE`) becomes a variable with the value of the dumped database;
+- the database of an object of the database, by `dump.database_var` as above.
+
+The variable is named after the object and the place, upper-cased, every other
+character an underscore: `DICT_CUSTOMERS_SOURCE_PASSWORD`,
+`KAFKA_ORDERS_KAFKA_BROKER_LIST`; two places of one name get `_2`, `_3`. The lock entry
+has the same placeholders, except where the server hides the whole value (a password):
+there it keeps `'[HIDDEN]'`, so that comparing needs no secret. A URL in the lock is its
+placeholder: `adopt` and `CheckSchemaLock` compare the URL it gives, query included,
+the password of its userinfo hidden on both sides ([TESTS_FORMAT.md](TESTS_FORMAT.md),
+"Canonical DDL"), and need its variable. A `${` in a value the server shows is its text,
+not a placeholder: a URL holding one is still a required variable.
+
+**Refused** (exit 2, `dump_refused`, nothing written): an object whose file would still
+hold a value the server hides at no place the dump makes a variable, as the argument of
+a call of a parameterised view on 26.11+: installed, it would pass `'[HIDDEN]'`. Write
+that SQL by hand.
+
+The output then lists:
+
+- the variables, for `vars` of `modhouse.yaml`: an address with its value, a hidden
+  value `required`;
+- what the target environment must have, which the dump keeps as written: the cluster of
+  a `Distributed` table, a storage policy other than `default`, a named collection;
+- **check by hand**: an object whose engine or dictionary source the dump does not know
+  (not local, not one of the list): it may name the environment in places the dump left
+  as they are.
+
+Not done: a value in a free text (a comment, the query of a view) is not looked for; a
+user name, a topic or a group stays as written; on a cluster the dump reads the catalog
+of the server it is connected to. JSON: `portable` of the result, with `variables`
+(`name`, `object`, `place`, `value`, `required`), `dependencies` (`kind`, `name`,
+`object`) and `unclassified` (`object`, `engine`).
 
 ---
 
@@ -970,7 +1029,12 @@ Differences exit 2. `check consistency` and `modhouse check` compare the same.
 The arguments of the calls of parameterised views are not compared, on any release:
 from 26.11 the server shows them as `'[HIDDEN]'` (`pv(n = '[HIDDEN]')`), and canonical
 DDL hides them on every release, so `pv(n = 10)` and `pv(n = 20)` are the same. A
-password is compared alike: `'[HIDDEN]'` matches any value.
+password is compared alike: `'[HIDDEN]'` matches any value. An object that matches only
+so, where one server shows a value the other hides (a URL password shown by 25.x, hidden
+by 26.10), is listed as matching with that value not compared: `matching except values
+one server hides (not compared): …`, JSON `unverified`. It is no difference. The query of
+a URL is compared, and shown as a tag in a diff (`'https://h/x?[HIDDEN:1f2e3d4c]'`):
+two different queries show different tags, no token reaches the output.
 
 ---
 

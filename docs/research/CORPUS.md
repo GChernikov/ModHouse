@@ -18,8 +18,10 @@ directory), never vendored; the file lists come from the tree of the commit.
    order its own tool runs them.
 2. `dump` of A writes `schema/` of module `c`, whose migrations are those of the schema
    (the database name written as `${CH_DB}` where the schema names it).
-3. `schema refresh` from an empty base (ModHouse replays the migrations) writes the files
-   of the dump byte for byte, and `schema.lock`.
+3. `schema refresh` from an empty base (ModHouse replays the migrations) writes the
+   objects from the migrations and `schema.lock`, and refuses a placeholder of the dump
+   they write otherwise; the same refresh again writes the same `schema/` and
+   `schema.lock` byte for byte.
 4. `check consistency`: the migrations replayed by ModHouse equal a fresh install of
    `schema/`.
 5. A fresh install into database B equals A (`diff`: the DDL and the tables each view

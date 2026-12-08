@@ -264,38 +264,26 @@ func TestMigrationAliases(t *testing.T) {
 	}
 }
 
-// TestAlterOfTemplatedObject: a placeholder schema refresh cannot put back by position,
-// in an object the new migrations change, is refused: in a CREATE … AS, or neither in a
-// string literal nor the value of a setting. An ALTER of an object with a placeholder in
-// its definition, renamed, recreated, without a placeholder (or with the database
-// variable only), or untouched since the base is not.
-func TestAlterOfTemplatedObject(t *testing.T) {
-	k := func(name string) string {
-		return "CREATE TABLE IF NOT EXISTS " + name + " (x UInt8) ENGINE = Kafka SETTINGS kafka_broker_list = '${B}'"
+// TestPlaceholderPlace: in a module with schema files, a placeholder of a CREATE or an
+// ALTER stands in a place schema refresh writes back (sqlfile.Places), in the schema
+// files and in both sections of the migrations; the database variable stands anywhere;
+// data statements and a module of migrations only are not checked.
+func TestPlaceholderPlace(t *testing.T) {
+	fs := fstest.MapFS{
+		"a/schema/t.sql": file("CREATE TABLE IF NOT EXISTS t (x String DEFAULT '${A}') ENGINE = MergeTree ORDER BY x " +
+			"SETTINGS s = ${S}"),
+		"a/schema/v.sql": file("CREATE VIEW IF NOT EXISTS v AS SELECT x FROM ${DB}.t WHERE x = '${DB}'"),
+		"a/migrations/20260101000000_x.sql": file("-- +modhouse up\nALTER TABLE t MODIFY SETTING s = ${S};\n" +
+			"INSERT INTO t VALUES ('${A}');\n-- +modhouse down\nALTER TABLE t MODIFY COMMENT '${C}';"),
+		"b/migrations/20260101000000_y.sql": file("CREATE TABLE IF NOT EXISTS u (x String DEFAULT '${A}') " +
+			"ENGINE = Memory"),
 	}
-	base := fstest.MapFS{
-		"a/schema/k.sql":                    file(k("k")),
-		"a/schema/q.sql":                    file(k("q")),
-		"a/schema/t.sql":                    file("CREATE TABLE IF NOT EXISTS t (x UInt8) ENGINE = Memory"),
-		"a/schema/d.sql":                    file("CREATE TABLE IF NOT EXISTS d (x UInt8) ENGINE = Merge(${DB}, '^t$')"),
-		"a/migrations/20260101000000_x.sql": file("ALTER TABLE q MODIFY SETTING kafka_max_block_size = 1"),
-	}
-	head := maps.Clone(base)
-	head["a/migrations/20260102000000_y.sql"] = file("ALTER TABLE k ADD COLUMN y UInt8;\n" +
-		"ALTER TABLE t MODIFY SETTING s = ${S};\n" +
-		"ALTER TABLE d ADD COLUMN y UInt8;\n" +
-		k("r_tmp") + ";\nRENAME TABLE r_tmp TO r;\n" +
-		"CREATE TABLE c AS t ENGINE = Kafka SETTINGS kafka_broker_list = '${B}';\n" +
-		"ALTER TABLE t MODIFY TTL now() + INTERVAL ${DAYS} DAY")
-	c := &Context{Project: load(t, head), Base: load(t, base), DatabaseVar: "DB"}
-	vs := Run(c, []Rule{alterOfTemplatedObject{}})
+	vs := Run(&Context{Project: load(t, fs), DatabaseVar: "DB"}, []Rule{placeholderPlace{}})
 	got := make([]string, 0, len(vs))
 	for _, v := range vs {
 		got = append(got, fmt.Sprintf("%s:%d %s", v.Path, v.Line, strings.Fields(v.Message)[0]))
 	}
-	// k (ALTER without a placeholder) and t (a setting) are put back by position;
-	// CREATE … AS and a placeholder outside a literal (INTERVAL ${DAYS} DAY) are not.
-	want := []string{"a/migrations/20260102000000_y.sql:6 c", "a/migrations/20260102000000_y.sql:7 t"}
+	want := []string{"a/migrations/20260101000000_x.sql:5 ${C}", "a/schema/t.sql:1 ${A}"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)
 	}

@@ -213,6 +213,8 @@
 .result.checks[].consistency.modules[].diff.fires[].source[] string
 .result.checks[].consistency.modules[].diff.fires[].target array
 .result.checks[].consistency.modules[].diff.fires[].target[] string
+.result.checks[].consistency.modules[].diff.unverified array
+.result.checks[].consistency.modules[].diff.unverified[] string
 .result.checks[].consistency.modules[].schema_lock array, omitempty
 .result.checks[].consistency.modules[].schema_lock[] string
 .result.checks[].consistency.modules[].contract array, omitempty
@@ -259,6 +261,8 @@
 .result.modules[].diff.fires[].source[] string
 .result.modules[].diff.fires[].target array
 .result.modules[].diff.fires[].target[] string
+.result.modules[].diff.unverified array
+.result.modules[].diff.unverified[] string
 .result.modules[].schema_lock array, omitempty
 .result.modules[].schema_lock[] string
 .result.modules[].contract array, omitempty
@@ -300,6 +304,8 @@
 .result.fires[].source[] string
 .result.fires[].target array
 .result.fires[].target[] string
+.result.unverified array
+.result.unverified[] string
 
 [install]
 .result object
@@ -457,6 +463,23 @@
 .result.files[].kind string
 .result.files[].verbatim bool, omitempty
 .result.partial bool
+.result.portable object, omitempty
+.result.portable.variables array
+.result.portable.variables[] object
+.result.portable.variables[].name string
+.result.portable.variables[].object string
+.result.portable.variables[].place string
+.result.portable.variables[].value string, omitempty
+.result.portable.variables[].required bool, omitempty
+.result.portable.dependencies array
+.result.portable.dependencies[] object
+.result.portable.dependencies[].kind string
+.result.portable.dependencies[].name string
+.result.portable.dependencies[].object string
+.result.portable.unclassified array
+.result.portable.unclassified[] object
+.result.portable.unclassified[].object string
+.result.portable.unclassified[].engine string
 
 [schema refresh]
 .result array
@@ -469,6 +492,23 @@
 .result[].files[].kind string
 .result[].files[].verbatim bool, omitempty
 .result[].partial bool
+.result[].portable object, omitempty
+.result[].portable.variables array
+.result[].portable.variables[] object
+.result[].portable.variables[].name string
+.result[].portable.variables[].object string
+.result[].portable.variables[].place string
+.result[].portable.variables[].value string, omitempty
+.result[].portable.variables[].required bool, omitempty
+.result[].portable.dependencies array
+.result[].portable.dependencies[] object
+.result[].portable.dependencies[].kind string
+.result[].portable.dependencies[].name string
+.result[].portable.dependencies[].object string
+.result[].portable.unclassified array
+.result[].portable.unclassified[] object
+.result[].portable.unclassified[].object string
+.result[].portable.unclassified[].engine string
 
 [status]
 .result object

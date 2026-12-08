@@ -246,16 +246,7 @@ func ParseAlter(s Statement) (Alter, bool) {
 // alterCommands returns the token ranges [from, to) of the commands of an ALTER whose
 // first command starts at token body, split at the commas outside parentheses.
 func alterCommands(s Statement, body int) [][2]int {
-	var out [][2]int
-	start := body
-	for i, t := range topLevel(s.Tokens) {
-		if i >= body && t.Is(",") {
-			out = append(out, [2]int{start, i})
-			start = i + 1
-		}
-	}
-
-	return append(out, [2]int{start, len(s.Tokens)})
+	return split(s.Tokens, body, len(s.Tokens))
 }
 
 // alterHeader reads `ALTER TABLE [IF EXISTS] [db.]name [ON CLUSTER c]` and returns the

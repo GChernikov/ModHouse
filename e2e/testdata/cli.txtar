@@ -258,11 +258,13 @@ stdout 'reports: bootstrap'
 modhouse status
 stdout 'shop: installed'
 stdout 'reports: installed'
-# schema refresh with an empty topic prefix keeps every file and the lock as they are.
+# schema refresh with an empty topic prefix keeps every file and the lock as they are
+# (orders, which a migration since the base changed, is written from its history, the
+# same text).
 exec git add -A
 exec git commit -q -m refresh
 modhouse schema refresh --module shop --base-ref base
-stdout '9 unchanged kept verbatim'
+stdout '9 object\(s\) of shop written'
 exec git status --porcelain
 ! stdout .
 env E2E_TOPIC_PREFIX=dev.

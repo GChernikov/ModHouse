@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
 
@@ -19,50 +20,66 @@ import (
 // variable is set to the scratch database. No verify, no lock. Used by schema refresh
 // and check consistency.
 func (e *Engine) InstallScratch(ctx context.Context, opts ...RunOption) error {
+	_, err := e.installScratch(ctx, nil, opts...)
+	return err
+}
+
+// installScratch optionally returns the executed history of the successful
+// serial installs, without instrumentation in the regular install path.
+func (e *Engine) installScratch(ctx context.Context, history *[]sqlfile.Script, opts ...RunOption) (*Engine, error) {
 	if e.db == nil {
-		return ErrNoDatabase
+		return nil, ErrNoDatabase
 	}
 	tables, err := ddl.Tables(ctx, e.db)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(tables) > 0 {
-		return ErrDatabaseNotEmpty
+		return nil, ErrDatabaseNotEmpty
 	}
 	head, err := e.ForScratch(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// BaseFS is what to install first, not a base for the rules of the installs.
 	scratchOpts := append(slices.Clone(opts), BaseFS(nil), NoVerify(), NoLock(), sourceOrder())
 	ro := newRunOptions(opts)
+	if history != nil {
+		// History is only used by refresh, where no script can be skipped by
+		// a dry run or an AroundMigration callback, and execution is serial.
+		scratchOpts = append(scratchOpts, oneByOne(), checkSource())
+	}
 	if base := ro.base; base != nil {
 		baseEng := &Engine{db: e.db, fsys: base, opts: head.opts}
 		bp, err := baseEng.Load()
 		switch {
 		case errors.Is(err, ErrNoModules):
 		case err != nil:
-			return fmt.Errorf("base: %w", err)
+			return nil, fmt.Errorf("base: %w", err)
 		default:
 			present := slices.DeleteFunc(slices.Clone(ro.modules), func(m string) bool { return bp.Module(m) == nil })
 			if len(present) > 0 || len(ro.modules) == 0 {
 				baseOpts := append(slices.Clone(scratchOpts), Modules(present...), AroundMigration(nil))
-				if _, err := baseEng.Install(ctx, baseOpts...); err != nil {
-					return fmt.Errorf("install base: %w", err)
+				plan, err := baseEng.Install(ctx, baseOpts...)
+				if err != nil {
+					return nil, fmt.Errorf("install base: %w", err)
 				}
+				plan.appendHistory(history)
 			}
 		}
 	}
 	if ro.afterBase != nil {
 		if err := ro.afterBase(ctx); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	if _, err := head.Install(ctx, scratchOpts...); err != nil {
-		return fmt.Errorf("install HEAD: %w", err)
+	plan, err := head.Install(ctx, scratchOpts...)
+	if err != nil {
+		return nil, fmt.Errorf("install HEAD: %w", err)
 	}
+	plan.appendHistory(history)
 
-	return nil
+	return head, nil
 }
 
 // ForScratch returns the Engine with DumpConfig.DatabaseVar set to the current database

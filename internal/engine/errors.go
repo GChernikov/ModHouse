@@ -509,7 +509,7 @@ var ErrNoScratch = errcode.New("unexpected", "schema refresh needs a second scra
 // the history created), or when a schema.lock entry, its placeholders expanded, differs
 // from its object. Nothing is written.
 type ProofError struct {
-	// Diffs are the objects whose DDL differs, as module/object.
+	// Diffs are the objects whose DDL differs, as module/object when known.
 	Diffs []DDLDiff `json:"diffs"`
 	// Missing are the objects of the history the written schema does not create, Extra
 	// those it creates and the history has not.
@@ -560,30 +560,28 @@ func (e *ProofError) Error() string {
 // Code is the code of the error (errcode).
 func (*ProofError) Code() string { return codeRefreshRefused }
 
-// add adds the differences of a Diff of the history (source) and the written schema
-// (target) for the objects of the dumps (object → module/object).
+// add retains every difference. The object map qualifies known names for
+// diagnostics; it must not filter unexpected objects or unrefreshed dependencies.
 func (e *ProofError) add(diff *DiffReport, objects map[string]string) {
-	for _, d := range diff.Different {
-		if o, ok := objects[d.Object]; ok {
-			d.Object = o
-			e.Diffs = append(e.Diffs, d)
+	name := func(n string) string {
+		if o, ok := objects[n]; ok {
+			return o
 		}
+		return n
+	}
+	for _, d := range diff.Different {
+		d.Object = name(d.Object)
+		e.Diffs = append(e.Diffs, d)
 	}
 	for _, n := range diff.OnlySource {
-		if o, ok := objects[n]; ok {
-			e.Missing = append(e.Missing, o)
-		}
+		e.Missing = append(e.Missing, name(n))
 	}
 	for _, n := range diff.OnlyTarget {
-		if o, ok := objects[n]; ok {
-			e.Extra = append(e.Extra, o)
-		}
+		e.Extra = append(e.Extra, name(n))
 	}
 	for _, f := range diff.Fires {
-		if o, ok := objects[f.View]; ok {
-			f.View = o
-			e.Fires = append(e.Fires, f)
-		}
+		f.View = name(f.View)
+		e.Fires = append(e.Fires, f)
 	}
 }
 
@@ -608,7 +606,8 @@ func (e *BaseRefError) Error() string {
 func (*BaseRefError) Code() string { return codeRefreshRefused }
 
 // UnmodeledError is returned by schema refresh, before anything is installed, for what
-// it cannot write into schema/: a function created by a new migration (global, not an
+// it cannot write into schema/: a placeholder where it cannot write it back
+// (sqlfile.Misplaced), a function created by a new migration (global, not an
 // object of the database), and with --module a new migration of a module that is
 // installed but not refreshed, or a statement that changes an object of such a module.
 type UnmodeledError struct {

@@ -50,20 +50,22 @@ func TestSchemaLockEnvironment(t *testing.T) {
 	f := newFixture(t)
 	f.fs = fstest.MapFS{
 		"m/schema/01_table/t.sql": f.sql("CREATE TABLE IF NOT EXISTS t%s (id UInt64, v UInt32) " +
-			"ENGINE = ReplacingMergeTree(v) ORDER BY id COMMENT '${PREFIX}orders'"),
+			"ENGINE = Kafka SETTINGS kafka_broker_list = 'localhost:1', kafka_topic_list = '${PREFIX}orders', " +
+			"kafka_group_name = 'g', kafka_format = 'JSONEachRow'"),
 	}
 	f.engine(t, engine.WithVars(engine.Vars{"PREFIX": "dev_"})) // schema refresh writes the lock
 	lock := f.fs["m/schema.lock"]
-	if text := string(lock.Data); !strings.Contains(text, "COMMENT '${PREFIX}orders'") ||
+	if text := string(lock.Data); !strings.Contains(text, "kafka_topic_list = '${PREFIX}orders'") ||
 		strings.Contains(text, "dev_") || !strings.Contains(text, "server_version") {
 		t.Fatalf("schema.lock:\n%s", text)
 	}
 
-	other := func(t *testing.T, comment string, v string) error {
+	other := func(t *testing.T, topic string, v string) error {
 		t.Helper()
 		g := newFixture(t)
 		g.exec(t, strings.Replace(string(g.sql("CREATE TABLE t%s (id UInt64, v UInt32) "+
-			"ENGINE = ReplacingMergeTree(v) ORDER BY id COMMENT 'X'").Data), "'X'", "'"+comment+"'", 1))
+			"ENGINE = Kafka SETTINGS kafka_broker_list = 'localhost:1', kafka_topic_list = 'X', "+
+			"kafka_group_name = 'g', kafka_format = 'JSONEachRow'").Data), "'X'", "'"+topic+"'", 1))
 		g.fs = fstest.MapFS{"m/schema/01_table/t.sql": f.fs["m/schema/01_table/t.sql"], "m/schema.lock": lock}
 		g.lockWritten = true
 
@@ -80,9 +82,9 @@ func TestSchemaLockEnvironment(t *testing.T) {
 		var lockErr *engine.SchemaLockError
 		err := other(t, "orders", "prod_")
 		if !errors.As(err, &lockErr) || len(lockErr.Diffs) != 1 ||
-			!strings.Contains(lockErr.Diffs[0].Diff, "- COMMENT 'prod_orders'") ||
-			!strings.Contains(lockErr.Diffs[0].Diff, "+ COMMENT 'orders'") {
-			t.Fatalf("want a diff of the comment, got %v", err)
+			!strings.Contains(lockErr.Diffs[0].Diff, "'prod_orders'") ||
+			!strings.Contains(lockErr.Diffs[0].Diff, "'orders'") {
+			t.Fatalf("want a diff of the topic, got %v", err)
 		}
 	})
 }

@@ -311,8 +311,8 @@ is missing or misplaced.
 
 ## Canonical DDL (consistency, diff, schema.lock)
 
-DDL is compared as **canonical DDL**: `SHOW CREATE TABLE` output formatted by the server
-on one line (`formatQuerySingleLine`, the only form whose format → parse → format the
+DDL is compared as **canonical DDL**: `SHOW CREATE TABLE` output, a URL redacted (below),
+formatted by the server on one line (`formatQuerySingleLine`, the only form whose format → parse → format the
 server asserts; with `print_pretty_type_names = 0`; the formatter of one server gives
 the same text whatever version printed the input), then normalised on its tokens:
 
@@ -336,6 +336,16 @@ the same text whatever version printed the input), then normalised on its tokens
 7. The value of every argument of a call of a parameterised view of the database
    (`system.tables.parameterized_view_parameters`) → `'[HIDDEN]'`, on every release:
    26.11+ shows no other text (`pv(n = '[HIDDEN]')`), so no comparison sees the value.
+
+**No URL reaches the formatter** (nor `EXPLAIN AST`): the URL argument of `URL`, `S3`,
+`S3Queue`, `HDFS` and the `URL` of a dictionary `SOURCE` is sent as a marker literal
+derived from its value, and the literal comes back after the server answers, quoted as
+the server quotes a literal. Releases before 26.10 show the password of a URL in `SHOW
+CREATE`, no release hides a token in its query, and the server logs what it formats. The
+password of the userinfo becomes `[HIDDEN]` (`'https://u:[HIDDEN]@h/x?dataset=orders'`),
+as 26.10 shows it; the scheme, user, host, path and query stay and are compared: two URLs
+that differ in the query read different data. URLs elsewhere (a table function in the
+query of a view) are not hidden.
 
 The result is valid SQL and the normalisation is idempotent, also after another
 `formatQuery`. `diff` formats both databases with the source server. Two canonical

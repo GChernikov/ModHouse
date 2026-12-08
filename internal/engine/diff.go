@@ -3,9 +3,13 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 )
@@ -18,6 +22,9 @@ type DiffReport struct {
 	Different  []DDLDiff `json:"different"`
 	// Fires are the views of both databases that inserts into different tables fire.
 	Fires []FiresDiff `json:"fires"`
+	// Unverified are the matching objects whose DDL is equal only where one server shows
+	// a value the other hides (ddl.HiddenOnly): those values are not compared.
+	Unverified []string `json:"unverified"`
 }
 
 // OK reports whether the databases have the same objects with the same DDL.
@@ -33,7 +40,8 @@ type FiresDiff struct {
 	Target []string `json:"target"`
 }
 
-// DDLDiff is an object whose canonical DDL differs.
+// DDLDiff is an object whose canonical DDL differs, as shown to a person: the queries of
+// its URLs are tags (ddl.ShowURLs).
 type DDLDiff struct {
 	Object string `json:"object"`
 	Source string `json:"source"`
@@ -50,7 +58,35 @@ func compareDDL(ctx context.Context, k *ddl.Canonicalizer, object, source, targe
 		return nil, err //nolint:wrapcheck // the caller names the object
 	}
 
-	return &DDLDiff{Object: object, Source: source, Target: target, Diff: k.LineDiff(ctx, source, target)}, nil
+	return &DDLDiff{
+		Object: object, Source: ddl.ShowURLs(source), Target: ddl.ShowURLs(target),
+		Diff: k.LineDiff(ctx, source, target),
+	}, nil
+}
+
+// compare records an object of both databases: matching (unverified when equal only
+// through a value one hides), or different.
+func (r *DiffReport) compare(ctx context.Context, k *ddl.Canonicalizer, name, source, target string) error {
+	if source == target {
+		r.Matching++
+
+		return nil
+	}
+	d, err := compareDDL(ctx, k, name, source, target)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if d != nil {
+		r.Different = append(r.Different, *d)
+
+		return nil
+	}
+	r.Matching++
+	if ddl.HiddenOnly(source, target) {
+		r.Unverified = append(r.Unverified, name)
+	}
+
+	return nil
 }
 
 // Diff compares the canonical DDL (docs/spec/TESTS_FORMAT.md) of all objects of the
@@ -58,37 +94,37 @@ func compareDDL(ctx context.Context, k *ddl.Canonicalizer, object, source, targe
 // tables each view of both fires on; the state tables and .inner tables are excluded
 // (docs/spec/CLI.md, "diff").
 func Diff(ctx context.Context, source, target *sql.DB) (*DiffReport, error) {
-	tables := DefaultStateTables()
-	src, err := canonicalDDL(ctx, source, source, tables)
+	src, err := canonicalDDL(ctx, source, source, DefaultStateTables())
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
+
+	return diffFrom(ctx, source, target, src)
+}
+
+// diffFrom compares against an already collected canonical source schema. Refresh
+// uses the same snapshot to prove both the generated files and the lock entries.
+func diffFrom(ctx context.Context, source, target *sql.DB, src map[string]string) (*DiffReport, error) {
 	// Same and LineDiff need only the formatting server: the DDL is canonical already.
 	k := &ddl.Canonicalizer{Conn: source}
-	tgt, err := canonicalDDL(ctx, target, source, tables)
+	tgt, err := canonicalDDL(ctx, target, source, DefaultStateTables())
 	if err != nil {
 		return nil, fmt.Errorf("target: %w", err)
 	}
-	rep := &DiffReport{OnlySource: []string{}, OnlyTarget: []string{}, Different: []DDLDiff{}, Fires: []FiresDiff{}}
+	rep := &DiffReport{
+		OnlySource: []string{}, OnlyTarget: []string{}, Different: []DDLDiff{}, Fires: []FiresDiff{},
+		Unverified: []string{},
+	}
 	names := slices.Sorted(maps.Keys(src))
 	for _, n := range names {
 		t, ok := tgt[n]
 		switch {
 		case !ok:
 			rep.OnlySource = append(rep.OnlySource, n)
-		case t != src[n]:
-			d, err := compareDDL(ctx, k, n, src[n], t)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", n, err)
-			}
-			if d == nil {
-				rep.Matching++
-
-				continue
-			}
-			rep.Different = append(rep.Different, *d)
 		default:
-			rep.Matching++
+			if err := rep.compare(ctx, k, n, src[n], t); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, n := range slices.Sorted(maps.Keys(tgt)) {
@@ -140,27 +176,43 @@ func nonNil(s []string) []string {
 // canonicalDDL returns the canonical DDL of the objects of the current database of db,
 // formatted by the server of formatter.
 func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables) (map[string]string, error) {
-	k, err := ddl.NewCanonicalizer(ctx, db, formatter)
-	if err != nil {
-		return nil, err
-	}
-	tables, err := ddl.Tables(ctx, db)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]string, len(tables))
-	for _, t := range tables {
-		if st.Has(t.Name) {
-			continue
-		}
-		raw, err := ddl.ShowCreate(ctx, db, t.Name)
+	// A refreshable view may remove an internal replacement table between
+	// listing the catalog and SHOW CREATE. Retry the whole catalog, not just
+	// the missing object: never silently omit a table from the comparison.
+read:
+	for attempt := 0; ; attempt++ {
+		k, err := ddl.NewCanonicalizer(ctx, db, formatter)
 		if err != nil {
 			return nil, err
 		}
-		if out[t.Name], err = k.Canonical(ctx, raw); err != nil {
-			return nil, fmt.Errorf("%s: %w", t.Name, err)
-		}
-	}
 
-	return out, nil
+		out := make(map[string]string, len(k.Objects))
+		for _, name := range slices.Sorted(maps.Keys(k.Objects)) {
+			if st.Has(name) {
+				continue
+			}
+			raw, err := ddl.ShowCreate(ctx, db, name)
+			if err != nil {
+				if attempt < 2 && vanishedReplacement(name, err) {
+					continue read
+				}
+				return nil, err
+			}
+			if out[name], err = k.Canonical(ctx, raw); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+		}
+
+		return out, nil
+	}
+}
+
+// The name format comes from ClickHouse TemporaryReplaceTableName::fromString.
+// 60 (UNKNOWN_TABLE) and 390 (CANNOT_GET_CREATE_TABLE_QUERY) are possible when
+// the replacement table has disappeared. Other errors are not retried.
+var replacementTableName = regexp.MustCompile("^_tmp_replace_[A-Za-z0-9_]+_[A-Za-z0-9_]+$")
+
+func vanishedReplacement(name string, err error) bool {
+	var ex *clickhouse.Exception
+	return replacementTableName.MatchString(name) && errors.As(err, &ex) && (ex.Code == 60 || ex.Code == 390)
 }

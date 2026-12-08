@@ -2,6 +2,11 @@ package sqlfile
 
 import "strings"
 
+const (
+	kwTTL      = "TTL"
+	kwSettings = "SETTINGS"
+)
+
 // Setting is one entry `name = value` of a SETTINGS clause, as written.
 type Setting struct {
 	Name string
@@ -16,53 +21,33 @@ func TableSettings(st Statement) []Setting {
 	if !ok || c.Kind != Table {
 		return nil
 	}
-	start := -1
-	for i, t := range topLevel(st.Tokens) {
-		if t.Off < c.End {
-			continue
-		}
-		if t.Is("AS") {
-			break
-		}
-		if t.Is("SETTINGS") {
-			start = i + 1
-		}
-	}
-	if start < 0 {
-		return nil
-	}
 	var out []Setting
-	first := start
-	flush := func(last int) {
-		if last < first || st.Tokens[first].Kind != Word && st.Tokens[first].Kind != Ident {
-			return
-		}
-		texts := make([]string, 0, last-first+1)
-		for _, t := range st.Tokens[first : last+1] {
+	index := make(map[string]int)
+	for _, e := range tableSettingEntries(st, c.End) {
+		texts := make([]string, 0, e[1]-e[0])
+		for _, t := range st.Tokens[e[0]:e[1]] {
 			texts = append(texts, t.Text)
 		}
-		out = append(out, Setting{Name: st.Tokens[first].Value, Text: strings.Join(texts, " ")})
-	}
-	depth := 0
-	for i := start; i < len(st.Tokens); i++ {
-		t := st.Tokens[i]
-		switch {
-		case t.Is("("):
-			depth++
-		case t.Is(")"):
-			depth--
-		case depth > 0:
-		case t.Is(","):
-			flush(i - 1)
-			first = i + 1
-		case t.Is("COMMENT"):
-			flush(i - 1)
-
-			return out
+		s := Setting{Name: st.Tokens[e[0]].Value, Text: strings.Join(texts, " ")}
+		if i, ok := index[s.Name]; ok {
+			out[i] = s
+		} else {
+			index[s.Name] = len(out)
+			out = append(out, s)
 		}
 	}
-	flush(len(st.Tokens) - 1)
+	return out
+}
 
+// tableSettingEntries returns all assignments in source order, including
+// assignments whose values cannot be parameterized.
+func tableSettingEntries(st Statement, after int) [][2]int {
+	var out [][2]int
+	for _, r := range storageClauses(st, after) {
+		if st.Keyword(r[0]) == kwSettings {
+			out = append(out, settingEntries(st.Tokens, r[0]+1, r[1])...)
+		}
+	}
 	return out
 }
 
@@ -92,7 +77,7 @@ func WithSettings(src string, add []Setting) string {
 		if t.Is("AS") {
 			break
 		}
-		if t.Is("SETTINGS") {
+		if t.Is(kwSettings) {
 			return src[:t.End] + " " + list + "," + src[t.End:]
 		}
 		if t.Is("COMMENT") {
@@ -128,4 +113,45 @@ func WithEmpty(src string) string {
 	}
 
 	return src
+}
+
+// storageClauses returns token ranges of top-level storage clauses, ending
+// at AS (the remaining tokens belong to a query or copy source).
+func storageClauses(st Statement, after int) [][2]int {
+	var out [][2]int
+	for i, t := range topLevel(st.Tokens) {
+		if t.Off < after || t.Kind != Word {
+			continue
+		}
+		switch strings.ToUpper(t.Text) {
+		case "ENGINE", "PARTITION", "PRIMARY", "ORDER", "SAMPLE", kwTTL, kwSettings, "COMMENT", "AS", "EMPTY":
+			if len(out) > 0 {
+				out[len(out)-1][1] = i
+			}
+			if t.Is("AS") {
+				return out
+			}
+			out = append(out, [2]int{i, len(st.Tokens)})
+		}
+	}
+	return out
+}
+
+// engineHead recognizes [=] Engine within the given clause.
+func engineHead(toks []Token, from, to int) (int, bool) {
+	if from < to && toks[from].Is("=") {
+		from++
+	}
+	return from, from < to && toks[from].IsName()
+}
+
+// tableEngineHead also recognizes an engine after AS other. That is useful
+// for classifying the object, but does not make the arguments parameterizable.
+func tableEngineHead(st Statement, after int) (int, bool) {
+	for i, t := range topLevel(st.Tokens) {
+		if t.Off >= after && t.Is("ENGINE") {
+			return engineHead(st.Tokens, i+1, len(st.Tokens))
+		}
+	}
+	return 0, false
 }
