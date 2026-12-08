@@ -308,7 +308,7 @@ func TestCreationOnlyBindingContract(t *testing.T) {
 func TestModeledChecksReplayedBaseMigrations(t *testing.T) {
 	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
 	for _, tc := range []struct {
-		name, sql string
+		name, sql         string
 		schema, wantError bool
 	}{
 		{"replayed default", "CREATE TABLE t (id UInt64 DEFAULT ${N}) ENGINE = MergeTree ORDER BY id", false, true},
