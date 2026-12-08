@@ -230,7 +230,7 @@ statement; what to do: [If schema refresh refuses](../guides/MIGRATION_PLAYBOOK.
 
 - a placeholder in an object defined without a full definition (`CREATE … AS`,
   `REPLACE TABLE`, `ATTACH` with a definition); a copy (`CREATE … AS other`, `REPLACE
-  TABLE … AS other`) of an object with known placeholders, also through another copy:
+  TABLE … AS other`) with remaining inherited placeholders, also through another copy:
   the values cannot safely be traced back to their placeholders in the copied definition;
 - a placeholder of the file in `schema/` that the file refresh writes does not hold at
   its place, whatever wrote the file (a statement, the server, a copy), when the scratch
