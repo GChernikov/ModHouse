@@ -419,7 +419,7 @@ func (pv *provenance) lost(module, name string, sf *File, content string) {
 // historyFile restores one changed object and its lock entry from the history
 // and server DDL. Every successful result passes the retained-binding check.
 // A provenance problem is accumulated for the caller; it prevents publication.
-func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFacts, module, name, raw, canonical, cluster string, sf *File) (string, string, error) {
+func (e *Engine) historyFile(pv *provenance, facts *dumpFacts, module, name, raw, canonical, cluster string, sf *File) (string, string, error) {
  k:=facts.k
  o:=pv.origins[name]
  entry:=ddl.LockDDL(canonical)
@@ -457,7 +457,7 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
      "refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
     bound=nil
    }else{
-    lock,err:=ddl.LockEntry(ctx,k,entry,bound)
+    lock,err:=ddl.Bind(entry,bound,true)
     var be *ddl.BindError
     switch{
     case errors.As(err,&be):

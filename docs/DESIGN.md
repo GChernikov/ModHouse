@@ -550,8 +550,9 @@ placeholder):
   of anything else writes none of them, an engine and a `SOURCE` have no `ALTER`. The
   text of each place with a placeholder replaces the value the server shows at that
   place, in the lock entry and in the file of an object dumped from the server
-  (`ddl.Bind`); the lock entry is then formatted by the server with a marker for each
-  placeholder (`ddl.LockEntry`) and keeps what canonical DDL masks as a whole (a password
+  (`ddl.Bind`); the lock entry retains the author’s text at those places without a
+  second formatting pass. Comparison expands variables and canonicalizes the resulting
+  SQL on the server. The lock keeps what canonical DDL masks as a whole (a password
   `'[HIDDEN]'`, so that comparing needs no secret; `'<path>'`); a URL, hidden in part,
   gets its placeholder and is compared in full. **No URL at a place reaches the
   formatter** (second review of PR #19): `format` and `explainAST` send a marker derived

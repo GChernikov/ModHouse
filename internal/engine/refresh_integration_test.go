@@ -241,7 +241,7 @@ func TestRefreshFromHistory(t *testing.T) {
 	}
 
 	// 5. A placeholder in the TTL (code: INTERVAL ${N} DAY) of an object changed by
-	// ALTER: the TTL is one place, the file and the lock entry get it back there.
+	// ALTER: the TTL is one place, the file and the lock entry retain its author spelling.
 	ttl := maps.Clone(refreshed)
 	ttl["m/migrations/20260106000000_c.sql"] = f("SELECT 1;\nCREATE TABLE IF NOT EXISTS c@on (id UInt64, " +
 		"d Date) ENGINE = MergeTree ORDER BY id TTL d + INTERVAL ${N} DAY;\nALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8")
@@ -251,7 +251,7 @@ func TestRefreshFromHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c := content(fifth, "c.sql"); !strings.Contains(c, "INTERVAL ${N} DAY") || !strings.Contains(c, "`v` UInt8") ||
-		!strings.Contains(fifth.Lock.Objects["c"].DDL, "toIntervalDay(${N})") {
+		!strings.Contains(fifth.Lock.Objects["c"].DDL, "INTERVAL ${N} DAY") {
 		t.Errorf("c without the TTL placeholder:\n%s\n%s", c, fifth.Lock.Objects["c"].DDL)
 	}
 	rep, err = newEngine(nil, ttl, "").Lint(ctx, engine.BaseFS(refreshed))
