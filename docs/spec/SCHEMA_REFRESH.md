@@ -19,6 +19,12 @@ In short:
 
 A failure of any of them fails the refresh, and nothing is written.
 
+The effective session settings `create_if_not_exists` and
+`ignore_drop_queries_probability` must be zero on the scratch connections:
+otherwise successful DDL can be skipped without an explicit guard in the SQL.
+Refresh refuses these settings rather than silently overriding them. This is a
+necessary condition for lexical history, not a proof of arbitrary server-side behavior.
+
 ## The object graph
 
 **The object graph is proven before the dump**

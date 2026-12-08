@@ -10,6 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/gchernikov/modhouse/internal/chsql"
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/graph"
@@ -51,6 +54,9 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	if err := e.checkModeled(p, base, modules, installedNames); err != nil {
+		return nil, err
+	}
+	if err := e.checkHistorySettings(ctx); err != nil {
 		return nil, err
 	}
 	owners := make(map[string]string)
@@ -102,6 +108,31 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 
 	return out, nil
+}
+
+// checkHistorySettings refuses settings that can turn successful DDL into a
+// no-op not expressed by its SQL. Inspect the effective settings, including
+// connection defaults and the per-query overrides used by the runner.
+func (e *Engine) checkHistorySettings(ctx context.Context) error {
+	if e.db == nil {
+		return ErrNoDatabase
+	}
+	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(e.opts.ddlSettings))
+	names, err := chsql.Set(ctx, e.db, `SELECT name FROM system.settings
+WHERE name IN ('create_if_not_exists', 'ignore_drop_queries_probability')
+AND coalesce(toFloat64OrNull(value), 1) != 0`)
+	if err != nil {
+		return fmt.Errorf("read schema refresh DDL settings: %w", err)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	rep := &UnmodeledError{}
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		rep.Problems = append(rep.Problems, name+" must be 0 for schema refresh: "+
+			"it can change the outcome of DDL without changing its source")
+	}
+	return rep
 }
 
 // refreshModules returns the modules to refresh: those selected, else every module with
