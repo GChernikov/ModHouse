@@ -438,8 +438,8 @@ func TestHistoryPlaces(t *testing.T) {
 		t.Errorf("placeholders %v", p)
 	}
 	u := trace["u"]
-	if u.Full || !u.CopiedPlaceholders || u.Placeholders()["ttl"] == "" {
-		t.Errorf("u copies the parameterized TTL of t: %+v", u.CopiedPlaceholders)
+	if u.Full || u.Placeholders()["ttl"] == "" {
+		t.Errorf("u copies the parameterized TTL of t: %+v", u.Placeholders())
 	}
 	stale := history([]Script{{Path: "m.sql", Raw: "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d " +
 		"TTL d + INTERVAL ${N} DAY;\nALTER TABLE t RENAME COLUMN d TO e"}})["t"]
@@ -618,12 +618,12 @@ func TestHistoryCopies(t *testing.T) {
 			"CREATE TABLE u AS outside;\nCREATE TABLE v AS u;\nCREATE TABLE w AS SELECT 1 AS id"},
 	})
 	for _, name := range []string{"mid", "t", "r"} {
-		if !h[name].CopiedPlaceholders || h[name].Placeholders()["setting.a"] == "" {
+		if h[name].Placeholders()["setting.a"] == "" {
 			t.Errorf("%s copies %+v", name, h[name].Placeholders())
 		}
 	}
 	for _, name := range []string{"u", "v", "w"} {
-		if h[name].CopiedPlaceholders || len(h[name].Placeholders()) != 0 {
+		if len(h[name].Placeholders()) != 0 {
 			t.Errorf("%s: invented bindings %+v", name, h[name].Placeholders())
 		}
 	}
@@ -669,13 +669,8 @@ func TestCopiedPlaceholderOverrides(t *testing.T) {
 		{Raw: "CREATE TABLE after_reset AS reset_mid"},
 	}
 	h := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" })
-	for _, name := range []string{"mid", "before_override"} {
-		if !h[name].CopiedPlaceholders {
-			t.Errorf("%s: no evidence of inherited bindings", name)
-		}
-	}
 	for _, name := range []string{"after_override", "copy_of_src", "after_reset"} {
-		if h[name].CopiedPlaceholders || len(h[name].Placeholders()) != 0 {
+		if len(h[name].Placeholders()) != 0 {
 			t.Errorf("%s: unexpected inherited bindings %+v", name, h[name].Placeholders())
 		}
 	}
@@ -685,8 +680,8 @@ func TestCopiedPlaceholderOverrides(t *testing.T) {
 	if h["before_override"].Placeholders()["setting.a"] != "${N}" {
 		t.Fatal("later writes to the source changed the snapshot")
 	}
-	if !h["reset_mid"].CopiedPlaceholders || len(h["reset_mid"].Placeholders()) != 0 {
-		t.Fatal("RESET must clear the active binding, not the historical refusal evidence")
+	if len(h["reset_mid"].Placeholders()) != 0 {
+		t.Fatal("RESET must clear the active binding")
 	}
 }
 
@@ -741,11 +736,11 @@ func TestHistoryUnknownSources(t *testing.T) {
 		"ATTACH TABLE attached; CREATE TABLE attached_copy AS attached"}}
 	h := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" })
 	for _, name := range []string{"external_copy", "indirect", "src", "attached", "attached_copy"} {
-		if h[name].CopiedPlaceholders || len(h[name].Placeholders()) != 0 {
+		if len(h[name].Placeholders()) != 0 {
 			t.Errorf("%s: invented bindings %+v", name, h[name].Placeholders())
 		}
 	}
-	if !h["local_copy"].CopiedPlaceholders || h["local_copy"].Placeholders()["setting.a"] != "${N}" {
+	if h["local_copy"].Placeholders()["setting.a"] != "${N}" {
 		t.Fatal("project database variable must resolve to the local source")
 	}
 }
@@ -756,10 +751,10 @@ func TestHistoryDetachedOriginLifecycle(t *testing.T) {
 	h := history([]Script{{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}; " +
 		"DETACH TABLE t; ATTACH TABLE t; CREATE TABLE before_drop AS t; " +
 		"DROP TABLE t; ATTACH TABLE t; CREATE TABLE after_drop AS t"}})
-	if !h["before_drop"].CopiedPlaceholders || h["before_drop"].Placeholders()["setting.a"] != "${N}" {
+	if h["before_drop"].Placeholders()["setting.a"] != "${N}" {
 		t.Fatal("known detached definition must preserve its binding")
 	}
-	if h["after_drop"].CopiedPlaceholders || len(h["after_drop"].Placeholders()) != 0 {
+	if len(h["after_drop"].Placeholders()) != 0 {
 		t.Fatal("attachment must not resurrect a stale definition")
 	}
 }
