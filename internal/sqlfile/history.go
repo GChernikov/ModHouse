@@ -356,8 +356,10 @@ func defines(st Statement) bool {
 	return slices.ContainsFunc(st.Tokens, func(t Token) bool { return t.Is("(") })
 }
 
-// asSource returns the qualified name copied by CREATE TABLE … AS other or
-// REPLACE TABLE … AS other; an empty Name for AS SELECT or a table function.
+// asSource returns the qualified name whose storage is inherited by CREATE TABLE … AS
+// other or REPLACE TABLE … AS other. An explicit ENGINE after the source of a CREATE
+// supplies its own storage, so it inherits no parameterized storage places.
+// AS SELECT and table functions also return an empty Name.
 func asSource(st Statement, after int) Name {
 	for i, t := range topLevel(st.Tokens) {
 		if t.Off < after || !t.Is("AS") {
@@ -366,6 +368,9 @@ func asSource(st Statement, after int) Name {
 		if db, name, last, ok := objectNameAt(st, i+1); ok &&
 			(last+1 >= len(st.Tokens) || !st.Tokens[last+1].Is("(")) &&
 			!strings.EqualFold(name, "SELECT") && !strings.EqualFold(name, "WITH") {
+			if st.Keyword(0) == kwCreate && st.Keyword(last+1) == "ENGINE" {
+				return Name{}
+			}
 			return Name{Database: db, Name: name}
 		}
 		return Name{}
