@@ -3,9 +3,13 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 )
@@ -172,24 +176,43 @@ func nonNil(s []string) []string {
 // canonicalDDL returns the canonical DDL of the objects of the current database of db,
 // formatted by the server of formatter.
 func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables) (map[string]string, error) {
-	k, err := ddl.NewCanonicalizer(ctx, db, formatter)
-	if err != nil {
-		return nil, err
-	}
-
-	out := make(map[string]string, len(k.Objects))
-	for _, name := range slices.Sorted(maps.Keys(k.Objects)) {
-		if st.Has(name) {
-			continue
-		}
-		raw, err := ddl.ShowCreate(ctx, db, name)
+	// A refreshable view may remove an internal replacement table between
+	// listing the catalog and SHOW CREATE. Retry the whole catalog, not just
+	// the missing object: never silently omit a table from the comparison.
+read:
+	for attempt := 0; ; attempt++ {
+		k, err := ddl.NewCanonicalizer(ctx, db, formatter)
 		if err != nil {
 			return nil, err
 		}
-		if out[name], err = k.Canonical(ctx, raw); err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
-		}
-	}
 
-	return out, nil
+		out := make(map[string]string, len(k.Objects))
+		for _, name := range slices.Sorted(maps.Keys(k.Objects)) {
+			if st.Has(name) {
+				continue
+			}
+			raw, err := ddl.ShowCreate(ctx, db, name)
+			if err != nil {
+				if attempt < 2 && vanishedReplacement(name, err) {
+					continue read
+				}
+				return nil, err
+			}
+			if out[name], err = k.Canonical(ctx, raw); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+		}
+
+		return out, nil
+	}
+}
+
+// The name format comes from ClickHouse TemporaryReplaceTableName::fromString.
+// 60 (UNKNOWN_TABLE) and 390 (CANNOT_GET_CREATE_TABLE_QUERY) are possible when
+// the replacement table has disappeared. Other errors are not retried.
+var replacementTableName = regexp.MustCompile("^_tmp_replace_[A-Za-z0-9_]+_[A-Za-z0-9_]+$")
+
+func vanishedReplacement(name string, err error) bool {
+	var ex *clickhouse.Exception
+	return replacementTableName.MatchString(name) && errors.As(err, &ex) && (ex.Code == 60 || ex.Code == 390)
 }
