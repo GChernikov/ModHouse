@@ -549,7 +549,7 @@ func (pv *provenance) hiddenViewArg(module, name string) {
 	}
 	pv.report(module, name, at,
 		"the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: "+
-		"define it with a full CREATE in a migration, not an ALTER of its query")
+			"define it with a full CREATE in a migration, not an ALTER of its query")
 }
 
 // hiddenLiteral reports whether a string literal of ddl holds [HIDDEN].

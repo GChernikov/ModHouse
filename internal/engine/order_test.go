@@ -370,7 +370,7 @@ func TestProofDropsFromExecutedPlan(t *testing.T) {
 		}},
 	}
 	lock := &SchemaLock{Objects: map[string]project.LockObject{
-		"agg": {Kind: "table"},
+		"agg":    {Kind: "table"},
 		"a_view": {Kind: "view", After: map[string]string{"initiator": "ref", "agg": "ref"}},
 	}}
 	dumps := []*Dump{{Module: "reports", Lock: lock}}

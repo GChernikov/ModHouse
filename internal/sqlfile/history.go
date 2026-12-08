@@ -106,10 +106,10 @@ func (t Trace) Gone(name string) bool {
 
 // historyBuilder is the temporary state used only while folding scripts.
 type historyBuilder struct {
-	trace Trace
+	trace    Trace
 	detached map[string]*Origin
-	scripts []Script
-	isVar func(envsub.Placeholder) bool
+	scripts  []Script
+	isVar    func(envsub.Placeholder) bool
 }
 
 // History follows the objects through the statements of scripts in the order they ran
@@ -124,8 +124,10 @@ func History(scripts []Script, isVar func(envsub.Placeholder) bool) Trace {
 	if isVar == nil {
 		isVar = func(envsub.Placeholder) bool { return true }
 	}
-	h := &historyBuilder{trace: make(Trace), detached: map[string]*Origin{},
-		scripts: scripts, isVar: isVar}
+	h := &historyBuilder{
+		trace: make(Trace), detached: map[string]*Origin{},
+		scripts: scripts, isVar: isVar,
+	}
 	for i, sc := range scripts {
 		for _, st := range Statements(sc.Raw) {
 			if st.Section == Up {
@@ -220,8 +222,10 @@ func (h *historyBuilder) detach(l Located) {
 // created returns the origin of the object a CREATE c defines: its places as the
 // statement writes them, and for a CREATE … AS the places of the object it copies.
 func (h *historyBuilder) created(l Located, c Create, raw string) *Origin {
-	o := &Origin{Definition: l, Create: c, Full: !createsAs(l.Statement, c), Places: map[string]Written{},
-		CreationSettings: TableSettings(l.Statement)}
+	o := &Origin{
+		Definition: l, Create: c, Full: !createsAs(l.Statement, c), Places: map[string]Written{},
+		CreationSettings: TableSettings(l.Statement),
+	}
 	if !o.Full {
 		h.rememberPlaceholder(o, l)
 		h.copies(o, asSource(l.Statement, c.End))
@@ -426,19 +430,27 @@ func RenamedTables(st Statement) [][2]string {
 
 // renames projects the shared qualified-name parser onto the project database.
 func renames(st Statement) [][2]string {
- if k:=st.Keyword(1); k!=kwTable && k!=kwDict && k!=kwTables && k!="DICTIONARIES"{return nil}
- names:=namePairs(st)
- var out [][2]string
- for i:=0;i+1<len(names);i+=2{out=append(out,[2]string{names[i].Name,names[i+1].Name})}
- return out
+	if k := st.Keyword(1); k != kwTable && k != kwDict && k != kwTables && k != "DICTIONARIES" {
+		return nil
+	}
+	names := namePairs(st)
+	var out [][2]string
+	for i := 0; i+1 < len(names); i += 2 {
+		out = append(out, [2]string{names[i].Name, names[i+1].Name})
+	}
+	return out
 }
 
 // exchange returns the first pair of an EXCHANGE TABLES or DICTIONARIES.
-func exchange(st Statement)(string,string,bool){
- if k:=st.Keyword(1);k!=kwTables&&k!="DICTIONARIES"{return "","",false}
- names:=namePairs(st)
- if len(names)<2{return "","",false}
- return names[0].Name,names[1].Name,true
+func exchange(st Statement) (string, string, bool) {
+	if k := st.Keyword(1); k != kwTables && k != "DICTIONARIES" {
+		return "", "", false
+	}
+	names := namePairs(st)
+	if len(names) < 2 {
+		return "", "", false
+	}
+	return names[0].Name, names[1].Name, true
 }
 
 // dataCommands are the first words of the ALTER commands that leave the definition

@@ -100,25 +100,29 @@ func Places(st Statement) []Place {
 }
 
 // tablePlaces selects the parameterizable values from shared storage clauses.
-func tablePlaces(st Statement,after int)[]Place{
- var out []Place
- for _,r:=range storageClauses(st,after){
-  k,end:=r[0],r[1]
-  switch st.Keyword(k){
-  case "ENGINE":out=append(out,enginePlaces(st.Tokens,k+1,end)...)
-  case kwTTL:
-   if k+1<end{out=append(out,Place{Address:"ttl",Off:st.Tokens[k+1].Off,End:st.Tokens[end-1].End})}
-  case "SETTINGS":out=append(out,settingPlaces(st.Tokens,k+1,end)...)
-  }
- }
- return out
+func tablePlaces(st Statement, after int) []Place {
+	var out []Place
+	for _, r := range storageClauses(st, after) {
+		k, end := r[0], r[1]
+		switch st.Keyword(k) {
+		case "ENGINE":
+			out = append(out, enginePlaces(st.Tokens, k+1, end)...)
+		case kwTTL:
+			if k+1 < end {
+				out = append(out, Place{Address: "ttl", Off: st.Tokens[k+1].Off, End: st.Tokens[end-1].End})
+			}
+		case "SETTINGS":
+			out = append(out, settingPlaces(st.Tokens, k+1, end)...)
+		}
+	}
+	return out
 }
 
 // enginePlaces returns the places among the arguments of `[=] Name(args)` in
 // toks[from:to] (EngineArgs).
 func enginePlaces(toks []Token, from, to int) []Place {
-	from,ok:=engineHead(toks,from,to)
- if !ok||from+1>=to||!toks[from+1].Is("("){
+	from, ok := engineHead(toks, from, to)
+	if !ok || from+1 >= to || !toks[from+1].Is("(") {
 		return nil
 	}
 	positions := EngineArgs(toks[from].Value)
@@ -177,12 +181,12 @@ func sourceSpec(st Statement, after int) (string, [][3]int) {
 func sourceFields(toks []Token, open int) [][3]int {
 	var fields [][3]int
 	closing := closingParen(toks, open)
-	for i := open+1; i < closing; {
+	for i := open + 1; i < closing; {
 		switch {
 		case !toks[i].IsName() || i+1 >= closing:
 			i++
 		case toks[i+1].Is("("):
-			i = closingParen(toks, i+1)+1
+			i = closingParen(toks, i+1) + 1
 		default:
 			n := 1
 			if _, p := PlaceholderAt(toks, i+1); p > 0 {
@@ -191,8 +195,8 @@ func sourceFields(toks []Token, open int) [][3]int {
 			if i+1+n > closing {
 				return fields
 			}
-			fields = append(fields, [3]int{i, i+1, i+1+n})
-			i += 1+n
+			fields = append(fields, [3]int{i, i + 1, i + 1 + n})
+			i += 1 + n
 		}
 	}
 	return fields
@@ -204,7 +208,7 @@ func sourcePlaces(st Statement, after int) []Place {
 	for _, f := range fields {
 		name := strings.ToLower(st.Tokens[f[0]].Value)
 		if off, end, ok := valueRange(st.Tokens, f[1], f[2]); ok && sourceKeys[name] {
-			out = append(out, Place{Address: "source."+name, Off: off, End: end})
+			out = append(out, Place{Address: "source." + name, Off: off, End: end})
 		}
 	}
 	return out

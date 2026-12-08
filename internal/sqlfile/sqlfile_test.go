@@ -627,7 +627,6 @@ func TestHistoryCopies(t *testing.T) {
 	}
 }
 
-
 // history is the unfiltered trace used by the lexical unit tests.
 func history(scripts []Script) Trace { return History(scripts, nil) }
 
@@ -709,7 +708,6 @@ func TestTraceStates(t *testing.T) {
 		t.Fatalf("trace states: %+v", trace)
 	}
 }
-
 
 // A qualified external table must not alias a tracked local table; unknown
 // attachment metadata must also remain unknown through a chain of copies.

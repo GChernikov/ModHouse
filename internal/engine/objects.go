@@ -387,6 +387,7 @@ func (r *readyRanks) Push(x any) {
 	i, _ := x.(int) // heap.Push is called only with an int
 	*r = append(*r, i)
 }
+
 func (r *readyRanks) Pop() any {
 	a := *r
 	x := a[len(a)-1]

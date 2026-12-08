@@ -502,7 +502,6 @@ func TestRefreshKeepsWhatTheServerDoesNot(t *testing.T) {
 	}
 }
 
-
 // Partial refresh uses the actual fresh-install plan of the selected module and
 // its dependencies. A migration-only dependency has no FilePlan, but its
 // migrations execute before the dependent module; it must not be dumped or dropped.
@@ -518,8 +517,8 @@ func TestRefreshPartialWithDependency(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			base := fstest.MapFS{
-				"reports/module.yaml": file("depends_on: [core]\n"),
-				"reports/schema/v.sql": file(env.SQL("CREATE OR REPLACE VIEW v@on AS SELECT id FROM t")),
+				"reports/module.yaml":                        file("depends_on: [core]\n"),
+				"reports/schema/v.sql":                       file(env.SQL("CREATE OR REPLACE VIEW v@on AS SELECT id FROM t")),
 				"reports/migrations/20260102000000_init.sql": file("SELECT 1"),
 			}
 			table := env.SQL("CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY id")

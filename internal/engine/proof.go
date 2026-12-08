@@ -14,11 +14,12 @@ import (
 	"testing/fstest"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-var errProofMissingObject = errors.New("proof: object missing")
+var errProofMissingObject = errcode.New("unexpected", "proof: object missing")
 
 // proveWritten proves the dumps (docs/DESIGN.md, "Schema refresh"): the modules, with
 // their schema/ and schema.lock as the dumps write them, are installed into a second
@@ -187,7 +188,7 @@ func proofFiles(plan *Plan) []*FilePlan {
 func proofDrops(plan *Plan, dumps []*Dump) ([]ddl.Dropped, error) {
 	type entry struct {
 		module string
-		lock project.LockObject
+		lock   project.LockObject
 	}
 	selected := make(map[string]entry)
 	for _, d := range dumps {
