@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -42,6 +43,12 @@ func Prepare(raw string, lookup envsub.Lookup) (string, error) {
 	return src, nil
 }
 
+var (
+	errExpansionStatements = errors.New("variable substitution changes the number of Up statements")
+	errExpansionKind       = errors.New("variable substitution changes the statement kind")
+	errExpansionPlaces     = errors.New("variable substitution changes DDL parameter addresses")
+)
+
 // CheckRefreshExpansion ensures that lexical history sees the same statement
 // boundaries and parameterizable addresses as the SQL actually executed.
 // It does not compare values or require data expressions to be identical.
@@ -54,16 +61,16 @@ func CheckRefreshExpansion(raw, expanded string) error {
 	}
 	before, after := up(raw), up(expanded)
 	if len(before) != len(after) {
-		return fmt.Errorf("variable substitution changes the number of Up statements")
+		return errExpansionStatements
 	}
 	for i, s := range before {
 		if s.Keyword(0) != after[i].Keyword(0) {
-			return fmt.Errorf("line %d: variable substitution changes the statement kind", s.Line)
+			return fmt.Errorf("line %d: %w", s.Line, errExpansionKind)
 		}
 		if !slices.EqualFunc(Places(s), Places(after[i]), func(a, b Place) bool {
 			return a.Address == b.Address
 		}) {
-			return fmt.Errorf("line %d: variable substitution changes DDL parameter addresses", s.Line)
+			return fmt.Errorf("line %d: %w", s.Line, errExpansionPlaces)
 		}
 	}
 	return nil
