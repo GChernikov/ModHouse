@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -13,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
 // Checksum is the SHA-256 of the raw file bytes, before any processing.
@@ -44,9 +44,9 @@ func Prepare(raw string, lookup envsub.Lookup) (string, error) {
 }
 
 var (
-	errExpansionStatements = errors.New("variable substitution changes the number of Up statements")
-	errExpansionKind       = errors.New("variable substitution changes the statement kind")
-	errExpansionPlaces     = errors.New("variable substitution changes DDL parameter addresses")
+	errExpansionStatements = errcode.New("refresh_refused", "variable substitution changes the number of Up statements")
+	errExpansionKind       = errcode.New("refresh_refused", "variable substitution changes the statement kind")
+	errExpansionPlaces     = errcode.New("refresh_refused", "variable substitution changes DDL parameter addresses")
 )
 
 // CheckRefreshExpansion ensures that lexical history sees the same statement
