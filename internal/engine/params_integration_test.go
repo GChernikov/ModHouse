@@ -214,20 +214,62 @@ func TestRefreshParams(t *testing.T) {
 		},
 		{
 			name: "create as a table with a placeholder", schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
-			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t", object: "t2", refused: true,
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t", object: "t2", want: []string{"= ${N}"},
+		},
+		{
+			name:      "copy snapshots source setting before it changes",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t;\nALTER TABLE t@on MODIFY SETTING parts_to_throw_insert = ${M}",
+			object:    "t2", want: []string{"= ${N}"}, unwanted: []string{"${M}"},
+		},
+		{
+			name: "copy with inherited ttl", schema: map[string]string{"t": ttlTable("${N}")},
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t",
+			object:    "t2", want: []string{"INTERVAL ${N} DAY"},
+		},
+		{
+			name:   "copy of stale ttl after source is dropped",
+			schema: map[string]string{"t": ttlTable("${N}")},
+			migration: "ALTER TABLE t@on RENAME COLUMN d TO d2;\nCREATE TABLE IF NOT EXISTS t2@on AS t;\n" +
+				"DROP TABLE IF EXISTS t@on SYNC",
+			object: "t2", refused: true,
+		},
+		{
+			name:      "create as with explicit engine and a setting equal to the source variable",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t ENGINE = MergeTree ORDER BY id" + setting("300"),
+			object:    "t2", want: []string{"= 300"}, unwanted: []string{"${N}"},
+		},
+		{
+			name:      "create as with explicit engine and no inherited ttl",
+			schema:    map[string]string{"t": ttlTable("${N}")},
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t ENGINE = MergeTree ORDER BY id",
+			object:    "t2", unwanted: []string{"${N}", "TTL"},
+		},
+		{
+			name:      "copy with inherited setting overwritten by an equal literal",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t;\nALTER TABLE t2@on MODIFY SETTING parts_to_throw_insert = 300",
+			object:    "t2", want: []string{"= 300"}, unwanted: []string{"${N}"},
+		},
+		{
+			name:      "copy with inherited setting reset",
+			schema:    map[string]string{"t": tbl("t", "", setting("${N}"))},
+			migration: "CREATE TABLE IF NOT EXISTS t2@on AS t;\nALTER TABLE t2@on RESET SETTING parts_to_throw_insert",
+			object:    "t2", unwanted: []string{"${N}", "parts_to_throw_insert"},
 		},
 		{
 			name:      "create as through a copy of a table with a placeholder",
 			schema:    map[string]string{"t": tbl("t", "", setting("300")), "peer": tbl("peer", "", setting("${N}"))},
 			migration: "CREATE TABLE IF NOT EXISTS mid@on AS peer;\nDROP TABLE IF EXISTS t@on SYNC;\nCREATE TABLE IF NOT EXISTS t@on AS mid",
-			object:    "t", refused: true,
+			object:    "t", want: []string{"= ${N}"},
 		},
 		{
 			name:   "create as through a dropped intermediate copy",
 			schema: map[string]string{"peer": tbl("peer", "", setting("${N}"))},
 			migration: "CREATE TABLE IF NOT EXISTS mid@on AS peer;\nCREATE TABLE IF NOT EXISTS t2@on AS mid;\n" +
 				"DROP TABLE IF EXISTS mid@on SYNC",
-			object: "t2", refused: true,
+			object: "t2", want: []string{"= ${N}"},
 		},
 		{
 			name:      "dropped and created again as a copy of a table without placeholders",

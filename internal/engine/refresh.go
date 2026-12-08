@@ -411,7 +411,7 @@ func (pv *provenance) lockBindingsMatch(name, live, old string) bool {
 // distinguish a lost variable from a literal or another variable.
 func (pv *provenance) checkOutputBindings(module, name, content, entry, live string) {
 	o := pv.origins[name]
-	if o == nil || !o.Full {
+	if o == nil {
 		return
 	}
 	actual := pv.bindings(content)
@@ -482,7 +482,7 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	if o != nil && !o.Full && !pv.checkIncomplete(module, name, o) {
 		return "", "", nil
 	}
-	if o != nil && o.Full {
+	if o != nil {
 		bound = o.Placeholders()
 		entry = pv.bindHistoryLock(module, name, entry, o, bound)
 		if entry == "" {
@@ -546,16 +546,27 @@ func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) bo
 		pv.report(module, name, o.FirstPlaceholder, "a placeholder in an object defined by "+o.Definition.Keyword(0)+
 			" without a full definition: "+
 			"refresh takes it from the server, which shows the values; write the object with a full CREATE")
-	case o.CopiedPlaceholders:
-		pv.report(module, name, nil, "the object copies (… AS other, also through another copy) an object with "+
-			"placeholders, which refresh cannot write into the file of the copy: write it with a full CREATE")
-	case o.CopiesUnknown:
-		pv.report(module, name, nil, "the object attaches or copies (… AS other) an object of unknown origin, whose "+
-			"placeholders refresh cannot know: write it with a full CREATE")
+	case len(o.Placeholders()) != 0 && !supportedCopyBindings(o):
+		pv.report(module, name, nil, "the object copies a parameterized definition outside the supported CREATE AS "+
+			"settings and TTL: write it with a full CREATE")
 	default:
 		return true
 	}
 	return false
+}
+
+// supportedCopyBindings limits reconstruction to storage places whose inheritance
+// CREATE TABLE AS has been measured across the server matrix.
+func supportedCopyBindings(o *sqlfile.Origin) bool {
+	if o.Create.Kind != sqlfile.Table {
+		return false
+	}
+	for address := range o.Placeholders() {
+		if address != "ttl" && !strings.HasPrefix(address, "setting.") {
+			return false
+		}
+	}
+	return true
 }
 
 // hiddenViewArg refuses server-dumped DDL with a hidden view argument, even

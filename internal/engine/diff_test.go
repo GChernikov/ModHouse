@@ -245,3 +245,34 @@ func TestGeneratedBindingContract(t *testing.T) {
 		})
 	}
 }
+
+// A missing origin alone is not evidence of lost parameterization. Known
+// inherited settings and TTL can be reconstructed; unresolved bindings cannot.
+func TestIncompleteImportPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name, sql string
+		want      bool
+	}{
+		{"attach", "ATTACH TABLE t", true},
+		{"external copy", "CREATE TABLE t AS external.src", true},
+		{"unknown local source", "CREATE TABLE t AS src", true},
+		{"inherited setting", "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}; " +
+			"CREATE TABLE t AS src", true},
+		{"inherited ttl", "CREATE TABLE src (d Date) ENGINE = MergeTree ORDER BY d TTL d + INTERVAL ${N} DAY; " +
+			"CREATE TABLE t AS src", true},
+		{"inherited engine argument", "CREATE TABLE src (id UInt64) ENGINE = Distributed('${C}', db, local); " +
+			"CREATE TABLE t AS src", false},
+		{"replace with inherited setting", "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}; " +
+			"REPLACE TABLE t AS src", false},
+		{"new binding", "ATTACH TABLE t; ALTER TABLE t MODIFY SETTING a = ${N}", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &Engine{}
+			scripts := []sqlfile.Script{{Raw: tc.sql}}
+			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+			if got := pv.checkIncomplete("m", "t", pv.origins["t"]); got != tc.want {
+				t.Fatalf("accepted %v, want %v: %+v", got, tc.want, pv.problems)
+			}
+		})
+	}
+}

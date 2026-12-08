@@ -590,3 +590,59 @@ func TestRefreshRefusesEditedDependency(t *testing.T) {
 		t.Fatalf("expected a dependency proof failure, got %v", err)
 	}
 }
+
+// An external source is an import of concrete structure, not a reference to
+// the parameterization of a tracked local table with the same name.
+func TestRefreshImportsExternalCopy(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("one server suffices for testing external source provenance")
+	}
+	ctx := t.Context()
+	external := chtest.Database(t, env)
+	execOK(t, external, "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = 400")
+	base := fstest.MapFS{
+		"m/schema/src.sql": file("CREATE TABLE IF NOT EXISTS src (id UInt64) ENGINE = MergeTree ORDER BY id " +
+			"SETTINGS parts_to_throw_insert = ${N}"),
+		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
+	}
+	vars := engine.WithVars(engine.Vars{"N": "300"})
+	first, err := one(testEngine(t, env, chtest.Database(t, env), base, vars).
+		RefreshSchemas(ctx, engine.Modules("m")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base = withDump(base, first)
+	head := maps.Clone(base)
+	head["m/migrations/20260102000000_copy.sql"] = file("CREATE TABLE IF NOT EXISTS copied AS " +
+		dbName(t, external) + ".src;\nCREATE TABLE IF NOT EXISTS indirect AS copied;")
+	refresh := func(fsys fstest.MapFS) (*engine.Dump, error) {
+		eng := testEngine(t, env, chtest.Database(t, env), fsys, vars) //nolint:contextcheck // test-scoped DB
+		return one(eng.RefreshSchemas(ctx, engine.BaseFS(base), engine.Modules("m")))
+	}
+	d, err := refresh(head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"copied", "indirect"} {
+		lo, ok := d.Lock.Objects[name]
+		if !ok || !strings.Contains(lo.DDL, "parts_to_throw_insert = 400") || strings.Contains(lo.DDL, "${N}") {
+			t.Fatalf("%s lock: %+v", name, lo)
+		}
+	}
+	for _, f := range d.Files {
+		if f.Object != "src" && (!strings.Contains(string(f.Content), "parts_to_throw_insert = 400") ||
+			strings.Contains(string(f.Content), "${N}")) {
+			t.Fatalf("%s imported file: %s", f.Object, f.Content)
+		}
+	}
+	// Even an external import cannot erase a binding the author supplied in HEAD.
+	head["m/schema/copied.sql"] = file("CREATE TABLE IF NOT EXISTS copied (id UInt64) ENGINE = MergeTree ORDER BY id " +
+		"SETTINGS parts_to_throw_insert = ${N}")
+	_, err = refresh(head)
+	var pe *engine.ProvenanceError
+	if !errors.As(err, &pe) {
+		t.Fatalf("expected refusal of a known binding loss, got %v", err)
+	}
+}
