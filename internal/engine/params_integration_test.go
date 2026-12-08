@@ -349,7 +349,7 @@ func TestRefreshParams(t *testing.T) {
 			schema: map[string]string{"t": tbl("t", "", setting("${N}"))},
 			migration: "DETACH TABLE t; DETACH TABLE IF EXISTS t; DROP TABLE IF EXISTS t; " +
 				"ATTACH TABLE t; ALTER TABLE t ADD COLUMN c UInt8",
-			object: "t", want: []string{"parts_to_throw_insert = ${N}", "c UInt8"},
+			object: "t", want: []string{"parts_to_throw_insert = ${N}", "`c` UInt8"},
 		})
 	}
 	for _, c := range cases {

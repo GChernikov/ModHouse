@@ -305,15 +305,20 @@ func TestCreationOnlyBindingContract(t *testing.T) {
 }
 
 func TestUntouchedDependencySourceContract(t *testing.T) {
-	const view = "CREATE VIEW v AS SELECT * FROM pv(n = 10)"
+	const view = "CREATE VIEW v AS SELECT id FROM pv(n = 10)"
 	const table = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
 	for _, tc := range []struct {
 		name, object, base, head, canonical, want string
 	}{
-		{"hidden argument", "v", view, strings.ReplaceAll(view, "10", "20"),
-			"CREATE VIEW v AS SELECT * FROM pv(n = '[HIDDEN]')", "values hidden by canonical DDL"},
-		{"comment", "v", view, "-- comment\n" + view, "CREATE VIEW v AS SELECT * FROM pv(n = '[HIDDEN]')", ""},
-		{"equal-valued binding", "t", table + "${N}", table + "${M}", table + "300", "placeholder bindings without a migration"},
+		{
+			"hidden argument", "v", view, strings.ReplaceAll(view, "10", "20"),
+			"CREATE VIEW v AS SELECT id FROM pv(n = '[HIDDEN]')", "values hidden by canonical DDL",
+		},
+		{"comment", "v", view, "-- comment\n" + view, "CREATE VIEW v AS SELECT id FROM pv(n = '[HIDDEN]')", ""},
+		{
+			"equal-valued binding", "t", table + "${N}", table + "${M}",
+			table + "300", "placeholder bindings without a migration",
+		},
 		{"visible ddl", "v", view, strings.ReplaceAll(view, "10", "20"), view, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -326,7 +331,7 @@ func TestUntouchedDependencySourceContract(t *testing.T) {
 				{Name: "reports", DependsOn: []string{"core"}},
 			}}
 			facts := &dumpFacts{
-				graph: &ddl.Graph{Objects: map[string]*ddl.Object{tc.object: {Name: tc.object}}},
+				graph:     &ddl.Graph{Objects: map[string]*ddl.Object{tc.object: {Name: tc.object}}},
 				canonical: map[string]string{tc.object: tc.canonical},
 			}
 			if err := pv.checkUntouchedEdits(t.Context(), p, []string{"core", "reports"}, facts); err != nil {

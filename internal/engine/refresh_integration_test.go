@@ -26,7 +26,7 @@ func TestRefreshRejectsNoopDDLSettings(t *testing.T) {
 		t.Skip("one server suffices to check the effective settings")
 	}
 	fsys := fstest.MapFS{
-		"m/schema/t.sql": file("CREATE TABLE IF NOT EXISTS t (id UInt64) ENGINE = MergeTree ORDER BY id"),
+		"m/schema/t.sql":                       file("CREATE TABLE IF NOT EXISTS t (id UInt64) ENGINE = MergeTree ORDER BY id"),
 		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
 	}
 	for _, name := range []string{"create_if_not_exists", "ignore_drop_queries_probability"} {
@@ -39,7 +39,8 @@ func TestRefreshRejectsNoopDDLSettings(t *testing.T) {
 			if !errors.As(err, &ue) || !strings.Contains(err.Error(), name+" must be 0") {
 				t.Fatalf("expected setting refusal: %v", err)
 			}
-			if n := chtest.Scalar[uint64](t, db, "SELECT count() FROM system.tables WHERE database = currentDatabase()"); n != 0 {
+			if n := chtest.Scalar[uint64](t, db,
+				"SELECT count() FROM system.tables WHERE database = currentDatabase()"); n != 0 {
 				t.Fatalf("refresh executed DDL before refusing: %d tables", n)
 			}
 		})
