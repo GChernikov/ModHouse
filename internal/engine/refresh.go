@@ -411,7 +411,7 @@ func (pv *provenance) lockBindingsMatch(name, live, old string) bool {
 // distinguish a lost variable from a literal or another variable.
 func (pv *provenance) checkOutputBindings(module, name, content, entry, live string) {
 	o := pv.origins[name]
-	if o == nil || (!o.Full && !o.CopiedPlaceholders) {
+	if o == nil {
 		return
 	}
 	actual := pv.bindings(content)
@@ -546,7 +546,7 @@ func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) bo
 		pv.report(module, name, o.FirstPlaceholder, "a placeholder in an object defined by "+o.Definition.Keyword(0)+
 			" without a full definition: "+
 			"refresh takes it from the server, which shows the values; write the object with a full CREATE")
-	case o.CopiedPlaceholders && len(o.Placeholders()) != 0 && !supportedCopyBindings(o):
+	case len(o.Placeholders()) != 0 && !supportedCopyBindings(o):
 		pv.report(module, name, nil, "the object copies a parameterized definition outside the supported CREATE AS "+
 			"settings and TTL: write it with a full CREATE")
 	default:
