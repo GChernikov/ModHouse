@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" class="wide" viewBox="0 0 680 246" role="img" aria-labelledby="mod-title mod-desc">
         <title id="mod-title">Modules and layers of examples/shop</title>
-        <desc id="mod-desc">Module shop holds raw_order_v1_event in the raw layer, private, and orders in the core layer, exposed; data flows from raw_order_v1_event into orders. Module reports declares depends_on shop and holds reports__daily_revenue in the mart layer, public, read by consumers. Allowed: data flows from orders, exposed, into reports__daily_revenue through a materialized view. Rejected by a rule of ModHouse: an object of reports reading raw_order_v1_event, which shop does not expose.</desc>
+        <desc id="mod-desc">Module shop holds raw_order_v1_event in the raw layer, private, and orders in the core layer, exposed; data flows from raw_order_v1_event into orders. Module reports declares depends_on shop and holds reports__daily_revenue in the mart layer, public, read by consumers. Allowed: data flows from orders, exposed, into reports__daily_revenue through a materialized view. A detected dependency of reports on raw_order_v1_event violates the module dependency rule when enabled; it is not a ClickHouse access restriction.</desc>
         <style>
     svg { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
     .box { fill: #fff; stroke: #cbd6e7; stroke-width: 1.2; }

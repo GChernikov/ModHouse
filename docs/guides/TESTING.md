@@ -78,13 +78,14 @@ exercise an entire chain of materialized views using a small set of fixtures on 
 real ClickHouse server. A scenario is a folder of ordinary files: data to load,
 queries, and the results they must give.
 
-![Scenario testing: three purchases totaling 11.00 on June 1 and 12.00 on June 2
-are inserted into orders, pass through a materialized view into daily revenue,
-and the actual query result is compared with the expected rows.](../images/scenario-testing.svg)
+![Scenario testing: three purchase fixtures are inserted into orders, pass through
+a materialized view into daily revenue, and yield 11.00 on June 1 and 12.00 on June 2.
+The actual query output is compared with the independent expected CSV file.](../images/scenario-testing.svg)
 
-This is an illustrative example: the query reads and aggregates the daily revenue
-by UTC date, and the test compares its result to the expected totals. The objects and
-fixtures in a real scenario are defined by your project.
+In this illustrative example, the query in `expect/revenue.sql` reads and aggregates
+daily revenue by UTC date. ModHouse compares the query output to the expected rows
+in `expect/revenue.csv`, which you maintain independently of the execution.
+The objects and fixtures in a real scenario are defined by your project.
 
 ```text
 modules/shop/tests/scenarios/enrichment/

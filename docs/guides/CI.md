@@ -117,20 +117,22 @@ modhouse install
 (topology, grants, macros, the objects of other databases a module needs), takes the
 deployment lock by default, and chooses the path for each module:
 
-- A fresh installation creates the objects from `schema/` in dependency order, activates
+- A new module with `schema/` creates its objects in dependency order, activates
   data flows last, and records the migrations as applied without running them.
   This avoids replaying historical statements that may no longer be compatible
   with newer ClickHouse releases.
 - An existing managed module gets its pending migrations, executed in order.
+- A migration-only module (without `schema/`) executes all its migrations on its
+  first installation, then only the pending ones on later deployments.
 
-Afterwards it verifies the deployed objects. A deployment that has nothing to apply
-only verifies. See [Concepts](../CONCEPTS.md#two-paths-one-schema) for the schema
-equivalence check performed before deployment and [Lock](CONFIGURATION.md#lock)
-for the deployment locking behavior.
+Afterwards it verifies the deployed objects unless verification is disabled. A
+deployment that has nothing to apply only verifies (when enabled). See
+[Lock](CONFIGURATION.md#lock) for the deployment locking behavior.
 
-`install` runs neither the rules nor the tests: the version it deploys was checked by
-the CI of its pull request, so a deployment of a commit that skipped that CI
-skips the checks too. It does not make a migration safe or atomic: a migration that
+`install` does not check schema equivalence or run the rules or tests. Those checks
+belong to the pull request's CI (see [The pull request](#the-pull-request) and
+[Concepts](../CONCEPTS.md#two-paths-one-schema)). Deploy the version that passed CI;
+a deployment of a commit that skipped CI skips those checks too. It does not make a migration safe or atomic: a migration that
 locks a table or loses data on a live database does so under `install` as well. An environment that
 installs a subset of modules selects them ([CLI.md, "Module selection flags"](../spec/CLI.md#module-selection-flags)). How to
 write a migration that is safe on a live database:

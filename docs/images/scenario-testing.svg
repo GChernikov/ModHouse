@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 440" width="350" height="440" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 488" width="350" height="488" role="img" aria-labelledby="t d">
   <title id="t">Scenario testing on real ClickHouse</title>
-  <desc id="d">Three purchase fixtures are inserted into orders, which feed a materialized view and daily revenue. A query aggregates daily totals; the expected and actual results both show 11.00 USD on June 1 and 12.00 USD on June 2.</desc>
+  <desc id="d">Three purchase fixtures are inserted into orders, which feed a materialized view and daily revenue. A query aggregates daily totals; the expected CSV file is independent of the query output; both show 11.00 USD on June 1 and 12.00 USD on June 2.</desc>
   <style>
     text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Arial, sans-serif; fill: #141c37; }
     .h { font-size: 14px; font-weight: 700; }
@@ -11,7 +11,7 @@
     .ok { fill: #17653e; font-weight: 600; }
   </style>
   <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#647ba7"/></marker></defs>
-  <rect width="350" height="440" rx="12" fill="#f5f8fd"/>
+  <rect width="350" height="488" rx="12" fill="#f5f8fd"/>
   <rect class="box" x="12" y="12" width="326" height="128" rx="9"/>
   <text class="h" x="24" y="34">Order fixtures</text>
   <g class="s"><text x="24" y="54">Purchased at (UTC)</text><text x="170" y="54">Product</text><text x="326" y="54" text-anchor="end">USD</text></g>
@@ -27,10 +27,14 @@
   <g class="box"><rect x="23" y="200" width="78" height="40" rx="6"/><rect x="121" y="200" width="108" height="40" rx="6"/><rect x="249" y="200" width="78" height="40" rx="6"/></g>
   <g class="s" text-anchor="middle"><text x="62" y="224">Orders</text><text x="175" y="216">Materialized</text><text x="175" y="230">view</text><text x="288" y="216">Daily</text><text x="288" y="230">revenue</text></g>
   <path class="edge" d="M101 220H118 M229 220H246" marker-end="url(#a)"/>
-  <text class="s" x="175" y="262" text-anchor="middle">Query daily totals</text>
-  <path class="edge" d="M175 278V302" marker-end="url(#a)"/>
-  <rect x="12" y="306" width="151" height="118" rx="9" fill="#ebf9ee" stroke="#b7dfc0"/>
-  <rect x="187" y="306" width="151" height="118" rx="9" fill="#ebf9ee" stroke="#b7dfc0"/>
-  <g text-anchor="middle"><text class="h" x="87.5" y="328">Expected</text><text class="s" x="87.5" y="346">Test assertion</text><text class="h" x="262.5" y="328">Actual</text><text class="s" x="262.5" y="346">Query result</text><text class="h ok" x="175" y="376">=</text></g>
-  <g class="v"><text x="23" y="374">Jun 1: $11.00</text><text x="23" y="397">Jun 2: $12.00</text><text x="198" y="374">Jun 1: $11.00</text><text x="198" y="397">Jun 2: $12.00</text></g>
+  <text class="s" x="175" y="262" text-anchor="middle">Query: expect/revenue.sql</text>
+  <path class="edge" d="M175 278V292H262.5V306" marker-end="url(#a)"/>
+  <rect class="box" x="12" y="310" width="151" height="108" rx="9"/>
+  <rect class="box" x="187" y="310" width="151" height="108" rx="9"/>
+  <g text-anchor="middle"><text class="h" x="87.5" y="332">Expected</text><text class="s" x="87.5" y="350">expect/revenue.csv</text><text class="h" x="262.5" y="332">Actual</text><text class="s" x="262.5" y="350">Query output</text></g>
+  <g class="v"><text x="24" y="378">Jun 1: $11.00</text><text x="24" y="399">Jun 2: $12.00</text><text x="199" y="378">Jun 1: $11.00</text><text x="199" y="399">Jun 2: $12.00</text></g>
+  <path class="edge" d="M87.5 418V432H121V444" marker-end="url(#a)"/>
+  <path class="edge" d="M262.5 418V432H229V444" marker-end="url(#a)"/>
+  <rect x="61" y="448" width="228" height="28" rx="7" fill="#ebf9ee" stroke="#b7dfc0"/>
+  <text class="h ok" x="175" y="467" text-anchor="middle">Compare results · match</text>
 </svg>

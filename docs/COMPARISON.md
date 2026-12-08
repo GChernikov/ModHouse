@@ -46,13 +46,16 @@ and [placeholder limitations](spec/SCHEMA_REFRESH.md#files-from-the-history).
 
 ### Fresh install and upgrade are checked against each other
 
-On real ClickHouse, ModHouse compares two scratch installations:
+On real ClickHouse, ModHouse compares two scratch installations. The diagram shows
+schema generation and its equivalence check at a high level:
 
 ![Two paths to one schema: apply new migrations to the base schema in scratch ClickHouse database A, derive schema/ and schema.lock, install the generated schema in scratch database B, and compare the objects.](assets/diagrams/schema-consistency.svg)
 
 `schema refresh` verifies this equivalence before writing files; `modhouse check`
-rechecks it against the committed schema and runs any migration tests. The comparison
-is about schema, not equality of historical data. See [schema refresh](spec/SCHEMA_REFRESH.md).
+repeats the comparison using the current project files and runs any migration tests.
+It does not regenerate the schema. The comparison is about schema, not equality of
+historical data. See [How schema refresh works](spec/SCHEMA_REFRESH.md) for the full
+algorithm and [Concepts](CONCEPTS.md#two-paths-one-schema) for the limits of the proof.
 
 ### ClickHouse-aware deployment
 
