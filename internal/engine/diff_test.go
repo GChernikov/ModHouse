@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -34,5 +35,45 @@ func TestHiddenViewArgWithoutOrigin(t *testing.T) {
 	}
 	if got := pv.problems[0].String(); got != "g/c: "+pv.problems[0].Reason {
 		t.Errorf("problem without a statement: %s", got)
+	}
+}
+
+// A touched object is regenerated from history regardless of what its old lock says.
+// No Engine or Canonicalizer is needed to reject this shortcut.
+func TestUnchangedSkipsTouchedObject(t *testing.T) {
+	for _, scripts := range [][]sqlfile.Script{
+		{{Raw: "CREATE TABLE t (id UInt64) ENGINE = Memory"}},
+		{
+			{Schema: true, Raw: "CREATE TABLE t (id UInt64) ENGINE = Memory"},
+			{Raw: "ALTER TABLE t ADD COLUMN x UInt8"},
+		},
+	} {
+		pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil).Origins}
+		m := &Module{Lock: &project.Lock{Objects: map[string]project.LockObject{
+			"t": {DDL: "CREATE TABLE t (id UInt64) ENGINE = Memory"},
+		}}}
+		if _, ok := (&Engine{}).unchanged(t.Context(), nil, pv, m, &File{}, "t", ""); ok {
+			t.Fatal("a touched object kept its old lock")
+		}
+	}
+}
+
+// Refusals point to the last writer if known, otherwise the definition, otherwise
+// only the object. A hidden view argument prefers the last defining ALTER.
+func TestProvenanceProblemLocation(t *testing.T) {
+	scripts := []sqlfile.Script{
+		{Path: "create.sql", Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"},
+		{Path: "alter.sql", Raw: "ALTER TABLE t MODIFY SETTING parts_to_throw_insert = ${N}"},
+	}
+	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil).Origins}
+	pv.report("m", "t", pv.writer("t", "setting.parts_to_throw_insert"), "writer")
+	pv.report("m", "t", nil, "definition")
+	pv.hiddenViewArg("m", "t")
+	pv.report("m", "unknown", nil, "unknown")
+	want := []string{"alter.sql", "create.sql", "alter.sql", ""}
+	for i, p := range pv.problems {
+		if p.Path != want[i] || (p.Path != "" && p.Line != 1) {
+			t.Errorf("problem %d: %+v, want path %q", i, p, want[i])
+		}
 	}
 }
