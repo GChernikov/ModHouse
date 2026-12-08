@@ -18,14 +18,44 @@ import (
 	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
+// The effective per-query settings must be compatible with lexical history.
+func TestRefreshRejectsNoopDDLSettings(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("one server suffices to check the effective settings")
+	}
+	fsys := fstest.MapFS{
+		"m/schema/t.sql":                       file("CREATE TABLE IF NOT EXISTS t (id UInt64) ENGINE = MergeTree ORDER BY id"),
+		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
+	}
+	for _, name := range []string{"create_if_not_exists", "ignore_drop_queries_probability"} {
+		t.Run(name, func(t *testing.T) {
+			db := chtest.Database(t, env)
+			topology := engine.Topology{Settings: map[string]string{name: "1"}}
+			e := testEngine(t, env, db, fsys, engine.WithTopology(topology))
+			_, err := e.RefreshSchemas(t.Context(), engine.Modules("m"))
+			var ue *engine.UnmodeledError
+			if !errors.As(err, &ue) || !strings.Contains(err.Error(), name+" must be 0") {
+				t.Fatalf("expected setting refusal: %v", err)
+			}
+			if n := chtest.Scalar[uint64](t, db,
+				"SELECT count() FROM system.tables WHERE database = currentDatabase()"); n != 0 {
+				t.Fatalf("refresh executed DDL before refusing: %d tables", n)
+			}
+		})
+	}
+}
+
 // TestRefreshFromHistory (docs/DESIGN.md, "Schema refresh"): the file of a changed object
 // is the statement that defined it, with its placeholders (a schema file verbatim, a
 // migration statement renamed, EMPTY and comments kept), and its lock entry has the
 // placeholders of that statement whatever the values are (empty, equal to a name, a
-// number, two variables with one value: by position); an unchanged object keeps its file byte for byte; an object ALTERed after a
-// definition with a placeholder is refused, without one it is dumped. The values are
-// real: a dictionary loads with its password, also on a server that loads dictionaries
-// at CREATE.
+// number, two variables with one value: by their place); an unchanged object keeps its
+// file byte for byte; an object ALTERed after its definition is dumped with the
+// placeholders of its history at their places, one where refresh cannot write it back is
+// refused. The values are real: a dictionary loads with its password, also on a server
+// that loads dictionaries at CREATE.
 func TestRefreshFromHistory(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
@@ -137,6 +167,35 @@ func TestRefreshFromHistory(t *testing.T) {
 		t.Fatalf("a hand edit: %v", err)
 	}
 
+	// Equal prefixes in this scratch environment must not hide a manual
+	// replacement of one variable by another. With no base, the current file
+	// is the definition and the stale lock must be regenerated instead.
+	bindingEdit := maps.Clone(locked)
+	bindingEdit["m/schema/kafka/q.sql"] = file(strings.Replace(
+		string(locked["m/schema/kafka/q.sql"].Data), "${TOPIC_PREFIX}", "${GROUP_PREFIX}", 1))
+	_, err = one(newEngine(chtest.Database(t, env), bindingEdit, "q").RefreshSchemas(ctx,
+		engine.BaseFS(locked), engine.Modules("m")))
+	var provenanceErr *engine.ProvenanceError
+	if !errors.As(err, &provenanceErr) || !strings.Contains(err.Error(), "placeholder bindings without a migration") {
+		t.Fatalf("equal-valued binding edit: %v", err)
+	}
+	// A stale or absent HEAD lock must not bypass the same binding check.
+	withoutLock := maps.Clone(bindingEdit)
+	delete(withoutLock, "m/schema.lock")
+	_, err = one(newEngine(chtest.Database(t, env), withoutLock, "q").RefreshSchemas(ctx,
+		engine.BaseFS(locked), engine.Modules("m")))
+	if !errors.As(err, &provenanceErr) || !strings.Contains(err.Error(), "placeholder bindings without a migration") {
+		t.Fatalf("equal-valued binding edit without HEAD lock: %v", err)
+	}
+	rebound, err := one(newEngine(chtest.Database(t, env), bindingEdit, "q").
+		RefreshSchemas(ctx, engine.Modules("m")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rebound.Lock.Objects["q"].DDL, "kafka_topic_list = '${GROUP_PREFIX}orders'") {
+		t.Fatal("old lock kept the wrong placeholder")
+	}
+
 	// 3. Migrations recreate q, create q2 and d2 under other names and rename them,
 	// create an RMV with EMPTY and ALTER t (no placeholder): q, q2, d2 and r are their
 	// statements, t is dumped, d stays verbatim.
@@ -187,59 +246,85 @@ func TestRefreshFromHistory(t *testing.T) {
 	}
 
 	// 4. ALTERs of an object whose definition has a placeholder: the file is the DDL of
-	// the server, each placeholder put back where its statement wrote it last (the
-	// default of s from the CREATE, the comments from MODIFY COMMENT and COMMENT COLUMN),
-	// in the file and in the lock entry.
+	// the server, each placeholder put back where its statement wrote it last (a setting
+	// of the CREATE, a setting of MODIFY SETTING), in the file and in the lock entry.
 	refreshed := withDump(head, third)
 	altered := maps.Clone(refreshed)
-	altered["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64, " +
-		"s String DEFAULT '${TOPIC_PREFIX}d') ENGINE = MergeTree ORDER BY id COMMENT '${TOPIC_PREFIX}c';\n" +
-		"ALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8;\nALTER TABLE c@on MODIFY COMMENT '${GROUP_PREFIX}note';\n" +
-		"ALTER TABLE c@on COMMENT COLUMN id '${GROUP_PREFIX}key'")
+	altered["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64) " +
+		"ENGINE = MergeTree ORDER BY id SETTINGS min_rows_for_wide_part = ${N};\n" +
+		"ALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8;\nALTER TABLE c@on MODIFY SETTING min_bytes_for_wide_part = ${N}")
 	fourth, err := one(newEngine(chtest.Database(t, env), altered, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
 		engine.Modules("m")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cFile := content(fourth, "c.sql")
-	for _, want := range []string{
-		"DEFAULT '${TOPIC_PREFIX}d'", "COMMENT '${GROUP_PREFIX}note'", "COMMENT '${GROUP_PREFIX}key'", "`v` UInt8",
-	} {
+	for _, want := range []string{"min_rows_for_wide_part = ${N}", "min_bytes_for_wide_part = ${N}", "`v` UInt8"} {
 		if !strings.Contains(cFile, want) || !strings.Contains(fourth.Lock.Objects["c"].DDL, want) {
 			t.Errorf("c without %s:\n%s\n%s", want, cFile, fourth.Lock.Objects["c"].DDL)
 		}
 	}
 
-	// 5. A placeholder outside a literal (INTERVAL ${N} DAY) in an object changed by
-	// ALTER: the server's DDL shows its value as code, which refresh cannot tell from
-	// another value. Refused, nothing written, at the statement; lint finds it first.
-	unplaced := maps.Clone(refreshed)
-	unplaced["m/migrations/20260106000000_c.sql"] = f("SELECT 1;\nCREATE TABLE IF NOT EXISTS c@on (id UInt64, " +
-		"d Date) ENGINE = MergeTree ORDER BY id TTL d + INTERVAL ${N} DAY;\nALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8")
-	_, err = one(newEngine(chtest.Database(t, env), unplaced, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
+	// 4b. A placeholder where refresh cannot write it back by its place (a default, a
+	// comment): refused before anything is installed, at its line; lint finds it first.
+	misplaced := maps.Clone(refreshed)
+	misplaced["m/migrations/20260106000000_c.sql"] = f("CREATE TABLE IF NOT EXISTS c@on (id UInt64, " +
+		"s String DEFAULT '${TOPIC_PREFIX}d') ENGINE = MergeTree ORDER BY id;\n" +
+		"ALTER TABLE c@on MODIFY COMMENT '${GROUP_PREFIX}note'")
+	_, err = one(newEngine(chtest.Database(t, env), misplaced, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
 		engine.Modules("m")))
-	var pe *engine.ProvenanceError
-	if !errors.As(err, &pe) || len(pe.Problems) != 1 || pe.Problems[0].Object != "c" || pe.Problems[0].Line != 2 ||
-		pe.Problems[0].Path != "m/migrations/20260106000000_c.sql" ||
-		!strings.Contains(pe.Problems[0].Reason, "${N} is neither in a string literal") {
-		t.Fatalf("want a ProvenanceError of c, got %v", err)
+	var ue *engine.UnmodeledError
+	if !errors.As(err, &ue) || len(ue.Problems) != 2 ||
+		!strings.HasPrefix(ue.Problems[0], "m/migrations/20260106000000_c.sql:1: ${TOPIC_PREFIX} stands where") ||
+		!strings.HasPrefix(ue.Problems[1], "m/migrations/20260106000000_c.sql:2: ${GROUP_PREFIX} stands where") {
+		t.Fatalf("want an UnmodeledError of two placeholders, got %v", err)
 	}
-	if !errcode.IsFinding(errcode.Code(err)) {
-		t.Errorf("not a finding: %v", err)
+	// 4c. A statement on an object of another database: the history follows names, it
+	// would take the change for one of c; refused before anything is installed.
+	foreign := maps.Clone(refreshed)
+	foreign["m/migrations/20260106000000_c.sql"] = f("ALTER TABLE elsewhere.c MODIFY SETTING min_bytes_for_wide_part = ${N}")
+	_, err = one(newEngine(chtest.Database(t, env), foreign, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
+		engine.Modules("m")))
+	if !errors.As(err, &ue) || len(ue.Problems) != 1 || !strings.Contains(ue.Problems[0], "elsewhere.c, of another database") {
+		t.Fatalf("want an UnmodeledError of another database, got %v", err)
 	}
-	rep, err := newEngine(nil, unplaced, "").Lint(ctx, engine.BaseFS(refreshed))
+	rep, err := newEngine(nil, misplaced, "").Lint(ctx, engine.BaseFS(refreshed))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The errors: the ALTER of c and the refresh it did not get; the RENAMEs of the
-	// history are warnings (non_idempotent_statement).
+	if n := slices.IndexFunc(rep.Violations, func(v engine.Violation) bool {
+		return v.Rule == "placeholder_place" && v.Level == engine.LevelError
+	}); n < 0 {
+		t.Errorf("lint: %+v", rep.Violations)
+	}
+
+	// 5. A placeholder in the TTL (code: INTERVAL ${N} DAY) of an object changed by
+	// ALTER: the TTL is one place, the file and the lock entry retain its author spelling.
+	ttl := maps.Clone(refreshed)
+	ttl["m/migrations/20260106000000_c.sql"] = f("SELECT 1;\nCREATE TABLE IF NOT EXISTS c@on (id UInt64, " +
+		"d Date) ENGINE = MergeTree ORDER BY id TTL d + INTERVAL ${N} DAY;\nALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8")
+	fifth, err := one(newEngine(chtest.Database(t, env), ttl, "").RefreshSchemas(ctx, engine.BaseFS(refreshed),
+		engine.Modules("m")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := content(fifth, "c.sql"); !strings.Contains(c, "INTERVAL ${N} DAY") || !strings.Contains(c, "`v` UInt8") ||
+		!strings.Contains(fifth.Lock.Objects["c"].DDL, "INTERVAL ${N} DAY") {
+		t.Errorf("c without the TTL placeholder:\n%s\n%s", c, fifth.Lock.Objects["c"].DDL)
+	}
+	rep, err = newEngine(nil, ttl, "").Lint(ctx, engine.BaseFS(refreshed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The error: the refresh the migration did not get; the RENAMEs of the history are
+	// warnings (non_idempotent_statement).
 	var errs []string
 	for _, v := range rep.Violations {
 		if v.Level == engine.LevelError {
 			errs = append(errs, v.Rule)
 		}
 	}
-	if !slices.Equal(errs, []string{"schema_lock_current", "alter_of_templated_object"}) {
+	if !slices.Equal(errs, []string{"schema_lock_current"}) {
 		t.Errorf("lint: %+v", rep.Violations)
 	}
 }
@@ -443,5 +528,177 @@ func TestRefreshKeepsWhatTheServerDoesNot(t *testing.T) {
 	if lc := files["lc.sql"]; !strings.Contains(lc, "allow_suspicious_low_cardinality_types = 1") ||
 		!strings.Contains(lc, "`y` UInt8") {
 		t.Errorf("lc.sql:\n%s", lc)
+	}
+}
+
+// Partial refresh uses the actual fresh-install plan of the selected module and
+// its dependencies. A migration-only dependency has no FilePlan, but its
+// migrations execute before the dependent module; it must not be dumped or dropped.
+func TestRefreshPartialWithDependency(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	for _, migrationOnly := range []bool{false, true} {
+		name := "schema_dependency"
+		if migrationOnly {
+			name = "migration_only_dependency"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			base := fstest.MapFS{
+				"reports/module.yaml":                        file("depends_on: [core]\n"),
+				"reports/schema/v.sql":                       file(env.SQL("CREATE OR REPLACE VIEW v@on AS SELECT id FROM t")),
+				"reports/migrations/20260102000000_init.sql": file("SELECT 1"),
+			}
+			table := env.SQL("CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY id")
+			if migrationOnly {
+				base["core/migrations/20260101000000_init.sql"] = file(table)
+			} else {
+				base["core/schema/t.sql"] = file(table)
+				base["core/migrations/20260101000000_init.sql"] = file("SELECT 1")
+				// Use a real unchanged lock for the dependency, as a normal
+				// project does when refreshing only its consumer.
+				d, err := one(testEngine(t, env, chtest.Database(t, env), base).
+					RefreshSchemas(ctx, engine.Modules("core")))
+				if err != nil {
+					t.Fatal(err)
+				}
+				base = withDump(base, d)
+			}
+			head := maps.Clone(base)
+			head["reports/migrations/20260103000000_change.sql"] = file(env.SQL(
+				"CREATE OR REPLACE VIEW v@on AS SELECT id, id + 1 AS next_id FROM t"))
+			history := chtest.Database(t, env)
+			d, err := one(testEngine(t, env, history, head).RefreshSchemas(ctx,
+				engine.BaseFS(base), engine.Modules("reports")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Module != "reports" || len(d.Files) != 1 || d.Files[0].Object != "v" ||
+				!strings.Contains(string(d.Files[0].Content), "next_id") {
+				t.Fatalf("unexpected refreshed files: %+v", d.Files)
+			}
+			if d.Lock.Objects["v"].After["t"] == "" {
+				t.Fatal("missing dependency on t in refreshed lock")
+			}
+			// The reverse DROP proof removes only reports' objects.
+			if n := chtest.Scalar[uint64](t, history, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 't'"); n != 1 {
+				t.Fatalf("unrefreshed dependency t was dropped: count %d", n)
+			}
+			if n := chtest.Scalar[uint64](t, history, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'v'"); n != 0 {
+				t.Fatalf("refreshed view v was not dropped: count %d", n)
+			}
+		})
+	}
+}
+
+// Refreshing a consumer must not silently accept a hand-edited dependency.
+// Both scratch installs succeed, but only the second sees the edited HEAD file.
+func TestRefreshRefusesEditedDependency(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	ctx := t.Context()
+	base := fstest.MapFS{
+		"core/schema/t.sql":                          file(env.SQL("CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY id")),
+		"core/migrations/20260101000000_init.sql":    file("SELECT 1"),
+		"reports/module.yaml":                        file("depends_on: [core]\n"),
+		"reports/schema/v.sql":                       file(env.SQL("CREATE OR REPLACE VIEW v@on AS SELECT id FROM t")),
+		"reports/migrations/20260102000000_init.sql": file("SELECT 1"),
+	}
+	d, err := one(testEngine(t, env, chtest.Database(t, env), base).RefreshSchemas(ctx, engine.Modules("core")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base = withDump(base, d)
+	head := maps.Clone(base)
+	head["core/schema/t.sql"] = file(env.SQL("CREATE TABLE IF NOT EXISTS t@on (id UInt64, extra UInt8) ENGINE = MergeTree ORDER BY id"))
+	_, err = one(testEngine(t, env, chtest.Database(t, env), head).RefreshSchemas(ctx,
+		engine.BaseFS(base), engine.Modules("reports")))
+	var pe *engine.ProofError
+	if !errors.As(err, &pe) || len(pe.Diffs) != 1 || pe.Diffs[0].Object != "core/t" {
+		t.Fatalf("expected a dependency proof failure, got %v", err)
+	}
+}
+
+// A migration-only dependency may use placeholders outside refresh places.
+// Copying its columns must not freeze those values into a generated schema.
+func TestRefreshRefusesUnresolvedDependencyCopy(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("one server suffices for the provenance check")
+	}
+	base := fstest.MapFS{
+		"core/migrations/20260101000000_init.sql": file("CREATE TABLE IF NOT EXISTS src (id UInt64 DEFAULT ${N}) " +
+			"ENGINE = MergeTree ORDER BY id"),
+		"reports/module.yaml":                        file("depends_on: [core]\n"),
+		"reports/schema/v.sql":                       file("CREATE OR REPLACE VIEW v AS SELECT id FROM src"),
+		"reports/migrations/20260102000000_init.sql": file("SELECT 1"),
+	}
+	for _, tail := range []string{"", " ENGINE = MergeTree ORDER BY id"} {
+		head := maps.Clone(base)
+		head["reports/migrations/20260103000000_copy.sql"] = file("CREATE TABLE IF NOT EXISTS copy AS src" + tail)
+		e := testEngine(t, env, chtest.Database(t, env), head, engine.WithVars(engine.Vars{"N": "300"}))
+		_, err := e.RefreshSchemas(t.Context(), engine.BaseFS(base), engine.Modules("reports"))
+		var pe *engine.ProvenanceError
+		if !errors.As(err, &pe) || !strings.Contains(err.Error(), "unresolved placeholder") {
+			t.Fatalf("expected unresolved source refusal: %v", err)
+		}
+	}
+}
+
+// An external source is an import of concrete structure, not a reference to
+// the parameterization of a tracked local table with the same name.
+func TestRefreshImportsExternalCopy(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("one server suffices for testing external source provenance")
+	}
+	ctx := t.Context()
+	external := chtest.Database(t, env)
+	execOK(t, external, "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = 400")
+	base := fstest.MapFS{
+		"m/schema/src.sql": file("CREATE TABLE IF NOT EXISTS src (id UInt64) ENGINE = MergeTree ORDER BY id " +
+			"SETTINGS parts_to_throw_insert = ${N}"),
+		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
+	}
+	vars := engine.WithVars(engine.Vars{"N": "300"})
+	first, err := one(testEngine(t, env, chtest.Database(t, env), base, vars).
+		RefreshSchemas(ctx, engine.Modules("m")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base = withDump(base, first)
+	head := maps.Clone(base)
+	head["m/migrations/20260102000000_copy.sql"] = file("CREATE TABLE IF NOT EXISTS copied AS " +
+		dbName(t, external) + ".src;\nCREATE TABLE IF NOT EXISTS indirect AS copied;")
+	refresh := func(fsys fstest.MapFS) (*engine.Dump, error) {
+		eng := testEngine(t, env, chtest.Database(t, env), fsys, vars) //nolint:contextcheck // test-scoped DB
+		return one(eng.RefreshSchemas(ctx, engine.BaseFS(base), engine.Modules("m")))
+	}
+	d, err := refresh(head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"copied", "indirect"} {
+		lo, ok := d.Lock.Objects[name]
+		if !ok || !strings.Contains(lo.DDL, "parts_to_throw_insert = 400") || strings.Contains(lo.DDL, "${N}") {
+			t.Fatalf("%s lock: %+v", name, lo)
+		}
+	}
+	for _, f := range d.Files {
+		if f.Object != "src" && (!strings.Contains(string(f.Content), "parts_to_throw_insert = 400") ||
+			strings.Contains(string(f.Content), "${N}")) {
+			t.Fatalf("%s imported file: %s", f.Object, f.Content)
+		}
+	}
+	// Even an external import cannot erase a binding the author supplied in HEAD.
+	head["m/schema/copied.sql"] = file("CREATE TABLE IF NOT EXISTS copied (id UInt64) ENGINE = MergeTree ORDER BY id " +
+		"SETTINGS parts_to_throw_insert = ${N}")
+	_, err = refresh(head)
+	var pe *engine.ProvenanceError
+	if !errors.As(err, &pe) {
+		t.Fatalf("expected refusal of a known binding loss, got %v", err)
 	}
 }

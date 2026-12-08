@@ -340,16 +340,16 @@ func TestParseCreateOf(t *testing.T) {
 // Dictionaries are renamed and exchanged like tables.
 func TestHistoryDictionaries(t *testing.T) {
 	const d = " (k UInt64) PRIMARY KEY k SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0);\n"
-	trace := History([]Script{{Path: "m.sql", Raw: "CREATE DICTIONARY d_tmp" + d +
+	trace := history([]Script{{Path: "m.sql", Raw: "CREATE DICTIONARY d_tmp" + d +
 		"RENAME DICTIONARY d_tmp TO d;\nCREATE DICTIONARY e1" + d + "CREATE DICTIONARY e2" + d +
 		"EXCHANGE DICTIONARIES e1 AND e2;\nDROP DICTIONARY e2;\n"}})
-	if got := slices.Sorted(maps.Keys(trace.Origins)); !slices.Equal(got, []string{"d", "e1"}) {
+	if got := traceNames(trace, false); !slices.Equal(got, []string{"d", "e1"}) {
 		t.Errorf("objects %v", got)
 	}
-	if got := slices.Sorted(maps.Keys(trace.Gone)); !slices.Equal(got, []string{"d_tmp", "e2"}) {
+	if got := traceNames(trace, true); !slices.Equal(got, []string{"d_tmp", "e2"}) {
 		t.Errorf("gone %v", got)
 	}
-	if line := trace.Origins["e1"].Definition.Statement.Line; line != 4 {
+	if line := trace["e1"].Definition.Statement.Line; line != 4 {
 		t.Errorf("e1 after the exchange is defined on line %d, want 4 (CREATE DICTIONARY e2)", line)
 	}
 }
@@ -375,27 +375,26 @@ func TestHistory(t *testing.T) {
 			"CREATE TABLE x1 (x UInt8) ENGINE = Memory;\nCREATE TABLE x2 (x UInt8) ENGINE = Memory;\n" +
 			"DROP TABLE IF EXISTS x1, `x2` SYNC;\nDETACH TABLE e;\nATTACH TABLE e;\n"},
 	}
-	trace := History(scripts)
-	h := trace.Origins
-	if got := slices.Sorted(maps.Keys(h)); !slices.Equal(got, []string{"a", "b", "c", "d1", "e", "k", "r"}) {
+	trace := history(scripts)
+	h := trace
+	if got := traceNames(h, false); !slices.Equal(got, []string{"a", "b", "c", "d1", "e", "k", "r"}) {
 		t.Fatalf("objects %v", got)
 	}
 	if o := h["r"]; o.Full || o.Verbatim() || o.Definition.Script != 5 {
 		t.Errorf("r, replaced: %+v", o)
 	}
-	if o := h["e"]; o.Full || o.Definition.Script != 5 {
-		t.Errorf("e, attached: %+v", o)
+	if o := h["e"]; !o.Full || o.Definition.Script != 4 {
+		t.Errorf("e, detached and attached again: %+v", o)
 	}
-	if got := slices.Sorted(maps.Keys(trace.Gone)); !slices.Equal(got, []string{"b_tmp", "d2", "x1", "x2"}) {
+	if got := traceNames(trace, true); !slices.Equal(got, []string{"b_tmp", "d2", "x1", "x2"}) {
 		t.Errorf("gone %v", got)
 	}
-	isVar := func(envsub.Placeholder) bool { return true }
-	if o := h["a"]; o.Definition.Script != 0 || len(o.Altered) != 1 || o.Verbatim() {
+	if o := h["a"]; o.Definition.Script != 0 || o.LastAlter == nil || o.LastAlter.Script != 2 || o.Verbatim() {
 		t.Errorf("a: %+v", o)
-	} else if l, ok := o.Templated(scripts, isVar); !ok || l.Script != 2 {
-		t.Errorf("a: the ALTER has a placeholder: %+v", l)
+	} else if w := o.Places["setting.s"]; w.Text != "${S}" || w.At.Script != 2 {
+		t.Errorf("a: the ALTER has a placeholder: %+v", w)
 	}
-	if o := h["k"]; !o.Verbatim() || len(o.Changes) != 1 || o.Renamed {
+	if o := h["k"]; !o.Verbatim() || !o.Touched || o.Renamed {
 		t.Errorf("k: %+v", o)
 	}
 	if o := h["b"]; !o.Verbatim() || !o.Renamed || o.Definition.Source(scripts) != "CREATE TABLE b_tmp (x UInt8) ENGINE = Memory" {
@@ -403,11 +402,120 @@ func TestHistory(t *testing.T) {
 	}
 	if o := h["c"]; o.Full || o.Verbatim() {
 		t.Errorf("c: %+v", o)
-	} else if _, ok := o.Templated(scripts, isVar); ok {
+	} else if o.FirstPlaceholder != nil {
 		t.Errorf("c: no placeholder")
 	}
 	if o := h["d1"]; !o.Renamed || o.Definition.Source(scripts) != "CREATE TABLE d2 (x UInt8) ENGINE = Memory" {
 		t.Errorf("d1: %+v", o)
+	}
+}
+
+// TestHistoryPlaces: the places of an object as its statements wrote them last
+// (Origin.Places): a CREATE writes all of them, MODIFY SETTING and MODIFY TTL one each,
+// RESET SETTING and REMOVE TTL remove one; a RENAME COLUMN of a column the TTL names
+// leaves the TTL stale until a MODIFY TTL; a CREATE … AS copies the places of its source.
+func TestHistoryPlaces(t *testing.T) {
+	trace := history([]Script{
+		{Path: "schema/t.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS t (id UInt64, d Date) " +
+			"ENGINE = MergeTree ORDER BY id TTL d + INTERVAL ${N} DAY SETTINGS a = ${A}, b = 'x', c = 1"},
+		{Path: "m1.sql", Raw: "ALTER TABLE t MODIFY SETTING a = 2, c = ${C}, RESET SETTING b;\n" +
+			"ALTER TABLE t RENAME COLUMN d TO d2;\nCREATE TABLE u AS t;\n" +
+			"ALTER TABLE t MODIFY TTL d2 + INTERVAL ${M} DAY;\nALTER TABLE t RENAME COLUMN id TO k"},
+	})
+	o := trace["t"]
+	got := map[string]string{}
+	for a, w := range o.Places {
+		got[a] = w.Text
+	}
+	want := map[string]string{"setting.a": "", "setting.c": "${C}", "ttl": "d2 + INTERVAL ${M} DAY"}
+	if !maps.Equal(got, want) || o.StaleTTL != nil {
+		t.Errorf("t: places %v, stale %v", got, o.StaleTTL)
+	}
+	if got := o.CreationSettings; len(got) != 2 || got[0].Name != "a" || got[1].Name != "c" {
+		t.Errorf("creation settings: %+v", got)
+	}
+	if p := o.Placeholders(); len(p) != 2 || p["setting.a"] != "" {
+		t.Errorf("placeholders %v", p)
+	}
+	u := trace["u"]
+	if u.Full || u.Placeholders()["ttl"] == "" {
+		t.Errorf("u copies the parameterized TTL of t: %+v", u.Placeholders())
+	}
+	stale := history([]Script{{Path: "m.sql", Raw: "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d " +
+		"TTL d + INTERVAL ${N} DAY;\nALTER TABLE t RENAME COLUMN d TO e"}})["t"]
+	if stale.StaleTTL == nil || stale.StaleTTL.Line != 2 {
+		t.Errorf("a rename of the column of the TTL: %+v", stale.StaleTTL)
+	}
+}
+
+// The history must observe a write even when its value is not a supported
+// placeholder place. Commas within maps and arrays must not split assignments.
+func TestHistoryComplexSettingOverwrite(t *testing.T) {
+	for _, value := range []string{"disk(type = 's3', path = 'x')", "{'a': 1, 'b': 2}", "[1, 2]"} {
+		t.Run(value, func(t *testing.T) {
+			o := history([]Script{
+				{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}, b = ${M}"},
+				{Raw: "ALTER TABLE t MODIFY SETTING a = " + value + ", b = ${K}"},
+			})["t"]
+			if w := o.Places["setting.a"]; w.Text != "" || w.At.Script != 1 {
+				t.Fatalf("literal did not override binding: %+v", w)
+			}
+			if o.Placeholders()["setting.b"] != "${K}" {
+				t.Fatalf("next assignment lost: %+v", o.Placeholders())
+			}
+		})
+	}
+}
+
+func TestHistoryCreateSettingWriteOrder(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS "
+	for _, tc := range []struct {
+		sql, want string
+	}{
+		{"a = ${N}, a = disk(type = 's3')", ""},
+		{"a = ${N}, a = 300", ""},
+		{"a = ${N}, a = ${M}", "${M}"},
+		{"a = 300, a = ${N}", "${N}"},
+	} {
+		raw := prefix + tc.sql
+		o := history([]Script{{Raw: raw}})["t"]
+		if o.Placeholders()["setting.a"] != tc.want || len(o.CreationSettings) != 1 {
+			t.Fatalf("%s: %+v", tc.sql, o)
+		}
+		var got string
+		if p, ok := DefinitionPlaces(Statements(raw)[0])["setting.a"]; ok {
+			if text := raw[p.Off:p.End]; len(envsub.Scan(text)) > 0 {
+				got = text
+			}
+		}
+		if got != tc.want {
+			t.Fatalf("%s: effective binding %q, want %q", tc.sql, got, tc.want)
+		}
+	}
+}
+
+func TestHistorySettingWriteOrder(t *testing.T) {
+	o := history([]Script{
+		{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}"},
+		{Raw: "ALTER TABLE t MODIFY SETTING a = ${M}, a = disk(type = 's3')"},
+	})["t"]
+	if len(o.Placeholders()) != 0 || len(o.CreationSettings) != 1 ||
+		o.CreationSettings[0].Text != "a = disk(type = 's3')" {
+		t.Fatalf("last assignment lost: %+v", o)
+	}
+}
+
+func TestHistoryNumericSettingOverwrite(t *testing.T) {
+	for _, value := range []string{"+300", "-1", "3e+2", "1e-3", ".5", "-.5"} {
+		t.Run(value, func(t *testing.T) {
+			o := history([]Script{
+				{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}"},
+				{Raw: "ALTER TABLE t MODIFY SETTING a = " + value},
+			})["t"]
+			if w := o.Places["setting.a"]; w.Text != "" || w.At.Script != 1 {
+				t.Fatalf("literal %s did not override binding: %+v", value, w)
+			}
+		})
 	}
 }
 
@@ -433,6 +541,37 @@ func TestNameEdit(t *testing.T) {
 
 // A value inside a string literal means its characters: escaped once per level of
 // literals, so the SQL stays valid and the server reads the value back.
+func TestCheckRefreshExpansion(t *testing.T) {
+	const create = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
+	for _, tc := range []struct {
+		name, raw, value string
+		wantError        bool
+	}{
+		{"scalar", create + "${N}", "+300", false},
+		{"extra setting", create + "${N}", "300, max_parts_in_total = 1000", true},
+		{"quoted string", "SELECT '${N}'", "a'; DROP TABLE t; --", false},
+		{"data expression", "SELECT ${N}", "1 + 2", false},
+		{"extra statement", "SELECT ${N}", "1; DROP TABLE t", true},
+		{"rename target", "RENAME TABLE t TO ${N}", "other", true},
+		{"extra alter command", "ALTER TABLE t MODIFY TTL ${N}", "d + INTERVAL 1 DAY, ADD COLUMN x UInt8", true},
+		{"ttl expression", "ALTER TABLE t MODIFY TTL d + INTERVAL ${N} DAY", "1", false},
+		{"database qualifier", "ALTER TABLE ${N}.t MODIFY SETTING a = 1", "scratch", false},
+		{"data target", "INSERT INTO ${N} VALUES (1)", "other", false},
+		{"new statement kind", "${N}", "DROP TABLE t", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expanded, err := Prepare(tc.raw, envsub.MapLookup(map[string]string{"N": tc.value}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = CheckRefreshExpansion(tc.raw, expanded, "N", tc.value)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("got %v, want error %v", err, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestExpandEscapesLiterals(t *testing.T) {
 	lookup := envsub.MapLookup(map[string]string{"P": `co'h\use`, "N": "1"})
 	for _, c := range []struct{ in, want string }{
@@ -570,20 +709,189 @@ func TestKeep(t *testing.T) {
 	}
 }
 
-// TestUnplaceable: a placeholder in a string literal or as the value of a setting can be
-// put back by position; one in code or an identifier cannot.
-func TestUnplaceable(t *testing.T) {
-	isVar := func(ph envsub.Placeholder) bool { return ph.Name != "DB" }
-	for src, want := range map[string]string{
-		"CREATE TABLE t (s String DEFAULT '${P}x') ENGINE = Memory COMMENT '${C}'":        "",
-		"ALTER TABLE ${DB}.t MODIFY SETTING kafka_num_consumers = ${N}":                   "",
-		"ALTER TABLE t MODIFY TTL d + INTERVAL ${DAYS} DAY":                               "DAYS",
-		"CREATE TABLE t (x Decimal(${P}, 2)) ENGINE = Memory":                             "P",
-		"CREATE VIEW v AS SELECT * FROM `${T}_t`":                                         "T",
-		"CREATE TABLE t (x UInt8) ENGINE = MergeTree ORDER BY x SETTINGS s = ${S}, z = 1": "",
-	} {
-		if got := Unplaceable(Statements(src)[0], isVar); got != want {
-			t.Errorf("%s: %q, want %q", src, got, want)
+// TestHistoryCopies: a copy inherits the places of what it copies, through a chain of
+// copies and REPLACE TABLE … AS. Sources outside the history contribute no
+// known bindings.
+func TestHistoryCopies(t *testing.T) {
+	h := history([]Script{
+		{Path: "schema/peer.sql", Schema: true, Raw: "CREATE TABLE IF NOT EXISTS peer (id UInt64) ENGINE = MergeTree " +
+			"ORDER BY id SETTINGS a = ${N}"},
+		{Path: "m.sql", Raw: "CREATE TABLE mid AS peer;\nCREATE TABLE t AS mid;\nREPLACE TABLE r AS peer;\n" +
+			"CREATE TABLE u AS outside;\nCREATE TABLE v AS u;\nCREATE TABLE w AS SELECT 1 AS id"},
+	})
+	for _, name := range []string{"mid", "t", "r"} {
+		if h[name].Placeholders()["setting.a"] == "" {
+			t.Errorf("%s copies %+v", name, h[name].Placeholders())
 		}
+	}
+	for _, name := range []string{"u", "v", "w"} {
+		if len(h[name].Placeholders()) != 0 {
+			t.Errorf("%s: invented bindings %+v", name, h[name].Placeholders())
+		}
+	}
+}
+
+// history is the unfiltered trace used by the lexical unit tests.
+func history(scripts []Script) Trace { return History(scripts, nil) }
+
+// Supported writes on an incomplete definition do not create unresolved provenance.
+// Ignore the special database variable.
+func TestIncompleteHistoryFirstPlaceholder(t *testing.T) {
+	scripts := []Script{
+		{Raw: "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id"},
+		{Raw: "CREATE TABLE copy AS ${DB}.src"},
+		{Raw: "ALTER TABLE copy MODIFY SETTING parts_to_throw_insert = ${N}"},
+		{Raw: "ALTER TABLE copy MODIFY SETTING parts_to_throw_insert = 300"},
+		{Raw: "ALTER TABLE copy MODIFY SETTING parts_to_throw_insert = ${M}"},
+		{Raw: "RENAME TABLE copy TO renamed"},
+	}
+	o := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" })["renamed"]
+	if o == nil || !o.Touched || !o.Renamed || o.FirstPlaceholder != nil ||
+		o.Placeholders()["setting.parts_to_throw_insert"] != "${M}" {
+		t.Fatalf("incomplete definition: %+v", o)
+	}
+	if o := history(scripts)["renamed"]; o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 1 {
+		t.Fatalf("unfiltered definition: %+v", o)
+	}
+}
+
+// Unresolved column bindings follow copies even when storage is explicit.
+func TestCopyUnresolvedColumnBinding(t *testing.T) {
+	h := history([]Script{
+		{Raw: "CREATE TABLE src (id UInt64 DEFAULT ${N}) ENGINE = MergeTree ORDER BY id"},
+		{Raw: "CREATE TABLE implicit AS src"},
+		{Raw: "CREATE TABLE explicit AS src ENGINE = MergeTree ORDER BY id"},
+		{Raw: "CREATE TABLE indirect AS explicit"},
+	})
+	for _, name := range []string{"src", "implicit", "explicit", "indirect"} {
+		if o := h[name]; o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 0 {
+			t.Fatalf("%s: unresolved binding lost: %+v", name, o)
+		}
+	}
+}
+
+// A copy snapshots only the inherited placeholder addresses. Later changes of its
+// source cannot mutate the snapshot, and a literal overrides an inherited address
+// when another object copies the intermediate table.
+func TestCopiedPlaceholderOverrides(t *testing.T) {
+	scripts := []Script{
+		{Raw: "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}, b = '${DB}'"},
+		{Raw: "CREATE TABLE mid AS src"},
+		{Raw: "ALTER TABLE src MODIFY SETTING a = 1"},
+		{Raw: "CREATE TABLE before_override AS mid"},
+		{Raw: "ALTER TABLE mid MODIFY SETTING a = 2"},
+		{Raw: "CREATE TABLE after_override AS mid"},
+		{Raw: "CREATE TABLE copy_of_src AS src"},
+		{Raw: "CREATE TABLE reset_mid AS before_override"},
+		{Raw: "ALTER TABLE reset_mid RESET SETTING a"},
+		{Raw: "CREATE TABLE after_reset AS reset_mid"},
+	}
+	h := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" })
+	for _, name := range []string{"after_override", "copy_of_src", "after_reset"} {
+		if len(h[name].Placeholders()) != 0 {
+			t.Errorf("%s: unexpected inherited bindings %+v", name, h[name].Placeholders())
+		}
+	}
+	if h["mid"].Places["setting.a"].At.Script != 4 || len(h["mid"].Placeholders()) != 0 {
+		t.Fatal("literal overwrite must keep its writer and remove the binding")
+	}
+	if h["before_override"].Placeholders()["setting.a"] != "${N}" {
+		t.Fatal("later writes to the source changed the snapshot")
+	}
+	if len(h["reset_mid"].Placeholders()) != 0 {
+		t.Fatal("RESET must clear the active binding")
+	}
+}
+
+// Copying an incomplete origin must not erase a refusal, even if the source
+// is dropped; a stale TTL is also part of the inherited provenance.
+func TestCopyPreservesUnresolvedProvenance(t *testing.T) {
+	h := history([]Script{
+		{Raw: "CREATE TABLE src (id UInt64, d Date) ENGINE = MergeTree ORDER BY id TTL d + INTERVAL ${N} DAY"},
+		{Raw: "ALTER TABLE src RENAME COLUMN d TO d2"},
+		{Raw: "CREATE TABLE copy AS src"},
+		{Raw: "REPLACE TABLE repl AS src"},
+		{Raw: "CREATE TABLE indirect AS repl"},
+		{Raw: "DROP TABLE src; DROP TABLE repl"},
+	})
+	if o := h["copy"]; o.StaleTTL == nil || o.StaleTTL.Script != 1 {
+		t.Fatalf("copy lost stale TTL: %+v", o)
+	}
+	if o := h["indirect"]; o.FirstPlaceholder == nil || o.FirstPlaceholder.Script != 3 {
+		t.Fatalf("copy lost unresolved REPLACE provenance: %+v", o)
+	}
+}
+
+// traceNames selects names by their final state for assertions.
+func traceNames(trace Trace, gone bool) []string {
+	var names []string
+	for name, o := range trace {
+		if (o == nil) == gone {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func TestTraceStates(t *testing.T) {
+	trace := history([]Script{{Raw: "CREATE TABLE live (id UInt64) ENGINE = Memory; DROP TABLE gone; CREATE TABLE again (id UInt64) ENGINE = Memory; DROP TABLE again; CREATE TABLE again (id UInt64) ENGINE = Memory"}})
+	if trace.Gone("unknown") || trace["unknown"] != nil || !trace.Gone("gone") ||
+		trace["gone"] != nil || trace.Gone("live") || trace["live"] == nil ||
+		trace.Gone("again") || trace["again"] == nil {
+		t.Fatalf("trace states: %+v", trace)
+	}
+}
+
+// A qualified external table must not inherit the bindings of a local namesake.
+// Unknown attachments and their copies contribute no bindings.
+func TestHistoryUnknownSources(t *testing.T) {
+	scripts := []Script{{Raw: "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}; " +
+		"CREATE TABLE external_copy AS external.src; " +
+		"CREATE TABLE indirect AS external_copy; " +
+		"CREATE TABLE local_copy AS ${DB}.src; " +
+		"REPLACE TABLE src AS external.src; " +
+		"ATTACH TABLE attached; CREATE TABLE attached_copy AS attached"}}
+	h := History(scripts, func(p envsub.Placeholder) bool { return p.Name != "DB" })
+	for _, name := range []string{"external_copy", "indirect", "src", "attached", "attached_copy"} {
+		if len(h[name].Placeholders()) != 0 {
+			t.Errorf("%s: invented bindings %+v", name, h[name].Placeholders())
+		}
+	}
+	if h["local_copy"].Placeholders()["setting.a"] != "${N}" {
+		t.Fatal("project database variable must resolve to the local source")
+	}
+}
+
+// Conditional no-op DDL must not erase a live or detached definition.
+func TestHistoryConditionalAttachDetach(t *testing.T) {
+	const create = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}"
+	for _, tc := range []struct {
+		name, sql string
+	}{
+		{"repeat detach", "DETACH TABLE t; DETACH TABLE IF EXISTS t; ATTACH TABLE t"},
+		{"drop detached", "DETACH TABLE t; DROP TABLE IF EXISTS t; ATTACH TABLE t"},
+		{"attach live", "ATTACH TABLE IF NOT EXISTS t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = 300"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := history([]Script{{Raw: create + "; " + tc.sql}})["t"]
+			if o == nil || !o.Full || o.Placeholders()["setting.a"] != "${N}" {
+				t.Fatalf("no-op lost original definition: %+v", o)
+			}
+		})
+	}
+}
+
+// DETACH metadata is consumed on ATTACH; a later recreation or DROP must not
+// leave a stale origin available to a subsequent attachment.
+func TestHistoryDetachedOriginLifecycle(t *testing.T) {
+	h := history([]Script{{Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS a = ${N}; " +
+		"DETACH TABLE t; ATTACH TABLE t; CREATE TABLE before_drop AS t; " +
+		"DROP TABLE t; ATTACH TABLE t; CREATE TABLE after_drop AS t"}})
+	if h["before_drop"].Placeholders()["setting.a"] != "${N}" {
+		t.Fatal("known detached definition must preserve its binding")
+	}
+	if len(h["after_drop"].Placeholders()) != 0 {
+		t.Fatal("attachment must not resurrect a stale definition")
 	}
 }

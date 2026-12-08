@@ -93,8 +93,10 @@ and credentials. `dump.database_var` also lets ModHouse resolve the database nam
 in its scratch databases when proving the schema.
 
 `schema.lock` records canonical DDL, server-confirmed dependencies and installation
-order. ModHouse derives the schema on real ClickHouse. See
-[placeholder support and limitations](docs/spec/SCHEMA_REFRESH.md#files-from-the-history)
+order. ModHouse derives the schema on real ClickHouse. A placeholder stands in a
+setting, the TTL of a table, an argument of an engine or a key of a dictionary `SOURCE`
+that names the environment, and refresh writes it back by that place, whatever the
+values: see [where a placeholder may stand](docs/spec/MODULE_FORMAT.md#where-a-placeholder-may-stand)
 and [environment configuration](docs/guides/CONFIGURATION.md#values-from-the-environment).
 
 ## Quick start

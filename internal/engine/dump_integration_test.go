@@ -19,6 +19,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/check"
 	"github.com/gchernikov/modhouse/internal/chtest"
+	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/engine"
 	"github.com/gchernikov/modhouse/internal/errcode"
 )
@@ -115,6 +116,7 @@ func TestDumpReproducesSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	compareCatalogDDL(t, a)
 	d, err := testEngine(t, env, a, fsys).Dump(ctx, "shop")
 	if err != nil {
 		t.Fatal(err)
@@ -363,4 +365,67 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 			t.Fatalf("adopt with the refreshed lock: %v", err)
 		}
 	})
+}
+
+// compareCatalogDDL is an experiment, not the production DDL equivalence proof.
+// Compare the exact two representations first, then use the same server's
+// formatter without canonical normalization or hidden-value matching. A mismatch
+// is a counterexample to using graph.Create in place of ShowCreate as-is.
+// Only object names, engines and counts are logged, never the DDL or credentials.
+func compareCatalogDDL(t *testing.T, db *sql.DB) {
+	t.Helper()
+	ctx := t.Context()
+	g, err := ddl.ReadGraph(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exact, formatted, different int
+	for _, name := range g.Names() {
+		if engine.DefaultStateTables().Has(name) {
+			continue
+		}
+		o := g.Objects[name]
+		show, err := ddl.ShowCreate(ctx, db, name)
+		if err != nil {
+			t.Fatalf("catalog experiment: SHOW CREATE failed for %s (%s)", name, o.Engine)
+		}
+		// In addition to the unmasked comparison below, check the exact lock
+		// representation used by production, rather than Same's tolerant comparison.
+		k := ddl.CanonicalizerForTables(db, g.Database, g.Tables())
+		catalog, errA := k.Canonical(ctx, o.Create)
+		reference, errB := k.Canonical(ctx, show)
+		if errA != nil || errB != nil || catalog != reference {
+			t.Errorf("catalog DDL: canonical mismatch: %s (%s)", name, o.Engine)
+		}
+		if o.Create == show {
+			exact++
+			continue
+		}
+		a, errA := ddl.Format(ctx, db, o.Create)
+		b, errB := ddl.Format(ctx, db, show)
+		if errA == nil && errB == nil && a == b {
+			formatted++
+			t.Logf("catalog DDL: formatting difference: %s (%s)", name, o.Engine)
+			continue
+		}
+		different++
+		t.Errorf("catalog DDL: different after formatting: %s (%s), catalog format failed=%v, show format failed=%v",
+			name, o.Engine, errA != nil, errB != nil)
+	}
+	t.Logf("catalog DDL summary: exact=%d formatting-only=%d different=%d", exact, formatted, different)
+}
+
+// Include a wide range of DDL kinds and an ALTER, which on older servers can
+// expose implicit indexes in SHOW CREATE. Test both catalog and independent SHOW CREATE.
+func TestCatalogDDLExperiment(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	db := chtest.Database(t, env)
+	if err := testEngine(t, env, db, zooFS(env)).InstallScratch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	compareCatalogDDL(t, db)
+	execOK(t, db, "CREATE TABLE catalog_altered (id UInt64, n UInt64) ENGINE = MergeTree ORDER BY id SETTINGS add_minmax_index_for_numeric_columns = 1")
+	execOK(t, db, "ALTER TABLE catalog_altered ADD COLUMN extra UInt32")
+	compareCatalogDDL(t, db)
 }

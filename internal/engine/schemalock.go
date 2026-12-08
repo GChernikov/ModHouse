@@ -82,6 +82,10 @@ func (r *run) compareLockEntry(ctx context.Context, k *ddl.Canonicalizer, module
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", object, err)
 	}
+	if d == nil && ddl.HiddenOnly(want, live) {
+		r.e.opts.logger.InfoContext(ctx, "schema.lock entry matches except values one side hides (not compared)",
+			"module", module, "object", object)
+	}
 
 	return d, nil
 }
@@ -93,8 +97,10 @@ func (e *Engine) lockDDL(ctx context.Context, k *ddl.Canonicalizer, entry string
 	if err != nil {
 		return "", err //nolint:wrapcheck // names the variable and line
 	}
+	e.redact.Add(entry, e.lookup())
+	c, err := k.Canonical(ctx, expanded)
 
-	return k.Canonical(ctx, expanded)
+	return c, e.redact.Wrap(err) //nolint:wrapcheck // the caller names the object
 }
 
 // CheckSchemaLock compares the objects of schema/ of the selected modules (without

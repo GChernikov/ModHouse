@@ -132,3 +132,67 @@ func withoutNullable(ddl string) []string {
 
 	return out
 }
+
+// align returns for every element of a sequence of n the index of the element of a
+// sequence of m it is matched with in a longest common subsequence (-1: none); eq
+// tells the elements that match. Myers' algorithm: O((n+m)·d) for d differences, the
+// few tokens SHOW CREATE adds or drops.
+func align(n, m int, eq func(i, j int) bool) []int {
+	// trace[d] is v before step d, for the diagonals -d-1 … d+1; v[k] is the furthest
+	// x on diagonal k = x-y.
+	var trace [][]int
+	v := map[int]int{}
+	for d := 0; d <= n+m; d++ {
+		w := make([]int, 2*d+3)
+		for k := -d - 1; k <= d+1; k++ {
+			w[k+d+1] = v[k]
+		}
+		trace = append(trace, w)
+		for k := -d; k <= d; k += 2 {
+			x := v[k-1] + 1
+			if k == -d || (k != d && v[k-1] < v[k+1]) {
+				x = v[k+1]
+			}
+			y := x - k
+			for x < n && y < m && eq(x, y) {
+				x, y = x+1, y+1
+			}
+			v[k] = x
+			if x >= n && y >= m {
+				return backtrack(trace, n, m)
+			}
+		}
+	}
+
+	return nil // not reached: d = n+m reaches the end
+}
+
+// backtrack returns the matches of the path that align found, from its end.
+func backtrack(trace [][]int, n, m int) []int {
+	match := make([]int, n)
+	for i := range match {
+		match[i] = -1
+	}
+	at := func(d, k int) int { return trace[d][k+d+1] }
+	x, y := n, m
+	for d := len(trace) - 1; d > 0; d-- {
+		k := x - y
+		prev := k - 1
+		if k == -d || (k != d && at(d, k-1) < at(d, k+1)) {
+			prev = k + 1
+		}
+		px := at(d, prev)
+		py := px - prev
+		for x > px && y > py {
+			x, y = x-1, y-1
+			match[x] = y
+		}
+		x, y = px, py
+	}
+	for x > 0 && y > 0 {
+		x, y = x-1, y-1
+		match[x] = y
+	}
+
+	return match
+}

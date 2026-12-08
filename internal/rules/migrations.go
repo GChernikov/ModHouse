@@ -170,42 +170,31 @@ func (migrationOrder) Check(c *Context) []Violation {
 	return out
 }
 
-// alterOfTemplatedObject: an object the new migrations change, with a placeholder in its
-// history, is defined by one statement that schema refresh can write as its file: a full
-// CREATE, renamed at most (docs/DESIGN.md, "Schema refresh"). The history is the schema
-// of the base ref and the migrations added since, per module.
-type alterOfTemplatedObject struct{}
+// placeholderPlace: in a module with schema files, a placeholder of a CREATE or an ALTER
+// stands where schema refresh writes it back by its place, whatever its value
+// (sqlfile.Places): elsewhere refresh refuses it. The Down sections too: one contract
+// for the DDL of a module. A module of migrations only is never refreshed.
+type placeholderPlace struct{}
 
-func (alterOfTemplatedObject) Name() string { return "alter_of_templated_object" }
+func (placeholderPlace) Name() string { return "placeholder_place" }
 
-func (alterOfTemplatedObject) Check(c *Context) []Violation {
-	if c.Base == nil {
-		return nil
-	}
+func (placeholderPlace) Check(c *Context) []Violation {
 	isVar := func(ph envsub.Placeholder) bool { return ph.Name != c.DatabaseVar }
 	var out []Violation
 	for _, m := range c.Project.Modules {
-		base := c.Base.Module(m.Name)
-		if base == nil {
+		if len(m.SchemaFiles()) == 0 {
 			continue
 		}
-		scripts, before := refreshScripts(base, m)
-		h := sqlfile.History(scripts).Origins
-		for _, name := range slices.Sorted(maps.Keys(h)) {
-			o := h[name]
-			if o.Verbatim() || (o.Definition.Script < before && !slices.ContainsFunc(o.Changes,
-				func(l sqlfile.Located) bool { return l.Script >= before })) {
-				continue
+		for _, f := range m.SQLFiles() {
+			for _, st := range c.Statements(f) {
+				for _, p := range sqlfile.Misplaced(st, isVar) {
+					out = append(out, Violation{
+						Module: m.Name, Path: f.Path, Line: p.Line,
+						Message: fmt.Sprintf("${%s} stands where schema refresh cannot write it back: %s",
+							p.Name, sqlfile.MisplacedHelp),
+					})
+				}
 			}
-			_, l, why := o.Placed(scripts, isVar)
-			if why == "" {
-				continue
-			}
-			out = append(out, Violation{
-				Module: m.Name, Path: scripts[l.Script].Path, Line: l.Line,
-				Message: fmt.Sprintf("%s has a placeholder schema refresh cannot put back into its file: %s; "+
-					"redefine it with a full CREATE in a migration", name, why),
-			})
 		}
 	}
 

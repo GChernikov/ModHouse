@@ -175,7 +175,7 @@ rule never stops a deploy.
 | `hidden_secret` | no `'[HIDDEN]'` in a string of a `CREATE` or an `ALTER`: what the server shows instead of a password or another secret, written by the dump of a live database |
 | `file_encoding` | every SQL file of a module is valid UTF-8: the server executes a statement with invalid UTF-8 in a literal and stores the bytes (SERVER_FACTS addendum 2026-11-24), so it is not a project error |
 | `empty_migration` | a migration has a statement in its Up section: one without is journaled as applied and does nothing (a forgotten body). An empty or missing Down is not reported: such a migration stops a `rollback` |
-| `alter_of_templated_object` | with `--base-ref`: in an object the new migrations change, no placeholder `schema refresh` cannot put back by position: in a `CREATE … AS`, `REPLACE TABLE` or `ATTACH`, or neither in a string literal nor the value of a setting (`INTERVAL ${N} DAY`) ([Schema refresh](#schema-refresh)) |
+| `placeholder_place` | in a module with `schema/`, a placeholder of a `CREATE` or a defining `ALTER TABLE` stands where `schema refresh` writes it back by its place: a setting, the TTL of a table, an argument of an engine that names a resource of the environment, a key of a dictionary `SOURCE`, the database variable (MODULE_FORMAT, "Where a placeholder may stand"; [Schema refresh](#schema-refresh)); a rule, not a project error: a module of migrations only is never refreshed, and `install` runs the statement. `schema refresh` refuses the placeholder whatever the level |
 | `rename_of_view_source` | with `--base-ref`: the Up sections of the migrations added since the ref do not `RENAME TABLE` a table that materialized views fire on (`fires_on` of `schema.lock` at the ref or now): up to 26.3 the views stay with the name, on 26.10 neither table fires them and the inserts are lost with no error (SERVER_FACTS addendum 2026-11-10); `EXCHANGE TABLES` / `CREATE OR REPLACE TABLE` keep the views at the name. A view created on a table and the table renamed within the new migrations is not seen (the lock knows the names of now) |
 | `materialize_after_add` | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table allowed the rule in `objects` of its module, or one that the new migrations create (no old parts), is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
 | `one_view_per_stream` | a lazy streaming source (Kafka, FileLog, S3Queue, …: `graph.streaming_engines`) is read by at most one materialized view, by the `fires_on` edges of `schema.lock`: the source reads as soon as one view is ready, so the views created later miss a backlog on a fresh install, and a view dropped and re-created by a migration misses what the others consume meanwhile ([Order](#order); read it with one view into a table, attach the others to that table) |
@@ -491,60 +491,106 @@ every other one.
 No reverse substitution guesses (no value is searched for and turned into a
 placeholder):
 
-- **unchanged = the server agrees with the lock:** the canonical DDL of the object
-  after the scratch install equals its `schema.lock` entry, the placeholders of the
-  entry expanded with the values of the refresh, formatted by this server. The file
-  (placeholders, comments, formatting) and the entry stay verbatim. Comparing the file
-  itself with the dump was rejected: `SHOW CREATE` adds what the file leaves to defaults
-  (`index_granularity`, the columns of a view, the database of an MV target), so almost
-  every table would count as changed. A file kept this way is still installed by the
-  proof below: a file edited by hand without a migration fails refresh instead of
-  surviving it.
+- **a placeholder has a place** (decided 2026-12-06): it stands only where refresh can
+  write it back by an address of the object that no value can move — the value of a
+  named setting, the TTL of a table, an argument of an engine by position (a list of the
+  arguments that name a resource of the environment), a key of the `SOURCE` of a
+  dictionary — or as the database variable (MODULE_FORMAT, "Where a placeholder may
+  stand"). Elsewhere it is refused before anything is installed (rule
+  `placeholder_place` before). Rejected: a placeholder in any string literal, which
+  refresh could put back only by matching the values of the test server with the DDL;
+  equal, empty or normalised values made that match pick the wrong place without an
+  error. The places are found on the tokens, the same
+  code for the text of the author and that of the server; `EXPLAIN AST` of the server
+  checks the parts they fall in, on every version of the matrix;
+
+- **unchanged = no migration touched it, and the server agrees with the lock:** the
+  history (below) has the object as a schema file of the base created it, and no
+  statement after it touched it; and its canonical DDL after the scratch install equals
+  its `schema.lock` entry, the placeholders of the entry expanded with the values of the
+  refresh, formatted by this server. The visible lock bindings must also match
+  the history lexically; the HEAD file of an untouched base definition must
+  retain the same bindings even when expanded values are equal. The file
+  (placeholders, comments, formatting) and entry then stay verbatim. An object a migration touched is always written from its
+  history (decided 2026-12-06 after the review of PR #19): equal DDL cannot tell that
+  nothing changed — equal values hide `${M}` or `300` written where `${N}` was, the
+  server hides a password, a copy carries the values of its source. The cost: the first
+  refresh after a takeover (an empty base, every object made by the migrations of the
+  previous tool) writes the objects from those migrations, not the files of the dump; a
+  placeholder of `schema/` the replayed migrations write otherwise is refused (below).
+  Comparing the file itself with the dump was rejected: `SHOW CREATE` adds what the file
+  leaves to defaults (`index_granularity`, the columns of a view, the database of an MV
+  target), so almost every table would count as changed. A file kept this way is still
+  installed by the proof below: a file edited by hand without a migration fails refresh
+  instead of surviving it.
 - **a changed object comes from its provenance** (H11): the scratch install runs with the
-  real values and records every script it executes, as written; a pass of the lexer
+  real values; its successful serial plans supply the original SQL of the scripts
+  actually executed, without a separate history recorder. A pass of the lexer
   over them (`sqlfile.History`) follows each object through `CREATE` (an `IF NOT EXISTS`
-  of an existing object is skipped), `DROP` (of one name or several), `DETACH`,
-  `RENAME`, `EXCHANGE` and `ALTER` (a mutation or a partition operation does not change
-  the definition) to the statement that defined it last; after a `REPLACE TABLE` or an
-  `ATTACH` the object comes from the server, never from a definition before it. The
+  of an existing object is skipped), `DROP` (of one name or several), `DETACH` (an
+  `ATTACH` of the name alone brings the object back as it was), `RENAME`, `EXCHANGE`
+  and `ALTER` (a mutation or a partition operation does not change the definition) to
+  the statement that defined it last; after a `REPLACE TABLE` or an `ATTACH` with a
+  definition the object comes from the server, never from a definition before it. The
   file of a dropped object goes, a renamed object moves to a file of its new name in the
   folder of its old one:
   - a full `CREATE`, changed by nothing but its name: **the file is that statement** —
     a schema file of the base verbatim, a migration statement with the final name,
     unqualified, `IF NOT EXISTS` where `idempotent_ddl` needs it and `ON CLUSTER` where
     the topology wants it (not for an object allowed `on_cluster`); placeholders, comments inside it and statement-level `SETTINGS`
-    kept. Its lock entry is the canonical DDL of the server with the placeholders of the
-    statement written where the statement writes them, **by position**
-    (`ddl.Template`): the statement is canonicalised with a distinct marker in place of
-    each string literal with a placeholder and each setting `name = ${VAR}` (formatted
-    only, never installed), and aligned with the canonical DDL by the longest common
-    subsequence of tokens (Myers), a marker matching a token that shows its value (a
-    string literal normalised as the canonical DDL normalises it, e.g. the SQL of a
-    dictionary query; the number of a setting). The alignment skips what `SHOW CREATE`
-    adds (defaults, the columns of a view) and tells equal values apart by where they
-    are, so the values of the test server may be empty or equal. Refused only: a
-    literal of the server with the value of a placeholder that no token of the
-    statement matches — the server shows it where the statement does not write it, and
-    the placeholder could be in either place. A password is not shown by the server and
-    stays `'[HIDDEN]'` in the lock;
+    kept;
   - `ALTER`ed after its definition, `CREATE … AS other` / `AS SELECT`, or no definition
     seen: dumped from the server (below), with what the server does not keep taken from
     the definition (`EMPTY` of a materialized view, the settings of a query in the
-    `SETTINGS` of a `CREATE TABLE`; SERVER_FACTS addendum 2026-11-24). The placeholders
-    of its history are put back into that DDL **by position** (`ddl.TemplateAll`, M0a):
-    the definition and every `ALTER` after it are aligned with it as above, in the
-    order they ran, and a slot two of them write keeps what the later one wrote (a
-    placeholder or a plain value). Composing the `ALTER`s into the slots of the
-    definition was rejected: it rewrites the semantics of `ALTER` outside the server.
-    **Refused** ("redefine the object with a full `CREATE` in a migration"; rule
-    `alter_of_templated_object` finds it in `lint --base-ref`): a placeholder in a
-    definition that is no full `CREATE` (`CREATE … AS`, `REPLACE TABLE`, `ATTACH`),
-    and one neither in a string literal nor the value of a setting: the server shows
-    its value as code (`INTERVAL ${N} DAY`), where nothing tells it from the value of
-    another environment, and the proof cannot see it (the values are the same there).
-    An `ALTER` is aligned by its commands only, without its header and the parentheses
-    the server prints around each: aligned, a parenthesis weighs as much as a
-    placeholder and could win a tie over it.
+    `SETTINGS` of a `CREATE TABLE` that no `RESET SETTING` removed; SERVER_FACTS
+    addendum 2026-11-24).
+
+  **The placeholders, by place** (decided 2026-12-06, replaces the alignment of H11a and
+  M0a): the lexical pass also keeps, per object and place (the value of a named setting,
+  the TTL, an argument of the engine, a key of the `SOURCE`; `sqlfile.Places`), the text
+  of the binding and the location of its last writer (a literal clears the
+  binding): a `CREATE` writes every place, `MODIFY
+  SETTING` and `MODIFY TTL` one, `RESET SETTING` and `REMOVE TTL` remove one, an `ALTER`
+  of anything else writes none of them, an engine and a `SOURCE` have no `ALTER`. The
+  text of each place with a placeholder replaces the value the server shows at that
+  place, in the lock entry and in the file of an object dumped from the server
+  (`ddl.Bind`); the lock entry retains the author’s text at those places without a
+  second formatting pass. Comparison expands variables and canonicalizes the resulting
+  SQL on the server. The lock keeps what canonical DDL masks as a whole (a password
+  `'[HIDDEN]'`, so that comparing needs no secret; `'<path>'`); a URL, hidden in part,
+  gets its placeholder and is compared in full. **No URL at a place reaches the
+  formatter** (second review of PR #19): `format` and `explainAST` send a marker derived
+  from its value and put the literal back after (`ddl.hideURLs`), the password of its
+  userinfo `[HIDDEN]` as 26.10 shows it; the query is compared, so two datasets differ.
+  A regex over the literal was rejected: an escaped quote broke it, and a `${` the server
+  shows passed for a placeholder. Nothing is compared with a value, so the values of the test server may be
+  empty, equal or normalised by the server (`0.950`), and a password the server hides
+  comes back from the history. This composes the `ALTER`s into the places of the
+  definition, which M0a had rejected as rewriting the semantics of `ALTER` outside the
+  server: the semantics kept are four commands on named places, each a server fact of
+  every version of the matrix (a setting written in place, a TTL replaced as a whole);
+  the server still computes the DDL, the proof checks it, and the alignment had the same
+  semantics without saying it (the later statement wins a slot) and lost placeholders
+  silently when values were equal (research of 2026-12, 16 of 32 cases). **Refused**
+  (the object, the file and the line of the statement): a placeholder in a definition
+  that is no full `CREATE` (`CREATE … AS`, `REPLACE TABLE`, `ATTACH`); a copy (`CREATE
+  … AS`, `REPLACE TABLE … AS`) with remaining inherited bindings outside the supported
+  `CREATE TABLE … AS` settings and TTL (also through a chain of copies). The supported
+  places are restored by address, like a full definition, including later supported ALTERs;
+  an explicit engine on `CREATE … AS` inherits no storage places, and literal overrides and
+  resets may clear inherited bindings. Unresolved bindings of a source, even a migration-only
+  dependency, follow copies including those with an explicit engine (columns can be inherited);
+  both BASE and HEAD schema files of refreshed modules are checked for misplaced placeholders; a
+  placeholder of a file in `schema/` that the written file does not hold, when the
+  scratch install did not run that file as it is (a base without `schema.lock` after a
+  takeover, a file edited after the base): checked on the written file whatever wrote it
+  (`provenance.checkFileBindings`, shared by retained and regenerated files); a place the history writes a
+  placeholder to that the DDL of the server does not show (another number of engine
+  arguments); a `RENAME COLUMN` of a column the TTL with a placeholder names, unless a
+  `MODIFY TTL` writes it again after; a file that would hold a value the server hides
+  that no placeholder replaces (`'[HIDDEN]'`). An unknown attachment or an external or
+  untracked copy is instead imported from the server as concrete DDL: no variables
+  are invented, and the existing checks still protect known author bindings.
 
   Rejected: the second install with sentinel values of H5 (`__modhouse_<NAME>_end__`):
   a dictionary could not load at `CREATE` with a sentinel password, a sentinel outside a
@@ -553,11 +599,19 @@ placeholder):
   value or listed to restore by hand.
 - **the proof**, always, also when no file changed (decided 2026-11-23, M0a): the
   written `schema/` and `schema.lock` of the refreshed modules are installed into a
-  second scratch database with the same values, and every object of those modules
-  there is compared with the history by `Diff`, the comparison of `check consistency`
+  second scratch database with the same values using the normal lock-based
+  fresh-install plan. All managed objects of the installed databases, including
+  dependencies, are compared with the history by the comparison used by `Diff`, the comparison of `check consistency`
   (canonical DDL, objects on one side only, the tables a view fires on); the lock entry
   of every object not kept verbatim, its placeholders expanded, must equal its object
-  too. A difference fails refresh naming the object (`ProofError`, exit 2) and nothing
+  too. Generation uses the graph's server catalog; the second database is
+  independently read with SHOW CREATE. Finally the refreshed objects are dropped
+  from the first database in reverse of the actual second install plan.
+  This proves the serial order, not every parallel schedule: the server graph
+  checks and integration tests of parallel installs complement it.
+  Generated complete definitions and their visible lock bindings must also
+  match the history lexically, even when different variables have equal values.
+  A difference fails refresh naming the object (`ProofError`, exit 2) and nothing
   is written. A file kept verbatim that differs was edited without a migration; the
   error says so (write a migration and run refresh, or revert the edit) instead of
   overwriting the author's work. The shortcut "the install ran this file" went: a file
@@ -572,7 +626,22 @@ placeholder):
 - **the dump of a live database** (`schema dump`, an object without a definition in the
   history) has no history: the server's DDL by the built-in transforms on its tokens
   (the database of an object of the database stripped, as `Normalise` does), no
-  placeholder but the database variable.
+  placeholder but the database variable: the author writes the placeholders once
+  (decided 2026-11-26). With `--portable` (decided 2026-12-06), the dump writes them
+  itself at the places that name the environment, by the place, not by a value: a value
+  the server hides (`'[HIDDEN]'`) becomes a variable the operator gives, an address of a
+  service (a list of settings, the address argument of the engines of
+  `sqlfile.Places`, the `HOST` and `URL` of a `SOURCE`) a variable with its value, named
+  after the object and the place. The decision of 2026-11-26 stands for the plain dump:
+  what it rejected was finding a value in the text (`ReverseVars`), which a place does
+  not do. Opt in, not the default: a takeover dumps once and keeps the names of its own
+  variables. A URL is a variable without a value (its credentials
+  or query may hold a token), and never reaches the formatter; only the database
+  variable the dump writes itself counts as a placeholder in a value; a value the
+  server hides at no place (the argument of a parameterised view on 26.11+) refuses the
+  dump, which writes nothing; the catalog gives the dependencies the target must
+  have (a cluster, a storage policy, a named collection), and an engine or a source the
+  dump does not know is listed to check by hand: no classifier of secrets in any text.
 
 ### Unknown object kinds
 

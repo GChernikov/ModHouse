@@ -589,6 +589,57 @@ LAYOUT(HASHED());
 A dictionary `QUERY` does not resolve unqualified table names in its database, so
 qualify them (`${CH_DB}.customers`).
 
+## Values of the environment
+
+A value that differs between environments (a broker, a topic prefix, a cluster, a
+password, a retention) is a placeholder, and it stands where `schema refresh` writes it
+back by its place: the value of a setting of a table, the TTL of a table, an argument of
+an engine that names a resource of the environment, a key of the `SOURCE` of a
+dictionary, or the database variable
+([the full list](../spec/MODULE_FORMAT.md#where-a-placeholder-may-stand)):
+
+```sql
+CREATE TABLE IF NOT EXISTS events ON CLUSTER '{cluster}' (id UInt64, day Date)
+ENGINE = ReplicatedMergeTree ORDER BY id
+TTL day + INTERVAL ${RETENTION_DAYS} DAY
+SETTINGS storage_policy = '${STORAGE_POLICY}';
+
+-- later: any ALTER keeps the placeholders at their places
+ALTER TABLE events ON CLUSTER '{cluster}' ADD COLUMN IF NOT EXISTS source LowCardinality(String);
+ALTER TABLE events ON CLUSTER '{cluster}' MODIFY TTL day + INTERVAL ${RETENTION_DAYS} DAY DELETE;
+```
+
+A column renamed that the TTL names needs the TTL written again in the same migration:
+the server rewrites the TTL with the new name, which refresh cannot follow.
+
+A query, a column or a name holds no placeholder: refresh could not tell where it stood.
+Move the value out of the query into something the query names:
+
+- a remote address into a `Distributed` table or a named collection
+  (`remote(my_collection, …)`, `s3(my_collection, …)`);
+- reference data into a dictionary, whose `SOURCE` takes the placeholders;
+- a per-environment literal of a filter into a table or a dictionary the query reads.
+
+## If schema refresh refuses
+
+`schema refresh` writes nothing when it refuses (exit 2, `refresh_refused`); the error
+names the object, the file and the line. What to do:
+
+| Refusal | Why | What to do |
+|---|---|---|
+| `${X} stands where schema refresh cannot write it back` (rule `placeholder_place` too) | a placeholder in a column, a query, a name or another place refresh cannot write it back to | move the value [out of the query](#values-of-the-environment); write the database as `dump.database_var`; write the value itself if it is the same everywhere |
+| `schema/ holds ${X} at …, which the file refresh writes does not hold` | after a takeover, refresh replays the old migrations, which write a literal where `schema/` has your placeholder (or the object is a copy, `CREATE … AS`, which takes the value of its source) | refresh with the commit of `schema/` as the base (`--base-ref`), or write the object with a full `CREATE` with the placeholder in a migration; a migration you changed in your branch: remove the file of the object and refresh again |
+| `an unresolved placeholder in the definition or its source`, `the object copies a parameterized definition outside the supported CREATE AS settings and TTL` | the history cannot reconstruct a binding from the definition or the copied source; inherited table settings and TTL are supported, but other inherited bindings may not be | write the object with a full `CREATE` in a migration (a new object; for one with data, `CREATE OR REPLACE` drops the data: weigh it first) |
+| `schema file changed its placeholder bindings without a migration`, `schema file with values hidden by canonical DDL changed without a migration` | a BASE definition was edited in HEAD and equal expanded values or hidden values cannot prove equivalence | write the change in a migration or revert the file |
+| `variable substitution changes …` | a variable changes the SQL statement boundaries, kind, tracked DDL targets, commands or parameter addresses instead of supplying a value | keep the SQL structure in the migration and use placeholders only for values |
+| `RENAME COLUMN of a column the TTL with a placeholder names` | the server rewrites the TTL with the new name | add `ALTER TABLE … MODIFY TTL` with the new name and the placeholder after the rename, in the same migration |
+| `the server shows no engine.<n> where the statement writes a placeholder` (or another place) | the server shows the object otherwise than the statement wrote it: another number of engine arguments, a setting it does not keep | write the arguments of the engine in full, by position, or move them into a named collection |
+| `the server hides a value … the file would hold '[HIDDEN]'` | a password the server hides, written as a value, in an object a migration changed | write the password as a placeholder (`'${CH_PASSWORD}'`) with a full `CREATE` in a migration |
+| `… changes other.t, of another database` | a migration alters, drops or creates an object of another database; refresh follows names and would take it for the project's object of that name | change that database outside the migrations of modhouse; for the project's own database write no qualifier, or the database variable |
+| the written files do not give what the migrations give (`ProofError`) | a schema file edited by hand without a migration | write a migration for the change and run refresh again, or revert the edit |
+| the same, without a hand edit | the server shows the object otherwise than its history predicts: a defect of ModHouse or a new behaviour of the server | report it with the output of `--format json`; meanwhile define the object with a full `CREATE` in a migration |
+| `REF` is no base, or a change that refresh cannot write into `schema/` | see [`schema refresh`](../spec/CLI.md#schema-refresh) | as the message says: another base ref, a rebase, `--module` of the other module |
+
 ## Keep secrets out of SQL
 
 A password substituted from `${CH_PASSWORD}` ends up in the text of the statement. ModHouse

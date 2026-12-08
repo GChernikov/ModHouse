@@ -20,6 +20,7 @@ func (a *app) dumpCommand() *cobra.Command {
 	var (
 		module, out string
 		objects     []string
+		portable    bool
 	)
 	cmd := &cobra.Command{
 		Use:   "dump --module M",
@@ -30,7 +31,11 @@ func (a *app) dumpCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			d, err := eng.Dump(cmd.Context(), module, engine.Objects(objects...))
+			opts := []engine.RunOption{engine.Objects(objects...)}
+			if portable {
+				opts = append(opts, engine.Portable())
+			}
+			d, err := eng.Dump(cmd.Context(), module, opts...)
 			if err != nil {
 				return err
 			}
@@ -49,6 +54,8 @@ func (a *app) dumpCommand() *cobra.Command {
 		"other files are kept and schema.lock is merged")
 	f.StringVar(&out, "out", "", "schema directory to write (default: schema/ of the module); "+
 		"schema.lock is written next to it")
+	f.BoolVar(&portable, "portable", false, "write the addresses and the hidden secrets as variables, "+
+		"and list the variables, the dependencies of the environment and what to check by hand")
 	_ = cmd.MarkFlagRequired("module")
 
 	return cmd

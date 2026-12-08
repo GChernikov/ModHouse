@@ -1,0 +1,3 @@
+# Historical synthetic Kafka password in a research fixture testing portable export redaction.
+# Scope the exception to this exact commit, path, rule, and line; do not exempt future credentials.
+294b0d0647a57056495d4807c5d8c468357f6a45:docs/research/ast-portable/fixtures.json:generic-api-key:27

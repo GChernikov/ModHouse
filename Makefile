@@ -39,7 +39,7 @@ test:
 security:
 	$(V)go mod verify
 	$(V)CGO_ENABLED=0 go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./cmd/modhouse
-	$(V)go run github.com/zricethezav/gitleaks/v8@$(GITLEAKS_VERSION) git --redact=100 --no-banner --log-opts='--all --full-history -m' .
+	$(V)go run github.com/zricethezav/gitleaks/v8@$(GITLEAKS_VERSION) git --redact=100 --verbose --no-banner --log-opts='--all --full-history -m' .
 	$(V)go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
 	$(V)go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION) examples/starter/.github/workflows/schema.yml
 snapshot:

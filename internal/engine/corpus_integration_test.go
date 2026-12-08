@@ -318,6 +318,8 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	}
 	execMigrations(t, a, s.migrations(t, corpusVars{db: dbName(t, a), password: "modhouse"}))
 	timed("1 (migrations by the schema's own tool)")
+	compareCatalogDDL(t, a)
+	timed("catalog DDL comparison")
 
 	// The history of the schema was written without the policy of modhouse: its
 	// migrations are not idempotent (a team taking it over keeps them).
@@ -341,15 +343,30 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	head := withDump(migrations, dumped)
 	timed("2 (dump)")
 
-	// 3. schema refresh from an empty base: the migrations replayed by modhouse.
+	// 3. schema refresh from an empty base: the migrations replayed by modhouse write the
+	// objects from their statements (the placeholders of the dump that the migrations
+	// that a file does not hold are refused: provenance.lost). The same refresh again writes
+	// the same schema/ and schema.lock byte for byte (that a refresh from what refresh
+	// wrote keeps every file verbatim, every case of TestRefreshParams checks). The proof
+	// of each refresh and steps 4-6 check that the files give the schema of A.
 	base := fstest.MapFS{"c/migrations/.keep": file("")}
-	refreshed, err := one(install(t, chtest.Database(t, env), head).RefreshSchemas(ctx, engine.BaseFS(base), engine.Modules("c")))
-	if err != nil {
-		t.Fatalf("schema refresh: %v", explain(err))
+	refresh := func(base, head fstest.MapFS) *engine.Dump {
+		t.Helper()
+		db := chtest.Database(t, env) //nolint:contextcheck // the database lives as long as the test
+		d, err := one(install(t, db, head).RefreshSchemas(ctx, engine.BaseFS(base), engine.Modules("c")))
+		if err != nil {
+			t.Fatalf("schema refresh: %v", explain(err))
+		}
+
+		return d
 	}
-	for _, f := range refreshed.Files {
-		if w := head["c/schema/"+f.Path]; w == nil || !bytes.Equal(w.Data, f.Content) {
-			t.Errorf("schema refresh changes %s:\n%s\nthe dump:\n%v", f.Path, f.Content, w)
+	refreshed, again := refresh(base, head), refresh(base, head)
+	if !bytes.Equal(refreshed.Lock.Marshal(), again.Lock.Marshal()) {
+		t.Errorf("the same refresh writes another schema.lock:\n%s\nthen\n%s", refreshed.Lock.Marshal(), again.Lock.Marshal())
+	}
+	for i, f := range refreshed.Files {
+		if i >= len(again.Files) || again.Files[i].Path != f.Path || !bytes.Equal(again.Files[i].Content, f.Content) {
+			t.Errorf("the same refresh writes %s otherwise", f.Path)
 		}
 	}
 	head = withDump(head, refreshed)

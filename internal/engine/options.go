@@ -16,7 +16,6 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
 
@@ -313,6 +312,7 @@ func matchEngine(patterns []string) func(string) bool {
 type RunOption func(*runOptions)
 
 type runOptions struct {
+	portable        bool
 	modules         []string
 	base            fs.FS
 	afterBase       func(context.Context) error
@@ -328,7 +328,7 @@ type runOptions struct {
 	explain         bool
 	sourceOrder     bool
 	oneByOne        bool
-	history         *[]sqlfile.Script
+	checkSource     bool
 }
 
 // Explain makes Plan / Install explain the objects of the modules they bootstrap: the
@@ -348,7 +348,7 @@ func Modules(names ...string) RunOption {
 }
 
 // BaseFS is the modules fs.FS at the base revision: Validate then also runs the rules
-// that compare with it (migration_order, alter_of_templated_object); InstallScratch and
+// that compare with it (migration_order, rename_of_view_source, …); InstallScratch and
 // RefreshSchemas install it before the modules of the Engine. nil is no base.
 func BaseFS(fsys fs.FS) RunOption { return func(o *runOptions) { o.base = fsys } }
 
@@ -413,6 +413,10 @@ func Objects(patterns ...string) RunOption {
 	return func(o *runOptions) { o.objects = append(o.objects, patterns...) }
 }
 
+// Portable makes Dump write the places of an object that name the environment as
+// variables and report its dependencies (docs/spec/CLI.md, "schema dump", --portable).
+func Portable() RunOption { return func(o *runOptions) { o.portable = true } }
+
 // sourceOrder orders a scratch install by the references in the schema files instead of
 // schema.lock (InstallScratch: schema refresh writes the lock, check consistency installs
 // revisions whose lock may be stale); the server proves the graph afterwards.
@@ -423,9 +427,9 @@ func sourceOrder() RunOption { return func(o *runOptions) { o.sourceOrder = true
 // check against the server.
 func oneByOne() RunOption { return func(o *runOptions) { o.oneByOne = true } }
 
-// recordHistory records in h every script the run executes, as written, in order: the
-// history schema refresh takes the definitions of objects from (sqlfile.History).
-func recordHistory(h *[]sqlfile.Script) RunOption { return func(o *runOptions) { o.history = h } }
+// checkSource checks that expansion does not change the shape of the source
+// statements used by schema refresh.
+func checkSource() RunOption { return func(o *runOptions) { o.checkSource = true } }
 
 func newRunOptions(opts []RunOption) runOptions {
 	var o runOptions

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"cmp"
+	"container/heap"
 	"fmt"
 	"slices"
 	"strings"
@@ -89,7 +90,7 @@ func (r *run) objects() *objectSet {
 // schema.lock entry, or from the file (the tables an MV reads are those it may fire
 // on).
 func (r *run) newObject(m *Module, f *File, db string) (*object, ddl.Locked, bool) {
-	c, text, ok := r.firstCreate(f)
+	c, text, ok := r.e.firstCreate(f)
 	if !ok {
 		return nil, ddl.Locked{}, false
 	}
@@ -115,9 +116,9 @@ func (r *run) newObject(m *Module, f *File, db string) (*object, ddl.Locked, boo
 
 // firstCreate returns the first CREATE of a schema file and the file with its variables
 // expanded (the raw file when a variable is undefined: lint reports it).
-func (r *run) firstCreate(f *File) (sqlfile.Create, string, bool) {
+func (e *Engine) firstCreate(f *File) (sqlfile.Create, string, bool) {
 	text := string(f.Content)
-	if expanded, err := sqlfile.Expand(text, r.e.lookup()); err == nil {
+	if expanded, err := sqlfile.Expand(text, e.lookup()); err == nil {
 		text = expanded
 	}
 	for _, st := range sqlfile.Statements(text) {
@@ -158,30 +159,78 @@ func (r *run) skip(set *objectSet) {
 	if len(r.ro.skipTags) == 0 {
 		return
 	}
+	var seeds []string
 	for _, o := range set.byName {
 		for _, t := range o.tags {
 			if slices.Contains(r.ro.skipTags, t) {
 				o.skipped = "tag " + t
-
+				seeds = append(seeds, o.name)
 				break
 			}
 		}
 	}
-	for changed := true; changed; {
-		changed = false
-		for _, o := range set.byName {
-			if o.skipped != "" {
-				continue
-			}
-			for _, to := range o.after {
-				if set.byName[to].skipped != "" {
-					o.skipped, changed = "references skipped "+to, true
-
-					break
-				}
+	depth := dependentClosure(set.byName, nil, seeds)
+	for name, d := range depth {
+		if d == 1 {
+			continue // preserve the explicit tag reason
+		}
+		o := set.byName[name]
+		// A shortest path to an explicitly skipped object always has a
+		// predecessor at depth d-1. The first such dependency gives a stable
+		// reason, independent of map and queue iteration order.
+		for _, to := range o.after {
+			if depth[to] == d-1 {
+				o.skipped = "references skipped " + to
+				break
 			}
 		}
 	}
+}
+
+// reverseDependencies indexes the edges within the selected object set.
+func reverseDependencies(nodes map[string]*object, in func(string) bool) map[string][]string {
+	reverse := make(map[string][]string)
+	for name, o := range nodes {
+		if !in(name) {
+			continue
+		}
+		for _, to := range o.after {
+			if in(to) {
+				reverse[to] = append(reverse[to], name)
+			}
+		}
+	}
+	return reverse
+}
+
+// dependentClosure follows reverse dependencies from seeds within selected (nil:
+// all objects). Each reached object has distance from the nearest seed plus one;
+// zero denotes an unreached object. Every vertex and edge is visited at most a
+// constant number of times, even in the presence of cycles.
+func dependentClosure(nodes map[string]*object, selected map[string]bool, seeds []string) map[string]int {
+	depth := make(map[string]int, len(seeds))
+	if len(seeds) == 0 {
+		return depth
+	}
+	in := func(name string) bool { return nodes[name] != nil && (selected == nil || selected[name]) }
+	reverse := reverseDependencies(nodes, in)
+	var queue []string
+	for _, name := range seeds {
+		if in(name) && depth[name] == 0 {
+			depth[name] = 1
+			queue = append(queue, name)
+		}
+	}
+	for i := 0; i < len(queue); i++ {
+		name := queue[i]
+		for _, next := range reverse[name] {
+			if depth[next] == 0 {
+				depth[next] = depth[name] + 1
+				queue = append(queue, next)
+			}
+		}
+	}
+	return depth
 }
 
 // moduleObjects returns the objects of a module not skipped by tag, in file order.
@@ -233,25 +282,18 @@ func (r *run) bootstrapOrder(modules []string) (map[string][]*object, []*object,
 			in[o.name] = true
 		}
 	}
-	tail := make(map[string]bool)
+	var seeds []string
 	for n := range in {
 		if set.byName[n].class.Class == ddl.Initiator {
-			tail[n] = true
+			seeds = append(seeds, n)
 		}
 	}
-	for changed := true; changed; {
-		changed = false
-		for n := range in {
-			if !tail[n] && slices.ContainsFunc(set.byName[n].after, func(to string) bool { return tail[to] }) {
-				tail[n], changed = true, true
-			}
-		}
-	}
+	tail := dependentClosure(set.byName, in, seeds)
 	body := make(map[string][]*object, len(modules))
 	for _, m := range modules {
 		var nodes []*object
 		for _, o := range set.byModule[m] {
-			if !tail[o.name] {
+			if tail[o.name] == 0 {
 				nodes = append(nodes, o)
 			}
 		}
@@ -283,38 +325,72 @@ func classRank(o *object) int {
 }
 
 // topo sorts nodes so that every node comes after the nodes of the set it references,
-// taking the least ready node by less each time.
+// taking the least ready node by less each time. Kahn's algorithm visits each edge
+// once; a heap preserves the priority among ready nodes in O(log V).
 func topo(nodes []*object, less func(a, b *object) int) ([]*object, error) {
-	in := make(map[string]bool, len(nodes))
-	for _, o := range nodes {
-		in[o.name] = true
+	ranked := slices.Clone(nodes)
+	slices.SortStableFunc(ranked, less)
+	index := make(map[string]int, len(ranked))
+	for i, o := range ranked {
+		if _, exists := index[o.name]; exists {
+			return nil, fmt.Errorf("%w: duplicate object %s/%s", ErrReferenceCycle, o.module, o.name)
+		}
+		index[o.name] = i
 	}
-	done := make(map[string]bool, len(nodes))
+	pending := make([]int, len(ranked))
+	dependents := make([][]int, len(ranked))
+	ready := &readyRanks{}
+	for i, o := range ranked {
+		for _, to := range o.after {
+			if j, ok := index[to]; ok {
+				pending[i]++
+				dependents[j] = append(dependents[j], i)
+			}
+		}
+		if pending[i] == 0 {
+			*ready = append(*ready, i)
+		}
+	}
+	heap.Init(ready)
 	out := make([]*object, 0, len(nodes))
-	for len(out) < len(nodes) {
-		var next *object
-		for _, o := range nodes {
-			if done[o.name] || slices.ContainsFunc(o.after, func(to string) bool { return in[to] && !done[to] }) {
-				continue
-			}
-			if next == nil || less(o, next) < 0 {
-				next = o
+	for ready.Len() > 0 {
+		i, _ := heap.Pop(ready).(int) // readyRanks stores only ints
+		out = append(out, ranked[i])
+		for _, j := range dependents[i] {
+			pending[j]--
+			if pending[j] == 0 {
+				heap.Push(ready, j)
 			}
 		}
-		if next == nil {
-			var left []string
-			for _, o := range nodes {
-				if !done[o.name] {
-					left = append(left, o.module+"/"+o.name)
-				}
+	}
+	if len(out) != len(nodes) {
+		var left []string
+		for i, o := range ranked {
+			if pending[i] > 0 {
+				left = append(left, o.module+"/"+o.name)
 			}
-			slices.Sort(left)
-
-			return nil, fmt.Errorf("%w: %s", ErrReferenceCycle, strings.Join(left, ", "))
 		}
-		done[next.name] = true
-		out = append(out, next)
+		slices.Sort(left)
+		return nil, fmt.Errorf("%w: %s", ErrReferenceCycle, strings.Join(left, ", "))
 	}
 
 	return out, nil
+}
+
+// readyRanks holds the positions of ready objects in the sorted priority order.
+type readyRanks []int
+
+func (r *readyRanks) Len() int           { return len(*r) }
+func (r *readyRanks) Less(i, j int) bool { return (*r)[i] < (*r)[j] }
+func (r *readyRanks) Swap(i, j int)      { (*r)[i], (*r)[j] = (*r)[j], (*r)[i] }
+func (r *readyRanks) Push(x any) {
+	i, _ := x.(int) // heap.Push is called only with an int
+	*r = append(*r, i)
+}
+
+func (r *readyRanks) Pop() any {
+	a := *r
+	x := a[len(a)-1]
+	*r = a[:len(a)-1]
+	return x
 }

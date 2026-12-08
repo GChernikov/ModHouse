@@ -256,6 +256,35 @@ func printDump(w io.Writer, d *engine.Dump, dir string) {
 		fprintf(w, "%s (%s)\n", f.Path, f.Kind)
 	}
 	fprintf(w, "%d object(s) of %s written to %s, %d unchanged kept verbatim\n", len(d.Files), d.Module, dir, verbatim)
+	if p := d.Portable; p != nil {
+		printPortable(w, p)
+	}
+}
+
+// printPortable prints what a portable dump wrote as variables and found the environment
+// needs (schema dump --portable).
+func printPortable(w io.Writer, p *engine.PortableDump) {
+	if len(p.Variables) > 0 {
+		fprintf(w, "variables (vars of modhouse.yaml):\n")
+	}
+	for _, v := range p.Variables {
+		if v.Required {
+			fprintf(w, "  %s: required, the server hides it (%s, %s)\n", v.Name, v.Object, v.Place)
+
+			continue
+		}
+		fprintf(w, "  %s: %q (%s, %s)\n", v.Name, v.Value, v.Object, v.Place)
+	}
+	if len(p.Dependencies) > 0 {
+		fprintf(w, "the environment must have:\n")
+	}
+	for _, dep := range p.Dependencies {
+		fprintf(w, "  %s %s (%s)\n", strings.ReplaceAll(dep.Kind, "_", " "), dep.Name, dep.Object)
+	}
+	for _, u := range p.Unclassified {
+		fprintf(w, "check by hand: %s (engine %s): it may name the environment where the dump does not look\n",
+			u.Object, u.Engine)
+	}
 }
 
 func printDiff(w io.Writer, rep *engine.DiffReport) {
@@ -271,6 +300,9 @@ func printDiff(w io.Writer, rep *engine.DiffReport) {
 	for _, f := range rep.Fires {
 		fprintf(w, "fires differently: %s fires on [%s] in source, on [%s] in target\n", f.View,
 			strings.Join(f.Source, ", "), strings.Join(f.Target, ", "))
+	}
+	for _, o := range rep.Unverified {
+		fprintf(w, "matching except values one server hides (not compared): %s\n", o)
 	}
 	fprintf(w, "%d matching, %d only in source, %d only in target, %d different, %d firing differently\n",
 		rep.Matching, len(rep.OnlySource), len(rep.OnlyTarget), len(rep.Different), len(rep.Fires))

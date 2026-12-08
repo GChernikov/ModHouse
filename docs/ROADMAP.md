@@ -2001,6 +2001,71 @@ what consumers need; both depend on the contract the consumer declares).
     so the page cannot disagree with what actually runs.
   - **Cluster and non-cluster mode:** what differs in each.
 
+### v0.1 parametrisation — placeholders by their place, a portable dump (before the v0.1.0 release)
+
+- **Decided 2026-12-06** (after a research with experiments on 25.5, 26.3, 26.10 and
+  26.11, and review rounds): `schema refresh` put placeholders back by matching the
+  values of the test server with the DDL (`ddl.Template`, `ddl.TemplateAll`); equal,
+  empty, normalised or hidden values made it pick a wrong place without an error. Now a
+  placeholder has a **place** — the value of a named setting, the TTL of a table, an
+  argument of an engine that names a resource of the environment, a key of a dictionary
+  `SOURCE`, the database variable — and nowhere else; refresh writes it back by its
+  place, whatever the values. One branch `params`, a pull request per step into it, and
+  the branch into `main` at the end, compared with `main` and the branch of PR #16 (the
+  matrix of cases, the size of the code, the promises):
+  - **1a. The contract** ✅: `sqlfile.Places` / `Misplaced` on the tokens; rule
+    `placeholder_place` (error; a module with `schema/`; schema files and both sections
+    of migrations; data and access statements not limited); `schema refresh` refuses a
+    misplaced placeholder before anything is installed (`UnmodeledError`); the places
+    checked against `EXPLAIN AST` and `system.table_engines.syntax` on every version;
+    the docs (MODULE_FORMAT "Where a placeholder may stand", the playbook "Values of the
+    environment", "If schema refresh refuses").
+  - **1b. Refresh by place** ✅: the history keeps per object and place the last statement
+    that wrote it (`CREATE`, `MODIFY` / `RESET SETTING`, `MODIFY` / `REMOVE TTL`); the
+    DDL of the server gets the text of that statement at each place, the lock keeps
+    `'[HIDDEN]'` where the server hides a value; `ddl.Template` and `ddl.TemplateAll`
+    removed, and rule `alter_of_templated_object` with them (`placeholder_place` refuses
+    a placeholder of a `CREATE … AS`, a `REPLACE TABLE` or an `ATTACH`); an object a
+    migration changed is never kept as unchanged; the matrix of the research and of the
+    review (`TestRefreshParams`, 33 cases) in the CI on every environment: each case
+    right or refused, none silently wrong.
+  - **2. A portable dump** ✅ (opt in, `schema dump --portable`: the takeover keeps the
+    names of its own variables): `schema dump` puts the recognised secrets (`'[HIDDEN]'` of
+    the server and the arguments of the list) and addresses into variables named after
+    the object and the place, lists the dependencies of the environment from the
+    catalog and the objects it could not classify; refresh never invents a variable.
+  - **After the review of PR #19** (2026-12-06): an object a migration touched is always
+    written from its history (the comparison with the lock decided nothing any more);
+    copies inherit placeholders through chains and `REPLACE TABLE … AS`, a copy of an
+    unknown source is refused; a placeholder of `schema/` that migrations replayed from a
+    base without a lock write otherwise is refused; secrets of a URL never reach the
+    formatter (second review: markers), and a URL in the lock is its placeholder; a portable
+    dump makes every URL a required variable and refuses a value hidden at no place;
+    `true`/`false` are values of a setting. The corpus checks that a refresh is
+    deterministic (the same refresh twice, byte for byte) instead of equal to the plain
+    dump; the matrix checks that a second refresh keeps every file.
+  - **Second review of PR #19** (2026-12-07): no URL at a place reaches the formatter
+    (a marker derived from its value, the literal put back after; no regex), the password
+    of its userinfo hidden, its query compared (two datasets differ); a `${` the server
+    shows is not a placeholder in a portable dump. A placeholder of a file of `schema/`
+    that the scratch install did not run as it is (a base without `schema.lock`, a file
+    edited after the base) must be in the file refresh writes, whatever wrote it (a
+    copy, the server): otherwise refused (`provenance.lost`, which replaces the check of
+    full CREATEs only). The matrix runs every case also as a takeover, and again with
+    other values (the same bytes, or the same refusal). A new migration that changes an
+    object of another database is refused (the history follows names). A diff shows
+    the query of a URL as a tag; an error about a lock entry hides the values of the
+    variables; `diff` lists objects equal only through a hidden value (`unverified`).
+    Left for later: a URL in a table function inside a query still reaches the
+    formatter, and a plain dump on 25.x keeps a token of a URL query in its files and
+    lock, as on `main`.
+  - **Compared** (2026-12-06, [PARAMETRISATION_COMPARISON.md](research/PARAMETRISATION_COMPARISON.md)):
+    of the 33 cases of `TestRefreshParams`, 13 are silently wrong on `main`, 9 on PR #16,
+    none on the branch; four placeholders `main` handles in a column, a comment or a query
+    are refused.
+  - Not now: placeholders in the query of a view, the `REFRESH` of an RMV (a candidate:
+    one clause like the TTL), arguments `key = value` of an engine.
+
 ### v0.2 — after the switch
 
 - **Moved from the spec and the guides** (stage S, 2026-11-28: the spec describes only
