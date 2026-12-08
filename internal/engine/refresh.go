@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -308,7 +309,7 @@ func (e *Engine) schemaPlaces(head, bp *Project, name string) []string {
 	if bp != nil {
 		for _, f := range installedSchema(head, bp, name) {
 			if !slices.ContainsFunc(files, func(h *File) bool {
-				return h.Path == f.Path && string(h.Content) == string(f.Content)
+				return h.Path == f.Path && bytes.Equal(h.Content, f.Content)
 			}) {
 				out = append(out, e.misplaced([]*File{f})...)
 			}

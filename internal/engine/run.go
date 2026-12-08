@@ -131,7 +131,9 @@ func (r *run) prepare(f *File) (string, error) {
 		return "", fmt.Errorf("%s: %w", f.Path, err)
 	}
 	if r.ro.checkSource {
-		if err := sqlfile.CheckRefreshExpansion(string(f.Content), sql); err != nil {
+		databaseVar := r.e.opts.dump.DatabaseVar
+		database, _ := r.e.lookup()(databaseVar)
+		if err := sqlfile.CheckRefreshExpansion(string(f.Content), sql, databaseVar, database); err != nil {
 			return "", &UnmodeledError{Problems: []string{f.Path + ": " + err.Error()}}
 		}
 	}

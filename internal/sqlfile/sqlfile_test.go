@@ -540,6 +540,11 @@ func TestCheckRefreshExpansion(t *testing.T) {
 		{"quoted string", "SELECT '${N}'", "a'; DROP TABLE t; --", false},
 		{"data expression", "SELECT ${N}", "1 + 2", false},
 		{"extra statement", "SELECT ${N}", "1; DROP TABLE t", true},
+		{"rename target", "RENAME TABLE t TO ${N}", "other", true},
+		{"extra alter command", "ALTER TABLE t MODIFY TTL ${N}", "d + INTERVAL 1 DAY, ADD COLUMN x UInt8", true},
+		{"ttl expression", "ALTER TABLE t MODIFY TTL d + INTERVAL ${N} DAY", "1", false},
+		{"database qualifier", "ALTER TABLE ${N}.t MODIFY SETTING a = 1", "scratch", false},
+		{"data target", "INSERT INTO ${N} VALUES (1)", "other", false},
 		{"new statement kind", "${N}", "DROP TABLE t", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -547,7 +552,7 @@ func TestCheckRefreshExpansion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = CheckRefreshExpansion(tc.raw, expanded)
+			err = CheckRefreshExpansion(tc.raw, expanded, "N", tc.value)
 			if (err != nil) != tc.wantError {
 				t.Fatalf("got %v, want error %v", err, tc.wantError)
 			}

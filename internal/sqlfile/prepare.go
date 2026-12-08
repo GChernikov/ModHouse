@@ -43,16 +43,20 @@ func Prepare(raw string, lookup envsub.Lookup) (string, error) {
 	return src, nil
 }
 
+const codeExpansionRefused = "refresh_refused"
+
 var (
-	errExpansionStatements = errcode.New("refresh_refused", "variable substitution changes the number of Up statements")
-	errExpansionKind       = errcode.New("refresh_refused", "variable substitution changes the statement kind")
-	errExpansionPlaces     = errcode.New("refresh_refused", "variable substitution changes DDL parameter addresses")
+	errExpansionStatements = errcode.New(codeExpansionRefused, "variable substitution changes the number of Up statements")
+	errExpansionKind       = errcode.New(codeExpansionRefused, "variable substitution changes the statement kind")
+	errExpansionPlaces     = errcode.New(codeExpansionRefused, "variable substitution changes DDL parameter addresses")
+	errExpansionDDL        = errcode.New(codeExpansionRefused, "variable substitution changes DDL targets or commands")
 )
 
 // CheckRefreshExpansion ensures that lexical history sees the same statement
-// boundaries and parameterizable addresses as the SQL actually executed.
-// It does not compare values or require data expressions to be identical.
-func CheckRefreshExpansion(raw, expanded string) error {
+// boundaries, DDL targets, commands and parameterizable addresses as the SQL
+// actually executed. The configured database variable may name the scratch
+// database. This is a lexical guard, not semantic comparison of data expressions.
+func CheckRefreshExpansion(raw, expanded, databaseVar, database string) error {
 	if raw == expanded {
 		return nil
 	}
@@ -67,6 +71,9 @@ func CheckRefreshExpansion(raw, expanded string) error {
 		if s.Keyword(0) != after[i].Keyword(0) {
 			return fmt.Errorf("line %d: %w", s.Line, errExpansionKind)
 		}
+		if !sameDDLShape(s, after[i], databaseVar, database) {
+			return fmt.Errorf("line %d: %w", s.Line, errExpansionDDL)
+		}
 		if !slices.EqualFunc(Places(s), Places(after[i]), func(a, b Place) bool {
 			return a.Address == b.Address
 		}) {
@@ -74,6 +81,26 @@ func CheckRefreshExpansion(raw, expanded string) error {
 		}
 	}
 	return nil
+}
+
+// sameDDLShape checks the DDL operations that History follows, not DML targets.
+func sameDDLShape(a, b Statement, databaseVar, database string) bool {
+	switch a.Keyword(0) {
+	case kwCreate, kwDrop, kwAttach, kwDetach, kwRename, kwExchange, kwReplace, kwAlter:
+	default:
+		return true
+	}
+	if !slices.EqualFunc(Changes(a), Changes(b), func(x, y Name) bool {
+		if databaseVar != "" && x.Database == "${"+databaseVar+"}" {
+			x.Database = database
+		}
+		return x == y
+	}) {
+		return false
+	}
+	return slices.EqualFunc(Commands(a), Commands(b), func(x, y [2]int) bool {
+		return a.Keyword(x[0]) == b.Keyword(y[0]) && a.Keyword(x[0]+1) == b.Keyword(y[0]+1)
+	})
 }
 
 // HasDown reports whether the file has a Down section with at least one
