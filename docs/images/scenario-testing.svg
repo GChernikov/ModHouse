@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 440" width="350" height="440" role="img" aria-labelledby="t d">
+  <title id="t">Scenario testing on real ClickHouse</title>
+  <desc id="d">Three purchase fixtures are inserted into orders, which feed a materialized view and daily revenue. A query aggregates daily totals; the expected and actual results both show 11.00 USD on June 1 and 12.00 USD on June 2.</desc>
+  <style>
+    text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Arial, sans-serif; fill: #141c37; }
+    .h { font-size: 14px; font-weight: 700; }
+    .s { font-size: 12px; fill: #566987; }
+    .v { font-size: 13px; }
+    .box { fill: #fff; stroke: #cbd6e7; stroke-width: 1.2; }
+    .edge { fill: none; stroke: #647ba7; stroke-width: 1.6; }
+    .ok { fill: #17653e; font-weight: 600; }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#647ba7"/></marker></defs>
+  <rect width="350" height="440" rx="12" fill="#f5f8fd"/>
+  <rect class="box" x="12" y="12" width="326" height="128" rx="9"/>
+  <text class="h" x="24" y="34">Order fixtures</text>
+  <g class="s"><text x="24" y="54">Purchased at (UTC)</text><text x="170" y="54">Product</text><text x="326" y="54" text-anchor="end">USD</text></g>
+  <g stroke="#e2e8f0"><path d="M24 61H326 M24 85H326 M24 109H326"/></g>
+  <g class="v">
+    <text x="24" y="77">Jun 1, 09:15</text><text x="170" y="77">Notebook</text><text x="326" y="77" text-anchor="end">8.50</text>
+    <text x="24" y="101">Jun 1, 16:40</text><text x="170" y="101">Pen</text><text x="326" y="101" text-anchor="end">2.50</text>
+    <text x="24" y="125">Jun 2, 11:05</text><text x="170" y="125">Mug</text><text x="326" y="125" text-anchor="end">12.00</text>
+  </g>
+  <path class="edge" d="M175 140V162" marker-end="url(#a)"/>
+  <rect x="12" y="166" width="326" height="112" rx="9" fill="#fff6d6" stroke="#f0cc5a"/>
+  <text class="h" x="175" y="186" text-anchor="middle">Real ClickHouse</text>
+  <g class="box"><rect x="23" y="200" width="78" height="40" rx="6"/><rect x="121" y="200" width="108" height="40" rx="6"/><rect x="249" y="200" width="78" height="40" rx="6"/></g>
+  <g class="s" text-anchor="middle"><text x="62" y="224">Orders</text><text x="175" y="216">Materialized</text><text x="175" y="230">view</text><text x="288" y="216">Daily</text><text x="288" y="230">revenue</text></g>
+  <path class="edge" d="M101 220H118 M229 220H246" marker-end="url(#a)"/>
+  <text class="s" x="175" y="262" text-anchor="middle">Query daily totals</text>
+  <path class="edge" d="M175 278V302" marker-end="url(#a)"/>
+  <rect x="12" y="306" width="151" height="118" rx="9" fill="#ebf9ee" stroke="#b7dfc0"/>
+  <rect x="187" y="306" width="151" height="118" rx="9" fill="#ebf9ee" stroke="#b7dfc0"/>
+  <g text-anchor="middle"><text class="h" x="87.5" y="328">Expected</text><text class="s" x="87.5" y="346">Test assertion</text><text class="h" x="262.5" y="328">Actual</text><text class="s" x="262.5" y="346">Query result</text><text class="h ok" x="175" y="376">=</text></g>
+  <g class="v"><text x="23" y="374">Jun 1: $11.00</text><text x="23" y="397">Jun 2: $12.00</text><text x="198" y="374">Jun 1: $11.00</text><text x="198" y="397">Jun 2: $12.00</text></g>
+</svg>

@@ -115,9 +115,18 @@ modhouse install
 
 `install` checks the project errors, runs a preflight when it has something to apply
 (topology, grants, macros, the objects of other databases a module needs), takes the
-lock (two deployments of one database run one at a time), applies the pending migrations
-in order, and verifies the objects afterwards. A deployment that has nothing to apply
-only verifies. It runs neither the rules nor the tests: the version it deploys was
+deployment lock by default, and chooses the path for each module:
+
+- A fresh installation creates the objects from `schema/` in dependency order, activates
+  data flows last, and records the migrations as applied without running them.
+  This avoids replaying historical statements that may no longer be compatible
+  with newer ClickHouse releases.
+- An existing managed module gets its pending migrations, executed in order.
+
+Afterwards it verifies the deployed objects. A deployment that has nothing to apply
+only verifies. See [Concepts](../CONCEPTS.md#two-paths-one-schema) for the schema
+equivalence check performed before deployment and [Lock](CONFIGURATION.md#lock)
+for the deployment locking behavior. It runs neither the rules nor the tests: the version it deploys was
 checked by the CI of its pull request, so a deployment of a commit that skipped that CI
 skips the checks too. It does not make a migration safe or atomic: a migration that
 locks a table or loses data on a live database does so under `install` as well. An environment that
