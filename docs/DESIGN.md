@@ -574,9 +574,10 @@ placeholder):
   silently when values were equal (research of 2026-12, 16 of 32 cases). **Refused**
   (the object, the file and the line of the statement): a placeholder in a definition
   that is no full `CREATE` (`CREATE … AS`, `REPLACE TABLE`, `ATTACH`); a copy (`CREATE
-  … AS`, `REPLACE TABLE … AS`) of an object with known placeholders, also through a chain of
-  copies, while inherited bindings remain (an explicit engine on `CREATE … AS` inherits no
-  storage places; literal overrides and resets may clear all inherited bindings); a
+  … AS`, `REPLACE TABLE … AS`) with remaining inherited bindings outside the supported
+  `CREATE TABLE … AS` settings and TTL (also through a chain of copies). The supported
+  places are restored by address, like a full definition; an explicit engine on `CREATE … AS`
+  inherits no storage places, and literal overrides and resets may clear inherited bindings; a
   placeholder of a file in `schema/` that the written file does not hold, when the
   scratch install did not run that file as it is (a base without `schema.lock` after a
   takeover, a file edited after the base): checked on the written file whatever wrote it
