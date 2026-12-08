@@ -149,6 +149,7 @@ h2 {font-size:24px}
 .check-icon {width:25px;height:25px}
 }
 .hero .lead {font-size:22px;line-height:1.42;font-weight:500;letter-spacing:-.18px;margin-bottom:19px;color:var(--ink);max-width:42ch}
+.hero p:not(.lead):not(.meta) {font-size:16px;line-height:1.55}
 .demo {padding:18px 4px 0 18px}
 .code-grid {align-items:center}
 .migration-stack {position:relative;isolation:isolate;min-width:0}
