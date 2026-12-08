@@ -23,7 +23,7 @@ type Graph struct {
 type Object struct {
 	Name   string
 	Engine string
-	// Create is create_table_query (read settings pinned); Select its as_select.
+	// Create is create_table_query (read settings pinned, implicit indexes removed); Select its as_select.
 	Create, Select string
 	// Params are the parameters of a parameterised view, name to type
 	// (system.tables.parameterized_view_parameters).
@@ -87,17 +87,6 @@ func (o *Object) Unconfirmed() []string {
 	return slices.Compact(out)
 }
 
-// Confirm copies what the server confirmed about the objects of from (a graph of the
-// same database read before, then probed) to the objects of g.
-func (g *Graph) Confirm(from *Graph) {
-	for name, o := range g.Objects {
-		if f := from.Objects[name]; f != nil {
-			o.confirm(slices.Collect(maps.Keys(f.Confirmed))...)
-			o.Described, o.TableFunctions = f.Described, f.TableFunctions
-		}
-	}
-}
-
 // RefFiresOn is the reference of a materialized view to the table it fires on.
 const RefFiresOn sqlfile.RefKind = "fires_on"
 
@@ -154,6 +143,17 @@ func (o *Object) refers(name string) bool {
 // Names returns the names of the objects, sorted.
 func (g *Graph) Names() []string { return slices.Sorted(maps.Keys(g.Objects)) }
 
+// Tables projects the same catalog as Tables(ctx, conn) from a graph already read
+// from that database: names in order, engines, and parameterized view flags.
+func (g *Graph) Tables() []Table {
+	out := make([]Table, 0, len(g.Objects))
+	for _, name := range g.Names() {
+		o := g.Objects[name]
+		out = append(out, Table{Name: name, Engine: o.Engine, Parameterized: len(o.Params) > 0})
+	}
+	return out
+}
+
 // ReadGraph reads the objects of the current database and scans their DDL. Temporary
 // tables and .inner tables are skipped.
 func ReadGraph(ctx context.Context, c Conn) (*Graph, error) {
@@ -198,6 +198,7 @@ ORDER BY name`)
 			}
 			o.Params[p] = types[i]
 		}
+		o.Create = dropImplicitIndexes(o.Create)
 		g.Objects[o.Name] = o
 		dependents[o.Name] = deps
 	}

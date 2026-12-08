@@ -90,14 +90,20 @@ func (r *DiffReport) compare(ctx context.Context, k *ddl.Canonicalizer, name, so
 // tables each view of both fires on; the state tables and .inner tables are excluded
 // (docs/spec/CLI.md, "diff").
 func Diff(ctx context.Context, source, target *sql.DB) (*DiffReport, error) {
-	tables := DefaultStateTables()
-	src, err := canonicalDDL(ctx, source, source, tables)
+	src, err := canonicalDDL(ctx, source, source, DefaultStateTables())
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
+
+	return diffFrom(ctx, source, target, src)
+}
+
+// diffFrom compares against an already collected canonical source schema. Refresh
+// uses the same snapshot to prove both the generated files and the lock entries.
+func diffFrom(ctx context.Context, source, target *sql.DB, src map[string]string) (*DiffReport, error) {
 	// Same and LineDiff need only the formatting server: the DDL is canonical already.
 	k := &ddl.Canonicalizer{Conn: source}
-	tgt, err := canonicalDDL(ctx, target, source, tables)
+	tgt, err := canonicalDDL(ctx, target, source, DefaultStateTables())
 	if err != nil {
 		return nil, fmt.Errorf("target: %w", err)
 	}
@@ -170,21 +176,18 @@ func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables) (m
 	if err != nil {
 		return nil, err
 	}
-	tables, err := ddl.Tables(ctx, db)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]string, len(tables))
-	for _, t := range tables {
-		if st.Has(t.Name) {
+
+	out := make(map[string]string, len(k.Objects))
+	for _, name := range slices.Sorted(maps.Keys(k.Objects)) {
+		if st.Has(name) {
 			continue
 		}
-		raw, err := ddl.ShowCreate(ctx, db, t.Name)
+		raw, err := ddl.ShowCreate(ctx, db, name)
 		if err != nil {
 			return nil, err
 		}
-		if out[t.Name], err = k.Canonical(ctx, raw); err != nil {
-			return nil, fmt.Errorf("%s: %w", t.Name, err)
+		if out[name], err = k.Canonical(ctx, raw); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 	}
 

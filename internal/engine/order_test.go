@@ -1,13 +1,18 @@
 package engine
 
 import (
+	"cmp"
+	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // orderFS is a project of two modules with schema.lock: core reads a Kafka topic into
@@ -226,5 +231,187 @@ func TestLevels(t *testing.T) {
 		if got := levels(tc.objs); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// A newly ready higher-priority node must precede an already ready lower-priority
+// node; external dependencies and duplicate edges do not affect readiness.
+func TestTopoReadyPriority(t *testing.T) {
+	nodes := []*object{
+		{name: "z"},
+		{name: "a", after: []string{"b", "b", "outside"}},
+		{name: "b"},
+		{name: "c", after: []string{"a"}},
+	}
+	got, err := topo(nodes, func(a, b *object) int { return cmp.Compare(a.name, b.name) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"b", "a", "c", "z"}; !slices.Equal(names(got), want) {
+		t.Fatalf("order %v, want %v", names(got), want)
+	}
+}
+
+// A cycle reports all blocked objects, including descendants, but no ready object.
+func TestTopoBlocked(t *testing.T) {
+	nodes := []*object{
+		{module: "m", name: "a", after: []string{"b"}},
+		{module: "m", name: "b", after: []string{"a"}},
+		{module: "m", name: "c", after: []string{"a"}},
+		{module: "m", name: "z"},
+	}
+	_, err := topo(nodes, func(a, b *object) int { return cmp.Compare(a.name, b.name) })
+	if err == nil || !strings.HasSuffix(err.Error(), "m/a, m/b, m/c") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func BenchmarkTopo(b *testing.B) {
+	for _, n := range []int{100, 1000, 10000} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			nodes := make([]*object, n)
+			for i := range nodes {
+				o := &object{name: fmt.Sprintf("t%06d", n-i)}
+				if i > 0 {
+					o.after = []string{nodes[i-1].name}
+				}
+				nodes[i] = o
+			}
+			b.ResetTimer()
+			for range b.N {
+				if _, err := topo(nodes, func(a, b *object) int { return cmp.Compare(a.name, b.name) }); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// Closure traverses reverse edges, handles cycles and multiple seeds, and does
+// not cross the boundary of the selected modules.
+func TestDependentClosure(t *testing.T) {
+	nodes := map[string]*object{
+		"a": {name: "a", after: []string{"c"}},
+		"b": {name: "b", after: []string{"a"}},
+		"c": {name: "c", after: []string{"b", "x"}},
+		"d": {name: "d", after: []string{"c"}},
+		"x": {name: "x", after: []string{"outside"}},
+		"z": {name: "z", after: []string{"x"}},
+	}
+	want := map[string]int{"a": 1, "x": 1, "b": 2, "c": 2, "d": 3, "z": 2}
+	if got := dependentClosure(nodes, nil, []string{"a", "x", "a", "outside"}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("closure %+v, want %+v", got, want)
+	}
+	selected := map[string]bool{"a": true, "b": true, "c": true, "d": true, "z": true}
+	want = map[string]int{"a": 1, "b": 2, "c": 3, "d": 4}
+	if got := dependentClosure(nodes, selected, []string{"a", "x"}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("selected closure %+v, want %+v", got, want)
+	}
+}
+
+func TestSkipReasonShortestPath(t *testing.T) {
+	nodes := map[string]*object{
+		"a": {name: "a", tags: []string{"external"}},
+		"b": {name: "b", tags: []string{"external"}},
+		"c": {name: "c", after: []string{"a", "b"}},
+		"d": {name: "d", after: []string{"c", "b"}},
+	}
+	r := &run{ro: newRunOptions([]RunOption{SkipTags("external")})}
+	r.skip(&objectSet{byName: nodes})
+	for n, want := range map[string]string{
+		"a": "tag external", "b": "tag external",
+		"c": "references skipped a", "d": "references skipped b",
+	} {
+		if got := nodes[n].skipped; got != want {
+			t.Errorf("%s: %q, want %q", n, got, want)
+		}
+	}
+}
+
+// Dump selection uses declarations and migration ownership, not the install
+// plan. In particular, a declared object wins over recorded migration ownership.
+func TestDumpSelectionWithoutInstallGraph(t *testing.T) {
+	r := orderRun(t, orderFS())
+	tables := []ddl.Table{{Name: "raw"}, {Name: "agg"}, {Name: "new_core"}, {Name: "new_reports"}, {Name: "unowned"}}
+	recorded := map[string]string{"raw": "reports", "new_core": "core", "new_reports": "reports"}
+	owners := r.e.dumpOwners(r.p, recorded)
+	if owners["raw"] != "core" || owners["agg"] != "reports" || recorded["raw"] != "reports" {
+		t.Fatalf("resolved owners %+v, recorded %+v", owners, recorded)
+	}
+	got, err := dumpObjects(r.p.Module("core"), tables, owners, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"raw": true, "new_core": true, "unowned": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("selection %+v, want %+v", got, want)
+	}
+	got, err = dumpObjects(r.p.Module("core"), tables, owners, []string{"new_*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = map[string]bool{"raw": false, "new_core": true, "unowned": false}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("pattern selection %+v, want %+v", got, want)
+	}
+}
+
+// A partial refresh must use the full executed plan, including the tail of
+// dependency modules, rather than re-planning only the refreshed locks.
+func TestProofDropsFromExecutedPlan(t *testing.T) {
+	plan := &Plan{
+		Modules: []*ModulePlan{
+			{Name: "core", Schema: []*FilePlan{{Module: "core", Object: "raw"}}},
+			{Name: "reports", Schema: []*FilePlan{{Module: "reports", Object: "agg"}}},
+		},
+		Tail: &TailPlan{Objects: []*FilePlan{
+			{Module: "core", Object: "initiator"},
+			{Module: "reports", Object: "a_view"},
+		}},
+	}
+	lock := &SchemaLock{Objects: map[string]project.LockObject{
+		"agg":    {Kind: "table"},
+		"a_view": {Kind: "view", After: map[string]string{"initiator": "ref", "agg": "ref"}},
+	}}
+	dumps := []*Dump{{Module: "reports", Lock: lock}}
+	got, err := proofDrops(plan, dumps)
+	want := []ddl.Dropped{{Name: "a_view", Kind: "view"}, {Name: "agg", Kind: "table"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("drops %v, want %v: %v", got, want, err)
+	}
+	// The dependency is not refreshed, but an incorrect order still fails.
+	slices.Reverse(plan.Tail.Objects)
+	if _, err := proofDrops(plan, dumps); err == nil {
+		t.Fatal("backward dependency into an unrefreshed module")
+	}
+	plan.Tail.Objects = plan.Tail.Objects[1:]
+	if _, err := proofDrops(plan, dumps); err == nil {
+		t.Fatal("refreshed object missing from the executed plan")
+	}
+}
+
+// Preflight and history see the same executed plan: skipped files and recorded
+// migrations are absent; source text is retained only for history.
+func TestPlanHistory(t *testing.T) {
+	p := &Plan{Modules: []*ModulePlan{
+		{Name: "a", Schema: []*FilePlan{
+			{Module: "a", Path: "a.sql", Source: "raw a", SQL: "expanded a"},
+			{Module: "a", Path: "skip.sql", Skipped: true},
+		}, Migrations: []*MigrationPlan{{Path: "record.sql", Step: StepRecord}}},
+		{Name: "b", Migrations: []*MigrationPlan{{Path: "b.sql", Step: StepExecute, Source: "raw b", SQL: "expanded b"}}},
+	}, Tail: &TailPlan{Objects: []*FilePlan{{Module: "a", Path: "tail.sql", Source: "raw tail", SQL: "expanded tail"}}}}
+	history := []sqlfile.Script{{Path: "base.sql"}}
+	p.appendHistory(&history)
+	want := []sqlfile.Script{
+		{Path: "base.sql"},
+		{Module: "a", Path: "a.sql", Raw: "raw a", Schema: true},
+		{Module: "b", Path: "b.sql", Raw: "raw b"},
+		{Module: "a", Path: "tail.sql", Raw: "raw tail", Schema: true},
+	}
+	if !reflect.DeepEqual(history, want) {
+		t.Fatalf("history %+v, want %+v", history, want)
+	}
+	if got := p.scripts(); !reflect.DeepEqual(got, []script{{"expanded a", sqlfile.Up}, {"expanded b", sqlfile.Up}, {"expanded tail", sqlfile.Up}}) {
+		t.Fatalf("preflight %+v", got)
 	}
 }

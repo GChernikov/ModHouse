@@ -700,11 +700,10 @@ func TestBind(t *testing.T) {
 		be.Address != "ttl" {
 		t.Errorf("a place the DDL does not show: %v", err)
 	}
-	marked, markers := markPlaceholders("CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d " +
-		"TTL d + INTERVAL ${N} DAY SETTINGS s = 'modhouse_placeholder_0', p = '${P}x'")
-	if strings.Contains(marked, "${") || len(markers) != 2 || unmark(marked, markers) != "CREATE TABLE t (d Date) "+
-		"ENGINE = MergeTree ORDER BY d TTL d + INTERVAL ${N} DAY SETTINGS s = 'modhouse_placeholder_0', p = '${P}x'" {
-		t.Errorf("markers %s %v", marked, markers)
+	ttl := "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d TTL d + toIntervalDay(300)"
+	wantTTL := "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d TTL d + INTERVAL ${N} DAY"
+	if got, err := Bind(ttl, map[string]string{"ttl": "d + INTERVAL ${N} DAY"}, true); err != nil || got != wantTTL {
+		t.Errorf("lock TTL: %q, want %q: %v", got, wantTTL, err)
 	}
 }
 
@@ -830,5 +829,23 @@ func TestHiddenOnly(t *testing.T) {
 		if got := HiddenOnly(a, b); got != want {
 			t.Errorf("HiddenOnly(%s) = %v, want %v", b, got, want)
 		}
+	}
+}
+
+// A graph already has every field needed by the dump catalog and canonicalizer.
+func TestGraphCatalog(t *testing.T) {
+	g := &Graph{Database: "scratch", Objects: map[string]*Object{
+		"z": {Name: "z", Engine: "View", Params: map[string]string{"id": "UInt64"}},
+		"a": {Name: "a", Engine: "MergeTree"},
+	}}
+	tables := g.Tables()
+	want := []Table{{Name: "a", Engine: "MergeTree"}, {Name: "z", Engine: "View", Parameterized: true}}
+	if !slices.Equal(tables, want) {
+		t.Fatalf("tables: %+v, want %+v", tables, want)
+	}
+	k := CanonicalizerForTables(nil, g.Database, tables)
+	if k.DB != "scratch" || !maps.Equal(k.Objects, map[string]bool{"a": true, "z": true}) ||
+		!maps.Equal(k.Parameterized, map[string]bool{"z": true}) {
+		t.Fatalf("canonicalizer: %+v", k)
 	}
 }

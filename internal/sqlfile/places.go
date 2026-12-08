@@ -99,37 +99,15 @@ func Places(st Statement) []Place {
 	return out
 }
 
-// tableClauses are the words that start a clause of a CREATE TABLE after its columns.
-var tableClauses = map[string]bool{
-	"ENGINE": true, "PARTITION": true, "PRIMARY": true, "ORDER": true, "SAMPLE": true, "TTL": true,
-	"SETTINGS": true, "COMMENT": true, "AS": true, "EMPTY": true,
-}
-
-// tablePlaces returns the places of the clauses of a CREATE TABLE after the name, which
-// ends at byte after: the arguments of ENGINE, the TTL, the entries of SETTINGS. A
-// clause ends where the next one starts; AS ends them (a query or another table follows,
-// whose SETTINGS are not those of the table).
+// tablePlaces selects the parameterizable values from shared storage clauses.
 func tablePlaces(st Statement, after int) []Place {
-	var starts []int
-	for i, t := range topLevel(st.Tokens) {
-		if t.Off < after || t.Kind != Word || !tableClauses[strings.ToUpper(t.Text)] {
-			continue
-		}
-		starts = append(starts, i)
-		if t.Is("AS") {
-			break
-		}
-	}
 	var out []Place
-	for n, k := range starts {
-		end := len(st.Tokens)
-		if n+1 < len(starts) {
-			end = starts[n+1]
-		}
-		switch strings.ToUpper(st.Tokens[k].Text) {
+	for _, r := range storageClauses(st, after) {
+		k, end := r[0], r[1]
+		switch st.Keyword(k) {
 		case "ENGINE":
 			out = append(out, enginePlaces(st.Tokens, k+1, end)...)
-		case "TTL":
+		case kwTTL:
 			if k+1 < end {
 				out = append(out, Place{Address: "ttl", Off: st.Tokens[k+1].Off, End: st.Tokens[end-1].End})
 			}
@@ -137,17 +115,14 @@ func tablePlaces(st Statement, after int) []Place {
 			out = append(out, settingPlaces(st.Tokens, k+1, end)...)
 		}
 	}
-
 	return out
 }
 
 // enginePlaces returns the places among the arguments of `[=] Name(args)` in
 // toks[from:to] (EngineArgs).
 func enginePlaces(toks []Token, from, to int) []Place {
-	if from < to && toks[from].Is("=") {
-		from++
-	}
-	if from+1 >= to || !toks[from].IsName() || !toks[from+1].Is("(") {
+	from, ok := engineHead(toks, from, to)
+	if !ok || from+1 >= to || !toks[from+1].Is("(") {
 		return nil
 	}
 	positions := EngineArgs(toks[from].Value)
@@ -184,42 +159,59 @@ func settingPlaces(toks []Token, from, to int) []Place {
 	return out
 }
 
-// sourcePlaces returns the keys of SOURCE(TYPE(key value …)) of a CREATE DICTIONARY after
-// the name (sourceKeys) whose value is one literal or one placeholder; a key whose value
-// is a list (headers(…)) is none.
-func sourcePlaces(st Statement, after int) []Place {
+// sourceSpec reads the type and top-level scalar entries of a dictionary SOURCE.
+// Nested calls (such as HTTP HEADERS) are not promoted to source keys.
+func sourceSpec(st Statement, after int) (string, [][3]int) {
 	toks := st.Tokens
 	for k, t := range topLevel(toks) {
-		if t.Off < after || !t.Is("SOURCE") || k+3 >= len(toks) || !toks[k+1].Is("(") ||
-			!toks[k+2].IsName() || !toks[k+3].Is("(") {
+		if t.Off < after || !t.Is("SOURCE") || k+2 >= len(toks) ||
+			!toks[k+1].Is("(") || !toks[k+2].IsName() {
 			continue
 		}
-		var out []Place
-		closing := closingParen(toks, k+3)
-		for i := k + 4; i < closing; {
-			key := toks[i]
-			switch {
-			case !key.IsName() || i+1 >= closing:
-				i++
-			case toks[i+1].Is("("):
-				i = closingParen(toks, i+1) + 1
-			default:
-				n := 1
-				if _, p := PlaceholderAt(toks, i+1); p > 0 {
-					n = p
-				}
-				name := strings.ToLower(key.Value)
-				if off, end, ok := valueRange(toks, i+1, i+1+n); ok && sourceKeys[name] {
-					out = append(out, Place{Address: "source." + name, Off: off, End: end})
-				}
-				i += 1 + n
-			}
+		typ := strings.ToUpper(toks[k+2].Value)
+		if k+3 >= len(toks) || !toks[k+3].Is("(") {
+			return typ, nil
 		}
-
-		return out
+		return typ, sourceFields(toks, k+3)
 	}
+	return "", nil
+}
 
-	return nil
+// sourceFields returns the scalar key and value ranges within SOURCE's inner call.
+func sourceFields(toks []Token, open int) [][3]int {
+	var fields [][3]int
+	closing := closingParen(toks, open)
+	for i := open + 1; i < closing; {
+		switch {
+		case !toks[i].IsName() || i+1 >= closing:
+			i++
+		case toks[i+1].Is("("):
+			i = closingParen(toks, i+1) + 1
+		default:
+			n := 1
+			if _, p := PlaceholderAt(toks, i+1); p > 0 {
+				n = p
+			}
+			if i+1+n > closing {
+				return fields
+			}
+			fields = append(fields, [3]int{i, i + 1, i + 1 + n})
+			i += 1 + n
+		}
+	}
+	return fields
+}
+
+func sourcePlaces(st Statement, after int) []Place {
+	_, fields := sourceSpec(st, after)
+	var out []Place
+	for _, f := range fields {
+		name := strings.ToLower(st.Tokens[f[0]].Value)
+		if off, end, ok := valueRange(st.Tokens, f[1], f[2]); ok && sourceKeys[name] {
+			out = append(out, Place{Address: "source." + name, Off: off, End: end})
+		}
+	}
+	return out
 }
 
 // alterVerbs are the first words of the commands of an ALTER TABLE; a part between commas
@@ -267,7 +259,7 @@ func alterPlaces(st Statement) []Place {
 		switch st.Keyword(from + 1) {
 		case "SETTING":
 			out = append(out, settingPlaces(st.Tokens, from+2, to)...)
-		case "TTL":
+		case kwTTL:
 			out = append(out, Place{Address: "ttl", Off: st.Tokens[from+2].Off, End: st.Tokens[to-1].End})
 		}
 	}

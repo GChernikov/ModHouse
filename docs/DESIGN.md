@@ -508,8 +508,10 @@ placeholder):
   history (below) has the object as a schema file of the base created it, and no
   statement after it touched it; and its canonical DDL after the scratch install equals
   its `schema.lock` entry, the placeholders of the entry expanded with the values of the
-  refresh, formatted by this server. The file (placeholders, comments, formatting) and
-  the entry stay verbatim. An object a migration touched is always written from its
+  refresh, formatted by this server. The visible lock bindings must also match
+  the history lexically; the HEAD file of an untouched base definition must
+  retain the same bindings even when expanded values are equal. The file
+  (placeholders, comments, formatting) and entry then stay verbatim. An object a migration touched is always written from its
   history (decided 2026-12-06 after the review of PR #19): equal DDL cannot tell that
   nothing changed — equal values hide `${M}` or `300` written where `${N}` was, the
   server hides a password, a copy carries the values of its source. The cost: the first
@@ -522,7 +524,8 @@ placeholder):
   installed by the proof below: a file edited by hand without a migration fails refresh
   instead of surviving it.
 - **a changed object comes from its provenance** (H11): the scratch install runs with the
-  real values and records every script it executes, as written; a pass of the lexer
+  real values; its successful serial plans supply the original SQL of the scripts
+  actually executed, without a separate history recorder. A pass of the lexer
   over them (`sqlfile.History`) follows each object through `CREATE` (an `IF NOT EXISTS`
   of an existing object is skipped), `DROP` (of one name or several), `DETACH` (an
   `ATTACH` of the name alone brings the object back as it was), `RENAME`, `EXCHANGE`
@@ -545,13 +548,15 @@ placeholder):
   **The placeholders, by place** (decided 2026-12-06, replaces the alignment of H11a and
   M0a): the lexical pass also keeps, per object and place (the value of a named setting,
   the TTL, an argument of the engine, a key of the `SOURCE`; `sqlfile.Places`), the text
-  the statement that wrote it last wrote there: a `CREATE` writes every place, `MODIFY
+  of the binding and the location of its last writer (a literal clears the
+  binding): a `CREATE` writes every place, `MODIFY
   SETTING` and `MODIFY TTL` one, `RESET SETTING` and `REMOVE TTL` remove one, an `ALTER`
   of anything else writes none of them, an engine and a `SOURCE` have no `ALTER`. The
   text of each place with a placeholder replaces the value the server shows at that
   place, in the lock entry and in the file of an object dumped from the server
-  (`ddl.Bind`); the lock entry is then formatted by the server with a marker for each
-  placeholder (`ddl.LockEntry`) and keeps what canonical DDL masks as a whole (a password
+  (`ddl.Bind`); the lock entry retains the author’s text at those places without a
+  second formatting pass. Comparison expands variables and canonicalizes the resulting
+  SQL on the server. The lock keeps what canonical DDL masks as a whole (a password
   `'[HIDDEN]'`, so that comparing needs no secret; `'<path>'`); a URL, hidden in part,
   gets its placeholder and is compared in full. **No URL at a place reaches the
   formatter** (second review of PR #19): `format` and `explainAST` send a marker derived
@@ -570,12 +575,11 @@ placeholder):
   (the object, the file and the line of the statement): a placeholder in a definition
   that is no full `CREATE` (`CREATE … AS`, `REPLACE TABLE`, `ATTACH`); a copy (`CREATE
   … AS`, `REPLACE TABLE … AS`) of an object with placeholders, also through a chain of
-  copies, or of an object the history does not define (the copy has the values); a
+  copies, or of an unknown/external source; an attachment of unknown origin; a
   placeholder of a file in `schema/` that the written file does not hold, when the
   scratch install did not run that file as it is (a base without `schema.lock` after a
   takeover, a file edited after the base): checked on the written file whatever wrote it
-  (`provenance.lost`; second review of PR #19: a copy went round a check of full
-  `CREATE`s only); a place the history writes a
+  (`provenance.checkFileBindings`, shared by retained and regenerated files); a place the history writes a
   placeholder to that the DDL of the server does not show (another number of engine
   arguments); a `RENAME COLUMN` of a column the TTL with a placeholder names, unless a
   `MODIFY TTL` writes it again after; a file that would hold a value the server hides
@@ -588,11 +592,19 @@ placeholder):
   value or listed to restore by hand.
 - **the proof**, always, also when no file changed (decided 2026-11-23, M0a): the
   written `schema/` and `schema.lock` of the refreshed modules are installed into a
-  second scratch database with the same values, and every object of those modules
-  there is compared with the history by `Diff`, the comparison of `check consistency`
+  second scratch database with the same values using the normal lock-based
+  fresh-install plan. All managed objects of the installed databases, including
+  dependencies, are compared with the history by the comparison used by `Diff`, the comparison of `check consistency`
   (canonical DDL, objects on one side only, the tables a view fires on); the lock entry
   of every object not kept verbatim, its placeholders expanded, must equal its object
-  too. A difference fails refresh naming the object (`ProofError`, exit 2) and nothing
+  too. Generation uses the graph's server catalog; the second database is
+  independently read with SHOW CREATE. Finally the refreshed objects are dropped
+  from the first database in reverse of the actual second install plan.
+  This proves the serial order, not every parallel schedule: the server graph
+  checks and integration tests of parallel installs complement it.
+  Generated complete definitions and their visible lock bindings must also
+  match the history lexically, even when different variables have equal values.
+  A difference fails refresh naming the object (`ProofError`, exit 2) and nothing
   is written. A file kept verbatim that differs was edited without a migration; the
   error says so (write a migration and run refresh, or revert the edit) instead of
   overwriting the author's work. The shortcut "the install ran this file" went: a file

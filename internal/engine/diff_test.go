@@ -2,8 +2,10 @@ package engine
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -34,5 +36,212 @@ func TestHiddenViewArgWithoutOrigin(t *testing.T) {
 	}
 	if got := pv.problems[0].String(); got != "g/c: "+pv.problems[0].Reason {
 		t.Errorf("problem without a statement: %s", got)
+	}
+}
+
+// A touched object is regenerated from history regardless of what its old lock says.
+// No Engine or Canonicalizer is needed to reject this shortcut.
+func TestUnchangedSkipsTouchedObject(t *testing.T) {
+	for _, scripts := range [][]sqlfile.Script{
+		{{Raw: "CREATE TABLE t (id UInt64) ENGINE = Memory"}},
+		{
+			{Schema: true, Raw: "CREATE TABLE t (id UInt64) ENGINE = Memory"},
+			{Raw: "ALTER TABLE t ADD COLUMN x UInt8"},
+		},
+	} {
+		pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil)}
+		m := &Module{Lock: &project.Lock{Objects: map[string]project.LockObject{
+			"t": {DDL: "CREATE TABLE t (id UInt64) ENGINE = Memory"},
+		}}}
+		if _, ok := (&Engine{}).unchanged(t.Context(), nil, pv, m, &File{}, "t", ""); ok {
+			t.Fatal("a touched object kept its old lock")
+		}
+	}
+}
+
+// Refusals point to the last writer if known, otherwise the definition, otherwise
+// only the object. A hidden view argument prefers the last defining ALTER.
+func TestProvenanceProblemLocation(t *testing.T) {
+	scripts := []sqlfile.Script{
+		{Path: "create.sql", Raw: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"},
+		{Path: "alter.sql", Raw: "ALTER TABLE t MODIFY SETTING parts_to_throw_insert = ${N}"},
+	}
+	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil)}
+	pv.report("m", "t", pv.writer("t", "setting.parts_to_throw_insert"), "writer")
+	pv.report("m", "t", nil, "definition")
+	pv.hiddenViewArg("m", "t")
+	pv.report("m", "unknown", nil, "unknown")
+	want := []string{"alter.sql", "create.sql", "alter.sql", ""}
+	for i, p := range pv.problems {
+		if p.Path != want[i] || (p.Path != "" && p.Line != 1) {
+			t.Errorf("problem %d: %+v, want path %q", i, p, want[i])
+		}
+	}
+}
+
+// Loss is lexical, not determined by the expanded values. Ordinary and
+// unchanged files need no history or output scan; different bindings still fail.
+func TestLostBindings(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
+	for _, tc := range []struct {
+		name, source, output string
+		want                 int
+	}{
+		{"literal", "300", "400", 0},
+		{"identical", "${N}", "${N}", 0},
+		{"renamed variable", "${N}", "${M}", 1},
+		{"lost variable", "${N}", "300", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pv := &provenance{e: &Engine{}}
+			pv.checkFileBindings("m", "t", &File{Content: []byte(prefix + tc.source)}, prefix+tc.output)
+			if len(pv.problems) != tc.want {
+				t.Fatalf("problems: %+v, want %d", pv.problems, tc.want)
+			}
+		})
+	}
+}
+
+// Once history proves that an object cannot be restored, no fallback SQL is
+// produced and no server facts are needed. Other objects can still be examined.
+func TestHistoryRefusalHasNoOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, sql, object string
+	}{
+		{"copy", "CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = ${N}; CREATE TABLE t AS src", "t"},
+		{"stale TTL", "CREATE TABLE t (d Date) ENGINE = MergeTree ORDER BY d TTL d + INTERVAL ${N} DAY; ALTER TABLE t RENAME COLUMN d TO e", "t"},
+		{"missing binding", "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = ${N}", "t"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &Engine{}
+			scripts := []sqlfile.Script{{Path: "migration.sql", Raw: tc.sql}}
+			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+			content, entry, err := e.historyFile(t.Context(), pv, nil, "m", tc.object, "", "", "")
+			if err != nil || content != "" || entry != "" || len(pv.problems) != 1 || pv.problems[0].Path != "migration.sql" {
+				t.Fatalf("unexpected result: %q %q %v %+v", content, entry, err, pv.problems)
+			}
+		})
+	}
+}
+
+// CREATE-only settings can be absent from SHOW CREATE. A RESET must not revive
+// the original setting, even if the name is subsequently modified again.
+func TestKeptCreationSettings(t *testing.T) {
+	const create = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
+	scripts := []sqlfile.Script{{Raw: create + " SETTINGS a = 1, b = 2, c = 3; " +
+		"ALTER TABLE t RESET SETTING a; ALTER TABLE t MODIFY SETTING a = 4"}}
+	pv := &provenance{scripts: scripts, origins: sqlfile.History(scripts, nil)}
+	got := pv.kept(pv.origins["t"], create+" SETTINGS b = 20;")
+	if strings.Contains(got, "a =") || !strings.Contains(got, "b = 20") ||
+		!strings.Contains(got, "c = 3") || strings.Count(got, "b =") != 1 {
+		t.Fatalf("restored settings: %s", got)
+	}
+}
+
+// The file catalog used by refresh and dump recognizes modeled and newer
+// object kinds; renaming uses the same catalog to preserve the old folder.
+func TestSchemaFileCatalog(t *testing.T) {
+	p := orderRun(t, orderFS()).p
+	m := p.Module("core")
+	files := schemaObjects(m)
+	if f := files["raw"]; f == nil || m.SchemaPath(f) != "tables/raw.sql" {
+		t.Fatalf("raw file: %+v", f)
+	}
+	scripts := []sqlfile.Script{{Raw: "CREATE TABLE raw (id UInt64) ENGINE = Memory; RENAME TABLE raw TO renamed"}}
+	pv := &provenance{origins: sqlfile.History(scripts, nil)}
+	if pv.renamedFrom(files, "renamed") != files["raw"] || pv.renamedFrom(files, "raw") != nil {
+		t.Fatal("rename must use the existing file catalog")
+	}
+	other := &File{Path: "m/schema/idx.sql", Content: []byte("CREATE INVERTED INDEX IF NOT EXISTS idx")}
+	catalog := schemaObjects(&Module{Schema: []*File{other}})
+	if catalog["idx"] != other {
+		t.Fatalf("unmodeled object: %+v", catalog)
+	}
+}
+
+// A complete unchanged definition is authoritative: the server formatter is
+// not needed, even if the server catalog cannot be formatted. The lock still
+// comes from canonical DDL; the independent proof checks the file.
+func TestHistoryVerbatimNeedsNoServerTransform(t *testing.T) {
+	e := &Engine{}
+	const source = "CREATE TABLE t (id UInt64) ENGINE = Memory;\n"
+	scripts := []sqlfile.Script{{Path: "t.sql", Schema: true, Raw: source}}
+	pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+	content, entry, err := e.historyFile(t.Context(), pv, nil, "m", "t", "not server SQL", source, "")
+	if err != nil || content != source || entry != source || len(pv.problems) != 0 {
+		t.Fatalf("history: %q %q %v %+v", content, entry, err, pv.problems)
+	}
+}
+
+func TestUnchangedBindingContract(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
+	e := &Engine{}
+	scripts := []sqlfile.Script{{Path: "m/schema/t.sql", Schema: true, Raw: prefix + "${N}"}}
+	for _, tc := range []struct {
+		name, source, lock string
+		fileOK, lockOK     bool
+	}{
+		{"unchanged", prefix + "${N}", prefix + "${N}", true, true},
+		{"comments", "-- comment\n" + prefix + "${N}", prefix + "${N}", true, true},
+		{"renamed", prefix + "${M}", prefix + "${M}", false, false},
+		{"literal", prefix + "300", prefix + "300", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+			// The same HEAD file must be checked both when kept and when
+			// regenerated from history because its old lock is stale.
+			for _, output := range []string{tc.source, scripts[0].Raw} {
+				pv.problems = nil
+				pv.checkFileBindings("m", "t", &File{Content: []byte(tc.source)}, output)
+				if got := len(pv.problems) == 0; got != tc.fileOK {
+					t.Fatalf("file bindings: %v, problems %+v", got, pv.problems)
+				}
+			}
+			if got := pv.lockBindingsMatch("t", prefix+"300", tc.lock); got != tc.lockOK {
+				t.Fatalf("lock bindings: %v", got)
+			}
+		})
+	}
+}
+
+// Known names are qualified, but no difference may disappear just because the
+// object is not among the generated files.
+func TestProofRetainsUnexpectedDifferences(t *testing.T) {
+	rep := &ProofError{}
+	rep.add(&DiffReport{
+		Different:  []DDLDiff{{Object: "dependency"}, {Object: "known"}},
+		OnlySource: []string{"missing"},
+		OnlyTarget: []string{"extra"},
+		Fires:      []FiresDiff{{View: "unknown_view"}},
+	}, map[string]string{"known": "m/known"})
+	if rep.empty() || len(rep.Diffs) != 2 || rep.Diffs[0].Object != "dependency" ||
+		rep.Diffs[1].Object != "m/known" || !reflect.DeepEqual(rep.Missing, []string{"missing"}) ||
+		!reflect.DeepEqual(rep.Extra, []string{"extra"}) || len(rep.Fires) != 1 || rep.Fires[0].View != "unknown_view" {
+		t.Fatalf("proof discarded a difference: %+v", rep)
+	}
+}
+
+// A generated definition must preserve the last writer's variable identity.
+// Concrete values (here N and M can both be 300) are not part of this check.
+func TestGeneratedBindingContract(t *testing.T) {
+	const prefix = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
+	e := &Engine{}
+	scripts := []sqlfile.Script{{Raw: prefix + "${N}; ALTER TABLE t MODIFY SETTING parts_to_throw_insert = ${M}"}}
+	for _, tc := range []struct {
+		name, file, lock string
+		want             int
+	}{
+		{"correct", "${M}", "${M}", 0},
+		{"wrong file variable", "${N}", "${M}", 1},
+		{"wrong lock variable", "${M}", "${N}", 1},
+		{"literal file and lock", "300", "300", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pv := &provenance{e: e, scripts: scripts, origins: sqlfile.History(scripts, e.isVar)}
+			pv.checkOutputBindings("m", "t", prefix+tc.file, prefix+tc.lock, prefix+"300")
+			if len(pv.problems) != tc.want {
+				t.Fatalf("problems: %+v, want %d", pv.problems, tc.want)
+			}
+		})
 	}
 }

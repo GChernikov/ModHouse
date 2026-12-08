@@ -38,28 +38,25 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 			" (id UInt64, s String) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = ${N}")},
 		"m/migrations/20260101000000_init.sql": {Data: []byte("SELECT 1")},
 	}
-	dump := func(t *testing.T) (*Engine, *Project, *Dump) {
+	dump := func(t *testing.T) (*Engine, *Project, *Dump, *dumpFacts) {
 		t.Helper()
 		eng, err := New(chtest.Database(t, env), fsys, opts...) //nolint:contextcheck // lives as long as the test
 		if err != nil {
 			t.Fatal(err)
 		}
 		var scripts []sqlfile.Script
-		if err := eng.InstallScratch(ctx, recordHistory(&scripts)); err != nil {
-			t.Fatal(err)
-		}
-		head, err := eng.ForScratch(ctx)
+		head, err := eng.installScratch(ctx, &scripts)
 		if err != nil {
 			t.Fatal(err)
 		}
 		pv := &provenance{
-			e: head, scripts: scripts, origins: sqlfile.History(scripts).Origins, bound: map[string]map[string]string{},
+			e: head, scripts: scripts, origins: sqlfile.History(scripts, head.isVar),
 		}
 		p, err := head.Load()
 		if err != nil {
 			t.Fatal(err)
 		}
-		facts, err := head.dumpFacts(ctx)
+		facts, err := head.dumpFacts(ctx, p, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,11 +64,14 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if err != nil || len(pv.problems) > 0 {
 			t.Fatalf("dump: %v %+v", err, pv.problems)
 		}
-		if err := head.proveWritten(ctx, p, []*Dump{d}); err != nil {
+		if _, ok := facts.canonical["t"]; !ok {
+			t.Fatal("dump must populate the shared canonical snapshot")
+		}
+		if _, err := head.proveWritten(ctx, p, []*Dump{d}, facts); err != nil {
 			t.Fatalf("the files of the history: %v", err)
 		}
 
-		return head, p, d
+		return head, p, d, facts
 	}
 	wantProof := func(t *testing.T, err error, object string) {
 		t.Helper()
@@ -83,18 +83,19 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 
 	t.Run("file", func(t *testing.T) {
 		t.Parallel()
-		head, p, d := dump(t)
+		head, p, d, facts := dump(t)
 		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "ORDER BY id", "ORDER BY (id, s)", 1))
-		wantProof(t, head.proveWritten(ctx, p, []*Dump{d}), "m/t")
+		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
+		wantProof(t, err, "m/t")
 	})
 	t.Run("kept file", func(t *testing.T) {
 		t.Parallel()
 		// A file kept as it is that does not create the object of the history was edited
 		// without a migration: the error says so.
-		head, p, d := dump(t)
+		head, p, d, facts := dump(t)
 		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "ORDER BY id", "ORDER BY (id, s)", 1))
 		d.Files[0].Verbatim = true
-		err := head.proveWritten(ctx, p, []*Dump{d})
+		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
 		wantProof(t, err, "m/t")
 		if !strings.Contains(err.Error(), "m/schema/t.sql does not create what the migrations give: "+EditHint) {
 			t.Errorf("no hint: %v", err)
@@ -102,13 +103,14 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 	})
 	t.Run("lock", func(t *testing.T) {
 		t.Parallel()
-		head, p, d := dump(t)
+		head, p, d, facts := dump(t)
 		lo := d.Lock.Objects["t"]
 		if !strings.Contains(lo.DDL, "parts_to_throw_insert = ${N}") {
 			t.Fatalf("lock entry without the placeholder:\n%s", lo.DDL)
 		}
 		lo.DDL = strings.Replace(lo.DDL, "parts_to_throw_insert = ${N}", "parts_to_throw_insert = 400", 1)
 		d.Lock.Objects["t"] = lo
-		wantProof(t, head.proveWritten(ctx, p, []*Dump{d}), "m/t (schema.lock)")
+		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
+		wantProof(t, err, "m/t (schema.lock)")
 	})
 }

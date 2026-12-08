@@ -10,7 +10,6 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/runner"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
 
@@ -194,7 +193,6 @@ func (r *run) applyFiles(ctx context.Context, rn *runner.Runner, files []*FilePl
 			if err := r.applyFile(ctx, rn, f); err != nil {
 				return err
 			}
-			r.applied(f)
 		}
 
 		return nil
@@ -221,11 +219,6 @@ func (r *run) applyLevel(ctx context.Context, rn *runner.Runner, files []*FilePl
 		})
 	}
 	wg.Wait()
-	for i, f := range files {
-		if errs[i] == nil {
-			r.applied(f)
-		}
-	}
 
 	return errors.Join(errs...)
 }
@@ -249,13 +242,6 @@ func (r *run) applyFile(ctx context.Context, rn *runner.Runner, f *FilePlan) err
 	return nil
 }
 
-// applied records an executed schema file in the history of the run, in plan order.
-func (r *run) applied(f *FilePlan) {
-	if !f.Skipped {
-		r.ran(sqlfile.Script{Module: f.Module, Path: f.Path, Raw: f.Source, Schema: true})
-	}
-}
-
 // byLevel splits the files of a group by level, in plan order within a level.
 func byLevel(files []*FilePlan) [][]*FilePlan {
 	var out [][]*FilePlan
@@ -268,13 +254,6 @@ func byLevel(files []*FilePlan) [][]*FilePlan {
 	}
 
 	return slices.DeleteFunc(out, func(l []*FilePlan) bool { return len(l) == 0 })
-}
-
-// ran records an executed script in the history of the run (History).
-func (r *run) ran(s sqlfile.Script) {
-	if r.ro.history != nil {
-		*r.ro.history = append(*r.ro.history, s)
-	}
 }
 
 // objectsSeen lists the objects of the database for Owners: true for the objects not in
@@ -321,7 +300,6 @@ func (r *run) migrate(ctx context.Context, rn *runner.Runner, mp *ModulePlan) er
 		} else if err := apply(ctx); err != nil {
 			return err
 		}
-		r.ran(sqlfile.Script{Module: mp.Name, Path: m.Path, Raw: m.Source})
 		r.e.opts.logger.InfoContext(ctx, "migration", "module", mp.Name, "file", m.Path, "outcome", "applied")
 	}
 

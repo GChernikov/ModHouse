@@ -26,8 +26,6 @@ type Dump struct {
 	// Portable is what a portable dump (Portable) wrote as variables and found the
 	// environment needs; nil for another dump.
 	Portable *PortableDump `json:"portable,omitempty"`
-	// changed are the objects not kept verbatim.
-	changed map[string]bool
 }
 
 // DumpFile is one generated schema file.
@@ -53,12 +51,13 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	if err != nil {
 		return nil, err
 	}
-	f, err := e.dumpFacts(ctx)
+	ro := newRunOptions(opts)
+	f, err := e.dumpFacts(ctx, p, nil, ro.owners)
 	if err != nil {
 		return nil, err
 	}
 
-	return e.dump(ctx, p, f, module, newRunOptions(opts), nil)
+	return e.dump(ctx, p, f, module, ro, nil)
 }
 
 // dumpFacts are what a dump reads of the database, once for all the modules of schema
@@ -69,29 +68,66 @@ type dumpFacts struct {
 	// version is the version of the server and graph the object graph (schema.lock).
 	version string
 	graph   *ddl.Graph
+	// Effective ownership and classes are shared by every module of this dump.
+	owners  map[string]string
+	classes map[string]ddl.ClassOf
 	// defaults are default_replica_path and default_replica_name of the server
 	// (serverReplicaDefaults).
 	defaults server.ReplicaDefault
+	// Canonical DDL is derived from the graph on demand. Partial dumps only
+	// need selected objects; refresh proof also needs their dependencies.
+	canonical map[string]string
 }
 
-func (e *Engine) dumpFacts(ctx context.Context) (*dumpFacts, error) {
+// canonicalDDL returns the canonical form of an object in this fixed catalog.
+func (f *dumpFacts) canonicalDDL(ctx context.Context, name string) (string, error) {
+	if c, ok := f.canonical[name]; ok {
+		return c, nil
+	}
+	c, err := f.k.Canonical(ctx, f.graph.Objects[name].Create)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+	f.canonical[name] = c
+	return c, nil
+}
+
+// canonicalSchema completes the snapshot for proof, including objects of
+// dependencies that were not selected for regeneration.
+func (f *dumpFacts) canonicalSchema(ctx context.Context) (map[string]string, error) {
+	for _, t := range f.tables {
+		if !DefaultStateTables().Has(t.Name) {
+			if _, err := f.canonicalDDL(ctx, t.Name); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return f.canonical, nil
+}
+
+// dumpFacts reuses the graph proved by refresh. A standalone dump reads its own.
+func (e *Engine) dumpFacts(ctx context.Context, p *Project, g *ddl.Graph,
+	recorded map[string]string,
+) (*dumpFacts, error) {
 	if e.db == nil {
 		return nil, ErrNoDatabase
 	}
-	f := &dumpFacts{}
+	f := &dumpFacts{canonical: make(map[string]string)}
 	var err error
-	if f.tables, err = ddl.Tables(ctx, e.db); err != nil {
-		return nil, err
-	}
-	if f.k, err = ddl.NewCanonicalizer(ctx, e.db, nil); err != nil {
-		return nil, err
-	}
 	if f.version, err = ddl.Version(ctx, e.db); err != nil {
 		return nil, err
 	}
-	if f.graph, err = ddl.ReadGraph(ctx, e.db); err != nil {
-		return nil, err
+	if g == nil {
+		g, err = ddl.ReadGraph(ctx, e.db)
+		if err != nil {
+			return nil, err
+		}
 	}
+	f.graph = g
+	f.owners = e.dumpOwners(p, recorded)
+	f.classes = g.Classes(e.classesWith(p, g))
+	f.tables = g.Tables()
+	f.k = ddl.CanonicalizerForTables(e.db, g.Database, f.tables)
 	if err := ddl.MarkAggregates(ctx, e.db, f.graph); err != nil {
 		return nil, err
 	}
@@ -111,7 +147,7 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 	if m == nil {
 		return nil, &UnknownModuleError{Name: module}
 	}
-	keep, err := e.dumpObjects(p, m, f.tables, &ro)
+	keep, err := dumpObjects(m, f.tables, f.owners, ro.objects)
 	if err != nil {
 		return nil, err
 	}
@@ -121,13 +157,12 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 			Version: project.LockVersion, ServerVersion: f.version, Migration: m.LastMigration(),
 			Objects: map[string]project.LockObject{},
 		},
-		changed: map[string]bool{},
 	}
 	if ro.portable && pv == nil {
 		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar}
 	}
 
-	if err := e.dumpTables(ctx, m, f, keep, d, pv, e.classesWith(p, f.graph)); err != nil {
+	if err := e.dumpTables(ctx, m, f, keep, d, pv); err != nil {
 		return nil, err
 	}
 	if d.Portable != nil && len(d.Portable.hidden) > 0 {
@@ -143,20 +178,10 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 // object keeps its file and entry verbatim and a changed one comes from its definition
 // (fromHistory).
 func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep map[string]bool, d *Dump,
-	pv *provenance, cc ddl.ClassConfig,
+	pv *provenance,
 ) error {
-	k, g, db, defaults, facts := f.k, f.graph, f.k.DB, f.defaults, f
-	var collect []string
-	for _, t := range f.tables {
-		if keep[t.Name] || t.Engine == "MaterializedView" {
-			collect = append(collect, t.Name)
-		}
-	}
-	classes := g.Classes(cc)
-	raw, err := ddl.Collect(ctx, e.db, collect)
-	if err != nil {
-		return err
-	}
+	k, g, facts := f.k, f.graph, f
+	files := schemaObjects(m)
 	for _, t := range f.tables {
 		if !keep[t.Name] {
 			continue
@@ -164,24 +189,24 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		if why := project.NotFileName(t.Name); why != "" {
 			return fmt.Errorf("%w: %q: %s", ErrNotFileName, t.Name, why)
 		}
-		src := raw[t.Name]
-		canonical, err := k.Canonical(ctx, src)
+		src := g.Objects[t.Name].Create
+		canonical, err := facts.canonicalDDL(ctx, t.Name)
 		if err != nil {
-			return fmt.Errorf("%s: %w", t.Name, err)
+			return err
 		}
-		f := DumpFile{Object: t.Name, Kind: ddl.KindOf(t.Engine, raw[t.Name])}
+		f := DumpFile{Object: t.Name, Kind: ddl.KindOf(t.Engine, src)}
 		lo := project.LockObject{
-			Kind: f.Kind, Class: string(classes[t.Name].Class), After: lockAfter(g.Objects[t.Name]),
+			Kind: f.Kind, Class: string(facts.classes[t.Name].Class), After: lockAfter(g.Objects[t.Name]),
 		}
 		if o := g.Objects[t.Name]; o != nil {
 			lo.Unconfirmed, lo.TableFunctions = o.Unconfirmed(), o.TableFunctions
 			lo.Aggregates, lo.PicksRows = o.Aggregates, o.PicksRows
 		}
-		sf := schemaFile(m, t.Name)
+		sf := files[t.Name]
 		f.Path = t.Name + ".sql"
 		if sf != nil {
 			f.Path = m.SchemaPath(sf)
-		} else if old := pv.renamedFrom(m, t.Name); old != nil {
+		} else if old := pv.renamedFrom(files, t.Name); old != nil {
 			// A renamed object moves to a file of its new name in the folder of its old one.
 			f.Path = path.Join(path.Dir(m.SchemaPath(old)), f.Path)
 		}
@@ -199,56 +224,37 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
 			keepConfirmed(&lo, old)
 		case pv != nil:
-			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, raw[t.Name], canonical, cluster)
+			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, src, canonical, cluster)
 			if err != nil {
 				return err
 			}
-			pv.lost(m.Name, t.Name, sf, content)
+			if content == "" {
+				continue // refresh reports the collected provenance problems before proof
+			}
 			f.Content, lo.DDL = []byte(content), entry
 		default:
-			o := e.transformOptions(t.Name, db, k.Objects, cluster)
-			o.DefaultReplicaPath, o.DefaultReplicaName = defaults.Path, defaults.Name
-			content, entry, err := d.liveFile(ctx, k, t, ddl.Transform(src, o), ddl.LockDDL(canonical))
+			dumped, err := e.serverFile(ctx, facts, t.Name, src, cluster, nil)
+			if err != nil {
+				return err
+			}
+			content, entry, err := d.liveFile(t, dumped, ddl.LockDDL(canonical))
 			if err != nil {
 				return fmt.Errorf("%s: %w", t.Name, err)
 			}
 			f.Content, lo.DDL = []byte(content), entry
 		}
+		if pv != nil {
+			pv.checkFileBindings(m.Name, t.Name, sf, string(f.Content))
+			if !f.Verbatim {
+				pv.checkOutputBindings(m.Name, t.Name, string(f.Content), lo.DDL, canonical)
+			}
+		}
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo
 	}
 	slices.SortFunc(d.Files, func(a, b DumpFile) int { return strings.Compare(a.Path, b.Path) })
-	for _, f := range d.Files {
-		if !f.Verbatim {
-			d.changed[f.Object] = true
-		}
-	}
 
 	return nil
-}
-
-// historyFile returns the file and the lock entry of an object of schema refresh that is
-// not kept verbatim: the statement that defined it, else its DDL on the server (raw)
-// dumped with what the history adds (serverFile).
-func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFacts, module, name, raw, canonical,
-	cluster string,
-) (string, string, error) {
-	k := facts.k
-	content, entry, err := pv.fromHistory(ctx, k, module, name, ddl.LockDDL(canonical), cluster)
-	if err != nil || content != "" {
-		return content, entry, err
-	}
-	o := e.transformOptions(name, k.DB, k.Objects, cluster)
-	o.DefaultReplicaPath, o.DefaultReplicaName = facts.defaults.Path, facts.defaults.Name
-	content = pv.serverFile(module, name, raw, o)
-	switch {
-	case k.HidesViewArgs(raw):
-		pv.hiddenViewArg(module, name)
-	case hiddenLiteral(content):
-		pv.hiddenValue(module, name)
-	}
-
-	return content, entry, nil
 }
 
 // serverReplicaDefaults are default_replica_path and default_replica_name of the
@@ -277,13 +283,22 @@ func (e *Engine) dumpCluster(m *Module, name, kind, engine string) string {
 	return ""
 }
 
-func (e *Engine) transformOptions(name, db string, objects map[string]bool, cluster string) ddl.TransformOptions {
-	dc := e.opts.dump
-
-	return ddl.TransformOptions{
-		DB: db, Objects: objects, Name: name, OnCluster: cluster, ReplicatedArgs: dc.ReplicatedArgs,
-		DatabaseVar: dc.DatabaseVar,
+// serverFile is the common server-to-file path for live, portable and history
+// dumps. A verbatim definition never enters it.
+func (e *Engine) serverFile(ctx context.Context, facts *dumpFacts,
+	name, raw, cluster string, origin *sqlfile.Origin,
+) (string, error) {
+	formatted, err := ddl.Format(ctx, e.db, raw)
+	if err != nil {
+		return "", fmt.Errorf("format %s: %w", name, err)
 	}
+	dc := e.opts.dump
+	return ddl.Transform(formatted, ddl.TransformOptions{
+		DB: facts.k.DB, Objects: facts.k.Objects, Name: name, OnCluster: cluster,
+		ReplicatedArgs: dc.ReplicatedArgs, DatabaseVar: dc.DatabaseVar,
+		DefaultReplicaPath: facts.defaults.Path, DefaultReplicaName: facts.defaults.Name,
+		Defined: defined(origin),
+	}), nil
 }
 
 // unchanged returns the schema.lock entry of an object when no migration of the history
@@ -295,11 +310,16 @@ func (e *Engine) transformOptions(name, db string, objects map[string]bool, clus
 func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *provenance, m *Module, sf *File,
 	name, live string,
 ) (project.LockObject, bool) {
-	if sf == nil || m.Lock == nil {
+	if sf == nil || m.Lock == nil || pv.touched(name) {
 		return project.LockObject{}, false
 	}
 	old, ok := m.Lock.Objects[name]
 	if !ok {
+		return project.LockObject{}, false
+	}
+	// Values in one environment cannot distinguish stale lock bindings from
+	// current ones. Derive the expected bindings, including canonical masking.
+	if !pv.lockBindingsMatch(name, live, old.DDL) {
 		return project.LockObject{}, false
 	}
 	// An entry this run cannot compare (a variable it does not define, a text this
@@ -318,37 +338,36 @@ func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *proven
 
 		return project.LockObject{}, false
 	}
-	if same && pv.touched(name) {
-		return project.LockObject{}, false // written from the history
-	}
 
 	return old, same
 }
 
-// dumpObjects selects the objects of the module.
-func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, ro *runOptions) (map[string]bool, error) {
-	patterns := ro.objects
-	all := &run{e: e, p: p} // no skipped tags: every object
-	own := make(map[string]bool)
-	for _, n := range all.declaredNames(m) {
-		own[n] = true
-	}
-	declared := make(map[string]bool)
-	for _, other := range p.Modules {
-		if other.Name == m.Name {
-			continue
-		}
-		for _, n := range all.declaredNames(other) {
-			declared[n] = true
+// dumpOwners resolves the ownership once: declarations win over the objects
+// observed during migrations. Keep the installer's first declaration on conflict.
+func (e *Engine) dumpOwners(p *Project, recorded map[string]string) map[string]string {
+	owners := make(map[string]string, len(recorded))
+	for _, mod := range p.Modules {
+		for _, f := range mod.Schema {
+			if c, _, ok := e.firstCreate(f); ok && owners[c.Name] == "" {
+				owners[c.Name] = mod.Name
+			}
 		}
 	}
+	for name, module := range recorded {
+		if owners[name] == "" {
+			owners[name] = module
+		}
+	}
+	return owners
+}
+
+// dumpObjects selects the objects of the module from the resolved ownership.
+func dumpObjects(m *Module, tables []ddl.Table, owners map[string]string, patterns []string) (map[string]bool, error) {
 	keep := make(map[string]bool)
 	for _, t := range tables {
 		switch {
-		case declared[t.Name], DefaultStateTables().Has(t.Name):
+		case owners[t.Name] != "" && owners[t.Name] != m.Name, DefaultStateTables().Has(t.Name):
 			continue
-		case !own[t.Name] && ro.owners[t.Name] != "" && ro.owners[t.Name] != m.Name:
-			continue // created by another module (Owners)
 		case m.Prefix != "" && !strings.HasPrefix(t.Name, m.Prefix):
 			continue
 		}
@@ -364,23 +383,6 @@ func (e *Engine) dumpObjects(p *Project, m *Module, tables []ddl.Table, ro *runO
 	}
 
 	return keep, nil
-}
-
-// schemaFile is the file of the module that creates the object, nil when none.
-func schemaFile(m *Module, name string) *File {
-	for _, f := range m.Schema {
-		for _, st := range sqlfile.Statements(string(f.Content)) {
-			if c, ok := sqlfile.ParseCreateOf(st, name); ok {
-				if c.Name == name {
-					return f
-				}
-
-				break
-			}
-		}
-	}
-
-	return nil
 }
 
 // keepConfirmed keeps in the entry of an unchanged object what the server that wrote its

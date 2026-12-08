@@ -138,6 +138,35 @@ func TestRefreshFromHistory(t *testing.T) {
 		t.Fatalf("a hand edit: %v", err)
 	}
 
+	// Equal prefixes in this scratch environment must not hide a manual
+	// replacement of one variable by another. With no base, the current file
+	// is the definition and the stale lock must be regenerated instead.
+	bindingEdit := maps.Clone(locked)
+	bindingEdit["m/schema/kafka/q.sql"] = file(strings.Replace(
+		string(locked["m/schema/kafka/q.sql"].Data), "${TOPIC_PREFIX}", "${GROUP_PREFIX}", 1))
+	_, err = one(newEngine(chtest.Database(t, env), bindingEdit, "q").RefreshSchemas(ctx,
+		engine.BaseFS(locked), engine.Modules("m")))
+	var provenanceErr *engine.ProvenanceError
+	if !errors.As(err, &provenanceErr) || !strings.Contains(err.Error(), "placeholder bindings without a migration") {
+		t.Fatalf("equal-valued binding edit: %v", err)
+	}
+	// A stale or absent HEAD lock must not bypass the same binding check.
+	withoutLock := maps.Clone(bindingEdit)
+	delete(withoutLock, "m/schema.lock")
+	_, err = one(newEngine(chtest.Database(t, env), withoutLock, "q").RefreshSchemas(ctx,
+		engine.BaseFS(locked), engine.Modules("m")))
+	if !errors.As(err, &provenanceErr) || !strings.Contains(err.Error(), "placeholder bindings without a migration") {
+		t.Fatalf("equal-valued binding edit without HEAD lock: %v", err)
+	}
+	rebound, err := one(newEngine(chtest.Database(t, env), bindingEdit, "q").
+		RefreshSchemas(ctx, engine.Modules("m")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rebound.Lock.Objects["q"].DDL, "kafka_topic_list = '${GROUP_PREFIX}orders'") {
+		t.Fatal("old lock kept the wrong placeholder")
+	}
+
 	// 3. Migrations recreate q, create q2 and d2 under other names and rename them,
 	// create an RMV with EMPTY and ALTER t (no placeholder): q, q2, d2 and r are their
 	// statements, t is dumped, d stays verbatim.
@@ -241,7 +270,7 @@ func TestRefreshFromHistory(t *testing.T) {
 	}
 
 	// 5. A placeholder in the TTL (code: INTERVAL ${N} DAY) of an object changed by
-	// ALTER: the TTL is one place, the file and the lock entry get it back there.
+	// ALTER: the TTL is one place, the file and the lock entry retain its author spelling.
 	ttl := maps.Clone(refreshed)
 	ttl["m/migrations/20260106000000_c.sql"] = f("SELECT 1;\nCREATE TABLE IF NOT EXISTS c@on (id UInt64, " +
 		"d Date) ENGINE = MergeTree ORDER BY id TTL d + INTERVAL ${N} DAY;\nALTER TABLE c@on ADD COLUMN IF NOT EXISTS v UInt8")
@@ -251,7 +280,7 @@ func TestRefreshFromHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c := content(fifth, "c.sql"); !strings.Contains(c, "INTERVAL ${N} DAY") || !strings.Contains(c, "`v` UInt8") ||
-		!strings.Contains(fifth.Lock.Objects["c"].DDL, "toIntervalDay(${N})") {
+		!strings.Contains(fifth.Lock.Objects["c"].DDL, "INTERVAL ${N} DAY") {
 		t.Errorf("c without the TTL placeholder:\n%s\n%s", c, fifth.Lock.Objects["c"].DDL)
 	}
 	rep, err = newEngine(nil, ttl, "").Lint(ctx, engine.BaseFS(refreshed))
@@ -470,5 +499,94 @@ func TestRefreshKeepsWhatTheServerDoesNot(t *testing.T) {
 	if lc := files["lc.sql"]; !strings.Contains(lc, "allow_suspicious_low_cardinality_types = 1") ||
 		!strings.Contains(lc, "`y` UInt8") {
 		t.Errorf("lc.sql:\n%s", lc)
+	}
+}
+
+// Partial refresh uses the actual fresh-install plan of the selected module and
+// its dependencies. A migration-only dependency has no FilePlan, but its
+// migrations execute before the dependent module; it must not be dumped or dropped.
+func TestRefreshPartialWithDependency(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	for _, migrationOnly := range []bool{false, true} {
+		name := "schema_dependency"
+		if migrationOnly {
+			name = "migration_only_dependency"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			base := fstest.MapFS{
+				"reports/module.yaml":                        file("depends_on: [core]\n"),
+				"reports/schema/v.sql":                       file(env.SQL("CREATE OR REPLACE VIEW v@on AS SELECT id FROM t")),
+				"reports/migrations/20260102000000_init.sql": file("SELECT 1"),
+			}
+			table := env.SQL("CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY id")
+			if migrationOnly {
+				base["core/migrations/20260101000000_init.sql"] = file(table)
+			} else {
+				base["core/schema/t.sql"] = file(table)
+				base["core/migrations/20260101000000_init.sql"] = file("SELECT 1")
+				// Use a real unchanged lock for the dependency, as a normal
+				// project does when refreshing only its consumer.
+				d, err := one(testEngine(t, env, chtest.Database(t, env), base).
+					RefreshSchemas(ctx, engine.Modules("core")))
+				if err != nil {
+					t.Fatal(err)
+				}
+				base = withDump(base, d)
+			}
+			head := maps.Clone(base)
+			head["reports/migrations/20260103000000_change.sql"] = file(env.SQL(
+				"CREATE OR REPLACE VIEW v@on AS SELECT id, id + 1 AS next_id FROM t"))
+			history := chtest.Database(t, env)
+			d, err := one(testEngine(t, env, history, head).RefreshSchemas(ctx,
+				engine.BaseFS(base), engine.Modules("reports")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Module != "reports" || len(d.Files) != 1 || d.Files[0].Object != "v" ||
+				!strings.Contains(string(d.Files[0].Content), "next_id") {
+				t.Fatalf("unexpected refreshed files: %+v", d.Files)
+			}
+			if d.Lock.Objects["v"].After["t"] == "" {
+				t.Fatal("missing dependency on t in refreshed lock")
+			}
+			// The reverse DROP proof removes only reports' objects.
+			if n := chtest.Scalar[uint64](t, history, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 't'"); n != 1 {
+				t.Fatalf("unrefreshed dependency t was dropped: count %d", n)
+			}
+			if n := chtest.Scalar[uint64](t, history, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'v'"); n != 0 {
+				t.Fatalf("refreshed view v was not dropped: count %d", n)
+			}
+		})
+	}
+}
+
+// Refreshing a consumer must not silently accept a hand-edited dependency.
+// Both scratch installs succeed, but only the second sees the edited HEAD file.
+func TestRefreshRefusesEditedDependency(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	ctx := t.Context()
+	base := fstest.MapFS{
+		"core/schema/t.sql":                          file(env.SQL("CREATE TABLE IF NOT EXISTS t@on (id UInt64) ENGINE = MergeTree ORDER BY id")),
+		"core/migrations/20260101000000_init.sql":    file("SELECT 1"),
+		"reports/module.yaml":                        file("depends_on: [core]\n"),
+		"reports/schema/v.sql":                       file(env.SQL("CREATE OR REPLACE VIEW v@on AS SELECT id FROM t")),
+		"reports/migrations/20260102000000_init.sql": file("SELECT 1"),
+	}
+	d, err := one(testEngine(t, env, chtest.Database(t, env), base).RefreshSchemas(ctx, engine.Modules("core")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base = withDump(base, d)
+	head := maps.Clone(base)
+	head["core/schema/t.sql"] = file(env.SQL("CREATE TABLE IF NOT EXISTS t@on (id UInt64, extra UInt8) ENGINE = MergeTree ORDER BY id"))
+	_, err = one(testEngine(t, env, chtest.Database(t, env), head).RefreshSchemas(ctx,
+		engine.BaseFS(base), engine.Modules("reports")))
+	var pe *engine.ProofError
+	if !errors.As(err, &pe) || len(pe.Diffs) != 1 || pe.Diffs[0].Object != "core/t" {
+		t.Fatalf("expected a dependency proof failure, got %v", err)
 	}
 }

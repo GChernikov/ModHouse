@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"strconv"
 	"strings"
 
@@ -58,18 +57,18 @@ type Unclassified struct {
 // liveFile returns the file and the lock entry of an object of a live database: as the
 // transforms give them, the places that name the environment as variables in a portable
 // dump.
-func (d *Dump) liveFile(ctx context.Context, k *ddl.Canonicalizer, t ddl.Table, content, entry string,
+func (d *Dump) liveFile(t ddl.Table, content, entry string,
 ) (string, string, error) {
 	if d.Portable == nil {
 		return content, entry, nil
 	}
 
-	return d.Portable.take(ctx, k, t, content, entry)
+	return d.Portable.take(t, content, entry)
 }
 
 // take writes the places of the object t that name the environment (ddl.PortableOf) as
 // variables into its file content and its lock entry, and records them.
-func (p *PortableDump) take(ctx context.Context, k *ddl.Canonicalizer, t ddl.Table, content, entry string,
+func (p *PortableDump) take(t ddl.Table, content, entry string,
 ) (string, string, error) {
 	found := ddl.PortableOf(t.Name, t.Engine, content, p.dbVar)
 	bound := make(map[string]string, len(found.Places))
@@ -91,9 +90,12 @@ func (p *PortableDump) take(ctx context.Context, k *ddl.Canonicalizer, t ddl.Tab
 	if hiddenLiteral(content) {
 		p.hidden = append(p.hidden, t.Name)
 	}
-	entry, err = ddl.LockEntry(ctx, k, entry, bound)
+	entry, err = ddl.Bind(entry, bound, true)
+	if err != nil {
+		return "", "", err
+	}
 
-	return content, entry, err
+	return content, entry, nil
 }
 
 // name returns the variable of a place of an object: the object and the role of the

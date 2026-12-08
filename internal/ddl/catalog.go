@@ -145,20 +145,6 @@ func ShowCreate(ctx context.Context, c Conn, name string) (string, error) {
 	return dropImplicitIndexes(ddl), nil
 }
 
-// Collect returns SHOW CREATE TABLE of every named object.
-func Collect(ctx context.Context, c Conn, names []string) (map[string]string, error) {
-	out := make(map[string]string, len(names))
-	for _, n := range names {
-		ddl, err := ShowCreate(ctx, c, n)
-		if err != nil {
-			return nil, err
-		}
-		out[n] = ddl
-	}
-
-	return out, nil
-}
-
 // Placement is where the objects of a database exist in a cluster.
 type Placement struct {
 	// Replicas is the number of replicas of the cluster, Shards the number of its shards.
