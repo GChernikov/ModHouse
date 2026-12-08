@@ -31,8 +31,8 @@ migration: ModHouse never writes migrations.
   the new migrations gives a schema equivalent to `schema/`, a fresh install as in
   production, and the tests.
 - **`install`** deploys: a fresh database from `schema/` (the migrations are recorded as
-  applied, not run), an existing one by its pending migrations, under a lock against
-  concurrent deployments, verified afterwards. It runs neither the rules nor the tests:
+  applied, not run), an existing one by its pending migrations, under a deployment lock
+  by default, verified afterwards. It runs neither the rules nor the tests:
   those belong to the pull request.
 
 Starting with an existing database? [`schema dump`](spec/CLI.md#schema-dump) exports its
@@ -92,16 +92,16 @@ tables each view fires on.
 
 The diagram shows `schema refresh`, which derives the schema and checks it before
 writing the files. If the schemas differ, the command refuses the refresh.
-`check consistency` repeats the comparison in CI, but uses the schema already
+[`check consistency`](spec/CLI.md#check-consistency) repeats the comparison in CI, but uses the schema already
 committed to Git: it does not derive or rewrite that schema.
 
 The comparison has limits: some values, such as passwords and the arguments of calls
 of parameterised views, are masked or excluded. See [How schema refresh works](spec/SCHEMA_REFRESH.md)
-and [Canonical DDL](spec/TESTS_FORMAT.md#canonical-ddl) for the comparison and the
+and [Canonical DDL](spec/TESTS_FORMAT.md#canonical-ddl-consistency-diff-schemalock) for the comparison and the
 handling of placeholders.
 
-This is the equivalence of schemas, not of data. The scratch databases do not contain
-production data. Probes and migration tests can use their own rows, but the schema
+This is the equivalence of schemas, not of data. The scratch databases are not copies
+of production. Probes and migration tests can use their own rows, but the schema
 comparison alone says nothing about the rows a backfill writes or the offsets of a stream.
 [Testing](guides/TESTING.md) checks the data you give it. Nor does the comparison watch
 production: `verify` checks object presence on replicas and `diff` compares two
