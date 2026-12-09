@@ -205,7 +205,7 @@ func TestIndependentSchemaRestoreRefusal(t *testing.T) {
 
 func TestIndependentSchemaBindingDefinition(t *testing.T) {
 	vars := Vars{"CH_DB": "dev", "SUFFIX": "events"}
-	def, err := independentBindingDefinition("CREATE TABLE queue (s String) ENGINE = Kafka SETTINGS kafka_topic_list = '${CH_DB}.${SUFFIX}'", vars)
+	def, err := independentBindingDefinition("CREATE TABLE queue (s String) ENGINE = Kafka SETTINGS kafka_topic_list = '${CH_DB}.${SUFFIX}'", "CH_DB", vars)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,8 +215,136 @@ func TestIndependentSchemaBindingDefinition(t *testing.T) {
 	// A database variable in an unsupported structural position must not
 	// bypass address validation. This narrow slice has no qualified-name
 	// or dictionary-query binding contract.
-	_, err = independentBindingDefinition("CREATE TABLE events (`${CH_DB}` UInt64) ENGINE = MergeTree ORDER BY tuple()", vars)
+	_, err = independentBindingDefinition("CREATE TABLE events (`${CH_DB}` UInt64) ENGINE = MergeTree ORDER BY tuple()", "CH_DB", vars)
 	if err == nil || !strings.Contains(err.Error(), "unsupported placeholder") {
 		t.Fatalf("expected unsupported structural placeholder refusal, got %v", err)
 	}
+}
+
+func TestIndependentSchemaDictionary(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("standalone only")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	db, err := ddl.CurrentDatabase(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const table = "CREATE TABLE countries (id UInt64, name String) ENGINE = MergeTree ORDER BY id"
+	dict := "CREATE DICTIONARY dict_countries (id UInt64, name String) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' PASSWORD 'modhouse' DB '"+db+"' QUERY 'SELECT id, name FROM `"+db+"`.countries')) LIFETIME(0) LAYOUT(FLAT())"
+	for _, q := range []string{table, dict} {
+		if _, err := a.ExecContext(ctx, q); err != nil {
+			t.Fatal("fixture creation failed")
+		}
+	}
+	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
+	newEngine := func(project fstest.MapFS) *Engine {
+		t.Helper()
+		e, err := New(a, project, WithDump(DumpConfig{DatabaseVar: "CH_DB"}), WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+			return chtest.Database(t, env), func() error { return nil }, nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := newEngine(fsys)
+	d, values, err := e.independentSchema(ctx, nil)
+	if d != nil || values != nil || err == nil || !strings.Contains(err.Error(), "declare source.password") {
+		t.Fatalf("expected explicit credential binding refusal, got %v", err)
+	}
+	// Use the existing dump's transformed query as the initial model, then
+	// explicitly author the credential and user bindings.
+	raw, err := e.Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, f := range raw.Files {
+		if f.Object != "dict_countries" {
+			continue
+		}
+		content, bindErr := ddl.Bind(string(f.Content), map[string]string{"source.password": "'${DICT_PASSWORD}'", "source.user": "'${DICT_USER}'"}, false)
+		if bindErr != nil {
+			t.Fatal(bindErr)
+		}
+		raw.Files[i].Content = []byte(content)
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior, err := writtenFS(fsys, p, []*Dump{raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e = newEngine(prior)
+	if d, values, err := e.independentSchema(ctx, Vars{"DICT_USER": "default"}); d != nil || values != nil || err == nil {
+		t.Fatal("missing credential accepted")
+	}
+	d, values, err = e.independentSchema(ctx, Vars{"DICT_USER": "default", "DICT_PASSWORD": "modhouse"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Portable == nil || len(d.Portable.Variables) != 1 {
+		t.Fatal("missing explicit masked credential report")
+	}
+	v := d.Portable.Variables[0]
+	if !v.Required || v.Value != "" || v.Name != "DICT_PASSWORD" || v.Place != "source.password" {
+		t.Fatal("unexpected credential metadata")
+	}
+	for _, f := range d.Files {
+		if f.Object == "dict_countries" {
+			if !strings.Contains(string(f.Content), "${DICT_PASSWORD}") || !strings.Contains(string(f.Content), "${CH_DB}") ||
+				strings.Contains(string(f.Content), "[HIDDEN]") || strings.Contains(string(f.Content), "modhouse") || strings.Contains(string(f.Content), db) {
+				t.Fatal("dictionary not safely parameterized")
+			}
+		}
+	}
+	if !strings.Contains(d.Lock.Objects["dict_countries"].DDL, "[HIDDEN]") {
+		t.Fatal("masked lock lost password marker")
+	}
+	// A second independent refresh must preserve the authored binding.
+	p, err = e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := writtenFS(prior, p, []*Dump{d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, _, err := newEngine(current).independentSchema(ctx, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(repeated.Lock.Marshal()) != string(d.Lock.Marshal()) {
+		t.Fatal("dictionary lock changed on repeat")
+	}
+	b := chtest.Database(t, env)
+	target, err := New(b, current, WithVars(values), WithDump(DumpConfig{DatabaseVar: "CH_DB"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err = target.ForScratch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.Install(ctx); err != nil {
+		t.Fatal("target restore failed")
+	}
+	if _, err := b.ExecContext(ctx, "INSERT INTO countries VALUES (1, 'fr')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.ExecContext(ctx, "SYSTEM RELOAD DICTIONARY dict_countries"); err != nil {
+		t.Fatal("target dictionary reload failed")
+	}
+	targetDB, err := ddl.CurrentDatabase(ctx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := chtest.Strings(t, b, "SELECT dictGet('"+targetDB+".dict_countries', 'name', toUInt64(1))"); len(got) != 1 || got[0] != "fr" {
+		t.Fatal("target dictionary lookup failed")
+	}
+	t.Log("explicit dictionary credential preserved, masked field reported without value, repeat and target lookup passed")
 }
