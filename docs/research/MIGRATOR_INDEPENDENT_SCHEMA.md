@@ -95,6 +95,8 @@ GitHub Actions [48381904731](https://github.com/GChernikov/ModHouse/actions/runs
 
 Next narrow diagnostic: Uptrace only, log exact server version, compare source topology, target topology and corresponding replicas independently, and report tracing_data presence/engine without raw DDL. Retain strict failure on any mismatch; do not exclude the object or declare success by weakening equivalence. If source placement is intentionally local, define a placement-aware contract or reject heterogeneous sources; no production change. Rechecked baseline [48370379444](https://github.com/GChernikov/ModHouse/actions/runs/48370379444) (five passes, 129 objects) and targeted [48370993097](https://github.com/GChernikov/ModHouse/actions/runs/48370993097) (both probes passed) against job logs.
 
+Diagnostic workflow attempt [48383986225](https://github.com/GChernikov/ModHouse/actions/runs/48383986225) failed before the diagnostic because the workflow file introduced in 8ce02e4 was malformed (the test regex and teardown lines were corrupted). Repaired in 78a72f3 with a literal, quoted Go subtest filter and one teardown step; retained cancel-in-progress: false. Only the Uptrace clustered subtest is selected. Do not launch another workflow until this corrected run is resolved. The previous observed topology mismatch remains unresolved, not a confirmed restore defect.
+
 Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
 Tests: `internal/engine/independent_schema_research_test.go`, tags `integration,corpus,research`. Do not open a PR or launch the full CI matrix during exploratory work.
