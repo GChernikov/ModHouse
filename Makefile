@@ -4,7 +4,7 @@ OUT_DIR    := ./bin
 VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LD_FLAGS   := -s -w -X github.com/gchernikov/modhouse/internal/engine.Version=$(VERSION)
 
-GORELEASER_VERSION ?= v2.12.0
+GORELEASER_VERSION ?= v2.17.1
 GOVULNCHECK_VERSION ?= v1.10.0
 GITLEAKS_VERSION ?= v8.30.1
 ACTIONLINT_VERSION ?= v1.7.12

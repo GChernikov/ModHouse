@@ -23,6 +23,18 @@ archives:
       - THIRD_PARTY_LICENSES.txt
       - README.md
 
+dockers_v2:
+  - images:
+      - ghcr.io/gchernikov/modhouse
+    tags:
+      - "v{{ .Version }}"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    extra_files:
+      - LICENSE
+      - THIRD_PARTY_LICENSES.txt
+
 checksum:
   name_template: checksums.txt
 

@@ -45,6 +45,42 @@ export MODHOUSE_TEST_ENVIRONMENT=true              # this container is disposabl
 
 When you are done, `docker rm -f modhouse-get-started` removes the container.
 
+### Container image
+
+Starting with the first tagged release, ModHouse will also be published as a
+multi-architecture image at `ghcr.io/gchernikov/modhouse` (Linux amd64 and arm64).
+Use a specific released version, not `latest`. For example, once v0.1.0 is published:
+
+```bash
+docker run --rm ghcr.io/gchernikov/modhouse:v0.1.0 version
+```
+
+The image includes Git and CA certificates. It runs as UID/GID 65532 by default.
+For a local checkout, run as your own numeric user so Git trusts the repository
+and generated files remain yours. Mount the entire Git checkout, including
+`.git`, and use an address reachable from inside the container. For example,
+with the disposable ClickHouse above and Docker on Linux:
+
+```bash
+docker run --rm --network host \
+  --user "$(id -u):$(id -g)" \
+  -e MODHOUSE_DSN -e CLICKHOUSE_HTTP_URL -e MODHOUSE_TEST_ENVIRONMENT \
+  -v "$PWD:/workspace" \
+  ghcr.io/gchernikov/modhouse:v0.1.0 check --base-ref main
+```
+
+On Docker Desktop use `host.docker.internal` instead of `localhost` in the
+connection and HTTP URLs, and omit `--network host`. For a shared container
+network, use the ClickHouse service name. Pass other variables your project needs
+explicitly with `-e NAME` or an environment file; do not bake secrets into an image.
+The working directory defaults to `/workspace`. If your project is in a subfolder,
+mount the repository root and set `-w /workspace/path/to/project`.
+Do not use a global Git `safe.directory=*` override; arrange matching ownership
+or explicitly trust only the checkout path in a controlled CI environment.
+
+The remaining walkthrough uses the local binary. The same ModHouse commands
+work as arguments to the container.
+
 ## From scratch
 
 ### 1. A project
