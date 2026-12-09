@@ -1,6 +1,6 @@
 # Migrator-independent schema extraction
 
-Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe pending.
+Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe pending.
 
 ## Question
 
@@ -53,7 +53,7 @@ GitHub Actions run 48370993097: PASS on ClickHouse 25.5, single topology. The ex
 
 Both history probes passed. In the LowCardinality case, the catalog-only CREATE failed without allow_suspicious_low_cardinality_types, while replaying the captured CREATE restored the object and passed Diff. In the refreshable MV case, the catalog omitted EMPTY but the successful initial CREATE retained it in query_log. This is evidence that a schema snapshot alone is not universally sufficient. These are two isolated sequential CREATE operations; no proof of complete history capture, ordering under concurrency, cluster DDL, or retention of secrets. Preserve history-dependent semantics explicitly or fail with a useful diagnostic where evidence is missing. Executed SQL still cannot recover authored variable names.
 
-### Repeat dump and binding stability (next experiment)
+### Repeat dump and binding stability (passed)
 
 TestResearchIndependentRepeatedDump:
 - Start with queue_a, author two bindings in its generated SQL and lock, then add a distinct object queue-a whose name normalizes to the same variable prefix. Compare automatic variable names before/after (the current allocator is traversal-order dependent).
@@ -61,6 +61,18 @@ TestResearchIndependentRepeatedDump:
 - Restore with a changed prefix. Verify that only the explicitly bound object follows it and the newly discovered object's identical source literal stays unchanged.
 
 Hypothesis: the previous schema may itself be the authoritative registry for existing authored parameter expressions, avoiding mandatory duplication in YAML. Need a separate policy for new objects (automatic classification and stable allocation), explicitly supplied bindings before first dump, missing/renamed objects and removed addresses. Name equality does not establish object identity across DROP/CREATE. A repeat-dump test is not proof of migration provenance; never silently migrate bindings across object names or reuse an address with incompatible meaning. No production behavior changed.
+
+GitHub Actions run 48372727645: PASS. The previous schema's expressions were recovered by address, reapplied to both file and lock, and survived restoration with a changed environment prefix. The newly created object's identical source topic remained literal; the unchanged object's authored file bytes were stable. The current automatic name allocator demonstrably changed the existing object queue_a's broker variable from QUEUE_A_KAFKA_BROKER_LIST to QUEUE_A_KAFKA_BROKER_LIST_2 on insertion of queue-a. Reserve existing names before allocating any new ones. This does not yet implement a general reconciliation engine, name reservation, rename/drop handling or conflict detection.
+
+### External process and schema scope (next experiment)
+
+TestResearchIndependentExternalProgram starts a separate Python process using only HTTP and test connection configuration. The fixture constructs a topic at runtime, executes sequential CREATE/ALTER statements, writes application data and its own migration journal. ModHouse receives only the database and an empty module, not the program, source templates or migration history. The experiment checks:
+- successful initial DDL can be isolated with a per-run log_comment (a fixed fixture marker scoped to a unique scratch database) and ordered for a serial program;
+- the arbitrary external journal is included by default, but explicit positive selection (Objects("app_*")) excludes it from generated schema and lock;
+- the selected application objects restore into an empty database with a passing lock and the full Diff shows only the expected source-only journal;
+- the restored schema does not reproduce data migrations.
+
+The fixture is deliberately not a PHP/Goose adapter. A production contract must define credentials/database isolation, capture coverage (including DDL that uses another database), stable explicit include/exclude scope shared by dump/diff/check, dependency closure and an external exit-status gate. Positive selection is a demonstration, not a general negative-exclusion feature. No changes to production code.
 
 Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
