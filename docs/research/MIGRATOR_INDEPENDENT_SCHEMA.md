@@ -1,6 +1,6 @@
 # Migrator-independent schema extraction
 
-Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes passed; cluster placement counterexample confirmed; Replicated database probe pending.
+Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes passed; cluster placement counterexample confirmed; Replicated database probe passed; independent architecture candidate documented.
 
 ## Question
 
@@ -102,6 +102,39 @@ Corrected diagnostic [48388325789](https://github.com/GChernikov/ModHouse/action
 ### Replicated database corpus (next experiment)
 
 Run only GitLab on 26.3, with two shards and two replicas per shard, reusing the existing migration-free corpus and strict replica comparisons. Its fixture is a pinned SQL schema from a project whose migrations are Ruby; this is not a test of the Ruby process itself. Compare every source and restored replica. Do not run a second topology concurrently. A pass would establish another supported topology for homogeneous schema generation; not guarantee arbitrary cross-shard placement, distributed query-log coverage or original migration semantics.
+
+GitHub Actions [48389007932](https://github.com/GChernikov/ModHouse/actions/runs/48389007932): PASS, ClickHouse 26.3.77.6, Replicated database, two shards/four replicas. GitLab restored 216 objects, with no differences in initiating source/target, source topology, target topology or corresponding replicas (216 matching per comparison). Seven dictionary passwords were supplied separately by the fixture. The successful corpus total is 361 objects (129 standalone, 16 ON CLUSTER, 216 Replicated); Uptrace placement remains a counterexample. The upstream [pinned Uptrace migration](https://github.com/uptrace/uptrace/blob/060d1cf0d50b5e6f98db7b20f75bb88133dc9572/pkg/bunapp/chmigrations/20241217084444_tracing_data.up.sql) creates tracing_data with ENGINE=Merge and contains no ?ON_CLUSTER marker. Our corpus adapter replaces the marker where present; it cannot make this migration distributed. This explains the source asymmetry without establishing the upstream author's intent or running the original migrator binary.
+
+### Architecture candidate after baseline experiments (not implemented)
+
+Separate the **schema-owned binding contract** from native migration provenance. A binding is explicitly authored for a module/object/address in the model; it is not an inferred property of an external migration statement. Preserve that binding if compatible and its expansion matches the current source. A newly literal-valued external CREATE with identical DDL does not revoke a model binding under this contract. An incompatible engine/address, changed visible value, removed binding target or ambiguous rename must yield a diagnostic or require an explicit model edit. Do not silently guess from equal values. A deleted object with no authored bindings can be removed from the candidate snapshot. A rename with authored bindings needs an explicit transfer/removal decision; trace evidence may assist but does not infer intent. Prioritize a homogeneous topology contract; preflight all configured nodes and reject inconsistent placement rather than generalize ON CLUSTER from one node.
+
+Proposed independent pipeline:
+
+1. Accept a quiescent, caller-provisioned source database (A) after a successful external migration command, or a live catalog for dump mode. Define managed module ownership and a common include/exclude scope for extraction and all proofs; refuse unmanaged required dependencies unless declared external. Do not require an executable migration command, source filesystem, or version table for the core operation.
+2. Collect server facts (including all replica catalogs where applicable) and canonical DDL. Use previous schema files to recover explicit bindings by semantic address, not as an authoritative copy of current structure.
+3. Apply prior bindings, explicit new bindings and conservative portable defaults for new slots; reserve all existing parameter names before allocation. Treat masked values as required or unverifiable; never persist recovered secrets. Reject mismatched or unsupported bindings; preserve unchanged files only when their expanded DDL and lexical bindings agree with the verified candidate. Make generated artifacts deterministic.
+4. Supply catalog-omitted creation facts (e.g. CREATE-only settings and RMV EMPTY) from a validated explicit model declaration or trustworthy captured trace, where available. Define the limited snapshot semantics separately from preservation of original creation-time behavior. If a required fact cannot be established, fail with an actionable diagnostic rather than claim a universally faithful dump. A complete serial trace may support the existing History machinery, but it is not an unconditional authority, and external expanded SQL is not the source of bindings.
+5. Generate candidate schema files and lock, with an explicit schema-only revision contract not falsely based on native LastMigration. Restore to clean scratch B using existing lock-based installation; compare actual canonical DDL, dependencies/fires, topology and expanded lock against the scoped source; reuse graph/order proof where possible. Never publish partial or unverified artifacts. Test multiple variable profiles to establish portability for supported cases; a single-profile proof proves only that profile.
+6. For external migrations, the user's CI runs its chosen migrator in a clean A and uses the same verification independently of deployment; native migration execution can remain an optional adapter. No promise of data migration reproduction or replacement of external version bookkeeping.
+
+#### Source-code inventory (gross physical lines, not deletion estimate)
+
+Pinned research base 2c8e9b6c85f31fa912822b13451e87c5b883a255. Counted fetched source files, including comments and blank lines; tests excluded from this inventory.
+
+| File | Lines | Implication |
+|---|---:|---|
+| internal/engine/refresh.go | 771 | Replace independent orchestration; isolate native BaseFS/replay checks and native provenance logic. Keep or relocate shared helpers, validation and omitted-fact handling. |
+| internal/sqlfile/history.go | 562 | Native source provenance stays relevant to native refresh and optional executed-DDL history; not required for independent model-owned bindings. Audit shared consumers before deleting. |
+| internal/engine/dump.go | 405 | Keep catalog, canonicalization, ownership/scope, file/lock construction; replace provenance branch with independent binding reconciliation where appropriate. |
+| internal/engine/portable.go | 125 | Keep classifier/secret policy; add stable naming and explicit binding reconciliation, including unquoted numbers and composite expressions. |
+| internal/ddl/bind.go | 71 | Reuse address binding; current API already tested for schema+lock. |
+| internal/engine/proof.go | 252 | Reuse install and proof; adjust scope, revision, all-node comparison and proof diagnostics. |
+| internal/engine/scratch.go | 196 | Keep scratch creation/variable overrides; external A does not need native BaseFS/history replay. Native check and rollback may still need existing paths. |
+
+refresh.go and history.go total 1,333 physical lines. That is a region affected by the architecture, **not 1,333 removable lines**. Keeping the native migrator and its current refresh guarantees will retain much of this code; adding an independent path could increase net LOC. Removing the native migrator is a distinct product decision. Do not report a percentage saving until a branch-level dependency audit and an actual prototype diff (production Go lines, test lines, new/deleted separately).
+
+Next implementation experiment: a research-only reconciliation/proof path using existing primitives, with one targeted standalone suite for retained expression after ALTER, missing address, changed source value, explicit removal/rename, and automatic variable name collisions. Compare its net code and behavior with the native path; do not change the production CLI or remove native guarantees yet. The existing targeted workflow stays unchanged in this iteration; no new CI run needed for this documentation/inventory.
 
 Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
