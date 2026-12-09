@@ -168,6 +168,8 @@ GitHub Actions [48392664146](https://github.com/GChernikov/ModHouse/actions/runs
 
 ## Research decision record — proposed, not production approval
 
+Detailed implementation specification and acceptance gates: [INDEPENDENT_SCHEMA_IMPLEMENTATION.md](INDEPENDENT_SCHEMA_IMPLEMENTATION.md). Research is complete; this proposal does not authorize production refactoring.
+
 **Recommendation:** extract a common schema-artifact generation and verification core with an independent, catalog-driven source path and schema-owned bindings. Keep native refresh and native migration execution initially. The independent path is technically feasible for the demonstrated contract; it cannot promise automatic preservation of placeholder expressions from arbitrary external migration source. Replacing the native path with it would change the parameter ownership contract, not merely refactor implementation. Do not make that breaking decision implicitly.
 
 ### Evidence and boundary of the recommendation
