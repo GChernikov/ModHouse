@@ -1,6 +1,6 @@
 # Migrator-independent schema extraction
 
-Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes passed; cluster placement counterexample confirmed; Replicated database probe passed; independent architecture candidate documented; reconciliation prototype passed; restore gate and masked dictionary probes pending.
+Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes passed; cluster placement counterexample confirmed; Replicated database probe passed; independent architecture candidate documented; reconciliation prototype passed; restore gate and masked dictionary probes passed; module scope probe pending.
 
 ## Question
 
@@ -146,7 +146,7 @@ Run only TestResearchIndependentReconcile on ClickHouse 25.5 standalone; prior r
 
 GitHub Actions [48391072295](https://github.com/GChernikov/ModHouse/actions/runs/48391072295): PASS (25.5 standalone, exact patch not logged). All reconciliation cases passed, including repeat stability, changed profile restore, incompatible value/address refusal and explicit removal. The helper remains test-only.
 
-### Restore proof gate and masked dictionary (next experiment)
+### Restore proof gate and masked dictionary (passed)
 
 TestResearchIndependentProofGate composes researchReconcile's validation callback with source lock check, installation in clean scratch B, target lock check and Diff. A catalog-only LowCardinality(UInt8) CREATE can lose the required creation-only setting while its source lock still passes; the integrated gate should return no candidate on failed restoration. Supply that single creation fact explicitly in the synthetic candidate and rerun the same proof. This is not a general creation-fact inference mechanism.
 
@@ -155,6 +155,14 @@ TestResearchIndependentMaskedDictionary isolates the credential contract using e
 Placement refinement: existing internal/engine/verify.go already supports replicas: one and replicas: one_per_shard in addition to the default all-replicas policy. Reuse explicit placement policies where applicable instead of requiring every object to be present everywhere. The strict homogeneous corpus experiment remains useful; a placement-aware independent proof must validate declared placement and reject unexplained asymmetry. We have not yet tested the Uptrace object with an explicit placement declaration.
 
 Run these two probes in a single standalone 25.5 job. No production changes.
+
+GitHub Actions [48391740046](https://github.com/GChernikov/ModHouse/actions/runs/48391740046): PASS, 25.5 standalone. ProofGate confirmed that source lock equality alone accepted the catalog-omitted creation setting, the clean restore rejected it, and the explicit setting restored successfully with full visible schema equality. MaskedDictionary confirmed successful portable restore with supplied credentials and a database-qualified QUERY, a functional dictGet, and source lock acceptance of an incorrect password. The reconciliation helper itself still refuses masked values. These tests do not prove arbitrary creation facts, hidden secret equality, or data migration equivalence.
+
+### Multi-module ownership and scope (next experiment)
+
+TestResearchIndependentModules creates four application objects across core/reports, one dependent view, and an external migration journal in a single scratch database. The current dumpOwners/dumpObjects code gives priority to prior declarations, accepts an explicit owner map, and selects by prefix and positive object patterns; a new object without a declaration or owner can appear in both unprefixed module dumps. The fixture tests that ambiguity directly, then uses explicit Owners and Objects, depends_on and a shared variable reservation map to stage both candidates. Per-module portable allocation can produce the same normalized name for distinct objects; reserve names globally. The prototype defers source validation during staging and runs a combined source lock check, target install and lock check, and full Diff with only the explicitly named journal permitted as a source-only object. A functional view query checks the dependency; adding a new unexpected source object must invalidate the proof. This is a controlled fixture, not a general scoped Diff/check API, global prior-binding reservation implementation or production module reconciliation contract. A failing source lock check would identify another scope gap. No artifacts are published.
+
+Run only TestResearchIndependentModules on 25.5 standalone, one CI job. After this probe, prioritize the final decision record and dependency/LOC audit over an open-ended expansion of fixtures. Explicitly separate remaining production implementation work (masked bindings, creation-fact contract, shared scope and placement, proof/publication) from demonstrated feasibility. Do not delete native refresh or claim a net reduction without a replacement diff.
 
 Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
