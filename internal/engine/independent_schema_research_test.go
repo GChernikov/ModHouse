@@ -14,6 +14,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/engine"
 	"github.com/gchernikov/modhouse/internal/server"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // TestResearchIndependentCorpus establishes a baseline without giving the dump
@@ -203,5 +204,66 @@ func TestResearchIndependentExplicitBindings(t *testing.T) {
 	wrong["OUTPUT_CONSUMERS"] = "3"
 	if err := newEngine(b, module, wrong).CheckSchemaLock(ctx); err == nil {
 		t.Fatal("target accepted a wrong numeric setting")
+	}
+}
+
+// TestResearchIndependentHistory exercises two known non-catalog facts. The
+// source queries are synthetic; the query log is read only for the isolated
+// database and successful initial CREATE queries, not for other users' SQL.
+func TestResearchIndependentHistory(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("single server experiment")
+	}
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	for _, tc := range []struct {
+		name, query, lost string
+	}{
+		{
+			name: "create_only_setting",
+			query: "CREATE TABLE lc_probe (x LowCardinality(UInt8)) ENGINE = MergeTree ORDER BY x SETTINGS allow_suspicious_low_cardinality_types = 1",
+			lost: "allow_suspicious_low_cardinality_types",
+		},
+		{
+			name: "rmv_empty",
+			query: "CREATE MATERIALIZED VIEW rmv_probe REFRESH EVERY 1 DAY ENGINE = MergeTree ORDER BY x EMPTY AS SELECT toUInt64(1) AS x",
+			lost: " EMPTY ",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			a := chtest.Database(t, env)
+			execOK(t, a, tc.query)
+			execOK(t, a, "SYSTEM FLUSH LOGS")
+			logged := chtest.Strings(t, a, "SELECT query FROM system.query_log WHERE type = 'QueryFinish' AND is_initial_query = 1 AND current_database = '"+dbName(t, a)+"' AND query_kind = 'Create' ORDER BY query_start_time_microseconds")
+			if len(logged) != 1 || !strings.Contains(logged[0], tc.lost) {
+				t.Fatalf("expected one successful CREATE retaining the lost clause, got %d rows", len(logged))
+			}
+			d, err := testEngine(t, env, a, fsys).Dump(ctx, "m")
+			if err != nil {
+				t.Fatalf("metadata dump: %v", err)
+			}
+			if len(d.Files) != 1 {
+				t.Fatalf("expected a single object, got %d", len(d.Files))
+			}
+			raw := string(d.Files[0].Content)
+			if tc.name == "rmv_empty" {
+				if sqlfile.ScanRefs(raw).Empty || !sqlfile.ScanRefs(logged[0]).Empty {
+					t.Fatal("expected catalog to lose EMPTY and executed SQL to retain it")
+				}
+				t.Log("catalog loses EMPTY; successful CREATE in query_log retains it")
+				return
+			}
+			if strings.Contains(raw, tc.lost) {
+				t.Fatal("expected catalog to omit the CREATE-only setting")
+			}
+			b := chtest.Database(t, env)
+			if _, err := b.ExecContext(ctx, raw); err == nil {
+				t.Fatal("expected the catalog-only CREATE to fail without the setting")
+			}
+			execOK(t, b, logged[0])
+			diffOK(t, a, b)
+			t.Log("catalog-only CREATE fails; replay of the logged CREATE restores the object")
+		})
 	}
 }
