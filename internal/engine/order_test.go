@@ -415,8 +415,12 @@ func TestPlanHistory(t *testing.T) {
 	if !reflect.DeepEqual(history, want) {
 		t.Fatalf("history %+v, want %+v", history, want)
 	}
-	wantSQL := []script{{"expanded a", sqlfile.Up}, {"expanded b", sqlfile.Up}, {"expanded tail", sqlfile.Up},
-		{"expanded late", sqlfile.Up}}
+	wantSQL := []script{
+		{"expanded a", sqlfile.Up},
+		{"expanded b", sqlfile.Up},
+		{"expanded tail", sqlfile.Up},
+		{"expanded late", sqlfile.Up},
+	}
 	if got := p.scripts(); !reflect.DeepEqual(got, wantSQL) {
 		t.Fatalf("preflight %+v", got)
 	}

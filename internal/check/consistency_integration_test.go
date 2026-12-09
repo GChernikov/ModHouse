@@ -103,11 +103,10 @@ func (c *consistencyEnv) tryRefresh(t *testing.T, dir, base string) error {
 	return d.Write(root, "schema")
 }
 
-func (c *consistencyEnv) check(t *testing.T, base, head string, isolated ...bool) *check.ConsistencyReport {
+func (c *consistencyEnv) check(t *testing.T, base, head string) *check.ConsistencyReport {
 	t.Helper()
 	rep, err := (&check.Consistency{
 		Base: os.DirFS(base), Head: os.DirFS(head), Options: c.opts, NewDatabase: c.newDB,
-		Isolated: len(isolated) > 0 && isolated[0],
 	}).Check(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -262,10 +261,21 @@ func TestConsistency(t *testing.T) {
 	})
 
 	// schema/ and the migration agree, but schema.lock is the old one.
+	// Select core alone to test the lock, independently of the dependency-order
+	// refusal covered by "forgotten refresh".
 	t.Run("stale schema.lock", func(t *testing.T) {
 		t.Parallel()
-		got := problems(c.check(t, base, head(t, migration, newSchema)))
-		if strings.Contains(got["core"], "DDL mismatch") || !strings.Contains(got["core"], "schema.lock: core/users") {
+		rep, err := (&check.Consistency{
+			Base: os.DirFS(base), Head: os.DirFS(head(t, migration, newSchema)), Options: c.opts,
+			NewDatabase: c.newDB, Modules: []string{"core"},
+		}).Check(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := problems(rep)
+		if rep.OK() || len(rep.Modules) != 1 || !rep.Modules[0].Diff.OK() ||
+			!strings.Contains(got["core"], "schema.lock: core/users") ||
+			!strings.Contains(got["core"], "20260103000000_score.sql: not included by schema.lock") {
 			t.Fatalf("stale schema.lock: %v", got)
 		}
 	})
