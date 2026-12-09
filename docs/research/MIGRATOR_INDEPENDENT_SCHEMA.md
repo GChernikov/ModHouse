@@ -1,6 +1,6 @@
 # Migrator-independent schema extraction
 
-Status: exploratory; no production behavior changes. First baseline executed; blocked by a catalog compatibility error.
+Status: exploratory; no production behavior changes. First baseline used an unsupported server; corrected baseline pending.
 
 ## Question
 
@@ -26,9 +26,9 @@ Can a schema installed by an arbitrary external migrator be turned into a reprod
 
 ## Results
 
-Baseline: GitHub Actions run 48339847833, ClickHouse 25.3.14.14, single topology. Five eligible corpus cases (Highlight, Umami, Plausible, Uptrace, Trench) and the Kafka parameter probe all reached the dump but failed at ReadGraph: unknown system.tables column parameterized_view_parameters (code 47). Five corpus cases skipped for version/topology. No round trip or parameter assertions ran; this is a catalog compatibility blocker, not evidence against the architecture. Investigate capability detection and use one targeted rerun before expanding the matrix.
+Baseline: GitHub Actions run 48339847833, ClickHouse 25.3.14.14, single topology. Five eligible corpus cases (Highlight, Umami, Plausible, Uptrace, Trench) and the Kafka parameter probe all reached the dump but failed at ReadGraph: unknown system.tables column parameterized_view_parameters (code 47). Five corpus cases skipped for version/topology. No round trip or parameter assertions ran; this is a catalog compatibility blocker, not evidence against the architecture. The current minimum supported release is 25.5 (docs/spec/VERSIONS.md and internal/ci/matrix.go). The first run incorrectly selected an unsupported 25.3 image. No catalog compatibility fix is justified by that result. Repeat on 25.5 only before expanding the matrix.
 
- Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
+Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
 Tests: `internal/engine/independent_schema_research_test.go`, tags `integration,corpus,research`. Do not open a PR or launch the full CI matrix during exploratory work.
 
