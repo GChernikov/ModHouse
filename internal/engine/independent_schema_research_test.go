@@ -4,11 +4,14 @@ package engine_test
 
 import (
 	"cmp"
+	"database/sql"
+	"maps"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
+	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/engine"
 	"github.com/gchernikov/modhouse/internal/server"
 )
@@ -105,5 +108,100 @@ func TestResearchIndependentParameters(t *testing.T) {
 		if f.Path != second.Files[i].Path || string(f.Content) != string(second.Files[i].Content) {
 			t.Errorf("unchanged source produced a different file: %s", f.Path)
 		}
+	}
+}
+
+// TestResearchIndependentExplicitBindings tests the minimal architecture: a
+// live dump plus author-supplied expressions keyed by object and DDL address.
+// No source migration or original placeholder syntax is available.
+func TestResearchIndependentExplicitBindings(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("single server experiment")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	execOK(t, a, "CREATE TABLE inbound_queue (s String) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = 'dev.input', kafka_group_name = 'dev_42-v3', kafka_format = 'JSONEachRow', kafka_num_consumers = 1")
+	execOK(t, a, "CREATE TABLE outbound_queue (s String) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = 'dev.output', kafka_group_name = 'dev_42-output', kafka_format = 'JSONEachRow', kafka_num_consumers = 2")
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	newEngine := func(conn *sql.DB, fsys fstest.MapFS, vars engine.Vars) *engine.Engine {
+		return testEngine(t, env, conn, fsys, engine.WithVars(vars), engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
+	}
+	sourceVars := engine.Vars{
+		"CH_DB": dbName(t, a), "BROKERS": "kafka:9092",
+		"INPUT_PREFIX": "dev.", "OUTPUT_PREFIX": "dev.",
+		"GROUP_PREFIX": "dev_", "GROUP_ID": "42",
+		"INPUT_CONSUMERS": "1", "OUTPUT_CONSUMERS": "2",
+	}
+	d, err := newEngine(a, fsys, sourceVars).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings := map[string]map[string]string{
+		"inbound_queue": {
+			"setting.kafka_broker_list": "'${BROKERS}'",
+			"setting.kafka_topic_list": "'${INPUT_PREFIX}input'",
+			"setting.kafka_group_name": "'${GROUP_PREFIX}${GROUP_ID}-v3'",
+			"setting.kafka_num_consumers": "${INPUT_CONSUMERS}",
+		},
+		"outbound_queue": {
+			"setting.kafka_broker_list": "'${BROKERS}'",
+			"setting.kafka_topic_list": "'${OUTPUT_PREFIX}output'",
+			"setting.kafka_group_name": "'${GROUP_PREFIX}${GROUP_ID}-output'",
+			"setting.kafka_num_consumers": "${OUTPUT_CONSUMERS}",
+		},
+	}
+	if len(d.Files) != len(bindings) {
+		t.Fatalf("got %d objects, want %d", len(d.Files), len(bindings))
+	}
+	for i, f := range d.Files {
+		bound, ok := bindings[f.Object]
+		if !ok {
+			t.Fatalf("unexpected object %s", f.Object)
+		}
+		content, bindErr := ddl.Bind(string(f.Content), bound, false)
+		if bindErr != nil {
+			t.Fatalf("schema binding for %s: %v", f.Object, bindErr)
+		}
+		entry := d.Lock.Objects[f.Object]
+		entry.DDL, bindErr = ddl.Bind(entry.DDL, bound, true)
+		if bindErr != nil {
+			t.Fatalf("lock binding for %s: %v", f.Object, bindErr)
+		}
+		d.Files[i].Content = []byte(content)
+		d.Lock.Objects[f.Object] = entry
+	}
+	module := withDump(fsys, d)
+	// Reject a rule whose expansion disagrees with the actual source. A
+	// successful restore alone would not catch this class of mistake.
+	if err := newEngine(a, module, sourceVars).CheckSchemaLock(ctx); err != nil {
+		t.Fatalf("source does not match its explicit bindings: %v", err)
+	}
+	wrong := maps.Clone(sourceVars)
+	wrong["INPUT_PREFIX"] = "wrong."
+	if err := newEngine(a, module, wrong).CheckSchemaLock(ctx); err == nil {
+		t.Fatal("source accepted a wrong input topic prefix")
+	}
+
+	b := chtest.Database(t, env)
+	targetVars := maps.Clone(sourceVars)
+	targetVars["CH_DB"] = dbName(t, b)
+	targetVars["INPUT_PREFIX"] = "staging.input."
+	targetVars["OUTPUT_PREFIX"] = "staging.output."
+	targetVars["GROUP_PREFIX"] = "stage_"
+	targetVars["GROUP_ID"] = "99"
+	targetVars["INPUT_CONSUMERS"] = "2"
+	targetVars["OUTPUT_CONSUMERS"] = "1"
+	target := newEngine(b, module, targetVars)
+	if _, err := target.Install(ctx); err != nil {
+		t.Fatalf("restore with different environment values: %v", err)
+	}
+	if err := target.CheckSchemaLock(ctx); err != nil {
+		t.Fatalf("target does not match its explicit bindings: %v", err)
+	}
+	wrong = maps.Clone(targetVars)
+	wrong["OUTPUT_CONSUMERS"] = "3"
+	if err := newEngine(b, module, wrong).CheckSchemaLock(ctx); err == nil {
+		t.Fatal("target accepted a wrong numeric setting")
 	}
 }
