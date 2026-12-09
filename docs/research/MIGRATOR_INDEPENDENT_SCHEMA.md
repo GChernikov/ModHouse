@@ -1,6 +1,6 @@
 # Migrator-independent schema extraction
 
-Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes passed; cluster corpus pending.
+Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes passed; cluster corpus partially passed; Uptrace source asymmetry under investigation.
 
 ## Question
 
@@ -87,9 +87,13 @@ If these probes pass, a policy based solely on current catalog equality cannot p
 
 GitHub Actions run 48380875123: PASS (25.5, single). The replacement with identical DDL passed the old parameterized lock; the successful serial CREATE/DROP/CREATE trace let History identify a new defining statement with no original placeholder expression. Rename was identifiable in the trace and visible as removed/added names in the catalog. Disabling log_queries for one CREATE left two catalog objects but only one observed successful CREATE after flush. These results falsify both inference of external author intent from equality and unconditional trace completeness. A schema-owned logical-name/address binding contract is distinct from native migration provenance.
 
-### Cluster corpus round trip (next experiment)
+### Cluster corpus round trip (partial result)
 
 Run the existing migration-free corpus probe for ON CLUSTER on 26.3, the common supported release for clustered Langfuse and Uptrace. Compare the initiating source to the restored database and to source/target catalogs on every other replica. Keep the project input free of migration files. This checks replicated deployment of the schema snapshot, not capture completeness of distributed DDL logs, data equivalence or all cluster configurations. The four-replica Replicated database (GitLab corpus, also requires 26.3) is a separate subsequent experiment; do not launch both environments in parallel.
+
+GitHub Actions [48381904731](https://github.com/GChernikov/ModHouse/actions/runs/48381904731), 26.3 image tag (exact patch not logged), cluster, one shard/two replicas: Langfuse clustered PASS, 16 objects, both replicas of source and target match. Uptrace clustered FAIL at the comparison of initiating source against the second **source** replica (line 75): only source [tracing_data], no other differences. The initiating source/target comparison already passed; target second replica was not reached. This is a counterexample to assuming homogeneous source topology, not yet evidence of a restore failure. The existing corpus marks tracing_data (Merge engine over a regex) opaque; that declaration does not imply local-only placement.
+
+Next narrow diagnostic: Uptrace only, log exact server version, compare source topology, target topology and corresponding replicas independently, and report tracing_data presence/engine without raw DDL. Retain strict failure on any mismatch; do not exclude the object or declare success by weakening equivalence. If source placement is intentionally local, define a placement-aware contract or reject heterogeneous sources; no production change. Rechecked baseline [48370379444](https://github.com/GChernikov/ModHouse/actions/runs/48370379444) (five passes, 129 objects) and targeted [48370993097](https://github.com/GChernikov/ModHouse/actions/runs/48370993097) (both probes passed) against job logs.
 
 Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
