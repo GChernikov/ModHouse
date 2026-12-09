@@ -155,7 +155,23 @@ func TestIndependentSchemaVerticalSlice(t *testing.T) {
 	exec("CREATE TABLE queue_a" + queue)
 	exec("ALTER TABLE events REMOVE TTL")
 	refuse("missing address ttl")
-	exec("ALTER TABLE events MODIFY TTL ts + INTERVAL 7 DAY")
+	// Explicit model edit removes the binding instead of silently forgetting it.
+	edited := maps.Clone(current)
+	for _, f := range updated.Files {
+		if f.Object == "events" {
+			edited["m/schema/"+f.Path] = &fstest.MapFile{Data: []byte("CREATE TABLE events (id UInt64, ts DateTime, label String) ENGINE = MergeTree ORDER BY id")}
+		}
+	}
+	e = newEngine(edited)
+	accepted, _, err := e.independentSchema(ctx, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range accepted.Files {
+		if f.Object == "events" && (strings.Contains(string(f.Content), "${TTL_DAYS}") || strings.Contains(string(f.Content), "TTL ")) {
+			t.Fatal("explicitly removed binding or TTL survived refresh")
+		}
+	}
 	exec("RENAME TABLE queue_a TO queue_renamed")
 	refuse("authored object missing")
 	t.Log("independent path preserved bindings, restored changed profile, refused mismatches, missing address and rename")
@@ -184,5 +200,23 @@ func TestIndependentSchemaRestoreRefusal(t *testing.T) {
 	}
 	if got := chtest.Strings(t, a, "SELECT name FROM system.tables WHERE database = currentDatabase()"); len(got) != 1 || got[0] != "lc_probe" {
 		t.Fatal("source was modified")
+	}
+}
+
+func TestIndependentSchemaBindingDefinition(t *testing.T) {
+	vars := Vars{"CH_DB": "dev", "SUFFIX": "events"}
+	def, err := independentBindingDefinition("CREATE TABLE queue (s String) ENGINE = Kafka SETTINGS kafka_topic_list = '${CH_DB}.${SUFFIX}'", vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := def.bindings["setting.kafka_topic_list"]; got != "'${CH_DB}.${SUFFIX}'" {
+		t.Fatal("database variable expression was not preserved")
+	}
+	// A database variable in an unsupported structural position must not
+	// bypass address validation. This narrow slice has no qualified-name
+	// or dictionary-query binding contract.
+	_, err = independentBindingDefinition("CREATE TABLE events (`${CH_DB}` UInt64) ENGINE = MergeTree ORDER BY tuple()", vars)
+	if err == nil || !strings.Contains(err.Error(), "unsupported placeholder") {
+		t.Fatalf("expected unsupported structural placeholder refusal, got %v", err)
 	}
 }
