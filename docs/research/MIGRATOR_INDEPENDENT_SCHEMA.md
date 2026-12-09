@@ -1,6 +1,6 @@
 # Migrator-independent schema extraction
 
-Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes pending.
+Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes passed; cluster corpus pending.
 
 ## Question
 
@@ -76,7 +76,7 @@ The fixture is deliberately not a PHP/Goose adapter. A production contract must 
 
 GitHub Actions run 48378546686: PASS (25.5, single). The external Python process produced five marked successful DDL statements, a migration journal and three application objects. Explicit selection excluded the journal from schema and lock; restore and lock validation succeeded, and Diff reported only the expected journal on the source. Source contained one seed row; restored application table contained zero. No claim of generic exclusion support or full external migrator integration: the fixture used a controlled serial process, a scratch database and an explicitly selected scope.
 
-### Object lifecycle and incomplete history (next experiment)
+### Object lifecycle and incomplete history (passed)
 
 TestResearchIndependentLifecycle is an ambiguity test, not a proposed production policy:
 - The same concrete CREATE after DROP/CREATE can yield identical canonical DDL and pass an old parameterized lock. This cannot establish whether the old author intended a variable or a literal in the new definition. If complete serial DDL history is available, existing sqlfile.History should detect a new defining CREATE and identify a subsequent rename; it cannot recover original expressions from expanded SQL.
@@ -84,6 +84,12 @@ TestResearchIndependentLifecycle is an ambiguity test, not a proposed production
 - TestResearchIndependentLogCoverage disables query logging on one test connection for one successful CREATE, restores logging, executes another CREATE and flushes the logs. Compare catalog coverage with the observed CREATE trace. No global profile is modified. A flush cannot restore missing entries.
 
 If these probes pass, a policy based solely on current catalog equality cannot promise preservation of external migration author intent; define explicit schema-owned bindings as a separate contract. History should be optional for ordinary catalog reconstruction but required, with explicit coverage assumptions, for guarantees that depend on lifecycle or CREATE-only semantics. Consider explicit declaration of otherwise missing creation facts; a successful restore is necessary but not sufficient for preserving all original creation-time behavior.
+
+GitHub Actions run 48380875123: PASS (25.5, single). The replacement with identical DDL passed the old parameterized lock; the successful serial CREATE/DROP/CREATE trace let History identify a new defining statement with no original placeholder expression. Rename was identifiable in the trace and visible as removed/added names in the catalog. Disabling log_queries for one CREATE left two catalog objects but only one observed successful CREATE after flush. These results falsify both inference of external author intent from equality and unconditional trace completeness. A schema-owned logical-name/address binding contract is distinct from native migration provenance.
+
+### Cluster corpus round trip (next experiment)
+
+Run the existing migration-free corpus probe for ON CLUSTER on 26.3, the common supported release for clustered Langfuse and Uptrace. Compare the initiating source to the restored database and to source/target catalogs on every other replica. Keep the project input free of migration files. This checks replicated deployment of the schema snapshot, not capture completeness of distributed DDL logs, data equivalence or all cluster configurations. The four-replica Replicated database (GitLab corpus, also requires 26.3) is a separate subsequent experiment; do not launch both environments in parallel.
 
 Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
