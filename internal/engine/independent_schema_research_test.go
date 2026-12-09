@@ -41,6 +41,7 @@ func TestResearchIndependentCorpus(t *testing.T) {
 				(s.refusedFrom != "" && !server.Older(version, s.refusedFrom)) {
 				t.Skipf("unsupported source schema on %s", version)
 			}
+			t.Logf("source server version: %s", version)
 			execMigrations(t, a, s.migrations(t, corpusVars{db: dbName(t, a), password: "modhouse"}))
 			// The empty module is a temporary adapter to the current project API.
 			// Preserve corpus module configuration (topology/ownership), but no SQL.
@@ -72,9 +73,30 @@ func TestResearchIndependentCorpus(t *testing.T) {
 					targetEnv.DSN = env.ReplicaDSN(t, i, dbName(t, b))
 					sourceReplica := chtest.Open(t, sourceEnv)
 					targetReplica := chtest.Open(t, targetEnv)
-					diffOK(t, a, sourceReplica)
-					diffOK(t, a, targetReplica)
-					t.Logf("replica %d: both source and target match initiating source", i)
+					// Record asymmetry independently of restore fidelity. A local
+					// object may be intentionally absent from another replica.
+					for _, pair := range []struct {
+						label string
+					left, right *sql.DB
+					}{
+						{"source topology", a, sourceReplica},
+						{"target topology", b, targetReplica},
+						{"corresponding replica", sourceReplica, targetReplica},
+					} {
+						rep, err := engine.Diff(ctx, pair.left, pair.right)
+						if err != nil {
+								t.Fatal(err)
+						}
+						t.Logf("replica %d %s: matching=%d only_source=%v only_target=%v different=%d fires=%d", i, pair.label, rep.Matching, rep.OnlySource, rep.OnlyTarget, len(rep.Different), len(rep.Fires))
+						if !rep.OK() {
+							t.Errorf("replica %d %s is not equivalent", i, pair.label)
+						}
+					}
+					// Inspect only object presence/engine, never raw DDL or secrets.
+					for _, db := range []*sql.DB{a, sourceReplica, b, targetReplica} {
+						got := chtest.Strings(t, db, "SELECT concat(name, ':', engine) FROM system.tables WHERE database = currentDatabase() AND name = 'tracing_data'")
+						t.Logf("tracing_data presence/engine: %v", got)
+					}
 				}
 			}
 			t.Logf("metadata round trip: %d objects; fixture secrets supplied separately", len(d.Files))
