@@ -1,6 +1,6 @@
 # Migrator-independent schema extraction
 
-Status: exploratory; no production behavior changes. Experimental tests have been authored but not yet executed.
+Status: exploratory; no production behavior changes. First baseline executed; blocked by a catalog compatibility error.
 
 ## Question
 
@@ -26,6 +26,20 @@ Can a schema installed by an arbitrary external migrator be turned into a reprod
 
 ## Results
 
-Pending execution. Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
+Baseline: GitHub Actions run 48339847833, ClickHouse 25.3.14.14, single topology. Five eligible corpus cases (Highlight, Umami, Plausible, Uptrace, Trench) and the Kafka parameter probe all reached the dump but failed at ReadGraph: unknown system.tables column parameterized_view_parameters (code 47). Five corpus cases skipped for version/topology. No round trip or parameter assertions ran; this is a catalog compatibility blocker, not evidence against the architecture. Investigate capability detection and use one targeted rerun before expanding the matrix.
+
+ Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
 Tests: `internal/engine/independent_schema_research_test.go`, tags `integration,corpus,research`. Do not open a PR or launch the full CI matrix during exploratory work.
+
+## Additional synthetic parameterization acceptance cases
+
+These are generic requirements, not a record of any private schema. Use invented object names and values in all fixtures.
+
+- Full string substitution, numeric unquoted substitution, literal suffixes, and two or more variables in one string.
+- Independent per-object topic and consumer-group values; explicit shared broker/protocol bindings; distinct consumer and producer topic prefixes.
+- Explicit expressions selected by stable object/address, not equality of current values. Check expansion against the source value; mismatch must be reported, not silently rewritten. For masked values, require operator input and distinguish unverifiable equality.
+- Dictionary source database/user/password and quoted SQL containing a database reference; test escaping, identifier quoting, and secret non-disclosure.
+- Keep server macros separate from application parameters; derived values supplied by the caller, not a new expression language.
+- No obligation to recover data migration parameters, connection settings, migration bookkeeping, or deployment flags from a schema snapshot.
+- Detect ambiguous matching rules and preserve bindings over repeated dumps. Use synthetic fixtures to test prefix expressions and equal values independently.
