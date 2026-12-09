@@ -37,16 +37,26 @@ func (p *Plan) visitScripts(visit func(sqlfile.Script, string)) {
 			}
 		}
 	}
-	for _, mp := range p.Modules {
-		files(mp.Schema)
+	migrations := func(mp *ModulePlan) {
 		for _, m := range mp.Migrations {
 			if m.Step == StepExecute {
 				visit(sqlfile.Script{Module: mp.Name, Path: m.Path, Raw: m.Source}, m.SQL)
 			}
 		}
 	}
+	for _, mp := range p.Modules {
+		files(mp.Schema)
+		if !mp.MigrationsAfterTail() {
+			migrations(mp)
+		}
+	}
 	if p.Tail != nil {
 		files(p.Tail.Objects)
+	}
+	for _, mp := range p.Modules {
+		if mp.MigrationsAfterTail() {
+			migrations(mp)
+		}
 	}
 }
 

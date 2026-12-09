@@ -394,10 +394,13 @@ func TestProofDropsFromExecutedPlan(t *testing.T) {
 // migrations are absent; source text is retained only for history.
 func TestPlanHistory(t *testing.T) {
 	p := &Plan{Modules: []*ModulePlan{
-		{Name: "a", Schema: []*FilePlan{
+		{Name: "a", Action: ActionBootstrap, hasSchema: true, Schema: []*FilePlan{
 			{Module: "a", Path: "a.sql", Source: "raw a", SQL: "expanded a"},
 			{Module: "a", Path: "skip.sql", Skipped: true},
-		}, Migrations: []*MigrationPlan{{Path: "record.sql", Step: StepRecord}}},
+		}, Migrations: []*MigrationPlan{
+			{Path: "record.sql", Step: StepRecord},
+			{Path: "late.sql", Step: StepExecute, Source: "raw late", SQL: "expanded late"},
+		}},
 		{Name: "b", Migrations: []*MigrationPlan{{Path: "b.sql", Step: StepExecute, Source: "raw b", SQL: "expanded b"}}},
 	}, Tail: &TailPlan{Objects: []*FilePlan{{Module: "a", Path: "tail.sql", Source: "raw tail", SQL: "expanded tail"}}}}
 	history := []sqlfile.Script{{Path: "base.sql"}}
@@ -407,11 +410,82 @@ func TestPlanHistory(t *testing.T) {
 		{Module: "a", Path: "a.sql", Raw: "raw a", Schema: true},
 		{Module: "b", Path: "b.sql", Raw: "raw b"},
 		{Module: "a", Path: "tail.sql", Raw: "raw tail", Schema: true},
+		{Module: "a", Path: "late.sql", Raw: "raw late"},
 	}
 	if !reflect.DeepEqual(history, want) {
 		t.Fatalf("history %+v, want %+v", history, want)
 	}
-	if got := p.scripts(); !reflect.DeepEqual(got, []script{{"expanded a", sqlfile.Up}, {"expanded b", sqlfile.Up}, {"expanded tail", sqlfile.Up}}) {
+	wantSQL := []script{
+		{"expanded a", sqlfile.Up},
+		{"expanded b", sqlfile.Up},
+		{"expanded tail", sqlfile.Up},
+		{"expanded late", sqlfile.Up},
+	}
+	if got := p.scripts(); !reflect.DeepEqual(got, wantSQL) {
 		t.Fatalf("preflight %+v", got)
+	}
+}
+
+func TestDeferredDependencyOrder(t *testing.T) {
+	r := orderRun(t, orderFS())
+	r.p.Module("core").Migrations = []*Migration{{
+		File: File{Path: "core/migrations/2_late.sql"}, Version: 2, Valid: true,
+	}}
+	r.p.Module("core").Lock.Migration = 1
+	core := &ModulePlan{
+		Name:       "core",
+		Action:     ActionBootstrap,
+		hasSchema:  true,
+		Migrations: []*MigrationPlan{{Step: StepExecute}},
+	}
+	reports := &ModulePlan{
+		Name:       "reports",
+		Action:     ActionMigrate,
+		Migrations: []*MigrationPlan{{Step: StepExecute}},
+	}
+	plan := &Plan{Modules: []*ModulePlan{core, reports}}
+	if err := r.checkDeferredOrder(plan); err == nil || !strings.Contains(err.Error(), "before dependency core") {
+		t.Fatalf("unsafe dependency order: %v", err)
+	}
+	reports.Action, reports.hasSchema = ActionBootstrap, true
+	if err := r.checkDeferredOrder(plan); err != nil {
+		t.Fatalf("both execute after tail: %v", err)
+	}
+	reports.Action, reports.hasSchema = ActionMigrate, false
+	reports.Migrations = nil
+	if err := r.checkDeferredOrder(plan); err != nil {
+		t.Fatalf("no dependent migrations: %v", err)
+	}
+}
+
+func TestBootstrapStepMatchesRefresh(t *testing.T) {
+	migs := []*Migration{{Version: 1}, {Version: 2}, {Version: 3}}
+	for _, tc := range []struct {
+		name   string
+		schema []*File
+		lock   *project.Lock
+		want   []int64
+	}{
+		{"migration only", nil, nil, []int64{1, 2, 3}},
+		{"schema without lock", []*File{{}}, nil, nil},
+		{"current lock", []*File{{}}, &project.Lock{Migration: 3}, nil},
+		{"stale lock", []*File{{}}, &project.Lock{Migration: 2}, []int64{3}},
+		{"zero lock", []*File{{}}, &project.Lock{}, []int64{1, 2, 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &Module{Schema: tc.schema, Lock: tc.lock, Migrations: migs}
+			var executed, refreshed []int64
+			for _, mig := range migs {
+				if bootstrapStep(m, mig) == StepExecute {
+					executed = append(executed, mig.Version)
+				}
+			}
+			for _, mig := range newMigrations(m, nil) {
+				refreshed = append(refreshed, mig.Version)
+			}
+			if !slices.Equal(executed, tc.want) || !slices.Equal(refreshed, tc.want) {
+				t.Fatalf("bootstrap %v, refresh %v, want %v", executed, refreshed, tc.want)
+			}
+		})
 	}
 }

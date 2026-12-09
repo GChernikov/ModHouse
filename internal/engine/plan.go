@@ -157,6 +157,9 @@ func (r *run) checkTarget(snap *snapshot) error {
 // renamed with a new migration would silently miss its change. What an interrupted
 // bootstrap created matches the lock, and a fresh database has nothing to compare.
 func (r *run) checkBootstrap(ctx context.Context, snap *snapshot, plan *Plan) error {
+	if err := r.checkDeferredOrder(plan); err != nil {
+		return err
+	}
 	var modules []string
 	for _, mp := range plan.Modules {
 		if mp.Action == ActionBootstrap && mp.hasSchema {
@@ -194,6 +197,34 @@ func (r *run) checkBootstrap(ctx context.Context, snap *snapshot, plan *Plan) er
 	return out
 }
 
+// checkDeferredOrder refuses to run migrations of a dependent module before
+// the deferred bootstrap migrations of its dependency. Schema/ still needs
+// to describe a usable initial schema; this is not general deferred refresh.
+func (r *run) checkDeferredOrder(plan *Plan) error {
+	deferred := make(map[string]string)
+	for _, mp := range plan.Modules {
+		var root string
+		for _, dep := range r.p.Module(mp.Name).DependsOn {
+			if root = deferred[dep]; root != "" {
+				break
+			}
+		}
+		executes := slices.ContainsFunc(mp.Migrations, func(m *MigrationPlan) bool { return m.Step == StepExecute })
+		if root != "" && !mp.MigrationsAfterTail() && executes {
+			return fmt.Errorf("module %s would execute migrations before dependency %s: %w",
+				mp.Name, root, &SchemaLockError{Stale: staleLockMigrations(r.p.Module(root))})
+		}
+		if mp.MigrationsAfterTail() && executes {
+			root = mp.Name
+		}
+		if root != "" {
+			deferred[mp.Name] = root
+		}
+	}
+
+	return nil
+}
+
 // planNew plans a module that is not installed: the rest of an adopt (resumeAdopt) or
 // a bootstrap.
 func (r *run) planNew(ctx context.Context, snap *snapshot, m *Module, ms *state.ModuleState, mp *ModulePlan,
@@ -208,15 +239,15 @@ func (r *run) planNew(ctx context.Context, snap *snapshot, m *Module, ms *state.
 
 // planBootstrap plans a module that is not installed: migrations recorded (module with
 // schema files; its objects are planned by planObjects) or executed (migration-only
-// module). Versions already applied by an interrupted bootstrap are not recorded again.
+// module). A module with schema files records only the migrations its schema.lock
+// includes: its schema files do not reflect a later one (schema refresh not run), which
+// is executed once the module is installed (run.tail), as on a database that has the
+// module. Versions already applied by an interrupted bootstrap are not recorded again.
 func (r *run) planBootstrap(m *Module, ms *state.ModuleState, mp *ModulePlan) error {
 	mp.Action = ActionBootstrap
 	mp.hasSchema = len(m.Schema) > 0
-	step := StepRecord
-	if !mp.hasSchema {
-		step = StepExecute
-	}
 	for _, mig := range m.Migrations {
+		step := bootstrapStep(m, mig)
 		if _, ok := ms.Applied(mig.Version); ok && step == StepRecord {
 			continue
 		}
@@ -228,6 +259,16 @@ func (r *run) planBootstrap(m *Module, ms *state.ModuleState, mp *ModulePlan) er
 	}
 
 	return nil
+}
+
+// bootstrapStep is also used by refresh to validate the migrations that a
+// scratch bootstrap actually executes.
+func bootstrapStep(m *Module, mig *Migration) Step {
+	if len(m.Schema) == 0 || m.Lock != nil && mig.Version > m.Lock.Migration {
+		return StepExecute
+	}
+
+	return StepRecord
 }
 
 // pending plans the pending migrations of an installed module and reports edited and

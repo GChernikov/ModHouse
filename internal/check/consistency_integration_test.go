@@ -103,11 +103,10 @@ func (c *consistencyEnv) tryRefresh(t *testing.T, dir, base string) error {
 	return d.Write(root, "schema")
 }
 
-func (c *consistencyEnv) check(t *testing.T, base, head string, isolated ...bool) *check.ConsistencyReport {
+func (c *consistencyEnv) check(t *testing.T, base, head string) *check.ConsistencyReport {
 	t.Helper()
 	rep, err := (&check.Consistency{
 		Base: os.DirFS(base), Head: os.DirFS(head), Options: c.opts, NewDatabase: c.newDB,
-		Isolated: len(isolated) > 0 && isolated[0],
 	}).Check(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -182,25 +181,36 @@ func TestConsistency(t *testing.T) {
 		}
 	})
 
-	// The migration without a schema refresh: the upgraded database has the column. The
-	// difference belongs to core; with Isolated, reports installs core as its dependency
-	// and sees it too. A table of a forgotten refresh goes to the module that created it.
+	// A stale lock is a finding even when both databases agree. Check core alone:
+	// a fresh install including the migration-only dependent would execute its
+	// migrations before core's deferred ones and is refused.
 	t.Run("forgotten refresh", func(t *testing.T) {
 		t.Parallel()
 		h := head(t, migration, map[string]string{
 			"core/migrations/20260104000000_scores.sql": "CREATE TABLE IF NOT EXISTS scores@on (id UInt64) " +
 				"ENGINE = MergeTree ORDER BY id",
 		})
-		got := problems(c.check(t, base, h))
-		if !strings.Contains(got["core"], "object users: DDL mismatch") ||
-			!strings.Contains(got["core"], "object scores: present after upgrade") || got["reports"] != "" ||
-			strings.Contains(got["core"], engine.EditHint) {
-			t.Fatalf("forgotten refresh: %v", got)
+		for _, isolated := range []bool{false, true} {
+			rep, err := (&check.Consistency{
+				Base: os.DirFS(base), Head: os.DirFS(h), Options: c.opts, NewDatabase: c.newDB,
+				Modules: []string{"core"}, Isolated: isolated,
+			}).Check(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := problems(rep)
+			if !strings.Contains(got["core"], "20260104000000_scores.sql: not included by schema.lock") ||
+				!strings.Contains(got["core"], "core/users: differs from a fresh install") ||
+				strings.Contains(got["core"], engine.EditHint) {
+				t.Fatalf("forgotten refresh, isolated %v: %v", isolated, got)
+			}
 		}
-		got = problems(c.check(t, base, h, true))
-		if !strings.Contains(got["core"], "object users: DDL mismatch") ||
-			!strings.Contains(got["reports"], "object users: DDL mismatch") {
-			t.Fatalf("forgotten refresh, isolated: %v", got)
+		_, err := (&check.Consistency{
+			Base: os.DirFS(base), Head: os.DirFS(h), Options: c.opts, NewDatabase: c.newDB,
+		}).Check(t.Context())
+		var lockErr *engine.SchemaLockError
+		if !errors.As(err, &lockErr) || !strings.Contains(err.Error(), "before dependency core") {
+			t.Fatalf("unsafe dependency order: %v", err)
 		}
 	})
 
@@ -251,10 +261,21 @@ func TestConsistency(t *testing.T) {
 	})
 
 	// schema/ and the migration agree, but schema.lock is the old one.
+	// Select core alone to test the lock, independently of the dependency-order
+	// refusal covered by "forgotten refresh".
 	t.Run("stale schema.lock", func(t *testing.T) {
 		t.Parallel()
-		got := problems(c.check(t, base, head(t, migration, newSchema)))
-		if strings.Contains(got["core"], "DDL mismatch") || !strings.Contains(got["core"], "schema.lock: core/users") {
+		rep, err := (&check.Consistency{
+			Base: os.DirFS(base), Head: os.DirFS(head(t, migration, newSchema)), Options: c.opts,
+			NewDatabase: c.newDB, Modules: []string{"core"},
+		}).Check(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := problems(rep)
+		if rep.OK() || len(rep.Modules) != 1 || !rep.Modules[0].Diff.OK() ||
+			!strings.Contains(got["core"], "schema.lock: core/users") ||
+			!strings.Contains(got["core"], "20260103000000_score.sql: not included by schema.lock") {
 			t.Fatalf("stale schema.lock: %v", got)
 		}
 	})
