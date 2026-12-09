@@ -202,3 +202,21 @@ func TestIndependentSchemaRestoreRefusal(t *testing.T) {
 		t.Fatal("source was modified")
 	}
 }
+
+func TestIndependentSchemaBindingDefinition(t *testing.T) {
+	vars := Vars{"CH_DB": "dev", "SUFFIX": "events"}
+	def, err := independentBindingDefinition("CREATE TABLE queue (s String) ENGINE = Kafka SETTINGS kafka_topic_list = '${CH_DB}.${SUFFIX}'", vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := def.bindings["setting.kafka_topic_list"]; got != "'${CH_DB}.${SUFFIX}'" {
+		t.Fatal("database variable expression was not preserved")
+	}
+	// A database variable in an unsupported structural position must not
+	// bypass address validation. This narrow slice has no qualified-name
+	// or dictionary-query binding contract.
+	_, err = independentBindingDefinition("CREATE TABLE events (`${CH_DB}` UInt64) ENGINE = MergeTree ORDER BY tuple()", vars)
+	if err == nil || !strings.Contains(err.Error(), "unsupported placeholder") {
+		t.Fatalf("expected unsupported structural placeholder refusal, got %v", err)
+	}
+}
