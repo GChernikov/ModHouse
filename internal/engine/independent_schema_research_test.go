@@ -528,3 +528,148 @@ execute("INSERT INTO external_migration_journal VALUES (1)")
 	}
 	t.Log("external process: five marked DDL statements, three restored application objects, journal excluded by explicit scope; data migration not restored")
 }
+
+
+// TestResearchIndependentLifecycle demonstrates an ambiguity in carrying
+// bindings forward by name/address: an identical catalog after DROP/CREATE
+// does not prove that the previous binding still expresses the author's intent.
+func TestResearchIndependentLifecycle(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("single server experiment")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	const create = "CREATE TABLE queue (s String) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = 'dev.events', kafka_group_name = 'group', kafka_format = 'JSONEachRow'"
+	execOK(t, a, create)
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	vars := engine.Vars{"CH_DB": dbName(t, a), "TOPIC_PREFIX": "dev."}
+	newEngine := func(conn *sql.DB, fsys fstest.MapFS) *engine.Engine {
+		return testEngine(t, env, conn, fsys, engine.WithVars(vars), engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
+	}
+	before, err := newEngine(a, fsys).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Files) != 1 {
+		t.Fatal("expected one object")
+	}
+	bindings := map[string]string{"setting.kafka_topic_list": "'${TOPIC_PREFIX}events'"}
+	// Preserve the original catalog snapshot separately from the authored file.
+	originalDDL := string(before.Files[0].Content)
+	originalLock := before.Lock.Objects["queue"].DDL
+	content, bindErr := ddl.Bind(originalDDL, bindings, false)
+	if bindErr != nil {
+		t.Fatal(bindErr)
+	}
+	before.Files[0].Content = []byte(content)
+	entry := before.Lock.Objects["queue"]
+	entry.DDL, bindErr = ddl.Bind(entry.DDL, bindings, true)
+	if bindErr != nil {
+		t.Fatal(bindErr)
+	}
+	before.Lock.Objects["queue"] = entry
+	previous := withDump(fsys, before)
+	if err := newEngine(a, previous).CheckSchemaLock(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The new definition uses a literal topic, which happens to equal the
+	// expansion of the old expression. The catalog does not retain that intent.
+	execOK(t, a, "DROP TABLE queue SYNC")
+	execOK(t, a, create)
+	after, err := newEngine(a, previous).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Files) != 1 || string(after.Files[0].Content) != originalDDL ||
+		after.Lock.Objects["queue"].DDL != originalLock {
+		t.Fatal("expected identical visible catalog after DROP/CREATE")
+	}
+	if err := newEngine(a, previous).CheckSchemaLock(ctx); err != nil {
+		t.Fatalf("expected old binding to pass equality despite replacement: %v", err)
+	}
+	t.Log("DROP/CREATE with identical DDL is invisible to catalog equality and old binding validation")
+
+	// Complete serial history can detect the lifecycle event, but its concrete
+	// CREATE contains no information about the original parameter expression.
+	execOK(t, a, "SYSTEM FLUSH LOGS")
+	logged := chtest.Strings(t, a, "SELECT query FROM system.query_log WHERE type = 'QueryFinish' AND is_initial_query = 1 AND current_database = '"+dbName(t, a)+"' AND query_kind IN ('Create', 'Drop') ORDER BY query_start_time_microseconds")
+	if len(logged) != 3 {
+		t.Fatalf("expected three lifecycle queries, got %d", len(logged))
+	}
+	scripts := make([]sqlfile.Script, 0, len(logged))
+	for _, q := range logged {
+		scripts = append(scripts, sqlfile.Script{Module: "m", Raw: q})
+	}
+	trace := sqlfile.History(scripts, nil)
+	origin := trace["queue"]
+	if origin == nil || origin.Definition.Script != 2 || len(origin.Placeholders()) != 0 {
+		t.Fatal("expected the final origin to be the new concrete CREATE")
+	}
+	t.Log("existing History detects replacement; executed SQL does not recover old expressions")
+
+	// A rename has no stable name-based binding target. Complete serial history
+	// can identify it, but blindly applying every old name is incorrect.
+	execOK(t, a, "RENAME TABLE queue TO queue_renamed")
+	execOK(t, a, "SYSTEM FLUSH LOGS")
+	rename := chtest.Strings(t, a, "SELECT query FROM system.query_log WHERE type = 'QueryFinish' AND is_initial_query = 1 AND current_database = '"+dbName(t, a)+"' AND query_kind = 'Rename' ORDER BY query_start_time_microseconds")
+	if len(rename) != 1 {
+		t.Fatalf("expected one rename query, got %d", len(rename))
+	}
+	scripts = append(scripts, sqlfile.Script{Module: "m", Raw: rename[0]})
+	trace = sqlfile.History(scripts, nil)
+	if o := trace["queue_renamed"]; o == nil || !o.Renamed || !trace.Gone("queue") {
+		t.Fatal("expected history to follow the rename")
+	}
+	renamed, err := newEngine(a, previous).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := renamed.Lock.Objects["queue"]; exists || len(renamed.Files) != 1 ||
+		renamed.Files[0].Object != "queue_renamed" {
+		t.Fatal("unexpected renamed catalog")
+	}
+	t.Log("rename is visible as old name removed/new name added; complete history identifies the move")
+}
+
+// TestResearchIndependentLogCoverage demonstrates why observing a successful
+// external command and flushing logs is not sufficient to prove trace completeness.
+func TestResearchIndependentLogCoverage(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("single server experiment")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	conn, err := a.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// SET is scoped to this physical connection. Restore logging before it is
+	// returned to the pool. Never change a global server profile.
+	for _, q := range []string{
+		"SET log_queries = 0",
+		"CREATE TABLE unlogged_probe (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"SET log_queries = 1",
+	} {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			t.Fatalf("session query failed: %v", err)
+		}
+	}
+	execOK(t, a, "CREATE TABLE logged_probe (id UInt64) ENGINE = MergeTree ORDER BY id")
+	execOK(t, a, "SYSTEM FLUSH LOGS")
+	d, err := testEngine(t, env, a, fstest.MapFS{"m/module.yaml": file("")}).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Files) != 2 {
+		t.Fatalf("expected both objects in the catalog, got %d", len(d.Files))
+	}
+	logged := chtest.Strings(t, a, "SELECT query FROM system.query_log WHERE type = 'QueryFinish' AND is_initial_query = 1 AND current_database = '"+dbName(t, a)+"' AND query_kind = 'Create' ORDER BY query_start_time_microseconds")
+	if len(logged) != 1 || !strings.Contains(logged[0], "logged_probe") || strings.Contains(logged[0], "unlogged_probe") {
+		t.Fatalf("expected only the logged CREATE, got %d rows", len(logged))
+	}
+	t.Log("catalog has two objects but successful CREATE trace contains only one: flush does not repair disabled query logging")
+}
