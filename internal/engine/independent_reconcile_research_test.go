@@ -247,6 +247,21 @@ func TestResearchIndependentReconcile(t *testing.T) {
 	}
 	t.Log("ALTER retained authored TTL; new object received collision-safe name; changed environment restored")
 
+	// The generated name of queue-a is now authored by the previous schema.
+	vars["QUEUE_A_KAFKA_BROKER_LIST_2"] = values["QUEUE_A_KAFKA_BROKER_LIST_2"]
+	repeated, _, err := reconcile(updated.Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(repeated.Lock.Marshal()) != string(updated.Lock.Marshal()) || len(repeated.Files) != len(updated.Files) {
+		t.Fatal("unchanged model produced a different lock")
+	}
+	for i, f := range repeated.Files {
+		if f.Path != updated.Files[i].Path || string(f.Content) != string(updated.Files[i].Content) {
+			t.Fatal("unchanged model produced different file bytes")
+		}
+	}
+
 	// A changed visible value must not silently preserve the old expression.
 	execOK(t, a, "DROP TABLE queue_a SYNC")
 	execOK(t, a, "CREATE TABLE queue_a"+strings.Replace(queue, "dev.events", "different.events", 1))
@@ -274,8 +289,6 @@ func TestResearchIndependentReconcile(t *testing.T) {
 			}
 		}
 	}
-	// The generated name of queue-a is now authored by the previous schema.
-	vars["QUEUE_A_KAFKA_BROKER_LIST_2"] = values["QUEUE_A_KAFKA_BROKER_LIST_2"]
 	if _, _, err := reconcile(edited); err != nil {
 		t.Fatal(err)
 	}
