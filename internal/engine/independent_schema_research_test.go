@@ -6,6 +6,8 @@ import (
 	"cmp"
 	"database/sql"
 	"maps"
+	"net/url"
+	"os/exec"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -409,4 +411,120 @@ func TestResearchIndependentRepeatedDump(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], "dev.events") || strings.Contains(got[0], "stage.events") {
 		t.Fatal("old binding incorrectly propagated to the new object")
 	}
+}
+
+
+// TestResearchIndependentExternalProgram separates the external program from
+// the engine: the only interface is the live ClickHouse database. The program
+// computes SQL at runtime, maintains its own state table and performs a data
+// migration. Neither its source nor its migration versions enter the dump.
+func TestResearchIndependentExternalProgram(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() || env.HTTPURL == "" {
+		t.Skip("single server with HTTP interface required")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 required for external program fixture")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	dsn, err := url.Parse(env.DSN)
+	if err != nil || dsn.User == nil {
+		t.Fatal("test DSN must contain credentials")
+	}
+	password, _ := dsn.User.Password()
+	const program = `
+import base64
+import os
+import urllib.parse
+import urllib.request
+
+database = os.environ["RESEARCH_DB"]
+prefix = os.environ["RESEARCH_PREFIX"]
+params = urllib.parse.urlencode({"database": database, "log_comment": "research_external_program"})
+endpoint = os.environ["RESEARCH_HTTP"].rstrip("/") + "/?" + params
+auth = base64.b64encode((os.environ["RESEARCH_USER"] + ":" + os.environ["RESEARCH_PASSWORD"]).encode()).decode()
+def execute(sql):
+    req = urllib.request.Request(endpoint, data=sql.encode(), headers={"Authorization": "Basic " + auth})
+    with urllib.request.urlopen(req, timeout=20) as response:
+        response.read()
+
+execute("CREATE TABLE external_migration_journal (version UInt64) ENGINE = MergeTree ORDER BY version")
+execute("CREATE TABLE app_events (id UInt64) ENGINE = MergeTree ORDER BY id")
+execute("ALTER TABLE app_events ADD COLUMN label String")
+execute("CREATE VIEW app_events_view AS SELECT id, label FROM app_events")
+topic = prefix + "events"
+execute("CREATE TABLE app_queue (s String) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = '" + topic + "', kafka_group_name = 'research_group', kafka_format = 'JSONEachRow'")
+execute("INSERT INTO app_events VALUES (1, 'seed')")
+execute("INSERT INTO external_migration_journal VALUES (1)")
+`
+	cmd := exec.CommandContext(ctx, python, "-c", program)
+	cmd.Env = append(cmd.Environ(),
+		"RESEARCH_DB="+dbName(t, a),
+		"RESEARCH_PREFIX=dev.",
+		"RESEARCH_HTTP="+env.HTTPURL,
+		"RESEARCH_USER="+dsn.User.Username(),
+		"RESEARCH_PASSWORD="+password,
+	)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("external fixture failed: %v: %s", err, output)
+	}
+
+	// A run-level marker is an optional capture contract, not a migration
+	// format adapter. No untagged SQL should enter this serial trace.
+	execOK(t, a, "SYSTEM FLUSH LOGS")
+	kinds := chtest.Strings(t, a, "SELECT query_kind FROM system.query_log WHERE type = 'QueryFinish' AND is_initial_query = 1 AND current_database = '"+dbName(t, a)+"' AND log_comment = 'research_external_program' AND query_kind IN ('Create', 'Alter') ORDER BY query_start_time_microseconds")
+	if strings.Join(kinds, ",") != "Create,Create,Alter,Create,Create" {
+		t.Fatalf("unexpected marked DDL trace: %v", kinds)
+	}
+
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	eng := testEngine(t, env, a, fsys)
+	full, err := eng.Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(full.Files) != 4 {
+		t.Fatalf("unfiltered dump must see the journal and three application objects, got %d", len(full.Files))
+	}
+	if _, ok := full.Lock.Objects["external_migration_journal"]; !ok {
+		t.Fatal("external journal unexpectedly excluded by default")
+	}
+	// Current Objects is a positive selection, not a general exclusion API.
+	// Scope both the dump and the comparison explicitly in the experiment.
+	d, err := eng.Dump(ctx, "m", engine.Objects("app_*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Files) != 3 {
+		t.Fatalf("expected three application objects, got %d", len(d.Files))
+	}
+	if _, ok := d.Lock.Objects["external_migration_journal"]; ok {
+		t.Fatal("external journal leaked into selected lock")
+	}
+	b := chtest.Database(t, env)
+	module := withDump(fsys, d)
+	target := testEngine(t, env, b, module)
+	if _, err := target.Install(ctx); err != nil {
+		t.Fatalf("install of externally generated schema: %v", err)
+	}
+	if err := target.CheckSchemaLock(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := engine.Diff(ctx, a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Matching != 3 || strings.Join(rep.OnlySource, ",") != "external_migration_journal" ||
+		len(rep.OnlyTarget)+len(rep.Different)+len(rep.Fires) != 0 {
+		t.Fatalf("unexpected scoped schema differences: %+v", rep)
+	}
+	if got := chtest.Strings(t, a, "SELECT toString(count()) FROM app_events"); len(got) != 1 || got[0] != "1" {
+		t.Fatal("source data migration did not run")
+	}
+	if got := chtest.Strings(t, b, "SELECT toString(count()) FROM app_events"); len(got) != 1 || got[0] != "0" {
+		t.Fatal("schema restore unexpectedly copied source data")
+	}
+	t.Log("external process: five marked DDL statements, three restored application objects, journal excluded by explicit scope; data migration not restored")
 }
