@@ -1,6 +1,6 @@
 # Migrator-independent schema extraction
 
-Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes passed; cluster placement counterexample confirmed; Replicated database probe passed; independent architecture candidate documented; reconciliation prototype pending CI.
+Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes passed; cluster placement counterexample confirmed; Replicated database probe passed; independent architecture candidate documented; reconciliation prototype passed; restore gate and masked dictionary probes pending.
 
 ## Question
 
@@ -136,13 +136,25 @@ refresh.go and history.go total 1,333 physical lines. That is a region affected 
 
 Next implementation experiment: a research-only reconciliation/proof path using existing primitives, with one targeted standalone suite for retained expression after ALTER, missing address, changed source value, explicit removal/rename, and automatic variable name collisions. Compare its net code and behavior with the native path; do not change the production CLI or remove native guarantees yet. The existing targeted workflow stays unchanged in this iteration; no new CI run needed for this documentation/inventory.
 
-### Research-only reconciliation prototype (pending CI)
+### Research-only reconciliation prototype (passed)
 
 The new file internal/engine/independent_reconcile_research_test.go (integration, corpus, research) contains an isolated reconciliation helper and a standalone test. It reuses the raw and portable dumps, DefinitionPlaces, ScanAt, ScanRefs, Bind, and the existing source lock check; a failed validation returns no candidate. It copies the mutable candidate inputs, reserves previous parameter names and caller variables before allocation, takes authored expressions from the previous schema rather than migration text, checks for incompatible kind/engine/source, refuses missing authored objects/addresses, and applies automatic suggestions only to newly discovered objects. Existing literal addresses are deliberately not parameterized automatically; this allows an explicit model edit to remove a binding. This is a policy to evaluate, not an approved product contract.
 
 The test combines ALTER ADD COLUMN with an existing parameterized TTL, adds a Kafka object whose normalized name collides, checks repeat-dump file/lock stability, restores under a changed TTL/topic profile, refuses a changed visible topic value, refuses removal of a bound TTL, accepts explicitly edited removal, and refuses an unacknowledged rename. It does not implement explicit rename transfer yet. The prototype uses two catalog dumps on a quiescent source, one module, no hidden values or creation-only facts; it is not a full snapshot/atomicity, scope, cluster, secret or proof implementation. The source-lock check is a gate, and the target installation is a separate test proof, not an integrated pre-publication gate. The helper does not publish artifacts. Do not infer net production LOC savings from this test-only code.
 
 Run only TestResearchIndependentReconcile on ClickHouse 25.5 standalone; prior replicated job completed. Results pending. No production changes.
+
+GitHub Actions [48391072295](https://github.com/GChernikov/ModHouse/actions/runs/48391072295): PASS (25.5 standalone, exact patch not logged). All reconciliation cases passed, including repeat stability, changed profile restore, incompatible value/address refusal and explicit removal. The helper remains test-only.
+
+### Restore proof gate and masked dictionary (next experiment)
+
+TestResearchIndependentProofGate composes researchReconcile's validation callback with source lock check, installation in clean scratch B, target lock check and Diff. A catalog-only LowCardinality(UInt8) CREATE can lose the required creation-only setting while its source lock still passes; the integrated gate should return no candidate on failed restoration. Supply that single creation fact explicitly in the synthetic candidate and rerun the same proof. This is not a general creation-fact inference mechanism.
+
+TestResearchIndependentMaskedDictionary isolates the credential contract using existing portable dump and explicit source.user binding, a database-qualified dictionary QUERY, a required masked password, separate environment values and a dictionary lookup after restore. Test whether the source lock accepts both correct and incorrect supplied passwords: masked equality must not be advertised as proof of secret equality. This probe does not extend researchReconcile to handle secrets; that helper still refuses masked objects. A production contract should report unverifiable fields and require out-of-band values or a separate functional check. No secrets should be copied into generated files or diagnostics.
+
+Placement refinement: existing internal/engine/verify.go already supports replicas: one and replicas: one_per_shard in addition to the default all-replicas policy. Reuse explicit placement policies where applicable instead of requiring every object to be present everywhere. The strict homogeneous corpus experiment remains useful; a placement-aware independent proof must validate declared placement and reject unexplained asymmetry. We have not yet tested the Uptrace object with an explicit placement declaration.
+
+Run these two probes in a single standalone 25.5 job. No production changes.
 
 Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
