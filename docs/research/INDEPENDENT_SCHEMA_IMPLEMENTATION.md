@@ -1,6 +1,7 @@
 # Independent schema core — implementation proposal
 
 Status: proposed for review, not approval to change production behavior.
+Revision: implementation order revised after the research exit. Build a narrow independent vertical slice using the existing dump/install/proof primitives before extracting a general shared core. This supersedes the extraction-first ordering in the research decision record; the evidence and production acceptance requirements remain unchanged.
 Research base: 2c8e9b6c85f31fa912822b13451e87c5b883a255.
 Evidence: [MIGRATOR_INDEPENDENT_SCHEMA.md](MIGRATOR_INDEPENDENT_SCHEMA.md), decision record at 89a3041152ca2d325c980514e42263795e83ae1f.
 
@@ -13,8 +14,8 @@ This is not a schema diff generator, a new migrator, a universal DDL history rec
 ## 2. First implementation boundary
 
 - Begin from current main in a separate implementation branch after review; port the research tests selectively. Do not merge the research workflow/commits into main as production code.
-- First milestone: behavior-preserving internal extraction. No changes to CLI, configuration, lock version or native artifact bytes. Existing error semantics, native base replay, migration ownership, native parameter preservation and native consistency remain.
-- Second milestone: opt-in independent generation and verification. Initially full external replay in a caller-provisioned disposable source; all managed modules in that source use the independent contract and have no native migration files. Do not mix native and external deployment histories within a module or invent an external migration number. A live read-only dump remains a separate operation.
+- First milestone: a narrow internal independent vertical slice using the existing dump, address binding, lock check, install and diff machinery. Start with standalone, one module and visible supported bindings. No new public CLI, no broad core extraction, and no changes to native behavior or lock format. Prove the end-to-end path before deciding what to abstract.
+- Second milestone: close the independent-mode acceptance gaps and expose an opt-in workflow only after review. Initially full external replay in a caller-provisioned disposable source; all managed modules in that source use the independent contract and have no native migration files. Do not mix native and external deployment histories within a module or invent an external migration number. Extract common code where both working paths demonstrate a shared responsibility. A live read-only dump remains a separate operation.
 - Current lock version 6 has Migration int64 (omitted when zero). For the initial independent mode, evaluate retaining that format with no migration checkpoint and a separate explicit mode contract; fresh installation must not imply adoption or execution of external migrations. Native lock currentness, bootstrap state and pending migration selection must remain unchanged. External currentness is established by rerunning the external migrator and proving the result against committed artifacts, not by comparing migration timestamps. Any durable configuration or lock change beyond this minimal boundary needs an explicit design decision.
 - Defer arbitrary heterogeneous topology discovery, mixed histories, automatic external runner invocation, external journal translation and base-snapshot optimization. Existing declared placement policies must be respected or explicitly rejected as unsupported in the independent mode, never silently flattened.
 
@@ -32,7 +33,7 @@ Use existing engine/project/ddl packages. Avoid a new package or interface per o
 | engine/proof.go: proveWritten, installWritten, proofDrops, proveOrder | Candidate staging, restore/diff, lock equality and reverse order checks | Native edited-without-migration diagnostic and migration checkpoint |
 | sqlfile/history.go | Shared lexical helpers where already used | Native statement-origin tracking; optional concrete trace interpretation |
 
-Stage the extraction as small mechanical commits. First separate source preparation from artifact/proof work, then split origin-specific checks from graph probes. Do not introduce a second canonicalizer, parser, dependency resolver or installer. No test-only callback that can bypass verification in a production entry point. Audit all callers of extracted helpers, not only RefreshSchemas; graph and history helpers are used for more than one responsibility.
+Treat the table above as candidate seams, not a list of compulsory preliminary refactors. Implement a minimal vertical slice in the existing engine package, extracting only a helper whose reuse is necessary now. Do not introduce a second canonicalizer, parser, dependency resolver or installer. No test-only callback that can bypass verification in a production entry point. After the slice works, audit shared callers and extract genuine duplication in small behavior-preserving commits; do not move history or graph code solely to achieve a package diagram.
 
 ## 4. Independent generation contract
 
@@ -79,12 +80,13 @@ Stage every module, validate the entire dependency closure, and publish nothing 
 
 ## 5. Acceptance tests and delivery gates
 
-### Milestone A — shared core, native parity
-- Existing native refresh, dump, install, base+head consistency, graph/order checks and corpus tests pass, no native API or artifact changes. Include prior regressions for CREATE-only facts, RMV EMPTY, hidden values, copy/rename and unchanged lexical bindings.
-- Capture before/after production LOC (physical and nonblank/noncomment if tooling supports it), separate tests, new/deleted lines and moved code. No numeric reduction requirement for extraction alone; explicitly report duplication and unresolved native dependencies.
-- No destructive proof path reachable through read-only live dump. No new runner jobs except tests justified by the changed code during development; use existing CI policy at implementation review.
+### Milestone A — narrow internal vertical slice, native parity
+- One module, standalone ClickHouse 25.5, no native migration files, caller-prepared disposable A. Start with existing visible supported bindings and conservative new-object portable suggestions. No public CLI or configuration changes. Use the research reconciliation and proof-gate fixtures as acceptance cases, not as a production API.
+- Stage a complete candidate using existing dump and binding primitives; validate source lock, restore B with existing installer, validate target lock and visible schema equality, return no candidate on failure. Include a negative missing CREATE-only setting case. Explicitly refuse unsupported secret/creation-fact/placement cases rather than claim broader guarantees; no publication path in this milestone.
+- Existing native refresh, dump, install and consistency behavior and artifact bytes remain unchanged. Run focused regression tests and capture before/after production and test LOC separately, including moved code. No numerical reduction requirement; identify actual duplication and remaining native dependencies.
+- No destructive proof path reachable through read-only live dump. Do not claim native graph/probe or order-proof parity for the new narrow slice until milestone B closes those gaps.
 
-### Milestone B — independent path, supported scope
+### Milestone B — complete independent path and extract demonstrated shared code
 - External procedural fixture; no native migration files/version journal in managed module; source replay and committed artifact verification; fresh restore, no native migration replay. External journal not copied and unexpected object fails.
 - Visible binding retention after ALTER, source value mismatch, missing address, explicit removal, explicit rename/move, equal-value independence, shared explicit variables, composite string/numeric substitutions; no silent wrong binding. Reserve across modules before first allocation, including existing names in later modules. Repeat generation identical; second environment with changed values installs and passes its lock.
 - Multi-module dependencies, conflicting/unknown ownership, scope omission, missing required dependency and failure after staging a preceding module.
@@ -106,4 +108,4 @@ Review actual diff and remaining native provenance consumers. Decide whether nat
 
 ## 7. Suggested first agent task
 
-Implement only milestone A, from a fresh branch based on current main, with a small internal extraction and native regression tests. Produce a call-site audit, before/after diff and list of unresolved interfaces before moving to milestone B. Preserve CLI, lock format 6 and observable behavior. Do not add independent CLI, change native ownership rules or remove History in that task. This proposal must be reviewed/approved before any production refactor starts.
+Implement only milestone A, from a fresh branch based on current main after approval. Build the narrow end-to-end internal path, reuse existing primitives, and port focused research tests. Do not extract a generic Schema Core first. Produce the working slice, before/after production and test diff, and a list of real reuse seams and missing parity guarantees before milestone B. Preserve CLI, lock format 6 and existing native observable behavior. Do not add independent CLI, change native ownership rules or remove History in that task. This proposal must be reviewed/approved before any production implementation starts.
