@@ -348,3 +348,85 @@ func TestIndependentSchemaDictionary(t *testing.T) {
 	}
 	t.Log("explicit dictionary credential preserved, masked field reported without value, repeat and target lookup passed")
 }
+
+func TestIndependentSchemaViews(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("standalone only")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := a.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id")
+	exec("CREATE TABLE report (id UInt64) ENGINE = MergeTree ORDER BY id")
+	exec("CREATE MATERIALIZED VIEW mv_events TO report AS SELECT id FROM events")
+	exec("CREATE VIEW report_view AS SELECT id FROM report")
+	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
+	newEngine := func(project fstest.MapFS) *Engine {
+		t.Helper()
+		e, err := New(a, project, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+			return chtest.Database(t, env), func() error { return nil }, nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := newEngine(fsys)
+	d, vars, err := e.independentSchema(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Files) != 4 || d.Lock.Objects["mv_events"].After["events"] != "fires_on" ||
+		d.Lock.Objects["mv_events"].After["report"] != "to" {
+		t.Fatal("missing MV dependencies")
+	}
+	if !d.Lock.Objects["report_view"].Confirmed("report") {
+		t.Fatal("view reference was not confirmed by scratch graph proof")
+	}
+	if got := chtest.Strings(t, a, "SELECT toString(count()) FROM events"); len(got) != 1 || got[0] != "0" {
+		t.Fatal("graph probe modified source")
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := writtenFS(fsys, p, []*Dump{d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, _, err := newEngine(current).independentSchema(ctx, vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(repeated.Lock.Marshal()) != string(d.Lock.Marshal()) {
+		t.Fatal("repeat changed graph lock")
+	}
+	b := chtest.Database(t, env)
+	target, err := New(b, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.ExecContext(ctx, "INSERT INTO events VALUES (42)"); err != nil {
+		t.Fatal(err)
+	}
+	if got := chtest.Strings(t, b, "SELECT toString(id) FROM report_view"); len(got) != 1 || got[0] != "42" {
+		t.Fatal("restored MV and view did not propagate data")
+	}
+	// Refreshable views require explicit initial-refresh semantics, which
+	// the catalog cannot recover. Do not conflate them with ordinary MVs.
+	exec("CREATE MATERIALIZED VIEW rmv_events REFRESH EVERY 1 HOUR TO report EMPTY AS SELECT id FROM events")
+	d, vars, err = newEngine(current).independentSchema(ctx, nil)
+	if d != nil || vars != nil || err == nil || !strings.Contains(err.Error(), "refreshable or parameterized") {
+		t.Fatalf("expected explicit RMV refusal, got %v", err)
+	}
+	t.Log("local MV and view restored, references proved on scratch only, RMV refused")
+}
