@@ -16,7 +16,8 @@ import (
 // independentSchema is the first internal vertical slice of catalog-driven
 // refresh. Its caller must provide a quiescent, disposable standalone source,
 // an isolated scratch factory and the source's variable values. It supports
-// one migration-free module, MergeTree and Kafka tables with visible bindings.
+// one migration-free module, MergeTree and Kafka tables, and ClickHouse-source
+// dictionaries with explicitly authored masked-password bindings.
 // It returns in-memory artifacts only, after a clean restore proof; it does not
 // publish files, recover creation-only facts or run native graph/order probes.
 // Unsupported object kinds, engines, credentials and scopes are refused.
@@ -69,7 +70,7 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 	}
 	prior := make(map[string]independentDefinition)
 	for _, f := range m.Schema {
-		def, err := independentBindingDefinition(string(f.Content), values)
+		def, err := independentBindingDefinition(string(f.Content), dbVar, values)
 		if err != nil {
 			return nil, nil, fmt.Errorf("independent schema: %s: %w", f.Path, err)
 		}
@@ -108,26 +109,56 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 	for i, f := range d.Files {
 		content := string(f.Content)
 		entry := d.Lock.Objects[f.Object]
-		engine := sqlfile.ScanRefs(content).Engine
+		engine := facts.graph.Objects[f.Object].Engine
+		old, exists := prior[f.Object]
+		if exists && old.engine != engine && len(old.bindings) != 0 {
+			return nil, nil, fmt.Errorf("independent schema: %s: incompatible engine", f.Object)
+		}
+		if old.query != "" && old.query != independentDictionaryQuery(content) {
+			return nil, nil, fmt.Errorf("independent schema: %s: database-qualified dictionary query changed; explicitly update the model", f.Object)
+		}
 		found := ddl.PortableOf(f.Object, engine, content, dbVar)
-		// Check every object, including old ones. This slice cannot establish
-		// secret equality or recreate external resource/placement contracts.
-		if found.Unclassified || len(found.Dependencies) != 0 || hiddenLiteral(content) || hiddenLiteral(entry.DDL) {
-			return nil, nil, fmt.Errorf("independent schema: %s: unsupported or masked resource", f.Object)
+		if found.Unclassified || len(found.Dependencies) != 0 {
+			return nil, nil, fmt.Errorf("independent schema: %s: unsupported resource", f.Object)
+		}
+		bindings := maps.Clone(old.bindings)
+		if bindings == nil {
+			bindings = make(map[string]string)
+		}
+		if engine == "Dictionary" {
+			sts := sqlfile.Statements(content)
+			if len(sts) != 1 || sqlfile.SourceType(sts[0]) != "CLICKHOUSE" || dbVar == "" {
+				return nil, nil, fmt.Errorf("independent schema: %s: only ClickHouse dictionaries with database_var are supported", f.Object)
+			}
+			// This slice supports the masked PASSWORD slot only, not arbitrary
+			// hidden arguments or credential-bearing URLs. Never export a visible
+			// password, even if the server was configured to display secrets.
+			password, ok := sqlfile.DefinitionPlaces(sts[0])["source.password"]
+			if ok {
+				if content[password.Off:password.End] != "'[HIDDEN]'" {
+					return nil, nil, fmt.Errorf("independent schema: %s: visible dictionary password refused", f.Object)
+				}
+				expression := bindings["source.password"]
+				ph := envsub.Scan(expression)
+				if len(ph) != 1 || expression != "'"+ph[0].Text()+"'" || values[ph[0].Name] == "" {
+					return nil, nil, fmt.Errorf("independent schema: %s: declare source.password as a single variable and supply its value", f.Object)
+				}
+				if d.Portable == nil {
+					d.Portable = &PortableDump{}
+				}
+				d.Portable.Variables = append(d.Portable.Variables, Variable{
+					Name: ph[0].Name, Object: f.Object, Place: "source.password", Required: true,
+				})
+			}
 		}
 		for _, place := range found.Places {
 			if place.Required {
-				return nil, nil, fmt.Errorf("independent schema: %s: required secret or URL is outside this slice", f.Object)
+				if engine != "Dictionary" || place.Address != "source.password" || bindings[place.Address] == "" {
+					return nil, nil, fmt.Errorf("independent schema: %s: unsupported hidden value or URL", f.Object)
+				}
+				continue
 			}
-		}
-		bindings := make(map[string]string)
-		if old, exists := prior[f.Object]; exists {
-			if old.engine != engine && len(old.bindings) != 0 {
-				return nil, nil, fmt.Errorf("independent schema: %s: incompatible engine", f.Object)
-			}
-			bindings = old.bindings
-		} else {
-			for _, place := range found.Places {
+			if !exists {
 				name := allocator.name(f.Object, place.Role)
 				values[name] = place.Value
 				bindings[place.Address] = "'${" + name + "}'"
@@ -140,6 +171,20 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 		entry.DDL, bindErr = ddl.Bind(entry.DDL, bindings, true)
 		if bindErr != nil {
 			return nil, nil, fmt.Errorf("independent schema: %s: missing lock address %s", f.Object, bindErr.Address)
+		}
+		if hiddenLiteral(content) {
+			return nil, nil, fmt.Errorf("independent schema: %s: unresolved hidden value", f.Object)
+		}
+		// The sole permitted masked lock field is a declared dictionary password.
+		lockForCheck := entry.DDL
+		if engine == "Dictionary" && bindings["source.password"] != "" {
+			lockForCheck, bindErr = ddl.Bind(lockForCheck, map[string]string{"source.password": "'redacted'"}, false)
+			if bindErr != nil {
+				return nil, nil, fmt.Errorf("independent schema: %s: missing password lock address", f.Object)
+			}
+		}
+		if hiddenLiteral(lockForCheck) {
+			return nil, nil, fmt.Errorf("independent schema: %s: unsupported masked lock field", f.Object)
 		}
 		d.Files[i].Content = []byte(content)
 		d.Lock.Objects[f.Object] = entry
@@ -194,25 +239,29 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 }
 
 func independentEngine(engine string) bool {
-	return engine == "MergeTree" || engine == "Kafka"
+	return engine == "MergeTree" || engine == "Kafka" || engine == "Dictionary"
 }
 
 type independentDefinition struct {
 	name, engine string
+	query        string // prior database-qualified QUERY, if any
 	bindings     map[string]string
 }
 
 // independentBindingDefinition extracts model-owned expressions, not their
-// current concrete values. In this table-only slice the database variable is
-// allowed at the same supported addresses as any other binding.
-func independentBindingDefinition(src string, values Vars) (independentDefinition, error) {
+// current concrete values. The only exception to address-based binding is the
+// generated database qualifier in a dictionary QUERY, checked separately.
+func independentBindingDefinition(src, dbVar string, values Vars) (independentDefinition, error) {
 	sts := sqlfile.Statements(src)
 	if len(sts) != 1 {
 		return independentDefinition{}, fmt.Errorf("expected one CREATE TABLE")
 	}
 	c, ok := sqlfile.ParseCreate(sts[0])
 	engine := sqlfile.ScanRefs(src).Engine
-	if !ok || c.Kind != sqlfile.Table || c.OnCluster || !independentEngine(engine) {
+	if ok && c.Kind == sqlfile.Dictionary && sqlfile.SourceType(sts[0]) == "CLICKHOUSE" {
+		engine = "Dictionary"
+	}
+	if !ok || (c.Kind != sqlfile.Table && c.Kind != sqlfile.Dictionary) || c.OnCluster || !independentEngine(engine) {
 		return independentDefinition{}, fmt.Errorf("unsupported definition")
 	}
 	d := independentDefinition{name: c.Name, engine: engine, bindings: make(map[string]string)}
@@ -232,6 +281,15 @@ func independentBindingDefinition(src string, values Vars) (independentDefinitio
 				break
 			}
 		}
+		if !found && engine == "Dictionary" && ph.Name == dbVar && dbVar != "" {
+			for i, token := range sts[0].Tokens {
+				if i > 0 && token.IsQuoted() && sts[0].Tokens[i-1].Is("QUERY") && ph.Off >= token.Off && ph.Off < token.End {
+					d.query = token.Text
+					found = true
+					break
+				}
+			}
+		}
 		if !found {
 			return independentDefinition{}, fmt.Errorf("unsupported placeholder %s", ph.Name)
 		}
@@ -240,4 +298,19 @@ func independentBindingDefinition(src string, values Vars) (independentDefinitio
 		return independentDefinition{}, fmt.Errorf("masked definition is outside this slice")
 	}
 	return d, nil
+}
+
+// independentDictionaryQuery returns the quoted QUERY token for the narrow
+// ClickHouse dictionary contract. Query edits require an explicit model edit
+// if the prior query used database_var; arbitrary query expressions are not
+// treated as semantic binding addresses.
+func independentDictionaryQuery(src string) string {
+	for _, st := range sqlfile.Statements(src) {
+		for i, token := range st.Tokens {
+			if i > 0 && token.IsQuoted() && st.Tokens[i-1].Is("QUERY") {
+				return token.Text
+			}
+		}
+	}
+	return ""
 }
