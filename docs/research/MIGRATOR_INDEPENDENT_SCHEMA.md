@@ -1,6 +1,6 @@
 # Migrator-independent schema extraction
 
-Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe pending.
+Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes pending.
 
 ## Question
 
@@ -64,7 +64,7 @@ Hypothesis: the previous schema may itself be the authoritative registry for exi
 
 GitHub Actions run 48372727645: PASS. The previous schema's expressions were recovered by address, reapplied to both file and lock, and survived restoration with a changed environment prefix. The newly created object's identical source topic remained literal; the unchanged object's authored file bytes were stable. The current automatic name allocator demonstrably changed the existing object queue_a's broker variable from QUEUE_A_KAFKA_BROKER_LIST to QUEUE_A_KAFKA_BROKER_LIST_2 on insertion of queue-a. Reserve existing names before allocating any new ones. This does not yet implement a general reconciliation engine, name reservation, rename/drop handling or conflict detection.
 
-### External process and schema scope (next experiment)
+### External process and schema scope (passed)
 
 TestResearchIndependentExternalProgram starts a separate Python process using only HTTP and test connection configuration. The fixture constructs a topic at runtime, executes sequential CREATE/ALTER statements, writes application data and its own migration journal. ModHouse receives only the database and an empty module, not the program, source templates or migration history. The experiment checks:
 - successful initial DDL can be isolated with a per-run log_comment (a fixed fixture marker scoped to a unique scratch database) and ordered for a serial program;
@@ -73,6 +73,17 @@ TestResearchIndependentExternalProgram starts a separate Python process using on
 - the restored schema does not reproduce data migrations.
 
 The fixture is deliberately not a PHP/Goose adapter. A production contract must define credentials/database isolation, capture coverage (including DDL that uses another database), stable explicit include/exclude scope shared by dump/diff/check, dependency closure and an external exit-status gate. Positive selection is a demonstration, not a general negative-exclusion feature. No changes to production code.
+
+GitHub Actions run 48378546686: PASS (25.5, single). The external Python process produced five marked successful DDL statements, a migration journal and three application objects. Explicit selection excluded the journal from schema and lock; restore and lock validation succeeded, and Diff reported only the expected journal on the source. Source contained one seed row; restored application table contained zero. No claim of generic exclusion support or full external migrator integration: the fixture used a controlled serial process, a scratch database and an explicitly selected scope.
+
+### Object lifecycle and incomplete history (next experiment)
+
+TestResearchIndependentLifecycle is an ambiguity test, not a proposed production policy:
+- The same concrete CREATE after DROP/CREATE can yield identical canonical DDL and pass an old parameterized lock. This cannot establish whether the old author intended a variable or a literal in the new definition. If complete serial DDL history is available, existing sqlfile.History should detect a new defining CREATE and identify a subsequent rename; it cannot recover original expressions from expanded SQL.
+- Observe that after rename a previous name-based binding no longer has a target. A conservative independent refresh must not silently move or discard authored bindings. Explicitly distinguish removal, rename/replacement and compatible retained address; the correct policy depends on whether the user declares bindings by logical name or by object lifecycle.
+- TestResearchIndependentLogCoverage disables query logging on one test connection for one successful CREATE, restores logging, executes another CREATE and flushes the logs. Compare catalog coverage with the observed CREATE trace. No global profile is modified. A flush cannot restore missing entries.
+
+If these probes pass, a policy based solely on current catalog equality cannot promise preservation of external migration author intent; define explicit schema-owned bindings as a separate contract. History should be optional for ordinary catalog reconstruction but required, with explicit coverage assumptions, for guarantees that depend on lifecycle or CREATE-only semantics. Consider explicit declaration of otherwise missing creation facts; a successful restore is necessary but not sufficient for preserving all original creation-time behavior.
 
 Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
