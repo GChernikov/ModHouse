@@ -62,6 +62,21 @@ func TestResearchIndependentCorpus(t *testing.T) {
 				t.Fatalf("restore without migration files: %v", err)
 			}
 			diffOK(t, a, b)
+			// A successful round trip on the initiating replica alone does not
+			// establish that distributed DDL reached every replica. Compare both
+			// catalogs against A on each additional replica, independently.
+			if env.IsCluster() || env.IsReplicated() {
+				for i := 1; i < env.Replicas(); i++ {
+					sourceEnv, targetEnv := env, env
+					sourceEnv.DSN = env.ReplicaDSN(t, i, dbName(t, a))
+					targetEnv.DSN = env.ReplicaDSN(t, i, dbName(t, b))
+					sourceReplica := chtest.Open(t, sourceEnv)
+					targetReplica := chtest.Open(t, targetEnv)
+					diffOK(t, a, sourceReplica)
+					diffOK(t, a, targetReplica)
+					t.Logf("replica %d: both source and target match initiating source", i)
+				}
+			}
 			t.Logf("metadata round trip: %d objects; fixture secrets supplied separately", len(d.Files))
 		})
 	}
