@@ -33,8 +33,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-      - run: go run ./internal/ci up -version 25.3 -topology single
+      - run: go run ./internal/ci up -version 25.5 -topology single
       - name: Run independent schema probes
         run: go test -tags integration,corpus,research -count=1 -parallel=1 -timeout=35m -v -run '^TestResearchIndependent(Corpus|Parameters)$' ./internal/engine
       - if: always()
-        run: go run ./internal/ci down -version 25.3 -topology single
+        run: go run ./internal/ci down -version 25.5 -topology single
