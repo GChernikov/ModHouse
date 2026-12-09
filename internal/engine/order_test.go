@@ -432,10 +432,17 @@ func TestDeferredDependencyOrder(t *testing.T) {
 		File: File{Path: "core/migrations/2_late.sql"}, Version: 2, Valid: true,
 	}}
 	r.p.Module("core").Lock.Migration = 1
-	core := &ModulePlan{Name: "core", Action: ActionBootstrap, hasSchema: true,
-		Migrations: []*MigrationPlan{{Step: StepExecute}}}
-	reports := &ModulePlan{Name: "reports", Action: ActionMigrate,
-		Migrations: []*MigrationPlan{{Step: StepExecute}}}
+	core := &ModulePlan{
+		Name:       "core",
+		Action:     ActionBootstrap,
+		hasSchema:  true,
+		Migrations: []*MigrationPlan{{Step: StepExecute}},
+	}
+	reports := &ModulePlan{
+		Name:       "reports",
+		Action:     ActionMigrate,
+		Migrations: []*MigrationPlan{{Step: StepExecute}},
+	}
 	plan := &Plan{Modules: []*ModulePlan{core, reports}}
 	if err := r.checkDeferredOrder(plan); err == nil || !strings.Contains(err.Error(), "before dependency core") {
 		t.Fatalf("unsafe dependency order: %v", err)
