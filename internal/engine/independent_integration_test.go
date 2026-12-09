@@ -201,6 +201,42 @@ func TestIndependentSchemaRestoreRefusal(t *testing.T) {
 	if got := chtest.Strings(t, a, "SELECT name FROM system.tables WHERE database = currentDatabase()"); len(got) != 1 || got[0] != "lc_probe" {
 		t.Fatal("source was modified")
 	}
+	// The caller explicitly declares the omitted creation-only fact in the
+	// model. Keep it in the SQL file, not in the canonical server lock.
+	authored := maps.Clone(fsys)
+	authored["m/schema/lc_probe.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE lc_probe (x LowCardinality(UInt8)) ENGINE = MergeTree ORDER BY x SETTINGS allow_suspicious_low_cardinality_types = 1")}
+	e, err = New(a, authored, WithScratch(e.opts.scratch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate, values, err = e.independentSchema(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const setting = "allow_suspicious_low_cardinality_types"
+	if len(candidate.Files) != 1 || !strings.Contains(string(candidate.Files[0].Content), setting) || strings.Contains(candidate.Lock.Objects["lc_probe"].DDL, setting) {
+		t.Fatal("creation-only fact not retained exclusively in schema")
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := writtenFS(authored, p, []*Dump{candidate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err = New(a, current, WithScratch(e.opts.scratch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, _, err := e.independentSchema(ctx, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(repeated.Files[0].Content) != string(candidate.Files[0].Content) || string(repeated.Lock.Marshal()) != string(candidate.Lock.Marshal()) {
+		t.Fatal("creation-only declaration was unstable")
+	}
+	t.Log("missing creation-only setting refused; explicit model declaration restored successfully and remained stable")
 }
 
 func TestIndependentSchemaBindingDefinition(t *testing.T) {
@@ -425,8 +461,100 @@ func TestIndependentSchemaViews(t *testing.T) {
 	// the catalog cannot recover. Do not conflate them with ordinary MVs.
 	exec("CREATE MATERIALIZED VIEW rmv_events REFRESH EVERY 1 HOUR TO report EMPTY AS SELECT id FROM events")
 	d, vars, err = newEngine(current).independentSchema(ctx, nil)
-	if d != nil || vars != nil || err == nil || !strings.Contains(err.Error(), "refreshable or parameterized") {
+	if d != nil || vars != nil || err == nil || !strings.Contains(err.Error(), "refreshable views require explicit authored EMPTY") {
 		t.Fatalf("expected explicit RMV refusal, got %v", err)
 	}
 	t.Log("local MV and view restored, references proved on scratch only, RMV refused")
+}
+
+func TestIndependentSchemaRefreshableEmpty(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("standalone only")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	const source = "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id"
+	const target = "CREATE TABLE report (id UInt64) ENGINE = MergeTree ORDER BY id"
+	const view = "CREATE MATERIALIZED VIEW rmv_events REFRESH EVERY 1 DAY TO report EMPTY AS SELECT id FROM events"
+	for _, q := range []string{source, target, view} {
+		if _, err := a.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
+	newEngine := func(project fstest.MapFS) *Engine {
+		t.Helper()
+		e, err := New(a, project, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+			return chtest.Database(t, env), func() error { return nil }, nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := newEngine(fsys)
+	d, values, err := e.independentSchema(ctx, nil)
+	if d != nil || values != nil || err == nil || !strings.Contains(err.Error(), "explicit authored EMPTY") {
+		t.Fatalf("expected refusal without explicit initial-refresh policy, got %v", err)
+	}
+	fsys["m/schema/rmv_events.sql"] = &fstest.MapFile{Data: []byte(view)}
+	e = newEngine(fsys)
+	d, values, err = e.independentSchema(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Lock.Objects["rmv_events"].Kind != "rmv" {
+		t.Fatal("expected refreshable view lock entry")
+	}
+	var rmvSQL string
+	for _, f := range d.Files {
+		if f.Object == "rmv_events" {
+			rmvSQL = string(f.Content)
+		}
+	}
+	if !strings.Contains(rmvSQL, "EMPTY") || strings.Contains(d.Lock.Objects["rmv_events"].DDL, "EMPTY") {
+		t.Fatal("EMPTY must be retained in the file, not the canonical lock")
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := writtenFS(fsys, p, []*Dump{d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, _, err := newEngine(current).independentSchema(ctx, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(repeated.Lock.Marshal()) != string(d.Lock.Marshal()) {
+		t.Fatal("repeat changed RMV lock")
+	}
+	for _, f := range repeated.Files {
+		if f.Object == "rmv_events" && string(f.Content) != rmvSQL {
+			t.Fatal("repeat changed RMV file")
+		}
+	}
+	// Install the candidate RMV definition after seeding its source. The
+	// explicit EMPTY declaration must suppress the initial refresh; a manual
+	// refresh must still populate the destination.
+	b := chtest.Database(t, env)
+	for _, q := range []string{source, target, "INSERT INTO events VALUES (42)", rmvSQL} {
+		if _, err := b.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := chtest.Strings(t, b, "SELECT toString(count()) FROM report"); len(got) != 1 || got[0] != "0" {
+		t.Fatal("EMPTY RMV performed initial refresh")
+	}
+	for _, q := range []string{"SYSTEM REFRESH VIEW rmv_events", "SYSTEM WAIT VIEW rmv_events"} {
+		if _, err := b.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := chtest.Strings(t, b, "SELECT toString(id) FROM report"); len(got) != 1 || got[0] != "42" {
+		t.Fatal("manual refresh of restored RMV failed")
+	}
+	t.Log("RMV without explicit EMPTY refused; declared EMPTY retained; manual refresh populated target")
 }
