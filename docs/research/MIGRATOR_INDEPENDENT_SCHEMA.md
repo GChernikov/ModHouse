@@ -1,6 +1,6 @@
 # Migrator-independent schema extraction
 
-Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes passed; cluster corpus partially passed; Uptrace source asymmetry under investigation.
+Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes passed; cluster placement counterexample confirmed; Replicated database probe pending.
 
 ## Question
 
@@ -96,6 +96,12 @@ GitHub Actions [48381904731](https://github.com/GChernikov/ModHouse/actions/runs
 Next narrow diagnostic: Uptrace only, log exact server version, compare source topology, target topology and corresponding replicas independently, and report tracing_data presence/engine without raw DDL. Retain strict failure on any mismatch; do not exclude the object or declare success by weakening equivalence. If source placement is intentionally local, define a placement-aware contract or reject heterogeneous sources; no production change. Rechecked baseline [48370379444](https://github.com/GChernikov/ModHouse/actions/runs/48370379444) (five passes, 129 objects) and targeted [48370993097](https://github.com/GChernikov/ModHouse/actions/runs/48370993097) (both probes passed) against job logs.
 
 Diagnostic workflow attempt [48383986225](https://github.com/GChernikov/ModHouse/actions/runs/48383986225) failed before the diagnostic because the workflow file introduced in 8ce02e4 was malformed (the test regex and teardown lines were corrupted). Repaired in 78a72f3 with a literal, quoted Go subtest filter and one teardown step; retained cancel-in-progress: false. Only the Uptrace clustered subtest is selected. Do not launch another workflow until this corrected run is resolved. The previous observed topology mismatch remains unresolved, not a confirmed restore defect.
+
+Corrected diagnostic [48388325789](https://github.com/GChernikov/ModHouse/actions/runs/48388325789), ClickHouse 26.3.77.6, confirmed a placement fidelity failure. Source topology: 9 matching, tracing_data only on initiating replica. Target topology: 10 matching, no differences. Corresponding second replicas: 9 matching, tracing_data only on target. The object is Merge; it is present on source replica 0 and both target replicas. The existing dump/install path therefore broadens placement, despite a passing comparison on replica 0. Intentional versus accidental asymmetry in the original external migrations is not established. For an initial homogeneous-schema contract, reject such a source before generation rather than silently broadening or excluding objects. A more general placement model is a separate feature, not yet justified by evidence. Keep the failing Uptrace probe as a regression/counterexample.
+
+### Replicated database corpus (next experiment)
+
+Run only GitLab on 26.3, with two shards and two replicas per shard, reusing the existing migration-free corpus and strict replica comparisons. Its fixture is a pinned SQL schema from a project whose migrations are Ruby; this is not a test of the Ruby process itself. Compare every source and restored replica. Do not run a second topology concurrently. A pass would establish another supported topology for homogeneous schema generation; not guarantee arbitrary cross-shard placement, distributed query-log coverage or original migration semantics.
 
 Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
