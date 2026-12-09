@@ -1,6 +1,6 @@
 # Migrator-independent schema extraction
 
-Status: exploratory; no production behavior changes. Supported standalone baseline passed; explicit bindings and history probes pending.
+Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe pending.
 
 ## Question
 
@@ -44,10 +44,23 @@ All 129 objects passed the existing engine.Diff check after a dump and install w
 
 TestResearchIndependentParameters also passed: identical broker values produce independent variables by object, both topic strings remain literals, repeat dump of the unchanged database produces identical file bytes and lock. Existing portable classification is insufficient for the required topic/group/consumer expressions.
 
-### Next targeted probes
+### Targeted probes (passed)
 
 - TestResearchIndependentExplicitBindings: apply the existing ddl.Bind to both schema files and lock, with explicit address-to-expression maps. Check the source under known variables, reject an incorrect topic prefix, restore into a second database with different prefixes/group/consumer settings and reject an incorrect numeric setting. No new public API.
 - TestResearchIndependentHistory: independently measure two known catalog losses (CREATE-only setting, RMV EMPTY), and whether a filtered successful CREATE in query_log retains each. Do not infer original placeholder names or expressions from these queries.
+
+GitHub Actions run 48370993097: PASS on ClickHouse 25.5, single topology. The explicit bindings test passed both source lock validation and target installation/lock validation under different environment values. Wrong input prefix and wrong output consumer count were rejected. This demonstrates the existing ddl.Bind and lock machinery can represent independent variables, shared variables, composed expressions and numeric settings; it does not demonstrate a production binding configuration API or arbitrary escaping.
+
+Both history probes passed. In the LowCardinality case, the catalog-only CREATE failed without allow_suspicious_low_cardinality_types, while replaying the captured CREATE restored the object and passed Diff. In the refreshable MV case, the catalog omitted EMPTY but the successful initial CREATE retained it in query_log. This is evidence that a schema snapshot alone is not universally sufficient. These are two isolated sequential CREATE operations; no proof of complete history capture, ordering under concurrency, cluster DDL, or retention of secrets. Preserve history-dependent semantics explicitly or fail with a useful diagnostic where evidence is missing. Executed SQL still cannot recover authored variable names.
+
+### Repeat dump and binding stability (next experiment)
+
+TestResearchIndependentRepeatedDump:
+- Start with queue_a, author two bindings in its generated SQL and lock, then add a distinct object queue-a whose name normalizes to the same variable prefix. Compare automatic variable names before/after (the current allocator is traversal-order dependent).
+- Recover existing expressions directly from the previous schema by semantic address, apply to the new catalog dump and lock, and check source equality. Compare the unchanged object's file bytes.
+- Restore with a changed prefix. Verify that only the explicitly bound object follows it and the newly discovered object's identical source literal stays unchanged.
+
+Hypothesis: the previous schema may itself be the authoritative registry for existing authored parameter expressions, avoiding mandatory duplication in YAML. Need a separate policy for new objects (automatic classification and stable allocation), explicitly supplied bindings before first dump, missing/renamed objects and removed addresses. Name equality does not establish object identity across DROP/CREATE. A repeat-dump test is not proof of migration provenance; never silently migrate bindings across object names or reuse an address with incompatible meaning. No production behavior changed.
 
 Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
