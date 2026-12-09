@@ -155,7 +155,23 @@ func TestIndependentSchemaVerticalSlice(t *testing.T) {
 	exec("CREATE TABLE queue_a" + queue)
 	exec("ALTER TABLE events REMOVE TTL")
 	refuse("missing address ttl")
-	exec("ALTER TABLE events MODIFY TTL ts + INTERVAL 7 DAY")
+	// Explicit model edit removes the binding instead of silently forgetting it.
+	edited := maps.Clone(current)
+	for _, f := range updated.Files {
+		if f.Object == "events" {
+			edited["m/schema/"+f.Path] = &fstest.MapFile{Data: []byte("CREATE TABLE events (id UInt64, ts DateTime, label String) ENGINE = MergeTree ORDER BY id")}
+		}
+	}
+	e = newEngine(edited)
+	accepted, _, err := e.independentSchema(ctx, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range accepted.Files {
+		if f.Object == "events" && (strings.Contains(string(f.Content), "${TTL_DAYS}") || strings.Contains(string(f.Content), "TTL ")) {
+			t.Fatal("explicitly removed binding or TTL survived refresh")
+		}
+	}
 	exec("RENAME TABLE queue_a TO queue_renamed")
 	refuse("authored object missing")
 	t.Log("independent path preserved bindings, restored changed profile, refused mismatches, missing address and rename")
