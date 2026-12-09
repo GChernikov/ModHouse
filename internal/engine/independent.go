@@ -17,9 +17,10 @@ import (
 // refresh. Its caller must provide a quiescent, disposable standalone source,
 // an isolated scratch factory and the source's variable values. It supports
 // one migration-free module, MergeTree and Kafka tables, and ClickHouse-source
-// dictionaries with explicitly authored masked-password bindings.
-// It returns in-memory artifacts only, after a clean restore proof; it does not
-// publish files, recover creation-only facts or run native graph/order probes.
+// dictionaries with explicitly authored masked-password bindings. Local views
+// and insert-triggered TO materialized views are supported in MergeTree-only
+// models. It returns in-memory artifacts only, after a clean restore proof;
+// it does not publish files, recover creation-only facts or prove reverse order.
 // Unsupported object kinds, engines, credentials and scopes are refused.
 func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars, error) {
 	if e.db == nil {
@@ -89,9 +90,43 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 	if err != nil {
 		return nil, nil, err
 	}
+	hasViews := false
 	for _, table := range facts.tables {
 		if DefaultStateTables().Has(table.Name) || !independentEngine(table.Engine) {
 			return nil, nil, fmt.Errorf("independent schema: unsupported source object %s", table.Name)
+		}
+		o := facts.graph.Objects[table.Name]
+		switch table.Engine {
+		case "View", "MaterializedView":
+			hasViews = true
+			if o.IsRMV() || len(o.Params) != 0 {
+				return nil, nil, fmt.Errorf("independent schema: %s: refreshable or parameterized views are unsupported", table.Name)
+			}
+			if o.IsMV() && (len(o.WritesInto()) != 1 || len(o.FiresOn) != 1) {
+				return nil, nil, fmt.Errorf("independent schema: %s: materialized view requires one local source and explicit TO target", table.Name)
+			}
+		}
+	}
+	if hasViews {
+		// Keep the first graph-proof slice local. In particular, installing a
+		// Kafka MV can start consuming data even before the probes execute.
+		for _, table := range facts.tables {
+			o := facts.graph.Objects[table.Name]
+			if table.Engine == "Kafka" || table.Engine == "Dictionary" || len(o.External) != 0 || len(o.Missing) != 0 || len(o.Refusals) != 0 {
+				return nil, nil, fmt.Errorf("independent schema: %s: view proof requires a local MergeTree model without external dependencies", table.Name)
+			}
+			if o.IsMV() {
+				for _, name := range append(slices.Clone(o.FiresOn), o.WritesInto()...) {
+					if target := facts.graph.Objects[name]; target == nil || target.Engine != "MergeTree" {
+						return nil, nil, fmt.Errorf("independent schema: %s: MV endpoints must be local MergeTree tables", table.Name)
+					}
+				}
+			}
+		}
+		cc := src.classesWith(p, facts.graph)
+		cycles, _ := facts.graph.Cycles(cc)
+		if len(facts.graph.Check(cc.Opaque))+len(cycles) != 0 {
+			return nil, nil, fmt.Errorf("independent schema: invalid source graph")
 		}
 	}
 	d, err := src.dump(ctx, p, facts, m.Name, runOptions{}, nil)
@@ -231,6 +266,29 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 		if !report.OK() || len(report.Unverified) != 0 {
 			return fmt.Errorf("independent schema: source changed during proof")
 		}
+		if hasViews {
+			// Run the existing server probes on B only, never on A. Do not
+			// invent reference confirmations or silently accept new edges
+			// that were absent from the staged installation lock.
+			model, err := target.Load()
+			if err != nil {
+				return err
+			}
+			proved, err := target.proveGraph(ctx, model, nil, nil, map[string]bool{m.Name: true})
+			if err != nil {
+				return fmt.Errorf("independent schema: scratch graph: %w", err)
+			}
+			for _, f := range d.Files {
+				o := proved.Objects[f.Object]
+				entry := d.Lock.Objects[f.Object]
+				if o == nil || !maps.Equal(entry.After, lockAfter(o)) {
+					return fmt.Errorf("independent schema: %s: scratch graph changed the staged dependencies", f.Object)
+				}
+				entry.Unconfirmed = o.Unconfirmed()
+				entry.TableFunctions = o.TableFunctions
+				d.Lock.Objects[f.Object] = entry
+			}
+		}
 		return nil
 	}); err != nil {
 		return nil, nil, fmt.Errorf("independent schema: restore proof: %w", err)
@@ -239,7 +297,7 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 }
 
 func independentEngine(engine string) bool {
-	return engine == "MergeTree" || engine == "Kafka" || engine == "Dictionary"
+	return engine == "MergeTree" || engine == "Kafka" || engine == "Dictionary" || engine == "View" || engine == "MaterializedView"
 }
 
 type independentDefinition struct {
@@ -254,14 +312,20 @@ type independentDefinition struct {
 func independentBindingDefinition(src, dbVar string, values Vars) (independentDefinition, error) {
 	sts := sqlfile.Statements(src)
 	if len(sts) != 1 {
-		return independentDefinition{}, fmt.Errorf("expected one CREATE TABLE")
+		return independentDefinition{}, fmt.Errorf("expected one CREATE definition")
 	}
 	c, ok := sqlfile.ParseCreate(sts[0])
 	engine := sqlfile.ScanRefs(src).Engine
 	if ok && c.Kind == sqlfile.Dictionary && sqlfile.SourceType(sts[0]) == "CLICKHOUSE" {
 		engine = "Dictionary"
 	}
-	if !ok || (c.Kind != sqlfile.Table && c.Kind != sqlfile.Dictionary) || c.OnCluster || !independentEngine(engine) {
+	if ok && c.Kind == sqlfile.View {
+		engine = "View"
+	}
+	if ok && c.Kind == sqlfile.MaterializedView {
+		engine = "MaterializedView"
+	}
+	if !ok || (c.Kind != sqlfile.Table && c.Kind != sqlfile.Dictionary && c.Kind != sqlfile.View && c.Kind != sqlfile.MaterializedView) || c.OnCluster || !independentEngine(engine) {
 		return independentDefinition{}, fmt.Errorf("unsupported definition")
 	}
 	d := independentDefinition{name: c.Name, engine: engine, bindings: make(map[string]string)}
