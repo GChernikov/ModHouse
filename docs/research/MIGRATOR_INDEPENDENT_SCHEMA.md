@@ -1,6 +1,6 @@
 # Migrator-independent schema extraction
 
-Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes passed; cluster placement counterexample confirmed; Replicated database probe passed; independent architecture candidate documented.
+Status: exploratory; no production behavior changes. Supported standalone baseline, explicit bindings, and two history counterexamples passed; repeat-dump probe passed; external process probe passed; lifecycle and log coverage probes passed; cluster placement counterexample confirmed; Replicated database probe passed; independent architecture candidate documented; reconciliation prototype pending CI.
 
 ## Question
 
@@ -135,6 +135,14 @@ Pinned research base 2c8e9b6c85f31fa912822b13451e87c5b883a255. Counted fetched s
 refresh.go and history.go total 1,333 physical lines. That is a region affected by the architecture, **not 1,333 removable lines**. Keeping the native migrator and its current refresh guarantees will retain much of this code; adding an independent path could increase net LOC. Removing the native migrator is a distinct product decision. Do not report a percentage saving until a branch-level dependency audit and an actual prototype diff (production Go lines, test lines, new/deleted separately).
 
 Next implementation experiment: a research-only reconciliation/proof path using existing primitives, with one targeted standalone suite for retained expression after ALTER, missing address, changed source value, explicit removal/rename, and automatic variable name collisions. Compare its net code and behavior with the native path; do not change the production CLI or remove native guarantees yet. The existing targeted workflow stays unchanged in this iteration; no new CI run needed for this documentation/inventory.
+
+### Research-only reconciliation prototype (pending CI)
+
+The new file internal/engine/independent_reconcile_research_test.go (integration, corpus, research) contains an isolated reconciliation helper and a standalone test. It reuses the raw and portable dumps, DefinitionPlaces, ScanAt, ScanRefs, Bind, and the existing source lock check; a failed validation returns no candidate. It copies the mutable candidate inputs, reserves previous parameter names and caller variables before allocation, takes authored expressions from the previous schema rather than migration text, checks for incompatible kind/engine/source, refuses missing authored objects/addresses, and applies automatic suggestions only to newly discovered objects. Existing literal addresses are deliberately not parameterized automatically; this allows an explicit model edit to remove a binding. This is a policy to evaluate, not an approved product contract.
+
+The test combines ALTER ADD COLUMN with an existing parameterized TTL, adds a Kafka object whose normalized name collides, checks repeat-dump file/lock stability, restores under a changed TTL/topic profile, refuses a changed visible topic value, refuses removal of a bound TTL, accepts explicitly edited removal, and refuses an unacknowledged rename. It does not implement explicit rename transfer yet. The prototype uses two catalog dumps on a quiescent source, one module, no hidden values or creation-only facts; it is not a full snapshot/atomicity, scope, cluster, secret or proof implementation. The source-lock check is a gate, and the target installation is a separate test proof, not an integrated pre-publication gate. The helper does not publish artifacts. Do not infer net production LOC savings from this test-only code.
+
+Run only TestResearchIndependentReconcile on ClickHouse 25.5 standalone; prior replicated job completed. Results pending. No production changes.
 
 Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
