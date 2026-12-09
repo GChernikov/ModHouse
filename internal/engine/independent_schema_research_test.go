@@ -13,6 +13,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/engine"
+	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -265,5 +266,147 @@ func TestResearchIndependentHistory(t *testing.T) {
 			diffOK(t, a, b)
 			t.Log("catalog-only CREATE fails; replay of the logged CREATE restores the object")
 		})
+	}
+}
+
+// TestResearchIndependentRepeatedDump checks whether previous schema files can
+// serve as the registry of authored expressions, without any migration source.
+// It also documents a collision in the current automatic naming algorithm.
+func TestResearchIndependentRepeatedDump(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("single server experiment")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	const queueDDL = " (s String) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = 'dev.events', kafka_group_name = 'dev_group', kafka_format = 'JSONEachRow'"
+	execOK(t, a, "CREATE TABLE queue_a"+queueDDL)
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	vars := engine.Vars{"CH_DB": dbName(t, a), "MY_BROKERS": "kafka:9092", "MY_PREFIX": "dev."}
+	newEngine := func(conn *sql.DB, fsys fstest.MapFS, vars engine.Vars) *engine.Engine {
+		return testEngine(t, env, conn, fsys, engine.WithVars(vars), engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
+	}
+	brokerName := func(d *engine.Dump, object string) string {
+		t.Helper()
+		for _, v := range d.Portable.Variables {
+			if v.Object == object && v.Place == "setting.kafka_broker_list" {
+				return v.Name
+			}
+		}
+		t.Fatalf("missing broker variable for %s", object)
+		return ""
+	}
+	before, err := newEngine(a, fsys, vars).Dump(ctx, "m", engine.Portable())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldName := brokerName(before, "queue_a")
+
+	// An operator authors bindings once in the initial generated schema.
+	initial, err := newEngine(a, fsys, vars).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(initial.Files) != 1 {
+		t.Fatal("expected one object")
+	}
+	bound := map[string]string{
+		"setting.kafka_broker_list": "'${MY_BROKERS}'",
+		"setting.kafka_topic_list": "'${MY_PREFIX}events'",
+	}
+	fileDDL, bindErr := ddl.Bind(string(initial.Files[0].Content), bound, false)
+	if bindErr != nil {
+		t.Fatal(bindErr)
+	}
+	initial.Files[0].Content = []byte(fileDDL)
+	entry := initial.Lock.Objects["queue_a"]
+	entry.DDL, bindErr = ddl.Bind(entry.DDL, bound, true)
+	if bindErr != nil {
+		t.Fatal(bindErr)
+	}
+	initial.Lock.Objects["queue_a"] = entry
+	previous := withDump(fsys, initial)
+	if err := newEngine(a, previous, vars).CheckSchemaLock(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// A later external migration creates a second object. Both names normalize
+	// to the same parameter prefix; the new object sorts before the old one.
+	execOK(t, a, "CREATE TABLE `queue-a`"+queueDDL)
+	after, err := newEngine(a, previous, vars).Dump(ctx, "m", engine.Portable())
+	if err != nil {
+		t.Fatal(err)
+	}
+	newName := brokerName(after, "queue_a")
+	if oldName == newName {
+		t.Log("automatic name remained stable; collision policy may have changed")
+	} else {
+		t.Logf("automatic name changed after adding colliding object: %s -> %s", oldName, newName)
+	}
+	if brokerName(after, "queue-a") == newName {
+		t.Fatal("automatic naming merged independent objects")
+	}
+
+	// Read expressions by address from the old schema, not by matching values.
+	// A production implementation would validate coverage of every old binding
+	// and handle auto-generated names separately; this is a focused experiment.
+	oldDDL := string(previous["m/schema/queue_a.sql"].Data)
+	sts := sqlfile.Statements(oldDDL)
+	if len(sts) != 1 {
+		t.Fatal("expected one old definition")
+	}
+	recovered := map[string]string{}
+	for address, p := range sqlfile.DefinitionPlaces(sts[0]) {
+		value := oldDDL[p.Off:p.End]
+		if len(envsub.Scan(value)) > 0 {
+			recovered[address] = value
+		}
+	}
+	if !maps.Equal(recovered, bound) {
+		t.Fatalf("recovered expressions differ: %v", recovered)
+	}
+	latest, err := newEngine(a, previous, vars).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, f := range latest.Files {
+		if f.Object != "queue_a" {
+			continue
+		}
+		content, bindErr := ddl.Bind(string(f.Content), recovered, false)
+		if bindErr != nil {
+			t.Fatal(bindErr)
+		}
+		latest.Files[i].Content = []byte(content)
+		if content != oldDDL {
+			t.Error("unchanged object's authored schema file changed")
+		}
+		entry := latest.Lock.Objects[f.Object]
+		entry.DDL, bindErr = ddl.Bind(entry.DDL, recovered, true)
+		if bindErr != nil {
+			t.Fatal(bindErr)
+		}
+		latest.Lock.Objects[f.Object] = entry
+	}
+	module := withDump(previous, latest)
+	if err := newEngine(a, module, vars).CheckSchemaLock(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b := chtest.Database(t, env)
+	targetVars := maps.Clone(vars)
+	targetVars["CH_DB"] = dbName(t, b)
+	targetVars["MY_PREFIX"] = "stage."
+	target := newEngine(b, module, targetVars)
+	if _, err := target.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := target.CheckSchemaLock(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The other table has the same source values but no authored binding.
+	// The restored lock must still describe that table's literal topic.
+	got := chtest.Strings(t, b, "SELECT create_table_query FROM system.tables WHERE database = currentDatabase() AND name = 'queue-a'")
+	if len(got) != 1 || !strings.Contains(got[0], "dev.events") || strings.Contains(got[0], "stage.events") {
+		t.Fatal("old binding incorrectly propagated to the new object")
 	}
 }
