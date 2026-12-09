@@ -1,5 +1,5 @@
 /* Landing page only (theme/home.html). The responsive rules preserve the approved V29 layout. */
-:root {--ink:#141c37;--text:#2c3a57;--muted:#5d6f91;--line:#dde6f3;--blue:#1d4fa8;--yellow:#ffcc2e;--green:#117444;--gold:#785b16;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--page-width:1520px;--gutter:42px}
+:root {--ink:#141c37;--text:#2c3a57;--muted:#5d6f91;--line:#dde6f3;--blue:#1d4fa8;--yellow:#ffcc2e;--green:#117444;--gold:#785b16;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--page-width:1540px;--gutter:42px}
 * {box-sizing:border-box}
 body {margin:0;background:#fff;color:var(--ink);font:16px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;-webkit-font-smoothing:antialiased}
 a {color:var(--blue);text-decoration:none}

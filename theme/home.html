@@ -13,7 +13,14 @@
 <link rel="apple-touch-icon" href="{{ 'assets/icons/apple-touch-icon.png' | url }}"></head><body>
 <header><nav aria-label="Main navigation" class="nav"><a class="brand" href="{{ nav.homepage.url | url }}"><svg aria-hidden="true" class="mh-logo" height="38" viewBox="20 20 88 88" width="38" xmlns="http://www.w3.org/2000/svg"><rect fill="#000000" height="8" rx="1.5" width="37" x="67" y="32"></rect><rect fill="#f2382b" height="8" rx="1.5" width="37" x="24" y="46"></rect><rect fill="#000000" height="8" rx="1.5" width="37" x="67" y="46"></rect><rect fill="#f6be00" height="8" rx="1.5" width="80" x="24" y="60"></rect><rect fill="#f6be00" height="8" rx="1.5" width="80" x="24" y="74"></rect><rect fill="#f6be00" height="8" rx="1.5" width="80" x="24" y="88"></rect></svg>ModHouse</a><div class="navlinks"><a href="{{ 'CONCEPTS/' | url }}">Docs</a><a href="{{ 'COMPARISON/' | url }}">Comparison</a><a href="https://github.com/GChernikov/ModHouse">GitHub</a></div></nav></header>
 <main>
-<section aria-labelledby="hero-title" class="hero"><h1 id="hero-title">Turn SQL migrations into a deployable <mark>ClickHouse</mark> schema.</h1><div><p class="lead">ModHouse is an open-source, SQL-first migration tool for data engineers and backend engineers who develop and maintain ClickHouse data models.</p><p>As migrations accumulate, the current schema gets harder to understand and new environments take longer to set up.</p><p>ModHouse preserves variable placeholders for environment-specific settings and validates the generated schema on real ClickHouse.</p><p class="deployment-benefit">Apply migrations to existing databases. Set up new databases directly from the generated schema, <strong>without replaying migration history.</strong></p><div class="actions"><a class="button primary" href="{{ 'GET_STARTED/' | url }}">Get started</a><a class="textlink" href="#starting-point">Choose your starting point →</a></div><div aria-label="Product characteristics" class="hero-meta"><span>Apache 2.0</span><span>Single binary</span><span>No service to run</span><span>Text and JSON output</span></div></div>
+<section aria-labelledby="hero-title" class="hero">
+  <h1 id="hero-title">Turn SQL migrations into a deployable <mark>ClickHouse</mark> schema.</h1>
+  <div>
+    <p class="lead">ModHouse is an open-source, SQL-first migration tool for data and backend engineers working with ClickHouse.</p>
+    <p>As the number of migrations grows, setting up a new database takes longer. You end up replaying changes that are no longer relevant to the current schema.</p>
+    <p>ModHouse generates an up-to-date schema from your SQL migrations. It applies pending migrations to existing databases and sets up new databases directly from the generated schema <strong>without replaying migration history</strong>.</p>
+    <p>Beyond this, ModHouse lets you test data transformations on real ClickHouse and enforce architectural boundaries within your data model.</p>
+    <div class="actions"><a class="button primary" href="{{ 'GET_STARTED/' | url }}">Get started</a><a class="textlink" href="#starting-point">Choose your starting point →</a></div><div aria-label="Product characteristics" class="hero-meta"><span>Apache 2.0</span><span>Single binary</span><span>No service to run</span><span>Text and JSON output</span></div></div>
 <figure class="demo" aria-describedby="sql-example-note"><div class="figure-command"><code><span class="dollar">$</span> modhouse schema refresh</code></div><div class="code-grid"><div class="migration-side"><div class="pane-label stack-title">You write · SQL migrations</div><div class="migration-stack open-stack">
 <div class="migration-leaves">
 <div class="migration-leaf folded" style="--i:0"><div class="file">001_…sql</div></div>
@@ -61,19 +68,19 @@ reports__mv_daily_revenue
 <article class="starting-option">
 <svg class="starting-icon" viewBox="0 0 28 28" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h10l5 5v17H7zM17 3v6h5M10.5 16h8M14.5 12v8"/></svg>
 <h3>Start a new project</h3>
-<p>Write SQL migrations and let ModHouse maintain your deployable schema.</p>
+<p>Write SQL migrations and let ModHouse maintain your schema.</p>
 <a class="textlink" href="{{ 'GET_STARTED/' | url }}">Get started →</a>
 </article>
 <article class="starting-option">
 <svg class="starting-icon" viewBox="0 0 28 28" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="14" cy="6.5" rx="9" ry="4"/><path d="M5 6.5v15c0 2.2 4 4 9 4s9-1.8 9-4v-15M5 14c0 2.2 4 4 9 4s9-1.8 9-4"/></svg>
-<h3>Bring an existing database</h3>
-<p>Export your live schema and deploy it with environment-specific settings. Adopt the existing database when you’re ready.</p>
+<h3>Use an existing database</h3>
+<p>Create a portable schema dump for deployment to other environments or adoption with ModHouse.</p>
 <a class="textlink" href="{{ 'guides/MIGRATING/' | url }}">Adopt an existing database →</a>
 </article>
 <article class="starting-option">
 <svg class="starting-icon" viewBox="0 0 28 28" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h20m-5-5 5 5-5 5M24 19H4m5-5-5 5 5 5"/></svg>
 <h3>Switch migration tools</h3>
-<p>Bring your existing schema under ModHouse management without replaying migration history.</p>
+<p>Adopt ModHouse without replaying your existing migration history.</p>
 <a class="textlink" href="{{ 'guides/MIGRATING/#from-another-migration-tool' | url }}">Switch from another migrator →</a>
 </article>
 </div>
