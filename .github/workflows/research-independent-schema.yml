@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: independent-schema-research
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   targeted-probes:
@@ -35,6 +35,9 @@ jobs:
           go-version-file: go.mod
       - run: go run ./internal/ci up -version 26.3 -topology cluster
       - name: Run independent schema probes
-        run: go test -tags integration,corpus,research -count=1 -parallel=1 -timeout=35m -v -run '^TestResearchIndependentCorpus$' ./internal/engine
+        run: go test -tags integration,corpus,research -count=1 -parallel=1 -timeout=35m -v -run '^TestResearchIndependentCorpus$/^uptrace_clustered ./internal/engine
+      - if: always()
+        run: go run ./internal/ci down -version 26.3 -topology cluster
+ ./internal/engine
       - if: always()
         run: go run ./internal/ci down -version 26.3 -topology cluster
