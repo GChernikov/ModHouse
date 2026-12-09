@@ -18,9 +18,10 @@ import (
 // an isolated scratch factory and the source's variable values. It supports
 // one migration-free module, MergeTree and Kafka tables, and ClickHouse-source
 // dictionaries with explicitly authored masked-password bindings. Local views
-// and insert-triggered TO materialized views are supported in MergeTree-only
-// models. It returns in-memory artifacts only, after a clean restore proof;
-// it does not publish files, recover creation-only facts or prove reverse order.
+// and TO materialized views are supported in MergeTree-only models, including
+// refreshable views with an explicitly authored EMPTY declaration. One known
+// creation-only setting can be retained from the model. It returns in-memory
+// artifacts only, after restore proof; it does not publish or prove reverse order.
 // Unsupported object kinds, engines, credentials and scopes are refused.
 func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars, error) {
 	if e.db == nil {
@@ -99,8 +100,16 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 		switch table.Engine {
 		case "View", "MaterializedView":
 			hasViews = true
-			if o.IsRMV() || len(o.Params) != 0 {
-				return nil, nil, fmt.Errorf("independent schema: %s: refreshable or parameterized views are unsupported", table.Name)
+			if len(o.Params) != 0 {
+				return nil, nil, fmt.Errorf("independent schema: %s: parameterized views are unsupported", table.Name)
+			}
+			if o.IsRMV() {
+				// The catalog loses EMPTY. Never infer the initial refresh
+				// policy from a missing clause in the dumped definition.
+				if !prior[table.Name].refreshEmpty || len(o.WritesInto()) != 1 {
+					return nil, nil, fmt.Errorf("independent schema: %s: refreshable views require explicit authored EMPTY and local TO target", table.Name)
+				}
+				o.Empty = true
 			}
 			if o.IsMV() && (len(o.WritesInto()) != 1 || len(o.FiresOn) != 1) {
 				return nil, nil, fmt.Errorf("independent schema: %s: materialized view requires one local source and explicit TO target", table.Name)
@@ -115,7 +124,7 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 			if table.Engine == "Kafka" || table.Engine == "Dictionary" || len(o.External) != 0 || len(o.Missing) != 0 || len(o.Refusals) != 0 {
 				return nil, nil, fmt.Errorf("independent schema: %s: view proof requires a local MergeTree model without external dependencies", table.Name)
 			}
-			if o.IsMV() {
+			if o.IsMV() || o.IsRMV() {
 				for _, name := range append(slices.Clone(o.FiresOn), o.WritesInto()...) {
 					if target := facts.graph.Objects[name]; target == nil || target.Engine != "MergeTree" {
 						return nil, nil, fmt.Errorf("independent schema: %s: MV endpoints must be local MergeTree tables", table.Name)
@@ -137,7 +146,7 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 		return nil, nil, fmt.Errorf("independent schema: source contains objects outside module scope")
 	}
 	for _, name := range slices.Sorted(maps.Keys(prior)) {
-		if _, exists := d.Lock.Objects[name]; !exists && len(prior[name].bindings) != 0 {
+		if _, exists := d.Lock.Objects[name]; !exists && prior[name].authored() {
 			return nil, nil, fmt.Errorf("independent schema: %s: authored object missing; explicitly remove or move its bindings", name)
 		}
 	}
@@ -146,8 +155,33 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 		entry := d.Lock.Objects[f.Object]
 		engine := facts.graph.Objects[f.Object].Engine
 		old, exists := prior[f.Object]
-		if exists && old.engine != engine && len(old.bindings) != 0 {
+		if exists && old.engine != engine && old.authored() {
 			return nil, nil, fmt.Errorf("independent schema: %s: incompatible engine", f.Object)
+		}
+		if old.refreshEmpty && !facts.graph.Objects[f.Object].IsRMV() {
+			return nil, nil, fmt.Errorf("independent schema: %s: authored EMPTY no longer applies", f.Object)
+		}
+		if old.refreshEmpty {
+			content = sqlfile.WithEmpty(content)
+		}
+		// Only known CREATE-only facts are accepted; never carry arbitrary
+		// disappeared settings forward from stale schema files.
+		if len(old.creationSettings) != 0 {
+			sts := sqlfile.Statements(content)
+			if len(sts) != 1 {
+				return nil, nil, fmt.Errorf("independent schema: %s: invalid generated definition", f.Object)
+			}
+			shown := make(map[string]bool)
+			for _, setting := range sqlfile.TableSettings(sts[0]) {
+				shown[setting.Name] = true
+			}
+			var add []sqlfile.Setting
+			for _, setting := range old.creationSettings {
+				if !shown[setting.Name] {
+					add = append(add, setting)
+				}
+			}
+			content = sqlfile.WithSettings(content, add)
 		}
 		if old.query != "" && old.query != independentDictionaryQuery(content) {
 			return nil, nil, fmt.Errorf("independent schema: %s: database-qualified dictionary query changed; explicitly update the model", f.Object)
@@ -301,9 +335,15 @@ func independentEngine(engine string) bool {
 }
 
 type independentDefinition struct {
-	name, engine string
-	query        string // prior database-qualified QUERY, if any
-	bindings     map[string]string
+	name, engine     string
+	query            string // prior database-qualified QUERY, if any
+	bindings         map[string]string
+	refreshEmpty     bool
+	creationSettings []sqlfile.Setting
+}
+
+func (d independentDefinition) authored() bool {
+	return len(d.bindings) != 0 || len(d.creationSettings) != 0 || d.refreshEmpty || d.query != ""
 }
 
 // independentBindingDefinition extracts model-owned expressions, not their
@@ -315,7 +355,8 @@ func independentBindingDefinition(src, dbVar string, values Vars) (independentDe
 		return independentDefinition{}, fmt.Errorf("expected one CREATE definition")
 	}
 	c, ok := sqlfile.ParseCreate(sts[0])
-	engine := sqlfile.ScanRefs(src).Engine
+	scan := sqlfile.ScanRefs(src)
+	engine := scan.Engine
 	if ok && c.Kind == sqlfile.Dictionary && sqlfile.SourceType(sts[0]) == "CLICKHOUSE" {
 		engine = "Dictionary"
 	}
@@ -330,6 +371,23 @@ func independentBindingDefinition(src, dbVar string, values Vars) (independentDe
 	}
 	d := independentDefinition{name: c.Name, engine: engine, bindings: make(map[string]string)}
 	places := sqlfile.DefinitionPlaces(sts[0])
+	d.refreshEmpty = c.Kind == sqlfile.MaterializedView && scan.Refresh && scan.Empty
+	if c.Kind == sqlfile.Table {
+		// Deliberately support one demonstrated CREATE-only setting first.
+		// Its value must be explicit and literal, not a binding absent from
+		// the canonical lock.
+		const name = "allow_suspicious_low_cardinality_types"
+		for _, setting := range sqlfile.TableSettings(sts[0]) {
+			if setting.Name != name {
+				continue
+			}
+			place, ok := places["setting."+name]
+			if !ok || src[place.Off:place.End] != "1" {
+				return independentDefinition{}, fmt.Errorf("creation-only setting %s requires explicit literal 1", name)
+			}
+			d.creationSettings = append(d.creationSettings, setting)
+		}
+	}
 	for _, ph := range envsub.ScanAt(src) {
 		if !ph.Valid {
 			return independentDefinition{}, fmt.Errorf("malformed placeholder")
