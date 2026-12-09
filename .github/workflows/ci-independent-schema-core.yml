@@ -1,0 +1,43 @@
+name: Independent schema vertical slice
+
+# One targeted run per deliberate workflow update. Subsequent ordinary commits do
+# not trigger this workflow, and no pull request is needed.
+on:
+  push:
+    branches: [ci/independent-schema-core]
+    paths: [.github/workflows/ci-independent-schema-core.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: independent-schema-research
+  cancel-in-progress: false
+
+jobs:
+  targeted-probes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MODHOUSE_TEST_DSN: clickhouse://default:modhouse@localhost:19000/modhouse
+      MODHOUSE_TEST_REPLICA_DSNS: clickhouse://default:modhouse@localhost:19000/modhouse
+      MODHOUSE_TEST_TOPOLOGY: single
+      MODHOUSE_TEST_CLUSTER: modhouse
+      MODHOUSE_TEST_HTTP_URL: http://localhost:18123
+      MODHOUSE_TEST_SHARDS: '1'
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - run: go run ./internal/ci up -version 25.5 -topology single
+      - name: Run independent schema probes
+        run: go test -tags integration -count=1 -parallel=1 -timeout=35m -v -run '^TestIndependentSchema(VerticalSlice|RestoreRefusal)
+      - if: always()
+        run: go run ./internal/ci down -version 25.5 -topology single
+ ./internal/engine
+      - if: always()
+        run: go run ./internal/ci down -version 25.5 -topology single
