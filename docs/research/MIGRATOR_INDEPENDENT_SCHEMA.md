@@ -1,6 +1,6 @@
 # Migrator-independent schema extraction
 
-Status: exploratory; no production behavior changes. First baseline used an unsupported server; corrected baseline pending.
+Status: exploratory; no production behavior changes. Supported standalone baseline passed; explicit bindings and history probes pending.
 
 ## Question
 
@@ -27,6 +27,27 @@ Can a schema installed by an arbitrary external migrator be turned into a reprod
 ## Results
 
 Baseline: GitHub Actions run 48339847833, ClickHouse 25.3.14.14, single topology. Five eligible corpus cases (Highlight, Umami, Plausible, Uptrace, Trench) and the Kafka parameter probe all reached the dump but failed at ReadGraph: unknown system.tables column parameterized_view_parameters (code 47). Five corpus cases skipped for version/topology. No round trip or parameter assertions ran; this is a catalog compatibility blocker, not evidence against the architecture. The current minimum supported release is 25.5 (docs/spec/VERSIONS.md and internal/ci/matrix.go). The first run incorrectly selected an unsupported 25.3 image. No catalog compatibility fix is justified by that result. Repeat on 25.5 only before expanding the matrix.
+
+### Corrected standalone baseline
+
+GitHub Actions run 48370379444, ClickHouse 25.5.11.15, single topology.
+
+| Schema | Dumped objects | Round trip |
+|---|---:|---|
+| Highlight | 83 | PASS |
+| Umami | 14 | PASS |
+| Plausible | 16 | PASS (dictionary password supplied separately) |
+| Uptrace | 10 | PASS |
+| Trench | 6 | PASS |
+
+All 129 objects passed the existing engine.Diff check after a dump and install with no migration files in either input project. Langfuse and Laminar skipped due to minimum schema version; the clustered Langfuse/Uptrace and replicated GitLab skipped due to topology. This proves neither all ClickHouse features nor creation-time semantics; no claim of strict query_log independence is made until catalog/graph helpers are audited.
+
+TestResearchIndependentParameters also passed: identical broker values produce independent variables by object, both topic strings remain literals, repeat dump of the unchanged database produces identical file bytes and lock. Existing portable classification is insufficient for the required topic/group/consumer expressions.
+
+### Next targeted probes
+
+- TestResearchIndependentExplicitBindings: apply the existing ddl.Bind to both schema files and lock, with explicit address-to-expression maps. Check the source under known variables, reject an incorrect topic prefix, restore into a second database with different prefixes/group/consumer settings and reject an incorrect numeric setting. No new public API.
+- TestResearchIndependentHistory: independently measure two known catalog losses (CREATE-only setting, RMV EMPTY), and whether a filtered successful CREATE in query_log retains each. Do not infer original placeholder names or expressions from these queries.
 
 Report each stage with exact ClickHouse version, topology, test name, pass/fail/skip, counterexample and required information. Start with one standalone server and expand only where the evidence justifies it.
 
