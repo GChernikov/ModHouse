@@ -107,7 +107,9 @@ Install the current development build (Go 1.26.11 or newer):
 go install github.com/gchernikov/modhouse/cmd/modhouse@latest
 ```
 
-Alternatively, run `make build` in a clone.
+Alternatively, run `make build` in a clone. From the first tagged release, prebuilt
+archives and a Linux amd64/arm64 container image will also be available; see
+[installation and container usage](docs/GET_STARTED.md#container-image).
 
 Copy the [starter project](examples/starter) into a Git repository with a `main` branch
 and commit the initial files. From the project directory, start its disposable local
@@ -295,7 +297,7 @@ make up SERVER_CONFIG=odd  # a server configured unlike the defaults (docker/odd
 
 make ci-commit             # before a commit: the CI of a pull request
 make ci-full               # every environment: end of a stage, before a release
-make snapshot              # GoReleaser snapshot build
+make snapshot              # GoReleaser snapshot: archives and local images (Docker/Buildx, cross-arch emulation)
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -71,6 +71,29 @@ from the environment: `MODHOUSE_DSN`, `test_environment: "${MODHOUSE_TEST_ENVIRO
 the HTTP endpoint of the scenarios. In a subfolder of a repository, `--arg dir` of the CI
 files is the path of `modules/` from the root of the repository.
 
+### Using a released container image
+
+The container image is available from the first tagged release. On a Linux
+GitHub Actions runner, with a disposable ClickHouse reachable on the host and
+the checkout's full Git history, replace the `go install` and check steps with
+the following invocation (pin the released version in your own pipeline):
+
+```bash
+docker run --rm --network host --user "$(id -u):$(id -g)" \
+  -e MODHOUSE_DSN -e CLICKHOUSE_HTTP_URL -e MODHOUSE_TEST_ENVIRONMENT \
+  -v "$PWD:/workspace" \
+  ghcr.io/gchernikov/modhouse:v0.1.0 \
+  check --base-ref "$BASE" --report json=modhouse.json
+```
+
+`modhouse.json` is written to the checkout and can be processed by the existing
+annotation step. In a GitLab job using the image directly, set
+`entrypoint: [""]` and make sure the runner user can access the checkout; use
+the ClickHouse service hostname for the connection. The image contains the
+CLI and Git, not extra CI reporting utilities such as jq. Install or run those
+separately if needed. See [container usage](../GET_STARTED.md#container-image)
+for mounts, ownership and network configuration.
+
 ### Findings on the lines of a change
 
 ModHouse writes text and a JSON document ([Output](../spec/OUTPUT.md#output)); `--report json=PATH` writes
