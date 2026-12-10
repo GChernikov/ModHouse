@@ -34,7 +34,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go run ./internal/ci up -version 26.3 -topology replicated
-      - name: Run Replicated database identity and native cycle probes
-        run: go test -tags integration -count=1 -parallel=1 -timeout=35m -v -run '^Test(IndependentSchemaReplicatedDatabaseFacts|ReplicatedCycle|ReplicatedRefusals)$' ./internal/engine
+      - name: Run independent Replicated database refresh, identity and native regressions
+        run: go test -tags integration -count=1 -parallel=1 -timeout=35m -v -run '^Test(IndependentSchemaReplicatedDatabaseFacts|IndependentSchemaReplicatedDatabase|IndependentSchemaDisjointDatabaseLogs|ReplicatedCycle|ReplicatedRefusals)$' ./internal/engine
       - if: always()
         run: go run ./internal/ci down -version 26.3 -topology replicated
