@@ -1541,8 +1541,7 @@ func TestIndependentSchemaGroupedKafka(t *testing.T) {
 }
 
 // TestNativeCatalogPipeline exercises the replacement contract on actual native
-// migrations: no executed SQL trace enters the candidate generator. The legacy
-// refresh is used only to construct the initial, already locked fixture.
+// migrations: no executed SQL trace enters the candidate generator. Both the initial and subsequent refresh use the public engine method.
 func TestNativeCatalogPipeline(t *testing.T) {
 	env := chtest.LoadEnv(t)
 	if env.IsCluster() || env.IsReplicated() {
@@ -1593,21 +1592,7 @@ func TestNativeCatalogPipeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owners := make(map[string]string)
-	source, err := e.installScratch(ctx, nil, BaseFS(locked), Modules("m"), Owners(owners), oneByOne(), checkSource())
-	if err != nil {
-		t.Fatal(err)
-	}
-	values := maps.Clone(vars)
-	prior, _, err := readPriorModel(p, "", values, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	facts, err := source.dumpFacts(ctx, p, nil, owners)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dumps, err := source.generateCatalog(ctx, p, facts, prior, values, "m")
+	dumps, err := e.RefreshSchemas(ctx, BaseFS(locked), Modules("m"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1629,12 +1614,5 @@ func TestNativeCatalogPipeline(t *testing.T) {
 	if dumps[0].Portable == nil || len(dumps[0].Portable.Variables) == 0 {
 		t.Fatal("new variable metadata missing")
 	}
-	source.opts.vars = values
-	plan, err := source.proveWritten(ctx, p, dumps, facts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := source.proveOrder(ctx, plan, dumps); err != nil {
-		t.Fatal(err)
-	}
 }
+

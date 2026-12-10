@@ -12,7 +12,6 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/errcode"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // TestProofFailsOnAWrongFile: the proof of schema refresh installs the written files
@@ -44,13 +43,9 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var scripts []sqlfile.Script
-		head, err := eng.installScratch(ctx, &scripts)
+		head, err := eng.installScratch(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
-		}
-		pv := &provenance{
-			e: head, scripts: scripts, origins: sqlfile.History(scripts, head.isVar),
 		}
 		p, err := head.Load()
 		if err != nil {
@@ -60,10 +55,16 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d, err := head.dump(ctx, p, facts, "m", runOptions{}, head.historyEmitter(ctx, pv, p.Module("m"), facts))
-		if err != nil || len(pv.problems) > 0 {
-			t.Fatalf("dump: %v %+v", err, pv.problems)
+		values := Vars{"N": "300"}
+		prior, _, err := readPriorModel(p, "", values, env.OnCluster())
+		if err != nil {
+			t.Fatal(err)
 		}
+		dumps, err := head.generateCatalog(ctx, p, facts, prior, values, "m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := dumps[0]
 		if _, ok := facts.canonical["t"]; !ok {
 			t.Fatal("dump must populate the shared canonical snapshot")
 		}
@@ -84,7 +85,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 	t.Run("file", func(t *testing.T) {
 		t.Parallel()
 		head, p, d, facts := dump(t)
-		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "ORDER BY id", "ORDER BY (id, s)", 1))
+		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "parts_to_throw_insert = ${N}", "parts_to_throw_insert = 400", 1))
 		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
 		wantProof(t, err, "m/t")
 	})
@@ -93,7 +94,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		// A file kept as it is that does not create the object of the history was edited
 		// without a migration: the error says so.
 		head, p, d, facts := dump(t)
-		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "ORDER BY id", "ORDER BY (id, s)", 1))
+		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "parts_to_throw_insert = ${N}", "parts_to_throw_insert = 400", 1))
 		d.Files[0].Verbatim = true
 		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
 		wantProof(t, err, "m/t")

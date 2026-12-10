@@ -18,6 +18,7 @@ type PortableDump struct {
 	Dependencies []ddl.Dependency `json:"dependencies"`
 	Unclassified []Unclassified   `json:"unclassified"`
 	used         map[string]bool
+	occupied     VarSource
 	dbVar        string   // the database variable, which the dump writes itself
 	hidden       []string // objects whose file would still hold '[HIDDEN]'
 }
@@ -320,12 +321,23 @@ func (p *PortableDump) name(object, role string) string {
 		base = "V_" + base
 	}
 	name := base
-	for n := 2; p.used[name]; n++ {
+	for n := 2; p.nameTaken(name); n++ {
 		name = base + "_" + strconv.Itoa(n)
 	}
 	p.used[name] = true
 
 	return name
+}
+
+func (p *PortableDump) nameTaken(name string) bool {
+	if p.used[name] {
+		return true
+	}
+	if p.occupied != nil {
+		_, ok := p.occupied.LookupVar(name)
+		return ok
+	}
+	return false
 }
 
 // planCatalog collects semantic places from the selected catalog once, before

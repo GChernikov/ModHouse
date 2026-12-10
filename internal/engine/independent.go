@@ -168,10 +168,13 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 }
 
 // readPriorModel reads authored facts independently of how the source was prepared.
-func readPriorModel(p *Project, dbVar string, values Vars, cluster string) (map[string]independentDefinition, map[string]string, error) {
+func readPriorModel(p *Project, dbVar string, values Vars, cluster string, scope ...map[string]bool) (map[string]independentDefinition, map[string]string, error) {
 	prior := make(map[string]independentDefinition)
 	declared := make(map[string]string)
 	for _, m := range p.Modules {
+		if len(scope) != 0 && !scope[0][m.Name] {
+			continue
+		}
 		for _, f := range m.Schema {
 			def, err := readIndependentDefinition(string(f.Content), dbVar, values, true, cluster)
 			if err != nil {
@@ -195,7 +198,7 @@ func (e *Engine) generateCatalog(ctx context.Context, p *Project, facts *dumpFac
 	replicatedDB := e.opts.topology.Replicated
 	// Reserve all supplied names before allocation. Parsing the prior model
 	// requires every authored variable to be present in these values.
-	allocator := groupedAllocator{names: &PortableDump{used: make(map[string]bool)}}
+	allocator := groupedAllocator{names: &PortableDump{used: make(map[string]bool), occupied: e.opts.vars}}
 	for name := range values {
 		allocator.names.used[name] = true
 	}
@@ -278,8 +281,7 @@ func (e *Engine) generateCatalog(ctx context.Context, p *Project, facts *dumpFac
 	return dumps, nil
 }
 
-// generateModuleDumps is the shared module traversal. Only the emission
-// policy differs while native refresh still supports its lexical contract.
+// generateModuleDumps is the shared module traversal.
 func (e *Engine) generateModuleDumps(ctx context.Context, p *Project, facts *dumpFacts, modules []string, emitter func(*Module) objectEmitter) ([]*Dump, error) {
 	dumps := make([]*Dump, 0, len(modules))
 	for _, name := range modules {
