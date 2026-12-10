@@ -10,7 +10,6 @@ import (
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/server"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // SchemaLock is the content of schema.lock (docs/spec/MODULE_FORMAT.md).
