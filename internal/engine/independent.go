@@ -286,12 +286,18 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 // models. No direct writes to Kafka, extra readers of the stream, or multiple
 // attached MVs. The existing graph probe verifies structure, not broker flow.
 func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool) error {
+	// Isolation is a project-wide precondition, not an object-local check.
+	// Catalog order can place a consumer MV before its Kafka source.
+	if !isolatedStreams {
+		for _, table := range tables {
+			if table.Engine == "Kafka" {
+				return fmt.Errorf("independent schema: %s: Kafka with views requires isolated stream proof", table.Name)
+			}
+		}
+	}
 	streamReaders := make(map[string]int)
 	for _, table := range tables {
 		o := g.Objects[table.Name]
-		if table.Engine == "Kafka" && !isolatedStreams {
-			return fmt.Errorf("independent schema: %s: Kafka with views requires isolated stream proof", table.Name)
-		}
 		if table.Engine == "Dictionary" || len(o.External) != 0 || len(o.Missing) != 0 || len(o.Refusals) != 0 {
 			return fmt.Errorf("independent schema: %s: view proof requires a local model without external dependencies", table.Name)
 		}
@@ -307,7 +313,7 @@ func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool
 			if dst == nil || dst.Engine != "Kafka" {
 				continue
 			}
-			if !isolatedStreams || !o.IsMV() || ref.Kind != ddl.RefFiresOn || !slices.Equal(o.FiresOn, []string{ref.To}) {
+			if !o.IsMV() || ref.Kind != ddl.RefFiresOn || !slices.Equal(o.FiresOn, []string{ref.To}) {
 				return fmt.Errorf("independent schema: %s: Kafka only supported as direct MV consumer source", table.Name)
 			}
 			streamReaders[ref.To]++
