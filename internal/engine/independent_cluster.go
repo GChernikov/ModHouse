@@ -4,10 +4,18 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/server"
 )
+
+// clusterCatalogEngine permits homogeneous local storage and views with
+// dependencies checked separately by validateCatalogObjects.
+func clusterCatalogEngine(engine string) bool {
+	return strings.HasSuffix(engine, "MergeTree") && !strings.HasPrefix(engine, "Shared") ||
+		engine == "View" || engine == "MaterializedView"
+}
 
 // independentClusterCatalog verifies one homogeneous cluster against
 // a fixed, canonical schema. Every configured replica must respond, host
@@ -103,7 +111,7 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 			continue
 		}
 		want, ok := expected[o.name]
-		if !ok || seen[o.host][o.name] || (o.engine != "MergeTree" && o.engine != "ReplicatedMergeTree") {
+		if !ok || seen[o.host][o.name] || !clusterCatalogEngine(o.engine) {
 			return nil, fmt.Errorf("independent cluster: unexpected object %s on %s", o.name, o.host)
 		}
 		actual, err := k.Canonical(ctx, o.raw)

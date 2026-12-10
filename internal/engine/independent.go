@@ -128,7 +128,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 			return nil, nil, fmt.Errorf("independent schema: unsupported source object %s", table.Name)
 		}
 	}
-	if err := src.validateCatalogObjects(facts.graph, facts.tables, prior); err != nil {
+	if err := src.validateCatalogObjects(facts.graph, facts.tables, prior, false); err != nil {
 		return nil, nil, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(prior)) {
@@ -158,7 +158,7 @@ func (e *Engine) validateCatalogTopology() error {
 
 // validateCatalogObjects enforces the same supported object and creation-fact
 // contract regardless of whether the catalog comes from migrations or a live database.
-func (e *Engine) validateCatalogObjects(g *ddl.Graph, tables []ddl.Table, prior map[string]independentDefinition) error {
+func (e *Engine) validateCatalogObjects(g *ddl.Graph, tables []ddl.Table, prior map[string]independentDefinition, native bool) error {
 	for _, table := range tables {
 		if DefaultStateTables().Has(table.Name) {
 			continue
@@ -173,18 +173,20 @@ func (e *Engine) validateCatalogObjects(g *ddl.Graph, tables []ddl.Table, prior 
 				}
 			}
 		}
-		if table.Engine == "ReplicatedMergeTree" && !e.opts.topology.Replicated && (e.opts.topology.OnCluster() == "" || e.opts.dump.ReplicatedArgs != independentKeeperArgs) {
+		if replicatedMergeTree(table.Engine) && !e.opts.topology.Replicated && (e.opts.topology.OnCluster() == "" || e.opts.dump.ReplicatedArgs != independentKeeperArgs) {
 			return fmt.Errorf("independent schema: %s: explicit safe Keeper template and cluster required", table.Name)
 		}
-		if e.opts.topology.IsCluster() && ((table.Engine != "MergeTree" && table.Engine != "ReplicatedMergeTree") || len(o.Refs)+len(o.External)+len(o.Missing)+len(o.Refusals) != 0) {
-			return fmt.Errorf("independent schema: %s: cluster slice supports only independent MergeTree or ReplicatedMergeTree tables", table.Name)
+		if e.opts.topology.IsCluster() && (!clusterCatalogEngine(table.Engine) || len(o.External)+len(o.Missing)+len(o.Refusals) != 0 ||
+			(table.Engine == "MaterializedView" && len(o.WritesInto()) != 1)) {
+			return fmt.Errorf("independent schema: %s: cluster requires supported storage and local dependencies", table.Name)
 		}
 		if o.IsRMV() {
 			// The catalog loses EMPTY. Do not invent initial refresh semantics.
-			if !prior[table.Name].refreshEmpty || len(o.WritesInto()) != 1 {
-				return fmt.Errorf("independent schema: %s: refreshable views require explicit authored EMPTY and local TO target", table.Name)
+			old := prior[table.Name]
+			if len(o.WritesInto()) != 1 || (!old.refreshEmpty && !(native && old.refreshDefined)) {
+				return fmt.Errorf("independent schema: %s: refreshable views require explicit authored EMPTY and local TO target (native refresh may retain declared initial refresh)", table.Name)
 			}
-			o.Empty = true
+			o.Empty = old.refreshEmpty
 		}
 	}
 	return nil
@@ -314,7 +316,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 			sourceState = true
 			continue
 		}
-		if table.Engine == "ReplicatedMergeTree" {
+		if replicatedMergeTree(table.Engine) {
 			replicated[table.Name] = true
 		}
 	}
@@ -639,7 +641,7 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	if hiddenLiteral(lockForCheck) {
 		return fmt.Errorf("independent schema: %s: unsupported masked lock field", f.Object)
 	}
-	if engine == "ReplicatedMergeTree" {
+	if replicatedMergeTree(engine) {
 		if err := independentKeeperFile(content, replicatedDB); err != nil {
 			return fmt.Errorf("independent schema: %s: %w", f.Object, err)
 		}
@@ -699,6 +701,7 @@ type independentDefinition struct {
 	query            string // prior database-qualified QUERY, if any
 	generatedDBDDL   string // prior definition requiring exact server-derived regeneration
 	bindings         map[string]string
+	refreshDefined   bool
 	refreshEmpty     bool
 	creationSettings []sqlfile.Setting
 }
@@ -750,14 +753,15 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 			return independentDefinition{}, fmt.Errorf("unsupported ON CLUSTER clause")
 		}
 	}
-	if engine == "ReplicatedMergeTree" {
+	if replicatedMergeTree(engine) {
 		if err := independentKeeperFile(src, !c.OnCluster); err != nil {
 			return independentDefinition{}, err
 		}
 	}
 	d := independentDefinition{name: c.Name, engine: engine, bindings: make(map[string]string)}
 	places := sqlfile.DefinitionPlaces(sts[0])
-	d.refreshEmpty = c.Kind == sqlfile.MaterializedView && scan.Refresh && scan.Empty
+	d.refreshDefined = c.Kind == sqlfile.MaterializedView && scan.Refresh
+	d.refreshEmpty = d.refreshDefined && scan.Empty
 	if c.Kind == sqlfile.Table {
 		// Deliberately support one demonstrated CREATE-only setting first.
 		// Its value must be explicit and literal, not a binding absent from

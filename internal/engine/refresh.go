@@ -26,6 +26,13 @@ import (
 // This research cutover deliberately refuses unsupported source topologies
 // and migration-only bindings rather than falling back to lexical reconstruction.
 func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump, error) {
+	// Replicated databases use server-default Keeper arguments. Preserve
+	// the existing native configuration contract when dump args are unset.
+	if e.opts.topology.Replicated && e.opts.dump.ReplicatedArgs == "" {
+		options := e.opts
+		options.dump.ReplicatedArgs = ddl.OmitReplicatedArgs
+		e = &Engine{db: e.db, fsys: e.fsys, opts: options}
+	}
 	if err := e.validateCatalogTopology(); err != nil {
 		return nil, err
 	}
@@ -103,7 +110,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 			return nil, fmt.Errorf("catalog refresh: %s: missing model object; remove or move its authored definition explicitly", name)
 		}
 	}
-	if err := head.validateCatalogObjects(g, g.Tables(), prior); err != nil {
+	if err := head.validateCatalogObjects(g, g.Tables(), prior, true); err != nil {
 		return nil, err
 	}
 	for _, name := range g.Names() {

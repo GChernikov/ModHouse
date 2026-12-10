@@ -1626,13 +1626,14 @@ func TestNativeCatalogCluster(t *testing.T) {
 	}
 	args, quorum := independentKeeperArgs, env.Replicas()
 	if env.IsReplicated() {
-		args, quorum = ddl.OmitReplicatedArgs, 2
+		args, quorum = "", 2
 	}
 	ctx := t.Context()
 	file := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
 	fsys := fstest.MapFS{
 		"m/schema/events.sql": file(env.SQL("CREATE TABLE IF NOT EXISTS events@on (id UInt64) ENGINE = @replicated(events) ORDER BY id")),
 		"m/schema/local.sql": file(env.SQL("CREATE TABLE IF NOT EXISTS local@on (id UInt64) ENGINE = MergeTree ORDER BY id")),
+		"m/schema/view_events.sql": file(env.SQL("CREATE VIEW IF NOT EXISTS view_events@on AS SELECT id FROM events")),
 		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
 	}
 	newEngine := func(model fstest.MapFS) *Engine {
@@ -1668,7 +1669,7 @@ func TestNativeCatalogCluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(dumps) != 1 || len(dumps[0].Files) != 2 || dumps[0].Lock.Migration != 20260102000000 {
+	if len(dumps) != 1 || len(dumps[0].Files) != 3 || dumps[0].Lock.Migration != 20260102000000 {
 		t.Fatal("native cluster candidate lost objects or migration boundary")
 	}
 	for _, f := range dumps[0].Files {
@@ -1688,7 +1689,7 @@ func TestNativeCatalogCluster(t *testing.T) {
 		}
 	}
 	// The source database must remain intact after reverse-order proof.
-	if n := chtest.Scalar[uint64](t, e.db, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name IN ('events','local')"); n != 2 {
+	if n := chtest.Scalar[uint64](t, e.db, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name IN ('events','local','view_events')"); n != 3 {
 		t.Fatal("restore proof removed source objects")
 	}
 }

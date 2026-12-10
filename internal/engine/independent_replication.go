@@ -6,6 +6,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/server"
@@ -19,6 +20,10 @@ const independentKeeperArgs = "'/clickhouse/{cluster}/{shard}/{database}/{table}
 
 var independentKeeperComponent = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
+func replicatedMergeTree(engine string) bool {
+	return strings.HasPrefix(engine, "Replicated") && strings.HasSuffix(engine, "MergeTree")
+}
+
 func independentKeeperFile(content string, replicatedDB bool) error {
 	sts := sqlfile.Statements(content)
 	if len(sts) != 1 {
@@ -29,23 +34,27 @@ func independentKeeperFile(content string, replicatedDB bool) error {
 	if !ok || c.Kind != sqlfile.Table || c.OnCluster == replicatedDB || c.Database != "" || !independentKeeperComponent.MatchString(c.Name) {
 		return fmt.Errorf("expected unqualified replicated CREATE matching database topology")
 	}
+	engine := sqlfile.EngineOf(st)
+	if !replicatedMergeTree(engine) {
+		return fmt.Errorf("expected replicated MergeTree family definition")
+	}
 	for i, tok := range st.Tokens {
 		if tok.Off >= c.End && tok.Is("UUID") {
 			// The first slice refuses explicit UUIDs, including ambiguous
 			// uses of the token, rather than allowing identity reuse.
 			return fmt.Errorf("explicit UUID not supported in replicated definition")
 		}
-		if tok.Kind != sqlfile.Word || !tok.Is("ReplicatedMergeTree") || i+1 >= len(st.Tokens) {
+		if tok.Kind != sqlfile.Word || !tok.Is(engine) || i+1 >= len(st.Tokens) {
 			continue
 		}
+		p, r, ok := sqlfile.KeeperArgs(st.Tokens, i+1)
 		if replicatedDB {
-			if st.Tokens[i+1].Is("(") {
+			if ok || (engine == "ReplicatedMergeTree" && st.Tokens[i+1].Is("(")) {
 				return fmt.Errorf("explicit Keeper arguments not supported in Replicated database")
 			}
 			return nil
 		}
-		p, r, ok := sqlfile.KeeperArgs(st.Tokens, i+1)
-		if ok && r+1 < len(st.Tokens) && st.Tokens[r+1].Is(")") &&
+		if ok && r+1 < len(st.Tokens) && (st.Tokens[r+1].Is(")") || st.Tokens[r+1].Is(",")) &&
 			st.Tokens[p].Text+", "+st.Tokens[r].Text == independentKeeperArgs {
 			return nil
 		}
@@ -186,7 +195,7 @@ func (e *Engine) independentReplicationIdentity(ctx context.Context, names, host
 	}
 	rows, err := e.db.QueryContext(ctx, `SELECT hostName(), name, toString(uuid)
 FROM clusterAllReplicas(?, system.tables)
-WHERE database = ? AND engine = 'ReplicatedMergeTree'
+WHERE database = ? AND startsWith(engine, 'Replicated') AND endsWith(engine, 'MergeTree')
 SETTINGS skip_unavailable_shards = 0`, srv.Cluster, db)
 	if err != nil {
 		return nil, err
