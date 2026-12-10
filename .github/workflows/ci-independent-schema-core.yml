@@ -57,7 +57,7 @@ jobs:
               port=19000
               http=18123
               tags=integration,corpus
-              tests='^Test(NativeCatalogPipeline|RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot|ProofFailsOnAWrongFile|PortableDump|MaterializeBindings|GroupedAllocator|GroupedPrefixes|GroupedReuse|GroupedSemanticPolicy|ParameterizationDictionaryRoles|ParameterizationKafkaRoles|IndependentSchemaGroupedKafka|IndependentSchemaVerticalSlice|IndependentSchemaModuleBindings)$'
+              tests='^Test(NativeCatalogPipeline|CatalogBindingContract|ModeledChecksReplayedBaseMigrations|RefreshFromCatalog|RefreshKeepsWhatTheServerDoesNot|ProofFailsOnAWrongFile|PortableDump|MaterializeBindings|GroupedAllocator|GroupedPrefixes|GroupedReuse|GroupedSemanticPolicy|ParameterizationDictionaryRoles|ParameterizationKafkaRoles|IndependentSchemaGroupedKafka|IndependentSchemaVerticalSlice|IndependentSchemaModuleBindings)$'
               ;;
             atomic-cluster)
               version=25.5
@@ -66,7 +66,7 @@ jobs:
               replicas=2
               port=29000
               http=28123
-              tests='^Test(IndependentSchemaHomogeneousCluster|IndependentSchemaReplicatedKeeperFacts|IndependentSchemaReplicatedCluster|RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot)$'
+              tests='^Test(IndependentSchemaHomogeneousCluster|IndependentSchemaReplicatedKeeperFacts|IndependentSchemaReplicatedCluster|RefreshFromCatalog|RefreshKeepsWhatTheServerDoesNot)$'
               ;;
             atomic-sharded)
               version=26.10
@@ -75,7 +75,7 @@ jobs:
               replicas=4
               port=29000
               http=28123
-              tests='^Test(IndependentSchemaHomogeneousCluster|IndependentSchemaShardMacros|IndependentSchemaShardedReplication|RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot)$'
+              tests='^Test(IndependentSchemaHomogeneousCluster|IndependentSchemaShardMacros|IndependentSchemaShardedReplication|RefreshFromCatalog|RefreshKeepsWhatTheServerDoesNot)$'
               ;;
             replicated-database)
               version=26.3

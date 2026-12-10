@@ -1,2 +1,2 @@
 standalone-corpus
-native-catalog-cutover-delete-lexical-emitter
+adapt-tests-to-catalog-contract
