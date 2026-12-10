@@ -36,7 +36,7 @@ func TestIndependentCorpusPrefetch(t *testing.T) {
 func assertCorpusIsolation(t *testing.T) {
 	t.Helper()
 	if os.Getenv("MODHOUSE_ISOLATED_CORPUS") != "1" {
-		return
+		t.Skip("run through the offline corpus runner")
 	}
 	if os.Getenv("GITHUB_TOKEN") != "" {
 		t.Fatal("GitHub token must not enter the isolated runner")
