@@ -1,2 +1,2 @@
 standalone-corpus
-shared-staged-catalog-proof
+shared-staged-catalog-proof-test-fix
