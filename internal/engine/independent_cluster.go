@@ -24,8 +24,12 @@ func (e *Engine) independentClusterCatalog(ctx context.Context, expected map[str
 	if e.opts.topology.Replicated {
 		wantEngine = "Replicated"
 	}
+	// A Replicated database also registers a dynamic cluster under its
+	// database name. It may collide with the static remote_servers name.
+	// The catalog queries below use the configured static cluster; count
+	// only its entries rather than counting both logical registrations.
 	var configured uint64
-	if err := e.db.QueryRowContext(ctx, "SELECT count() FROM system.clusters WHERE cluster = ?", srv.Cluster).Scan(&configured); err != nil {
+	if err := e.db.QueryRowContext(ctx, "SELECT count() FROM system.clusters WHERE cluster = ? AND database_shard_name = '' AND database_replica_name = ''", srv.Cluster).Scan(&configured); err != nil {
 		return nil, err
 	}
 	rows, err := e.db.QueryContext(ctx, `SELECT hostName(), engine FROM clusterAllReplicas(?, system.databases)
