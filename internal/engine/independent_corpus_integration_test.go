@@ -16,24 +16,19 @@ import (
 	"github.com/gchernikov/modhouse/internal/server"
 )
 
-// TestIndependentCorpusAdmission measures the actual production independent
-// algorithm, not the old migration-free Dump + Install experiment. No native
-// migrations or authored schema are passed to the engine on the first attempt.
-// Refusal is a diagnostic outcome, not a successful round trip. A refusal must
-// return no candidate. Successful cases must reproduce their artifacts on repeat.
-// Previously admitted projects are mandatory regressions, not optional diagnostics.
+// TestIndependentCorpusAdmission requires every pinned standalone schema to
+// restore structurally and produce identical artifacts on repeat. The caller
+// supplies masked fixture credentials explicitly; no migration history enters
+// the generator.
 func TestIndependentCorpusAdmission(t *testing.T) {
 	assertCorpusIsolation(t)
 	env := chtest.LoadEnv(t)
 	if env.IsCluster() || env.IsReplicated() {
 		t.Skip("standalone corpus only")
 	}
-	// These are the five standalone projects restored in the earlier research.
-	// The bool records proven independent admission, not old Dump + Install success.
-	required := map[string]bool{"umami": true, "trench": true, "highlight": true, "plausible": false, "uptrace": false}
+	selected := map[string]bool{"umami": true, "trench": true, "highlight": true, "plausible": true, "uptrace": true}
 	for _, s := range corpus {
-		mustAdmit, selected := required[s.name]
-		if !selected {
+		if !selected[s.name] {
 			continue
 		}
 		t.Run(s.name, func(t *testing.T) {
@@ -62,25 +57,6 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("CORPUS_INPUT project=%s commit=%s version=%s objects=%d", s.name, s.commit, version, len(tables))
-			// Record every engine-level blocker, even though the production
-			// algorithm intentionally returns on the first failed preflight.
-			var unsupported int
-			for _, table := range tables {
-				admitted := engine.IndependentEngineForCorpus(table.Engine)
-				t.Logf("CORPUS_OBJECT name=%s engine=%s engine_admitted=%t", table.Name, table.Engine, admitted)
-				if !admitted {
-					unsupported++
-				}
-			}
-			t.Logf("CORPUS_ENGINE_INVENTORY project=%s admitted=%d refused=%d", s.name, len(tables)-unsupported, unsupported)
-			// Compare the same source and scope with the existing concrete
-			// schema path. Only the independent path attempts portability.
-			concreteCorpusRoundtrip(t, env, a, s.name, "", len(tables))
-			if s.module != "" {
-				// Explicit existing corpus policy is a separate experiment.
-				// Do not count it as automatic dependency discovery.
-				concreteCorpusRoundtrip(t, env, a, s.name, s.module, len(tables))
-			}
 			fsys := fstest.MapFS{"c/module.yaml": file("")}
 			attempts := 0
 			newEngine := func(project fstest.MapFS) *engine.Engine {
@@ -103,7 +79,7 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 			if s.name == "plausible" {
 				// The caller, not the catalog, knows this fixture password.
 				// First prove refusal without it, before scratch creation.
-				d, v, err := e.StructuralSchemasForCorpus(ctx, nil, isolatedStreams)
+				d, v, err := e.IndependentSchemasForCorpus(ctx, nil)
 				if d != nil || v != nil || err == nil || !strings.Contains(err.Error(), "declare source.password") || attempts != 0 {
 					t.Fatalf("expected missing credential refusal before scratch: %v", err)
 				}
@@ -131,7 +107,7 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 				}
 				supplied = engine.Vars{"CORPUS_DICT_PASSWORD": "modhouse"}
 			}
-			structural, structuralVars, err := newEngine(structuralFS).StructuralSchemasForCorpus(ctx, supplied, isolatedStreams)
+			structural, structuralVars, err := newEngine(structuralFS).IndependentSchemasForCorpus(ctx, supplied)
 			if err != nil {
 				if structural != nil || structuralVars != nil {
 					t.Fatal("structural refusal returned partial artifacts")
@@ -139,11 +115,11 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 				t.Logf("STRUCTURAL_REFUSED project=%s scratch_attempts=%d reason=%v", s.name, attempts, err)
 				t.Error("structural experiment could not restore corpus with required facts supplied")
 			} else {
-				if len(structural) != 1 || len(structural[0].Files) != len(tables) {
+				if len(structural) != 1 || len(structural[0].Files) != len(tables) || len(structural[0].Lock.Objects) != len(tables) {
 					t.Fatal("structural refresh omitted objects")
 				}
 				d := structural[0]
-				repeat, _, err := newEngine(withDump(structuralFS, d)).StructuralSchemasForCorpus(ctx, structuralVars, isolatedStreams)
+				repeat, _, err := newEngine(withDump(structuralFS, d)).IndependentSchemasForCorpus(ctx, structuralVars)
 				if err != nil {
 					t.Fatalf("structural repeat: %v", err)
 				}
@@ -171,107 +147,11 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 					}
 					t.Log("STRUCTURAL_CREDENTIAL supplied=true hidden_equivalence=unverified")
 				}
+				if attempts != 2 {
+					t.Fatalf("expected one scratch per generation, got %d", attempts)
+				}
 				t.Logf("STRUCTURAL_MATCH project=%s objects=%d scratch_attempts=%d stable=true", s.name, len(d.Files), attempts)
 			}
-			attempts = 0
-			dumps, vars, err := e.IndependentSchemasForCorpus(ctx, nil, isolatedStreams)
-			if err != nil {
-				if dumps != nil || vars != nil {
-					t.Fatal("refused corpus returned partial artifacts")
-				}
-				if unsupported != 0 && attempts != 0 {
-					t.Fatal("unsupported source engine reached scratch creation")
-				}
-				t.Logf("CORPUS_REFUSED project=%s objects=%d unsupported_engines=%d scratch_attempts=%d reason=%v", s.name, len(tables), unsupported, attempts, err)
-				if mustAdmit {
-					t.Fatal("previously admitted corpus regressed")
-				}
-				return
-			}
-			if unsupported != 0 {
-				t.Fatal("successful refresh bypassed engine admission")
-			}
-			if len(dumps) != 1 || len(dumps[0].Files) != len(tables) {
-				t.Fatal("successful corpus refresh omitted objects")
-			}
-			d := dumps[0]
-			repeated, _, err := newEngine(withDump(fsys, d)).IndependentSchemasForCorpus(ctx, vars, isolatedStreams)
-			if err != nil {
-				t.Fatalf("repeat of admitted corpus failed: %v", err)
-			}
-			if len(repeated) != 1 || len(repeated[0].Files) != len(d.Files) ||
-				!bytes.Equal(d.Lock.Marshal(), repeated[0].Lock.Marshal()) {
-				t.Fatal("admitted corpus lock changed on repeat")
-			}
-			for i, f := range d.Files {
-				if f.Path != repeated[0].Files[i].Path || !bytes.Equal(f.Content, repeated[0].Files[i].Content) {
-					t.Fatalf("admitted corpus changed %s on repeat", f.Path)
-				}
-			}
-			t.Logf("CORPUS_ADMITTED project=%s objects=%d scratch_attempts=%d stable=true", s.name, len(tables), attempts)
 		})
 	}
-}
-
-// concreteCorpusRoundtrip is deliberately test-only: it compares the existing
-// concrete dump/install path with independent admission, not a new production
-// algorithm. Run only on the pinned disposable corpus fixtures. The test's
-// known fixture credentials are supplied separately and never called verified
-// secrets. No generic safety claim about unknown engines or remote scratch.
-func concreteCorpusRoundtrip(t *testing.T, env chtest.Env, a *sql.DB, name, policy string, count int) {
-	t.Helper()
-	ctx := t.Context()
-	fsys := fstest.MapFS{"c/module.yaml": file(policy)}
-	opts := []engine.Option{engine.WithRuleLevel("idempotent_ddl", engine.LevelDisabled)}
-	refuse := func(stage string, err error) {
-		t.Logf("CONCRETE_REFUSED project=%s explicit_policy=%t stage=%s reason=%v", name, policy != "", stage, err)
-	}
-	source := testEngine(t, env, a, fsys, opts...)
-	d, err := source.Dump(ctx, "c")
-	if err != nil {
-		refuse("dump", err)
-		return
-	}
-	if len(d.Files) != count || len(d.Lock.Objects) != count {
-		t.Fatalf("concrete dump omitted objects: %d files, %d lock entries, want %d", len(d.Files), len(d.Lock.Objects), count)
-	}
-	repeated, err := source.Dump(ctx, "c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(repeated.Files) != len(d.Files) || !bytes.Equal(d.Lock.Marshal(), repeated.Lock.Marshal()) {
-		t.Fatal("concrete dump unstable")
-	}
-	masked := 0
-	for i, f := range d.Files {
-		if f.Path != repeated.Files[i].Path || !bytes.Equal(f.Content, repeated.Files[i].Content) {
-			t.Fatalf("concrete dump changed %s", f.Path)
-		}
-		if strings.Contains(string(f.Content), "[HIDDEN]") {
-			masked++
-		}
-	}
-	// Existing fixture-only helper used by native corpus tests. Supplying a
-	// known password is not recovering it from the catalog.
-	restorePasswords(d)
-	b := chtest.Database(t, env)
-	target := testEngine(t, env, b, withDump(fsys, d), opts...)
-	if _, err := target.Install(ctx); err != nil {
-		refuse("install", err)
-		return
-	}
-	if err := target.CheckSchemaLock(ctx); err != nil {
-		refuse("target-lock", err)
-		return
-	}
-	report, err := engine.Diff(ctx, a, b)
-	if err != nil {
-		refuse("diff", err)
-		return
-	}
-	if !report.OK() {
-		t.Logf("CONCRETE_REFUSED project=%s explicit_policy=%t stage=diff only_source=%v only_target=%v different=%d fires=%d", name, policy != "", report.OnlySource, report.OnlyTarget, len(report.Different), len(report.Fires))
-		return
-	}
-	t.Logf("CONCRETE_MATCH project=%s explicit_policy=%t objects=%d matching=%d masked_objects=%d unverified=%d stable=true", name, policy != "", count, report.Matching, masked, len(report.Unverified))
 }
