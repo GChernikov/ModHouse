@@ -96,6 +96,37 @@ func (p *PortableDump) take(t ddl.Table, content, entry string,
 	return content, entry, nil
 }
 
+// parameterKey identifies equal visible values of the same resource role.
+// The scope is explicit: equal values across unrelated resources are not evidence
+// that their environment configuration should be coupled.
+type parameterKey struct {
+	scope, role, value string
+}
+
+// groupedAllocator is a first-generation planning primitive. It does not
+// infer relationships from hidden values or rewrite existing bindings.
+type groupedAllocator struct {
+	names *PortableDump
+	groups map[parameterKey]string
+}
+
+func (a *groupedAllocator) allocate(scope, object string, place ddl.PortablePlace) Variable {
+	if place.Required {
+		return a.names.allocate(object, place)
+	}
+	if a.groups == nil {
+		a.groups = make(map[parameterKey]string)
+	}
+	key := parameterKey{scope: scope, role: place.Role, value: place.Value}
+	name, ok := a.groups[key]
+	if !ok {
+		name = a.names.name(scope, place.Role)
+		a.groups[key] = name
+	}
+
+	return Variable{Name: name, Object: object, Place: place.Address, Value: place.Value}
+}
+
 // allocate assigns a variable to a catalog-discovered place. Callers decide
 // which places to parameterize and whether to publish the variable metadata.
 func (p *PortableDump) allocate(object string, place ddl.PortablePlace) Variable {

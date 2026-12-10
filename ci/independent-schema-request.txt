@@ -1,2 +1,2 @@
 standalone-corpus
-shared-catalog-and-creation-facts
+parameterization-grouping-primitive
