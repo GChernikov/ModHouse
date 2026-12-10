@@ -68,7 +68,8 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, owners map[s
 	opts.vars = values
 	src := &Engine{db: e.db, fsys: e.fsys, opts: opts}
 
-	// Reserve names from every old file before allocating any new variable.
+	// Reserve all supplied names before allocation. Parsing the prior model
+	// requires every authored variable to be present in these values.
 	allocator := PortableDump{used: make(map[string]bool)}
 	for name := range values {
 		allocator.used[name] = true
@@ -86,11 +87,6 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, owners map[s
 			}
 			prior[def.name] = def
 			declared[def.name] = m.Name
-			for _, expression := range def.bindings {
-				for _, ph := range envsub.Scan(expression) {
-					allocator.used[ph.Name] = true
-				}
-			}
 		}
 	}
 
@@ -265,21 +261,10 @@ func independentReconcileDump(d *Dump, facts *dumpFacts, prior map[string]indepe
 		// Only known CREATE-only facts are accepted; never carry arbitrary
 		// disappeared settings forward from stale schema files.
 		if len(old.creationSettings) != 0 {
-			sts := sqlfile.Statements(content)
-			if len(sts) != 1 {
+			if len(sqlfile.Statements(content)) != 1 {
 				return fmt.Errorf("independent schema: %s: invalid generated definition", f.Object)
 			}
-			shown := make(map[string]bool)
-			for _, setting := range sqlfile.TableSettings(sts[0]) {
-				shown[setting.Name] = true
-			}
-			var add []sqlfile.Setting
-			for _, setting := range old.creationSettings {
-				if !shown[setting.Name] {
-					add = append(add, setting)
-				}
-			}
-			content = sqlfile.WithSettings(content, add)
+			content = restoreCreationSettings(content, old.creationSettings)
 		}
 		if old.query != "" && old.query != independentDictionaryQuery(content) {
 			return fmt.Errorf("independent schema: %s: database-qualified dictionary query changed; explicitly update the model", f.Object)
