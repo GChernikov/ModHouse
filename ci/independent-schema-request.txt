@@ -1,2 +1,2 @@
 standalone-corpus
-generated-db-binding-ca25d1a
+structural-all-five-d5e782b
