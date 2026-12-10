@@ -51,3 +51,22 @@ func TestGroupedAllocator(t *testing.T) {
 		t.Fatal("unknown secrets were merged")
 	}
 }
+
+func TestParameterizationKafkaRoles(t *testing.T) {
+	const settings = "CREATE TABLE q (id UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'localhost:9092', kafka_topic_list = 'prod.orders', kafka_group_name = 'reporting', kafka_format = 'JSONEachRow'"
+	const positional = "CREATE TABLE q (id UInt64) ENGINE = Kafka('localhost:9092', 'prod.orders', 'reporting', 'JSONEachRow')"
+	for _, sql := range []string{settings, positional} {
+		found := ddl.ParameterizationOf("q", "Kafka", sql, "")
+		got := map[string]string{}
+		for _, p := range found.Places {
+			got[p.Role] = p.Value
+		}
+		if len(found.Places) != 3 || got["BROKERS"] != "localhost:9092" || got["TOPIC"] != "prod.orders" || got["GROUP"] != "reporting" {
+			t.Fatalf("unexpected Kafka roles: %+v", found.Places)
+		}
+		legacy := ddl.PortableOf("q", "Kafka", sql, "")
+		if len(legacy.Places) != 1 {
+			t.Fatalf("legacy dump behavior changed: %+v", legacy.Places)
+		}
+	}
+}

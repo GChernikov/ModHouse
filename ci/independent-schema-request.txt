@@ -1,2 +1,2 @@
 standalone-corpus
-parameterization-grouping-primitive
+parameterization-kafka-semantic-roles

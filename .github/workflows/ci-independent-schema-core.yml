@@ -57,7 +57,7 @@ jobs:
               port=19000
               http=18123
               tags=integration,corpus
-              tests='^Test(RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot|ProofFailsOnAWrongFile|GroupedAllocator)$'
+              tests='^Test(RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot|ProofFailsOnAWrongFile|GroupedAllocator|ParameterizationKafkaRoles)$'
               ;;
             atomic-cluster)
               version=25.5

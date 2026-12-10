@@ -41,6 +41,17 @@ type Portable struct {
 // wrote itself, stays. Any other ${ in a value is what the server shows, not a
 // placeholder.
 func PortableOf(object, engine, ddl, dbVar string) Portable {
+	return portableOf(object, engine, ddl, dbVar, false)
+}
+
+// ParameterizationOf includes resource identifiers eligible for the new
+// project-wide planner. PortableOf retains the existing CLI contract until
+// the planner is integrated and verified.
+func ParameterizationOf(object, engine, ddl, dbVar string) Portable {
+	return portableOf(object, engine, ddl, dbVar, true)
+}
+
+func portableOf(object, engine, ddl, dbVar string, identifiers bool) Portable {
 	var out Portable
 	sts := sqlfile.Statements(ddl)
 	if len(sts) == 0 {
@@ -50,6 +61,16 @@ func PortableOf(object, engine, ddl, dbVar string) Portable {
 	for _, p := range sqlfile.Places(st) {
 		v := ddl[p.Off:p.End]
 		role := sqlfile.PlaceRole(engine, p.Address)
+		if identifiers && engine == "Kafka" {
+			switch p.Address {
+			case "engine.0", "setting.kafka_broker_list":
+				role = sqlfile.Role{Name: "BROKERS", Kind: sqlfile.RoleAddress}
+			case "engine.1", "setting.kafka_topic_list":
+				role = sqlfile.Role{Name: "TOPIC", Kind: sqlfile.RoleAddress}
+			case "engine.2", "setting.kafka_group_name":
+				role = sqlfile.Role{Name: "GROUP", Kind: sqlfile.RoleAddress}
+			}
+		}
 		quoted := strings.HasPrefix(v, "'")
 		switch {
 		case p.Address == "on_cluster" || p.Address == "ttl":
