@@ -88,3 +88,10 @@ the lock only. Do not infer these settings from the catalog or silently relax
 migration-only refusals. The structural proof does not prove their semantics
 in other environments; the authored expression and actual scratch execution
 remain authoritative.
+
+The native source adapter accepts a variable in a direct local CREATE or ALTER
+only where the current model explicitly declares the exact same expression
+at the same object and semantic address. This is validation of supplied intent,
+not extraction of intent from the migration. Equal expanded values or the
+same variable name at another address are insufficient. Migration-only
+expressions remain refused; the catalog proof still decides structural equality.

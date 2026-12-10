@@ -343,9 +343,11 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 		refreshed[m] = true
 	}
 	declared := make(map[string]string)
+	model := make(map[string]*File)
 	for _, m := range head.Modules {
-		for name := range schemaObjects(m) {
+		for name, f := range schemaObjects(m) {
 			declared[name] = m.Name
+			model[name] = f
 		}
 	}
 	rep := &UnmodeledError{}
@@ -353,7 +355,7 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 		if refreshed[name] {
 			rep.Problems = append(rep.Problems, e.schemaPlaces(head, bp, name)...)
 			for _, mig := range replayedBaseMigrations(bp, name) {
-				rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed)...)
+				rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed, model)...)
 			}
 		}
 		for _, mig := range newMigrations(head.Module(name), bp) {
@@ -364,7 +366,7 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 
 				continue
 			}
-			rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed)...)
+			rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed, model)...)
 		}
 	}
 	if len(rep.Problems) > 0 {
@@ -376,14 +378,16 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 
 // unmodeled lists the statements of the Up section of a migration that refresh cannot
 // write into schema/ (checkModeled).
-func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, refreshed map[string]bool) []string {
+func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, refreshed map[string]bool,
+	model map[string]*File,
+) []string {
 	var out []string
 	raw := string(mig.Content)
 	for _, st := range sqlfile.Statements(raw) {
 		if st.Section != sqlfile.Up {
 			continue
 		}
-		out = append(out, e.migrationBindingProblems(mig.Path, raw, st)...)
+		out = append(out, e.migrationBindingProblems(mig.Path, raw, st, model)...)
 		if sqlfile.IsCreateFunction(st) {
 			out = append(out, fmt.Sprintf("%s:%d: CREATE FUNCTION: a function is global, not an object of the "+
 				"database: it stays on the test server and a fresh install of schema/ does not create it; until "+
@@ -411,11 +415,15 @@ func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, r
 
 // migrationBindingProblems belongs to the native source adapter, not the
 // catalog emitter. A catalog cannot recover an original migration expression.
-func (e *Engine) migrationBindingProblems(file, raw string, st sqlfile.Statement) []string {
+func (e *Engine) migrationBindingProblems(file, raw string, st sqlfile.Statement, model map[string]*File) []string {
 	var out []string
 	// Use the original SQL span: Statement.Text can break placeholder syntax.
-	for _, ph := range envsub.Scan(raw[st.Tokens[0].Off:st.Tokens[len(st.Tokens)-1].End]) {
-		if e.isVar(ph) {
+	start := st.Tokens[0].Off
+	matched := matchingModelPlaces(raw, st, model, e.opts.dump.DatabaseVar)
+	for _, ph := range envsub.ScanAt(raw[start:st.Tokens[len(st.Tokens)-1].End]) {
+		if e.isVar(ph.Placeholder) && !slices.ContainsFunc(matched, func(p sqlfile.Place) bool {
+			return ph.Valid && start+ph.Off >= p.Off && start+ph.Off+len(ph.Text()) <= p.End
+		}) {
 			out = append(out, fmt.Sprintf("%s:%d: migration variable ${%s} is not supported by catalog refresh; "+
 				"declare model bindings explicitly", file, st.Line, ph.Name))
 		}
@@ -428,6 +436,44 @@ func (e *Engine) migrationBindingProblems(file, raw string, st sqlfile.Statement
 	}
 
 	return out
+}
+
+// matchingModelPlaces verifies explicit intent in the current model, never
+// extracts a binding from migration history or compares concrete values.
+// Only a direct CREATE or ALTER of a single local object can match.
+func matchingModelPlaces(raw string, st sqlfile.Statement, model map[string]*File, dbVar string) []sqlfile.Place {
+	if st.Keyword(0) != "CREATE" && st.Keyword(0) != "ALTER" {
+		return nil
+	}
+	names := sqlfile.Changes(st)
+	if len(names) != 1 || (names[0].Database != "" && names[0].Database != "${"+dbVar+"}") {
+		return nil
+	}
+	f := model[names[0].Name]
+	if f == nil {
+		return nil
+	}
+	src := string(f.Content)
+	defs := sqlfile.Statements(src)
+	if len(defs) != 1 {
+		return nil
+	}
+	cr, ok := sqlfile.ParseCreate(defs[0])
+	if !ok || cr.Name != names[0].Name || cr.Database != "" {
+		return nil
+	}
+	authored := sqlfile.DefinitionPlaces(defs[0])
+	var matched []sqlfile.Place
+	for _, p := range sqlfile.Places(st) {
+		if p.Address == "on_cluster" {
+			continue
+		}
+		if prior, ok := authored[p.Address]; ok && raw[p.Off:p.End] == src[prior.Off:prior.End] {
+			matched = append(matched, p)
+		}
+	}
+
+	return matched
 }
 
 // installedSchema returns the schema files of module name that the scratch install runs:

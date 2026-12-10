@@ -93,6 +93,18 @@ func TestRefreshFromCatalog(t *testing.T) {
 	if d, err := refresh(head, base); err == nil || d != nil || !strings.Contains(err.Error(), "migration variable") {
 		t.Fatalf("expected explicit refusal of migration-only expression: %v", err)
 	}
+	// A declaration at the same address is explicit intent, even when the
+	// migration changes the concrete value as well as the variable name.
+	head["m/schema/t.sql"] = file(prefix + "${X}")
+	head["m/migrations/20260102000000_add.sql"] = file("ALTER TABLE t MODIFY SETTING parts_to_throw_insert = ${X}")
+	changed, err := refresh(head, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(changed.Files[0].Content), "${X}") ||
+		!strings.Contains(changed.Lock.Objects["t"].DDL, "${X}") {
+		t.Fatal("explicit changed binding was lost")
+	}
 }
 
 // TestRefreshReplicatedArgs: a replicated table changed by ALTER keeps the Keeper

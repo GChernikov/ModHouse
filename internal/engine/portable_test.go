@@ -7,6 +7,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // TestPortableNames: the variable of a place is the object and its role, upper-cased,
@@ -272,6 +273,33 @@ func TestAuthoredCreationOnlyBindings(t *testing.T) {
 			if err, _ := materializeBindings(&file, &lock, d.bindings, bound); err != nil ||
 				!strings.Contains(string(file.Content), tc.setting+" = ${N}") || lock.DDL != table {
 				t.Fatalf("could not materialize file-only binding: %v", err)
+			}
+		})
+	}
+}
+
+func TestMatchingModelPlaces(t *testing.T) {
+	t.Parallel()
+	const definition = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id " +
+		"SETTINGS parts_to_throw_insert = ${N}"
+	model := map[string]*File{"t": {Content: []byte(definition)}}
+	for _, tc := range []struct {
+		name, migration string
+		matches         int
+	}{
+		{"same address", "ALTER TABLE t MODIFY SETTING parts_to_throw_insert = ${N}", 1},
+		{"same variable elsewhere", "ALTER TABLE t MODIFY SETTING max_parts_in_total = ${N}", 0},
+		{"different variable", "ALTER TABLE t MODIFY SETTING parts_to_throw_insert = ${M}", 0},
+		{"different object", "ALTER TABLE other MODIFY SETTING parts_to_throw_insert = ${N}", 0},
+		{"different database", "ALTER TABLE other.t MODIFY SETTING parts_to_throw_insert = ${N}", 0},
+		{"direct create", definition, 1},
+		{"mixed settings", "ALTER TABLE t MODIFY SETTING parts_to_throw_insert = ${N}, max_parts_in_total = ${N}", 1},
+		{"data statement", "INSERT INTO t VALUES (${N})", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := sqlfile.Statements(tc.migration)[0]
+			if got := matchingModelPlaces(tc.migration, st, model, ""); len(got) != tc.matches {
+				t.Fatalf("got %v, want %d matched places", got, tc.matches)
 			}
 		})
 	}
