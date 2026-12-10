@@ -68,19 +68,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	values := make(Vars)
-	if head.opts.vars != nil {
-		for _, f := range schemaFilesOf(p, installed) {
-			for _, ph := range envsub.Scan(string(f.Content)) {
-				if value, ok := head.opts.vars.LookupVar(ph.Name); ok {
-					values[ph.Name] = value
-				}
-			}
-		}
-		if name := head.opts.dump.DatabaseVar; name != "" {
-			values[name], _ = head.opts.vars.LookupVar(name)
-		}
-	}
+	values := head.modelValues(p, installed)
 	prior, _, err := readPriorModel(p, head.opts.dump.DatabaseVar, values, head.opts.topology.OnCluster(), installed)
 	if err != nil {
 		return nil, err
@@ -113,16 +101,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 			return nil, fmt.Errorf("%w: %s: masked view arguments not supported", errCatalogRefresh, name)
 		}
 	}
-	out, err := head.generateCatalog(ctx, p, facts, prior, values, modules...)
-	if err != nil {
-		return nil, err
-	}
-	// Only the native migration adapter knows which migration boundary the
-	// prepared database represents. The catalog generator does not read it.
-	for _, d := range out {
-		d.Lock.Migration = p.Module(d.Module).LastMigration()
-	}
-	proof, err := head.refreshProofDumps(ctx, p, facts, prior, values, out, installedNames)
+	proof, err := head.generateCatalog(ctx, p, facts, prior, values,
+		refreshProofModules(p, modules, installedNames)...)
 	if err != nil {
 		return nil, err
 	}
@@ -130,35 +110,56 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err := head.proveCatalog(ctx, p, proof, facts, nil); err != nil {
 		return nil, err
 	}
-	return out, nil
+	// Only the native adapter attaches migration boundaries, after proof.
+	return nativeRefreshDumps(p, modules, proof), nil
 }
 
-// refreshProofDumps adds temporary catalog artifacts for migration-only
-// dependencies. Existing schema dependencies are restored from their actual
-// files, so a hand-edited dependency still fails the catalog comparison.
-// The additional dumps are never returned to the caller for publication.
-func (e *Engine) refreshProofDumps(ctx context.Context, p *Project, facts *dumpFacts,
-	prior map[string]independentDefinition, values Vars, selected []*Dump, installed []string,
-) ([]*Dump, error) {
-	generated := make(map[string]bool, len(selected))
-	for _, d := range selected {
-		generated[d.Module] = true
+// modelValues resolves the explicit bindings of the installed model.
+func (e *Engine) modelValues(p *Project, installed map[string]bool) Vars {
+	values := make(Vars)
+	if e.opts.vars == nil {
+		return values
 	}
-	var missing []string
-	for _, name := range installed {
-		if !generated[name] && len(p.Module(name).SchemaFiles()) == 0 {
-			missing = append(missing, name)
+	for _, f := range schemaFilesOf(p, installed) {
+		for _, ph := range envsub.Scan(string(f.Content)) {
+			if value, ok := e.opts.vars.LookupVar(ph.Name); ok {
+				values[ph.Name] = value
+			}
 		}
 	}
-	if len(missing) == 0 {
-		return selected, nil
-	}
-	dependencies, err := e.generateCatalog(ctx, p, facts, prior, values, missing...)
-	if err != nil {
-		return nil, err
+	if name := e.opts.dump.DatabaseVar; name != "" {
+		values[name], _ = e.opts.vars.LookupVar(name)
 	}
 
-	return append(slices.Clone(selected), dependencies...), nil
+	return values
+}
+
+// refreshProofModules includes migration-only dependencies in the same
+// generation pass. A single allocator sees the complete generated scope.
+// Existing dependency schemas are checked as written, not regenerated.
+func refreshProofModules(p *Project, selected, installed []string) []string {
+	modules := slices.Clone(selected)
+	for _, name := range installed {
+		if !slices.Contains(selected, name) && len(p.Module(name).SchemaFiles()) == 0 {
+			modules = append(modules, name)
+		}
+	}
+
+	return modules
+}
+
+// nativeRefreshDumps publishes only the selected modules and their native
+// migration boundaries. Temporary proof dependencies are never published.
+func nativeRefreshDumps(p *Project, selected []string, proof []*Dump) []*Dump {
+	out := make([]*Dump, 0, len(selected))
+	for _, d := range proof {
+		if slices.Contains(selected, d.Module) {
+			d.Lock.Migration = p.Module(d.Module).LastMigration()
+			out = append(out, d)
+		}
+	}
+
+	return out
 }
 
 // refreshPreflight checks the native source before any scratch DDL.
