@@ -197,7 +197,8 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 // either source preparation or a restore can execute DDL.
 func (e *Engine) validateCatalogTopology() error {
 	if e.opts.topology.Replicated &&
-		(!e.opts.topology.IsCluster() || e.opts.topology.StateEngine != "" || e.opts.dump.ReplicatedArgs != ddl.OmitReplicatedArgs) {
+		(!e.opts.topology.IsCluster() || e.opts.topology.StateEngine != "" ||
+			e.opts.dump.ReplicatedArgs != ddl.OmitReplicatedArgs) {
 		return fmt.Errorf("%w: Replicated database requires configured cluster, default state engine "+
 			"and omitted Keeper arguments",
 			errCatalogSchema)
@@ -291,7 +292,7 @@ func validateRefreshDefinition(o *ddl.Object, old independentDefinition, native 
 		return nil
 	}
 	// The catalog loses EMPTY. Do not invent initial refresh semantics.
-	if len(o.WritesInto()) != 1 || !(old.refreshEmpty || native && old.refreshDefined) {
+	if len(o.WritesInto()) != 1 || !old.refreshEmpty && (!native || !old.refreshDefined) {
 		return fmt.Errorf("%w: %s: refreshable views require explicit authored EMPTY and local TO target "+
 			"(native refresh may retain declared initial refresh)", errIndependentSchema, o.Name)
 	}
@@ -803,38 +804,8 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	if bindings == nil {
 		bindings = make(map[string]string)
 	}
-	if engine == engineDictionary {
-		sts := sqlfile.Statements(content)
-		if len(sts) != 1 || sqlfile.SourceType(sts[0]) != "CLICKHOUSE" || dbVar == "" {
-			return fmt.Errorf("%w: %s: only ClickHouse dictionaries with database_var are supported",
-				errIndependentSchema, f.Object)
-		}
-		// This slice supports the masked PASSWORD slot only, not arbitrary
-		// hidden arguments or credential-bearing URLs. Never export a visible
-		// password, even if the server was configured to display secrets.
-		password, ok := sqlfile.DefinitionPlaces(sts[0])[sourcePassword]
-		if ok {
-			if content[password.Off:password.End] != "'[HIDDEN]'" {
-				return fmt.Errorf("%w: %s: visible dictionary password refused", errIndependentSchema, f.Object)
-			}
-			expression := bindings[sourcePassword]
-			ph := envsub.Scan(expression)
-			if len(ph) != 1 || expression != "'"+ph[0].Text()+"'" || values[ph[0].Name] == "" {
-				return fmt.Errorf("%w: %s: declare source.password as a single variable and supply its value",
-					errIndependentSchema, f.Object)
-			}
-			portable.Variables = append(portable.Variables, Variable{
-				Name: ph[0].Name, Object: f.Object, Place: sourcePassword, Required: true,
-			})
-		}
-	}
-	for _, place := range found.Places {
-		if place.Required {
-			if engine != engineDictionary || place.Address != sourcePassword || bindings[place.Address] == "" {
-				return fmt.Errorf("%w: %s: unsupported hidden value or URL", errIndependentSchema, f.Object)
-			}
-			continue
-		}
+	if err := validateCatalogBindings(f.Object, engine, content, dbVar, bindings, found.Places, values, portable); err != nil {
+		return err
 	}
 	if !exists {
 		places := slices.DeleteFunc(found.Places, func(place ddl.PortablePlace) bool { return place.Required })
@@ -850,11 +821,68 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 		}
 		return fmt.Errorf("%w: %s: missing address %s", errIndependentSchema, f.Object, bindErr.Address)
 	}
-	content = string(f.Content)
 	if old.generatedDBDDL != "" && !generatedDatabaseBindings(old.generatedDBDDL, dbVar, f.Object, facts.k.Objects) {
 		return fmt.Errorf("%w: %s: generated database binding not reproduced; explicitly update the model",
 			errIndependentSchema, f.Object)
 	}
+
+	return validateCatalogOutput(f, entry, facts, bindings, replicatedDB)
+}
+
+// validateCatalogBindings accepts only secrets whose explicit bindings are
+// supported by the restore proof. Hidden values are never recovered by guessing.
+func validateCatalogBindings(object, engine, content, dbVar string, bindings map[string]string,
+	places []ddl.PortablePlace, values Vars, portable *PortableDump,
+) error {
+	if engine == engineDictionary {
+		if err := recordDictionaryCredential(object, content, dbVar, bindings, values, portable); err != nil {
+			return err
+		}
+	}
+	for _, place := range places {
+		if place.Required && (engine != engineDictionary || place.Address != sourcePassword ||
+			bindings[place.Address] == "") {
+			return fmt.Errorf("%w: %s: unsupported hidden value or URL", errIndependentSchema, object)
+		}
+	}
+
+	return nil
+}
+
+func recordDictionaryCredential(object, content, dbVar string, bindings map[string]string,
+	values Vars, portable *PortableDump,
+) error {
+	sts := sqlfile.Statements(content)
+	if len(sts) != 1 || sqlfile.SourceType(sts[0]) != "CLICKHOUSE" || dbVar == "" {
+		return fmt.Errorf("%w: %s: only ClickHouse dictionaries with database_var are supported",
+			errIndependentSchema, object)
+	}
+	password, ok := sqlfile.DefinitionPlaces(sts[0])[sourcePassword]
+	if !ok {
+		return nil
+	}
+	// Never export a visible password, even when the server reveals it.
+	if content[password.Off:password.End] != "'[HIDDEN]'" {
+		return fmt.Errorf("%w: %s: visible dictionary password refused", errIndependentSchema, object)
+	}
+	expression := bindings[sourcePassword]
+	ph := envsub.Scan(expression)
+	if len(ph) != 1 || expression != "'"+ph[0].Text()+"'" || values[ph[0].Name] == "" {
+		return fmt.Errorf("%w: %s: declare source.password as a single variable and supply its value",
+			errIndependentSchema, object)
+	}
+	portable.Variables = append(portable.Variables, Variable{
+		Name: ph[0].Name, Object: object, Place: sourcePassword, Required: true,
+	})
+
+	return nil
+}
+
+func validateCatalogOutput(f *DumpFile, entry *project.LockObject, facts *dumpFacts,
+	bindings map[string]string, replicatedDB bool,
+) error {
+	content := string(f.Content)
+	engine := facts.graph.Objects[f.Object].Engine
 	if hiddenLiteral(content) {
 		return fmt.Errorf("%w: %s: unresolved hidden value", errIndependentSchema, f.Object)
 	}
@@ -975,22 +1003,8 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 		c.Kind != sqlfile.View && c.Kind != sqlfile.MaterializedView) {
 		return independentDefinition{}, errUnsupportedDefinition
 	}
-	if c.OnCluster {
-		// Accept only the configured ON CLUSTER clause, as emitted by dump.
-		// Never silently move a previously authored table to another cluster.
-		valid := false
-		if len(cluster) == 1 && cluster[0] != "" {
-			for i, token := range sts[0].Tokens {
-				if i+2 < len(sts[0].Tokens) && token.Off >= c.End &&
-					token.Is("ON") && sts[0].Tokens[i+1].Is("CLUSTER") {
-					valid = sts[0].Tokens[i+2].Text == sqlfile.QuoteString(cluster[0])
-					break
-				}
-			}
-		}
-		if !valid {
-			return independentDefinition{}, errUnsupportedClusterClause
-		}
+	if c.OnCluster && !matchesModelCluster(sts[0], c, cluster) {
+		return independentDefinition{}, errUnsupportedClusterClause
 	}
 	if replicatedMergeTree(engine) {
 		if err := independentKeeperFile(src, !c.OnCluster); err != nil {
@@ -1002,63 +1016,106 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 	d.refreshDefined = c.Kind == sqlfile.MaterializedView && scan.Refresh
 	d.refreshEmpty = d.refreshDefined && scan.Empty
 	if c.Kind == sqlfile.Table {
-		// Deliberately support one demonstrated CREATE-only setting first.
-		// Its value must be explicit and literal, not a binding absent from
-		// the canonical lock.
-		const name = "allow_suspicious_low_cardinality_types"
-		for _, setting := range sqlfile.TableSettings(sts[0]) {
-			if setting.Name != name {
-				continue
-			}
-			place, ok := places["setting."+name]
-			if !ok || src[place.Off:place.End] != "1" {
-				return independentDefinition{}, fmt.Errorf("%w %s requires explicit literal 1",
-					errCreationOnlySetting, name)
-			}
-			d.creationSettings = append(d.creationSettings, setting)
+		if err := d.readCreationSettings(src, sts[0], places); err != nil {
+			return independentDefinition{}, err
 		}
 	}
-	for _, ph := range envsub.ScanAt(src) {
-		if !ph.Valid {
-			return independentDefinition{}, errMalformedPlaceholder
-		}
-		if _, ok := values[ph.Name]; !ok {
-			return independentDefinition{}, fmt.Errorf("%w %s", errUndefinedModelVariable, ph.Name)
-		}
-		found := false
-		for address, place := range places {
-			if ph.Off >= place.Off && ph.Off < place.End {
-				d.bindings[address] = src[place.Off:place.End]
-				found = true
-				break
-			}
-		}
-		if !found && engine == engineDictionary && ph.Name == dbVar && dbVar != "" {
-			for i, token := range sts[0].Tokens {
-				if i > 0 && token.IsQuoted() && sts[0].Tokens[i-1].Is("QUERY") &&
-					ph.Off >= token.Off && ph.Off < token.End {
-					d.query = token.Text
-					found = true
-					break
-				}
-			}
-		}
-		if !found && allowGeneratedDB && dbVar != "" && ph.Name == dbVar {
-			// The dump can emit its database variable in positions that
-			// are not author-owned binding addresses. Never transfer it
-			// by value or invent an address: validate its original location
-			// using the same database rewrite as catalog export.
-			d.generatedDBDDL = src
-			found = true
-		}
-		if !found {
-			return independentDefinition{}, fmt.Errorf("%w %s", errUnsupportedModelPlaceholder, ph.Name)
-		}
+	if err := d.readBindings(src, dbVar, values, sts[0], places, allowGeneratedDB); err != nil {
+		return independentDefinition{}, err
 	}
 	if strings.Contains(src, "[HIDDEN]") {
 		return independentDefinition{}, errMaskedDefinition
 	}
 	return d, nil
+}
+
+// Accept only the configured ON CLUSTER clause, never silently move a
+// previously authored object to another cluster.
+func matchesModelCluster(st sqlfile.Statement, c sqlfile.Create, cluster []string) bool {
+	if len(cluster) != 1 || cluster[0] == "" {
+		return false
+	}
+	for i, token := range st.Tokens {
+		if i+2 < len(st.Tokens) && token.Off >= c.End &&
+			token.Is("ON") && st.Tokens[i+1].Is("CLUSTER") {
+			return st.Tokens[i+2].Text == sqlfile.QuoteString(cluster[0])
+		}
+	}
+
+	return false
+}
+
+func (d *independentDefinition) readCreationSettings(src string, st sqlfile.Statement,
+	places map[string]sqlfile.Place,
+) error {
+	// Only demonstrated CREATE-only settings absent from the canonical
+	// lock are retained, and only as explicitly authored literals.
+	const name = "allow_suspicious_low_cardinality_types"
+	for _, setting := range sqlfile.TableSettings(st) {
+		if setting.Name != name {
+			continue
+		}
+		place, ok := places["setting."+name]
+		if !ok || src[place.Off:place.End] != "1" {
+			return fmt.Errorf("%w %s requires explicit literal 1", errCreationOnlySetting, name)
+		}
+		d.creationSettings = append(d.creationSettings, setting)
+	}
+
+	return nil
+}
+
+func (d *independentDefinition) readBindings(src, dbVar string, values Vars, st sqlfile.Statement,
+	places map[string]sqlfile.Place, allowGeneratedDB bool,
+) error {
+	for _, ph := range envsub.ScanAt(src) {
+		if !ph.Valid {
+			return errMalformedPlaceholder
+		}
+		if _, ok := values[ph.Name]; !ok {
+			return fmt.Errorf("%w %s", errUndefinedModelVariable, ph.Name)
+		}
+		if d.bindAt(src, ph.Off, places) {
+			continue
+		}
+		if dbVar == "" || ph.Name != dbVar {
+			return fmt.Errorf("%w %s", errUnsupportedModelPlaceholder, ph.Name)
+		}
+		if d.engine == engineDictionary && d.bindQueryAt(st, ph.Off) {
+			continue
+		}
+		if !allowGeneratedDB {
+			return fmt.Errorf("%w %s", errUnsupportedModelPlaceholder, ph.Name)
+		}
+		// Generated database references have no authored binding address.
+		// The export transform validates their original locations.
+		d.generatedDBDDL = src
+	}
+
+	return nil
+}
+
+func (d *independentDefinition) bindAt(src string, offset int, places map[string]sqlfile.Place) bool {
+	for address, place := range places {
+		if offset >= place.Off && offset < place.End {
+			d.bindings[address] = src[place.Off:place.End]
+			return true
+		}
+	}
+
+	return false
+}
+
+func (d *independentDefinition) bindQueryAt(st sqlfile.Statement, offset int) bool {
+	for i, token := range st.Tokens {
+		if i > 0 && token.IsQuoted() && st.Tokens[i-1].Is("QUERY") &&
+			offset >= token.Off && offset < token.End {
+			d.query = token.Text
+			return true
+		}
+	}
+
+	return false
 }
 
 // generatedDatabaseBindings validates the location of every generated database

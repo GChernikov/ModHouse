@@ -6,6 +6,8 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
+const engineKafka = "Kafka"
+
 // PortablePlace is a place of an object that a portable dump writes as a variable: a
 // value the server hides (Required: the dump cannot know it) or the address of a
 // service (Value: what it is on the dumped database).
@@ -62,34 +64,7 @@ func PortableOf(object, engine, ddl, dbVar string) Portable {
 	st := sts[0]
 	for _, p := range sqlfile.Places(st) {
 		v := ddl[p.Off:p.End]
-		role := sqlfile.PlaceRole(engine, p.Address)
-		prefix := false
-		scope := ""
-		switch sqlfile.SourceType(st) {
-		case "CLICKHOUSE", "MYSQL", "POSTGRESQL":
-			scope = sqlfile.SourceType(st) + "_SOURCE"
-			switch p.Address {
-			case "source.host":
-				role = sqlfile.Role{Name: "HOST", Kind: sqlfile.RoleAddress}
-			case "source.user":
-				role = sqlfile.Role{Name: "USER", Kind: sqlfile.RoleAddress}
-			case "source.password":
-				// Never export a credential even when the server reveals it.
-				role = sqlfile.Role{Name: "PASSWORD", Kind: sqlfile.RoleURL}
-			}
-		}
-		if engine == "Kafka" {
-			switch p.Address {
-			case "engine.0", "setting.kafka_broker_list":
-				role = sqlfile.Role{Name: "BROKERS", Kind: sqlfile.RoleAddress}
-			case "engine.1", "setting.kafka_topic_list":
-				role = sqlfile.Role{Name: "TOPIC", Kind: sqlfile.RoleAddress}
-				prefix = true
-			case "engine.2", "setting.kafka_group_name":
-				role = sqlfile.Role{Name: "GROUP", Kind: sqlfile.RoleAddress}
-				prefix = true
-			}
-		}
+		role, prefix, scope := portableRole(engine, sqlfile.SourceType(st), p.Address)
 		quoted := strings.HasPrefix(v, "'")
 		switch {
 		case p.Address == "on_cluster" || p.Address == "ttl":
@@ -124,4 +99,37 @@ func PortableOf(object, engine, ddl, dbVar string) Portable {
 	}
 
 	return out
+}
+
+func portableRole(engine, source, address string) (sqlfile.Role, bool, string) {
+	role := sqlfile.PlaceRole(engine, address)
+	prefix := false
+	scope := ""
+	switch source {
+	case "CLICKHOUSE", "MYSQL", "POSTGRESQL":
+		scope = source + "_SOURCE"
+		switch address {
+		case "source.host":
+		role = sqlfile.Role{Name: "HOST", Kind: sqlfile.RoleAddress}
+		case "source.user":
+		role = sqlfile.Role{Name: "USER", Kind: sqlfile.RoleAddress}
+		case "source.password":
+		// Never export a credential even when the server reveals it.
+		role = sqlfile.Role{Name: "PASSWORD", Kind: sqlfile.RoleURL}
+		}
+	}
+	if engine == engineKafka {
+		switch address {
+		case "engine.0", "setting.kafka_broker_list":
+		role = sqlfile.Role{Name: "BROKERS", Kind: sqlfile.RoleAddress}
+		case "engine.1", "setting.kafka_topic_list":
+		role = sqlfile.Role{Name: "TOPIC", Kind: sqlfile.RoleAddress}
+		prefix = true
+		case "engine.2", "setting.kafka_group_name":
+		role = sqlfile.Role{Name: "GROUP", Kind: sqlfile.RoleAddress}
+		prefix = true
+		}
+	}
+
+	return role, prefix, scope
 }
