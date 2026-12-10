@@ -1,2 +1,2 @@
 atomic-cluster
-local-distributed-configured-cluster-catalog-proof
+native-cluster-fixture-safe-keeper-template-and-database-var

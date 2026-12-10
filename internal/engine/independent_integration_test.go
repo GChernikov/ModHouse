@@ -1677,13 +1677,14 @@ func TestNativeCatalogCluster(t *testing.T) {
 	// A literal cluster name and local table must survive generation and
 	// restore without treating the cluster name as an arbitrary resource.
 	if !env.IsReplicated() {
+		fsys["m/schema/events.sql"] = file(env.SQL("CREATE TABLE IF NOT EXISTS events@on (id UInt64) ENGINE = ReplicatedMergeTree("+independentKeeperArgs+") ORDER BY id"))
 		fsys["m/schema/dist_events.sql"] = file(env.SQL("CREATE TABLE IF NOT EXISTS dist_events@on AS events ENGINE = Distributed('"+env.Cluster+"', currentDatabase(), events, id)"))
 	}
 	newEngine := func(model fstest.MapFS) *Engine {
 		t.Helper()
 		e, err := New(chtest.Database(t, env), model,
 			WithAppliedBy("test"), WithTopology(Topology{Cluster: "{cluster}", Replicated: env.IsReplicated(), InsertQuorum: quorum}),
-			WithDump(DumpConfig{ReplicatedArgs: args}),
+			WithDump(DumpConfig{ReplicatedArgs: args, DatabaseVar: "CH_DB"}),
 			WithScratch(func(context.Context) (*sql.DB, func() error, error) {
 				return chtest.Database(t, env), func() error { return nil }, nil
 			}))
