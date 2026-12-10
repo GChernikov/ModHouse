@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -12,6 +13,16 @@ import (
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
+)
+
+// Stable error families preserve the diagnostic text while allowing callers
+// to distinguish catalog generation, configuration and proof failures.
+var (
+	errIndependentSchema = errors.New("independent schema")
+	errCatalogSchema = errors.New("catalog schema")
+	errCatalogProof = errors.New("catalog proof")
+	errIndependentReplicationProof = errors.New("independent replication")
+	errIndependentDatabaseProof = errors.New("independent replicated database")
 )
 
 // independentScope is internal until the caller and isolation contracts are
@@ -40,7 +51,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		return nil, nil, ErrNoScratch
 	}
 	if !e.opts.topology.IsCluster() && !scope.isolated {
-		return nil, nil, fmt.Errorf("independent schema: requires isolated standalone environment")
+		return nil, nil, fmt.Errorf("%w: requires isolated standalone environment", errIndependentSchema)
 	}
 	replicatedDB := e.opts.topology.Replicated
 	if err := e.validateCatalogTopology(); err != nil {
@@ -48,19 +59,19 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	}
 	cluster := e.opts.topology.OnCluster()
 	if e.opts.topology.IsCluster() && len(exclude) != 0 {
-		return nil, nil, fmt.Errorf("independent schema: cluster exclusions and streams not supported yet")
+		return nil, nil, fmt.Errorf("%w: cluster exclusions and streams not supported yet", errIndependentSchema)
 	}
 	p, err := e.Load()
 	if err != nil {
 		return nil, nil, err
 	}
 	if len(p.Modules) == 0 {
-		return nil, nil, fmt.Errorf("independent schema: at least one module required")
+		return nil, nil, fmt.Errorf("%w: at least one module required", errIndependentSchema)
 	}
 	selected := make(map[string]bool, len(p.Modules))
 	for _, m := range p.Modules {
 		if selected[m.Name] || len(m.Migrations) != 0 || len(m.Objects) != 0 {
-			return nil, nil, fmt.Errorf("independent schema: %s: duplicate module, native migrations or object policies unsupported", m.Name)
+			return nil, nil, fmt.Errorf("%w: %s: duplicate module, native migrations or object policies unsupported", errIndependentSchema, m.Name)
 		}
 		selected[m.Name] = true
 	}
@@ -73,7 +84,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		wantEngine = "Replicated"
 	}
 	if databaseEngine != wantEngine {
-		return nil, nil, fmt.Errorf("independent schema: %s database required", wantEngine)
+		return nil, nil, fmt.Errorf("%w: %s database required", errIndependentSchema, wantEngine)
 	}
 	values := make(Vars, len(vars))
 	maps.Copy(values, vars)
@@ -101,12 +112,12 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	excluded := make(map[string]bool, len(exclude))
 	for _, name := range exclude {
 		if excluded[name] || declared[name] != "" || owners[name] != "" {
-			return nil, nil, fmt.Errorf("independent schema: %s: duplicate or managed exclusion", name)
+			return nil, nil, fmt.Errorf("%w: %s: duplicate or managed exclusion", errIndependentSchema, name)
 		}
 		for _, m := range p.Modules {
 			if m.Lock != nil {
 				if _, exists := m.Lock.Objects[name]; exists {
-					return nil, nil, fmt.Errorf("independent schema: %s: cannot exclude an object in an existing lock", name)
+					return nil, nil, fmt.Errorf("%w: %s: cannot exclude an object in an existing lock", errIndependentSchema, name)
 				}
 			}
 		}
@@ -126,7 +137,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	}
 	for _, table := range facts.tables {
 		if DefaultStateTables().Has(table.Name) {
-			return nil, nil, fmt.Errorf("independent schema: unsupported source object %s", table.Name)
+			return nil, nil, fmt.Errorf("%w: unsupported source object %s", errIndependentSchema, table.Name)
 		}
 	}
 	if err := src.validateCatalogObjects(ctx, facts.graph, facts.tables, prior, false); err != nil {
@@ -134,7 +145,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	}
 	for _, name := range slices.Sorted(maps.Keys(prior)) {
 		if _, exists := facts.graph.Objects[name]; !exists && prior[name].authored() {
-			return nil, nil, fmt.Errorf("independent schema: %s: authored object missing; explicitly remove or move its bindings", name)
+			return nil, nil, fmt.Errorf("%w: %s: authored object missing; explicitly remove or move its bindings", errIndependentSchema, name)
 		}
 	}
 	dumps, err := src.generateCatalog(ctx, p, facts, prior, values)
@@ -152,7 +163,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 // either source preparation or a restore can execute DDL.
 func (e *Engine) validateCatalogTopology() error {
 	if e.opts.topology.Replicated && (!e.opts.topology.IsCluster() || e.opts.topology.StateEngine != "" || e.opts.dump.ReplicatedArgs != ddl.OmitReplicatedArgs) {
-		return fmt.Errorf("catalog schema: Replicated database requires configured cluster, default state engine and omitted Keeper arguments")
+		return fmt.Errorf("%w: Replicated database requires configured cluster, default state engine and omitted Keeper arguments", errCatalogSchema)
 	}
 	return nil
 }
@@ -171,23 +182,23 @@ func (e *Engine) validateCatalogObjects(ctx context.Context, g *ddl.Graph, table
 			// identity. Keep those cases on the existing topology path.
 			for _, engine := range []string{table.Engine, sqlfile.ScanRefs(o.Create).Engine} {
 				if strings.HasPrefix(engine, "Replicated") || strings.HasPrefix(engine, "Shared") || engine == "KeeperMap" {
-					return fmt.Errorf("independent schema: %s: standalone proof cannot establish shared storage identity", table.Name)
+					return fmt.Errorf("%w: %s: standalone proof cannot establish shared storage identity", errIndependentSchema, table.Name)
 				}
 			}
 		}
 		if replicatedMergeTree(table.Engine) && !e.opts.topology.Replicated && (e.opts.topology.OnCluster() == "" || e.opts.dump.ReplicatedArgs != independentKeeperArgs) {
-			return fmt.Errorf("independent schema: %s: explicit safe Keeper template and cluster required", table.Name)
+			return fmt.Errorf("%w: %s: explicit safe Keeper template and cluster required", errIndependentSchema, table.Name)
 		}
 		if e.opts.topology.IsCluster() && (!clusterCatalogEngine(table.Engine) || len(o.External)+len(o.Missing)+len(o.Refusals) != 0 ||
 			(table.Engine == "MaterializedView" && len(o.WritesInto()) != 1)) {
-			return fmt.Errorf("independent schema: %s: cluster requires supported storage and local dependencies", table.Name)
+			return fmt.Errorf("%w: %s: cluster requires supported storage and local dependencies", errIndependentSchema, table.Name)
 		}
 		if table.Engine == "Distributed" {
 			// Only the configured, homogeneous cluster and a local storage
 			// target are covered by the cluster proof. Do not infer a remote
 			// cluster or database from a matching table name.
 			if !e.opts.topology.IsCluster() {
-				return fmt.Errorf("independent schema: %s: Distributed requires a configured cluster", table.Name)
+				return fmt.Errorf("%w: %s: Distributed requires a configured cluster", errIndependentSchema, table.Name)
 			}
 			if resolvedCluster == "" {
 				info, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
@@ -202,14 +213,14 @@ func (e *Engine) validateCatalogObjects(ctx context.Context, g *ddl.Graph, table
 				len(targets) != 1 || g.Objects[targets[0]] == nil ||
 				!strings.HasSuffix(g.Objects[targets[0]].Engine, "MergeTree") ||
 				!clusterCatalogEngine(g.Objects[targets[0]].Engine) {
-				return fmt.Errorf("independent schema: %s: Distributed requires the configured literal cluster and a local MergeTree target", table.Name)
+				return fmt.Errorf("%w: %s: Distributed requires the configured literal cluster and a local MergeTree target", errIndependentSchema, table.Name)
 			}
 		}
 		if o.IsRMV() {
 			// The catalog loses EMPTY. Do not invent initial refresh semantics.
 			old := prior[table.Name]
 			if len(o.WritesInto()) != 1 || (!old.refreshEmpty && !(native && old.refreshDefined)) {
-				return fmt.Errorf("independent schema: %s: refreshable views require explicit authored EMPTY and local TO target (native refresh may retain declared initial refresh)", table.Name)
+				return fmt.Errorf("%w: %s: refreshable views require explicit authored EMPTY and local TO target (native refresh may retain declared initial refresh)", errIndependentSchema, table.Name)
 			}
 			o.Empty = old.refreshEmpty
 		}
@@ -231,7 +242,7 @@ func readPriorModel(p *Project, dbVar string, values Vars, cluster string, scope
 				return nil, nil, fmt.Errorf("independent schema: %s: %w", f.Path, err)
 			}
 			if _, exists := prior[def.name]; exists || def.name != f.Stem() {
-				return nil, nil, fmt.Errorf("independent schema: duplicate or mismatched object definition in %s", f.Path)
+				return nil, nil, fmt.Errorf("%w: duplicate or mismatched object definition in %s", errIndependentSchema, f.Path)
 			}
 			prior[def.name] = def
 			declared[def.name] = m.Name
@@ -261,7 +272,7 @@ func (e *Engine) generateCatalog(ctx context.Context, p *Project, facts *dumpFac
 	selected := make(map[string]bool, len(modules))
 	for _, name := range modules {
 		if p.Module(name) == nil || selected[name] {
-			return nil, fmt.Errorf("independent schema: unknown or duplicate module %s", name)
+			return nil, fmt.Errorf("%w: unknown or duplicate module %s", errIndependentSchema, name)
 		}
 		selected[name] = true
 	}
@@ -274,7 +285,7 @@ func (e *Engine) generateCatalog(ctx context.Context, p *Project, facts *dumpFac
 		if selected[owner] {
 			keep[table.Name] = true
 		} else if all {
-			return nil, fmt.Errorf("independent schema: source contains objects outside module scope")
+			return nil, fmt.Errorf("%w: source contains objects outside module scope", errIndependentSchema)
 		}
 	}
 	allocator.planCatalog(facts, keep, prior, values, dbVar)
@@ -303,7 +314,7 @@ func (e *Engine) generateCatalog(ctx context.Context, p *Project, facts *dumpFac
 		portable := &PortableDump{}
 		d, err := e.dump(ctx, p, &ordered, name, runOptions{}, func(t ddl.Table, f *DumpFile, entry *project.LockObject) error {
 			if seen[t.Name] || facts.owners[t.Name] != name {
-				return fmt.Errorf("independent schema: %s: inconsistent object ownership", t.Name)
+				return fmt.Errorf("%w: %s: inconsistent object ownership", errIndependentSchema, t.Name)
 			}
 			if err := independentReconcileObject(f, entry, facts, prior, &allocator, portable, values, dbVar, replicatedDB); err != nil {
 				return err
@@ -320,7 +331,7 @@ func (e *Engine) generateCatalog(ctx context.Context, p *Project, facts *dumpFac
 		dumps = append(dumps, d)
 	}
 	if len(seen) != len(keep) {
-		return nil, fmt.Errorf("independent schema: source contains objects outside module scope")
+		return nil, fmt.Errorf("%w: source contains objects outside module scope", errIndependentSchema)
 	}
 
 	return dumps, nil
@@ -396,7 +407,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 					return err
 				}
 				if db == sourceDB || !maps.Equal(sourceMacros, macros) {
-					return fmt.Errorf("independent replication: distinct scratch database and identical macros required")
+					return fmt.Errorf("%w: distinct scratch database and identical macros required", errIndependentReplicationProof)
 				}
 			}
 			return nil
@@ -431,7 +442,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 			return err
 		}
 		if !report.OK() || len(report.Unverified) != 0 {
-			return fmt.Errorf("independent schema: source changed during proof")
+			return fmt.Errorf("%w: source changed during proof", errIndependentSchema)
 		}
 		// Prove reverse order on the restored scratch database only.
 		if hosts != nil {
@@ -451,7 +462,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 				return err
 			}
 			if !maps.Equal(sourceGroups, currentGroups) {
-				return fmt.Errorf("independent replication: source group changed during proof")
+				return fmt.Errorf("%w: source group changed during proof", errIndependentReplicationProof)
 			}
 			targetGroups, err := target.independentReplicationIdentity(ctx, replicated, hosts)
 			if err != nil {
@@ -467,7 +478,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 				return err
 			}
 			if current.path != scratchLog.path {
-				return fmt.Errorf("independent replicated database: scratch DDL identity changed")
+				return fmt.Errorf("%w: scratch DDL identity changed", errIndependentDatabaseProof)
 			}
 			if err := independentDisjointDatabaseLogs(sourceLog, current); err != nil {
 				return err
@@ -496,14 +507,14 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 					return err
 				}
 				if current != sourceLog {
-					return fmt.Errorf("independent replicated database: source DDL log changed during proof")
+					return fmt.Errorf("%w: source DDL log changed during proof", errIndependentDatabaseProof)
 				}
 				final, err := target.independentDatabaseIdentity(ctx, hosts)
 				if err != nil {
 					return err
 				}
 				if final.path != scratchLog.path {
-					return fmt.Errorf("independent replicated database: scratch DDL identity changed")
+					return fmt.Errorf("%w: scratch DDL identity changed", errIndependentDatabaseProof)
 				}
 			}
 		}
@@ -528,13 +539,13 @@ func (e *Engine) proveVisibleViewArguments(ctx context.Context, target *Engine, 
 		name := table.Name
 		want, visible := ddl.VisibleViewArguments(facts.graph.Objects[name].Create, facts.k.DB, facts.k.Objects, facts.k.Parameterized)
 		if !visible {
-			return fmt.Errorf("catalog proof: %s: hidden view arguments cannot be verified", name)
+			return fmt.Errorf("%w: %s: hidden view arguments cannot be verified", errCatalogProof, name)
 		}
 		if len(want) == 0 {
 			continue
 		}
 		if e.opts.topology.IsCluster() {
-			return fmt.Errorf("catalog proof: %s: clustered view argument proof not supported", name)
+			return fmt.Errorf("%w: %s: clustered view argument proof not supported", errCatalogProof, name)
 		}
 		for _, check := range []struct {
 			engine *Engine
@@ -546,7 +557,7 @@ func (e *Engine) proveVisibleViewArguments(ctx context.Context, target *Engine, 
 			}
 			got, visible := ddl.VisibleViewArguments(raw, check.db, facts.k.Objects, facts.k.Parameterized)
 			if !visible || !slices.Equal(want, got) {
-				return fmt.Errorf("catalog proof: %s: view arguments differ or are hidden", name)
+				return fmt.Errorf("%w: %s: view arguments differ or are hidden", errCatalogProof, name)
 			}
 		}
 	}
@@ -562,26 +573,26 @@ func independentExclusions(g *ddl.Graph, excluded map[string]bool) error {
 	for _, name := range slices.Sorted(maps.Keys(excluded)) {
 		o := g.Objects[name]
 		if o == nil || DefaultStateTables().Has(name) || o.Engine != "MergeTree" {
-			return fmt.Errorf("independent schema: %s: exclusion requires an existing ordinary MergeTree table", name)
+			return fmt.Errorf("%w: %s: exclusion requires an existing ordinary MergeTree table", errIndependentSchema, name)
 		}
 		if len(o.Refs)+len(o.External)+len(o.Missing)+len(o.Refusals)+len(o.FiresOn)+len(o.Loading) != 0 || o.Target != "" {
-			return fmt.Errorf("independent schema: %s: excluded table has dependencies", name)
+			return fmt.Errorf("%w: %s: excluded table has dependencies", errIndependentSchema, name)
 		}
 	}
 	for _, name := range g.Names() {
 		o := g.Objects[name]
 		for _, ref := range o.Refs {
 			if excluded[ref.To] {
-				return fmt.Errorf("independent schema: %s: depends on excluded object %s", name, ref.To)
+				return fmt.Errorf("%w: %s: depends on excluded object %s", errIndependentSchema, name, ref.To)
 			}
 		}
 		for _, ref := range append(slices.Clone(o.Loading), o.FiresOn...) {
 			if excluded[ref] {
-				return fmt.Errorf("independent schema: %s: depends on excluded object %s", name, ref)
+				return fmt.Errorf("%w: %s: depends on excluded object %s", errIndependentSchema, name, ref)
 			}
 		}
 		if excluded[o.Target] {
-			return fmt.Errorf("independent schema: %s: depends on excluded object %s", name, o.Target)
+			return fmt.Errorf("%w: %s: depends on excluded object %s", errIndependentSchema, name, o.Target)
 		}
 	}
 	return nil
@@ -606,7 +617,7 @@ func independentDiff(ctx context.Context, source, target *Engine, excluded map[s
 	}
 	for name := range excluded {
 		if _, exists := current[name]; !exists {
-			return nil, fmt.Errorf("independent schema: %s: excluded object disappeared during proof", name)
+			return nil, fmt.Errorf("%w: %s: excluded object disappeared during proof", errIndependentSchema, name)
 		}
 		delete(current, name)
 	}
@@ -622,26 +633,26 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	engine := facts.graph.Objects[f.Object].Engine
 	old, exists := prior[f.Object]
 	if exists && old.engine != engine && old.authored() {
-		return fmt.Errorf("independent schema: %s: incompatible engine", f.Object)
+		return fmt.Errorf("%w: %s: incompatible engine", errIndependentSchema, f.Object)
 	}
 	if old.refreshEmpty && !facts.graph.Objects[f.Object].IsRMV() {
-		return fmt.Errorf("independent schema: %s: authored EMPTY no longer applies", f.Object)
+		return fmt.Errorf("%w: %s: authored EMPTY no longer applies", errIndependentSchema, f.Object)
 	}
 	// Only known CREATE-only facts are accepted; never carry arbitrary
 	// disappeared settings forward from stale schema files.
 	if len(old.creationSettings) != 0 && len(sqlfile.Statements(content)) != 1 {
-		return fmt.Errorf("independent schema: %s: invalid generated definition", f.Object)
+		return fmt.Errorf("%w: %s: invalid generated definition", errIndependentSchema, f.Object)
 	}
 	content = restoreCreationFacts(content, old.refreshEmpty, old.creationSettings)
 	if old.query != "" && old.query != independentDictionaryQuery(content) {
-		return fmt.Errorf("independent schema: %s: database-qualified dictionary query changed; explicitly update the model", f.Object)
+		return fmt.Errorf("%w: %s: database-qualified dictionary query changed; explicitly update the model", errIndependentSchema, f.Object)
 	}
 	found := ddl.PortableOf(f.Object, engine, content, dbVar)
 	// A Distributed cluster reference was checked against the configured
 	// topology and the actual local target before catalog generation.
 	localDistributed := engine == "Distributed" && len(found.Dependencies) == 1 && found.Dependencies[0].Kind == "cluster"
 	if found.Unclassified || (len(found.Dependencies) != 0 && !localDistributed) {
-		return fmt.Errorf("independent schema: %s: unsupported resource", f.Object)
+		return fmt.Errorf("%w: %s: unsupported resource", errIndependentSchema, f.Object)
 	}
 	bindings := maps.Clone(old.bindings)
 	if bindings == nil {
@@ -650,7 +661,7 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	if engine == "Dictionary" {
 		sts := sqlfile.Statements(content)
 		if len(sts) != 1 || sqlfile.SourceType(sts[0]) != "CLICKHOUSE" || dbVar == "" {
-			return fmt.Errorf("independent schema: %s: only ClickHouse dictionaries with database_var are supported", f.Object)
+			return fmt.Errorf("%w: %s: only ClickHouse dictionaries with database_var are supported", errIndependentSchema, f.Object)
 		}
 		// This slice supports the masked PASSWORD slot only, not arbitrary
 		// hidden arguments or credential-bearing URLs. Never export a visible
@@ -658,12 +669,12 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 		password, ok := sqlfile.DefinitionPlaces(sts[0])["source.password"]
 		if ok {
 			if content[password.Off:password.End] != "'[HIDDEN]'" {
-				return fmt.Errorf("independent schema: %s: visible dictionary password refused", f.Object)
+				return fmt.Errorf("%w: %s: visible dictionary password refused", errIndependentSchema, f.Object)
 			}
 			expression := bindings["source.password"]
 			ph := envsub.Scan(expression)
 			if len(ph) != 1 || expression != "'"+ph[0].Text()+"'" || values[ph[0].Name] == "" {
-				return fmt.Errorf("independent schema: %s: declare source.password as a single variable and supply its value", f.Object)
+				return fmt.Errorf("%w: %s: declare source.password as a single variable and supply its value", errIndependentSchema, f.Object)
 			}
 			portable.Variables = append(portable.Variables, Variable{
 				Name: ph[0].Name, Object: f.Object, Place: "source.password", Required: true,
@@ -673,7 +684,7 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	for _, place := range found.Places {
 		if place.Required {
 			if engine != "Dictionary" || place.Address != "source.password" || bindings[place.Address] == "" {
-				return fmt.Errorf("independent schema: %s: unsupported hidden value or URL", f.Object)
+				return fmt.Errorf("%w: %s: unsupported hidden value or URL", errIndependentSchema, f.Object)
 			}
 			continue
 		}
@@ -688,16 +699,16 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	f.Content = []byte(content)
 	if bindErr, lock := bindObject(f, entry, bindings); bindErr != nil {
 		if lock {
-			return fmt.Errorf("independent schema: %s: missing lock address %s", f.Object, bindErr.Address)
+			return fmt.Errorf("%w: %s: missing lock address %s", errIndependentSchema, f.Object, bindErr.Address)
 		}
-		return fmt.Errorf("independent schema: %s: missing address %s", f.Object, bindErr.Address)
+		return fmt.Errorf("%w: %s: missing address %s", errIndependentSchema, f.Object, bindErr.Address)
 	}
 	content = string(f.Content)
 	if old.generatedDBDDL != "" && !generatedDatabaseBindings(old.generatedDBDDL, dbVar, f.Object, facts.k.Objects) {
-		return fmt.Errorf("independent schema: %s: generated database binding not reproduced; explicitly update the model", f.Object)
+		return fmt.Errorf("%w: %s: generated database binding not reproduced; explicitly update the model", errIndependentSchema, f.Object)
 	}
 	if hiddenLiteral(content) {
-		return fmt.Errorf("independent schema: %s: unresolved hidden value", f.Object)
+		return fmt.Errorf("%w: %s: unresolved hidden value", errIndependentSchema, f.Object)
 	}
 	// A declared dictionary password and canonical masks of visible view
 	// arguments are allowed. Actual view arguments are compared at restore.
@@ -706,7 +717,7 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 		var bindErr *ddl.BindError
 		lockForCheck, bindErr = ddl.Bind(lockForCheck, map[string]string{"source.password": "'redacted'"}, false)
 		if bindErr != nil {
-			return fmt.Errorf("independent schema: %s: missing password lock address", f.Object)
+			return fmt.Errorf("%w: %s: missing password lock address", errIndependentSchema, f.Object)
 		}
 	}
 	args, visible := ddl.VisibleViewArguments(facts.graph.Objects[f.Object].Create, facts.k.DB, facts.k.Objects, facts.k.Parameterized)
@@ -714,7 +725,7 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 		lockForCheck = ddl.IgnoreViewArgumentMasks(lockForCheck, facts.k.Parameterized)
 	}
 	if hiddenLiteral(lockForCheck) {
-		return fmt.Errorf("independent schema: %s: unsupported masked lock field", f.Object)
+		return fmt.Errorf("%w: %s: unsupported masked lock field", errIndependentSchema, f.Object)
 	}
 	if replicatedMergeTree(engine) {
 		if err := independentKeeperFile(content, replicatedDB); err != nil {
@@ -732,10 +743,10 @@ func independentOwners(p *Project, facts *dumpFacts, declared, explicit map[stri
 	for _, name := range slices.Sorted(maps.Keys(explicit)) {
 		module := explicit[name]
 		if p.Module(module) == nil || facts.graph.Objects[name] == nil {
-			return nil, fmt.Errorf("independent schema: %s: unknown owner or source object", name)
+			return nil, fmt.Errorf("%w: %s: unknown owner or source object", errIndependentSchema, name)
 		}
 		if old := declared[name]; old != "" && old != module {
-			return nil, fmt.Errorf("independent schema: %s: conflicting ownership", name)
+			return nil, fmt.Errorf("%w: %s: conflicting ownership", errIndependentSchema, name)
 		}
 	}
 	owners := make(map[string]string, len(facts.tables))
@@ -751,7 +762,7 @@ func independentOwners(p *Project, facts *dumpFacts, declared, explicit map[stri
 					continue
 				}
 				if owner != "" {
-					return nil, fmt.Errorf("independent schema: %s: ambiguous module prefix", name)
+					return nil, fmt.Errorf("%w: %s: ambiguous module prefix", errIndependentSchema, name)
 				}
 				owner = m.Name
 			}
@@ -761,10 +772,10 @@ func independentOwners(p *Project, facts *dumpFacts, declared, explicit map[stri
 		}
 		m := p.Module(owner)
 		if m == nil {
-			return nil, fmt.Errorf("independent schema: %s: unassigned source object", name)
+			return nil, fmt.Errorf("%w: %s: unassigned source object", errIndependentSchema, name)
 		}
 		if m.Prefix != "" && !strings.HasPrefix(name, m.Prefix) {
-			return nil, fmt.Errorf("independent schema: %s: owner prefix mismatch", name)
+			return nil, fmt.Errorf("%w: %s: owner prefix mismatch", errIndependentSchema, name)
 		}
 		owners[name] = owner
 	}
