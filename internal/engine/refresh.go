@@ -77,11 +77,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	for name, old := range prior {
-		if g.Objects[name] == nil && (old.authored() || base == nil || schemaFilesOf(base, installed)[name] == nil) {
-			return nil, fmt.Errorf("%w: %s: missing model object; remove or move its authored definition explicitly",
-				errCatalogRefresh, name)
-		}
+	if err := checkRefreshModel(g, prior, base, installed); err != nil {
+		return nil, err
 	}
 	if err := head.validateCatalogObjects(ctx, g, g.Tables(), prior, true); err != nil {
 		return nil, err
@@ -96,10 +93,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range g.Names() {
-		if facts.k.HidesViewArgs(g.Objects[name].Create) {
-			return nil, fmt.Errorf("%w: %s: masked view arguments not supported", errCatalogRefresh, name)
-		}
+	if err := checkRefreshViewArguments(facts); err != nil {
+		return nil, err
 	}
 	proof, err := head.generateCatalog(ctx, p, facts, prior, values,
 		refreshProofModules(p, modules, installedNames)...)
@@ -112,6 +107,38 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 	// Only the native adapter attaches migration boundaries, after proof.
 	return nativeRefreshDumps(p, modules, proof), nil
+}
+
+// checkRefreshModel distinguishes removed plain objects from missing authored
+// declarations. Index the base once and report the first problem deterministically.
+func checkRefreshModel(g *ddl.Graph, prior map[string]independentDefinition, base *Project,
+	installed map[string]bool,
+) error {
+	var previous map[string]*File
+	if base != nil {
+		previous = schemaFilesOf(base, installed)
+	}
+	for _, name := range slices.Sorted(maps.Keys(prior)) {
+		if g.Objects[name] != nil {
+			continue
+		}
+		if prior[name].authored() || previous[name] == nil {
+			return fmt.Errorf("%w: %s: missing model object; remove or move its authored definition explicitly",
+				errCatalogRefresh, name)
+		}
+	}
+
+	return nil
+}
+
+func checkRefreshViewArguments(facts *dumpFacts) error {
+	for _, name := range facts.graph.Names() {
+		if facts.k.HidesViewArgs(facts.graph.Objects[name].Create) {
+			return fmt.Errorf("%w: %s: masked view arguments not supported", errCatalogRefresh, name)
+		}
+	}
+
+	return nil
 }
 
 // modelValues resolves the explicit bindings of the installed model.
@@ -356,20 +383,7 @@ func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, r
 		if st.Section != sqlfile.Up {
 			continue
 		}
-		// A single catalog cannot reveal a migration's original expression.
-		// Refuse rather than silently freeze it into a generated literal.
-		// Use the original SQL span: Statement.Text inserts spaces between
-		// tokens and can break unquoted placeholder syntax.
-		for _, ph := range envsub.Scan(raw[st.Tokens[0].Off:st.Tokens[len(st.Tokens)-1].End]) {
-			if e.isVar(ph) {
-				out = append(out, fmt.Sprintf("%s:%d: migration variable ${%s} is not supported by catalog refresh; declare model bindings explicitly", mig.Path, st.Line, ph.Name))
-			}
-		}
-		for _, setting := range sqlfile.TableSettings(st) {
-			if setting.Name == "allow_suspicious_low_cardinality_types" || setting.Name == "max_threads" {
-				out = append(out, fmt.Sprintf("%s:%d: CREATE-only setting %s requires explicit model metadata", mig.Path, st.Line, setting.Name))
-			}
-		}
+		out = append(out, e.migrationBindingProblems(mig.Path, raw, st)...)
 		if sqlfile.IsCreateFunction(st) {
 			out = append(out, fmt.Sprintf("%s:%d: CREATE FUNCTION: a function is global, not an object of the "+
 				"database: it stays on the test server and a fresh install of schema/ does not create it; until "+
@@ -389,6 +403,27 @@ func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, r
 				out = append(out, fmt.Sprintf("%s:%d: %s changes %s of module %s, which is not refreshed: refresh "+
 					"it too (--module %s)", mig.Path, st.Line, st.Keyword(0), n.Name, owner, owner))
 			}
+		}
+	}
+
+	return out
+}
+
+// migrationBindingProblems belongs to the native source adapter, not the
+// catalog emitter. A catalog cannot recover an original migration expression.
+func (e *Engine) migrationBindingProblems(file, raw string, st sqlfile.Statement) []string {
+	var out []string
+	// Use the original SQL span: Statement.Text can break placeholder syntax.
+	for _, ph := range envsub.Scan(raw[st.Tokens[0].Off:st.Tokens[len(st.Tokens)-1].End]) {
+		if e.isVar(ph) {
+			out = append(out, fmt.Sprintf("%s:%d: migration variable ${%s} is not supported by catalog refresh; "+
+				"declare model bindings explicitly", file, st.Line, ph.Name))
+		}
+	}
+	for _, setting := range sqlfile.TableSettings(st) {
+		if setting.Name == "allow_suspicious_low_cardinality_types" || setting.Name == "max_threads" {
+			out = append(out, fmt.Sprintf("%s:%d: CREATE-only setting %s requires explicit model metadata",
+				file, st.Line, setting.Name))
 		}
 	}
 
