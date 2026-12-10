@@ -43,9 +43,12 @@ func TestIndependentSchemaVerticalSlice(t *testing.T) {
 		}
 	}
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
-	scratch := func(context.Context) (*sql.DB, func() error, error) {
+	scratch := func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
 		// chtest registers cleanup of each isolated database with the test.
-		return chtest.Database(t, env), func() error { return nil }, nil
+		return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 	}
 	newEngine := func(fsys fstest.MapFS) *Engine {
 		t.Helper()
@@ -203,8 +206,11 @@ func TestIndependentSchemaRestoreRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
-	e, err := New(a, fsys, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-		return chtest.Database(t, env), func() error { return nil }, nil
+	e, err := New(a, fsys, WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
+		return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -295,8 +301,11 @@ func TestIndependentSchemaDictionary(t *testing.T) {
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
 	newEngine := func(project fstest.MapFS) *Engine {
 		t.Helper()
-		e, err := New(a, project, WithDump(DumpConfig{DatabaseVar: "CH_DB"}), WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-			return chtest.Database(t, env), func() error { return nil }, nil
+		e, err := New(a, project, WithDump(DumpConfig{DatabaseVar: "CH_DB"}), WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+			if err := scratchCtx.Err(); err != nil {
+				return nil, nil, err
+			}
+			return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 		}))
 		if err != nil {
 			t.Fatal(err)
@@ -401,8 +410,11 @@ func TestIndependentSchemaDictionary(t *testing.T) {
 	}
 	// Native refresh must use exactly the same credential reconciliation,
 	// starting with the declared model rather than the live source.
-	native, err := New(chtest.Database(t, env), current, WithVars(values), WithDump(DumpConfig{DatabaseVar: "CH_DB"}), WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-		return chtest.Database(t, env), func() error { return nil }, nil
+	native, err := New(chtest.Database(t, env), current, WithVars(values), WithDump(DumpConfig{DatabaseVar: "CH_DB"}), WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
+		return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -444,8 +456,11 @@ func TestIndependentSchemaViews(t *testing.T) {
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
 	newEngine := func(project fstest.MapFS) *Engine {
 		t.Helper()
-		e, err := New(a, project, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-			return chtest.Database(t, env), func() error { return nil }, nil
+		e, err := New(a, project, WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+			if err := scratchCtx.Err(); err != nil {
+				return nil, nil, err
+			}
+			return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 		}))
 		if err != nil {
 			t.Fatal(err)
@@ -524,8 +539,11 @@ func TestIndependentSchemaRefreshableEmpty(t *testing.T) {
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
 	newEngine := func(project fstest.MapFS) *Engine {
 		t.Helper()
-		e, err := New(a, project, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-			return chtest.Database(t, env), func() error { return nil }, nil
+		e, err := New(a, project, WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+			if err := scratchCtx.Err(); err != nil {
+				return nil, nil, err
+			}
+			return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 		}))
 		if err != nil {
 			t.Fatal(err)
@@ -617,8 +635,11 @@ func TestIndependentSchemaModules(t *testing.T) {
 		"core/module.yaml":    {Data: []byte("prefix: core_\n")},
 		"reports/module.yaml": {Data: []byte("prefix: reports_\ndepends_on: [core]\n")},
 	}
-	scratch := func(context.Context) (*sql.DB, func() error, error) {
-		return chtest.Database(t, env), func() error { return nil }, nil
+	scratch := func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
+		return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 	}
 	newEngine := func(project fstest.MapFS) *Engine {
 		t.Helper()
@@ -703,8 +724,11 @@ func TestIndependentSchemaModuleBindings(t *testing.T) {
 		"reports/module.yaml": {Data: []byte("")},
 		"reports/schema/queue_a.sql": {Data: []byte("CREATE TABLE queue_a (s String) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = 'dev.events', kafka_group_name = 'g', kafka_format = 'JSONEachRow'")},
 	}
-	e, err := New(a, fsys, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-		return chtest.Database(t, env), func() error { return nil }, nil
+	e, err := New(a, fsys, WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
+		return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -780,12 +804,15 @@ func TestIndependentSchemaFinalProof(t *testing.T) {
 	var remaining []uint64
 	attempts := 0
 	failFinal := false
-	scratch := func(context.Context) (*sql.DB, func() error, error) {
+	scratch := func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
 		attempts++
 		if failFinal && attempts == 1 {
 			return nil, nil, errors.New("injected final scratch failure")
 		}
-		b := chtest.Database(t, env)
+		b := chtest.DatabaseContext(scratchCtx, t, env)
 		return b, func() error {
 			var n uint64
 			if err := b.QueryRowContext(ctx, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name IN ('events', 'v')").Scan(&n); err != nil {
@@ -845,12 +872,15 @@ func TestIndependentSchemaExternalJournal(t *testing.T) {
 	exec("CREATE VIEW app_view AS SELECT id FROM app_events")
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("prefix: app_\n")}}
 	drift := false
-	scratch := func(context.Context) (*sql.DB, func() error, error) {
+	scratch := func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
 		if drift {
 			drift = false
 			exec("CREATE TABLE app_unexpected (id UInt64) ENGINE = MergeTree ORDER BY id")
 		}
-		return chtest.Database(t, env), func() error { return nil }, nil
+		return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 	}
 	newEngine := func(project fstest.MapFS) *Engine {
 		t.Helper()
@@ -949,9 +979,12 @@ func TestIndependentSchemaKafkaConsumer(t *testing.T) {
 	attempts := 0
 	newEngine := func(project fstest.MapFS) *Engine {
 		t.Helper()
-		e, err := New(a, project, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+		e, err := New(a, project, WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+			if err := scratchCtx.Err(); err != nil {
+				return nil, nil, err
+			}
 			attempts++
-			return chtest.Database(t, env), func() error { return nil }, nil
+			return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 		}))
 		if err != nil {
 			t.Fatal(err)
@@ -1040,8 +1073,11 @@ func TestIndependentSchemaKafkaProducer(t *testing.T) {
 	var databases []string
 	newEngine := func(project fstest.MapFS) *Engine {
 		t.Helper()
-		e, err := New(a, project, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-			b := chtest.Database(t, env)
+		e, err := New(a, project, WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+			if err := scratchCtx.Err(); err != nil {
+				return nil, nil, err
+			}
+			b := chtest.DatabaseContext(scratchCtx, t, env)
 			name, err := ddl.CurrentDatabase(ctx, b)
 			if err != nil {
 				return nil, nil, err
@@ -1142,13 +1178,16 @@ func TestIndependentSchemaHomogeneousCluster(t *testing.T) {
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
 	attempts := 0
 	dirtyScratch := false
-	scratch := func(context.Context) (*sql.DB, func() error, error) {
+	scratch := func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
 		attempts++
-		bEnv, b := chtest.NewDatabase(t, env)
+		bEnv, b := chtest.NewDatabaseContext(scratchCtx, t, env)
 		if dirtyScratch {
 			rEnv := bEnv
 			rEnv.DSN = env.ReplicaDSN(t, 1, bEnv.Database())
-			exec(chtest.Open(t, rEnv), "CREATE TABLE stray (id UInt64) ENGINE = MergeTree ORDER BY id")
+			exec(chtest.OpenContext(scratchCtx, t, rEnv), "CREATE TABLE stray (id UInt64) ENGINE = MergeTree ORDER BY id")
 		}
 		return b, func() error { return nil }, nil
 	}
@@ -1234,8 +1273,11 @@ func TestIndependentSchemaLocalStorage(t *testing.T) {
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
 	newEngine := func(db *sql.DB, project fstest.MapFS) *Engine {
 		t.Helper()
-		e, err := New(db, project, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-			return chtest.Database(t, env), func() error { return nil }, nil
+		e, err := New(db, project, WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+			if err := scratchCtx.Err(); err != nil {
+				return nil, nil, err
+			}
+			return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 		}))
 		if err != nil {
 			t.Fatal(err)
@@ -1308,8 +1350,11 @@ func TestIndependentSchemaSummingAndCollapsing(t *testing.T) {
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
 	newEngine := func(db *sql.DB, project fstest.MapFS) *Engine {
 		t.Helper()
-		e, err := New(db, project, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-			return chtest.Database(t, env), func() error { return nil }, nil
+		e, err := New(db, project, WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+			if err := scratchCtx.Err(); err != nil {
+				return nil, nil, err
+			}
+			return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 		}))
 		if err != nil {
 			t.Fatal(err)
@@ -1378,8 +1423,11 @@ func TestIndependentSchemaImplicitMV(t *testing.T) {
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
 	newEngine := func(db *sql.DB, project fstest.MapFS) *Engine {
 		t.Helper()
-		e, err := New(db, project, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-			return chtest.Database(t, env), func() error { return nil }, nil
+		e, err := New(db, project, WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+			if err := scratchCtx.Err(); err != nil {
+				return nil, nil, err
+			}
+			return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 		}))
 		if err != nil {
 			t.Fatal(err)
@@ -1451,9 +1499,12 @@ func TestIndependentSchemaGeneratedDatabaseBinding(t *testing.T) {
 	attempts := 0
 	newEngine := func(project fstest.MapFS) *Engine {
 		t.Helper()
-		e, err := New(a, project, WithDump(DumpConfig{DatabaseVar: "CH_DB"}), WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+		e, err := New(a, project, WithDump(DumpConfig{DatabaseVar: "CH_DB"}), WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+			if err := scratchCtx.Err(); err != nil {
+				return nil, nil, err
+			}
 			attempts++
-			return chtest.Database(t, env), func() error { return nil }, nil
+			return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 		}))
 		if err != nil {
 			t.Fatal(err)
@@ -1532,8 +1583,11 @@ func TestIndependentSchemaGroupedKafka(t *testing.T) {
 		}
 	}
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
-	e, err := New(a, fsys, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-		return chtest.Database(t, env), func() error { return nil }, nil
+	e, err := New(a, fsys, WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
+		return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -1566,8 +1620,11 @@ func TestIndependentSchemaGroupedKafka(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := New(a, prior, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-		return chtest.Database(t, env), func() error { return nil }, nil
+	next, err := New(a, prior, WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
+		return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -1601,8 +1658,11 @@ func TestNativeCatalogPipeline(t *testing.T) {
 	newEngine := func(fsys fstest.MapFS) *Engine {
 		t.Helper()
 		e, err := New(chtest.Database(t, env), fsys, WithAppliedBy("test"), WithVars(vars),
-			WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-				return chtest.Database(t, env), func() error { return nil }, nil
+			WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+				if err := scratchCtx.Err(); err != nil {
+					return nil, nil, err
+				}
+				return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 			}))
 		if err != nil {
 			t.Fatal(err)
@@ -1709,8 +1769,11 @@ func TestNativeCatalogCluster(t *testing.T) {
 		e, err := New(chtest.Database(t, env), model,
 			WithAppliedBy("test"), WithTopology(Topology{Cluster: "{cluster}", Replicated: env.IsReplicated(), InsertQuorum: quorum}),
 			WithDump(DumpConfig{ReplicatedArgs: args, DatabaseVar: "CH_DB"}),
-			WithScratch(func(context.Context) (*sql.DB, func() error, error) {
-				return chtest.Database(t, env), func() error { return nil }, nil
+			WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+				if err := scratchCtx.Err(); err != nil {
+					return nil, nil, err
+				}
+				return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 			}))
 		if err != nil {
 			t.Fatal(err)

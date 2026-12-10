@@ -64,9 +64,12 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 				e, err := engine.New(a, project,
 					engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}),
 					engine.WithRuleLevel("idempotent_ddl", engine.LevelDisabled),
-					engine.WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+					engine.WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+						if err := scratchCtx.Err(); err != nil {
+							return nil, nil, err
+						}
 						attempts++
-						return chtest.Database(t, env), func() error { return nil }, nil
+						return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 					}))
 				if err != nil {
 					t.Fatal(err)

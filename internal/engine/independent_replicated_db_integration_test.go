@@ -134,9 +134,12 @@ func TestIndependentSchemaReplicatedDatabaseFacts(t *testing.T) {
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
 	topology := WithTopology(Topology{Cluster: "{cluster}", Replicated: true, InsertQuorum: 2})
 	var targetEnv chtest.Env
-	scratch := func(context.Context) (*sql.DB, func() error, error) {
+	scratch := func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
 		var b *sql.DB
-		targetEnv, b = chtest.NewDatabase(t, env)
+		targetEnv, b = chtest.NewDatabaseContext(scratchCtx, t, env)
 		return b, func() error { return nil }, nil
 	}
 	e, err := New(a, fsys, topology, WithDump(DumpConfig{ReplicatedArgs: ddl.OmitReplicatedArgs}), WithScratch(scratch))
@@ -201,16 +204,16 @@ func TestIndependentSchemaReplicatedDatabaseFacts(t *testing.T) {
 			if err != nil || !report.OK() || len(report.Unverified) != 0 {
 				t.Fatalf("node %d catalog mismatch: %+v %v", i, report, err)
 			}
-			if n := chtest.Scalar[uint64](t, db, "SELECT count() FROM events"); n != 0 {
+			if n := chtest.ScalarContext[uint64](ctx, t, db, "SELECT count() FROM events"); n != 0 {
 				t.Fatal("source data leaked into scratch")
 			}
 		}
 		exec(targetNodes[0], "INSERT INTO events VALUES (33, 'scratch')")
 		exec(targetNodes[1], "SYSTEM SYNC REPLICA events")
-		if n := chtest.Scalar[uint64](t, targetNodes[1], "SELECT sum(id) FROM events"); n != 33 {
+		if n := chtest.ScalarContext[uint64](ctx, t, targetNodes[1], "SELECT sum(id) FROM events"); n != 33 {
 			t.Fatal("scratch group does not replicate")
 		}
-		if n := chtest.Scalar[uint64](t, targetNodes[2], "SELECT count() FROM events"); n != 0 {
+		if n := chtest.ScalarContext[uint64](ctx, t, targetNodes[2], "SELECT count() FROM events"); n != 0 {
 			t.Fatal("scratch data crossed shards")
 		}
 		checkSourceRows()
@@ -269,7 +272,10 @@ func TestIndependentSchemaReplicatedDatabase(t *testing.T) {
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
 	attempts := 0
 	drift := false
-	scratch := func(context.Context) (*sql.DB, func() error, error) {
+	scratch := func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
 		attempts++
 		if drift {
 			// Identical final catalog, but a changed source DDL log. This
@@ -277,7 +283,7 @@ func TestIndependentSchemaReplicatedDatabase(t *testing.T) {
 			exec("CREATE TABLE transient (id UInt64) ENGINE = MergeTree ORDER BY id")
 			exec("DROP TABLE transient SYNC")
 		}
-		return chtest.Database(t, env), func() error { return nil }, nil
+		return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 	}
 	newEngine := func(project fstest.MapFS, args string) *Engine {
 		t.Helper()

@@ -173,9 +173,12 @@ func TestIndependentSchemaReplicatedCluster(t *testing.T) {
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
 	topology := WithTopology(Topology{Cluster: "{cluster}", InsertQuorum: env.Replicas()})
 	attempts := 0
-	scratch := func(context.Context) (*sql.DB, func() error, error) {
+	scratch := func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
 		attempts++
-		return chtest.Database(t, env), func() error { return nil }, nil
+		return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 	}
 	newEngine := func(db *sql.DB, project fstest.MapFS, args string) *Engine {
 		t.Helper()
@@ -316,9 +319,12 @@ func TestIndependentSchemaShardedReplication(t *testing.T) {
 	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
 	topology := WithTopology(Topology{Cluster: "{cluster}", InsertQuorum: 2})
 	attempts := 0
-	scratch := func(context.Context) (*sql.DB, func() error, error) {
+	scratch := func(scratchCtx context.Context) (*sql.DB, func() error, error) {
+		if err := scratchCtx.Err(); err != nil {
+			return nil, nil, err
+		}
 		attempts++
-		return chtest.Database(t, env), func() error { return nil }, nil
+		return chtest.DatabaseContext(scratchCtx, t, env), func() error { return nil }, nil
 	}
 	newEngine := func(db *sql.DB, project fstest.MapFS) *Engine {
 		t.Helper()

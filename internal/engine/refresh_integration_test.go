@@ -58,7 +58,8 @@ func TestRefreshFromCatalog(t *testing.T) {
 	}
 	refresh := func(model, base fstest.MapFS) (*engine.Dump, error) {
 		t.Helper()
-		e := testEngine(t, env, chtest.Database(t, env), model, engine.WithVars(engine.Vars{"N": "300", "M": "300", "X": "400"}))
+		e := testEngine(t, env, chtest.DatabaseContext(ctx, t, env), model,
+			engine.WithVars(engine.Vars{"N": "300", "M": "300", "X": "400"}))
 		opts := []engine.RunOption{engine.Modules("m")}
 		if base != nil {
 			opts = append(opts, engine.BaseFS(base))
