@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"maps"
@@ -311,7 +312,7 @@ func TestIndependentSchemaReplicatedDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(repeated[0].Files[0].Content) != content || string(repeated[0].Lock.Marshal()) != string(d.Lock.Marshal()) {
+	if string(repeated[0].Files[0].Content) != content || !bytes.Equal(repeated[0].Lock.Marshal(), d.Lock.Marshal()) {
 		t.Fatal("Replicated database refresh changed on repeat")
 	}
 	remoteEnv := sourceEnv

@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"maps"
@@ -214,8 +215,8 @@ func TestIndependentSchemaReplicatedCluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(repeat[0].Lock.Marshal()) != string(d[0].Lock.Marshal()) ||
-		string(repeat[0].Files[0].Content) != string(d[0].Files[0].Content) {
+	if !bytes.Equal(repeat[0].Lock.Marshal(), d[0].Lock.Marshal()) ||
+		!bytes.Equal(repeat[0].Files[0].Content, d[0].Files[0].Content) {
 		t.Fatal("replicated schema changed on repeat")
 	}
 	for _, db := range []*sql.DB{a, ar} {
@@ -347,8 +348,8 @@ func TestIndependentSchemaShardedReplication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(repeated[0].Lock.Marshal()) != string(d[0].Lock.Marshal()) ||
-		string(repeated[0].Files[0].Content) != string(d[0].Files[0].Content) {
+	if !bytes.Equal(repeated[0].Lock.Marshal(), d[0].Lock.Marshal()) ||
+		!bytes.Equal(repeated[0].Files[0].Content, d[0].Files[0].Content) {
 		t.Fatal("sharded schema changed on repeat")
 	}
 	checkRows()

@@ -53,7 +53,7 @@ func TestRefreshFromCatalog(t *testing.T) {
 	ctx := t.Context()
 	const prefix = "CREATE TABLE IF NOT EXISTS t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = "
 	fsys := fstest.MapFS{
-		"m/schema/t.sql": file(prefix + "${N}"),
+		"m/schema/t.sql":                     file(prefix + "${N}"),
 		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
 	}
 	refresh := func(model, base fstest.MapFS) (*engine.Dump, error) {

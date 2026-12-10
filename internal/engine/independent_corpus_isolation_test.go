@@ -56,7 +56,8 @@ func assertCorpusIsolation(t *testing.T) {
 		t.Fatal("loopback interface missing")
 	}
 	// RFC 5737 documentation address; no real external service is probed.
-	conn, err := net.DialTimeout("tcp", "192.0.2.1:80", time.Second)
+	dialer := net.Dialer{Timeout: time.Second}
+	conn, err := dialer.DialContext(t.Context(), "tcp", "192.0.2.1:80")
 	if err == nil {
 		_ = conn.Close()
 		t.Fatal("unexpected external connectivity")

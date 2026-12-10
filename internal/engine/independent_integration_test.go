@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -129,11 +130,11 @@ func TestIndependentSchemaVerticalSlice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(repeated.Lock.Marshal()) != string(updated.Lock.Marshal()) || len(repeated.Files) != len(updated.Files) {
+	if !bytes.Equal(repeated.Lock.Marshal(), updated.Lock.Marshal()) || len(repeated.Files) != len(updated.Files) {
 		t.Fatal("repeat changed lock")
 	}
 	for i, f := range repeated.Files {
-		if f.Path != updated.Files[i].Path || string(f.Content) != string(updated.Files[i].Content) {
+		if f.Path != updated.Files[i].Path || !bytes.Equal(f.Content, updated.Files[i].Content) {
 			t.Fatal("repeat changed files")
 		}
 	}
@@ -247,7 +248,7 @@ func TestIndependentSchemaRestoreRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(repeated.Files[0].Content) != string(candidate.Files[0].Content) || string(repeated.Lock.Marshal()) != string(candidate.Lock.Marshal()) {
+	if !bytes.Equal(repeated.Files[0].Content, candidate.Files[0].Content) || string(repeated.Lock.Marshal()) != string(candidate.Lock.Marshal()) {
 		t.Fatal("creation-only declaration was unstable")
 	}
 	t.Log("missing creation-only setting refused; explicit model declaration restored successfully and remained stable")
@@ -283,7 +284,9 @@ func TestIndependentSchemaDictionary(t *testing.T) {
 		t.Fatal(err)
 	}
 	const table = "CREATE TABLE countries (id UInt64, name String) ENGINE = MergeTree ORDER BY id"
-	dict := "CREATE DICTIONARY dict_countries (id UInt64, name String) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' PASSWORD 'modhouse' DB '"+db+"' QUERY 'SELECT id, name FROM `"+db+"`.countries')) LIFETIME(0) LAYOUT(FLAT())"
+	dict := "CREATE DICTIONARY dict_countries (id UInt64, name String) PRIMARY KEY id " +
+		"SOURCE(CLICKHOUSE(USER 'default' PASSWORD 'modhouse' DB '" + db + "' QUERY 'SELECT id, name FROM `" + db + "`.countries')) " +
+		"LIFETIME(0) LAYOUT(FLAT())"
 	for _, q := range []string{table, dict} {
 		if _, err := a.ExecContext(ctx, q); err != nil {
 			t.Fatal("fixture creation failed")
@@ -330,7 +333,7 @@ func TestIndependentSchemaDictionary(t *testing.T) {
 		t.Fatal(err)
 	}
 	e = newEngine(prior)
-	if d, values, err := e.independentSchema(ctx, Vars{"DICT_USER": "default"}); d != nil || values != nil || err == nil {
+	if candidate, next, err := e.independentSchema(ctx, Vars{"DICT_USER": "default"}); candidate != nil || next != nil || err == nil {
 		t.Fatal("missing credential accepted")
 	}
 	d, values, err = e.independentSchema(ctx, Vars{"DICT_USER": "default", "DICT_PASSWORD": "modhouse"})
@@ -368,7 +371,7 @@ func TestIndependentSchemaDictionary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(repeated.Lock.Marshal()) != string(d.Lock.Marshal()) {
+	if !bytes.Equal(repeated.Lock.Marshal(), d.Lock.Marshal()) {
 		t.Fatal("dictionary lock changed on repeat")
 	}
 	b := chtest.Database(t, env)
@@ -476,7 +479,7 @@ func TestIndependentSchemaViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(repeated.Lock.Marshal()) != string(d.Lock.Marshal()) {
+	if !bytes.Equal(repeated.Lock.Marshal(), d.Lock.Marshal()) {
 		t.Fatal("repeat changed graph lock")
 	}
 	b := chtest.Database(t, env)
@@ -564,7 +567,7 @@ func TestIndependentSchemaRefreshableEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(repeated.Lock.Marshal()) != string(d.Lock.Marshal()) {
+	if !bytes.Equal(repeated.Lock.Marshal(), d.Lock.Marshal()) {
 		t.Fatal("repeat changed RMV lock")
 	}
 	for _, f := range repeated.Files {
@@ -649,7 +652,7 @@ func TestIndependentSchemaModules(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, d := range repeated {
-		if string(d.Lock.Marshal()) != string(dumps[i].Lock.Marshal()) {
+		if !bytes.Equal(d.Lock.Marshal(), dumps[i].Lock.Marshal()) {
 			t.Fatal("module lock changed on repeat")
 		}
 	}
@@ -893,7 +896,7 @@ func TestIndependentSchemaExternalJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(repeated[0].Lock.Marshal()) != string(dumps[0].Lock.Marshal()) {
+	if !bytes.Equal(repeated[0].Lock.Marshal(), dumps[0].Lock.Marshal()) {
 		t.Fatal("repeat changed scoped lock")
 	}
 	b := chtest.Database(t, env)
@@ -996,12 +999,12 @@ func TestIndependentSchemaKafkaConsumer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(repeated[0].Lock.Marshal()) != string(d.Lock.Marshal()) {
+	if !bytes.Equal(repeated[0].Lock.Marshal(), d.Lock.Marshal()) {
 		t.Fatal("Kafka graph lock changed on repeat")
 	}
 	exec("CREATE MATERIALIZED VIEW duplicate_consumer TO events AS SELECT id FROM queue")
 	before := attempts
-	dumps, values, err = e.independentSchemas(ctx, vars, scope)
+	dumps, _, err = e.independentSchemas(ctx, vars, scope)
 	if err != nil || len(dumps) != 1 || len(dumps[0].Files) != 5 || attempts != before+1 {
 		t.Fatalf("expected multiple consumers to restore structurally, got %v", err)
 	}
@@ -1092,7 +1095,7 @@ func TestIndependentSchemaKafkaProducer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(repeated[0].Lock.Marshal()) != string(d.Lock.Marshal()) {
+	if !bytes.Equal(repeated[0].Lock.Marshal(), d.Lock.Marshal()) {
 		t.Fatal("Kafka producer graph lock changed on repeat")
 	}
 	// Structural generation must not run any model-data insertion probe,
@@ -1111,7 +1114,7 @@ func TestIndependentSchemaKafkaProducer(t *testing.T) {
 	// A mixed endpoint is a behavioral policy, not a structural restriction.
 	exec("CREATE MATERIALIZED VIEW consume_outbox TO safe_events AS SELECT id FROM outbox")
 	before := len(databases)
-	dumps, values, err = e.independentSchemas(ctx, vars, scope)
+	dumps, _, err = e.independentSchemas(ctx, vars, scope)
 	if err != nil || len(dumps) != 1 || len(dumps[0].Files) != 7 || len(databases) != before+1 {
 		t.Fatalf("expected mixed endpoint to restore structurally, got %v", err)
 	}
@@ -1178,7 +1181,7 @@ func TestIndependentSchemaHomogeneousCluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(repeated[0].Lock.Marshal()) != string(dumps[0].Lock.Marshal()) {
+	if !bytes.Equal(repeated[0].Lock.Marshal(), dumps[0].Lock.Marshal()) {
 		t.Fatal("repeat changed cluster lock")
 	}
 	if n := chtest.Scalar[uint64](t, remote, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'events'"); n != 1 {
@@ -1259,11 +1262,11 @@ func TestIndependentSchemaLocalStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(repeated.Lock.Marshal()) != string(d.Lock.Marshal()) {
+	if !bytes.Equal(repeated.Lock.Marshal(), d.Lock.Marshal()) {
 		t.Fatal("local storage lock changed on repeat")
 	}
 	for i, f := range d.Files {
-		if f.Path != repeated.Files[i].Path || string(f.Content) != string(repeated.Files[i].Content) {
+		if f.Path != repeated.Files[i].Path || !bytes.Equal(f.Content, repeated.Files[i].Content) {
 			t.Fatalf("local storage file changed on repeat: %s", f.Path)
 		}
 	}
@@ -1333,11 +1336,11 @@ func TestIndependentSchemaSummingAndCollapsing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(repeated.Files) != len(d.Files) || string(repeated.Lock.Marshal()) != string(d.Lock.Marshal()) {
+	if len(repeated.Files) != len(d.Files) || !bytes.Equal(repeated.Lock.Marshal(), d.Lock.Marshal()) {
 		t.Fatal("lock changed on repeat")
 	}
 	for i, f := range d.Files {
-		if f.Path != repeated.Files[i].Path || string(f.Content) != string(repeated.Files[i].Content) {
+		if f.Path != repeated.Files[i].Path || !bytes.Equal(f.Content, repeated.Files[i].Content) {
 			t.Fatalf("file changed on repeat: %s", f.Path)
 		}
 	}
@@ -1403,11 +1406,11 @@ func TestIndependentSchemaImplicitMV(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(repeated.Files) != len(d.Files) || string(repeated.Lock.Marshal()) != string(d.Lock.Marshal()) {
+	if len(repeated.Files) != len(d.Files) || !bytes.Equal(repeated.Lock.Marshal(), d.Lock.Marshal()) {
 		t.Fatal("implicit MV lock changed on repeat")
 	}
 	for i, f := range d.Files {
-		if f.Path != repeated.Files[i].Path || string(f.Content) != string(repeated.Files[i].Content) {
+		if f.Path != repeated.Files[i].Path || !bytes.Equal(f.Content, repeated.Files[i].Content) {
 			t.Fatalf("implicit MV file changed: %s", f.Path)
 		}
 	}
@@ -1479,11 +1482,11 @@ func TestIndependentSchemaGeneratedDatabaseBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(repeated) != 1 || string(repeated[0].Lock.Marshal()) != string(d[0].Lock.Marshal()) {
+	if len(repeated) != 1 || !bytes.Equal(repeated[0].Lock.Marshal(), d[0].Lock.Marshal()) {
 		t.Fatal("generated database parameter lock changed")
 	}
 	for i, f := range d[0].Files {
-		if f.Path != repeated[0].Files[i].Path || string(f.Content) != string(repeated[0].Files[i].Content) {
+		if f.Path != repeated[0].Files[i].Path || !bytes.Equal(f.Content, repeated[0].Files[i].Content) {
 			t.Fatalf("generated database parameter file changed: %s", f.Path)
 		}
 	}
@@ -1573,7 +1576,7 @@ func TestIndependentSchemaGroupedKafka(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !maps.Equal(vars, values) || string(repeated.Lock.Marshal()) != string(d.Lock.Marshal()) {
+	if !maps.Equal(vars, values) || !bytes.Equal(repeated.Lock.Marshal(), d.Lock.Marshal()) {
 		t.Fatal("repeat changed grouped variables or lock")
 	}
 }
@@ -1665,11 +1668,11 @@ func TestNativeCatalogPipeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(again) != 1 || string(again[0].Lock.Marshal()) != string(dumps[0].Lock.Marshal()) {
+	if len(again) != 1 || !bytes.Equal(again[0].Lock.Marshal(), dumps[0].Lock.Marshal()) {
 		t.Fatal("repeated native refresh changed the lock")
 	}
 	for _, f := range again[0].Files {
-		if !f.Verbatim || string(f.Content) != string(current["m/schema/"+f.Path].Data) {
+		if !f.Verbatim || !bytes.Equal(f.Content, current["m/schema/"+f.Path].Data) {
 			t.Fatalf("repeated native refresh changed %s", f.Path)
 		}
 	}

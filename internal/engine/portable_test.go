@@ -72,7 +72,7 @@ func TestParameterizationKafkaRoles(t *testing.T) {
 func TestGroupedPrefixes(t *testing.T) {
 	for _, tc := range []struct {
 		values []string
-		want string
+		want   string
 	}{
 		{[]string{"prod.orders", "prod.payments", "prod.orders"}, "prod."},
 		{[]string{"reporting", "reporting"}, ""},
@@ -170,9 +170,10 @@ func TestParameterizationDictionaryRoles(t *testing.T) {
 					t.Fatal("same source role did not share a variable")
 				}
 				if place.Address == "source.host" {
-					if firstName == "" {
+					switch firstName {
+					case "":
 						firstName = v.Name
-					} else if firstName == v.Name {
+					case v.Name:
 						t.Fatal("different source families merged")
 					}
 				}

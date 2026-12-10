@@ -123,10 +123,10 @@ type parameterKey struct {
 // groupedAllocator is a first-generation planning primitive. It does not
 // infer relationships from hidden values or rewrite existing bindings.
 type groupedAllocator struct {
-	names *PortableDump
-	groups map[parameterKey]string
+	names    *PortableDump
+	groups   map[parameterKey]string
 	prefixes map[parameterKey]string
-	prior map[parameterKey]map[string]bool
+	prior    map[parameterKey]map[string]bool
 }
 
 // remember indexes only simple authored bindings whose current expansion
@@ -145,17 +145,17 @@ func (a *groupedAllocator) remember(scope string, place ddl.PortablePlace, expre
 		return
 	}
 	key := parameterKey{scope: scope, role: place.Role, value: value}
-	start := "'"+ph[0].Text()
-	if expression == start+"'" && place.Value == value {
+	start := "'" + ph[0].Text()
+	switch {
+	case expression == start+"'" && place.Value == value:
 		// whole-value binding
-	} else if place.Prefix &&
-		strings.HasPrefix(expression, start) && strings.HasSuffix(expression, "'") {
+	case place.Prefix && strings.HasPrefix(expression, start) && strings.HasSuffix(expression, "'"):
 		suffix := strings.TrimSuffix(strings.TrimPrefix(expression, start), "'")
 		if !identifier(value) || !identifier(suffix) || !strings.ContainsAny(value[len(value)-1:], "._-") || value+suffix != place.Value {
 			return
 		}
 		key.role += "_PREFIX"
-	} else {
+	default:
 		return
 	}
 	if a.prior == nil {
