@@ -21,6 +21,12 @@ type independentScope struct {
 	owners          map[string]string
 	exclude         []string
 	isolatedStreams bool
+	// structuralOnly is a research mode for trusted, disposable standalone
+	// fixtures. It omits behavioral probes and the independent engine
+	// allowlist, not binding, restoration, catalog or reverse-order proof.
+	// The caller owns the external-resource isolation boundary; do not
+	// expose this mode to production-connected scratch databases.
+	structuralOnly bool
 }
 
 // independentSchemas is the internal vertical slice of catalog-driven
@@ -45,6 +51,9 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	}
 	if e.opts.scratch == nil {
 		return nil, nil, ErrNoScratch
+	}
+	if scope.structuralOnly && e.opts.topology.IsCluster() {
+		return nil, nil, fmt.Errorf("independent schema: structural-only experiment requires standalone topology")
 	}
 	replicatedDB := e.opts.topology.Replicated
 	if replicatedDB && (!e.opts.topology.IsCluster() || e.opts.topology.StateEngine != "" || e.opts.dump.ReplicatedArgs != ddl.OmitReplicatedArgs) {
@@ -147,10 +156,22 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	}
 	hasViews := false
 	for _, table := range facts.tables {
-		if DefaultStateTables().Has(table.Name) || !independentEngine(table.Engine) {
+		if DefaultStateTables().Has(table.Name) || (!scope.structuralOnly && !independentEngine(table.Engine)) {
 			return nil, nil, fmt.Errorf("independent schema: unsupported source object %s", table.Name)
 		}
 		o := facts.graph.Objects[table.Name]
+		if scope.structuralOnly {
+			// Standalone catalog equality does not prove physical replica
+			// identity. Keep those cases on the existing topology path.
+			for _, engine := range []string{table.Engine, sqlfile.ScanRefs(o.Create).Engine} {
+				if strings.HasPrefix(engine, "Replicated") || strings.HasPrefix(engine, "Shared") || engine == "KeeperMap" {
+					return nil, nil, fmt.Errorf("independent schema: %s: structural-only experiment cannot prove shared storage identity", table.Name)
+				}
+			}
+			if table.Engine == "Kafka" && !scope.isolatedStreams {
+				return nil, nil, fmt.Errorf("independent schema: %s: isolated stream proof required", table.Name)
+			}
+		}
 		if table.Engine == "ReplicatedMergeTree" && !replicatedDB && (cluster == "" || e.opts.dump.ReplicatedArgs != independentKeeperArgs) {
 			return nil, nil, fmt.Errorf("independent schema: %s: explicit safe Keeper template and cluster required", table.Name)
 		}
@@ -160,7 +181,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		switch table.Engine {
 		case "View", "MaterializedView":
 			hasViews = true
-			if len(o.Params) != 0 {
+			if !scope.structuralOnly && len(o.Params) != 0 {
 				return nil, nil, fmt.Errorf("independent schema: %s: parameterized views are unsupported", table.Name)
 			}
 			if o.IsRMV() {
@@ -173,7 +194,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 			}
 		}
 	}
-	if hasViews {
+	if hasViews && !scope.structuralOnly {
 		if err := independentViewScope(facts.graph, facts.tables, scope.isolatedStreams); err != nil {
 			return nil, nil, err
 		}
@@ -210,7 +231,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		return nil, nil, fmt.Errorf("independent schema: source contains objects outside module scope")
 	}
 
-	if err := src.proveIndependent(ctx, p, dumps, facts, selected, excluded, hasViews); err != nil {
+	if err := src.proveIndependent(ctx, p, dumps, facts, selected, excluded, hasViews && !scope.structuralOnly); err != nil {
 		return nil, nil, err
 	}
 	return dumps, values, nil
@@ -762,7 +783,7 @@ func independentBindingDefinition(src, dbVar string, values Vars, cluster ...str
 	if ok && c.Kind == sqlfile.MaterializedView {
 		engine = "MaterializedView"
 	}
-	if !ok || (c.Kind != sqlfile.Table && c.Kind != sqlfile.Dictionary && c.Kind != sqlfile.View && c.Kind != sqlfile.MaterializedView) || !independentEngine(engine) {
+	if !ok || (c.Kind != sqlfile.Table && c.Kind != sqlfile.Dictionary && c.Kind != sqlfile.View && c.Kind != sqlfile.MaterializedView) {
 		return independentDefinition{}, fmt.Errorf("unsupported definition")
 	}
 	if c.OnCluster {
