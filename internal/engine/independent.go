@@ -9,6 +9,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -175,18 +176,42 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	dumps := make([]*Dump, 0, len(p.Modules))
 	seen := make(map[string]bool)
 	for _, m := range p.Modules {
-		d, err := src.dump(ctx, p, facts, m.Name, runOptions{}, nil)
+		// Preserve allocation order from the former path-sorted dump pass.
+		moduleFacts := *facts
+		moduleFacts.tables = slices.Clone(facts.tables)
+		files := schemaObjects(m)
+		filePath := func(t ddl.Table) string {
+			if f := files[t.Name]; f != nil {
+				return m.SchemaPath(f)
+			}
+			return t.Name + ".sql"
+		}
+		slices.SortStableFunc(moduleFacts.tables, func(a, b ddl.Table) int {
+			return strings.Compare(filePath(a), filePath(b))
+		})
+		var portable PortableDump
+		emit := func(t ddl.Table, canonical string, f *DumpFile, entry *project.LockObject) error {
+			if seen[t.Name] || facts.owners[t.Name] != m.Name {
+				return fmt.Errorf("independent schema: %s: inconsistent object ownership", t.Name)
+			}
+			cluster := src.dumpCluster(m, t.Name, f.Kind, t.Engine)
+			content, err := src.serverFile(ctx, facts, t.Name, facts.graph.Objects[t.Name].Create, cluster, nil)
+			if err != nil {
+				return err
+			}
+			f.Content, entry.DDL = []byte(content), ddl.LockDDL(canonical)
+			if err := independentReconcileObject(f, entry, facts, prior, &allocator, &portable, values, dbVar, replicatedDB); err != nil {
+				return err
+			}
+			seen[t.Name] = true
+			return nil
+		}
+		d, err := src.dump(ctx, p, &moduleFacts, m.Name, runOptions{}, emit)
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, f := range d.Files {
-			if seen[f.Object] || facts.owners[f.Object] != m.Name {
-				return nil, nil, fmt.Errorf("independent schema: %s: inconsistent object ownership", f.Object)
-			}
-			seen[f.Object] = true
-		}
-		if err := independentReconcileDump(d, facts, prior, &allocator, values, dbVar, replicatedDB); err != nil {
-			return nil, nil, err
+		if len(portable.Variables) != 0 {
+			d.Portable = &portable
 		}
 		dumps = append(dumps, d)
 	}
@@ -431,114 +456,109 @@ func independentDiff(ctx context.Context, source, target *Engine, excluded map[s
 	return diffFrom(ctx, source.db, target.db, current)
 }
 
-// independentReconcileDump applies model-owned bindings and creation facts to
-// one staged module. Allocation state is shared by the whole project.
-func independentReconcileDump(d *Dump, facts *dumpFacts, prior map[string]independentDefinition, allocator *PortableDump, values Vars, dbVar string, replicatedDB bool) error {
-	for i, f := range d.Files {
-		content := string(f.Content)
-		entry := d.Lock.Objects[f.Object]
-		engine := facts.graph.Objects[f.Object].Engine
-		old, exists := prior[f.Object]
-		if exists && old.engine != engine && old.authored() {
-			return fmt.Errorf("independent schema: %s: incompatible engine", f.Object)
-		}
-		if old.refreshEmpty && !facts.graph.Objects[f.Object].IsRMV() {
-			return fmt.Errorf("independent schema: %s: authored EMPTY no longer applies", f.Object)
-		}
-		if old.refreshEmpty {
-			content = sqlfile.WithEmpty(content)
-		}
-		// Only known CREATE-only facts are accepted; never carry arbitrary
-		// disappeared settings forward from stale schema files.
-		if len(old.creationSettings) != 0 {
-			if len(sqlfile.Statements(content)) != 1 {
-				return fmt.Errorf("independent schema: %s: invalid generated definition", f.Object)
-			}
-			content = restoreCreationSettings(content, old.creationSettings)
-		}
-		if old.query != "" && old.query != independentDictionaryQuery(content) {
-			return fmt.Errorf("independent schema: %s: database-qualified dictionary query changed; explicitly update the model", f.Object)
-		}
-		found := ddl.PortableOf(f.Object, engine, content, dbVar)
-		if found.Unclassified || len(found.Dependencies) != 0 {
-			return fmt.Errorf("independent schema: %s: unsupported resource", f.Object)
-		}
-		bindings := maps.Clone(old.bindings)
-		if bindings == nil {
-			bindings = make(map[string]string)
-		}
-		if engine == "Dictionary" {
-			sts := sqlfile.Statements(content)
-			if len(sts) != 1 || sqlfile.SourceType(sts[0]) != "CLICKHOUSE" || dbVar == "" {
-				return fmt.Errorf("independent schema: %s: only ClickHouse dictionaries with database_var are supported", f.Object)
-			}
-			// This slice supports the masked PASSWORD slot only, not arbitrary
-			// hidden arguments or credential-bearing URLs. Never export a visible
-			// password, even if the server was configured to display secrets.
-			password, ok := sqlfile.DefinitionPlaces(sts[0])["source.password"]
-			if ok {
-				if content[password.Off:password.End] != "'[HIDDEN]'" {
-					return fmt.Errorf("independent schema: %s: visible dictionary password refused", f.Object)
-				}
-				expression := bindings["source.password"]
-				ph := envsub.Scan(expression)
-				if len(ph) != 1 || expression != "'"+ph[0].Text()+"'" || values[ph[0].Name] == "" {
-					return fmt.Errorf("independent schema: %s: declare source.password as a single variable and supply its value", f.Object)
-				}
-				if d.Portable == nil {
-					d.Portable = &PortableDump{}
-				}
-				d.Portable.Variables = append(d.Portable.Variables, Variable{
-					Name: ph[0].Name, Object: f.Object, Place: "source.password", Required: true,
-				})
-			}
-		}
-		for _, place := range found.Places {
-			if place.Required {
-				if engine != "Dictionary" || place.Address != "source.password" || bindings[place.Address] == "" {
-					return fmt.Errorf("independent schema: %s: unsupported hidden value or URL", f.Object)
-				}
-				continue
-			}
-			if !exists {
-				v := allocator.allocate(f.Object, place)
-				values[v.Name] = v.Value
-				bindings[v.Place] = v.expression()
-			}
-		}
-		content, bindErr := ddl.Bind(content, bindings, false)
-		if bindErr != nil {
-			return fmt.Errorf("independent schema: %s: missing address %s", f.Object, bindErr.Address)
-		}
-		entry.DDL, bindErr = ddl.Bind(entry.DDL, bindings, true)
-		if bindErr != nil {
-			return fmt.Errorf("independent schema: %s: missing lock address %s", f.Object, bindErr.Address)
-		}
-		if old.generatedDBDDL != "" && old.generatedDBDDL != content {
-			return fmt.Errorf("independent schema: %s: generated database binding not reproduced; explicitly update the model", f.Object)
-		}
-		if hiddenLiteral(content) {
-			return fmt.Errorf("independent schema: %s: unresolved hidden value", f.Object)
-		}
-		// The sole permitted masked lock field is a declared dictionary password.
-		lockForCheck := entry.DDL
-		if engine == "Dictionary" && bindings["source.password"] != "" {
-			lockForCheck, bindErr = ddl.Bind(lockForCheck, map[string]string{"source.password": "'redacted'"}, false)
-			if bindErr != nil {
-				return fmt.Errorf("independent schema: %s: missing password lock address", f.Object)
-			}
-		}
-		if hiddenLiteral(lockForCheck) {
-			return fmt.Errorf("independent schema: %s: unsupported masked lock field", f.Object)
-		}
-		if engine == "ReplicatedMergeTree" {
-			if err := independentKeeperFile(content, replicatedDB); err != nil {
-				return fmt.Errorf("independent schema: %s: %w", f.Object, err)
-			}
-		}
-		d.Files[i].Content = []byte(content)
-		d.Lock.Objects[f.Object] = entry
+// independentReconcileObject applies model-owned bindings and creation facts
+// before the catalog traversal publishes an object into the candidate.
+func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *dumpFacts,
+	prior map[string]independentDefinition, allocator, portable *PortableDump, values Vars, dbVar string, replicatedDB bool,
+) error {
+	content := string(f.Content)
+	engine := facts.graph.Objects[f.Object].Engine
+	old, exists := prior[f.Object]
+	if exists && old.engine != engine && old.authored() {
+		return fmt.Errorf("independent schema: %s: incompatible engine", f.Object)
 	}
+	if old.refreshEmpty && !facts.graph.Objects[f.Object].IsRMV() {
+		return fmt.Errorf("independent schema: %s: authored EMPTY no longer applies", f.Object)
+	}
+	if old.refreshEmpty {
+		content = sqlfile.WithEmpty(content)
+	}
+	// Only known CREATE-only facts are accepted; never carry arbitrary
+	// disappeared settings forward from stale schema files.
+	if len(old.creationSettings) != 0 {
+		if len(sqlfile.Statements(content)) != 1 {
+			return fmt.Errorf("independent schema: %s: invalid generated definition", f.Object)
+		}
+		content = restoreCreationSettings(content, old.creationSettings)
+	}
+	if old.query != "" && old.query != independentDictionaryQuery(content) {
+		return fmt.Errorf("independent schema: %s: database-qualified dictionary query changed; explicitly update the model", f.Object)
+	}
+	found := ddl.PortableOf(f.Object, engine, content, dbVar)
+	if found.Unclassified || len(found.Dependencies) != 0 {
+		return fmt.Errorf("independent schema: %s: unsupported resource", f.Object)
+	}
+	bindings := maps.Clone(old.bindings)
+	if bindings == nil {
+		bindings = make(map[string]string)
+	}
+	if engine == "Dictionary" {
+		sts := sqlfile.Statements(content)
+		if len(sts) != 1 || sqlfile.SourceType(sts[0]) != "CLICKHOUSE" || dbVar == "" {
+			return fmt.Errorf("independent schema: %s: only ClickHouse dictionaries with database_var are supported", f.Object)
+		}
+		// This slice supports the masked PASSWORD slot only, not arbitrary
+		// hidden arguments or credential-bearing URLs. Never export a visible
+		// password, even if the server was configured to display secrets.
+		password, ok := sqlfile.DefinitionPlaces(sts[0])["source.password"]
+		if ok {
+			if content[password.Off:password.End] != "'[HIDDEN]'" {
+				return fmt.Errorf("independent schema: %s: visible dictionary password refused", f.Object)
+			}
+			expression := bindings["source.password"]
+			ph := envsub.Scan(expression)
+			if len(ph) != 1 || expression != "'"+ph[0].Text()+"'" || values[ph[0].Name] == "" {
+				return fmt.Errorf("independent schema: %s: declare source.password as a single variable and supply its value", f.Object)
+			}
+			portable.Variables = append(portable.Variables, Variable{
+				Name: ph[0].Name, Object: f.Object, Place: "source.password", Required: true,
+			})
+		}
+	}
+	for _, place := range found.Places {
+		if place.Required {
+			if engine != "Dictionary" || place.Address != "source.password" || bindings[place.Address] == "" {
+				return fmt.Errorf("independent schema: %s: unsupported hidden value or URL", f.Object)
+			}
+			continue
+		}
+		if !exists {
+			v := allocator.allocate(f.Object, place)
+			values[v.Name] = v.Value
+			bindings[v.Place] = v.expression()
+		}
+	}
+	content, bindErr := ddl.Bind(content, bindings, false)
+	if bindErr != nil {
+		return fmt.Errorf("independent schema: %s: missing address %s", f.Object, bindErr.Address)
+	}
+	entry.DDL, bindErr = ddl.Bind(entry.DDL, bindings, true)
+	if bindErr != nil {
+		return fmt.Errorf("independent schema: %s: missing lock address %s", f.Object, bindErr.Address)
+	}
+	if old.generatedDBDDL != "" && old.generatedDBDDL != content {
+		return fmt.Errorf("independent schema: %s: generated database binding not reproduced; explicitly update the model", f.Object)
+	}
+	if hiddenLiteral(content) {
+		return fmt.Errorf("independent schema: %s: unresolved hidden value", f.Object)
+	}
+	// The sole permitted masked lock field is a declared dictionary password.
+	lockForCheck := entry.DDL
+	if engine == "Dictionary" && bindings["source.password"] != "" {
+		lockForCheck, bindErr = ddl.Bind(lockForCheck, map[string]string{"source.password": "'redacted'"}, false)
+		if bindErr != nil {
+			return fmt.Errorf("independent schema: %s: missing password lock address", f.Object)
+		}
+	}
+	if hiddenLiteral(lockForCheck) {
+		return fmt.Errorf("independent schema: %s: unsupported masked lock field", f.Object)
+	}
+	if engine == "ReplicatedMergeTree" {
+		if err := independentKeeperFile(content, replicatedDB); err != nil {
+			return fmt.Errorf("independent schema: %s: %w", f.Object, err)
+		}
+	}
+	f.Content = []byte(content)
 
 	return nil
 }

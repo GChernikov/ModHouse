@@ -1,2 +1,2 @@
 standalone-corpus
-catalog-generator-without-provenance-dependency
+single-pass-independent-object-emission
