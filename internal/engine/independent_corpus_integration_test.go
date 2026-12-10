@@ -72,6 +72,14 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 				}
 			}
 			t.Logf("CORPUS_ENGINE_INVENTORY project=%s admitted=%d refused=%d", s.name, len(tables)-unsupported, unsupported)
+			// Compare the same source and scope with the existing concrete
+			// schema path. Only the independent path attempts portability.
+			concreteCorpusRoundtrip(t, env, a, s.name, "", len(tables))
+			if s.module != "" {
+				// Explicit existing corpus policy is a separate experiment.
+				// Do not count it as automatic dependency discovery.
+				concreteCorpusRoundtrip(t, env, a, s.name, s.module, len(tables))
+			}
 			fsys := fstest.MapFS{"c/module.yaml": file("")}
 			attempts := 0
 			newEngine := func(project fstest.MapFS) *engine.Engine {
@@ -126,4 +134,67 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 			t.Logf("CORPUS_ADMITTED project=%s objects=%d scratch_attempts=%d stable=true", s.name, len(tables), attempts)
 		})
 	}
+}
+
+// concreteCorpusRoundtrip is deliberately test-only: it compares the existing
+// concrete dump/install path with independent admission, not a new production
+// algorithm. Run only on the pinned disposable corpus fixtures. The test's
+// known fixture credentials are supplied separately and never called verified
+// secrets. No generic safety claim about unknown engines or remote scratch.
+func concreteCorpusRoundtrip(t *testing.T, env chtest.Env, a *sql.DB, name, policy string, count int) {
+	t.Helper()
+	ctx := t.Context()
+	fsys := fstest.MapFS{"c/module.yaml": file(policy)}
+	opts := []engine.Option{engine.WithRuleLevel("idempotent_ddl", engine.LevelDisabled)}
+	refuse := func(stage string, err error) {
+		t.Logf("CONCRETE_REFUSED project=%s explicit_policy=%t stage=%s reason=%v", name, policy != "", stage, err)
+	}
+	source := testEngine(t, env, a, fsys, opts...)
+	d, err := source.Dump(ctx, "c")
+	if err != nil {
+		refuse("dump", err)
+		return
+	}
+	if len(d.Files) != count || len(d.Lock.Objects) != count {
+		t.Fatalf("concrete dump omitted objects: %d files, %d lock entries, want %d", len(d.Files), len(d.Lock.Objects), count)
+	}
+	repeated, err := source.Dump(ctx, "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repeated.Files) != len(d.Files) || !bytes.Equal(d.Lock.Marshal(), repeated.Lock.Marshal()) {
+		t.Fatal("concrete dump unstable")
+	}
+	masked := 0
+	for i, f := range d.Files {
+		if f.Path != repeated.Files[i].Path || !bytes.Equal(f.Content, repeated.Files[i].Content) {
+			t.Fatalf("concrete dump changed %s", f.Path)
+		}
+		if strings.Contains(string(f.Content), "[HIDDEN]") {
+			masked++
+		}
+	}
+	// Existing fixture-only helper used by native corpus tests. Supplying a
+	// known password is not recovering it from the catalog.
+	restorePasswords(d)
+	b := chtest.Database(t, env)
+	target := testEngine(t, env, b, withDump(fsys, d), opts...)
+	if _, err := target.Install(ctx); err != nil {
+		refuse("install", err)
+		return
+	}
+	if err := target.CheckSchemaLock(ctx); err != nil {
+		refuse("target-lock", err)
+		return
+	}
+	report, err := engine.Diff(ctx, a, b)
+	if err != nil {
+		refuse("diff", err)
+		return
+	}
+	if !report.OK() {
+		t.Logf("CONCRETE_REFUSED project=%s explicit_policy=%t stage=diff only_source=%v only_target=%v different=%d fires=%d", name, policy != "", report.OnlySource, report.OnlyTarget, len(report.Different), len(report.Fires))
+		return
+	}
+	t.Logf("CONCRETE_MATCH project=%s explicit_policy=%t objects=%d matching=%d masked_objects=%d unverified=%d stable=true", name, policy != "", count, report.Matching, masked, len(report.Unverified))
 }
