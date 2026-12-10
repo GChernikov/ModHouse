@@ -35,7 +35,7 @@ type independentScope struct {
 // artifacts only, after restore and reverse-order proof; it does not publish.
 // Exact exclusions are allowed only for isolated, undeclared MergeTree tables.
 // Cluster mode supports homogeneous Atomic MergeTree and explicitly templated
-// one-shard ReplicatedMergeTree schemas.
+// ReplicatedMergeTree schemas with one replication group per configured shard.
 // Unsupported object kinds, engines, credentials and scopes are refused.
 func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope independentScope) ([]*Dump, Vars, error) {
 	owners, exclude := scope.owners, scope.exclude
@@ -228,7 +228,7 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 		}
 	}
 	var hosts map[string]bool
-	var sourceGroups map[string]independentKeeperIdentity
+	var sourceGroups map[independentKeeperGroup]independentKeeperIdentity
 	var before func(*Engine) error
 	if e.opts.topology.IsCluster() {
 		hosts, err = e.independentClusterCatalog(ctx, snapshot, false)
