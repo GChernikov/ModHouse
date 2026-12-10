@@ -1469,13 +1469,20 @@ func TestIndependentSchemaGroupedKafka(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Vars{"KAFKA_BROKERS": "127.0.0.1:1", "KAFKA_BROKERS_2": "127.0.0.1:2", "KAFKA_TOPIC": "prod.orders", "KAFKA_TOPIC_2": "prod.payments", "KAFKA_GROUP": "reporting"}
+	want := Vars{"KAFKA_BROKERS": "127.0.0.1:1", "KAFKA_BROKERS_2": "127.0.0.1:2", "KAFKA_TOPIC_PREFIX": "prod.", "KAFKA_GROUP": "reporting"}
 	if !maps.Equal(vars, want) || len(d.Files) != 3 {
-		t.Fatal("expected five whole-value variables for nine parameterizable places")
+		t.Fatal("expected four variables for nine parameterizable places")
 	}
 	for _, f := range d.Files {
 		if !strings.Contains(string(f.Content), "${KAFKA_GROUP}") {
 			t.Fatal("consumer group was not shared")
+		}
+		suffix := "orders"
+		if f.Object == "b" {
+			suffix = "payments"
+		}
+		if !strings.Contains(string(f.Content), "${KAFKA_TOPIC_PREFIX}"+suffix) {
+			t.Fatal("topic prefix was not shared")
 		}
 	}
 	p, err := e.Load()

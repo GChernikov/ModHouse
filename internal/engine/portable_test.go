@@ -2,6 +2,7 @@ package engine
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
@@ -67,6 +68,37 @@ func TestParameterizationKafkaRoles(t *testing.T) {
 		legacy := ddl.PortableOf("q", "Kafka", sql, "")
 		if len(legacy.Places) != 1 {
 			t.Fatalf("legacy dump behavior changed: %+v", legacy.Places)
+		}
+	}
+}
+
+func TestGroupedPrefixes(t *testing.T) {
+	for _, tc := range []struct {
+		values []string
+		want string
+	}{
+		{[]string{"prod.orders", "prod.payments", "prod.orders"}, "prod."},
+		{[]string{"reporting", "reporting"}, ""},
+		{[]string{"prod.", "prod.orders"}, ""},
+		{[]string{"prod.orders,prod.users", "prod.payments"}, ""},
+		{[]string{"orders", "payments"}, ""},
+	} {
+		a := groupedAllocator{names: &PortableDump{used: map[string]bool{}}}
+		var places []ddl.PortablePlace
+		for _, value := range tc.values {
+			places = append(places, ddl.PortablePlace{Role: "TOPIC", Value: value})
+		}
+		a.planPrefixes("Kafka", places)
+		for _, place := range places {
+			v, expression := a.binding("Kafka", "q", place)
+			if tc.want == "" {
+				if v.Value != place.Value || expression != v.expression() {
+					t.Fatal("unexpected prefix")
+				}
+			} else if v.Name != "KAFKA_TOPIC_PREFIX" || v.Value != tc.want ||
+				expression != "'${KAFKA_TOPIC_PREFIX}" + strings.TrimPrefix(place.Value, tc.want) + "'" {
+				t.Fatalf("unexpected prefix binding: %+v %s", v, expression)
+			}
 		}
 	}
 }

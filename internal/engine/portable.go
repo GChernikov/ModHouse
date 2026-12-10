@@ -108,6 +108,73 @@ type parameterKey struct {
 type groupedAllocator struct {
 	names *PortableDump
 	groups map[parameterKey]string
+	prefixes map[parameterKey]string
+}
+
+// planPrefixes examines only new, visible identifiers. A prefix is eligible
+// only when every distinct value in its semantic group shares a nonempty
+// delimiter-aligned prefix and has a nonempty suffix. Lists, URLs, and other
+// non-identifier values are intentionally excluded.
+func (a *groupedAllocator) planPrefixes(scope string, places []ddl.PortablePlace) {
+	roles := make(map[string]map[string]bool)
+	for _, p := range places {
+		if p.Required || scope != "Kafka" || (p.Role != "TOPIC" && p.Role != "GROUP") {
+			continue
+		}
+		if roles[p.Role] == nil {
+			roles[p.Role] = make(map[string]bool)
+		}
+		roles[p.Role][p.Value] = true
+	}
+	for role, values := range roles {
+		if len(values) < 2 {
+			continue
+		}
+		prefix := ""
+		first := true
+		for value := range values {
+			if value == "" || strings.Trim(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != "" {
+				prefix = ""
+				break
+			}
+			if first {
+				prefix, first = value, false
+				continue
+			}
+			n := 0
+			for n < len(prefix) && n < len(value) && prefix[n] == value[n] {
+				n++
+			}
+			prefix = prefix[:n]
+		}
+		pos := strings.LastIndexAny(prefix, "._-")
+		if pos <= 0 {
+			continue
+		}
+		prefix = prefix[:pos+1]
+		if values[prefix] {
+			continue
+		}
+		if a.prefixes == nil {
+			a.prefixes = make(map[parameterKey]string)
+		}
+		for value := range values {
+			a.prefixes[parameterKey{scope: scope, role: role, value: value}] = prefix
+		}
+	}
+}
+
+// binding returns the variable and its SQL expression. Prefixes use the same
+// whole-value allocator; the fixed suffix belongs to the expression, not Vars.
+func (a *groupedAllocator) binding(scope, object string, place ddl.PortablePlace) (Variable, string) {
+	suffix := ""
+	if prefix := a.prefixes[parameterKey{scope: scope, role: place.Role, value: place.Value}]; prefix != "" && !place.Required {
+		suffix = strings.TrimPrefix(place.Value, prefix)
+		place.Role += "_PREFIX"
+		place.Value = prefix
+	}
+	v := a.allocate(scope, object, place)
+	return v, "'${" + v.Name + "}" + suffix + "'"
 }
 
 func (a *groupedAllocator) allocate(scope, object string, place ddl.PortablePlace) Variable {

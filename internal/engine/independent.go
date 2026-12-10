@@ -173,6 +173,16 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 			return nil, nil, fmt.Errorf("independent schema: %s: authored object missing; explicitly remove or move its bindings", name)
 		}
 	}
+	// Plan from the fixed catalog snapshot, excluding authored objects.
+	// Kafka identifier values are unchanged by the server-to-file transform.
+	var identifiers []ddl.PortablePlace
+	for _, table := range facts.tables {
+		if _, exists := prior[table.Name]; exists || table.Engine != "Kafka" {
+			continue
+		}
+		identifiers = append(identifiers, ddl.ParameterizationOf(table.Name, table.Engine, facts.graph.Objects[table.Name].Create, dbVar).Places...)
+	}
+	allocator.planPrefixes("Kafka", identifiers)
 	dumps := make([]*Dump, 0, len(p.Modules))
 	seen := make(map[string]bool)
 	for _, m := range p.Modules {
@@ -515,9 +525,9 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 			continue
 		}
 		if !exists {
-			v := allocator.allocate(engine, f.Object, place)
+			v, expression := allocator.binding(engine, f.Object, place)
 			values[v.Name] = v.Value
-			bindings[v.Place] = v.expression()
+			bindings[v.Place] = expression
 		}
 	}
 	content, bindErr := ddl.Bind(content, bindings, false)
