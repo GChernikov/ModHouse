@@ -39,6 +39,9 @@ type Options struct {
 	// RootName is the module name for a single-module project without a name in
 	// module.yaml (the fs.FS root has no name of its own). Default "main".
 	RootName string
+	// SchemaOnly loads module metadata, schema files and locks, without
+	// migration or test contents. Module discovery remains unchanged.
+	SchemaOnly bool
 }
 
 // Load reads the project at the root of fsys.
@@ -52,7 +55,7 @@ func Load(fsys fs.FS, opts Options) (*project.Project, error) {
 		return nil, err
 	}
 	if single {
-		m, err := loadModule(fsys, ".", opts.RootName)
+		m, err := loadModule(fsys, ".", opts.RootName, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -76,7 +79,7 @@ func Load(fsys fs.FS, opts Options) (*project.Project, error) {
 		if !ok {
 			continue
 		}
-		m, err := loadModule(fsys, e.Name(), e.Name())
+		m, err := loadModule(fsys, e.Name(), e.Name(), opts)
 		if err != nil {
 			return nil, err
 		}
@@ -104,7 +107,7 @@ func isModuleDir(fsys fs.FS, dir string) (bool, error) {
 	return false, nil
 }
 
-func loadModule(fsys fs.FS, dir, defaultName string) (*project.Module, error) {
+func loadModule(fsys fs.FS, dir, defaultName string, opts Options) (*project.Module, error) {
 	m := &project.Module{Name: defaultName, Dir: dir}
 	if err := readManifest(fsys, m); err != nil {
 		return nil, err
@@ -112,11 +115,13 @@ func loadModule(fsys fs.FS, dir, defaultName string) (*project.Module, error) {
 	if err := readSchema(fsys, m); err != nil {
 		return nil, err
 	}
-	if err := readMigrations(fsys, m); err != nil {
-		return nil, err
-	}
-	if err := readTests(fsys, m); err != nil {
-		return nil, err
+	if !opts.SchemaOnly {
+		if err := readMigrations(fsys, m); err != nil {
+			return nil, err
+		}
+		if err := readTests(fsys, m); err != nil {
+			return nil, err
+		}
 	}
 	lockPath := path.Join(dir, project.LockFile)
 	data, err := fs.ReadFile(fsys, lockPath)

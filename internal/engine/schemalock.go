@@ -112,7 +112,7 @@ func (e *Engine) lockDDL(ctx context.Context, k *ddl.Canonicalizer, entry string
 // file includes the migration. Differences are returned as *SchemaLockError. No modhouse
 // state is read.
 func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
-	r, err := e.schemaLockRun(ctx, opts)
+	r, err := e.schemaLockRun(ctx, opts, nativeProject)
 	if err != nil {
 		return err
 	}
@@ -136,7 +136,7 @@ func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
 // checkCatalogLock compares only the structural lock entries. The native
 // migration boundary is an adapter concern and is not evidence of DDL equality.
 func (e *Engine) checkCatalogLock(ctx context.Context, opts ...RunOption) error {
-	r, err := e.schemaLockRun(ctx, opts)
+	r, err := e.schemaLockRun(ctx, opts, catalogProject)
 	if err != nil {
 		return err
 	}
@@ -145,8 +145,8 @@ func (e *Engine) checkCatalogLock(ctx context.Context, opts ...RunOption) error 
 }
 
 // schemaLockRun selects exactly the requested modules, not their dependencies.
-func (e *Engine) schemaLockRun(ctx context.Context, opts []RunOption) (*run, error) {
-	r, err := e.begin(ctx, opts, unvalidated)
+func (e *Engine) schemaLockRun(ctx context.Context, opts []RunOption, scope projectScope) (*run, error) {
+	r, err := e.beginScoped(ctx, opts, unvalidated, scope)
 	if err != nil {
 		return nil, err
 	}

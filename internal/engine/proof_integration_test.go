@@ -81,6 +81,10 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if err := source.CheckSchemaLock(ctx, Modules("m")); !errors.As(err, &stale) || len(stale.Stale) != 1 {
 			t.Fatalf("native lock check must still detect a stale migration: %v", err)
 		}
+		// An unrelated, invalid migration must not even enter validation of
+		// the restored schema. Keep it in the staged filesystem deliberately.
+		staged["m/migrations/foreign.sql"] = &fstest.MapFile{Data: []byte("SELECT ${UNDECLARED_PROOF_VAR}")}
+		head.fsys = staged
 		// Restore must not execute the deliberately failing migration or
 		// require its version in the lock.
 		if _, ok := facts.canonical["t"]; !ok {

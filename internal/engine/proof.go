@@ -102,7 +102,8 @@ func (e *Engine) installStaged(ctx context.Context, fsys fs.FS, dumps []*Dump, s
 // uses only schema files and lock entries, including those of dependencies.
 // It neither executes nor records migrations.
 func (e *Engine) restoreCatalog(ctx context.Context, modules []string) (*Plan, error) {
-	r, err := e.begin(ctx, []RunOption{Modules(modules...), NoVerify(), NoLock(), oneByOne(), checkSource()}, validated)
+	opts := []RunOption{Modules(modules...), NoVerify(), NoLock(), oneByOne(), checkSource()}
+	r, err := e.beginScoped(ctx, opts, validated, catalogProject)
 	if err != nil {
 		return nil, err
 	}

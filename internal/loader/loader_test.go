@@ -233,3 +233,31 @@ func TestConsumerFolders(t *testing.T) {
 		t.Errorf("contracts: %v", m.Contracts)
 	}
 }
+
+func TestLoadSchemaOnly(t *testing.T) {
+	t.Parallel()
+	fsys := fstest.MapFS{
+		"m/schema/t.sql":                file("CREATE TABLE t (id UInt64) ENGINE = Memory"),
+		"m/migrations/1_init.sql":       file("SELECT 1"),
+		"dependency/migrations/2_a.sql": file("SELECT 2"),
+	}
+	p, err := Load(fsys, Options{SchemaOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Modules) != 2 || len(p.Module("m").SchemaFiles()) != 1 {
+		t.Fatalf("schema-only load changed module discovery: %+v", p)
+	}
+	for _, m := range p.Modules {
+		if len(m.Migrations) != 0 {
+			t.Fatalf("schema-only load read migrations of %s", m.Name)
+		}
+	}
+	p, err = Load(fsys, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Module("m").Migrations) != 1 || len(p.Module("dependency").Migrations) != 1 {
+		t.Fatal("native load must retain migrations")
+	}
+}
