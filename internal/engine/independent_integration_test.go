@@ -1064,3 +1064,90 @@ func TestIndependentSchemaKafkaProducer(t *testing.T) {
 	}
 	t.Log("Kafka producer restored; query_log confirmed unsafe direct and transitive inserts skipped, local insert executed; mixed endpoint refused")
 }
+
+func TestIndependentSchemaHomogeneousCluster(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if !env.IsCluster() {
+		t.Skip("ON CLUSTER topology only")
+	}
+	ctx := t.Context()
+	sourceEnv, a := chtest.NewDatabase(t, env)
+	replicaEnv := sourceEnv
+	replicaEnv.DSN = env.ReplicaDSN(t, 1, sourceEnv.Database())
+	remote := chtest.Open(t, replicaEnv)
+	exec := func(db *sql.DB, q string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const definition = "CREATE TABLE events (id UInt64, ts DateTime) ENGINE = MergeTree ORDER BY id TTL ts + INTERVAL 7 DAY"
+	exec(a, env.SQL("CREATE TABLE events@on (id UInt64, ts DateTime) ENGINE = MergeTree ORDER BY id TTL ts + INTERVAL 7 DAY"))
+	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
+	attempts := 0
+	dirtyScratch := false
+	scratch := func(context.Context) (*sql.DB, func() error, error) {
+		attempts++
+		bEnv, b := chtest.NewDatabase(t, env)
+		if dirtyScratch {
+			rEnv := bEnv
+			rEnv.DSN = env.ReplicaDSN(t, 1, bEnv.Database())
+			exec(chtest.Open(t, rEnv), "CREATE TABLE stray (id UInt64) ENGINE = MergeTree ORDER BY id")
+		}
+		return b, func() error { return nil }, nil
+	}
+	newEngine := func(project fstest.MapFS) *Engine {
+		t.Helper()
+		e, err := New(a, project, WithScratch(scratch), WithTopology(Topology{Cluster: "{cluster}", InsertQuorum: env.Replicas()}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := newEngine(fsys)
+	dumps, vars, err := e.independentSchemas(ctx, nil, independentScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dumps) != 1 || len(dumps[0].Files) != 1 || !strings.Contains(string(dumps[0].Files[0].Content), "ON CLUSTER") {
+		t.Fatal("cluster schema did not preserve cluster placement")
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := writtenFS(fsys, p, dumps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e = newEngine(current)
+	repeated, _, err := e.independentSchemas(ctx, vars, independentScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(repeated[0].Lock.Marshal()) != string(dumps[0].Lock.Marshal()) {
+		t.Fatal("repeat changed cluster lock")
+	}
+	if n := chtest.Scalar[uint64](t, remote, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'events'"); n != 1 {
+		t.Fatal("remote source object was removed by reverse proof")
+	}
+	refuse := func(reason string, before int) {
+		t.Helper()
+		candidate, values, err := e.independentSchemas(ctx, vars, independentScope{})
+		if candidate != nil || values != nil || err == nil || !strings.Contains(err.Error(), reason) || attempts != before {
+			t.Fatalf("expected cluster refusal %q, got %v (attempts=%d want=%d)", reason, err, attempts, before)
+		}
+	}
+	exec(remote, "ALTER TABLE events ADD COLUMN divergent UInt64")
+	refuse("different DDL", attempts)
+	exec(remote, "ALTER TABLE events DROP COLUMN divergent")
+	exec(remote, "CREATE TABLE stray (id UInt64) ENGINE = MergeTree ORDER BY id")
+	refuse("unexpected object stray", attempts)
+	exec(remote, "DROP TABLE stray SYNC")
+	exec(remote, "DROP TABLE events SYNC")
+	refuse("missing objects", attempts)
+	exec(remote, definition)
+	dirtyScratch = true
+	refuse("scratch preflight", attempts+1)
+	t.Log("homogeneous cluster restored and reverse-proved; remote DDL drift, extra/missing objects and dirty remote scratch refused")
+}
