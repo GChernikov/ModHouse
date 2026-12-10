@@ -54,4 +54,4 @@ docker run --rm --network "container:$server" --cap-drop ALL \
   --env MODHOUSE_TEST_TOPOLOGY=single --env MODHOUSE_TEST_CLUSTER=modhouse \
   --env MODHOUSE_TEST_HTTP_URL=http://127.0.0.1:8123 --env MODHOUSE_TEST_SHARDS=1 \
   --entrypoint /work/engine.test "$image" \
-  -test.v -test.parallel=1 -test.timeout=20m -test.run '^TestIndependentCorpusAdmission$'
+  -test.v -test.parallel=1 -test.timeout=20m -test.run '^Test(IndependentSchema.*|IndependentCorpusAdmission)$'
