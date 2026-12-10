@@ -12,7 +12,6 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-
 // independentScope is internal until the caller and isolation contracts are
 // settled. isolatedStreams asserts that BOTH disposable databases have no
 // access to production brokers or consumer groups, including via DNS and
@@ -30,7 +29,7 @@ type independentScope struct {
 // migration-free modules, MergeTree and Kafka tables, and ClickHouse-source
 // dictionaries with explicitly authored masked-password bindings. Local views
 // and TO materialized views are supported in local models, including refreshable
-// views with explicitly authored EMPTY. Kafka consumption edges require the
+// views with explicitly authored EMPTY. Kafka consumer and producer edges require the
 // caller's explicit isolated-stream proof contract. One known
 // creation-only setting can be retained from the model. It returns in-memory
 // artifacts only, after restore and reverse-order proof; it does not publish.
@@ -281,10 +280,10 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 }
 
 
-
-// independentViewScope allows only the local consumer direction for streaming
-// models. No direct writes to Kafka, extra readers of the stream, or multiple
-// attached MVs. The existing graph probe verifies structure, not broker flow.
+// independentViewScope accepts local consumer and producer MVs with separate
+// Kafka endpoints. No extra stream readers, multiple attached consumer MVs,
+// or RMV writing directly to Kafka. Existing probes skip unsafe inserts;
+// the proof verifies structure, not broker delivery.
 func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool) error {
 	// Isolation is a project-wide precondition, not an object-local check.
 	// Catalog order can place a consumer MV before its Kafka source.
@@ -296,6 +295,7 @@ func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool
 		}
 	}
 	streamReaders := make(map[string]int)
+	streamWriters := make(map[string]bool)
 	for _, table := range tables {
 		o := g.Objects[table.Name]
 		if table.Engine == "Dictionary" || len(o.External) != 0 || len(o.Missing) != 0 || len(o.Refusals) != 0 {
@@ -303,14 +303,24 @@ func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool
 		}
 		if o.IsMV() || o.IsRMV() {
 			for _, name := range o.WritesInto() {
-				if dst := g.Objects[name]; dst == nil || dst.Engine != "MergeTree" {
-					return fmt.Errorf("independent schema: %s: MV target must be local MergeTree", table.Name)
+				dst := g.Objects[name]
+				if dst == nil || (dst.Engine != "MergeTree" && dst.Engine != "Kafka") {
+					return fmt.Errorf("independent schema: %s: unsupported MV target", table.Name)
+				}
+				if dst.Engine == "Kafka" {
+					if !o.IsMV() || len(o.FiresOn) != 1 || g.Objects[o.FiresOn[0]] == nil || g.Objects[o.FiresOn[0]].Engine != "MergeTree" {
+						return fmt.Errorf("independent schema: %s: Kafka producer requires ordinary MV on local MergeTree", table.Name)
+					}
+					streamWriters[name] = true
 				}
 			}
 		}
 		for _, ref := range o.Refs {
 			dst := g.Objects[ref.To]
 			if dst == nil || dst.Engine != "Kafka" {
+				continue
+			}
+			if ref.Kind == sqlfile.RefTo && o.IsMV() && streamWriters[ref.To] && slices.Contains(o.WritesInto(), ref.To) {
 				continue
 			}
 			if !o.IsMV() || ref.Kind != ddl.RefFiresOn || !slices.Equal(o.FiresOn, []string{ref.To}) {
@@ -325,6 +335,11 @@ func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool
 			if src := g.Objects[name]; src == nil || (src.Engine != "MergeTree" && src.Engine != "Kafka") {
 				return fmt.Errorf("independent schema: %s: unsupported MV source", table.Name)
 			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(streamWriters)) {
+		if streamReaders[name] != 0 {
+			return fmt.Errorf("independent schema: %s: separate Kafka producer and consumer endpoints required", name)
 		}
 	}
 	return nil
