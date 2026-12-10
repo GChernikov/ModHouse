@@ -15,3 +15,9 @@ func (e *Engine) IndependentSchemasForCorpus(ctx context.Context, vars Vars, iso
 func IndependentEngineForCorpus(name string) bool {
 	return independentEngine(name)
 }
+
+// StructuralSchemasForCorpus is an experiment for the pinned disposable
+// standalone fixtures, not a safe general-purpose public entry point.
+func (e *Engine) StructuralSchemasForCorpus(ctx context.Context, vars Vars, isolatedStreams bool) ([]*Dump, Vars, error) {
+	return e.independentSchemas(ctx, vars, independentScope{isolatedStreams: isolatedStreams, structuralOnly: true})
+}
