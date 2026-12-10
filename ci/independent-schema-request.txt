@@ -1,2 +1,2 @@
-atomic-sharded
-structural-generator-sharded-regression
+replicated-database
+structural-generator-replicated-database-regression
