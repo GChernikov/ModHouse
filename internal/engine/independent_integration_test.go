@@ -1382,3 +1382,76 @@ func TestIndependentSchemaImplicitMV(t *testing.T) {
 		}
 	}
 }
+
+func TestIndependentSchemaGeneratedDatabaseBinding(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("standalone only")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	db, err := ddl.CurrentDatabase(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"CREATE TABLE events_data (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"CREATE TABLE all_events AS events_data ENGINE = Merge('"+db+"', '^events_data$')",
+	} {
+		if _, err := a.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
+	attempts := 0
+	newEngine := func(project fstest.MapFS) *Engine {
+		t.Helper()
+		e, err := New(a, project, WithDump(DumpConfig{DatabaseVar: "CH_DB"}), WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+			attempts++
+			return chtest.Database(t, env), func() error { return nil }, nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	scope := independentScope{structuralOnly: true}
+	e := newEngine(fsys)
+	d, vars, err := e.independentSchemas(ctx, nil, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged, err := writtenFS(fsys, p, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mergePath = "m/schema/all_events.sql"
+	if !strings.Contains(string(staged[mergePath].Data), "${CH_DB}") {
+		t.Fatal("database parameter missing from generated Merge definition")
+	}
+	repeated, _, err := newEngine(staged).independentSchemas(ctx, vars, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repeated) != 1 || string(repeated[0].Lock.Marshal()) != string(d[0].Lock.Marshal()) {
+		t.Fatal("generated database parameter lock changed")
+	}
+	for i, f := range d[0].Files {
+		if f.Path != repeated[0].Files[i].Path || string(f.Content) != string(repeated[0].Files[i].Content) {
+			t.Fatalf("generated database parameter file changed: %s", f.Path)
+		}
+	}
+	// A manually authored structural placeholder is not a generated
+	// database qualifier. Exact regeneration must refuse it before restore.
+	bad := maps.Clone(staged)
+	bad["m/schema/events_data.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE events_data (`${CH_DB}` UInt64) ENGINE = MergeTree ORDER BY tuple()")}
+	before := attempts
+	candidate, next, err := newEngine(bad).independentSchemas(ctx, vars, scope)
+	if candidate != nil || next != nil || err == nil || !strings.Contains(err.Error(), "generated database binding not reproduced") || attempts != before {
+		t.Fatalf("expected refusal before scratch for invented database binding, got %v", err)
+	}
+}
