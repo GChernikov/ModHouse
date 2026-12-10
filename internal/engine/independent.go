@@ -24,7 +24,7 @@ type independentScope struct {
 }
 
 // independentSchemas is the internal vertical slice of catalog-driven
-// refresh. Its caller must provide a quiescent, disposable standalone source,
+// refresh. Its caller must provide a quiescent, disposable source,
 // an isolated scratch factory and the source's variable values. It supports
 // migration-free modules, MergeTree and Kafka tables, and ClickHouse-source
 // dictionaries with explicitly authored masked-password bindings. Local views
@@ -34,6 +34,7 @@ type independentScope struct {
 // creation-only setting can be retained from the model. It returns in-memory
 // artifacts only, after restore and reverse-order proof; it does not publish.
 // Exact exclusions are allowed only for isolated, undeclared MergeTree tables.
+// Cluster mode initially supports homogeneous Atomic MergeTree-only schemas.
 // Unsupported object kinds, engines, credentials and scopes are refused.
 func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope independentScope) ([]*Dump, Vars, error) {
 	owners, exclude := scope.owners, scope.exclude
@@ -43,8 +44,12 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	if e.opts.scratch == nil {
 		return nil, nil, ErrNoScratch
 	}
-	if e.opts.topology.IsCluster() || e.opts.topology.Replicated {
-		return nil, nil, fmt.Errorf("independent schema: standalone topology required")
+	if e.opts.topology.Replicated {
+		return nil, nil, fmt.Errorf("independent schema: Replicated database topology not supported yet")
+	}
+	cluster := e.opts.topology.OnCluster()
+	if cluster != "" && (len(exclude) != 0 || scope.isolatedStreams) {
+		return nil, nil, fmt.Errorf("independent schema: cluster exclusions and streams not supported yet")
 	}
 	p, err := e.Load()
 	if err != nil {
@@ -91,7 +96,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	declared := make(map[string]string)
 	for _, m := range p.Modules {
 		for _, f := range m.Schema {
-			def, err := independentBindingDefinition(string(f.Content), dbVar, values)
+			def, err := independentBindingDefinition(string(f.Content), dbVar, values, cluster)
 			if err != nil {
 				return nil, nil, fmt.Errorf("independent schema: %s: %w", f.Path, err)
 			}
@@ -139,6 +144,9 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 			return nil, nil, fmt.Errorf("independent schema: unsupported source object %s", table.Name)
 		}
 		o := facts.graph.Objects[table.Name]
+		if cluster != "" && (table.Engine != "MergeTree" || len(o.Refs)+len(o.External)+len(o.Missing)+len(o.Refusals) != 0) {
+			return nil, nil, fmt.Errorf("independent schema: %s: cluster slice supports only independent MergeTree tables", table.Name)
+		}
 		switch table.Engine {
 		case "View", "MaterializedView":
 			hasViews = true
@@ -209,6 +217,21 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 	if err != nil {
 		return err
 	}
+	var hosts map[string]bool
+	var before func(*Engine) error
+	if e.opts.topology.IsCluster() {
+		hosts, err = e.independentClusterCatalog(ctx, snapshot, false)
+		if err != nil {
+			return fmt.Errorf("independent schema: source cluster: %w", err)
+		}
+		before = func(target *Engine) error {
+			got, err := target.independentClusterCatalog(ctx, nil, false)
+			if err != nil {
+				return fmt.Errorf("independent schema: scratch preflight: %w", err)
+			}
+			return sameIndependentHosts(hosts, got)
+		}
+	}
 	for pass := 0; pass < 2; pass++ {
 		staged, err := writtenFS(e.fsys, p, dumps)
 		if err != nil {
@@ -219,7 +242,7 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 			return fmt.Errorf("independent schema: source lock: %w", err)
 		}
 		changed := false
-		if _, err := e.installStaged(ctx, staged, dumps, func(target *Engine, plan *Plan) error {
+		if _, err := e.installStaged(ctx, staged, dumps, before, func(target *Engine, plan *Plan) error {
 			if err := target.CheckSchemaLock(ctx); err != nil {
 				return err
 			}
@@ -268,7 +291,28 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 			}
 			// This is the database of the actual final-lock installation,
 			// not the caller's source. Use the shared native order proof.
-			return target.proveOrder(ctx, plan, dumps)
+			if hosts != nil {
+				for _, checked := range []*Engine{e, target} {
+					got, err := checked.independentClusterCatalog(ctx, snapshot, checked == target)
+					if err != nil {
+						return err
+					}
+					if err := sameIndependentHosts(hosts, got); err != nil {
+						return err
+					}
+				}
+			}
+			if err := target.proveOrder(ctx, plan, dumps); err != nil {
+				return err
+			}
+			if hosts != nil {
+				got, err := target.independentClusterCatalog(ctx, nil, true)
+				if err != nil {
+					return err
+				}
+				return sameIndependentHosts(hosts, got)
+			}
+			return nil
 		}); err != nil {
 			return fmt.Errorf("independent schema: restore proof: %w", err)
 		}
@@ -575,7 +619,7 @@ func (d independentDefinition) authored() bool {
 // independentBindingDefinition extracts model-owned expressions, not their
 // current concrete values. The only exception to address-based binding is the
 // generated database qualifier in a dictionary QUERY, checked separately.
-func independentBindingDefinition(src, dbVar string, values Vars) (independentDefinition, error) {
+func independentBindingDefinition(src, dbVar string, values Vars, cluster ...string) (independentDefinition, error) {
 	sts := sqlfile.Statements(src)
 	if len(sts) != 1 {
 		return independentDefinition{}, fmt.Errorf("expected one CREATE definition")
@@ -592,8 +636,24 @@ func independentBindingDefinition(src, dbVar string, values Vars) (independentDe
 	if ok && c.Kind == sqlfile.MaterializedView {
 		engine = "MaterializedView"
 	}
-	if !ok || (c.Kind != sqlfile.Table && c.Kind != sqlfile.Dictionary && c.Kind != sqlfile.View && c.Kind != sqlfile.MaterializedView) || c.OnCluster || !independentEngine(engine) {
+	if !ok || (c.Kind != sqlfile.Table && c.Kind != sqlfile.Dictionary && c.Kind != sqlfile.View && c.Kind != sqlfile.MaterializedView) || !independentEngine(engine) {
 		return independentDefinition{}, fmt.Errorf("unsupported definition")
+	}
+	if c.OnCluster {
+		// Accept only the configured ON CLUSTER clause, as emitted by dump.
+		// Never silently move a previously authored table to another cluster.
+		valid := false
+		if len(cluster) == 1 && cluster[0] != "" {
+			for i, token := range sts[0].Tokens {
+				if i+2 < len(sts[0].Tokens) && token.Off >= c.End && token.Is("ON") && sts[0].Tokens[i+1].Is("CLUSTER") {
+					valid = sts[0].Tokens[i+2].Text == sqlfile.QuoteString(cluster[0])
+					break
+				}
+			}
+		}
+		if !valid {
+			return independentDefinition{}, fmt.Errorf("unsupported ON CLUSTER clause")
+		}
 	}
 	d := independentDefinition{name: c.Name, engine: engine, bindings: make(map[string]string)}
 	places := sqlfile.DefinitionPlaces(sts[0])
