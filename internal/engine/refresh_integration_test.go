@@ -347,12 +347,13 @@ func TestRefreshPartialWithDependency(t *testing.T) {
 			if d.Lock.Objects["v"].After["t"] == "" {
 				t.Fatal("missing dependency on t in refreshed lock")
 			}
-			// The reverse DROP proof removes only reports' objects.
+			// Reverse DROP is performed in the restored scratch database.
+			// The source catalog must remain unchanged, including its dependency.
 			if n := chtest.Scalar[uint64](t, history, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 't'"); n != 1 {
 				t.Fatalf("unrefreshed dependency t was dropped: count %d", n)
 			}
-			if n := chtest.Scalar[uint64](t, history, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'v'"); n != 0 {
-				t.Fatalf("refreshed view v was not dropped: count %d", n)
+			if n := chtest.Scalar[uint64](t, history, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'v'"); n != 1 {
+				t.Fatalf("source view v was changed by restore proof: count %d", n)
 			}
 		})
 	}

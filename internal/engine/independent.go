@@ -582,7 +582,7 @@ func (p *catalogTopologyProof) beforeInstall(ctx context.Context, target *Engine
 func (p *catalogTopologyProof) afterInstall(ctx context.Context, source, target *Engine) error {
 	if p.hosts != nil {
 		for _, checked := range []*Engine{source, target} {
-			got, err := checked.independentClusterCatalog(ctx, p.snapshot, p.sourceState || checked == target)
+			got, err := checked.independentClusterCatalog(ctx, p.snapshot, p.sourceState && checked == source)
 			if err != nil {
 				return err
 			}
@@ -637,7 +637,7 @@ func (p *catalogTopologyProof) afterDrop(ctx context.Context, source, target *En
 			delete(remaining, name)
 		}
 	}
-	got, err := target.independentClusterCatalog(ctx, remaining, true)
+	got, err := target.independentClusterCatalog(ctx, remaining, false)
 	if err != nil {
 		return err
 	}

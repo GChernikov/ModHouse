@@ -99,19 +99,13 @@ func (e *Engine) installStaged(ctx context.Context, fsys fs.FS, dumps []*Dump, s
 }
 
 // restoreCatalog shares the schema planner and executor with Install, but
-// a complete candidate does not need a migration plan or a state journal.
-// Partial native refresh still needs its unrefreshed dependencies prepared.
+// uses only schema files and lock entries, including those of dependencies.
+// It neither executes nor records migrations.
 func (e *Engine) restoreCatalog(ctx context.Context, modules []string) (*Plan, error) {
 	r, err := e.begin(ctx, []RunOption{Modules(modules...), NoVerify(), NoLock(), oneByOne(), checkSource()}, validated)
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range r.order {
-		if !slices.Contains(modules, name) {
-			return r.executeVerified(ctx, r.planInstall)
-		}
-	}
-
 	return r.restoreSchemaObjects(ctx)
 }
 
@@ -199,7 +193,7 @@ func proofFiles(plan *Plan) []*FilePlan {
 
 // proofDrops projects the executed fresh-install plan onto refreshed objects.
 // All planned schema objects, including dependency modules, participate in the
-// order check; only refreshed objects are dropped from the history database.
+// order check; only candidate objects are dropped from the restored database.
 func proofDrops(plan *Plan, dumps []*Dump) ([]ddl.Dropped, error) {
 	type entry struct {
 		module string

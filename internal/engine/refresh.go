@@ -122,11 +122,43 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	for _, d := range out {
 		d.Lock.Migration = p.Module(d.Module).LastMigration()
 	}
+	proof, err := head.refreshProofDumps(ctx, p, facts, prior, values, out, installedNames)
+	if err != nil {
+		return nil, err
+	}
 	head.opts.vars = refreshValues{generated: values, original: head.opts.vars}
-	if err := head.proveCatalog(ctx, p, out, facts, nil); err != nil {
+	if err := head.proveCatalog(ctx, p, proof, facts, nil); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// refreshProofDumps adds temporary catalog artifacts for migration-only
+// dependencies. Existing schema dependencies are restored from their actual
+// files, so a hand-edited dependency still fails the catalog comparison.
+// The additional dumps are never returned to the caller for publication.
+func (e *Engine) refreshProofDumps(ctx context.Context, p *Project, facts *dumpFacts,
+	prior map[string]independentDefinition, values Vars, selected []*Dump, installed []string,
+) ([]*Dump, error) {
+	generated := make(map[string]bool, len(selected))
+	for _, d := range selected {
+		generated[d.Module] = true
+	}
+	var missing []string
+	for _, name := range installed {
+		if !generated[name] && len(p.Module(name).SchemaFiles()) == 0 {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) == 0 {
+		return selected, nil
+	}
+	dependencies, err := e.generateCatalog(ctx, p, facts, prior, values, missing...)
+	if err != nil {
+		return nil, err
+	}
+
+	return append(slices.Clone(selected), dependencies...), nil
 }
 
 // refreshPreflight checks the native source before any scratch DDL.
@@ -155,8 +187,8 @@ func (e *Engine) refreshPreflight(ctx context.Context) error {
 	return nil
 }
 
-// refreshValues retains the caller's variable source for dependency migrations
-// and overlays the catalog generator's values for the restore proof.
+// refreshValues retains the caller's variable source for unchanged dependency
+// schemas and overlays the catalog generator's values for the restore proof.
 type refreshValues struct {
 	generated Vars
 	original  VarSource

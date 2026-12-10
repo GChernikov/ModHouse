@@ -170,7 +170,7 @@ func TestIndependentSchemaReplicatedDatabaseFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var targetNodes []*sql.DB
-	_, err = e.installStaged(ctx, staged, []*Dump{d}, snapshot, func(target *Engine) error {
+	err = e.installStaged(ctx, staged, []*Dump{d}, snapshot, func(target *Engine) error {
 		if targetEnv.Database() == sourceEnv.Database() {
 			t.Fatal("scratch database aliases source")
 		}
@@ -226,10 +226,8 @@ func TestIndependentSchemaReplicatedDatabaseFacts(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			for _, table := range tables {
-				if !DefaultStateTables().Has(table.Name) {
-					t.Fatalf("reverse proof left %s", table.Name)
-				}
+			if len(tables) != 0 {
+				t.Fatalf("reverse proof left tables or migration state: %v", tables)
 			}
 		}
 		return nil
