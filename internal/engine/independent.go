@@ -180,10 +180,13 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		places := ddl.ParameterizationOf(table.Name, table.Engine, facts.graph.Objects[table.Name].Create, dbVar).Places
 		if old, exists := prior[table.Name]; exists {
 			for _, place := range places {
-				allocator.remember(table.Engine, place, old.bindings[place.Address], values)
+				allocator.remember(place.ResourceScope(table.Engine), place, old.bindings[place.Address], values)
 			}
 		} else {
-			identifiers[table.Engine] = append(identifiers[table.Engine], places...)
+			for _, place := range places {
+				scope := place.ResourceScope(table.Engine)
+				identifiers[scope] = append(identifiers[scope], place)
+			}
 		}
 	}
 	for engine, places := range identifiers {
@@ -531,7 +534,7 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 			continue
 		}
 		if !exists {
-			v, expression := allocator.binding(engine, f.Object, place)
+			v, expression := allocator.binding(place.ResourceScope(engine), f.Object, place)
 			values[v.Name] = v.Value
 			bindings[v.Place] = expression
 		}

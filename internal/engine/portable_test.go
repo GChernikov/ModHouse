@@ -147,3 +147,41 @@ func TestGroupedSemanticPolicy(t *testing.T) {
 		t.Fatal("endpoint was split without semantic permission")
 	}
 }
+
+func TestParameterizationDictionaryRoles(t *testing.T) {
+	a := groupedAllocator{names: &PortableDump{used: map[string]bool{}}}
+	var firstName string
+	for _, source := range []string{"CLICKHOUSE", "MYSQL", "POSTGRESQL"} {
+		sql := "CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE("+source+"(HOST 'db' USER 'reader' PASSWORD 'private' DB 'data' TABLE 'items')) LIFETIME(0) LAYOUT(FLAT())"
+		found := ddl.ParameterizationOf("d", "Dictionary", sql, "")
+		if len(found.Places) != 3 {
+			t.Fatalf("unexpected dictionary places: %+v", found.Places)
+		}
+		for _, place := range found.Places {
+			switch place.Address {
+			case "source.password":
+				if !place.Required || place.Value != "" {
+					t.Fatal("visible credential exported")
+				}
+			case "source.host", "source.user":
+				if place.Required || place.Prefix || place.ResourceScope("Dictionary") != source+"_SOURCE" {
+					t.Fatal("invalid source role")
+				}
+				v, _ := a.binding(place.ResourceScope("Dictionary"), "d", place)
+				repeat, _ := a.binding(place.ResourceScope("Dictionary"), "other", place)
+				if v.Name != repeat.Name {
+					t.Fatal("same source role did not share a variable")
+				}
+				if place.Address == "source.host" {
+					if firstName == "" {
+						firstName = v.Name
+					} else if firstName == v.Name {
+						t.Fatal("different source families merged")
+					}
+				}
+			default:
+				t.Fatal("unexpected parameterized source field")
+			}
+		}
+	}
+}

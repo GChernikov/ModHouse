@@ -17,6 +17,16 @@ type PortablePlace struct {
 	// Prefix permits delimiter-aligned identifier prefixes, not arbitrary
 	// string splitting. It is set by semantic classification.
 	Prefix bool
+	// Scope separates resource families even when their SQL roles coincide.
+	// Empty uses the enclosing engine.
+	Scope string
+}
+
+func (p PortablePlace) ResourceScope(engine string) string {
+	if p.Scope != "" {
+		return p.Scope
+	}
+	return engine
 }
 
 // Dependency is a resource of the environment an object names and a portable dump keeps
@@ -65,6 +75,22 @@ func portableOf(object, engine, ddl, dbVar string, identifiers bool) Portable {
 		v := ddl[p.Off:p.End]
 		role := sqlfile.PlaceRole(engine, p.Address)
 		prefix := false
+		scope := ""
+		if identifiers {
+			switch sqlfile.SourceType(st) {
+			case "CLICKHOUSE", "MYSQL", "POSTGRESQL":
+				scope = sqlfile.SourceType(st) + "_SOURCE"
+				switch p.Address {
+				case "source.host":
+					role = sqlfile.Role{Name: "HOST", Kind: sqlfile.RoleAddress}
+				case "source.user":
+					role = sqlfile.Role{Name: "USER", Kind: sqlfile.RoleAddress}
+				case "source.password":
+					// Never export a credential even when the server reveals it.
+					role = sqlfile.Role{Name: "PASSWORD", Kind: sqlfile.RoleURL}
+				}
+			}
+		}
 		if identifiers && engine == "Kafka" {
 			switch p.Address {
 			case "engine.0", "setting.kafka_broker_list":
@@ -82,12 +108,12 @@ func portableOf(object, engine, ddl, dbVar string, identifiers bool) Portable {
 		case p.Address == "on_cluster" || p.Address == "ttl":
 		case role.Kind == sqlfile.RoleURL || strings.Contains(v, hidden):
 			// a URL may hold a secret the dump cannot see: never its value
-			out.Places = append(out.Places, PortablePlace{Address: p.Address, Role: role.Name, Required: true})
+			out.Places = append(out.Places, PortablePlace{Address: p.Address, Role: role.Name, Required: true, Scope: scope})
 		case dbVar != "" && strings.Contains(v, "${"+dbVar+"}"):
 		case role.Kind == sqlfile.RoleAddress && quoted:
 			out.Places = append(out.Places, PortablePlace{
 				Address: p.Address, Role: role.Name,
-				Value: sqlfile.Unquote(v), Prefix: prefix,
+				Value: sqlfile.Unquote(v), Prefix: prefix, Scope: scope,
 			})
 		case role.Kind == sqlfile.RoleCluster && quoted:
 			out.Dependencies = append(out.Dependencies, Dependency{
