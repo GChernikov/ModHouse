@@ -21,8 +21,9 @@ import (
 // refreshable views with an explicitly authored EMPTY declaration. One known
 // creation-only setting can be retained from the model. It returns in-memory
 // artifacts only, after restore and reverse-order proof; it does not publish.
+// Exact exclusions are allowed only for isolated, undeclared MergeTree tables.
 // Unsupported object kinds, engines, credentials and scopes are refused.
-func (e *Engine) independentSchemas(ctx context.Context, vars Vars, owners map[string]string) ([]*Dump, Vars, error) {
+func (e *Engine) independentSchemas(ctx context.Context, vars Vars, owners map[string]string, exclude ...string) ([]*Dump, Vars, error) {
 	if e.db == nil {
 		return nil, nil, ErrNoDatabase
 	}
@@ -93,6 +94,28 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, owners map[s
 	if err != nil {
 		return nil, nil, err
 	}
+	excluded := make(map[string]bool, len(exclude))
+	for _, name := range exclude {
+		if excluded[name] || declared[name] != "" || owners[name] != "" {
+			return nil, nil, fmt.Errorf("independent schema: %s: duplicate or managed exclusion", name)
+		}
+		for _, m := range p.Modules {
+			if m.Lock != nil {
+				if _, exists := m.Lock.Objects[name]; exists {
+					return nil, nil, fmt.Errorf("independent schema: %s: cannot exclude an object in an existing lock", name)
+				}
+			}
+		}
+		excluded[name] = true
+	}
+	if err := independentExclusions(facts.graph, excluded); err != nil {
+		return nil, nil, err
+	}
+	// Keep the complete graph and canonicalizer for reference validation;
+	// only the enumerated source tables are removed from the managed scope.
+	facts.tables = slices.DeleteFunc(facts.tables, func(t ddl.Table) bool {
+		return excluded[t.Name]
+	})
 	facts.owners, err = independentOwners(p, facts, declared, owners)
 	if err != nil {
 		return nil, nil, err
@@ -171,7 +194,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, owners map[s
 		return nil, nil, fmt.Errorf("independent schema: source contains objects outside module scope")
 	}
 
-	if err := src.proveIndependent(ctx, p, dumps, facts, selected, hasViews); err != nil {
+	if err := src.proveIndependent(ctx, p, dumps, facts, selected, excluded, hasViews); err != nil {
 		return nil, nil, err
 	}
 	return dumps, values, nil
@@ -180,7 +203,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, owners map[s
 // proveIndependent checks the entire candidate. Graph probes may refine the
 // lock's metadata, but only an actual install of the final lock can supply
 // its reverse-order proof. Reinstall only if a refinement changed that lock.
-func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump, facts *dumpFacts, selected map[string]bool, hasViews bool) error {
+func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump, facts *dumpFacts, selected, excluded map[string]bool, hasViews bool) error {
 	snapshot, err := facts.canonicalSchema(ctx)
 	if err != nil {
 		return err
@@ -232,7 +255,7 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 			}
 			// Detect visible drift after the graph probes. Quiescence remains
 			// a caller contract, not a transactional snapshot guarantee.
-			report, err = Diff(ctx, e.db, target.db)
+			report, err = independentDiff(ctx, e, target, excluded)
 			if err != nil {
 				return err
 			}
@@ -253,6 +276,67 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 		}
 	}
 	return fmt.Errorf("independent schema: graph metadata did not stabilize")
+}
+
+
+// independentExclusions validates exact names against the complete catalog.
+// Exclusion is not a way to omit dependencies or hide an unsupported engine.
+func independentExclusions(g *ddl.Graph, excluded map[string]bool) error {
+	if len(excluded) == 0 {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(excluded)) {
+		o := g.Objects[name]
+		if o == nil || DefaultStateTables().Has(name) || o.Engine != "MergeTree" {
+			return fmt.Errorf("independent schema: %s: exclusion requires an existing ordinary MergeTree table", name)
+		}
+		if len(o.Refs)+len(o.External)+len(o.Missing)+len(o.Refusals)+len(o.FiresOn)+len(o.Loading) != 0 || o.Target != "" {
+			return fmt.Errorf("independent schema: %s: excluded table has dependencies", name)
+		}
+	}
+	for _, name := range g.Names() {
+		o := g.Objects[name]
+		for _, ref := range o.Refs {
+			if excluded[ref.To] {
+				return fmt.Errorf("independent schema: %s: depends on excluded object %s", name, ref.To)
+			}
+		}
+		for _, ref := range append(slices.Clone(o.Loading), o.FiresOn...) {
+			if excluded[ref] {
+				return fmt.Errorf("independent schema: %s: depends on excluded object %s", name, ref)
+			}
+		}
+		if excluded[o.Target] {
+			return fmt.Errorf("independent schema: %s: depends on excluded object %s", name, o.Target)
+		}
+	}
+	return nil
+}
+
+// independentDiff rechecks the source scope after scratch installation.
+// The target is deliberately never filtered by external exclusions.
+func independentDiff(ctx context.Context, source, target *Engine, excluded map[string]bool) (*DiffReport, error) {
+	if len(excluded) == 0 {
+		return Diff(ctx, source.db, target.db)
+	}
+	g, err := ddl.ReadGraph(ctx, source.db)
+	if err != nil {
+		return nil, err
+	}
+	if err := independentExclusions(g, excluded); err != nil {
+		return nil, err
+	}
+	current, err := canonicalDDL(ctx, source.db, source.db, DefaultStateTables())
+	if err != nil {
+		return nil, err
+	}
+	for name := range excluded {
+		if _, exists := current[name]; !exists {
+			return nil, fmt.Errorf("independent schema: %s: excluded object disappeared during proof", name)
+		}
+		delete(current, name)
+	}
+	return diffFrom(ctx, source.db, target.db, current)
 }
 
 // independentReconcileDump applies model-owned bindings and creation facts to
