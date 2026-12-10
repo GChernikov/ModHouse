@@ -64,7 +64,12 @@ func (p *Plan) scripts() []script {
 // preflight checks the server before anything of the scripts is applied
 // (server.Preflight): the macros and grants they and the state tables need.
 func (r *run) preflight(ctx context.Context, scripts []script, externals map[string]string) error {
-	req := r.requirements(scripts)
+	return r.preflightWithRequirements(ctx, scripts, externals, r.requirements(scripts))
+}
+
+func (r *run) preflightWithRequirements(ctx context.Context, scripts []script, externals map[string]string,
+	req server.Requirements,
+) error {
 	req.Objects = externals
 	if err := server.Preflight(ctx, r.e.db, r.srv, req); err != nil {
 		return err
@@ -165,10 +170,10 @@ func (r *run) lockGrants(db, table string) []server.Grant {
 // the statements, CREATE, DROP and INSERT give grants; ALTER is not checked (its
 // privileges are per action).
 func (r *run) requirements(scripts []script) server.Requirements {
+	req := r.schemaRequirements(scripts)
 	db := r.srv.Database
 	t := r.e.opts.topology
 	tables := r.st.Tables()
-	var req server.Requirements
 	if t.IsCluster() {
 		req.Macros = append(req.Macros, server.MacroNames(t.Engine())...)
 	}
@@ -176,6 +181,15 @@ func (r *run) requirements(scripts []script) server.Requirements {
 		req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: tables.Versions})
 	}
 	req.Grants = append(req.Grants, r.lockGrants(db, tables.Lock)...)
+
+	return req
+}
+
+// schemaRequirements contains only the requirements of the SQL being executed.
+func (r *run) schemaRequirements(scripts []script) server.Requirements {
+	db := r.srv.Database
+	t := r.e.opts.topology
+	var req server.Requirements
 	on := func(stmtDB string) string {
 		if stmtDB == "" {
 			return db

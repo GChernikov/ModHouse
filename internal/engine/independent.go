@@ -468,7 +468,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 
 		return topology.afterDrop(ctx, e, target, dumps)
 	}
-	if _, err := e.installStaged(ctx, staged, dumps, snapshot, before, check); err != nil {
+	if err := e.installStaged(ctx, staged, dumps, snapshot, before, check); err != nil {
 		return fmt.Errorf("schema proof: restore proof: %w", err)
 	}
 

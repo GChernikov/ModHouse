@@ -47,19 +47,19 @@ func proofDifference(p *Project, dumps []*Dump, diff *DiffReport) error {
 	return fmt.Errorf("%w %s", errUnverifiedCatalog, strings.Join(diff.Unverified, ", "))
 }
 
-// installStaged runs the actual lock-based plan and compares the installed
+// installStaged runs the lock-based restore plan and compares the installed
 // catalog with the source snapshot. The caller interprets the report and can
 // verify additional facts on the same installation before scratch cleanup.
 // Neither this helper nor its callback publishes files.
 func (e *Engine) installStaged(ctx context.Context, fsys fs.FS, dumps []*Dump, snapshot map[string]string,
 	before func(*Engine) error, fn func(*Engine, *Plan, *DiffReport) error,
-) (*Plan, error) {
+) error {
 	if e.opts.scratch == nil {
-		return nil, ErrNoScratch
+		return ErrNoScratch
 	}
 	db, drop, err := e.opts.scratch(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	modules := make([]string, len(dumps))
 	for i, d := range dumps {
@@ -68,34 +68,81 @@ func (e *Engine) installStaged(ctx context.Context, fsys fs.FS, dumps []*Dump, s
 	proof := &Engine{db: db, fsys: fsys, opts: e.opts}
 	tables, err := ddl.Tables(ctx, db)
 	if err != nil {
-		return nil, errors.Join(err, drop())
+		return errors.Join(err, drop())
 	}
 	if len(tables) != 0 {
-		return nil, errors.Join(ErrDatabaseNotEmpty, drop())
+		return errors.Join(ErrDatabaseNotEmpty, drop())
 	}
 	proof, err = proof.ForScratch(ctx)
 	if err != nil {
-		return nil, errors.Join(err, drop())
+		return errors.Join(err, drop())
 	}
 	if before != nil {
 		if err := before(proof); err != nil {
-			return nil, errors.Join(err, drop())
+			return errors.Join(err, drop())
 		}
 	}
 	if err := proof.checkHistorySettings(ctx); err != nil {
-		return nil, errors.Join(err, drop())
+		return errors.Join(err, drop())
 	}
-	plan, err := proof.Install(ctx, Modules(modules...), NoVerify(), NoLock(), oneByOne(), checkSource())
+	plan, err := proof.restoreCatalog(ctx, modules)
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("install of the written schema: %w", err), drop())
+		return errors.Join(fmt.Errorf("install of the written schema: %w", err), drop())
 	}
 
 	report, err := diffFrom(ctx, e.db, proof.db, snapshot)
 	if err != nil {
-		return nil, errors.Join(err, drop())
+		return errors.Join(err, drop())
 	}
 
-	return plan, errors.Join(fn(proof, plan, report), drop())
+	return errors.Join(fn(proof, plan, report), drop())
+}
+
+// restoreCatalog shares the schema planner and executor with Install, but
+// a complete candidate does not need a migration plan or a state journal.
+// Partial native refresh still needs its unrefreshed dependencies prepared.
+func (e *Engine) restoreCatalog(ctx context.Context, modules []string) (*Plan, error) {
+	r, err := e.begin(ctx, []RunOption{Modules(modules...), NoVerify(), NoLock(), oneByOne(), checkSource()}, validated)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range r.order {
+		if !slices.Contains(modules, name) {
+			return r.executeVerified(ctx, r.planInstall)
+		}
+	}
+
+	return r.restoreSchemaObjects(ctx)
+}
+
+// restoreSchemaObjects is used only in a fresh, isolated proof database.
+// Its plan contains schema files, including the streaming tail, and no migrations.
+func (r *run) restoreSchemaObjects(ctx context.Context) (*Plan, error) {
+	plan := &Plan{Mode: ModeFresh, Tail: &TailPlan{}}
+	for _, name := range r.order {
+		plan.Modules = append(plan.Modules, &ModulePlan{Name: name, Action: ActionBootstrap})
+	}
+	if err := r.planObjects(plan, r.order); err != nil {
+		return nil, err
+	}
+	scripts := plan.scripts()
+	if err := r.preflightWithRequirements(ctx, scripts, r.externals(plan), r.schemaRequirements(scripts)); err != nil {
+		return nil, err
+	}
+	if err := r.awaitDDL(ctx); err != nil {
+		return nil, err
+	}
+	rn := r.runner()
+	for _, mp := range plan.Modules {
+		if err := r.applyFiles(ctx, rn, mp.Schema, 1); err != nil {
+			return nil, err
+		}
+	}
+	if err := r.applyFiles(ctx, rn, plan.Tail.Objects, 1); err != nil {
+		return nil, err
+	}
+
+	return plan, nil
 }
 
 // writtenFS is fsys with schema/ and schema.lock of the modules of dumps as the dumps
