@@ -34,7 +34,8 @@ type independentScope struct {
 // creation-only setting can be retained from the model. It returns in-memory
 // artifacts only, after restore and reverse-order proof; it does not publish.
 // Exact exclusions are allowed only for isolated, undeclared MergeTree tables.
-// Cluster mode initially supports homogeneous Atomic MergeTree-only schemas.
+// Cluster mode supports homogeneous Atomic MergeTree and explicitly templated
+// one-shard ReplicatedMergeTree schemas.
 // Unsupported object kinds, engines, credentials and scopes are refused.
 func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope independentScope) ([]*Dump, Vars, error) {
 	owners, exclude := scope.owners, scope.exclude
@@ -144,8 +145,11 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 			return nil, nil, fmt.Errorf("independent schema: unsupported source object %s", table.Name)
 		}
 		o := facts.graph.Objects[table.Name]
-		if cluster != "" && (table.Engine != "MergeTree" || len(o.Refs)+len(o.External)+len(o.Missing)+len(o.Refusals) != 0) {
-			return nil, nil, fmt.Errorf("independent schema: %s: cluster slice supports only independent MergeTree tables", table.Name)
+		if table.Engine == "ReplicatedMergeTree" && (cluster == "" || e.opts.dump.ReplicatedArgs != independentKeeperArgs) {
+			return nil, nil, fmt.Errorf("independent schema: %s: explicit safe Keeper template and cluster required", table.Name)
+		}
+		if cluster != "" && ((table.Engine != "MergeTree" && table.Engine != "ReplicatedMergeTree") || len(o.Refs)+len(o.External)+len(o.Missing)+len(o.Refusals) != 0) {
+			return nil, nil, fmt.Errorf("independent schema: %s: cluster slice supports only independent MergeTree or ReplicatedMergeTree tables", table.Name)
 		}
 		switch table.Engine {
 		case "View", "MaterializedView":
@@ -217,19 +221,50 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 	if err != nil {
 		return err
 	}
+	replicated := make(map[string]bool)
+	for _, table := range facts.tables {
+		if table.Engine == "ReplicatedMergeTree" {
+			replicated[table.Name] = true
+		}
+	}
 	var hosts map[string]bool
+	var sourceGroups map[string]independentKeeperIdentity
 	var before func(*Engine) error
 	if e.opts.topology.IsCluster() {
 		hosts, err = e.independentClusterCatalog(ctx, snapshot, false)
 		if err != nil {
 			return fmt.Errorf("independent schema: source cluster: %w", err)
 		}
+		var sourceDB string
+		var sourceMacros map[string]independentReplicaMacro
+		if len(replicated) != 0 {
+			sourceDB, sourceMacros, err = e.independentReplicationEnv(ctx, hosts)
+			if err != nil {
+				return err
+			}
+			sourceGroups, err = e.independentReplicationIdentity(ctx, replicated, hosts)
+			if err != nil {
+				return err
+			}
+		}
 		before = func(target *Engine) error {
 			got, err := target.independentClusterCatalog(ctx, nil, false)
 			if err != nil {
 				return fmt.Errorf("independent schema: scratch preflight: %w", err)
 			}
-			return sameIndependentHosts(hosts, got)
+			if err := sameIndependentHosts(hosts, got); err != nil {
+				return err
+			}
+			if len(replicated) != 0 {
+				db, macros, err := target.independentReplicationEnv(ctx, got)
+				if err != nil {
+					return err
+				}
+				if db == sourceDB || !maps.Equal(sourceMacros, macros) {
+					return fmt.Errorf("independent replication: distinct scratch database and identical macros required")
+				}
+			}
+			return nil
 		}
 	}
 	for pass := 0; pass < 2; pass++ {
@@ -300,6 +335,22 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 					if err := sameIndependentHosts(hosts, got); err != nil {
 						return err
 					}
+				}
+			}
+			if len(replicated) != 0 {
+				currentGroups, err := e.independentReplicationIdentity(ctx, replicated, hosts)
+				if err != nil {
+					return err
+				}
+				if !maps.Equal(sourceGroups, currentGroups) {
+					return fmt.Errorf("independent replication: source group changed during proof")
+				}
+				targetGroups, err := target.independentReplicationIdentity(ctx, replicated, hosts)
+				if err != nil {
+					return err
+				}
+				if err := independentDisjointGroups(sourceGroups, targetGroups); err != nil {
+					return err
 				}
 			}
 			if err := target.proveOrder(ctx, plan, dumps); err != nil {
@@ -546,6 +597,11 @@ func independentReconcileDump(d *Dump, facts *dumpFacts, prior map[string]indepe
 		if hiddenLiteral(lockForCheck) {
 			return fmt.Errorf("independent schema: %s: unsupported masked lock field", f.Object)
 		}
+		if engine == "ReplicatedMergeTree" {
+			if err := independentKeeperFile(content); err != nil {
+				return fmt.Errorf("independent schema: %s: %w", f.Object, err)
+			}
+		}
 		d.Files[i].Content = []byte(content)
 		d.Lock.Objects[f.Object] = entry
 	}
@@ -601,7 +657,7 @@ func independentOwners(p *Project, facts *dumpFacts, declared, explicit map[stri
 }
 
 func independentEngine(engine string) bool {
-	return engine == "MergeTree" || engine == "Kafka" || engine == "Dictionary" || engine == "View" || engine == "MaterializedView"
+	return engine == "MergeTree" || engine == "ReplicatedMergeTree" || engine == "Kafka" || engine == "Dictionary" || engine == "View" || engine == "MaterializedView"
 }
 
 type independentDefinition struct {
@@ -653,6 +709,11 @@ func independentBindingDefinition(src, dbVar string, values Vars, cluster ...str
 		}
 		if !valid {
 			return independentDefinition{}, fmt.Errorf("unsupported ON CLUSTER clause")
+		}
+	}
+	if engine == "ReplicatedMergeTree" {
+		if err := independentKeeperFile(src); err != nil {
+			return independentDefinition{}, err
 		}
 	}
 	d := independentDefinition{name: c.Name, engine: engine, bindings: make(map[string]string)}
