@@ -173,25 +173,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 			return nil, nil, fmt.Errorf("independent schema: %s: authored object missing; explicitly remove or move its bindings", name)
 		}
 	}
-	// Plan from the fixed catalog snapshot, excluding authored objects.
-	// Only classifier-approved identifiers participate in prefix planning.
-	identifiers := make(map[string][]ddl.PortablePlace)
-	for _, table := range facts.tables {
-		places := ddl.ParameterizationOf(table.Name, table.Engine, facts.graph.Objects[table.Name].Create, dbVar).Places
-		if old, exists := prior[table.Name]; exists {
-			for _, place := range places {
-				allocator.remember(place.ResourceScope(table.Engine), place, old.bindings[place.Address], values)
-			}
-		} else {
-			for _, place := range places {
-				scope := place.ResourceScope(table.Engine)
-				identifiers[scope] = append(identifiers[scope], place)
-			}
-		}
-	}
-	for engine, places := range identifiers {
-		allocator.planPrefixes(engine, places)
-	}
+	allocator.planCatalog(facts, nil, prior, values, dbVar)
 	dumps := make([]*Dump, 0, len(p.Modules))
 	seen := make(map[string]bool)
 	for _, m := range p.Modules {
@@ -495,7 +477,7 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	if old.query != "" && old.query != independentDictionaryQuery(content) {
 		return fmt.Errorf("independent schema: %s: database-qualified dictionary query changed; explicitly update the model", f.Object)
 	}
-	found := ddl.ParameterizationOf(f.Object, engine, content, dbVar)
+	found := ddl.PortableOf(f.Object, engine, content, dbVar)
 	if found.Unclassified || len(found.Dependencies) != 0 {
 		return fmt.Errorf("independent schema: %s: unsupported resource", f.Object)
 	}

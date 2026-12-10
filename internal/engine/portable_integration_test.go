@@ -68,8 +68,9 @@ func TestPortableDump(t *testing.T) {
 		got = append(got, v.Name+"="+v.Value+map[bool]string{true: " required"}[v.Required])
 	}
 	want := []string{
-		"DICT_COUNTRIES_SOURCE_PASSWORD= required", "EVENTS_QUEUE_KAFKA_BROKER_LIST=kafka:9092",
+		"CLICKHOUSE_SOURCE_USER=default", "DICT_COUNTRIES_PASSWORD= required",
 		"EVENTS_QUEUE_KAFKA_SASL_PASSWORD= required", "FEED_Q_URL= required", "FEED_URL= required",
+		"KAFKA_BROKERS=kafka:9092", "KAFKA_GROUP=g", "KAFKA_TOPIC=events",
 	}
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Errorf("variables %q, want %q", got, want)
@@ -94,8 +95,9 @@ func TestPortableDump(t *testing.T) {
 	// Another environment: its database, the password, the broker.
 	target := chtest.Database(t, env)
 	tvars := engine.Vars{
-		"CH_DB": dbName(t, target), "DICT_COUNTRIES_SOURCE_PASSWORD": "modhouse",
-		"EVENTS_QUEUE_KAFKA_BROKER_LIST": "kafka:9092", "EVENTS_QUEUE_KAFKA_SASL_PASSWORD": "secret",
+		"CH_DB": dbName(t, target), "DICT_COUNTRIES_PASSWORD": "modhouse",
+		"KAFKA_BROKERS": "kafka:9092", "EVENTS_QUEUE_KAFKA_SASL_PASSWORD": "secret",
+		"CLICKHOUSE_SOURCE_USER": "default", "KAFKA_GROUP": "g", "KAFKA_TOPIC": "events",
 		"FEED_URL":   "http://u:pw_" + secret + "@localhost:2/y?token=" + secret, // another address
 		"FEED_Q_URL": "http://localhost:1/z?q=it's&token=" + secret,
 	}

@@ -55,27 +55,15 @@ type Unclassified struct {
 	Engine string `json:"engine"`
 }
 
-// liveFile returns the file and the lock entry of an object of a live database: as the
-// transforms give them, the places that name the environment as variables in a portable
-// dump.
-func (d *Dump) liveFile(t ddl.Table, content, entry string,
-) (string, string, error) {
-	if d.Portable == nil {
-		return content, entry, nil
-	}
-
-	return d.Portable.take(t, content, entry)
-}
-
 // take writes the places of the object t that name the environment (ddl.PortableOf) as
 // variables into its file content and its lock entry, and records them.
-func (p *PortableDump) take(t ddl.Table, content, entry string,
+func (p *PortableDump) take(a *groupedAllocator, t ddl.Table, content, entry string,
 ) (string, string, error) {
 	found := ddl.PortableOf(t.Name, t.Engine, content, p.dbVar)
 	bound := make(map[string]string, len(found.Places))
 	for _, pl := range found.Places {
-		v := p.allocate(t.Name, pl)
-		bound[pl.Address] = v.expression()
+		v, expression := a.binding(pl.ResourceScope(t.Engine), t.Name, pl)
+		bound[pl.Address] = expression
 		p.Variables = append(p.Variables, v)
 	}
 	p.Dependencies = append(p.Dependencies, found.Dependencies...)
@@ -311,4 +299,27 @@ func (p *PortableDump) name(object, role string) string {
 	p.used[name] = true
 
 	return name
+}
+
+// planCatalog collects semantic places from the selected catalog once, before
+// emission. Existing definitions are optional; live dump has none.
+func (a *groupedAllocator) planCatalog(facts *dumpFacts, keep map[string]bool, prior map[string]independentDefinition, values Vars, dbVar string) {
+	identifiers := make(map[string][]ddl.PortablePlace)
+	for _, table := range facts.tables {
+		if keep != nil && !keep[table.Name] {
+			continue
+		}
+		places := ddl.PortableOf(table.Name, table.Engine, facts.graph.Objects[table.Name].Create, dbVar).Places
+		for _, place := range places {
+			scope := place.ResourceScope(table.Engine)
+			if old, exists := prior[table.Name]; exists {
+				a.remember(scope, place, old.bindings[place.Address], values)
+			} else {
+				identifiers[scope] = append(identifiers[scope], place)
+			}
+		}
+	}
+	for scope, places := range identifiers {
+		a.planPrefixes(scope, places)
+	}
 }

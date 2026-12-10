@@ -57,17 +57,13 @@ func TestParameterizationKafkaRoles(t *testing.T) {
 	const settings = "CREATE TABLE q (id UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = 'localhost:9092', kafka_topic_list = 'prod.orders', kafka_group_name = 'reporting', kafka_format = 'JSONEachRow'"
 	const positional = "CREATE TABLE q (id UInt64) ENGINE = Kafka('localhost:9092', 'prod.orders', 'reporting', 'JSONEachRow')"
 	for _, sql := range []string{settings, positional} {
-		found := ddl.ParameterizationOf("q", "Kafka", sql, "")
+		found := ddl.PortableOf("q", "Kafka", sql, "")
 		got := map[string]string{}
 		for _, p := range found.Places {
 			got[p.Role] = p.Value
 		}
 		if len(found.Places) != 3 || got["BROKERS"] != "localhost:9092" || got["TOPIC"] != "prod.orders" || got["GROUP"] != "reporting" {
 			t.Fatalf("unexpected Kafka roles: %+v", found.Places)
-		}
-		legacy := ddl.PortableOf("q", "Kafka", sql, "")
-		if len(legacy.Places) != 1 {
-			t.Fatalf("legacy dump behavior changed: %+v", legacy.Places)
 		}
 	}
 }
@@ -153,7 +149,7 @@ func TestParameterizationDictionaryRoles(t *testing.T) {
 	var firstName string
 	for _, source := range []string{"CLICKHOUSE", "MYSQL", "POSTGRESQL"} {
 		sql := "CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE("+source+"(HOST 'db' USER 'reader' PASSWORD 'private' DB 'data' TABLE 'items')) LIFETIME(0) LAYOUT(FLAT())"
-		found := ddl.ParameterizationOf("d", "Dictionary", sql, "")
+		found := ddl.PortableOf("d", "Dictionary", sql, "")
 		if len(found.Places) != 3 {
 			t.Fatalf("unexpected dictionary places: %+v", found.Places)
 		}

@@ -160,8 +160,14 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 			Objects: map[string]project.LockObject{},
 		},
 	}
+	var allocator groupedAllocator
 	if ro.portable && emit == nil {
 		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar}
+		allocator.names = d.Portable
+		if d.Portable.dbVar != "" {
+			d.Portable.used[d.Portable.dbVar] = true
+		}
+		allocator.planCatalog(f, keep, nil, nil, d.Portable.dbVar)
 	}
 
 	files := schemaObjects(m)
@@ -170,7 +176,10 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 			if err := e.catalogObject(ctx, m, f, t, canonical, file, lock); err != nil {
 				return err
 			}
-			content, entry, err := d.liveFile(t, string(file.Content), lock.DDL)
+			if d.Portable == nil {
+				return nil
+			}
+			content, entry, err := d.Portable.take(&allocator, t, string(file.Content), lock.DDL)
 			if err != nil {
 				return fmt.Errorf("%s: %w", t.Name, err)
 			}

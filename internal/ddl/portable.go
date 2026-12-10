@@ -54,17 +54,7 @@ type Portable struct {
 // wrote itself, stays. Any other ${ in a value is what the server shows, not a
 // placeholder.
 func PortableOf(object, engine, ddl, dbVar string) Portable {
-	return portableOf(object, engine, ddl, dbVar, false)
-}
-
-// ParameterizationOf includes resource identifiers eligible for the new
-// project-wide planner. PortableOf retains the existing CLI contract until
-// the planner is integrated and verified.
-func ParameterizationOf(object, engine, ddl, dbVar string) Portable {
-	return portableOf(object, engine, ddl, dbVar, true)
-}
-
-func portableOf(object, engine, ddl, dbVar string, identifiers bool) Portable {
+	
 	var out Portable
 	sts := sqlfile.Statements(ddl)
 	if len(sts) == 0 {
@@ -76,22 +66,20 @@ func portableOf(object, engine, ddl, dbVar string, identifiers bool) Portable {
 		role := sqlfile.PlaceRole(engine, p.Address)
 		prefix := false
 		scope := ""
-		if identifiers {
-			switch sqlfile.SourceType(st) {
-			case "CLICKHOUSE", "MYSQL", "POSTGRESQL":
-				scope = sqlfile.SourceType(st) + "_SOURCE"
-				switch p.Address {
-				case "source.host":
-					role = sqlfile.Role{Name: "HOST", Kind: sqlfile.RoleAddress}
-				case "source.user":
-					role = sqlfile.Role{Name: "USER", Kind: sqlfile.RoleAddress}
-				case "source.password":
-					// Never export a credential even when the server reveals it.
-					role = sqlfile.Role{Name: "PASSWORD", Kind: sqlfile.RoleURL}
-				}
+		switch sqlfile.SourceType(st) {
+		case "CLICKHOUSE", "MYSQL", "POSTGRESQL":
+			scope = sqlfile.SourceType(st) + "_SOURCE"
+			switch p.Address {
+			case "source.host":
+				role = sqlfile.Role{Name: "HOST", Kind: sqlfile.RoleAddress}
+			case "source.user":
+				role = sqlfile.Role{Name: "USER", Kind: sqlfile.RoleAddress}
+			case "source.password":
+				// Never export a credential even when the server reveals it.
+				role = sqlfile.Role{Name: "PASSWORD", Kind: sqlfile.RoleURL}
 			}
 		}
-		if identifiers && engine == "Kafka" {
+		if engine == "Kafka" {
 			switch p.Address {
 			case "engine.0", "setting.kafka_broker_list":
 				role = sqlfile.Role{Name: "BROKERS", Kind: sqlfile.RoleAddress}
