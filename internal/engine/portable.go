@@ -81,13 +81,20 @@ func (p *PortableDump) take(a *groupedAllocator, t ddl.Table, file *DumpFile, en
 // lock. Both are staged until all addresses are found. The second result
 // identifies a lock-side failure for callers that provide specific diagnostics.
 func bindObject(file *DumpFile, entry *project.LockObject, bound map[string]string) (*ddl.BindError, bool) {
-	content, err := ddl.Bind(string(file.Content), bound, false)
-	if err != nil {
-		return err, false
-	}
-	lock, err := ddl.Bind(entry.DDL, bound, true)
+	return materializeBindings(file, entry, bound, bound)
+}
+
+// materializeBindings accepts distinct file and lock maps because some
+// explicitly authored CREATE-only facts are not retained by ClickHouse.
+// Validate the lock first, as native refresh has historically done.
+func materializeBindings(file *DumpFile, entry *project.LockObject, fileBindings, lockBindings map[string]string) (*ddl.BindError, bool) {
+	lock, err := ddl.Bind(entry.DDL, lockBindings, true)
 	if err != nil {
 		return err, true
+	}
+	content, err := ddl.Bind(string(file.Content), fileBindings, false)
+	if err != nil {
+		return err, false
 	}
 	file.Content, entry.DDL = []byte(content), lock
 	return nil, false

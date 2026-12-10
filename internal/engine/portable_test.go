@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/project"
 )
 
 // TestPortableNames: the variable of a place is the object and its role, upper-cased,
@@ -179,5 +180,21 @@ func TestParameterizationDictionaryRoles(t *testing.T) {
 				t.Fatal("unexpected parameterized source field")
 			}
 		}
+	}
+}
+
+func TestMaterializeBindings(t *testing.T) {
+	const src = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS max_threads = 2"
+	const canonical = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
+	file := DumpFile{Content: []byte(src)}
+	lock := project.LockObject{DDL: canonical}
+	bindings := map[string]string{"setting.max_threads": "${THREADS}"}
+	if err, lockSide := bindObject(&file, &lock, bindings); err == nil || !lockSide ||
+		string(file.Content) != src || lock.DDL != canonical {
+		t.Fatal("missing lock address did not refuse atomically")
+	}
+	if err, _ := materializeBindings(&file, &lock, bindings, nil); err != nil ||
+		!strings.Contains(string(file.Content), "${THREADS}") || lock.DDL != canonical {
+		t.Fatal("explicit CREATE-only binding not retained")
 	}
 }

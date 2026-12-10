@@ -667,11 +667,14 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	}
 	if o != nil {
 		bound = o.Placeholders()
-		entry = pv.bindHistoryLock(module, name, entry, o)
-		if entry == "" {
+		if !pv.checkHistoryTTL(module, name, o) {
 			return "", "", nil
 		}
 		if o.Verbatim() {
+			entry = pv.bindHistoryLock(module, name, entry, o)
+			if entry == "" {
+				return "", "", nil
+			}
 			if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
 				return sc.Raw, entry, nil
 			}
@@ -684,12 +687,22 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	if err != nil {
 		return "", "", err
 	}
-	content, bindErr := ddl.Bind(pv.kept(o, dumped), bound, false)
-	if bindErr != nil {
-		pv.report(module, name, pv.writer(name, bindErr.Address),
-			bindErr.Error()+" in the DDL refresh dumps: write the object with a full CREATE in a migration")
+	file := DumpFile{Content: []byte(pv.kept(o, dumped))}
+	lock := project.LockObject{DDL: entry}
+	lockBindings := bound
+	if o != nil {
+		lockBindings = historyLockBindings(o, entry)
+	}
+	if bindErr, lockSide := materializeBindings(&file, &lock, bound, lockBindings); bindErr != nil {
+		if lockSide {
+			pv.reportHistoryLock(module, name, o, bindErr)
+		} else {
+			pv.report(module, name, pv.writer(name, bindErr.Address),
+				bindErr.Error()+" in the DDL refresh dumps: write the object with a full CREATE in a migration")
+		}
 		return "", "", nil
 	}
+	content, entry := string(file.Content), lock.DDL
 	switch {
 	case facts.k.HidesViewArgs(raw):
 		pv.hiddenViewArg(module, name)
@@ -705,26 +718,38 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 
 // bindHistoryLock restores the visible bindings of a complete definition.
 // An empty entry means the history cannot be safely reconstructed.
-func (pv *provenance) bindHistoryLock(module, name, entry string, o *sqlfile.Origin) string {
+func (pv *provenance) checkHistoryTTL(module, name string, o *sqlfile.Origin) bool {
 	if o.StaleTTL != nil && o.Places["ttl"].Text != "" {
 		pv.report(module, name, o.StaleTTL,
 			"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
 				"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
-		return ""
+		return false
 	}
+	return true
+}
+
+func (pv *provenance) bindHistoryLock(module, name, entry string, o *sqlfile.Origin) string {
 	lock, err := bindLock(o, entry)
 	if err != nil {
-		pv.report(module, name, pv.writer(name, err.Address),
-			err.Error()+" ("+o.Places[err.Address].Text+"): write the object with a full CREATE in a migration")
+		pv.reportHistoryLock(module, name, o, err)
 		return ""
 	}
 	return lock
+}
+
+func (pv *provenance) reportHistoryLock(module, name string, o *sqlfile.Origin, err *ddl.BindError) {
+	pv.report(module, name, pv.writer(name, err.Address),
+		err.Error()+" ("+o.Places[err.Address].Text+"): write the object with a full CREATE in a migration")
 }
 
 // bindLock restores visible bindings for both generation and retention. Only
 // experimentally confirmed CREATE-only settings absent from the server DDL
 // may be omitted; they remain mandatory in the schema file.
 func bindLock(o *sqlfile.Origin, entry string) (string, *ddl.BindError) {
+	return ddl.Bind(entry, historyLockBindings(o, entry), true)
+}
+
+func historyLockBindings(o *sqlfile.Origin, entry string) map[string]string {
 	bound := o.Placeholders()
 	if o.Full && strings.HasSuffix(sqlfile.EngineOf(o.Definition.Statement), "MergeTree") {
 		if sts := sqlfile.Statements(entry); len(sts) > 0 {
@@ -737,7 +762,7 @@ func bindLock(o *sqlfile.Origin, entry string) (string, *ddl.BindError) {
 			}
 		}
 	}
-	return ddl.Bind(entry, bound, true)
+	return bound
 }
 
 // checkIncomplete accepts an incomplete definition only if its history contains
