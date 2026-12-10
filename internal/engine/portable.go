@@ -206,6 +206,36 @@ func (a *groupedAllocator) reuse(scope, object string, place ddl.PortablePlace) 
 	return v, expression, v.Name != ""
 }
 
+// commonIdentifierPrefix returns a delimiter-aligned prefix shared by at least
+// two distinct identifiers, without consuming an entire identifier.
+func commonIdentifierPrefix(values map[string]bool) string {
+	if len(values) < 2 {
+		return ""
+	}
+	prefix := ""
+	first := true
+	for value := range values {
+		if !identifier(value) {
+			return ""
+		}
+		if first {
+			prefix, first = value, false
+			continue
+		}
+		n := 0
+		for n < len(prefix) && n < len(value) && prefix[n] == value[n] {
+			n++
+		}
+		prefix = prefix[:n]
+	}
+	pos := strings.LastIndexAny(prefix, "._-")
+	if pos <= 0 || values[prefix[:pos+1]] {
+		return ""
+	}
+
+	return prefix[:pos+1]
+}
+
 // planPrefixes examines only new, visible identifiers. A prefix is eligible
 // only when every distinct value in its semantic group shares a nonempty
 // delimiter-aligned prefix and has a nonempty suffix. Lists, URLs, and other
@@ -222,32 +252,8 @@ func (a *groupedAllocator) planPrefixes(scope string, places []ddl.PortablePlace
 		roles[p.Role][p.Value] = true
 	}
 	for role, values := range roles {
-		if len(values) < 2 {
-			continue
-		}
-		prefix := ""
-		first := true
-		for value := range values {
-			if !identifier(value) {
-				prefix = ""
-				break
-			}
-			if first {
-				prefix, first = value, false
-				continue
-			}
-			n := 0
-			for n < len(prefix) && n < len(value) && prefix[n] == value[n] {
-				n++
-			}
-			prefix = prefix[:n]
-		}
-		pos := strings.LastIndexAny(prefix, "._-")
-		if pos <= 0 {
-			continue
-		}
-		prefix = prefix[:pos+1]
-		if values[prefix] {
+		prefix := commonIdentifierPrefix(values)
+		if prefix == "" {
 			continue
 		}
 		if a.prefixes == nil {

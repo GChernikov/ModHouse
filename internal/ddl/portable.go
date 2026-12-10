@@ -95,7 +95,9 @@ func PortableOf(object, engine, ddl, dbVar string) Portable {
 		case p.Address == "on_cluster" || p.Address == "ttl":
 		case role.Kind == sqlfile.RoleURL || strings.Contains(v, hidden):
 			// a URL may hold a secret the dump cannot see: never its value
-			out.Places = append(out.Places, PortablePlace{Address: p.Address, Role: role.Name, Required: true, Scope: scope})
+			out.Places = append(out.Places, PortablePlace{
+				Address: p.Address, Role: role.Name, Required: true, Scope: scope,
+			})
 		case dbVar != "" && strings.Contains(v, "${"+dbVar+"}"):
 		case role.Kind == sqlfile.RoleAddress && quoted:
 			out.Places = append(out.Places, PortablePlace{

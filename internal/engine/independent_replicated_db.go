@@ -17,13 +17,16 @@ type independentDatabaseLog struct {
 // that every configured host is present and caught up. Unlike the normal
 // replicated installer this proof does not accept queued DDL on inactive
 // replicas. The caller must keep source DDL quiescent throughout the proof.
-func (e *Engine) independentDatabaseIdentity(ctx context.Context, hosts map[string]bool) (independentDatabaseLog, error) {
+func (e *Engine) independentDatabaseIdentity(ctx context.Context,
+	hosts map[string]bool) (independentDatabaseLog, error) {
 	srv, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
 	if err != nil {
 		return independentDatabaseLog{}, err
 	}
 	var count, ready uint64
-	if err := e.db.QueryRowContext(ctx, "SELECT count(), countIf(is_active = 1 AND replication_lag = 0) FROM system.clusters WHERE cluster = ? AND database_shard_name != '' AND database_replica_name != ''", srv.Database).Scan(&count, &ready); err != nil {
+	if err := e.db.QueryRowContext(ctx, "SELECT count(), countIf(is_active = 1 AND replication_lag = 0) "+
+		"FROM system.clusters WHERE cluster = ? AND database_shard_name != '' AND database_replica_name != ''",
+		srv.Database).Scan(&count, &ready); err != nil {
 		return independentDatabaseLog{}, err
 	}
 	if count != uint64(len(hosts)) || ready != count {
@@ -47,7 +50,8 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 		current := independentDatabaseLog{path: path, ptr: ptr}
 		if !hosts[host] || seen[host] || path == "" || path == "/" || ptr != maxPtr ||
 			(identity.path != "" && current != identity) {
-			return independentDatabaseLog{}, fmt.Errorf("%w: inconsistent DDL identity or log on %s", errDatabaseProof, host)
+			return independentDatabaseLog{}, fmt.Errorf("%w: inconsistent DDL identity or log on %s",
+				errDatabaseProof, host)
 		}
 		identity = current
 		seen[host] = true

@@ -14,7 +14,7 @@ import (
 // dependencies checked separately by validateCatalogObjects.
 func clusterCatalogEngine(engine string) bool {
 	return strings.HasSuffix(engine, "MergeTree") && !strings.HasPrefix(engine, "Shared") ||
-		engine == "View" || engine == "MaterializedView" || engine == "Distributed"
+		engine == "View" || engine == engineMaterializedView || engine == engineDistributed
 }
 
 // independentClusterCatalog verifies one homogeneous cluster against
@@ -23,7 +23,8 @@ func clusterCatalogEngine(engine string) bool {
 // strict: no per-object placement policy or remote
 // engine arguments are inferred. nil expected means an empty schema.
 // When state tables are allowed, only ModHouse's own state tables are ignored.
-func (e *Engine) independentClusterCatalog(ctx context.Context, expected map[string]string, allowState bool) (map[string]bool, error) {
+func (e *Engine) independentClusterCatalog(ctx context.Context,
+	expected map[string]string, allowState bool) (map[string]bool, error) {
 	srv, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
 	if err != nil {
 		return nil, err
@@ -37,7 +38,8 @@ func (e *Engine) independentClusterCatalog(ctx context.Context, expected map[str
 	// The catalog queries below use the configured static cluster; count
 	// only its entries rather than counting both logical registrations.
 	var configured uint64
-	if err := e.db.QueryRowContext(ctx, "SELECT count() FROM system.clusters WHERE cluster = ? AND database_shard_name = '' AND database_replica_name = ''", srv.Cluster).Scan(&configured); err != nil {
+	if err := e.db.QueryRowContext(ctx, "SELECT count() FROM system.clusters "+
+		"WHERE cluster = ? AND database_shard_name = '' AND database_replica_name = ''", srv.Cluster).Scan(&configured); err != nil {
 		return nil, err
 	}
 	rows, err := e.db.QueryContext(ctx, `SELECT hostName(), engine FROM clusterAllReplicas(?, system.databases)
@@ -45,6 +47,7 @@ WHERE name = ? SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	hosts := make(map[string]bool)
 	for rows.Next() {
 		var host, engine string
@@ -66,7 +69,8 @@ WHERE name = ? SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 		return nil, err
 	}
 	if configured == 0 || uint64(len(hosts)) != configured {
-		return nil, fmt.Errorf("%w: database found on %d of %d configured replicas", errClusterProof, len(hosts), configured)
+		return nil, fmt.Errorf("%w: database found on %d of %d configured replicas",
+			errClusterProof, len(hosts), configured)
 	}
 	k := &ddl.Canonicalizer{Conn: e.db, DB: srv.Database, Objects: make(map[string]bool)}
 	for name := range expected {
@@ -80,6 +84,7 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	type object struct {
 		host, name, engine, raw string
 	}

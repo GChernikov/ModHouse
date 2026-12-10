@@ -79,7 +79,8 @@ type independentKeeperGroup struct {
 // independentReplicationEnv reads the actual macro values on every host.
 // Check the configured shard of every host independently of its macro.
 // Macro values must be safe path components, not arbitrary fragments.
-func (e *Engine) independentReplicationEnv(ctx context.Context, hosts map[string]bool) (string, map[string]independentReplicaMacro, error) {
+func (e *Engine) independentReplicationEnv(ctx context.Context,
+	hosts map[string]bool) (string, map[string]independentReplicaMacro, error) {
 	srv, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
 	if err != nil {
 		return "", nil, err
@@ -184,7 +185,8 @@ func independentShardMacros(cluster string, hosts map[string]bool, shards map[st
 // normalized Keeper arguments in schema.lock. The same table must have one
 // UUID across the cluster and one path per configured shard; a path may
 // belong to only one table/shard group.
-func (e *Engine) independentReplicationIdentity(ctx context.Context, names, hosts map[string]bool) (map[independentKeeperGroup]independentKeeperIdentity, error) {
+func (e *Engine) independentReplicationIdentity(ctx context.Context,
+	names, hosts map[string]bool) (map[independentKeeperGroup]independentKeeperIdentity, error) {
 	db, macros, err := e.independentReplicationEnv(ctx, hosts)
 	if err != nil {
 		return nil, err
@@ -200,6 +202,7 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, db)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	type key struct{ host, table string }
 	uuids := make(map[key]string)
 	for rows.Next() {
@@ -281,7 +284,8 @@ func independentDisjointGroups(source, target map[independentKeeperGroup]indepen
 	for name, a := range source {
 		for _, b := range target {
 			if a.path == b.path || a.uuid == b.uuid {
-				return fmt.Errorf("%w: source and scratch share identity for %s in shard %d", errReplicationProof, name.table, name.shard)
+				return fmt.Errorf("%w: source and scratch share identity for %s in shard %d",
+					errReplicationProof, name.table, name.shard)
 			}
 		}
 	}
