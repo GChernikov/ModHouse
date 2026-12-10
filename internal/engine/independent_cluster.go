@@ -95,7 +95,7 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 			continue
 		}
 		want, ok := expected[o.name]
-		if !ok || seen[o.host][o.name] || o.engine != "MergeTree" {
+		if !ok || seen[o.host][o.name] || (o.engine != "MergeTree" && o.engine != "ReplicatedMergeTree") {
 			return nil, fmt.Errorf("independent cluster: unexpected object %s on %s", o.name, o.host)
 		}
 		actual, err := k.Canonical(ctx, o.raw)
