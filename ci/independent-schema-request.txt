@@ -1,2 +1,2 @@
 standalone-corpus
-remove-rules-dependency-on-deleted-history-type
+remove-remaining-legacy-script-references
