@@ -9,16 +9,20 @@ import (
 	"github.com/gchernikov/modhouse/internal/server"
 )
 
-// independentClusterCatalog verifies one homogeneous Atomic cluster against
+// independentClusterCatalog verifies one homogeneous cluster against
 // a fixed, canonical schema. Every configured replica must respond, host
 // names must be unique and every database must exist. It is intentionally
-// strict: no per-object placement policy, Replicated database or remote
+// strict: no per-object placement policy or remote
 // engine arguments are inferred. nil expected means an empty schema.
 // When state tables are allowed, only ModHouse's own state tables are ignored.
 func (e *Engine) independentClusterCatalog(ctx context.Context, expected map[string]string, allowState bool) (map[string]bool, error) {
 	srv, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
 	if err != nil {
 		return nil, err
+	}
+	wantEngine := "Atomic"
+	if e.opts.topology.Replicated {
+		wantEngine = "Replicated"
 	}
 	var configured uint64
 	if err := e.db.QueryRowContext(ctx, "SELECT count() FROM system.clusters WHERE cluster = ?", srv.Cluster).Scan(&configured); err != nil {
@@ -36,9 +40,9 @@ WHERE name = ? SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 			_ = rows.Close()
 			return nil, err
 		}
-		if hosts[host] || engine != "Atomic" {
+		if hosts[host] || engine != wantEngine {
 			_ = rows.Close()
-			return nil, fmt.Errorf("independent cluster: duplicate host or non-Atomic database on %s", host)
+			return nil, fmt.Errorf("independent cluster: duplicate host or unexpected database engine on %s", host)
 		}
 		hosts[host] = true
 	}
