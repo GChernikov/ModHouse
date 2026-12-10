@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 
+	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
@@ -48,15 +49,21 @@ func independentKeeperFile(content string) error {
 
 type independentReplicaMacro struct {
 	cluster, shard, replica string
+	shardNum                int
 }
 
 type independentKeeperIdentity struct {
-	path, replica, uuid string
+	path, uuid string
+}
+
+type independentKeeperGroup struct {
+	table string
+	shard int
 }
 
 // independentReplicationEnv reads the actual macro values on every host.
-// Restrict the first implementation to a single configured shard. Macro
-// values must be safe path components, not arbitrary Keeper path fragments.
+// Check the configured shard of every host independently of its macro.
+// Macro values must be safe path components, not arbitrary fragments.
 func (e *Engine) independentReplicationEnv(ctx context.Context, hosts map[string]bool) (string, map[string]independentReplicaMacro, error) {
 	srv, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
 	if err != nil {
@@ -65,12 +72,12 @@ func (e *Engine) independentReplicationEnv(ctx context.Context, hosts map[string
 	if !independentKeeperComponent.MatchString(srv.Database) || e.opts.topology.StateEngine != "" {
 		return "", nil, fmt.Errorf("independent replication: safe database name and default state engine required")
 	}
-	var shards uint64
-	if err := e.db.QueryRowContext(ctx, "SELECT uniqExact(shard_num) FROM system.clusters WHERE cluster = ?", srv.Cluster).Scan(&shards); err != nil {
+	shards, err := ddl.ReplicaShards(ctx, e.db, srv.Cluster)
+	if err != nil {
 		return "", nil, err
 	}
-	if shards != 1 {
-		return "", nil, fmt.Errorf("independent replication: one shard required")
+	if len(shards) != len(hosts) {
+		return "", nil, fmt.Errorf("independent replication: incomplete configured shard mapping")
 	}
 	rows, err := e.db.QueryContext(ctx, `SELECT hostName(), macro, substitution
 FROM clusterAllReplicas(?, system.macros) WHERE macro IN ('cluster', 'shard', 'replica')
@@ -111,23 +118,43 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster)
 	if err := rows.Err(); err != nil {
 		return "", nil, err
 	}
-	var shard string
-	replicas := make(map[string]bool)
-	for _, host := range slices.Sorted(maps.Keys(hosts)) {
-		m := macros[host]
-		if m.cluster != srv.Cluster || m.shard == "" || m.replica == "" || replicas[m.replica] || (shard != "" && m.shard != shard) {
-			return "", nil, fmt.Errorf("independent replication: inconsistent one-shard macros on %s", host)
-		}
-		replicas[m.replica] = true
-		shard = m.shard
+	if err := independentShardMacros(srv.Cluster, hosts, shards, macros); err != nil {
+		return "", nil, err
 	}
 	return srv.Database, macros, nil
 }
 
+// independentShardMacros validates a bijection between configured shards and
+// shard macros. Replica names must also be globally unique: the default
+// ModHouse state engine shares one Keeper group across the whole cluster.
+func independentShardMacros(cluster string, hosts map[string]bool, shards map[string]int, macros map[string]independentReplicaMacro) error {
+	shardNames := make(map[int]string)
+	shardNumbers := make(map[string]int)
+	replicas := make(map[string]bool)
+	for _, host := range slices.Sorted(maps.Keys(hosts)) {
+		m := macros[host]
+		n := shards[host]
+		if n <= 0 || m.cluster != cluster || m.shard == "" || m.replica == "" || replicas[m.replica] {
+			return fmt.Errorf("independent replication: inconsistent shard or replica macros on %s", host)
+		}
+		if old := shardNames[n]; old != "" && old != m.shard {
+			return fmt.Errorf("independent replication: different shard macros within configured shard %d", n)
+		}
+		if old := shardNumbers[m.shard]; old != 0 && old != n {
+			return fmt.Errorf("independent replication: shared shard macro across configured shards")
+		}
+		shardNames[n], shardNumbers[m.shard], replicas[m.replica] = m.shard, n, true
+		m.shardNum = n
+		macros[host] = m
+	}
+	return nil
+}
+
 // independentReplicationIdentity verifies the actual physical group, not the
 // normalized Keeper arguments in schema.lock. The same table must have one
-// UUID and path across all replicas; a path may belong to only one table.
-func (e *Engine) independentReplicationIdentity(ctx context.Context, names, hosts map[string]bool) (map[string]independentKeeperIdentity, error) {
+// UUID across the cluster and one path per configured shard; a path may
+// belong to only one table/shard group.
+func (e *Engine) independentReplicationIdentity(ctx context.Context, names, hosts map[string]bool) (map[independentKeeperGroup]independentKeeperIdentity, error) {
 	db, macros, err := e.independentReplicationEnv(ctx, hosts)
 	if err != nil {
 		return nil, err
@@ -169,9 +196,14 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, db)
 		return nil, err
 	}
 	defer rows.Close()
-	groups := make(map[string]independentKeeperIdentity)
+	groups := make(map[independentKeeperGroup]independentKeeperIdentity)
 	seen := make(map[key]bool)
-	paths := make(map[string]string)
+	paths := make(map[string]independentKeeperGroup)
+	tableUUIDs := make(map[string]string)
+	shardSizes := make(map[int]uint64)
+	for _, m := range macros {
+		shardSizes[m.shardNum]++
+	}
 	for rows.Next() {
 		var host, name, path, replica string
 		var count uint64
@@ -185,33 +217,38 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, db)
 		uuid, m := uuids[k], macros[host]
 		want := "/clickhouse/" + m.cluster + "/" + m.shard + "/" + db + "/" + name + "-" + uuid
 		if !hosts[host] || seen[k] || uuid == "" || uuid == "00000000-0000-0000-0000-000000000000" ||
-			path != want || replica != m.replica || count != uint64(len(hosts)) {
+			path != want || replica != m.replica || count != shardSizes[m.shardNum] {
 			return nil, fmt.Errorf("independent replication: unexpected Keeper identity for %s on %s", name, host)
 		}
-		if old, ok := groups[name]; ok && (old.path != path || old.uuid != uuid) {
-			return nil, fmt.Errorf("independent replication: split Keeper group for %s", name)
+		group := independentKeeperGroup{table: name, shard: m.shardNum}
+		if old, ok := groups[group]; ok && (old.path != path || old.uuid != uuid) {
+			return nil, fmt.Errorf("independent replication: split Keeper group for %s in shard %d", name, m.shardNum)
 		}
-		if other, ok := paths[path]; ok && other != name {
-			return nil, fmt.Errorf("independent replication: shared Keeper path between objects")
+		if old := tableUUIDs[name]; old != "" && old != uuid {
+			return nil, fmt.Errorf("independent replication: different UUIDs for %s across shards", name)
 		}
-		groups[name] = independentKeeperIdentity{path: path, uuid: uuid}
-		paths[path] = name
+		if other, ok := paths[path]; ok && other != group {
+			return nil, fmt.Errorf("independent replication: shared Keeper path between groups")
+		}
+		tableUUIDs[name] = uuid
+		groups[group] = independentKeeperIdentity{path: path, uuid: uuid}
+		paths[path] = group
 		seen[k] = true
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if len(seen) != len(names)*len(hosts) || len(groups) != len(names) {
+	if len(seen) != len(names)*len(hosts) || len(groups) != len(names)*len(shardSizes) {
 		return nil, fmt.Errorf("independent replication: incomplete Keeper group")
 	}
 	return groups, nil
 }
 
-func independentDisjointGroups(source, target map[string]independentKeeperIdentity) error {
+func independentDisjointGroups(source, target map[independentKeeperGroup]independentKeeperIdentity) error {
 	for name, a := range source {
 		for _, b := range target {
 			if a.path == b.path || a.uuid == b.uuid {
-				return fmt.Errorf("independent replication: source and scratch share identity for %s", name)
+				return fmt.Errorf("independent replication: source and scratch share identity for %s in shard %d", name.table, name.shard)
 			}
 		}
 	}
