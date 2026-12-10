@@ -439,7 +439,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 		modules = append(modules, d.Module)
 	}
 	source := &Engine{db: e.db, fsys: staged, opts: e.opts}
-	if err := source.CheckSchemaLock(ctx, Modules(modules...)); err != nil {
+	if err := source.checkCatalogLock(ctx, Modules(modules...)); err != nil {
 		return fmt.Errorf("schema proof: source lock: %w", err)
 	}
 	before := func(target *Engine) error {
@@ -449,7 +449,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 		if err := proofDifference(p, dumps, report); err != nil {
 			return err
 		}
-		if err := target.CheckSchemaLock(ctx, Modules(modules...)); err != nil {
+		if err := target.checkCatalogLock(ctx, Modules(modules...)); err != nil {
 			return fmt.Errorf("target lock: %w", err)
 		}
 		if err := e.proveVisibleViewArguments(ctx, target, facts); err != nil {

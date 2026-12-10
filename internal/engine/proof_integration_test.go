@@ -68,8 +68,20 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if d.Lock.Migration != 0 {
 			t.Fatal("catalog generation must not attach a native migration boundary")
 		}
-		// This test exercises the native installation proof. Attach its
-		// migration boundary just as RefreshSchemas does before that proof.
+		// A structurally correct catalog needs no migration boundary.
+		staged, err := writtenFS(head.fsys, p, dumps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := &Engine{db: head.db, fsys: staged, opts: head.opts}
+		if err := source.checkCatalogLock(ctx, Modules("m")); err != nil {
+			t.Fatalf("structural lock check: %v", err)
+		}
+		var stale *SchemaLockError
+		if err := source.CheckSchemaLock(ctx, Modules("m")); !errors.As(err, &stale) || len(stale.Stale) != 1 {
+			t.Fatalf("native lock check must still detect a stale migration: %v", err)
+		}
+		// The native installer still requires the migration boundary.
 		d.Lock.Migration = p.Module(d.Module).LastMigration()
 		if _, ok := facts.canonical["t"]; !ok {
 			t.Fatal("dump must populate the shared canonical snapshot")
