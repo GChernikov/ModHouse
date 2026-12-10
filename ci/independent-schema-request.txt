@@ -1,2 +1,2 @@
 standalone-corpus
-all-five-corpus-projects-cb6a6cc
+summing-collapsing-8bd6b58
