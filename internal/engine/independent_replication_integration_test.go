@@ -128,11 +128,12 @@ func TestIndependentSchemaReplicatedKeeperFacts(t *testing.T) {
 
 	// A heterogeneous replication topology can still have identical DDL on
 	// every node after canonicalization. Both paths below are isolated from
-	// the source and scratch; neither is a real source path.
+	// the source and scratch; neither is a real source path. Local CREATE
+	// cannot use {uuid} in Atomic, so use separate database-scoped literals.
 	brokenEnv, bad := chtest.NewDatabase(t, env)
 	badr := remote(brokenEnv)
-	exec(bad, "CREATE TABLE events"+definition+"'/clickhouse/independent-research/{database}/left-{uuid}', '{replica}') ORDER BY id")
-	exec(badr, "CREATE TABLE events"+definition+"'/clickhouse/independent-research/{database}/right-{uuid}', '{replica}') ORDER BY id")
+	exec(bad, "CREATE TABLE events"+definition+"'/clickhouse/independent-research/{database}/left', '{replica}') ORDER BY id")
+	exec(badr, "CREATE TABLE events"+definition+"'/clickhouse/independent-research/{database}/right', '{replica}') ORDER BY id")
 	kbad, kbadr := read(bad), read(badr)
 	if kbad.path == kbadr.path {
 		t.Fatal("broken fixture unexpectedly shares Keeper path")
