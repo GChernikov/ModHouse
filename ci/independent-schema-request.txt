@@ -1,2 +1,2 @@
 standalone-corpus
-unify-native-and-live-catalog-proof
+share-catalog-object-validation-between-native-and-live-sources

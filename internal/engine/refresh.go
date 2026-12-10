@@ -69,11 +69,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		}
 	}
 	if name := head.opts.dump.DatabaseVar; name != "" {
-		db, err := ddl.CurrentDatabase(ctx, head.db)
-		if err != nil {
-			return nil, err
-		}
-		values[name] = db
+		values[name], _ = head.opts.vars.LookupVar(name)
 	}
 	prior, _, err := readPriorModel(p, head.opts.dump.DatabaseVar, values, "", installed)
 	if err != nil {
@@ -88,17 +84,12 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 			return nil, fmt.Errorf("catalog refresh: %s: missing model object; remove or move its authored definition explicitly", name)
 		}
 	}
+	if err := head.validateCatalogObjects(g, g.Tables(), prior); err != nil {
+		return nil, err
+	}
 	for _, name := range g.Names() {
-		o := g.Objects[name]
-		if strings.HasPrefix(o.Engine, "Replicated") || strings.HasPrefix(o.Engine, "Shared") || o.Engine == "KeeperMap" ||
-			hiddenLiteral(o.Create) {
-			return nil, fmt.Errorf("catalog refresh: %s: shared storage or masked source not yet supported", name)
-		}
-		if o.IsRMV() {
-			if !prior[name].refreshEmpty || len(o.WritesInto()) != 1 {
-				return nil, fmt.Errorf("catalog refresh: %s: explicit EMPTY and local target required", name)
-			}
-			o.Empty = true
+		if hiddenLiteral(g.Objects[name].Create) {
+			return nil, fmt.Errorf("catalog refresh: %s: masked source not yet supported", name)
 		}
 	}
 	if err := head.proveGraph(ctx, p, g, installed); err != nil {

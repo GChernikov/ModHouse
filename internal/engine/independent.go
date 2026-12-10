@@ -127,29 +127,9 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		if DefaultStateTables().Has(table.Name) {
 			return nil, nil, fmt.Errorf("independent schema: unsupported source object %s", table.Name)
 		}
-		o := facts.graph.Objects[table.Name]
-		if !e.opts.topology.IsCluster() {
-			// Standalone catalog equality does not prove physical replica
-			// identity. Keep those cases on the existing topology path.
-			for _, engine := range []string{table.Engine, sqlfile.ScanRefs(o.Create).Engine} {
-				if strings.HasPrefix(engine, "Replicated") || strings.HasPrefix(engine, "Shared") || engine == "KeeperMap" {
-					return nil, nil, fmt.Errorf("independent schema: %s: standalone proof cannot establish shared storage identity", table.Name)
-				}
-			}
-		}
-		if table.Engine == "ReplicatedMergeTree" && !replicatedDB && (cluster == "" || e.opts.dump.ReplicatedArgs != independentKeeperArgs) {
-			return nil, nil, fmt.Errorf("independent schema: %s: explicit safe Keeper template and cluster required", table.Name)
-		}
-		if e.opts.topology.IsCluster() && ((table.Engine != "MergeTree" && table.Engine != "ReplicatedMergeTree") || len(o.Refs)+len(o.External)+len(o.Missing)+len(o.Refusals) != 0) {
-			return nil, nil, fmt.Errorf("independent schema: %s: cluster slice supports only independent MergeTree or ReplicatedMergeTree tables", table.Name)
-		}
-		if o.IsRMV() {
-			// The catalog loses EMPTY. Do not invent initial refresh semantics.
-			if !prior[table.Name].refreshEmpty || len(o.WritesInto()) != 1 {
-				return nil, nil, fmt.Errorf("independent schema: %s: refreshable views require explicit authored EMPTY and local TO target", table.Name)
-			}
-			o.Empty = true
-		}
+	}
+	if err := src.validateCatalogObjects(facts.graph, facts.tables, prior); err != nil {
+		return nil, nil, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(prior)) {
 		if _, exists := facts.graph.Objects[name]; !exists && prior[name].authored() {
@@ -165,6 +145,37 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		return nil, nil, err
 	}
 	return dumps, values, nil
+}
+
+// validateCatalogObjects enforces the same supported object and creation-fact
+// contract regardless of whether the catalog comes from migrations or a live database.
+func (e *Engine) validateCatalogObjects(g *ddl.Graph, tables []ddl.Table, prior map[string]independentDefinition) error {
+	for _, table := range tables {
+		o := g.Objects[table.Name]
+		if !e.opts.topology.IsCluster() {
+			// Standalone catalog equality does not prove physical replica
+			// identity. Keep those cases on the existing topology path.
+			for _, engine := range []string{table.Engine, sqlfile.ScanRefs(o.Create).Engine} {
+				if strings.HasPrefix(engine, "Replicated") || strings.HasPrefix(engine, "Shared") || engine == "KeeperMap" {
+					return fmt.Errorf("independent schema: %s: standalone proof cannot establish shared storage identity", table.Name)
+				}
+			}
+		}
+		if table.Engine == "ReplicatedMergeTree" && !e.opts.topology.Replicated && (e.opts.topology.OnCluster() == "" || e.opts.dump.ReplicatedArgs != independentKeeperArgs) {
+			return fmt.Errorf("independent schema: %s: explicit safe Keeper template and cluster required", table.Name)
+		}
+		if e.opts.topology.IsCluster() && ((table.Engine != "MergeTree" && table.Engine != "ReplicatedMergeTree") || len(o.Refs)+len(o.External)+len(o.Missing)+len(o.Refusals) != 0) {
+			return fmt.Errorf("independent schema: %s: cluster slice supports only independent MergeTree or ReplicatedMergeTree tables", table.Name)
+		}
+		if o.IsRMV() {
+			// The catalog loses EMPTY. Do not invent initial refresh semantics.
+			if !prior[table.Name].refreshEmpty || len(o.WritesInto()) != 1 {
+				return fmt.Errorf("independent schema: %s: refreshable views require explicit authored EMPTY and local TO target", table.Name)
+			}
+			o.Empty = true
+		}
+	}
+	return nil
 }
 
 // readPriorModel reads authored facts independently of how the source was prepared.
