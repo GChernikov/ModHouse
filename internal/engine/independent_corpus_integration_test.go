@@ -97,21 +97,52 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 				return e
 			}
 			e := newEngine(fsys)
-			structural, structuralVars, err := e.StructuralSchemasForCorpus(ctx, nil, isolatedStreams)
+			structuralFS := fsys
+			var supplied engine.Vars
+			if s.name == "plausible" {
+				// The caller, not the catalog, knows this fixture password.
+				// First prove refusal without it, before scratch creation.
+				d, v, err := e.StructuralSchemasForCorpus(ctx, nil, isolatedStreams)
+				if d != nil || v != nil || err == nil || !strings.Contains(err.Error(), "declare source.password") || attempts != 0 {
+					t.Fatalf("expected missing credential refusal before scratch: %v", err)
+				}
+				raw, err := e.Dump(ctx, "c")
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Supply only the dictionary definition carrying the
+				// authored binding. Do not seed the rest of the model.
+				structuralFS = fstest.MapFS{"c/module.yaml": file("")}
+				found := false
+				for _, f := range raw.Files {
+					if f.Object != "location_data_dict" {
+						continue
+					}
+					bound, bindErr := ddl.Bind(string(f.Content), map[string]string{"source.password": "'${CORPUS_DICT_PASSWORD}'"}, false)
+					if bindErr != nil {
+						t.Fatal(bindErr)
+					}
+					structuralFS["c/schema/"+f.Path] = file(bound)
+					found = true
+				}
+				if !found {
+					t.Fatal("expected masked dictionary in Plausible fixture")
+				}
+				supplied = engine.Vars{"CORPUS_DICT_PASSWORD": "modhouse"}
+			}
+			structural, structuralVars, err := newEngine(structuralFS).StructuralSchemasForCorpus(ctx, supplied, isolatedStreams)
 			if err != nil {
 				if structural != nil || structuralVars != nil {
 					t.Fatal("structural refusal returned partial artifacts")
 				}
 				t.Logf("STRUCTURAL_REFUSED project=%s scratch_attempts=%d reason=%v", s.name, attempts, err)
-				if mustAdmit {
-					t.Error("structural experiment could not restore previously admitted project")
-				}
+				t.Error("structural experiment could not restore corpus with required facts supplied")
 			} else {
 				if len(structural) != 1 || len(structural[0].Files) != len(tables) {
 					t.Fatal("structural refresh omitted objects")
 				}
 				d := structural[0]
-				repeat, _, err := newEngine(withDump(fsys, d)).StructuralSchemasForCorpus(ctx, structuralVars, isolatedStreams)
+				repeat, _, err := newEngine(withDump(structuralFS, d)).StructuralSchemasForCorpus(ctx, structuralVars, isolatedStreams)
 				if err != nil {
 					t.Fatalf("structural repeat: %v", err)
 				}
@@ -123,6 +154,21 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 					if f.Path != repeat[0].Files[i].Path || !bytes.Equal(f.Content, repeat[0].Files[i].Content) {
 						t.Fatalf("structural file changed: %s", f.Path)
 					}
+				}
+				if supplied != nil {
+					if d.Portable == nil {
+						t.Fatal("missing required credential declaration")
+					}
+					found := false
+					for _, v := range d.Portable.Variables {
+						if v.Name == "CORPUS_DICT_PASSWORD" && v.Object == "location_data_dict" && v.Place == "source.password" && v.Required {
+							found = true
+						}
+					}
+					if !found {
+						t.Fatal("missing masked credential binding metadata")
+					}
+					t.Log("STRUCTURAL_CREDENTIAL supplied=true hidden_equivalence=unverified")
 				}
 				t.Logf("STRUCTURAL_MATCH project=%s objects=%d scratch_attempts=%d stable=true", s.name, len(d.Files), attempts)
 			}
