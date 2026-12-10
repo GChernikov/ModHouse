@@ -12,18 +12,32 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
+
+// independentScope is internal until the caller and isolation contracts are
+// settled. isolatedStreams asserts that BOTH disposable databases have no
+// access to production brokers or consumer groups, including via DNS and
+// advertised listeners. ModHouse does not configure or verify that network
+// boundary. The default refuses Kafka in a model with views before restore.
+type independentScope struct {
+	owners          map[string]string
+	exclude         []string
+	isolatedStreams bool
+}
+
 // independentSchemas is the internal vertical slice of catalog-driven
 // refresh. Its caller must provide a quiescent, disposable standalone source,
 // an isolated scratch factory and the source's variable values. It supports
 // migration-free modules, MergeTree and Kafka tables, and ClickHouse-source
 // dictionaries with explicitly authored masked-password bindings. Local views
-// and TO materialized views are supported in MergeTree-only models, including
-// refreshable views with an explicitly authored EMPTY declaration. One known
+// and TO materialized views are supported in local models, including refreshable
+// views with explicitly authored EMPTY. Kafka consumption edges require the
+// caller's explicit isolated-stream proof contract. One known
 // creation-only setting can be retained from the model. It returns in-memory
 // artifacts only, after restore and reverse-order proof; it does not publish.
 // Exact exclusions are allowed only for isolated, undeclared MergeTree tables.
 // Unsupported object kinds, engines, credentials and scopes are refused.
-func (e *Engine) independentSchemas(ctx context.Context, vars Vars, owners map[string]string, exclude ...string) ([]*Dump, Vars, error) {
+func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope independentScope) ([]*Dump, Vars, error) {
+	owners, exclude := scope.owners, scope.exclude
 	if e.db == nil {
 		return nil, nil, ErrNoDatabase
 	}
@@ -146,20 +160,8 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, owners map[s
 		}
 	}
 	if hasViews {
-		// Keep the first graph-proof slice local. In particular, installing a
-		// Kafka MV can start consuming data even before the probes execute.
-		for _, table := range facts.tables {
-			o := facts.graph.Objects[table.Name]
-			if table.Engine == "Kafka" || table.Engine == "Dictionary" || len(o.External) != 0 || len(o.Missing) != 0 || len(o.Refusals) != 0 {
-				return nil, nil, fmt.Errorf("independent schema: %s: view proof requires a local MergeTree model without external dependencies", table.Name)
-			}
-			if o.IsMV() || o.IsRMV() {
-				for _, name := range append(slices.Clone(o.FiresOn), o.WritesInto()...) {
-					if target := facts.graph.Objects[name]; target == nil || target.Engine != "MergeTree" {
-						return nil, nil, fmt.Errorf("independent schema: %s: MV endpoints must be local MergeTree tables", table.Name)
-					}
-				}
-			}
+		if err := independentViewScope(facts.graph, facts.tables, scope.isolatedStreams); err != nil {
+			return nil, nil, err
 		}
 		cc := src.classesWith(p, facts.graph)
 		cycles, _ := facts.graph.Cycles(cc)
@@ -278,6 +280,49 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 	return fmt.Errorf("independent schema: graph metadata did not stabilize")
 }
 
+
+
+// independentViewScope allows only the local consumer direction for streaming
+// models. No direct writes to Kafka, extra readers of the stream, or multiple
+// attached MVs. The existing graph probe verifies structure, not broker flow.
+func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool) error {
+	streamReaders := make(map[string]int)
+	for _, table := range tables {
+		o := g.Objects[table.Name]
+		if table.Engine == "Kafka" && !isolatedStreams {
+			return fmt.Errorf("independent schema: %s: Kafka with views requires isolated stream proof", table.Name)
+		}
+		if table.Engine == "Dictionary" || len(o.External) != 0 || len(o.Missing) != 0 || len(o.Refusals) != 0 {
+			return fmt.Errorf("independent schema: %s: view proof requires a local model without external dependencies", table.Name)
+		}
+		if o.IsMV() || o.IsRMV() {
+			for _, name := range o.WritesInto() {
+				if dst := g.Objects[name]; dst == nil || dst.Engine != "MergeTree" {
+					return fmt.Errorf("independent schema: %s: MV target must be local MergeTree", table.Name)
+				}
+			}
+		}
+		for _, ref := range o.Refs {
+			dst := g.Objects[ref.To]
+			if dst == nil || dst.Engine != "Kafka" {
+				continue
+			}
+			if !isolatedStreams || !o.IsMV() || ref.Kind != ddl.RefFiresOn || !slices.Equal(o.FiresOn, []string{ref.To}) {
+				return fmt.Errorf("independent schema: %s: Kafka only supported as direct MV consumer source", table.Name)
+			}
+			streamReaders[ref.To]++
+			if streamReaders[ref.To] > 1 {
+				return fmt.Errorf("independent schema: %s: multiple MVs on one Kafka stream", ref.To)
+			}
+		}
+		for _, name := range o.FiresOn {
+			if src := g.Objects[name]; src == nil || (src.Engine != "MergeTree" && src.Engine != "Kafka") {
+				return fmt.Errorf("independent schema: %s: unsupported MV source", table.Name)
+			}
+		}
+	}
+	return nil
+}
 
 // independentExclusions validates exact names against the complete catalog.
 // Exclusion is not a way to omit dependencies or hide an unsupported engine.
