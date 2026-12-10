@@ -20,11 +20,11 @@ jobs:
     timeout-minutes: 45
     env:
       MODHOUSE_TEST_DSN: clickhouse://default:modhouse@localhost:29000/modhouse
-      MODHOUSE_TEST_REPLICA_DSNS: 'clickhouse://default:modhouse@localhost:29000/modhouse clickhouse://default:modhouse@localhost:29001/modhouse'
+      MODHOUSE_TEST_REPLICA_DSNS: 'clickhouse://default:modhouse@localhost:29000/modhouse clickhouse://default:modhouse@localhost:29001/modhouse clickhouse://default:modhouse@localhost:29002/modhouse clickhouse://default:modhouse@localhost:29003/modhouse'
       MODHOUSE_TEST_TOPOLOGY: cluster
       MODHOUSE_TEST_CLUSTER: modhouse
       MODHOUSE_TEST_HTTP_URL: http://localhost:28123
-      MODHOUSE_TEST_SHARDS: '1'
+      MODHOUSE_TEST_SHARDS: '2'
       GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -33,8 +33,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-      - run: go run ./internal/ci up -version 25.5 -topology cluster
-      - name: Run replicated independent refresh and cluster regressions
-        run: go test -tags integration -count=1 -parallel=1 -timeout=35m -v -run '^Test(IndependentSchemaHomogeneousCluster|IndependentSchemaReplicatedKeeperFacts|IndependentSchemaReplicatedCluster|RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot)$' ./internal/engine
+      - run: go run ./internal/ci up -version 26.10 -topology cluster
+      - name: Run two-shard replication, macro checks and cluster regressions
+        run: go test -tags integration -count=1 -parallel=1 -timeout=35m -v -run '^Test(IndependentSchemaHomogeneousCluster|IndependentSchemaShardMacros|IndependentSchemaShardedReplication|RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot)$' ./internal/engine
       - if: always()
-        run: go run ./internal/ci down -version 25.5 -topology cluster
+        run: go run ./internal/ci down -version 26.10 -topology cluster
