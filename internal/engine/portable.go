@@ -73,11 +73,9 @@ func (p *PortableDump) take(t ddl.Table, content, entry string,
 	found := ddl.PortableOf(t.Name, t.Engine, content, p.dbVar)
 	bound := make(map[string]string, len(found.Places))
 	for _, pl := range found.Places {
-		name := p.name(t.Name, pl.Role)
-		bound[pl.Address] = "'${" + name + "}'"
-		p.Variables = append(p.Variables, Variable{
-			Name: name, Object: t.Name, Place: pl.Address, Value: pl.Value, Required: pl.Required,
-		})
+		v := p.allocate(t.Name, pl)
+		bound[pl.Address] = v.expression()
+		p.Variables = append(p.Variables, v)
 	}
 	p.Dependencies = append(p.Dependencies, found.Dependencies...)
 	if found.Unclassified {
@@ -97,6 +95,17 @@ func (p *PortableDump) take(t ddl.Table, content, entry string,
 
 	return content, entry, nil
 }
+
+// allocate assigns a variable to a catalog-discovered place. Callers decide
+// which places to parameterize and whether to publish the variable metadata.
+func (p *PortableDump) allocate(object string, place ddl.PortablePlace) Variable {
+	return Variable{
+		Name: p.name(object, place.Role), Object: object, Place: place.Address,
+		Value: place.Value, Required: place.Required,
+	}
+}
+
+func (v Variable) expression() string { return "'${" + v.Name + "}'" }
 
 // name returns the variable of a place of an object: the object and the role of the
 // place, upper-cased, every other character an underscore (a variable name is

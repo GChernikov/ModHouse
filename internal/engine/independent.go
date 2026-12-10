@@ -501,9 +501,9 @@ func independentReconcileDump(d *Dump, facts *dumpFacts, prior map[string]indepe
 				continue
 			}
 			if !exists {
-				name := allocator.name(f.Object, place.Role)
-				values[name] = place.Value
-				bindings[place.Address] = "'${" + name + "}'"
+				v := allocator.allocate(f.Object, place)
+				values[v.Name] = v.Value
+				bindings[v.Place] = v.expression()
 			}
 		}
 		content, bindErr := ddl.Bind(content, bindings, false)
