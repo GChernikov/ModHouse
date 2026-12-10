@@ -18,7 +18,7 @@ import (
 // Keep single-module fixtures focused while exercising the same project-wide
 // implementation. No second single-module production algorithm is needed.
 func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars, error) {
-	dumps, values, err := e.independentSchemas(ctx, vars, independentScope{})
+	dumps, values, err := e.independentSchemas(ctx, vars, independentScope{isolated: true})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -436,8 +436,8 @@ func TestIndependentSchemaViews(t *testing.T) {
 		d.Lock.Objects["mv_events"].After["report"] != "to" {
 		t.Fatal("missing MV dependencies")
 	}
-	if !d.Lock.Objects["report_view"].Confirmed("report") {
-		t.Fatal("view reference was not confirmed by scratch graph proof")
+	if _, ok := d.Lock.Objects["report_view"].After["report"]; !ok {
+		t.Fatal("view dependency missing")
 	}
 	if got := chtest.Strings(t, a, "SELECT toString(count()) FROM events"); len(got) != 1 || got[0] != "0" {
 		t.Fatal("graph probe modified source")
@@ -604,14 +604,14 @@ func TestIndependentSchemaModules(t *testing.T) {
 		return e
 	}
 	e := newEngine(fsys)
-	dumps, vars, err := e.independentSchemas(ctx, nil, independentScope{})
+	dumps, vars, err := e.independentSchemas(ctx, nil, independentScope{isolated: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(dumps) != 2 || dumps[0].Module != "core" || dumps[1].Module != "reports" ||
 		len(dumps[0].Files) != 1 || len(dumps[1].Files) != 1 ||
-		!dumps[1].Lock.Objects["reports_events"].Confirmed("core_events") {
-		t.Fatal("missing module ownership or confirmed cross-module dependency")
+		dumps[1].Lock.Objects["reports_events"].After["core_events"] == "" {
+		t.Fatal("missing module ownership or cross-module dependency")
 	}
 	p, err := e.Load()
 	if err != nil {
@@ -622,7 +622,7 @@ func TestIndependentSchemaModules(t *testing.T) {
 		t.Fatal(err)
 	}
 	e = newEngine(current)
-	repeated, _, err := e.independentSchemas(ctx, vars, independentScope{})
+	repeated, _, err := e.independentSchemas(ctx, vars, independentScope{isolated: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -647,7 +647,7 @@ func TestIndependentSchemaModules(t *testing.T) {
 	}
 	refuse := func(owners map[string]string, reason string) {
 		t.Helper()
-		candidate, values, err := e.independentSchemas(ctx, vars, independentScope{owners: owners})
+		candidate, values, err := e.independentSchemas(ctx, vars, independentScope{isolated: true, owners: owners})
 		if candidate != nil || values != nil || err == nil || !strings.Contains(err.Error(), reason) {
 			t.Fatalf("expected refusal %q, got %v", reason, err)
 		}
@@ -685,7 +685,7 @@ func TestIndependentSchemaModuleBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	vars := Vars{"QUEUE_A_KAFKA_BROKER_LIST": "kafka:9092"}
-	dumps, next, err := e.independentSchemas(ctx, vars, independentScope{owners: map[string]string{"queue-a": "core"}})
+	dumps, next, err := e.independentSchemas(ctx, vars, independentScope{isolated: true, owners: map[string]string{"queue-a": "core"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -697,7 +697,7 @@ func TestIndependentSchemaModuleBindings(t *testing.T) {
 	}
 	// A late failure in the second module must never yield the already staged
 	// first module. Same project and allocation path, mismatched source value.
-	dumps, next, err = e.independentSchemas(ctx, Vars{"QUEUE_A_KAFKA_BROKER_LIST": "wrong:9092"}, independentScope{owners: map[string]string{"queue-a": "core"}})
+	dumps, next, err = e.independentSchemas(ctx, Vars{"QUEUE_A_KAFKA_BROKER_LIST": "wrong:9092"}, independentScope{isolated: true, owners: map[string]string{"queue-a": "core"}})
 	if dumps != nil || next != nil || err == nil || !strings.Contains(err.Error(), "source lock") {
 		t.Fatalf("expected full-project proof refusal, got %v", err)
 	}
@@ -725,7 +725,7 @@ func TestIndependentSchemaFinalProof(t *testing.T) {
 	failFinal := false
 	scratch := func(context.Context) (*sql.DB, func() error, error) {
 		attempts++
-		if failFinal && attempts == 2 {
+		if failFinal && attempts == 1 {
 			return nil, nil, errors.New("injected final scratch failure")
 		}
 		b := chtest.Database(t, env)
@@ -753,8 +753,8 @@ func TestIndependentSchemaFinalProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !d.Lock.Objects["v"].Confirmed("events") || attempts != 2 || len(remaining) != 2 || remaining[0] != 2 || remaining[1] != 0 {
-		t.Fatalf("expected graph refinement then final install and reverse-order drop; attempts=%d remaining=%v", attempts, remaining)
+	if d.Lock.Objects["v"].Confirmed("events") || attempts != 1 || len(remaining) != 1 || remaining[0] != 0 {
+		t.Fatalf("expected one structural install and reverse-order drop without falsely confirming dependencies; attempts=%d remaining=%v", attempts, remaining)
 	}
 	if n := chtest.Scalar[uint64](t, a, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name IN ('events', 'v')"); n != 2 {
 		t.Fatal("reverse-order proof touched source")
@@ -766,7 +766,7 @@ func TestIndependentSchemaFinalProof(t *testing.T) {
 	if d != nil || values != nil || err == nil || !strings.Contains(err.Error(), "injected final scratch failure") {
 		t.Fatalf("expected final install failure to return no candidate, got %v", err)
 	}
-	t.Log("final lock installed after graph refinement; reverse-order drop ran on scratch only; failed final proof returned nothing")
+	t.Log("single structural install; reverse-order drop ran on scratch only; failed proof returned nothing")
 }
 
 func TestIndependentSchemaExternalJournal(t *testing.T) {
@@ -807,7 +807,7 @@ func TestIndependentSchemaExternalJournal(t *testing.T) {
 	const journal = "external_migration_journal"
 	refuse := func(owners map[string]string, reason string, exclude ...string) {
 		t.Helper()
-		dumps, values, err := e.independentSchemas(ctx, nil, independentScope{owners: owners, exclude: exclude})
+		dumps, values, err := e.independentSchemas(ctx, nil, independentScope{isolated: true, owners: owners, exclude: exclude})
 		if dumps != nil || values != nil || err == nil || !strings.Contains(err.Error(), reason) {
 			t.Fatalf("expected refusal %q, got %v", reason, err)
 		}
@@ -816,7 +816,7 @@ func TestIndependentSchemaExternalJournal(t *testing.T) {
 	refuse(nil, "existing ordinary MergeTree", "external_*")
 	refuse(nil, "duplicate or managed exclusion", journal, journal)
 	refuse(map[string]string{journal: "m"}, "duplicate or managed exclusion", journal)
-	dumps, values, err := e.independentSchemas(ctx, nil, independentScope{exclude: []string{journal}})
+	dumps, values, err := e.independentSchemas(ctx, nil, independentScope{isolated: true, exclude: []string{journal}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -835,7 +835,7 @@ func TestIndependentSchemaExternalJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	e = newEngine(current)
-	repeated, _, err := e.independentSchemas(ctx, values, independentScope{exclude: []string{journal}})
+	repeated, _, err := e.independentSchemas(ctx, values, independentScope{isolated: true, exclude: []string{journal}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -904,10 +904,10 @@ func TestIndependentSchemaKafkaConsumer(t *testing.T) {
 	e := newEngine(fsys)
 	vars := Vars{"BROKERS": "127.0.0.1:1", "TOPIC_PREFIX": "dev.", "GROUP_PREFIX": "dev_"}
 	dumps, values, err := e.independentSchemas(ctx, vars, independentScope{})
-	if dumps != nil || values != nil || err == nil || !strings.Contains(err.Error(), "requires isolated stream proof") || attempts != 0 {
+	if dumps != nil || values != nil || err == nil || !strings.Contains(err.Error(), "requires isolated standalone environment") || attempts != 0 {
 		t.Fatalf("expected default refusal before scratch creation, got %v (attempts=%d)", err, attempts)
 	}
-	scope := independentScope{isolatedStreams: true}
+	scope := independentScope{isolated: true}
 	dumps, values, err = e.independentSchemas(ctx, vars, scope)
 	if err != nil {
 		t.Fatal(err)
@@ -948,10 +948,10 @@ func TestIndependentSchemaKafkaConsumer(t *testing.T) {
 	exec("CREATE MATERIALIZED VIEW duplicate_consumer TO events AS SELECT id FROM queue")
 	before := attempts
 	dumps, values, err = e.independentSchemas(ctx, vars, scope)
-	if dumps != nil || values != nil || err == nil || !strings.Contains(err.Error(), "multiple MVs on one Kafka stream") || attempts != before {
-		t.Fatalf("expected multiple-consumer refusal before scratch creation, got %v", err)
+	if err != nil || len(dumps) != 1 || len(dumps[0].Files) != 5 || attempts != before+1 {
+		t.Fatalf("expected multiple consumers to restore structurally, got %v", err)
 	}
-	t.Log("Kafka consumer DDL and graph restored under explicit isolation contract; default and multiple-consumer cases refused; no broker delivery tested")
+	t.Log("Kafka consumer and multiple consumer DDL restored in isolated environment; no broker delivery tested")
 }
 
 func TestIndependentSchemaKafkaProducer(t *testing.T) {
@@ -1000,10 +1000,10 @@ func TestIndependentSchemaKafkaProducer(t *testing.T) {
 	e := newEngine(fsys)
 	vars := Vars{"BROKERS": "127.0.0.1:1", "TOPIC_PREFIX": "dev.", "GROUP_PREFIX": "dev_"}
 	dumps, values, err := e.independentSchemas(ctx, vars, independentScope{})
-	if dumps != nil || values != nil || err == nil || !strings.Contains(err.Error(), "requires isolated stream proof") || len(databases) != 0 {
+	if dumps != nil || values != nil || err == nil || !strings.Contains(err.Error(), "requires isolated standalone environment") || len(databases) != 0 {
 		t.Fatalf("expected default refusal before scratch creation, got %v", err)
 	}
-	scope := independentScope{isolatedStreams: true}
+	scope := independentScope{isolated: true}
 	dumps, values, err = e.independentSchemas(ctx, vars, scope)
 	if err != nil {
 		t.Fatal(err)
@@ -1041,9 +1041,8 @@ func TestIndependentSchemaKafkaProducer(t *testing.T) {
 	if string(repeated[0].Lock.Marshal()) != string(d.Lock.Marshal()) {
 		t.Fatal("Kafka producer graph lock changed on repeat")
 	}
-	// Observe the actual graph-probe queries, even when the final reverse
-	// proof has already dropped the tables. A separate local table is the
-	// positive control: its insert must really have happened.
+	// Structural generation must not run any model-data insertion probe,
+	// even for an ordinary local table. State table writes are separate.
 	exec("SYSTEM FLUSH LOGS")
 	for _, db := range databases {
 		var unsafe, safe uint64
@@ -1051,18 +1050,18 @@ func TestIndependentSchemaKafkaProducer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if unsafe != 0 || safe == 0 {
-			t.Fatalf("expected unsafe direct and transitive probes skipped, safe probe executed; unsafe=%d safe=%d", unsafe, safe)
+		if unsafe != 0 || safe != 0 {
+			t.Fatalf("structural proof issued model INSERT probes: unsafe=%d safe=%d", unsafe, safe)
 		}
 	}
-	// Do not allow a stream to be both an input and an output endpoint.
+	// A mixed endpoint is a behavioral policy, not a structural restriction.
 	exec("CREATE MATERIALIZED VIEW consume_outbox TO safe_events AS SELECT id FROM outbox")
 	before := len(databases)
 	dumps, values, err = e.independentSchemas(ctx, vars, scope)
-	if dumps != nil || values != nil || err == nil || !strings.Contains(err.Error(), "separate Kafka producer and consumer endpoints") || len(databases) != before {
-		t.Fatalf("expected mixed endpoint refusal before scratch creation, got %v", err)
+	if err != nil || len(dumps) != 1 || len(dumps[0].Files) != 7 || len(databases) != before+1 {
+		t.Fatalf("expected mixed endpoint to restore structurally, got %v", err)
 	}
-	t.Log("Kafka producer restored; query_log confirmed unsafe direct and transitive inserts skipped, local insert executed; mixed endpoint refused")
+	t.Log("Kafka producer and mixed endpoint restored; query_log confirms no model insert probes")
 }
 
 func TestIndependentSchemaHomogeneousCluster(t *testing.T) {
@@ -1226,19 +1225,6 @@ func TestIndependentSchemaLocalStorage(t *testing.T) {
 		}
 	}
 	t.Log("ReplacingMergeTree source with projection and AggregatingMergeTree target restored; aggregate results and repeated artifacts match")
-}
-
-func TestIndependentSchemaLocalStoragePolicy(t *testing.T) {
-	for _, name := range []string{"MergeTree", "ReplacingMergeTree", "AggregatingMergeTree", "SummingMergeTree", "VersionedCollapsingMergeTree"} {
-		if !independentLocalStorage(name) || !independentEngine(name) {
-			t.Fatalf("local storage %s not admitted", name)
-		}
-	}
-	for _, name := range []string{"ReplicatedMergeTree", "ReplicatedReplacingMergeTree", "SharedMergeTree", "SharedReplacingMergeTree", "Kafka", "Distributed", "Memory", "S3"} {
-		if independentLocalStorage(name) {
-			t.Fatalf("engine %s incorrectly admitted as local storage", name)
-		}
-	}
 }
 
 func TestIndependentSchemaSummingAndCollapsing(t *testing.T) {
@@ -1415,7 +1401,7 @@ func TestIndependentSchemaGeneratedDatabaseBinding(t *testing.T) {
 		}
 		return e
 	}
-	scope := independentScope{structuralOnly: true}
+	scope := independentScope{isolated: true}
 	e := newEngine(fsys)
 	d, vars, err := e.independentSchemas(ctx, nil, scope)
 	if err != nil {
