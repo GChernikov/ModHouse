@@ -14,6 +14,19 @@ import (
 	"github.com/gchernikov/modhouse/internal/ddl"
 )
 
+// Keep single-module fixtures focused while exercising the same project-wide
+// implementation. No second single-module production algorithm is needed.
+func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars, error) {
+	dumps, values, err := e.independentSchemas(ctx, vars, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(dumps) != 1 {
+		panic("single-module fixture expected exactly one dump")
+	}
+	return dumps[0], values, nil
+}
+
 func TestIndependentSchemaVerticalSlice(t *testing.T) {
 	env := chtest.LoadEnv(t)
 	if env.IsCluster() || env.IsReplicated() {
@@ -557,4 +570,135 @@ func TestIndependentSchemaRefreshableEmpty(t *testing.T) {
 		t.Fatal("manual refresh of restored RMV failed")
 	}
 	t.Log("RMV without explicit EMPTY refused; declared EMPTY retained; manual refresh populated target")
+}
+
+func TestIndependentSchemaModules(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("standalone only")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := a.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE TABLE core_events (id UInt64) ENGINE = MergeTree ORDER BY id")
+	exec("CREATE VIEW reports_events AS SELECT id FROM core_events")
+	fsys := fstest.MapFS{
+		"core/module.yaml":    {Data: []byte("prefix: core_\n")},
+		"reports/module.yaml": {Data: []byte("prefix: reports_\ndepends_on: [core]\n")},
+	}
+	scratch := func(context.Context) (*sql.DB, func() error, error) {
+		return chtest.Database(t, env), func() error { return nil }, nil
+	}
+	newEngine := func(project fstest.MapFS) *Engine {
+		t.Helper()
+		e, err := New(a, project, WithScratch(scratch))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := newEngine(fsys)
+	dumps, vars, err := e.independentSchemas(ctx, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dumps) != 2 || dumps[0].Module != "core" || dumps[1].Module != "reports" ||
+		len(dumps[0].Files) != 1 || len(dumps[1].Files) != 1 ||
+		!dumps[1].Lock.Objects["reports_events"].Confirmed("core_events") {
+		t.Fatal("missing module ownership or confirmed cross-module dependency")
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := writtenFS(fsys, p, dumps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e = newEngine(current)
+	repeated, _, err := e.independentSchemas(ctx, vars, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, d := range repeated {
+		if string(d.Lock.Marshal()) != string(dumps[i].Lock.Marshal()) {
+			t.Fatal("module lock changed on repeat")
+		}
+	}
+	b := chtest.Database(t, env)
+	target, err := New(b, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.ExecContext(ctx, "INSERT INTO core_events VALUES (42)"); err != nil {
+		t.Fatal(err)
+	}
+	if got := chtest.Strings(t, b, "SELECT toString(id) FROM reports_events"); len(got) != 1 || got[0] != "42" {
+		t.Fatal("restored cross-module view failed")
+	}
+	refuse := func(owners map[string]string, reason string) {
+		t.Helper()
+		candidate, values, err := e.independentSchemas(ctx, vars, owners)
+		if candidate != nil || values != nil || err == nil || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("expected refusal %q, got %v", reason, err)
+		}
+	}
+	refuse(map[string]string{"core_events": "reports"}, "conflicting ownership")
+	refuse(map[string]string{"nonexistent": "core"}, "unknown owner or source object")
+	exec("CREATE TABLE outside (id UInt64) ENGINE = MergeTree ORDER BY id")
+	refuse(nil, "unassigned source object")
+	refuse(map[string]string{"outside": "core"}, "owner prefix mismatch")
+	t.Log("whole project restored; ownership conflicts and unassigned objects refused")
+}
+
+func TestIndependentSchemaModuleBindings(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("standalone only")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	const queue = " (s String) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = 'dev.events', kafka_group_name = 'g', kafka_format = 'JSONEachRow'"
+	for _, name := range []string{"queue_a", "`queue-a`"} {
+		if _, err := a.ExecContext(ctx, "CREATE TABLE "+name+queue); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fsys := fstest.MapFS{
+		"core/module.yaml":    {Data: []byte("")},
+		"reports/module.yaml": {Data: []byte("")},
+		"reports/schema/queue_a.sql": {Data: []byte("CREATE TABLE queue_a (s String) ENGINE = Kafka SETTINGS kafka_broker_list = '${QUEUE_A_KAFKA_BROKER_LIST}', kafka_topic_list = 'dev.events', kafka_group_name = 'g', kafka_format = 'JSONEachRow'")},
+	}
+	e, err := New(a, fsys, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+		return chtest.Database(t, env), func() error { return nil }, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vars := Vars{"QUEUE_A_KAFKA_BROKER_LIST": "kafka:9092"}
+	dumps, next, err := e.independentSchemas(ctx, vars, map[string]string{"queue-a": "core"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dumps) != 2 || len(dumps[0].Files) != 1 || len(dumps[1].Files) != 1 ||
+		!strings.Contains(string(dumps[0].Files[0].Content), "${QUEUE_A_KAFKA_BROKER_LIST_2}") ||
+		!strings.Contains(string(dumps[1].Files[0].Content), "${QUEUE_A_KAFKA_BROKER_LIST}") ||
+		next["QUEUE_A_KAFKA_BROKER_LIST_2"] != "kafka:9092" || len(vars) != 1 {
+		t.Fatal("cross-module name reservation or input isolation failed")
+	}
+	// A late failure in the second module must never yield the already staged
+	// first module. Same project and allocation path, mismatched source value.
+	dumps, next, err = e.independentSchemas(ctx, Vars{"QUEUE_A_KAFKA_BROKER_LIST": "wrong:9092"}, map[string]string{"queue-a": "core"})
+	if dumps != nil || next != nil || err == nil || !strings.Contains(err.Error(), "source lock") {
+		t.Fatalf("expected full-project proof refusal, got %v", err)
+	}
+	t.Log("later module binding reserved before allocation; late failure returned no partial result")
 }
