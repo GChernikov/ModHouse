@@ -29,7 +29,7 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 	}
 	// These are the five standalone projects restored in the earlier research.
 	// The bool records proven independent admission, not old Dump + Install success.
-	required := map[string]bool{"umami": true, "trench": true, "highlight": false, "plausible": false, "uptrace": false}
+	required := map[string]bool{"umami": true, "trench": true, "highlight": true, "plausible": false, "uptrace": false}
 	for _, s := range corpus {
 		mustAdmit, selected := required[s.name]
 		if !selected {
@@ -97,6 +97,36 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 				return e
 			}
 			e := newEngine(fsys)
+			structural, structuralVars, err := e.StructuralSchemasForCorpus(ctx, nil, isolatedStreams)
+			if err != nil {
+				if structural != nil || structuralVars != nil {
+					t.Fatal("structural refusal returned partial artifacts")
+				}
+				t.Logf("STRUCTURAL_REFUSED project=%s scratch_attempts=%d reason=%v", s.name, attempts, err)
+				if mustAdmit {
+					t.Error("structural experiment could not restore previously admitted project")
+				}
+			} else {
+				if len(structural) != 1 || len(structural[0].Files) != len(tables) {
+					t.Fatal("structural refresh omitted objects")
+				}
+				d := structural[0]
+				repeat, _, err := newEngine(withDump(fsys, d)).StructuralSchemasForCorpus(ctx, structuralVars, isolatedStreams)
+				if err != nil {
+					t.Fatalf("structural repeat: %v", err)
+				}
+				if len(repeat) != 1 || len(repeat[0].Files) != len(d.Files) ||
+					!bytes.Equal(d.Lock.Marshal(), repeat[0].Lock.Marshal()) {
+					t.Fatal("structural lock changed on repeat")
+				}
+				for i, f := range d.Files {
+					if f.Path != repeat[0].Files[i].Path || !bytes.Equal(f.Content, repeat[0].Files[i].Content) {
+						t.Fatalf("structural file changed: %s", f.Path)
+					}
+				}
+				t.Logf("STRUCTURAL_MATCH project=%s objects=%d scratch_attempts=%d stable=true", s.name, len(d.Files), attempts)
+			}
+			attempts = 0
 			dumps, vars, err := e.IndependentSchemasForCorpus(ctx, nil, isolatedStreams)
 			if err != nil {
 				if dumps != nil || vars != nil {
