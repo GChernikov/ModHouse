@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"maps"
 	"strings"
 	"testing"
@@ -701,4 +702,69 @@ func TestIndependentSchemaModuleBindings(t *testing.T) {
 		t.Fatalf("expected full-project proof refusal, got %v", err)
 	}
 	t.Log("later module binding reserved before allocation; late failure returned no partial result")
+}
+
+func TestIndependentSchemaFinalProof(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("standalone only")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	for _, q := range []string{
+		"CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"CREATE VIEW v AS SELECT id FROM events",
+	} {
+		if _, err := a.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
+	var remaining []uint64
+	attempts := 0
+	failFinal := false
+	scratch := func(context.Context) (*sql.DB, func() error, error) {
+		attempts++
+		if failFinal && attempts == 2 {
+			return nil, nil, errors.New("injected final scratch failure")
+		}
+		b := chtest.Database(t, env)
+		return b, func() error {
+			var n uint64
+			if err := b.QueryRowContext(ctx, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name IN ('events', 'v')").Scan(&n); err != nil {
+				return err
+			}
+			remaining = append(remaining, n)
+			return nil
+		}, nil
+	}
+	e, err := New(a, fsys, WithScratch(scratch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := e.Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw.Lock.Objects["v"].Confirmed("events") {
+		t.Fatal("fixture must require graph metadata refinement")
+	}
+	d, _, err := e.independentSchema(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Lock.Objects["v"].Confirmed("events") || attempts != 2 || len(remaining) != 2 || remaining[0] != 2 || remaining[1] != 0 {
+		t.Fatalf("expected graph refinement then final install and reverse-order drop; attempts=%d remaining=%v", attempts, remaining)
+	}
+	if n := chtest.Scalar[uint64](t, a, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name IN ('events', 'v')"); n != 2 {
+		t.Fatal("reverse-order proof touched source")
+	}
+	failFinal = true
+	attempts = 0
+	remaining = nil
+	d, values, err := e.independentSchema(ctx, nil)
+	if d != nil || values != nil || err == nil || !strings.Contains(err.Error(), "injected final scratch failure") {
+		t.Fatalf("expected final install failure to return no candidate, got %v", err)
+	}
+	t.Log("final lock installed after graph refinement; reverse-order drop ran on scratch only; failed final proof returned nothing")
 }
