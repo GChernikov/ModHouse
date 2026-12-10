@@ -162,7 +162,7 @@ func (e *Engine) CheckMigrationBoundary(opts ...RunOption) error {
 }
 
 func staleForModules(p *Project, modules []string) []string {
-	var stale []string
+	stale := make([]string, 0, len(modules))
 	for _, n := range modules {
 		stale = append(stale, staleLockMigrations(p.Module(n))...)
 	}

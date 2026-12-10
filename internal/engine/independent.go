@@ -73,51 +73,17 @@ type independentScope struct {
 // remain quiescent. Hidden credentials require explicit model-owned bindings.
 // No artifacts are published here.
 func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope independentScope) ([]*Dump, Vars, error) {
-	owners, exclude := scope.owners, scope.exclude
-	if e.db == nil {
-		return nil, nil, ErrNoDatabase
-	}
-	if e.opts.scratch == nil {
-		return nil, nil, ErrNoScratch
-	}
-	if !e.opts.topology.IsCluster() && !scope.isolated {
-		return nil, nil, fmt.Errorf("%w: requires isolated standalone environment", errIndependentSchema)
-	}
-	replicatedDB := e.opts.topology.Replicated
-	if err := e.validateCatalogTopology(); err != nil {
+	if err := e.validateIndependentSource(ctx, scope); err != nil {
 		return nil, nil, err
-	}
-	cluster := e.opts.topology.OnCluster()
-	if e.opts.topology.IsCluster() && len(exclude) != 0 {
-		return nil, nil, fmt.Errorf("%w: cluster exclusions and streams not supported yet", errIndependentSchema)
 	}
 	p, err := e.Load()
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(p.Modules) == 0 {
-		return nil, nil, fmt.Errorf("%w: at least one module required", errIndependentSchema)
+	if err := validateIndependentModules(p); err != nil {
+		return nil, nil, err
 	}
-	selected := make(map[string]bool, len(p.Modules))
-	for _, m := range p.Modules {
-		if selected[m.Name] || len(m.Migrations) != 0 || len(m.Objects) != 0 {
-			return nil, nil, fmt.Errorf("%w: %s: duplicate module, native migrations or object policies unsupported",
-				errIndependentSchema, m.Name)
-		}
-		selected[m.Name] = true
-	}
-	var databaseEngine string
-	if err := e.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = currentDatabase()").
-		Scan(&databaseEngine); err != nil {
-		return nil, nil, fmt.Errorf("independent schema: read database engine: %w", err)
-	}
-	wantEngine := "Atomic"
-	if replicatedDB {
-		wantEngine = "Replicated"
-	}
-	if databaseEngine != wantEngine {
-		return nil, nil, fmt.Errorf("%w: %s database required", errIndependentSchema, wantEngine)
-	}
+	cluster := e.opts.topology.OnCluster()
 	values := make(Vars, len(vars))
 	maps.Copy(values, vars)
 	dbVar := e.opts.dump.DatabaseVar
@@ -141,22 +107,8 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	if err != nil {
 		return nil, nil, err
 	}
-	excluded := make(map[string]bool, len(exclude))
-	for _, name := range exclude {
-		if excluded[name] || declared[name] != "" || owners[name] != "" {
-			return nil, nil, fmt.Errorf("%w: %s: duplicate or managed exclusion", errIndependentSchema, name)
-		}
-		for _, m := range p.Modules {
-			if m.Lock != nil {
-				if _, exists := m.Lock.Objects[name]; exists {
-					return nil, nil, fmt.Errorf("%w: %s: cannot exclude an object in an existing lock",
-						errIndependentSchema, name)
-				}
-			}
-		}
-		excluded[name] = true
-	}
-	if err := independentExclusions(facts.graph, excluded); err != nil {
+	excluded, err := catalogExclusions(p, facts.graph, declared, scope)
+	if err != nil {
 		return nil, nil, err
 	}
 	// Keep the complete graph and canonicalizer for reference validation;
@@ -164,7 +116,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	facts.tables = slices.DeleteFunc(facts.tables, func(t ddl.Table) bool {
 		return excluded[t.Name]
 	})
-	facts.owners, err = independentOwners(p, facts, declared, owners)
+	facts.owners, err = independentOwners(p, facts, declared, scope.owners)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -191,6 +143,81 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		return nil, nil, err
 	}
 	return dumps, values, nil
+}
+
+// validateIndependentSource checks the external caller's isolation and topology
+// contract before any catalog reconstruction.
+func (e *Engine) validateIndependentSource(ctx context.Context, scope independentScope) error {
+	if e.db == nil {
+		return ErrNoDatabase
+	}
+	if e.opts.scratch == nil {
+		return ErrNoScratch
+	}
+	if !e.opts.topology.IsCluster() && !scope.isolated {
+		return fmt.Errorf("%w: requires isolated standalone environment", errIndependentSchema)
+	}
+	if err := e.validateCatalogTopology(); err != nil {
+		return err
+	}
+	if e.opts.topology.IsCluster() && len(scope.exclude) != 0 {
+		return fmt.Errorf("%w: cluster exclusions and streams not supported yet", errIndependentSchema)
+	}
+	var databaseEngine string
+	if err := e.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = currentDatabase()").
+		Scan(&databaseEngine); err != nil {
+		return fmt.Errorf("independent schema: read database engine: %w", err)
+	}
+	wantEngine := "Atomic"
+	if e.opts.topology.Replicated {
+		wantEngine = "Replicated"
+	}
+	if databaseEngine != wantEngine {
+		return fmt.Errorf("%w: %s database required", errIndependentSchema, wantEngine)
+	}
+
+	return nil
+}
+
+func validateIndependentModules(p *Project) error {
+	if len(p.Modules) == 0 {
+		return fmt.Errorf("%w: at least one module required", errIndependentSchema)
+	}
+	selected := make(map[string]bool, len(p.Modules))
+	for _, m := range p.Modules {
+		if selected[m.Name] || len(m.Migrations) != 0 || len(m.Objects) != 0 {
+			return fmt.Errorf("%w: %s: duplicate module, native migrations or object policies unsupported",
+				errIndependentSchema, m.Name)
+		}
+		selected[m.Name] = true
+	}
+
+	return nil
+}
+
+// catalogExclusions prevents excluding model-owned objects or cutting a dependency.
+func catalogExclusions(p *Project, g *ddl.Graph, declared map[string]string, scope independentScope,
+) (map[string]bool, error) {
+	excluded := make(map[string]bool, len(scope.exclude))
+	for _, name := range scope.exclude {
+		if excluded[name] || declared[name] != "" || scope.owners[name] != "" {
+			return nil, fmt.Errorf("%w: %s: duplicate or managed exclusion", errIndependentSchema, name)
+		}
+		for _, m := range p.Modules {
+			if m.Lock != nil {
+				if _, exists := m.Lock.Objects[name]; exists {
+					return nil, fmt.Errorf("%w: %s: cannot exclude an object in an existing lock",
+						errIndependentSchema, name)
+				}
+			}
+		}
+		excluded[name] = true
+	}
+	if err := independentExclusions(g, excluded); err != nil {
+		return nil, err
+	}
+
+	return excluded, nil
 }
 
 // validateCatalogTopology checks the shared configuration contract before
@@ -340,6 +367,46 @@ func (e *Engine) generateCatalog(ctx context.Context,
 	for name := range values {
 		allocator.names.used[name] = true
 	}
+	modules, keep, err := catalogGenerationScope(p, facts, modules)
+	if err != nil {
+		return nil, err
+	}
+	allocator.planCatalog(facts, keep, prior, values, dbVar)
+	ordered := orderCatalogFiles(p, facts, modules)
+	seen := make(map[string]bool)
+	dumps := make([]*Dump, 0, len(modules))
+	for _, name := range modules {
+		portable := &PortableDump{}
+		transform := func(t ddl.Table, f *DumpFile, entry *project.LockObject) error {
+			if seen[t.Name] || facts.owners[t.Name] != name {
+				return fmt.Errorf("%w: %s: inconsistent object ownership", errIndependentSchema, t.Name)
+			}
+			if err := independentReconcileObject(f, entry, facts, prior, &allocator, portable, values,
+				dbVar, replicatedDB); err != nil {
+				return err
+			}
+			seen[t.Name] = true
+			return nil
+		}
+		d, err := e.dump(ctx, p, ordered, name, runOptions{}, transform)
+		if err != nil {
+			return nil, err
+		}
+		if len(portable.Variables) != 0 {
+			d.Portable = portable
+		}
+		dumps = append(dumps, d)
+	}
+	if len(seen) != len(keep) {
+		return nil, fmt.Errorf("%w: source contains objects outside module scope", errIndependentSchema)
+	}
+
+	return dumps, nil
+}
+
+// catalogGenerationScope resolves selected modules and the exact set of objects
+// the generator must emit. In all-module mode no managed object may be omitted.
+func catalogGenerationScope(p *Project, facts *dumpFacts, modules []string) ([]string, map[string]bool, error) {
 	all := len(modules) == 0
 	if all {
 		for _, m := range p.Modules {
@@ -349,7 +416,7 @@ func (e *Engine) generateCatalog(ctx context.Context,
 	selected := make(map[string]bool, len(modules))
 	for _, name := range modules {
 		if p.Module(name) == nil || selected[name] {
-			return nil, fmt.Errorf("%w: unknown or duplicate module %s", errIndependentSchema, name)
+			return nil, nil, fmt.Errorf("%w: unknown or duplicate module %s", errIndependentSchema, name)
 		}
 		selected[name] = true
 	}
@@ -362,11 +429,14 @@ func (e *Engine) generateCatalog(ctx context.Context,
 		if selected[owner] {
 			keep[table.Name] = true
 		} else if all {
-			return nil, fmt.Errorf("%w: source contains objects outside module scope", errIndependentSchema)
+			return nil, nil, fmt.Errorf("%w: source contains objects outside module scope", errIndependentSchema)
 		}
 	}
-	allocator.planCatalog(facts, keep, prior, values, dbVar)
-	// Sort once, preserving the allocation order within each module.
+	return modules, keep, nil
+}
+
+// orderCatalogFiles retains stable allocation order using authored paths.
+func orderCatalogFiles(p *Project, facts *dumpFacts, modules []string) *dumpFacts {
 	ordered := *facts
 	ordered.tables = slices.Clone(facts.tables)
 	paths := make(map[string]string)
@@ -385,35 +455,7 @@ func (e *Engine) generateCatalog(ctx context.Context,
 	slices.SortStableFunc(ordered.tables, func(a, b ddl.Table) int {
 		return strings.Compare(pathOf(a), pathOf(b))
 	})
-	seen := make(map[string]bool)
-	dumps := make([]*Dump, 0, len(modules))
-	for _, name := range modules {
-		portable := &PortableDump{}
-		transform := func(t ddl.Table, f *DumpFile, entry *project.LockObject) error {
-			if seen[t.Name] || facts.owners[t.Name] != name {
-				return fmt.Errorf("%w: %s: inconsistent object ownership", errIndependentSchema, t.Name)
-			}
-			if err := independentReconcileObject(f, entry, facts, prior, &allocator, portable, values,
-				dbVar, replicatedDB); err != nil {
-				return err
-			}
-			seen[t.Name] = true
-			return nil
-		}
-		d, err := e.dump(ctx, p, &ordered, name, runOptions{}, transform)
-		if err != nil {
-			return nil, err
-		}
-		if len(portable.Variables) != 0 {
-			d.Portable = portable
-		}
-		dumps = append(dumps, d)
-	}
-	if len(seen) != len(keep) {
-		return nil, fmt.Errorf("%w: source contains objects outside module scope", errIndependentSchema)
-	}
-
-	return dumps, nil
+	return &ordered
 }
 
 // proveCatalog installs the actual candidate once, compares the catalog
