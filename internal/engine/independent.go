@@ -846,6 +846,7 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	if bindings == nil {
 		bindings = make(map[string]string)
 	}
+	pruneRemovedStorageBindings(engine, content, entry.DDL, bindings)
 	if err := validateCatalogBindings(f.Object, engine, content, dbVar, bindings, found.Places, values, portable); err != nil {
 		return err
 	}
@@ -869,6 +870,28 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	}
 
 	return validateCatalogOutput(f, entry, facts, bindings, replicatedDB)
+}
+
+// pruneRemovedStorageBindings drops a binding only for a MergeTree storage
+// clause that no longer exists in either generated definition. A present
+// clause with an unsupported or changed expression must still fail binding
+// or the structural proof. Resource and credential addresses are never pruned.
+func pruneRemovedStorageBindings(engine, content, lock string, bindings map[string]string) {
+	if len(bindings) == 0 || !strings.HasSuffix(engine, "MergeTree") {
+		return
+	}
+	files, locks := sqlfile.Statements(content), sqlfile.Statements(lock)
+	if len(files) != 1 || len(locks) != 1 {
+		return
+	}
+	fileAddresses := sqlfile.StorageAddresses(files[0])
+	lockAddresses := sqlfile.StorageAddresses(locks[0])
+	for address := range bindings {
+		if (address == "ttl" || strings.HasPrefix(address, "setting.")) &&
+			!fileAddresses[address] && !lockAddresses[address] {
+			delete(bindings, address)
+		}
+	}
 }
 
 // validateCatalogBindings accepts only secrets whose explicit bindings are

@@ -204,3 +204,30 @@ func TestMaterializeBindings(t *testing.T) {
 		t.Fatal("explicit CREATE-only binding not retained")
 	}
 }
+
+// Removed storage clauses and unsupported expressions are different cases.
+func TestPruneRemovedStorageBindings(t *testing.T) {
+	t.Parallel()
+	const table = "CREATE TABLE t (id UInt64, d Date) ENGINE = MergeTree ORDER BY id"
+	for _, tc := range []struct {
+		name, engine, address, file, lock string
+		removed                           bool
+	}{
+		{"removed TTL", "MergeTree", "ttl", table, table, true},
+		{"reset setting", "MergeTree", "setting.parts_to_throw_insert", table, table, true},
+		{"retained TTL", "MergeTree", "ttl", table + " TTL d + INTERVAL 1 DAY", table, false},
+		{"retained setting in lock", "MergeTree", "setting.x", table, table + " SETTINGS x = 1", false},
+		{"complex setting", "MergeTree", "setting.x", table + " SETTINGS x = f(1)", table, false},
+		{"resource binding", "Kafka", "setting.kafka_topic_list", table, table, false},
+		{"engine argument", "MergeTree", "engine.0", table, table, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bindings := map[string]string{tc.address: "${N}"}
+			pruneRemovedStorageBindings(tc.engine, tc.file, tc.lock, bindings)
+			_, present := bindings[tc.address]
+			if present == tc.removed {
+				t.Fatalf("unexpected remaining bindings: %v", bindings)
+			}
+		})
+	}
+}

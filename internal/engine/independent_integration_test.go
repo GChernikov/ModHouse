@@ -172,27 +172,24 @@ func TestIndependentSchemaVerticalSlice(t *testing.T) {
 	exec("DROP TABLE queue_a SYNC")
 	exec("CREATE TABLE queue_a" + queue)
 	exec("ALTER TABLE events REMOVE TTL")
-	refuse("missing address ttl")
-	// Explicit model edit removes the binding instead of silently forgetting it.
-	edited := maps.Clone(current)
-	for _, f := range updated.Files {
-		if f.Object == "events" {
-			edited["m/schema/"+f.Path] = &fstest.MapFile{Data: []byte("CREATE TABLE events (id UInt64, ts DateTime, label String) ENGINE = MergeTree ORDER BY id")}
-		}
-	}
-	e = newEngine(edited)
+	// A removed storage clause is a structural fact; no manual model edit
+	// is needed. The generator must still prove the resulting schema.
 	accepted, _, err := e.independentSchema(ctx, next)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range accepted.Files {
 		if f.Object == "events" && (strings.Contains(string(f.Content), "${TTL_DAYS}") || strings.Contains(string(f.Content), "TTL ")) {
-			t.Fatal("explicitly removed binding or TTL survived refresh")
+			t.Fatal("removed binding or TTL survived refresh")
 		}
+	}
+	if strings.Contains(accepted.Lock.Objects["events"].DDL, "${TTL_DAYS}") ||
+		strings.Contains(accepted.Lock.Objects["events"].DDL, "TTL ") {
+		t.Fatal("removed TTL survived in the lock")
 	}
 	exec("RENAME TABLE queue_a TO queue_renamed")
 	refuse("authored object missing")
-	t.Log("independent path preserved bindings, restored changed profile, refused mismatches, missing address and rename")
+	t.Log("preserved bindings, removed absent TTL, refused mismatched values and authored rename")
 }
 
 func TestIndependentSchemaRestoreRefusal(t *testing.T) {

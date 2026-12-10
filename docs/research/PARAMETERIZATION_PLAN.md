@@ -71,3 +71,11 @@ not imply equivalence of the migration and model in every other environment.
 Do not infer an author's intended binding from matching values in migration SQL.
 Migration-only expressions without a corresponding model declaration remain an
 explicit compatibility issue, not a reason to reconstruct history in the core.
+
+A removed MergeTree table TTL or setting is a structural change, not a binding
+rename: if its clause is absent in both generated SQL and canonical DDL, discard
+the obsolete binding. Retain existing values in the variable source; do not
+remove project-wide variable declarations. A complex setting is not an absent
+setting. Missing resource or credential addresses, renamed objects, and changed
+surviving bindings still require explicit resolution. The candidate must pass
+the same structural proof before publication.

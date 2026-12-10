@@ -120,6 +120,27 @@ func DefinitionPlaces(st Statement) map[string]Place {
 	return out
 }
 
+// StorageAddresses reports whether a CREATE TABLE actually contains a table
+// TTL or setting, including settings with values that cannot be parameterized.
+// Absence from DefinitionPlaces alone is not evidence that a setting was removed.
+func StorageAddresses(st Statement) map[string]bool {
+	out := make(map[string]bool)
+	c, ok := ParseCreate(st)
+	if !ok || c.Kind != Table {
+		return out
+	}
+	for _, r := range storageClauses(st, c.End) {
+		if st.Keyword(r[0]) == kwTTL {
+			out["ttl"] = true
+		}
+	}
+	for _, e := range tableSettingEntries(st, c.End) {
+		out["setting."+st.Tokens[e[0]].Value] = true
+	}
+
+	return out
+}
+
 // tablePlaces selects the parameterizable values from shared storage clauses.
 func tablePlaces(st Statement, after int) []Place {
 	var out []Place
