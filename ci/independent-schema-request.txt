@@ -1,2 +1,2 @@
 standalone-corpus
-share-catalog-object-validation-between-native-and-live-sources
+single-catalog-emission-with-export-or-model-binding-policy

@@ -137,13 +137,13 @@ func (e *Engine) dumpFacts(ctx context.Context, p *Project, g *ddl.Graph,
 	return f, nil
 }
 
-// objectEmitter supplies the SQL and lock DDL for one catalog object.
-type objectEmitter func(ddl.Table, string, *DumpFile, *project.LockObject) error
+// objectTransform applies model or export bindings to an already generated
+// SQL file and lock entry. All callers use the same catalog emission.
+type objectTransform func(ddl.Table, *DumpFile, *project.LockObject) error
 
-// dump builds a module from catalog facts. Without an explicit emitter it
-// uses the live catalog and the requested portable transformation.
+// dump builds a module from catalog facts, with an optional binding policy.
 func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module string, ro runOptions,
-	emit objectEmitter,
+	transform objectTransform,
 ) (*Dump, error) {
 	m := p.Module(module)
 	if m == nil {
@@ -160,32 +160,21 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 			Objects: map[string]project.LockObject{},
 		},
 	}
-	var allocator groupedAllocator
-	if ro.portable && emit == nil {
+	if ro.portable && transform == nil {
 		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar}
-		allocator.names = d.Portable
+		allocator := groupedAllocator{names: d.Portable}
 		if d.Portable.dbVar != "" {
 			d.Portable.used[d.Portable.dbVar] = true
 		}
 		allocator.planCatalog(f, keep, nil, nil, d.Portable.dbVar)
-	}
-
-	files := schemaObjects(m)
-	if emit == nil {
-		emit = func(t ddl.Table, canonical string, file *DumpFile, lock *project.LockObject) error {
-			if err := e.catalogObject(ctx, m, f, t, canonical, file, lock); err != nil {
-				return err
-			}
-			if d.Portable == nil {
-				return nil
-			}
+		transform = func(t ddl.Table, file *DumpFile, lock *project.LockObject) error {
 			if err := d.Portable.take(&allocator, t, file, lock); err != nil {
 				return fmt.Errorf("%s: %w", t.Name, err)
 			}
 			return nil
 		}
 	}
-	if err := e.dumpTables(ctx, m, f, keep, d, files, emit); err != nil {
+	if err := e.dumpTables(ctx, m, f, keep, d, schemaObjects(m), transform); err != nil {
 		return nil, err
 	}
 	if d.Portable != nil && len(d.Portable.hidden) > 0 {
@@ -195,10 +184,9 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 	return d, nil
 }
 
-// dumpTables enumerates catalog objects and their lock metadata. The caller
-// supplies the SQL and binding policy; this traversal does not interpret history.
+// dumpTables emits SQL and lock metadata once, then applies optional bindings.
 func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep map[string]bool, d *Dump,
-	files map[string]*File, emit objectEmitter,
+	files map[string]*File, transform objectTransform,
 ) error {
 	g, facts := f.graph, f
 	for _, t := range f.tables {
@@ -226,33 +214,22 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		if sf != nil {
 			f.Path = m.SchemaPath(sf)
 		}
-		if err := emit(t, canonical, &f, &lo); err != nil {
+		cluster := e.dumpCluster(m, t.Name, f.Kind, t.Engine)
+		content, err := e.serverFile(ctx, facts, t.Name, src, cluster, nil)
+		if err != nil {
 			return err
 		}
-		if f.Content == nil {
-			continue // caller collected a diagnostic; it must refuse publication
+		f.Content, lo.DDL = []byte(content), ddl.LockDDL(canonical)
+		if transform != nil {
+			if err := transform(t, &f, &lo); err != nil {
+				return err
+			}
 		}
 		lo.File = f.Path
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo
 	}
 	slices.SortFunc(d.Files, func(a, b DumpFile) int { return strings.Compare(a.Path, b.Path) })
-
-	return nil
-}
-
-// catalogObject emits the server-derived candidate before applying authored
-// or portable metadata. Both the ordinary dump and the independent generator
-// start from exactly this representation.
-func (e *Engine) catalogObject(ctx context.Context, m *Module, facts *dumpFacts,
-	t ddl.Table, canonical string, file *DumpFile, lock *project.LockObject,
-) error {
-	cluster := e.dumpCluster(m, t.Name, file.Kind, t.Engine)
-	content, err := e.serverFile(ctx, facts, t.Name, facts.graph.Objects[t.Name].Create, cluster, nil)
-	if err != nil {
-		return err
-	}
-	file.Content, lock.DDL = []byte(content), ddl.LockDDL(canonical)
 
 	return nil
 }
