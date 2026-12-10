@@ -197,6 +197,12 @@ WHERE database = ? AND NOT startsWith(name, '.')`, cluster, db)
 	return p, nil
 }
 
+// ReplicaShards returns the shard number of every replica by host name.
+// It uses the same server-confirmed mapping as ReplicaPlacement.
+func ReplicaShards(ctx context.Context, c Conn, cluster string) (map[string]int, error) {
+	return replicaShards(ctx, c, cluster)
+}
+
 // replicaShards returns the shard number of every replica of the cluster by host name.
 func replicaShards(ctx context.Context, c Conn, cluster string) (map[string]int, error) {
 	var replicas uint64
