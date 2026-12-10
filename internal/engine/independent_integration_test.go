@@ -62,7 +62,7 @@ func TestIndependentSchemaVerticalSlice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if vars["QUEUE_A_KAFKA_BROKER_LIST"] != "kafka:9092" {
+	if vars["KAFKA_BROKERS"] != "kafka:9092" {
 		t.Fatal("initial broker binding missing")
 	}
 	vars["TOPIC_PREFIX"] = "dev."
@@ -96,7 +96,7 @@ func TestIndependentSchemaVerticalSlice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next["QUEUE_A_KAFKA_BROKER_LIST_2"] != "kafka:9092" {
+	if next["KAFKA_BROKERS_2"] != "kafka:9092" {
 		t.Fatal("new object did not receive an independent collision-safe name")
 	}
 	for _, f := range updated.Files {
@@ -107,11 +107,11 @@ func TestIndependentSchemaVerticalSlice(t *testing.T) {
 				t.Fatal("ALTER lost the binding or new column")
 			}
 		case "queue_a":
-			if !strings.Contains(s, "${TOPIC_PREFIX}") || !strings.Contains(s, "${QUEUE_A_KAFKA_BROKER_LIST}") {
+			if !strings.Contains(s, "${TOPIC_PREFIX}") || !strings.Contains(s, "${KAFKA_BROKERS}") {
 				t.Fatal("old bindings lost")
 			}
 		case "queue-a":
-			if !strings.Contains(s, "${QUEUE_A_KAFKA_BROKER_LIST_2}") || strings.Contains(s, "${TOPIC_PREFIX}") {
+			if !strings.Contains(s, "${KAFKA_BROKERS_2}") || strings.Contains(s, "${TOPIC_PREFIX}") {
 				t.Fatal("new object inherited an unrelated binding")
 			}
 		}
@@ -676,7 +676,7 @@ func TestIndependentSchemaModuleBindings(t *testing.T) {
 	fsys := fstest.MapFS{
 		"core/module.yaml":    {Data: []byte("")},
 		"reports/module.yaml": {Data: []byte("")},
-		"reports/schema/queue_a.sql": {Data: []byte("CREATE TABLE queue_a (s String) ENGINE = Kafka SETTINGS kafka_broker_list = '${QUEUE_A_KAFKA_BROKER_LIST}', kafka_topic_list = 'dev.events', kafka_group_name = 'g', kafka_format = 'JSONEachRow'")},
+		"reports/schema/queue_a.sql": {Data: []byte("CREATE TABLE queue_a (s String) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = 'dev.events', kafka_group_name = 'g', kafka_format = 'JSONEachRow'")},
 	}
 	e, err := New(a, fsys, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
 		return chtest.Database(t, env), func() error { return nil }, nil
@@ -684,20 +684,20 @@ func TestIndependentSchemaModuleBindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vars := Vars{"QUEUE_A_KAFKA_BROKER_LIST": "kafka:9092"}
+	vars := Vars{"KAFKA_BROKERS": "kafka:9092"}
 	dumps, next, err := e.independentSchemas(ctx, vars, independentScope{isolated: true, owners: map[string]string{"queue-a": "core"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(dumps) != 2 || len(dumps[0].Files) != 1 || len(dumps[1].Files) != 1 ||
-		!strings.Contains(string(dumps[0].Files[0].Content), "${QUEUE_A_KAFKA_BROKER_LIST_2}") ||
-		!strings.Contains(string(dumps[1].Files[0].Content), "${QUEUE_A_KAFKA_BROKER_LIST}") ||
-		next["QUEUE_A_KAFKA_BROKER_LIST_2"] != "kafka:9092" || len(vars) != 1 {
+		!strings.Contains(string(dumps[0].Files[0].Content), "${KAFKA_BROKERS_2}") ||
+		!strings.Contains(string(dumps[1].Files[0].Content), "${KAFKA_BROKERS}") ||
+		next["KAFKA_BROKERS_2"] != "kafka:9092" || len(vars) != 1 {
 		t.Fatal("cross-module name reservation or input isolation failed")
 	}
 	// A late failure in the second module must never yield the already staged
 	// first module. Same project and allocation path, mismatched source value.
-	dumps, next, err = e.independentSchemas(ctx, Vars{"QUEUE_A_KAFKA_BROKER_LIST": "wrong:9092"}, independentScope{isolated: true, owners: map[string]string{"queue-a": "core"}})
+	dumps, next, err = e.independentSchemas(ctx, Vars{"KAFKA_BROKERS": "wrong:9092"}, independentScope{isolated: true, owners: map[string]string{"queue-a": "core"}})
 	if dumps != nil || next != nil || err == nil || !strings.Contains(err.Error(), "source lock") {
 		t.Fatalf("expected full-project proof refusal, got %v", err)
 	}
@@ -1439,5 +1439,64 @@ func TestIndependentSchemaGeneratedDatabaseBinding(t *testing.T) {
 	candidate, next, err := newEngine(bad).independentSchemas(ctx, vars, scope)
 	if candidate != nil || next != nil || err == nil || !strings.Contains(err.Error(), "generated database binding not reproduced") || attempts != before {
 		t.Fatalf("expected refusal before scratch for invented database binding, got %v", err)
+	}
+}
+
+func TestIndependentSchemaGroupedKafka(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("standalone only")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	for _, q := range []string{
+		"CREATE TABLE a (id UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = '127.0.0.1:1', kafka_topic_list = 'prod.orders', kafka_group_name = 'reporting', kafka_format = 'JSONEachRow'",
+		"CREATE TABLE b (id UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = '127.0.0.1:1', kafka_topic_list = 'prod.payments', kafka_group_name = 'reporting', kafka_format = 'JSONEachRow'",
+		"CREATE TABLE c (id UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = '127.0.0.1:2', kafka_topic_list = 'prod.orders', kafka_group_name = 'reporting', kafka_format = 'JSONEachRow'",
+	} {
+		if _, err := a.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
+	e, err := New(a, fsys, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+		return chtest.Database(t, env), func() error { return nil }, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, vars, err := e.independentSchema(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Vars{"KAFKA_BROKERS": "127.0.0.1:1", "KAFKA_BROKERS_2": "127.0.0.1:2", "KAFKA_TOPIC": "prod.orders", "KAFKA_TOPIC_2": "prod.payments", "KAFKA_GROUP": "reporting"}
+	if !maps.Equal(vars, want) || len(d.Files) != 3 {
+		t.Fatal("expected five whole-value variables for nine parameterizable places")
+	}
+	for _, f := range d.Files {
+		if !strings.Contains(string(f.Content), "${KAFKA_GROUP}") {
+			t.Fatal("consumer group was not shared")
+		}
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior, err := writtenFS(fsys, p, []*Dump{d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := New(a, prior, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+		return chtest.Database(t, env), func() error { return nil }, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, values, err := next.independentSchema(ctx, vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(vars, values) || string(repeated.Lock.Marshal()) != string(d.Lock.Marshal()) {
+		t.Fatal("repeat changed grouped variables or lock")
 	}
 }

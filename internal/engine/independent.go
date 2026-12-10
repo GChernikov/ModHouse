@@ -90,9 +90,9 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 
 	// Reserve all supplied names before allocation. Parsing the prior model
 	// requires every authored variable to be present in these values.
-	allocator := PortableDump{used: make(map[string]bool)}
+	allocator := groupedAllocator{names: &PortableDump{used: make(map[string]bool)}}
 	for name := range values {
-		allocator.used[name] = true
+		allocator.names.used[name] = true
 	}
 	prior := make(map[string]independentDefinition)
 	declared := make(map[string]string)
@@ -456,7 +456,7 @@ func independentDiff(ctx context.Context, source, target *Engine, excluded map[s
 // independentReconcileObject applies model-owned bindings and creation facts
 // before the catalog traversal publishes an object into the candidate.
 func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *dumpFacts,
-	prior map[string]independentDefinition, allocator, portable *PortableDump, values Vars, dbVar string, replicatedDB bool,
+	prior map[string]independentDefinition, allocator *groupedAllocator, portable *PortableDump, values Vars, dbVar string, replicatedDB bool,
 ) error {
 	content := string(f.Content)
 	engine := facts.graph.Objects[f.Object].Engine
@@ -476,7 +476,7 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	if old.query != "" && old.query != independentDictionaryQuery(content) {
 		return fmt.Errorf("independent schema: %s: database-qualified dictionary query changed; explicitly update the model", f.Object)
 	}
-	found := ddl.PortableOf(f.Object, engine, content, dbVar)
+	found := ddl.ParameterizationOf(f.Object, engine, content, dbVar)
 	if found.Unclassified || len(found.Dependencies) != 0 {
 		return fmt.Errorf("independent schema: %s: unsupported resource", f.Object)
 	}
@@ -515,7 +515,7 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 			continue
 		}
 		if !exists {
-			v := allocator.allocate(f.Object, place)
+			v := allocator.allocate(engine, f.Object, place)
 			values[v.Name] = v.Value
 			bindings[v.Place] = v.expression()
 		}

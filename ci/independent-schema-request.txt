@@ -1,2 +1,2 @@
 standalone-corpus
-parameterization-kafka-semantic-roles
+integrate-whole-value-grouping
