@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -18,28 +18,28 @@ import (
 // Stable error families preserve the diagnostic text while allowing callers
 // to distinguish catalog generation, configuration and proof failures.
 var (
-	errIndependentSchema                                           = errors.New("independent schema")
-	errCatalogSchema                                               = errors.New("catalog schema")
-	errCatalogProof                                                = errors.New("catalog proof")
-	errReplicationProof                                            = errors.New("independent replication")
-	errDatabaseProof                                               = errors.New("independent replicated database")
-	errClusterProof                                                = errors.New("independent cluster")
-	errCatalogRefresh                                              = errors.New("catalog refresh")
-	errExpectedOneCREATEDefinition                                 = errors.New("expected one CREATE definition")
-	errUnsupportedDefinition                                       = errors.New("unsupported definition")
-	errUnsupportedONCLUSTERClause                                  = errors.New("unsupported ON CLUSTER clause")
-	errMalformedPlaceholder                                        = errors.New("malformed placeholder")
-	errMaskedDefinitionIsOutsideThisSlice                          = errors.New("masked definition is outside this slice")
-	errExpectedOneReplicatedDefinition                             = errors.New("expected one replicated definition")
-	errExpectedUnqualifiedReplicatedCREATEMatchingDatabaseTopology = errors.New("expected unqualified replicated CREATE matching database topology")
-	errExpectedReplicatedMergeTreeFamilyDefinition                 = errors.New("expected replicated MergeTree family definition")
-	errExplicitUUIDNotSupportedInReplicatedDefinition              = errors.New("explicit UUID not supported in replicated definition")
-	errExplicitKeeperArgumentsNotSupportedInReplicatedDatabase     = errors.New("explicit Keeper arguments not supported in Replicated database")
-	errExplicitSafeKeeperTemplateRequired                          = errors.New("explicit safe Keeper template required")
-	errCreationOnlySetting                                         = errors.New("creation-only setting")
-	errUndefinedModelVariable                                      = errors.New("undefined variable")
-	errUnsupportedModelPlaceholder                                 = errors.New("unsupported placeholder")
-	errUnverifiedCatalog                                           = errors.New("scratch catalog is not fully equivalent: unverified objects")
+	errIndependentSchema           = errcode.New("refresh_refused", "independent schema")
+	errCatalogSchema               = errcode.New("refresh_refused", "catalog schema")
+	errCatalogProof                = errcode.New("inconsistent", "catalog proof")
+	errReplicationProof            = errcode.New("inconsistent", "independent replication")
+	errDatabaseProof               = errcode.New("inconsistent", "independent replicated database")
+	errClusterProof                = errcode.New("inconsistent", "independent cluster")
+	errCatalogRefresh              = errcode.New("refresh_refused", "catalog refresh")
+	errSingleCreate                = errcode.New("refresh_refused", "expected one CREATE definition")
+	errUnsupportedDefinition       = errcode.New("refresh_refused", "unsupported definition")
+	errUnsupportedClusterClause    = errcode.New("refresh_refused", "unsupported ON CLUSTER clause")
+	errMalformedPlaceholder        = errcode.New("refresh_refused", "malformed placeholder")
+	errMaskedDefinition            = errcode.New("refresh_refused", "masked definition is outside this slice")
+	errSingleReplicatedCreate      = errcode.New("refresh_refused", "expected one replicated definition")
+	errReplicatedTopology          = errcode.New("refresh_refused", "expected unqualified replicated CREATE matching database topology")
+	errReplicatedEngine            = errcode.New("refresh_refused", "expected replicated MergeTree family definition")
+	errReplicatedUUID              = errcode.New("refresh_refused", "explicit UUID not supported in replicated definition")
+	errReplicatedKeeperArgs        = errcode.New("refresh_refused", "explicit Keeper arguments not supported in Replicated database")
+	errKeeperTemplate              = errcode.New("refresh_refused", "explicit safe Keeper template required")
+	errCreationOnlySetting         = errcode.New("refresh_refused", "creation-only setting")
+	errUndefinedModelVariable      = errcode.New("refresh_refused", "undefined variable")
+	errUnsupportedModelPlaceholder = errcode.New("refresh_refused", "unsupported placeholder")
+	errUnverifiedCatalog           = errcode.New("inconsistent", "scratch catalog is not fully equivalent: unverified objects")
 )
 
 // independentScope is internal until the caller and isolation contracts are
@@ -823,7 +823,7 @@ func independentBindingDefinition(src, dbVar string, values Vars, cluster ...str
 func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB bool, cluster ...string) (independentDefinition, error) {
 	sts := sqlfile.Statements(src)
 	if len(sts) != 1 {
-		return independentDefinition{}, errExpectedOneCREATEDefinition
+		return independentDefinition{}, errSingleCreate
 	}
 	c, ok := sqlfile.ParseCreate(sts[0])
 	scan := sqlfile.ScanRefs(src)
@@ -853,7 +853,7 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 			}
 		}
 		if !valid {
-			return independentDefinition{}, errUnsupportedONCLUSTERClause
+			return independentDefinition{}, errUnsupportedClusterClause
 		}
 	}
 	if replicatedMergeTree(engine) {
@@ -918,7 +918,7 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 		}
 	}
 	if strings.Contains(src, "[HIDDEN]") {
-		return independentDefinition{}, errMaskedDefinitionIsOutsideThisSlice
+		return independentDefinition{}, errMaskedDefinition
 	}
 	return d, nil
 }

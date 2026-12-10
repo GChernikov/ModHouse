@@ -27,22 +27,22 @@ func replicatedMergeTree(engine string) bool {
 func independentKeeperFile(content string, replicatedDB bool) error {
 	sts := sqlfile.Statements(content)
 	if len(sts) != 1 {
-		return errExpectedOneReplicatedDefinition
+		return errSingleReplicatedCreate
 	}
 	st := sts[0]
 	c, ok := sqlfile.ParseCreate(st)
 	if !ok || c.Kind != sqlfile.Table || c.OnCluster == replicatedDB || c.Database != "" || !independentKeeperComponent.MatchString(c.Name) {
-		return errExpectedUnqualifiedReplicatedCREATEMatchingDatabaseTopology
+		return errReplicatedTopology
 	}
 	engine := sqlfile.EngineOf(st)
 	if !replicatedMergeTree(engine) {
-		return errExpectedReplicatedMergeTreeFamilyDefinition
+		return errReplicatedEngine
 	}
 	for i, tok := range st.Tokens {
 		if tok.Off >= c.End && tok.Is("UUID") {
 			// The first slice refuses explicit UUIDs, including ambiguous
 			// uses of the token, rather than allowing identity reuse.
-			return errExplicitUUIDNotSupportedInReplicatedDefinition
+			return errReplicatedUUID
 		}
 		if tok.Kind != sqlfile.Word || !tok.Is(engine) || i+1 >= len(st.Tokens) {
 			continue
@@ -50,7 +50,7 @@ func independentKeeperFile(content string, replicatedDB bool) error {
 		p, r, ok := sqlfile.KeeperArgs(st.Tokens, i+1)
 		if replicatedDB {
 			if ok || (engine == "ReplicatedMergeTree" && st.Tokens[i+1].Is("(")) {
-				return errExplicitKeeperArgumentsNotSupportedInReplicatedDatabase
+				return errReplicatedKeeperArgs
 			}
 			return nil
 		}
@@ -59,7 +59,7 @@ func independentKeeperFile(content string, replicatedDB bool) error {
 			return nil
 		}
 	}
-	return errExplicitSafeKeeperTemplateRequired
+	return errKeeperTemplate
 }
 
 type independentReplicaMacro struct {
