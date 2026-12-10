@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"maps"
 	"slices"
@@ -21,7 +20,7 @@ import (
 // and TO materialized views are supported in MergeTree-only models, including
 // refreshable views with an explicitly authored EMPTY declaration. One known
 // creation-only setting can be retained from the model. It returns in-memory
-// artifacts only, after restore proof; it does not publish or prove reverse order.
+// artifacts only, after restore and reverse-order proof; it does not publish.
 // Unsupported object kinds, engines, credentials and scopes are refused.
 func (e *Engine) independentSchemas(ctx context.Context, vars Vars, owners map[string]string) ([]*Dump, Vars, error) {
 	if e.db == nil {
@@ -172,73 +171,88 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, owners map[s
 		return nil, nil, fmt.Errorf("independent schema: source contains objects outside module scope")
 	}
 
-	// Check the staged project, not the previous schema or a subset of it.
-	staged, err := writtenFS(src.fsys, p, dumps)
-	if err != nil {
+	if err := src.proveIndependent(ctx, p, dumps, facts, selected, hasViews); err != nil {
 		return nil, nil, err
 	}
-	check := &Engine{db: src.db, fsys: staged, opts: src.opts}
-	if err := check.CheckSchemaLock(ctx); err != nil {
-		return nil, nil, fmt.Errorf("independent schema: source lock: %w", err)
+	return dumps, values, nil
+}
+
+// proveIndependent checks the entire candidate. Graph probes may refine the
+// lock's metadata, but only an actual install of the final lock can supply
+// its reverse-order proof. Reinstall only if a refinement changed that lock.
+func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump, facts *dumpFacts, selected map[string]bool, hasViews bool) error {
+	snapshot, err := facts.canonicalSchema(ctx)
+	if err != nil {
+		return err
 	}
-	// Use the existing lock-based fresh install, including its empty database
-	// guard, source-shape checks and cleanup. Never mutate or drop source A.
-	if _, err := src.installWritten(ctx, p, dumps, func(db *sql.DB) error {
-		target := &Engine{db: db, fsys: staged, opts: src.opts}
-		target, err := target.ForScratch(ctx)
+	for pass := 0; pass < 2; pass++ {
+		staged, err := writtenFS(e.fsys, p, dumps)
 		if err != nil {
 			return err
 		}
-		if err := target.CheckSchemaLock(ctx); err != nil {
-			return err
+		source := &Engine{db: e.db, fsys: staged, opts: e.opts}
+		if err := source.CheckSchemaLock(ctx); err != nil {
+			return fmt.Errorf("independent schema: source lock: %w", err)
 		}
-		snapshot, err := facts.canonicalSchema(ctx)
-		if err != nil {
-			return err
-		}
-		report, err := diffFrom(ctx, src.db, db, snapshot)
-		if err != nil {
-			return err
-		}
-		if !report.OK() || len(report.Unverified) != 0 {
-			return fmt.Errorf("independent schema: scratch catalog is not fully equivalent")
-		}
-		// Re-read the source at the end to detect visible drift. This is not
-		// a transactional snapshot; quiescence is still a caller contract.
-		report, err = Diff(ctx, src.db, db)
-		if err != nil {
-			return err
-		}
-		if !report.OK() || len(report.Unverified) != 0 {
-			return fmt.Errorf("independent schema: source changed during proof")
-		}
-		if hasViews {
-			model, err := target.Load()
+		changed := false
+		if _, err := e.installStaged(ctx, staged, dumps, func(target *Engine, plan *Plan) error {
+			if err := target.CheckSchemaLock(ctx); err != nil {
+				return err
+			}
+			report, err := diffFrom(ctx, e.db, target.db, snapshot)
 			if err != nil {
 				return err
 			}
-			proved, err := target.proveGraph(ctx, model, nil, nil, selected)
-			if err != nil {
-				return fmt.Errorf("independent schema: scratch graph: %w", err)
+			if !report.OK() || len(report.Unverified) != 0 {
+				return fmt.Errorf("independent schema: scratch catalog is not fully equivalent")
 			}
-			for _, d := range dumps {
-				for _, f := range d.Files {
-					o := proved.Objects[f.Object]
-					entry := d.Lock.Objects[f.Object]
-					if o == nil || !maps.Equal(entry.After, lockAfter(o)) {
-						return fmt.Errorf("independent schema: %s: scratch graph changed the staged dependencies", f.Object)
+			if hasViews {
+				model, err := target.Load()
+				if err != nil {
+					return err
+				}
+				proved, err := target.proveGraph(ctx, model, nil, nil, selected)
+				if err != nil {
+					return fmt.Errorf("independent schema: scratch graph: %w", err)
+				}
+				for _, d := range dumps {
+					for _, f := range d.Files {
+						o := proved.Objects[f.Object]
+						entry := d.Lock.Objects[f.Object]
+						if o == nil || !maps.Equal(entry.After, lockAfter(o)) {
+							return fmt.Errorf("independent schema: %s: scratch graph changed the staged dependencies", f.Object)
+						}
+						unconfirmed := o.Unconfirmed()
+						changed = changed || !slices.Equal(entry.Unconfirmed, unconfirmed) || !slices.Equal(entry.TableFunctions, o.TableFunctions)
+						entry.Unconfirmed = unconfirmed
+						entry.TableFunctions = o.TableFunctions
+						d.Lock.Objects[f.Object] = entry
 					}
-					entry.Unconfirmed = o.Unconfirmed()
-					entry.TableFunctions = o.TableFunctions
-					d.Lock.Objects[f.Object] = entry
 				}
 			}
+			// Detect visible drift after the graph probes. Quiescence remains
+			// a caller contract, not a transactional snapshot guarantee.
+			report, err = Diff(ctx, e.db, target.db)
+			if err != nil {
+				return err
+			}
+			if !report.OK() || len(report.Unverified) != 0 {
+				return fmt.Errorf("independent schema: source changed during proof")
+			}
+			if changed {
+				return nil
+			}
+			// This is the database of the actual final-lock installation,
+			// not the caller's source. Use the shared native order proof.
+			return target.proveOrder(ctx, plan, dumps)
+		}); err != nil {
+			return fmt.Errorf("independent schema: restore proof: %w", err)
 		}
-		return nil
-	}); err != nil {
-		return nil, nil, fmt.Errorf("independent schema: restore proof: %w", err)
+		if !changed {
+			return nil
+		}
 	}
-	return dumps, values, nil
+	return fmt.Errorf("independent schema: graph metadata did not stabilize")
 }
 
 // independentReconcileDump applies model-owned bindings and creation facts to
