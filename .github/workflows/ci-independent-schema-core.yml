@@ -34,7 +34,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go run ./internal/ci up -version 25.5 -topology single
-      - name: Run independent schema probes after stream preflight fix
-        run: go test -tags integration -count=1 -parallel=1 -timeout=35m -v -run '^Test(IndependentSchema(VerticalSlice|RestoreRefusal|BindingDefinition|Dictionary|Views|RefreshableEmpty|Modules|ModuleBindings|FinalProof|ExternalJournal|KafkaConsumer)|RefreshKeepsWhatTheServerDoesNot|RefreshFromHistory)$' ./internal/engine
+      - name: Run independent schema probes with Kafka producer
+        run: go test -tags integration -count=1 -parallel=1 -timeout=35m -v -run '^Test(IndependentSchema(VerticalSlice|RestoreRefusal|BindingDefinition|Dictionary|Views|RefreshableEmpty|Modules|ModuleBindings|FinalProof|ExternalJournal|KafkaConsumer|KafkaProducer)|RefreshKeepsWhatTheServerDoesNot|RefreshFromHistory)$' ./internal/engine
       - if: always()
         run: go run ./internal/ci down -version 25.5 -topology single
