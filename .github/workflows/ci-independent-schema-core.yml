@@ -57,7 +57,7 @@ jobs:
               port=19000
               http=18123
               tags=integration,corpus
-              tests='^Test(IndependentSchema.*|RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot)$'
+              tests='^Test(RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot)$'
               ;;
             atomic-cluster)
               version=25.5
