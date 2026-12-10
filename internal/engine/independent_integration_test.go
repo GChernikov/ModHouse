@@ -1681,6 +1681,43 @@ func TestNativeCatalogPipeline(t *testing.T) {
 	if first[0].Lock.Migration != firstVersion {
 		t.Fatal("initial migration boundary missing")
 	}
+	// The same catalog and authored SQL must produce identical model
+	// artifacts regardless of the native migration files available.
+	model := maps.Clone(base)
+	delete(model, "m/migrations/20260101000000_init.sql")
+	catalog, err := New(initial.db, model, WithVars(vars))
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelProject, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := catalog.dumpFacts(ctx, modelProject, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior, _, err := readPriorModel(modelProject, "", vars, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutJournal, err := catalog.generateCatalog(ctx, modelProject, facts, prior, maps.Clone(vars), "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withJournal, err := catalog.generateCatalog(ctx, p, facts, prior, maps.Clone(vars), "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withJournal[0].Lock.Migration != 0 ||
+		!bytes.Equal(withJournal[0].Lock.Marshal(), withoutJournal[0].Lock.Marshal()) {
+		t.Fatal("catalog output depends on native migration metadata")
+	}
+	for i, f := range withJournal[0].Files {
+		if !bytes.Equal(f.Content, withoutJournal[0].Files[i].Content) {
+			t.Fatalf("catalog SQL depends on migration metadata: %s", f.Path)
+		}
+	}
 	locked, err := writtenFS(base, p, first)
 	if err != nil {
 		t.Fatal(err)

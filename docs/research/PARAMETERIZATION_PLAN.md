@@ -51,3 +51,12 @@ Generation must be deterministic and prove equivalence before publication.
 
 The grouping primitive is initially unused by production callers; switching defaults
 requires catalog-wide planning, integration tests and explicit compatibility decisions.
+
+## Architectural boundary: native version metadata
+
+The common catalog emitter derives SQL and structural lock entries from the prepared
+ClickHouse catalog and the authored model. It does not read a native migration version.
+The native refresh adapter attaches the migration boundary before its installation proof;
+the existing public dump adapter retains its legacy module metadata behavior. External
+catalog generation leaves the native migration marker at zero. This is an internal
+separation, not a change to the on-disk lock format or a new public command.

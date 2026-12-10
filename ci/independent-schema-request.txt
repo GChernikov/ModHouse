@@ -1,2 +1,2 @@
 standalone-corpus
-native-catalog-repeat-identical-files-and-lock
+catalog-artifacts-independent-of-native-migration-metadata

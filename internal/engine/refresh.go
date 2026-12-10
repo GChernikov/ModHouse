@@ -132,6 +132,11 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
+	// Only the native migration adapter knows which migration boundary the
+	// prepared database represents. The catalog generator does not read it.
+	for _, d := range out {
+		d.Lock.Migration = p.Module(d.Module).LastMigration()
+	}
 	head.opts.vars = refreshValues{generated: values, original: head.opts.vars}
 	if err := head.proveCatalog(ctx, p, out, facts, nil); err != nil {
 		return nil, err

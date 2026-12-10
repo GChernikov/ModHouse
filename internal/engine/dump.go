@@ -57,7 +57,15 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 		return nil, err
 	}
 
-	return e.dump(ctx, p, f, module, ro, nil)
+	result, err := e.dump(ctx, p, f, module, ro, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Preserve the legacy Dump API's native module metadata. Catalog emission
+	// itself must not derive a migration boundary from the project.
+	result.Lock.Migration = p.Module(module).LastMigration()
+
+	return result, nil
 }
 
 // dumpFacts are what a dump reads of the database, once for all the modules of schema
@@ -143,6 +151,7 @@ func (e *Engine) dumpFacts(ctx context.Context, p *Project, g *ddl.Graph,
 type objectTransform func(ddl.Table, *DumpFile, *project.LockObject) error
 
 // dump builds a module from catalog facts, with an optional binding policy.
+// A caller that uses native migrations attaches its version metadata separately.
 func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module string, ro runOptions,
 	transform objectTransform,
 ) (*Dump, error) {
@@ -157,7 +166,7 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 	d := &Dump{
 		Module: module, Partial: len(ro.objects) > 0,
 		Lock: &SchemaLock{
-			Version: project.LockVersion, ServerVersion: f.version, Migration: m.LastMigration(),
+			Version: project.LockVersion, ServerVersion: f.version,
 			Objects: map[string]project.LockObject{},
 		},
 	}
