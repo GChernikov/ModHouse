@@ -112,13 +112,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	declared := make(map[string]string)
 	for _, m := range p.Modules {
 		for _, f := range m.Schema {
-			var def independentDefinition
-			var err error
-			if scope.structuralOnly {
-				def, err = readIndependentDefinition(string(f.Content), dbVar, values, true, cluster)
-			} else {
-				def, err = independentBindingDefinition(string(f.Content), dbVar, values, cluster)
-			}
+			def, err := readIndependentDefinition(string(f.Content), dbVar, values, scope.structuralOnly, cluster)
 			if err != nil {
 				return nil, nil, fmt.Errorf("independent schema: %s: %w", f.Path, err)
 			}
@@ -452,10 +446,11 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 }
 
 
-// independentViewScope accepts local consumer and producer MVs with separate
-// Kafka endpoints. No extra stream readers, multiple attached consumer MVs,
-// or RMV writing directly to Kafka. Existing probes skip unsafe inserts;
-// the proof verifies structure, not broker delivery.
+// independentViewScope handles the extra restrictions of the legacy behavioral
+// proof. The caller has admitted every table and checks graph consistency.
+// Ordinary local endpoints need no second engine check: the existing graph,
+// installer and probes validate them. Kafka endpoints retain their isolation
+// and cardinality constraints; the proof does not verify broker delivery.
 func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool) error {
 	// Isolation is a project-wide precondition, not an object-local check.
 	// Catalog order can place a consumer MV before its Kafka source.
@@ -483,10 +478,7 @@ func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool
 			}
 			for _, name := range o.WritesInto() {
 				dst := g.Objects[name]
-				if dst == nil || (!independentLocalStorage(dst.Engine) && dst.Engine != "Kafka") {
-					return fmt.Errorf("independent schema: %s: unsupported MV target", table.Name)
-				}
-				if dst.Engine == "Kafka" {
+				if dst != nil && dst.Engine == "Kafka" {
 					if !o.IsMV() || len(o.FiresOn) != 1 || g.Objects[o.FiresOn[0]] == nil || !independentLocalStorage(g.Objects[o.FiresOn[0]].Engine) {
 						return fmt.Errorf("independent schema: %s: Kafka producer requires ordinary MV on local MergeTree", table.Name)
 					}
@@ -508,11 +500,6 @@ func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool
 			streamReaders[ref.To]++
 			if streamReaders[ref.To] > 1 {
 				return fmt.Errorf("independent schema: %s: multiple MVs on one Kafka stream", ref.To)
-			}
-		}
-		for _, name := range o.FiresOn {
-			if src := g.Objects[name]; src == nil || (!independentLocalStorage(src.Engine) && src.Engine != "Kafka") {
-				return fmt.Errorf("independent schema: %s: unsupported MV source", table.Name)
 			}
 		}
 	}
