@@ -799,10 +799,22 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 	if o == nil {
 		return dumped
 	}
-	if o.Create.Kind == sqlfile.MaterializedView && sqlfile.ScanRefs(o.Definition.Source(pv.scripts)).Empty {
-		dumped = sqlfile.WithEmpty(dumped)
+	empty := o.Create.Kind == sqlfile.MaterializedView && sqlfile.ScanRefs(o.Definition.Source(pv.scripts)).Empty
+
+	return restoreCreationFacts(dumped, empty, o.CreationSettings)
+}
+
+// restoreCreationFacts applies only facts supplied by the caller that the
+// server may omit from its catalog.
+func restoreCreationFacts(content string, empty bool, settings []sqlfile.Setting) string {
+	if empty {
+		content = sqlfile.WithEmpty(content)
 	}
-	return restoreCreationSettings(dumped, o.CreationSettings)
+	if len(settings) == 0 {
+		return content
+	}
+
+	return restoreCreationSettings(content, settings)
 }
 
 // restoreCreationSettings retains explicitly known creation-only settings

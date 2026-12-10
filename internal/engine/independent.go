@@ -194,12 +194,9 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 			if seen[t.Name] || facts.owners[t.Name] != m.Name {
 				return fmt.Errorf("independent schema: %s: inconsistent object ownership", t.Name)
 			}
-			cluster := src.dumpCluster(m, t.Name, f.Kind, t.Engine)
-			content, err := src.serverFile(ctx, facts, t.Name, facts.graph.Objects[t.Name].Create, cluster, nil)
-			if err != nil {
+			if err := src.catalogObject(ctx, m, facts, t, canonical, f, entry); err != nil {
 				return err
 			}
-			f.Content, entry.DDL = []byte(content), ddl.LockDDL(canonical)
 			if err := independentReconcileObject(f, entry, facts, prior, &allocator, &portable, values, dbVar, replicatedDB); err != nil {
 				return err
 			}
@@ -470,17 +467,12 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	if old.refreshEmpty && !facts.graph.Objects[f.Object].IsRMV() {
 		return fmt.Errorf("independent schema: %s: authored EMPTY no longer applies", f.Object)
 	}
-	if old.refreshEmpty {
-		content = sqlfile.WithEmpty(content)
-	}
 	// Only known CREATE-only facts are accepted; never carry arbitrary
 	// disappeared settings forward from stale schema files.
-	if len(old.creationSettings) != 0 {
-		if len(sqlfile.Statements(content)) != 1 {
-			return fmt.Errorf("independent schema: %s: invalid generated definition", f.Object)
-		}
-		content = restoreCreationSettings(content, old.creationSettings)
+	if len(old.creationSettings) != 0 && len(sqlfile.Statements(content)) != 1 {
+		return fmt.Errorf("independent schema: %s: invalid generated definition", f.Object)
 	}
+	content = restoreCreationFacts(content, old.refreshEmpty, old.creationSettings)
 	if old.query != "" && old.query != independentDictionaryQuery(content) {
 		return fmt.Errorf("independent schema: %s: database-qualified dictionary query changed; explicitly update the model", f.Object)
 	}

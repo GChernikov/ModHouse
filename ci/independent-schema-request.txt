@@ -1,2 +1,2 @@
 standalone-corpus
-single-pass-independent-object-emission
+shared-catalog-and-creation-facts

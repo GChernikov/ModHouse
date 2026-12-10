@@ -167,12 +167,10 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 	files := schemaObjects(m)
 	if emit == nil {
 		emit = func(t ddl.Table, canonical string, file *DumpFile, lock *project.LockObject) error {
-			cluster := e.dumpCluster(m, t.Name, file.Kind, t.Engine)
-			dumped, err := e.serverFile(ctx, f, t.Name, f.graph.Objects[t.Name].Create, cluster, nil)
-			if err != nil {
+			if err := e.catalogObject(ctx, m, f, t, canonical, file, lock); err != nil {
 				return err
 			}
-			content, entry, err := d.liveFile(t, dumped, ddl.LockDDL(canonical))
+			content, entry, err := d.liveFile(t, string(file.Content), lock.DDL)
 			if err != nil {
 				return fmt.Errorf("%s: %w", t.Name, err)
 			}
@@ -232,6 +230,22 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		d.Lock.Objects[t.Name] = lo
 	}
 	slices.SortFunc(d.Files, func(a, b DumpFile) int { return strings.Compare(a.Path, b.Path) })
+
+	return nil
+}
+
+// catalogObject emits the server-derived candidate before applying authored
+// or portable metadata. Both the ordinary dump and the independent generator
+// start from exactly this representation.
+func (e *Engine) catalogObject(ctx context.Context, m *Module, facts *dumpFacts,
+	t ddl.Table, canonical string, file *DumpFile, lock *project.LockObject,
+) error {
+	cluster := e.dumpCluster(m, t.Name, file.Kind, t.Engine)
+	content, err := e.serverFile(ctx, facts, t.Name, facts.graph.Objects[t.Name].Create, cluster, nil)
+	if err != nil {
+		return err
+	}
+	file.Content, lock.DDL = []byte(content), ddl.LockDDL(canonical)
 
 	return nil
 }
