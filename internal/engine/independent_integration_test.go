@@ -1229,7 +1229,7 @@ func TestIndependentSchemaLocalStorage(t *testing.T) {
 }
 
 func TestIndependentSchemaLocalStoragePolicy(t *testing.T) {
-	for _, name := range []string{"MergeTree", "ReplacingMergeTree", "AggregatingMergeTree"} {
+	for _, name := range []string{"MergeTree", "ReplacingMergeTree", "AggregatingMergeTree", "SummingMergeTree", "VersionedCollapsingMergeTree"} {
 		if !independentLocalStorage(name) || !independentEngine(name) {
 			t.Fatalf("local storage %s not admitted", name)
 		}
@@ -1237,6 +1237,82 @@ func TestIndependentSchemaLocalStoragePolicy(t *testing.T) {
 	for _, name := range []string{"ReplicatedMergeTree", "ReplicatedReplacingMergeTree", "SharedMergeTree", "SharedReplacingMergeTree", "Kafka", "Distributed", "Memory", "S3"} {
 		if independentLocalStorage(name) {
 			t.Fatalf("engine %s incorrectly admitted as local storage", name)
+		}
+	}
+}
+
+func TestIndependentSchemaSummingAndCollapsing(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("standalone only")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	exec := func(db *sql.DB, q string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []string{
+		"CREATE TABLE events (id UInt64, amount UInt64) ENGINE = MergeTree ORDER BY id",
+		"CREATE TABLE totals (id UInt64, amount UInt64) ENGINE = SummingMergeTree(amount) ORDER BY id",
+		"CREATE MATERIALIZED VIEW totals_mv TO totals AS SELECT id, amount FROM events",
+		"CREATE TABLE sessions (id UInt64, sign Int8, version UInt64) ENGINE = VersionedCollapsingMergeTree(sign, version) ORDER BY id",
+	} {
+		exec(a, q)
+	}
+	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
+	newEngine := func(db *sql.DB, project fstest.MapFS) *Engine {
+		t.Helper()
+		e, err := New(db, project, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+			return chtest.Database(t, env), func() error { return nil }, nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := newEngine(a, fsys)
+	d, vars, err := e.independentSchema(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Files) != 4 || len(d.Lock.Objects) != 4 {
+		t.Fatal("unexpected local storage model")
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged, err := writtenFS(fsys, p, []*Dump{d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, _, err := newEngine(a, staged).independentSchema(ctx, vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repeated.Files) != len(d.Files) || string(repeated.Lock.Marshal()) != string(d.Lock.Marshal()) {
+		t.Fatal("lock changed on repeat")
+	}
+	for i, f := range d.Files {
+		if f.Path != repeated.Files[i].Path || string(f.Content) != string(repeated.Files[i].Content) {
+			t.Fatalf("file changed on repeat: %s", f.Path)
+		}
+	}
+	b := chtest.Database(t, env)
+	if _, err := newEngine(b, staged).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range []*sql.DB{a, b} {
+		exec(db, "INSERT INTO events VALUES (1, 7), (1, 11)")
+		exec(db, "INSERT INTO sessions VALUES (1, 1, 1), (1, -1, 1), (1, 1, 2)")
+		if got := chtest.Scalar[uint64](t, db, "SELECT sum(amount) FROM totals FINAL"); got != 18 {
+			t.Fatalf("unexpected summing result: %d", got)
+		}
+		if got := chtest.Scalar[uint64](t, db, "SELECT count() FROM sessions FINAL"); got != 1 {
+			t.Fatalf("unexpected collapsing result: %d", got)
 		}
 	}
 }
