@@ -107,6 +107,18 @@ func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump, 
 	if err != nil {
 		return nil, err
 	}
+	return e.installStaged(ctx, fsys, dumps, func(proof *Engine, _ *Plan) error {
+		return fn(proof.db)
+	})
+}
+
+// installStaged runs the actual lock-based plan and permits verification of
+// that exact plan and its database before scratch cleanup. The caller stages
+// the project once; neither this helper nor its callback publishes files.
+func (e *Engine) installStaged(ctx context.Context, fsys fs.FS, dumps []*Dump, fn func(*Engine, *Plan) error) (*Plan, error) {
+	if e.opts.scratch == nil {
+		return nil, ErrNoScratch
+	}
 	db, drop, err := e.opts.scratch(ctx)
 	if err != nil {
 		return nil, err
@@ -135,7 +147,7 @@ func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump, 
 		return nil, errors.Join(fmt.Errorf("install of the written schema: %w", err), drop())
 	}
 
-	return plan, errors.Join(fn(db), drop())
+	return plan, errors.Join(fn(proof, plan), drop())
 }
 
 // writtenFS is fsys with schema/ and schema.lock of the modules of dumps as the dumps
