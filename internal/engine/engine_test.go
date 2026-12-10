@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -325,5 +326,50 @@ func TestRefreshRefusesUnmodeled(t *testing.T) {
 	_, err = eng.RefreshSchemas(context.Background(), engine.BaseFS(base), engine.Modules("core", "reports"))
 	if !errors.As(err, &ue) || len(ue.Problems) != 1 || !strings.Contains(ue.Problems[0], "CREATE FUNCTION") {
 		t.Fatalf("both modules: %v", err)
+	}
+}
+
+// Model checks must neither accept ownership from a historical CREATE nor
+// require the external migrator's files to satisfy native migration rules.
+func TestLintSchema(t *testing.T) {
+	t.Parallel()
+	fsys := fstest.MapFS{
+		"m/module.yaml":                        file("prefix: m_\nexposes: [old]\n"),
+		"m/schema/t.sql":                       file("CREATE TABLE IF NOT EXISTS t (id UInt64) ENGINE = Memory"),
+		"m/schema.lock":                        file("version: 6\nobjects:\n  t:\n    kind: table\n    file: t.sql\n" +
+			"    ddl: CREATE TABLE t (id UInt64) ENGINE = Memory\n"),
+		"m/migrations/external.sql":            file("CREATE TABLE IF NOT EXISTS old (id UInt64) ENGINE = Memory"),
+		"m/migrations/20260101000000_init.sql": file("SELECT '${UNKNOWN}'"),
+	}
+	eng, err := engine.New(nil, fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native, err := eng.Lint(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := eng.LintSchema(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(rulesOf(native), "migration_names:m") ||
+		!slices.Contains(rulesOf(native), "variables:m") ||
+		slices.Contains(rulesOf(native), "module_visibility:m") {
+		t.Fatalf("native lint changed: %v", native.Violations)
+	}
+	got := rulesOf(model)
+	if !slices.Contains(got, "module_visibility:m") || !slices.Contains(got, "module_prefix:m") ||
+		slices.Contains(got, "migration_names:m") || slices.Contains(got, "variables:m") {
+		t.Fatalf("schema lint must validate current objects, not migration history: %v", model.Violations)
+	}
+	delete(fsys, "m/migrations/external.sql")
+	delete(fsys, "m/migrations/20260101000000_init.sql")
+	without, err := eng.LintSchema(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(model, without) {
+		t.Fatalf("schema lint depends on migration files: %v versus %v", model, without)
 	}
 }
