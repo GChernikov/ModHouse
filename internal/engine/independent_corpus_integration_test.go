@@ -23,6 +23,7 @@ import (
 // return no candidate. Successful cases must reproduce their artifacts on repeat.
 // Previously admitted projects are mandatory regressions, not optional diagnostics.
 func TestIndependentCorpusAdmission(t *testing.T) {
+	assertCorpusIsolation(t)
 	env := chtest.LoadEnv(t)
 	if env.IsCluster() || env.IsReplicated() {
 		t.Skip("standalone corpus only")
