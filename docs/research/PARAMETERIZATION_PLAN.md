@@ -79,3 +79,12 @@ remove project-wide variable declarations. A complex setting is not an absent
 setting. Missing resource or credential addresses, renamed objects, and changed
 surviving bindings still require explicit resolution. The candidate must pass
 the same structural proof before publication.
+
+Explicit CREATE-only settings are authored metadata: retain max_threads and
+allow_suspicious_low_cardinality_types in the schema, including a scalar
+placeholder whose current value is an unsigned integer (the latter must be 1).
+If the canonical catalog does not contain that setting, omit its binding from
+the lock only. Do not infer these settings from the catalog or silently relax
+migration-only refusals. The structural proof does not prove their semantics
+in other environments; the authored expression and actual scratch execution
+remain authoritative.

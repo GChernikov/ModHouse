@@ -222,17 +222,18 @@ func TestIndependentSchemaRestoreRefusal(t *testing.T) {
 	// The caller explicitly declares the omitted creation-only fact in the
 	// model. Keep it in the SQL file, not in the canonical server lock.
 	authored := maps.Clone(fsys)
-	authored["m/schema/lc_probe.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE lc_probe (x LowCardinality(UInt8)) ENGINE = MergeTree ORDER BY x SETTINGS allow_suspicious_low_cardinality_types = 1")}
+	authored["m/schema/lc_probe.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE lc_probe (x LowCardinality(UInt8)) ENGINE = MergeTree ORDER BY x SETTINGS allow_suspicious_low_cardinality_types = ${ALLOW_LC}")}
 	e, err = New(a, authored, WithScratch(e.opts.scratch))
 	if err != nil {
 		t.Fatal(err)
 	}
-	candidate, values, err = e.independentSchema(ctx, nil)
+	candidate, values, err = e.independentSchema(ctx, Vars{"ALLOW_LC": "1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	const setting = "allow_suspicious_low_cardinality_types"
-	if len(candidate.Files) != 1 || !strings.Contains(string(candidate.Files[0].Content), setting) || strings.Contains(candidate.Lock.Objects["lc_probe"].DDL, setting) {
+	if len(candidate.Files) != 1 || !strings.Contains(string(candidate.Files[0].Content), "${ALLOW_LC}") ||
+		strings.Contains(candidate.Lock.Objects["lc_probe"].DDL, setting) {
 		t.Fatal("creation-only fact not retained exclusively in schema")
 	}
 	p, err := e.Load()

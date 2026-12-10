@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
@@ -858,7 +859,8 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 		}))
 	}
 	f.Content = []byte(content)
-	if bindErr, lock := bindObject(f, entry, bindings); bindErr != nil {
+	lockBindings := creationLockBindings(entry.DDL, bindings, old.creationSettings)
+	if bindErr, lock := materializeBindings(f, entry, bindings, lockBindings); bindErr != nil {
 		if lock {
 			return fmt.Errorf("%w: %s: missing lock address %s", errIndependentSchema, f.Object, bindErr.Address)
 		}
@@ -1081,7 +1083,7 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 	d.refreshDefined = c.Kind == sqlfile.MaterializedView && scan.Refresh
 	d.refreshEmpty = d.refreshDefined && scan.Empty
 	if c.Kind == sqlfile.Table {
-		if err := d.readCreationSettings(src, sts[0], places); err != nil {
+		if err := d.readCreationSettings(src, sts[0], places, values); err != nil {
 			return independentDefinition{}, err
 		}
 	}
@@ -1111,23 +1113,67 @@ func matchesModelCluster(st sqlfile.Statement, c sqlfile.Create, cluster []strin
 }
 
 func (d *independentDefinition) readCreationSettings(src string, st sqlfile.Statement,
-	places map[string]sqlfile.Place,
+	places map[string]sqlfile.Place, values Vars,
 ) error {
-	// Only demonstrated CREATE-only settings absent from the canonical
-	// lock are retained, and only as explicitly authored literals.
-	const name = "allow_suspicious_low_cardinality_types"
+	// These creation-only settings are not reliably retained by SHOW CREATE.
+	// Their explicitly authored expressions belong in the file, not an invented
+	// catalog entry. Never infer them from the live database.
 	for _, setting := range sqlfile.TableSettings(st) {
-		if setting.Name != name {
+		switch setting.Name {
+		case "allow_suspicious_low_cardinality_types", "max_threads":
+		default:
 			continue
 		}
-		place, ok := places["setting."+name]
-		if !ok || src[place.Off:place.End] != "1" {
-			return fmt.Errorf("%w %s requires explicit literal 1", errCreationOnlySetting, name)
+		place, ok := places["setting."+setting.Name]
+		if !ok {
+			return fmt.Errorf("%w %s requires a scalar value", errCreationOnlySetting, setting.Name)
 		}
+		expression := src[place.Off:place.End]
+		value, err := sqlfile.Expand(expression, values.LookupVar)
+		if err != nil {
+			return fmt.Errorf("%w %s requires a defined value", errCreationOnlySetting, setting.Name)
+		}
+		if err := validateCreationValue(setting.Name, value); err != nil {
+			return err
+		}
+		setting.Text = setting.Name + " = " + expression
 		d.creationSettings = append(d.creationSettings, setting)
 	}
 
 	return nil
+}
+
+func validateCreationValue(name, value string) error {
+	if name == "allow_suspicious_low_cardinality_types" && value != "1" {
+		return fmt.Errorf("%w %s must expand to 1", errCreationOnlySetting, name)
+	}
+	if _, err := strconv.ParseUint(value, 10, 64); err != nil {
+		return fmt.Errorf("%w %s requires an unsigned integer", errCreationOnlySetting, name)
+	}
+
+	return nil
+}
+
+// creationLockBindings excludes only explicitly retained CREATE-only facts
+// absent from the server lock. Every other address still has to bind on both sides.
+func creationLockBindings(lock string, bindings map[string]string, settings []sqlfile.Setting) map[string]string {
+	if len(settings) == 0 {
+		return bindings
+	}
+	sts := sqlfile.Statements(lock)
+	if len(sts) != 1 {
+		return bindings
+	}
+	addresses := sqlfile.StorageAddresses(sts[0])
+	out := maps.Clone(bindings)
+	for _, setting := range settings {
+		address := "setting." + setting.Name
+		if !addresses[address] {
+			delete(out, address)
+		}
+	}
+
+	return out
 }
 
 func (d *independentDefinition) readBindings(src, dbVar string, values Vars, st sqlfile.Statement,

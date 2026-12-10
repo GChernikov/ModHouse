@@ -231,3 +231,48 @@ func TestPruneRemovedStorageBindings(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthoredCreationOnlyBindings(t *testing.T) {
+	t.Parallel()
+	const table = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
+	const lc = "allow_suspicious_low_cardinality_types"
+	for _, tc := range []struct {
+		setting, value string
+		ok             bool
+	}{
+		{lc, "1", true},
+		{lc, "0", false},
+		{"max_threads", "2", true},
+		{"max_threads", "-1", false},
+		{"max_threads", "2 + 1", false},
+	} {
+		t.Run(tc.setting+"/"+tc.value, func(t *testing.T) {
+			src := table + " SETTINGS " + tc.setting + " = ${N}"
+			d, err := independentBindingDefinition(src, "", Vars{"N": tc.value})
+			if (err == nil) != tc.ok {
+				t.Fatalf("unexpected result: %v", err)
+			}
+			if !tc.ok {
+				return
+			}
+			address := "setting." + tc.setting
+			if len(d.creationSettings) != 1 || d.bindings[address] != "${N}" {
+				t.Fatalf("lost authored creation setting: %+v", d)
+			}
+			content := restoreCreationFacts(table, false, d.creationSettings)
+			file, lock := DumpFile{Content: []byte(content)}, project.LockObject{DDL: table}
+			// Other addresses must never disappear from the lock binding map.
+			d.bindings["ttl"] = "${TTL}"
+			bound := creationLockBindings(lock.DDL, d.bindings, d.creationSettings)
+			if bound["ttl"] == "" || bound[address] != "" || d.bindings[address] == "" {
+				t.Fatalf("unexpected lock bindings: %v", bound)
+			}
+			delete(d.bindings, "ttl")
+			delete(bound, "ttl")
+			if err, _ := materializeBindings(&file, &lock, d.bindings, bound); err != nil ||
+				!strings.Contains(string(file.Content), tc.setting+" = ${N}") || lock.DDL != table {
+				t.Fatalf("could not materialize file-only binding: %v", err)
+			}
+		})
+	}
+}
