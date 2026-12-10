@@ -768,3 +768,99 @@ func TestIndependentSchemaFinalProof(t *testing.T) {
 	}
 	t.Log("final lock installed after graph refinement; reverse-order drop ran on scratch only; failed final proof returned nothing")
 }
+
+func TestIndependentSchemaExternalJournal(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("standalone only")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := a.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE TABLE app_events (id UInt64) ENGINE = MergeTree ORDER BY id")
+	exec("CREATE TABLE external_migration_journal (id UInt64) ENGINE = MergeTree ORDER BY id")
+	exec("INSERT INTO external_migration_journal VALUES (1)")
+	exec("CREATE VIEW app_view AS SELECT id FROM app_events")
+	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("prefix: app_\n")}}
+	drift := false
+	scratch := func(context.Context) (*sql.DB, func() error, error) {
+		if drift {
+			drift = false
+			exec("CREATE TABLE app_unexpected (id UInt64) ENGINE = MergeTree ORDER BY id")
+		}
+		return chtest.Database(t, env), func() error { return nil }, nil
+	}
+	newEngine := func(project fstest.MapFS) *Engine {
+		t.Helper()
+		e, err := New(a, project, WithScratch(scratch))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := newEngine(fsys)
+	const journal = "external_migration_journal"
+	refuse := func(owners map[string]string, reason string, exclude ...string) {
+		t.Helper()
+		dumps, values, err := e.independentSchemas(ctx, nil, owners, exclude...)
+		if dumps != nil || values != nil || err == nil || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("expected refusal %q, got %v", reason, err)
+		}
+	}
+	refuse(nil, "owner prefix mismatch")
+	refuse(nil, "existing ordinary MergeTree", "external_*")
+	refuse(nil, "duplicate or managed exclusion", journal, journal)
+	refuse(map[string]string{journal: "m"}, "duplicate or managed exclusion", journal)
+	dumps, values, err := e.independentSchemas(ctx, nil, nil, journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dumps) != 1 || len(dumps[0].Files) != 2 || len(dumps[0].Lock.Objects) != 2 {
+		t.Fatal("unexpected scoped artifact")
+	}
+	if _, ok := dumps[0].Lock.Objects[journal]; ok {
+		t.Fatal("excluded journal in lock")
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := writtenFS(fsys, p, dumps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e = newEngine(current)
+	repeated, _, err := e.independentSchemas(ctx, values, nil, journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(repeated[0].Lock.Marshal()) != string(dumps[0].Lock.Marshal()) {
+		t.Fatal("repeat changed scoped lock")
+	}
+	b := chtest.Database(t, env)
+	target, err := New(b, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := chtest.Scalar[uint64](t, b, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'external_migration_journal'"); n != 0 {
+		t.Fatal("external journal restored")
+	}
+	if n := chtest.Scalar[uint64](t, a, "SELECT count() FROM external_migration_journal"); n != 1 {
+		t.Fatal("source journal modified")
+	}
+	exec("CREATE VIEW app_journal_view AS SELECT id FROM external_migration_journal")
+	refuse(nil, "depends on excluded object", journal)
+	exec("DROP VIEW app_journal_view")
+	refuse(nil, "duplicate or managed exclusion", "app_events")
+	drift = true
+	refuse(nil, "source changed during proof", journal)
+	t.Log("external journal excluded only from source scope; dependencies, wildcard and late source drift refused")
+}
