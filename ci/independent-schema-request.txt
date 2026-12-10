@@ -1,2 +1,2 @@
-atomic-cluster
-structural-generator-cluster-regression
+atomic-sharded
+structural-generator-sharded-regression
