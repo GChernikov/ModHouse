@@ -26,21 +26,21 @@ type script struct {
 	section sqlfile.Section
 }
 
-// visitScripts enumerates the executable SQL in a plan, with its original
-// source and location. For a successful serial install this is execution order;
-// recorded migrations and skipped files are not executed.
-func (p *Plan) visitScripts(visit func(sqlfile.Script, string)) {
+// scripts returns the prepared SQL in execution order, excluding recorded
+// migrations and skipped files.
+func (p *Plan) scripts() []script {
+	var out []script
 	files := func(fps []*FilePlan) {
 		for _, f := range fps {
 			if !f.Skipped {
-				visit(sqlfile.Script{Module: f.Module, Path: f.Path, Raw: f.Source, Schema: true}, f.SQL)
+				out = append(out, script{f.SQL, sqlfile.Up})
 			}
 		}
 	}
 	migrations := func(mp *ModulePlan) {
 		for _, m := range mp.Migrations {
 			if m.Step == StepExecute {
-				visit(sqlfile.Script{Module: mp.Name, Path: m.Path, Raw: m.Source}, m.SQL)
+				out = append(out, script{m.SQL, sqlfile.Up})
 			}
 		}
 	}
@@ -58,24 +58,7 @@ func (p *Plan) visitScripts(visit func(sqlfile.Script, string)) {
 			migrations(mp)
 		}
 	}
-}
-
-// scripts returns the prepared SQL the plan executes.
-func (p *Plan) scripts() []script {
-	var out []script
-	p.visitScripts(func(_ sqlfile.Script, sql string) {
-		out = append(out, script{sql, sqlfile.Up})
-	})
 	return out
-}
-
-// appendHistory records the original SQL of a successful serial install.
-func (p *Plan) appendHistory(history *[]sqlfile.Script) {
-	if history != nil {
-		p.visitScripts(func(s sqlfile.Script, _ string) {
-			*history = append(*history, s)
-		})
-	}
 }
 
 // preflight checks the server before anything of the scripts is applied

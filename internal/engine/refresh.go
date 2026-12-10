@@ -54,7 +54,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	owners := make(map[string]string)
-	head, err := e.installScratch(ctx, nil, BaseFS(ro.base), Modules(modules...), Owners(owners), oneByOne(), checkSource())
+	head, err := e.installScratch(ctx, BaseFS(ro.base), Modules(modules...), Owners(owners), oneByOne(), checkSource())
 	if err != nil {
 		return nil, err
 	}

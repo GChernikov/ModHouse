@@ -43,7 +43,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		head, err := eng.installScratch(ctx, nil)
+		head, err := eng.installScratch(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

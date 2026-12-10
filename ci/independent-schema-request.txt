@@ -1,2 +1,2 @@
 standalone-corpus
-adapt-tests-to-catalog-contract
+remove-execution-history-and-lexical-folding
