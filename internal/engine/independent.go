@@ -515,20 +515,21 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 			}
 			continue
 		}
-		if !exists {
-			v, expression := allocator.binding(place.ResourceScope(engine), f.Object, place)
-			values[v.Name] = v.Value
-			bindings[v.Place] = expression
-		}
 	}
-	content, bindErr := ddl.Bind(content, bindings, false)
-	if bindErr != nil {
+	if !exists {
+		places := slices.DeleteFunc(found.Places, func(place ddl.PortablePlace) bool { return place.Required })
+		maps.Copy(bindings, allocator.bindPlaces(engine, f.Object, places, func(v Variable) {
+			values[v.Name] = v.Value
+		}))
+	}
+	f.Content = []byte(content)
+	if bindErr, lock := bindObject(f, entry, bindings); bindErr != nil {
+		if lock {
+			return fmt.Errorf("independent schema: %s: missing lock address %s", f.Object, bindErr.Address)
+		}
 		return fmt.Errorf("independent schema: %s: missing address %s", f.Object, bindErr.Address)
 	}
-	entry.DDL, bindErr = ddl.Bind(entry.DDL, bindings, true)
-	if bindErr != nil {
-		return fmt.Errorf("independent schema: %s: missing lock address %s", f.Object, bindErr.Address)
-	}
+	content = string(f.Content)
 	if old.generatedDBDDL != "" && old.generatedDBDDL != content {
 		return fmt.Errorf("independent schema: %s: generated database binding not reproduced; explicitly update the model", f.Object)
 	}
@@ -538,6 +539,7 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	// The sole permitted masked lock field is a declared dictionary password.
 	lockForCheck := entry.DDL
 	if engine == "Dictionary" && bindings["source.password"] != "" {
+		var bindErr *ddl.BindError
 		lockForCheck, bindErr = ddl.Bind(lockForCheck, map[string]string{"source.password": "'redacted'"}, false)
 		if bindErr != nil {
 			return fmt.Errorf("independent schema: %s: missing password lock address", f.Object)
@@ -551,8 +553,6 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 			return fmt.Errorf("independent schema: %s: %w", f.Object, err)
 		}
 	}
-	f.Content = []byte(content)
-
 	return nil
 }
 

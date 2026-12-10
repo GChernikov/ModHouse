@@ -54,7 +54,6 @@ type Portable struct {
 // wrote itself, stays. Any other ${ in a value is what the server shows, not a
 // placeholder.
 func PortableOf(object, engine, ddl, dbVar string) Portable {
-	
 	var out Portable
 	sts := sqlfile.Statements(ddl)
 	if len(sts) == 0 {

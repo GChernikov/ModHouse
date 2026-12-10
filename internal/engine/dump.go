@@ -179,11 +179,9 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 			if d.Portable == nil {
 				return nil
 			}
-			content, entry, err := d.Portable.take(&allocator, t, string(file.Content), lock.DDL)
-			if err != nil {
+			if err := d.Portable.take(&allocator, t, file, lock); err != nil {
 				return fmt.Errorf("%s: %w", t.Name, err)
 			}
-			file.Content, lock.DDL = []byte(content), entry
 			return nil
 		}
 	}

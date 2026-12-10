@@ -6,6 +6,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/project"
 )
 
 // PortableDump is what a portable dump (Portable) wrote and found (docs/spec/CLI.md,
@@ -57,32 +58,51 @@ type Unclassified struct {
 
 // take writes the places of the object t that name the environment (ddl.PortableOf) as
 // variables into its file content and its lock entry, and records them.
-func (p *PortableDump) take(a *groupedAllocator, t ddl.Table, content, entry string,
-) (string, string, error) {
-	found := ddl.PortableOf(t.Name, t.Engine, content, p.dbVar)
-	bound := make(map[string]string, len(found.Places))
-	for _, pl := range found.Places {
-		v, expression := a.binding(pl.ResourceScope(t.Engine), t.Name, pl)
-		bound[pl.Address] = expression
+func (p *PortableDump) take(a *groupedAllocator, t ddl.Table, file *DumpFile, entry *project.LockObject) error {
+	found := ddl.PortableOf(t.Name, t.Engine, string(file.Content), p.dbVar)
+	bound := a.bindPlaces(t.Engine, t.Name, found.Places, func(v Variable) {
 		p.Variables = append(p.Variables, v)
-	}
+	})
 	p.Dependencies = append(p.Dependencies, found.Dependencies...)
 	if found.Unclassified {
 		p.Unclassified = append(p.Unclassified, Unclassified{Object: t.Name, Engine: t.Engine})
 	}
-	content, err := ddl.Bind(content, bound, false)
-	if err != nil {
-		return "", "", err
+	if err, _ := bindObject(file, entry, bound); err != nil {
+		return err
 	}
-	if hiddenLiteral(content) {
+	if hiddenLiteral(string(file.Content)) {
 		p.hidden = append(p.hidden, t.Name)
 	}
-	entry, err = ddl.Bind(entry, bound, true)
-	if err != nil {
-		return "", "", err
-	}
 
-	return content, entry, nil
+	return nil
+}
+
+// bindObject materializes one binding map in the candidate SQL and canonical
+// lock. Both are staged until all addresses are found. The second result
+// identifies a lock-side failure for callers that provide specific diagnostics.
+func bindObject(file *DumpFile, entry *project.LockObject, bound map[string]string) (*ddl.BindError, bool) {
+	content, err := ddl.Bind(string(file.Content), bound, false)
+	if err != nil {
+		return err, false
+	}
+	lock, err := ddl.Bind(entry.DDL, bound, true)
+	if err != nil {
+		return err, true
+	}
+	file.Content, entry.DDL = []byte(content), lock
+	return nil, false
+}
+
+// bindPlaces allocates a binding for each selected semantic place. Reporting
+// and credential policy belong to the caller, not the planner.
+func (a *groupedAllocator) bindPlaces(engine, object string, places []ddl.PortablePlace, record func(Variable)) map[string]string {
+	bound := make(map[string]string, len(places))
+	for _, place := range places {
+		v, expression := a.binding(place.ResourceScope(engine), object, place)
+		bound[place.Address] = expression
+		record(v)
+	}
+	return bound
 }
 
 // parameterKey identifies equal visible values of the same resource role.
