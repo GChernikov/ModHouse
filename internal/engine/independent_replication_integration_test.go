@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -232,4 +233,137 @@ func TestIndependentSchemaReplicatedCluster(t *testing.T) {
 	exec(badr, "CREATE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree('/clickhouse/independent-research/{database}/right', '{replica}') ORDER BY id")
 	refuse(newEngine(bad, fsys, independentKeeperArgs), nil, "Keeper identity")
 	t.Log("replicated refresh and repeat succeeded; source rows retained; unsafe template and split group refused before scratch")
+}
+
+func TestIndependentSchemaShardMacros(t *testing.T) {
+	hosts := map[string]bool{"a": true, "b": true, "c": true, "d": true}
+	shards := map[string]int{"a": 1, "b": 1, "c": 2, "d": 2}
+	macros := map[string]independentReplicaMacro{
+		"a": {cluster: "modhouse", shard: "01", replica: "a"},
+		"b": {cluster: "modhouse", shard: "01", replica: "b"},
+		"c": {cluster: "modhouse", shard: "02", replica: "c"},
+		"d": {cluster: "modhouse", shard: "02", replica: "d"},
+	}
+	if err := independentShardMacros("modhouse", hosts, shards, macros); err != nil {
+		t.Fatal(err)
+	}
+	if macros["a"].shardNum != 1 || macros["d"].shardNum != 2 {
+		t.Fatal("configured shard identity lost")
+	}
+	for _, tc := range []struct {
+		name, host, shard, replica, reason string
+	}{
+		{"split", "b", "03", "b", "different shard macros"},
+		{"merged", "c", "01", "c", "shared shard macro"},
+		{"duplicate replica", "c", "02", "a", "inconsistent shard or replica macros"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := maps.Clone(macros)
+			bad[tc.host] = independentReplicaMacro{cluster: "modhouse", shard: tc.shard, replica: tc.replica}
+			if err := independentShardMacros("modhouse", hosts, shards, bad); err == nil || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("expected %q, got %v", tc.reason, err)
+			}
+		})
+	}
+}
+
+func TestIndependentSchemaShardedReplication(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if !env.IsCluster() || env.Shards != 2 || env.Replicas() != 4 {
+		t.Skip("two-shard, four-replica ON CLUSTER topology only")
+	}
+	ctx := t.Context()
+	sourceEnv, a := chtest.NewDatabase(t, env)
+	nodes := func(e chtest.Env) []*sql.DB {
+		t.Helper()
+		out := make([]*sql.DB, 0, env.Replicas())
+		for i := range env.Replicas() {
+			remoteEnv := e
+			remoteEnv.DSN = env.ReplicaDSN(t, i, e.Database())
+			out = append(out, chtest.Open(t, remoteEnv))
+		}
+		return out
+	}
+	exec := func(db *sql.DB, q string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(a, env.SQL("CREATE TABLE events@on (id UInt64) ENGINE = ReplicatedMergeTree("+independentKeeperArgs+") ORDER BY id"))
+	source := nodes(sourceEnv)
+	// The CI fixture is ch1,ch2 in shard 1 and ch3,ch4 in shard 2.
+	exec(source[0], "INSERT INTO events VALUES (11)")
+	exec(source[2], "INSERT INTO events VALUES (22)")
+	for _, db := range source {
+		exec(db, "SYSTEM SYNC REPLICA events")
+	}
+	checkRows := func() {
+		t.Helper()
+		for i, db := range source {
+			got := chtest.Scalar[uint64](t, db, "SELECT sum(id) FROM events")
+			want := uint64(11)
+			if i >= 2 {
+				want = 22
+			}
+			if got != want {
+				t.Fatalf("source node %d: expected shard-local sum %d, got %d", i, want, got)
+			}
+		}
+	}
+	checkRows()
+	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
+	topology := WithTopology(Topology{Cluster: "{cluster}", InsertQuorum: 2})
+	attempts := 0
+	scratch := func(context.Context) (*sql.DB, func() error, error) {
+		attempts++
+		return chtest.Database(t, env), func() error { return nil }, nil
+	}
+	newEngine := func(db *sql.DB, project fstest.MapFS) *Engine {
+		t.Helper()
+		e, err := New(db, project, topology, WithDump(DumpConfig{ReplicatedArgs: independentKeeperArgs}), WithScratch(scratch))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := newEngine(a, fsys)
+	d, vars, err := e.independentSchemas(ctx, nil, independentScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d) != 1 || len(d[0].Files) != 1 || !strings.Contains(string(d[0].Files[0].Content), independentKeeperArgs) {
+		t.Fatal("portable sharded schema missing")
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := writtenFS(fsys, p, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, _, err := newEngine(a, current).independentSchemas(ctx, vars, independentScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(repeated[0].Lock.Marshal()) != string(d[0].Lock.Marshal()) ||
+		string(repeated[0].Files[0].Content) != string(d[0].Files[0].Content) {
+		t.Fatal("sharded schema changed on repeat")
+	}
+	checkRows()
+	// Independent, database-scoped paths on every host give the same
+	// canonical DDL, but do not form the intended shard groups.
+	badEnv, bad := chtest.NewDatabase(t, env)
+	for i, db := range nodes(badEnv) {
+		q := "CREATE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree('/clickhouse/independent-research/{database}/node"
+		q += string(rune('a'+i)) + "', '{replica}') ORDER BY id"
+		exec(db, q)
+	}
+	before := attempts
+	candidate, next, err := newEngine(bad, fsys).independentSchemas(ctx, nil, independentScope{})
+	if candidate != nil || next != nil || err == nil || !strings.Contains(err.Error(), "Keeper identity") || attempts != before {
+		t.Fatalf("expected per-shard group refusal before scratch, got %v", err)
+	}
+	t.Log("two-shard replicated refresh and repeat passed; source data remained shard-local; malformed physical groups refused")
 }
