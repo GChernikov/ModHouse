@@ -21,13 +21,18 @@ import (
 // migrations or authored schema are passed to the engine on the first attempt.
 // Refusal is a diagnostic outcome, not a successful round trip. A refusal must
 // return no candidate. Successful cases must reproduce their artifacts on repeat.
+// Previously admitted projects are mandatory regressions, not optional diagnostics.
 func TestIndependentCorpusAdmission(t *testing.T) {
 	env := chtest.LoadEnv(t)
 	if env.IsCluster() || env.IsReplicated() {
-		t.Skip("first corpus slice is standalone")
+		t.Skip("standalone corpus only")
 	}
+	// These are the five standalone projects restored in the earlier research.
+	// The bool records proven independent admission, not old Dump + Install success.
+	required := map[string]bool{"umami": true, "trench": true, "highlight": false, "plausible": false, "uptrace": false}
 	for _, s := range corpus {
-		if s.name != "umami" && s.name != "trench" {
+		mustAdmit, selected := required[s.name]
+		if !selected {
 			continue
 		}
 		t.Run(s.name, func(t *testing.T) {
@@ -93,6 +98,9 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 					t.Fatal("unsupported source engine reached scratch creation")
 				}
 				t.Logf("CORPUS_REFUSED project=%s objects=%d unsupported_engines=%d scratch_attempts=%d reason=%v", s.name, len(tables), unsupported, attempts, err)
+				if mustAdmit {
+					t.Fatal("previously admitted corpus regressed")
+				}
 				return
 			}
 			if unsupported != 0 {
