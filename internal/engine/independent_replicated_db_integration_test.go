@@ -233,3 +233,101 @@ func TestIndependentSchemaReplicatedDatabaseFacts(t *testing.T) {
 	checkSourceRows()
 	t.Log("Replicated database dump/install/reverse proof: independent database logs and default UUID-scoped table groups; all four replicas verified")
 }
+
+func TestIndependentSchemaReplicatedDatabase(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if !env.IsReplicated() {
+		t.Skip("Replicated database topology only")
+	}
+	ctx := t.Context()
+	sourceEnv, a := chtest.NewDatabase(t, env)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := a.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree ORDER BY id")
+	exec("INSERT INTO events VALUES (11)")
+	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
+	attempts := 0
+	drift := false
+	scratch := func(context.Context) (*sql.DB, func() error, error) {
+		attempts++
+		if drift {
+			// Identical final catalog, but a changed source DDL log. This
+			// must not be mistaken for a quiescent source snapshot.
+			exec("CREATE TABLE transient (id UInt64) ENGINE = MergeTree ORDER BY id")
+			exec("DROP TABLE transient SYNC")
+		}
+		return chtest.Database(t, env), func() error { return nil }, nil
+	}
+	newEngine := func(project fstest.MapFS, args string) *Engine {
+		t.Helper()
+		e, err := New(a, project, WithTopology(Topology{Cluster: "{cluster}", Replicated: true, InsertQuorum: 2}), WithDump(DumpConfig{ReplicatedArgs: args}), WithScratch(scratch))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := newEngine(fsys, ddl.OmitReplicatedArgs)
+	dumps, vars, err := e.independentSchemas(ctx, nil, independentScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dumps) != 1 || len(dumps[0].Files) != 1 {
+		t.Fatal("unexpected Replicated database dump")
+	}
+	d := dumps[0]
+	content := string(d.Files[0].Content)
+	if !strings.Contains(content, "ReplicatedMergeTree") || strings.Contains(content, "ReplicatedMergeTree(") || strings.Contains(content, "ON CLUSTER") {
+		t.Fatal("expected portable definition with default Keeper arguments")
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged, err := writtenFS(fsys, p, dumps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, _, err := newEngine(staged, ddl.OmitReplicatedArgs).independentSchemas(ctx, vars, independentScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(repeated[0].Files[0].Content) != content || string(repeated[0].Lock.Marshal()) != string(d.Lock.Marshal()) {
+		t.Fatal("Replicated database refresh changed on repeat")
+	}
+	remoteEnv := sourceEnv
+	remoteEnv.DSN = env.ReplicaDSN(t, 1, sourceEnv.Database())
+	remote := chtest.Open(t, remoteEnv)
+	if _, err := remote.ExecContext(ctx, "SYSTEM SYNC REPLICA events"); err != nil {
+		t.Fatal(err)
+	}
+	if got := chtest.Scalar[uint64](t, remote, "SELECT sum(id) FROM events"); got != 11 {
+		t.Fatal("source data changed")
+	}
+	before := attempts
+	candidate, next, err := newEngine(fsys, independentKeeperArgs).independentSchemas(ctx, nil, independentScope{})
+	if candidate != nil || next != nil || err == nil || !strings.Contains(err.Error(), "omitted Keeper arguments") || attempts != before {
+		t.Fatalf("expected refusal of explicit Keeper arguments before scratch: %v", err)
+	}
+	drift = true
+	candidate, next, err = e.independentSchemas(ctx, vars, independentScope{})
+	if candidate != nil || next != nil || err == nil || !strings.Contains(err.Error(), "source DDL log changed during proof") {
+		t.Fatalf("expected source log drift refusal despite identical final DDL: %v", err)
+	}
+	t.Log("Replicated database refresh and repeat passed; explicit Keeper arguments and source DDL-log drift refused")
+}
+
+func TestIndependentSchemaDisjointDatabaseLogs(t *testing.T) {
+	source := independentDatabaseLog{path: "/clickhouse/databases/source", ptr: 6}
+	for _, path := range []string{source.path, source.path + "/", source.path + "/nested", "/clickhouse/databases"} {
+		if err := independentDisjointDatabaseLogs(source, independentDatabaseLog{path: path}); err == nil {
+			t.Fatalf("accepted overlapping database log %q", path)
+		}
+	}
+	if err := independentDisjointDatabaseLogs(source, independentDatabaseLog{path: "/clickhouse/databases/scratch"}); err != nil {
+		t.Fatal(err)
+	}
+}
