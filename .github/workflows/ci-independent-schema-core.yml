@@ -35,6 +35,6 @@ jobs:
           go-version-file: go.mod
       - run: go run ./internal/ci up -version 25.5 -topology single
       - name: Run independent schema probes
-        run: go test -tags integration -count=1 -parallel=1 -timeout=35m -v -run '^TestIndependentSchema(VerticalSlice|RestoreRefusal|BindingDefinition|Dictionary|Views|RefreshableEmpty)$' ./internal/engine
+        run: go test -tags integration -count=1 -parallel=1 -timeout=35m -v -run '^TestIndependentSchema(VerticalSlice|RestoreRefusal|BindingDefinition|Dictionary|Views|RefreshableEmpty|Modules|ModuleBindings)$' ./internal/engine
       - if: always()
         run: go run ./internal/ci down -version 25.5 -topology single
