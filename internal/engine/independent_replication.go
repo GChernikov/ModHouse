@@ -19,15 +19,15 @@ const independentKeeperArgs = "'/clickhouse/{cluster}/{shard}/{database}/{table}
 
 var independentKeeperComponent = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-func independentKeeperFile(content string) error {
+func independentKeeperFile(content string, replicatedDB bool) error {
 	sts := sqlfile.Statements(content)
 	if len(sts) != 1 {
 		return fmt.Errorf("expected one replicated definition")
 	}
 	st := sts[0]
 	c, ok := sqlfile.ParseCreate(st)
-	if !ok || c.Kind != sqlfile.Table || !c.OnCluster || c.Database != "" || !independentKeeperComponent.MatchString(c.Name) {
-		return fmt.Errorf("expected unqualified replicated CREATE ON CLUSTER")
+	if !ok || c.Kind != sqlfile.Table || c.OnCluster == replicatedDB || c.Database != "" || !independentKeeperComponent.MatchString(c.Name) {
+		return fmt.Errorf("expected unqualified replicated CREATE matching database topology")
 	}
 	for i, tok := range st.Tokens {
 		if tok.Off >= c.End && tok.Is("UUID") {
@@ -37,6 +37,12 @@ func independentKeeperFile(content string) error {
 		}
 		if tok.Kind != sqlfile.Word || !tok.Is("ReplicatedMergeTree") || i+1 >= len(st.Tokens) {
 			continue
+		}
+		if replicatedDB {
+			if st.Tokens[i+1].Is("(") {
+				return fmt.Errorf("explicit Keeper arguments not supported in Replicated database")
+			}
+			return nil
 		}
 		p, r, ok := sqlfile.KeeperArgs(st.Tokens, i+1)
 		if ok && r+1 < len(st.Tokens) && st.Tokens[r+1].Is(")") &&
@@ -120,6 +126,21 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster)
 	}
 	if err := independentShardMacros(srv.Cluster, hosts, shards, macros); err != nil {
 		return "", nil, err
+	}
+	if e.opts.topology.Replicated {
+		defaults, err := server.ReplicaDefaults(ctx, e.db, srv.Cluster)
+		if err != nil {
+			return "", nil, err
+		}
+		if len(defaults) != len(hosts) {
+			return "", nil, fmt.Errorf("independent replication: incomplete replica defaults")
+		}
+		for host := range hosts {
+			d := defaults[host]
+			if d.Path != "/clickhouse/tables/{uuid}/{shard}" || d.Name != "{replica}" {
+				return "", nil, fmt.Errorf("independent replication: unsupported replica defaults on %s", host)
+			}
+		}
 	}
 	return srv.Database, macros, nil
 }
@@ -216,6 +237,9 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, db)
 		k := key{host, name}
 		uuid, m := uuids[k], macros[host]
 		want := "/clickhouse/" + m.cluster + "/" + m.shard + "/" + db + "/" + name + "-" + uuid
+		if e.opts.topology.Replicated {
+			want = "/clickhouse/tables/" + uuid + "/" + m.shard
+		}
 		if !hosts[host] || seen[k] || uuid == "" || uuid == "00000000-0000-0000-0000-000000000000" ||
 			path != want || replica != m.replica || count != shardSizes[m.shardNum] {
 			return nil, fmt.Errorf("independent replication: unexpected Keeper identity for %s on %s", name, host)
