@@ -1,2 +1,2 @@
 standalone-corpus
-reuse-authored-resource-bindings
+semantic-prefix-policy

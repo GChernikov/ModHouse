@@ -86,7 +86,7 @@ func TestGroupedPrefixes(t *testing.T) {
 		a := groupedAllocator{names: &PortableDump{used: map[string]bool{}}}
 		var places []ddl.PortablePlace
 		for _, value := range tc.values {
-			places = append(places, ddl.PortablePlace{Role: "TOPIC", Value: value})
+			places = append(places, ddl.PortablePlace{Role: "TOPIC", Value: value, Prefix: true})
 		}
 		a.planPrefixes("Kafka", places)
 		for _, place := range places {
@@ -105,7 +105,7 @@ func TestGroupedPrefixes(t *testing.T) {
 
 func TestGroupedReuse(t *testing.T) {
 	a := groupedAllocator{names: &PortableDump{used: map[string]bool{"CUSTOM": true, "PFX": true, "OTHER": true}}}
-	place := ddl.PortablePlace{Role: "TOPIC", Value: "prod.orders"}
+	place := ddl.PortablePlace{Role: "TOPIC", Value: "prod.orders", Prefix: true}
 	values := Vars{"CUSTOM": "prod.orders", "PFX": "prod.", "OTHER": "prod."}
 	a.remember("Kafka", place, "'${CUSTOM}'", values)
 	a.remember("Kafka", place, "'${PFX}orders'", values)
@@ -122,5 +122,28 @@ func TestGroupedReuse(t *testing.T) {
 	v, _ = a.binding("Kafka", "q", place)
 	if v.Name == "PFX" || v.Name == "OTHER" {
 		t.Fatal("ambiguous prefixes reused")
+	}
+}
+
+func TestGroupedSemanticPolicy(t *testing.T) {
+	a := groupedAllocator{names: &PortableDump{used: map[string]bool{}}}
+	first := ddl.PortablePlace{Role: "RESOURCE", Value: "prod.orders", Prefix: true}
+	second := ddl.PortablePlace{Role: "RESOURCE", Value: "prod.payments", Prefix: true}
+	a.planPrefixes("OtherEngine", []ddl.PortablePlace{first, second})
+	v, expression := a.binding("OtherEngine", "q", first)
+	if v.Name != "OTHERENGINE_RESOURCE_PREFIX" || v.Value != "prod." || expression != "'${OTHERENGINE_RESOURCE_PREFIX}orders'" {
+		t.Fatal("prefix policy depends on engine instead of semantics")
+	}
+	a.remember("OtherEngine", first, expression, Vars{v.Name: v.Value})
+	v, expression = a.binding("OtherEngine", "q2", second)
+	if v.Name != "OTHERENGINE_RESOURCE_PREFIX" || expression != "'${OTHERENGINE_RESOURCE_PREFIX}payments'" {
+		t.Fatal("semantic prefix reuse failed")
+	}
+	first.Role, second.Role = "HOST", "HOST"
+	first.Prefix, second.Prefix = false, false
+	a.planPrefixes("OtherEngine", []ddl.PortablePlace{first, second})
+	v, expression = a.binding("OtherEngine", "q", first)
+	if v.Value != first.Value || expression != v.expression() {
+		t.Fatal("endpoint was split without semantic permission")
 	}
 }

@@ -14,6 +14,9 @@ type PortablePlace struct {
 	Role     string // the name of the place in its variable (sqlfile.PlaceRole)
 	Value    string
 	Required bool
+	// Prefix permits delimiter-aligned identifier prefixes, not arbitrary
+	// string splitting. It is set by semantic classification.
+	Prefix bool
 }
 
 // Dependency is a resource of the environment an object names and a portable dump keeps
@@ -61,14 +64,17 @@ func portableOf(object, engine, ddl, dbVar string, identifiers bool) Portable {
 	for _, p := range sqlfile.Places(st) {
 		v := ddl[p.Off:p.End]
 		role := sqlfile.PlaceRole(engine, p.Address)
+		prefix := false
 		if identifiers && engine == "Kafka" {
 			switch p.Address {
 			case "engine.0", "setting.kafka_broker_list":
 				role = sqlfile.Role{Name: "BROKERS", Kind: sqlfile.RoleAddress}
 			case "engine.1", "setting.kafka_topic_list":
 				role = sqlfile.Role{Name: "TOPIC", Kind: sqlfile.RoleAddress}
+				prefix = true
 			case "engine.2", "setting.kafka_group_name":
 				role = sqlfile.Role{Name: "GROUP", Kind: sqlfile.RoleAddress}
+				prefix = true
 			}
 		}
 		quoted := strings.HasPrefix(v, "'")
@@ -81,7 +87,7 @@ func portableOf(object, engine, ddl, dbVar string, identifiers bool) Portable {
 		case role.Kind == sqlfile.RoleAddress && quoted:
 			out.Places = append(out.Places, PortablePlace{
 				Address: p.Address, Role: role.Name,
-				Value: sqlfile.Unquote(v),
+				Value: sqlfile.Unquote(v), Prefix: prefix,
 			})
 		case role.Kind == sqlfile.RoleCluster && quoted:
 			out.Dependencies = append(out.Dependencies, Dependency{

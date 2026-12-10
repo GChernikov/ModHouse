@@ -174,19 +174,21 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		}
 	}
 	// Plan from the fixed catalog snapshot, excluding authored objects.
-	// Kafka identifier values are unchanged by the server-to-file transform.
-	var identifiers []ddl.PortablePlace
+	// Only classifier-approved identifiers participate in prefix planning.
+	identifiers := make(map[string][]ddl.PortablePlace)
 	for _, table := range facts.tables {
 		places := ddl.ParameterizationOf(table.Name, table.Engine, facts.graph.Objects[table.Name].Create, dbVar).Places
 		if old, exists := prior[table.Name]; exists {
 			for _, place := range places {
 				allocator.remember(table.Engine, place, old.bindings[place.Address], values)
 			}
-		} else if table.Engine == "Kafka" {
-			identifiers = append(identifiers, places...)
+		} else {
+			identifiers[table.Engine] = append(identifiers[table.Engine], places...)
 		}
 	}
-	allocator.planPrefixes("Kafka", identifiers)
+	for engine, places := range identifiers {
+		allocator.planPrefixes(engine, places)
+	}
 	dumps := make([]*Dump, 0, len(p.Modules))
 	seen := make(map[string]bool)
 	for _, m := range p.Modules {

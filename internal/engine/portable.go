@@ -132,7 +132,7 @@ func (a *groupedAllocator) remember(scope string, place ddl.PortablePlace, expre
 	start := "'"+ph[0].Text()
 	if expression == start+"'" && place.Value == value {
 		// whole-value binding
-	} else if scope == "Kafka" && (place.Role == "TOPIC" || place.Role == "GROUP") &&
+	} else if place.Prefix &&
 		strings.HasPrefix(expression, start) && strings.HasSuffix(expression, "'") {
 		suffix := strings.TrimSuffix(strings.TrimPrefix(expression, start), "'")
 		if !identifier(value) || !identifier(suffix) || !strings.ContainsAny(value[len(value)-1:], "._-") || value+suffix != place.Value {
@@ -170,7 +170,7 @@ func (a *groupedAllocator) reuse(scope, object string, place ddl.PortablePlace) 
 		v := Variable{Name: name, Object: object, Place: place.Address, Value: place.Value}
 		return v, v.expression(), true
 	}
-	if !identifier(place.Value) || scope != "Kafka" || (place.Role != "TOPIC" && place.Role != "GROUP") {
+	if !place.Prefix || !identifier(place.Value) {
 		return Variable{}, "", false
 	}
 	var v Variable
@@ -197,7 +197,7 @@ func (a *groupedAllocator) reuse(scope, object string, place ddl.PortablePlace) 
 func (a *groupedAllocator) planPrefixes(scope string, places []ddl.PortablePlace) {
 	roles := make(map[string]map[string]bool)
 	for _, p := range places {
-		if p.Required || scope != "Kafka" || (p.Role != "TOPIC" && p.Role != "GROUP") {
+		if p.Required || !p.Prefix {
 			continue
 		}
 		if roles[p.Role] == nil {

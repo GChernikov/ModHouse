@@ -57,7 +57,7 @@ jobs:
               port=19000
               http=18123
               tags=integration,corpus
-              tests='^Test(RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot|ProofFailsOnAWrongFile|GroupedAllocator|GroupedPrefixes|GroupedReuse|ParameterizationKafkaRoles|IndependentSchemaGroupedKafka|IndependentSchemaVerticalSlice|IndependentSchemaModuleBindings)$'
+              tests='^Test(RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot|ProofFailsOnAWrongFile|GroupedAllocator|GroupedPrefixes|GroupedReuse|GroupedSemanticPolicy|ParameterizationKafkaRoles|IndependentSchemaGroupedKafka|IndependentSchemaVerticalSlice|IndependentSchemaModuleBindings)$'
               ;;
             atomic-cluster)
               version=25.5
