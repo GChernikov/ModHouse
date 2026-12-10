@@ -113,6 +113,9 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	for _, m := range p.Modules {
 		for _, f := range m.Schema {
 			def, err := independentBindingDefinition(string(f.Content), dbVar, values, cluster)
+			if scope.structuralOnly {
+				def, err = readIndependentDefinition(string(f.Content), dbVar, values, true, cluster)
+			}
 			if err != nil {
 				return nil, nil, fmt.Errorf("independent schema: %s: %w", f.Path, err)
 			}
@@ -661,6 +664,9 @@ func independentReconcileDump(d *Dump, facts *dumpFacts, prior map[string]indepe
 		if bindErr != nil {
 			return fmt.Errorf("independent schema: %s: missing lock address %s", f.Object, bindErr.Address)
 		}
+		if old.generatedDBDDL != "" && old.generatedDBDDL != content {
+			return fmt.Errorf("independent schema: %s: generated database binding not reproduced; explicitly update the model", f.Object)
+		}
 		if hiddenLiteral(content) {
 			return fmt.Errorf("independent schema: %s: unresolved hidden value", f.Object)
 		}
@@ -754,6 +760,7 @@ func independentEngine(engine string) bool {
 type independentDefinition struct {
 	name, engine     string
 	query            string // prior database-qualified QUERY, if any
+	generatedDBDDL   string // prior definition requiring exact server-derived regeneration
 	bindings         map[string]string
 	refreshEmpty     bool
 	creationSettings []sqlfile.Setting
@@ -767,6 +774,10 @@ func (d independentDefinition) authored() bool {
 // current concrete values. The only exception to address-based binding is the
 // generated database qualifier in a dictionary QUERY, checked separately.
 func independentBindingDefinition(src, dbVar string, values Vars, cluster ...string) (independentDefinition, error) {
+	return readIndependentDefinition(src, dbVar, values, false, cluster...)
+}
+
+func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB bool, cluster ...string) (independentDefinition, error) {
 	sts := sqlfile.Statements(src)
 	if len(sts) != 1 {
 		return independentDefinition{}, fmt.Errorf("expected one CREATE definition")
@@ -849,6 +860,14 @@ func independentBindingDefinition(src, dbVar string, values Vars, cluster ...str
 					break
 				}
 			}
+		}
+		if !found && allowGeneratedDB && dbVar != "" && ph.Name == dbVar {
+			// The dump can emit its database variable in positions that
+			// are not author-owned binding addresses. Never transfer it
+			// by value or invent an address: require the regenerated
+			// definition itself to contain precisely the same SQL.
+			d.generatedDBDDL = src
+			found = true
 		}
 		if !found {
 			return independentDefinition{}, fmt.Errorf("unsupported placeholder %s", ph.Name)
