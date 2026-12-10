@@ -56,9 +56,17 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("CORPUS_INPUT project=%s commit=%s version=%s objects=%d", s.name, s.commit, version, len(tables))
+			// Record every engine-level blocker, even though the production
+			// algorithm intentionally returns on the first failed preflight.
+			var unsupported int
 			for _, table := range tables {
-				t.Logf("CORPUS_OBJECT name=%s engine=%s", table.Name, table.Engine)
+				admitted := engine.IndependentEngineForCorpus(table.Engine)
+				t.Logf("CORPUS_OBJECT name=%s engine=%s engine_admitted=%t", table.Name, table.Engine, admitted)
+				if !admitted {
+					unsupported++
+				}
 			}
+			t.Logf("CORPUS_ENGINE_INVENTORY project=%s admitted=%d refused=%d", s.name, len(tables)-unsupported, unsupported)
 			fsys := fstest.MapFS{"c/module.yaml": file("")}
 			attempts := 0
 			newEngine := func(project fstest.MapFS) *engine.Engine {
@@ -81,8 +89,14 @@ func TestIndependentCorpusAdmission(t *testing.T) {
 				if dumps != nil || vars != nil {
 					t.Fatal("refused corpus returned partial artifacts")
 				}
-				t.Logf("CORPUS_REFUSED project=%s objects=%d scratch_attempts=%d reason=%v", s.name, len(tables), attempts, err)
+				if unsupported != 0 && attempts != 0 {
+					t.Fatal("unsupported source engine reached scratch creation")
+				}
+				t.Logf("CORPUS_REFUSED project=%s objects=%d unsupported_engines=%d scratch_attempts=%d reason=%v", s.name, len(tables), unsupported, attempts, err)
 				return
+			}
+			if unsupported != 0 {
+				t.Fatal("successful refresh bypassed engine admission")
 			}
 			if len(dumps) != 1 || len(dumps[0].Files) != len(tables) {
 				t.Fatal("successful corpus refresh omitted objects")
