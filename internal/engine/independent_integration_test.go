@@ -1674,6 +1674,11 @@ func TestNativeCatalogCluster(t *testing.T) {
 		"m/schema/view_events.sql": file(env.SQL("CREATE VIEW IF NOT EXISTS view_events@on AS SELECT id FROM events")),
 		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
 	}
+	// A literal cluster name and local table must survive generation and
+	// restore without treating the cluster name as an arbitrary resource.
+	if !env.IsReplicated() {
+		fsys["m/schema/dist_events.sql"] = file(env.SQL("CREATE TABLE IF NOT EXISTS dist_events@on AS events ENGINE = Distributed('"+env.Cluster+"', currentDatabase(), events, id)"))
+	}
 	newEngine := func(model fstest.MapFS) *Engine {
 		t.Helper()
 		e, err := New(chtest.Database(t, env), model,
@@ -1707,8 +1712,15 @@ func TestNativeCatalogCluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(dumps) != 1 || len(dumps[0].Files) != 3 || dumps[0].Lock.Migration != 20260102000000 {
+	wantObjects := 3
+	if !env.IsReplicated() {
+		wantObjects++
+	}
+	if len(dumps) != 1 || len(dumps[0].Files) != wantObjects || dumps[0].Lock.Migration != 20260102000000 {
 		t.Fatal("native cluster candidate lost objects or migration boundary")
+	}
+	if !env.IsReplicated() && dumps[0].Lock.Objects["dist_events"].After["events"] != "engine" {
+		t.Fatal("Distributed target missing from lock")
 	}
 	for _, f := range dumps[0].Files {
 		if f.Object != "events" {

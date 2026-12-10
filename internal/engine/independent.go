@@ -10,6 +10,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -128,7 +129,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 			return nil, nil, fmt.Errorf("independent schema: unsupported source object %s", table.Name)
 		}
 	}
-	if err := src.validateCatalogObjects(facts.graph, facts.tables, prior, false); err != nil {
+	if err := src.validateCatalogObjects(ctx, facts.graph, facts.tables, prior, false); err != nil {
 		return nil, nil, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(prior)) {
@@ -158,7 +159,8 @@ func (e *Engine) validateCatalogTopology() error {
 
 // validateCatalogObjects enforces the same supported object and creation-fact
 // contract regardless of whether the catalog comes from migrations or a live database.
-func (e *Engine) validateCatalogObjects(g *ddl.Graph, tables []ddl.Table, prior map[string]independentDefinition, native bool) error {
+func (e *Engine) validateCatalogObjects(ctx context.Context, g *ddl.Graph, tables []ddl.Table, prior map[string]independentDefinition, native bool) error {
+	var resolvedCluster string
 	for _, table := range tables {
 		if DefaultStateTables().Has(table.Name) {
 			continue
@@ -179,6 +181,29 @@ func (e *Engine) validateCatalogObjects(g *ddl.Graph, tables []ddl.Table, prior 
 		if e.opts.topology.IsCluster() && (!clusterCatalogEngine(table.Engine) || len(o.External)+len(o.Missing)+len(o.Refusals) != 0 ||
 			(table.Engine == "MaterializedView" && len(o.WritesInto()) != 1)) {
 			return fmt.Errorf("independent schema: %s: cluster requires supported storage and local dependencies", table.Name)
+		}
+		if table.Engine == "Distributed" {
+			// Only the configured, homogeneous cluster and a local storage
+			// target are covered by the cluster proof. Do not infer a remote
+			// cluster or database from a matching table name.
+			if !e.opts.topology.IsCluster() {
+				return fmt.Errorf("independent schema: %s: Distributed requires a configured cluster", table.Name)
+			}
+			if resolvedCluster == "" {
+				info, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
+				if err != nil {
+					return err
+				}
+				resolvedCluster = info.Cluster
+			}
+			deps := ddl.PortableOf(table.Name, table.Engine, o.Create, "").Dependencies
+			targets := o.WritesInto()
+			if len(deps) != 1 || deps[0].Kind != "cluster" || deps[0].Name != resolvedCluster ||
+				len(targets) != 1 || g.Objects[targets[0]] == nil ||
+				!strings.HasSuffix(g.Objects[targets[0]].Engine, "MergeTree") ||
+				!clusterCatalogEngine(g.Objects[targets[0]].Engine) {
+				return fmt.Errorf("independent schema: %s: Distributed requires the configured literal cluster and a local MergeTree target", table.Name)
+			}
 		}
 		if o.IsRMV() {
 			// The catalog loses EMPTY. Do not invent initial refresh semantics.
@@ -612,7 +637,10 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 		return fmt.Errorf("independent schema: %s: database-qualified dictionary query changed; explicitly update the model", f.Object)
 	}
 	found := ddl.PortableOf(f.Object, engine, content, dbVar)
-	if found.Unclassified || len(found.Dependencies) != 0 {
+	// A Distributed cluster reference was checked against the configured
+	// topology and the actual local target before catalog generation.
+	localDistributed := engine == "Distributed" && len(found.Dependencies) == 1 && found.Dependencies[0].Kind == "cluster"
+	if found.Unclassified || (len(found.Dependencies) != 0 && !localDistributed) {
 		return fmt.Errorf("independent schema: %s: unsupported resource", f.Object)
 	}
 	bindings := maps.Clone(old.bindings)

@@ -14,7 +14,7 @@ import (
 // dependencies checked separately by validateCatalogObjects.
 func clusterCatalogEngine(engine string) bool {
 	return strings.HasSuffix(engine, "MergeTree") && !strings.HasPrefix(engine, "Shared") ||
-		engine == "View" || engine == "MaterializedView"
+		engine == "View" || engine == "MaterializedView" || engine == "Distributed"
 }
 
 // independentClusterCatalog verifies one homogeneous cluster against

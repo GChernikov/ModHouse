@@ -1,2 +1,2 @@
-standalone-corpus
-prove-visible-view-arguments-separately-from-canonical-lock
+atomic-cluster
+local-distributed-configured-cluster-catalog-proof

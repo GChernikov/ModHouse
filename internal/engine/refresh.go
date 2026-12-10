@@ -110,7 +110,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 			return nil, fmt.Errorf("catalog refresh: %s: missing model object; remove or move its authored definition explicitly", name)
 		}
 	}
-	if err := head.validateCatalogObjects(g, g.Tables(), prior, true); err != nil {
+	if err := head.validateCatalogObjects(ctx, g, g.Tables(), prior, true); err != nil {
 		return nil, err
 	}
 	// The shared reconciler validates selected objects' masked values
