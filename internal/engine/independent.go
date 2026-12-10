@@ -161,7 +161,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		return nil, nil, err
 	}
 
-	if err := src.proveIndependent(ctx, p, dumps, facts, excluded); err != nil {
+	if err := src.proveCatalog(ctx, p, dumps, facts, excluded); err != nil {
 		return nil, nil, err
 	}
 	return dumps, values, nil
@@ -299,10 +299,10 @@ func (e *Engine) generateModuleDumps(ctx context.Context, p *Project, facts *dum
 	return dumps, nil
 }
 
-// proveIndependent installs the actual candidate once, compares the catalog
+// proveCatalog installs the actual candidate once, compares the catalog
 // and proves reverse order. Cluster-specific physical identity checks surround
 // the shared structural proof.
-func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump, facts *dumpFacts, excluded map[string]bool) error {
+func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, facts *dumpFacts, excluded map[string]bool) error {
 	snapshot, err := facts.canonicalSchema(ctx)
 	if err != nil {
 		return err
@@ -374,16 +374,20 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 	if err != nil {
 		return err
 	}
+	modules := make([]string, 0, len(dumps))
+	for _, d := range dumps {
+		modules = append(modules, d.Module)
+	}
 	source := &Engine{db: e.db, fsys: staged, opts: e.opts}
-	if err := source.CheckSchemaLock(ctx); err != nil {
-		return fmt.Errorf("independent schema: source lock: %w", err)
+	if err := source.CheckSchemaLock(ctx, Modules(modules...)); err != nil {
+		return fmt.Errorf("schema proof: source lock: %w", err)
 	}
 	if _, err := e.installStaged(ctx, staged, dumps, snapshot, before, func(target *Engine, plan *Plan, report *DiffReport) error {
-		if err := target.CheckSchemaLock(ctx); err != nil {
+		if err := proofDifference(p, dumps, report); err != nil {
 			return err
 		}
-		if !report.OK() || len(report.Unverified) != 0 {
-			return fmt.Errorf("independent schema: scratch catalog is not fully equivalent")
+		if err := target.CheckSchemaLock(ctx, Modules(modules...)); err != nil {
+			return fmt.Errorf("target lock: %w", err)
 		}
 		// Detect visible drift after restore. Quiescence remains
 		// a caller contract, not a transactional snapshot guarantee.
@@ -394,8 +398,7 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 		if !report.OK() || len(report.Unverified) != 0 {
 			return fmt.Errorf("independent schema: source changed during proof")
 		}
-		// This is the database of the actual final-lock installation,
-		// not the caller's source. Use the shared native order proof.
+		// Prove reverse order on the restored scratch database only.
 		if hosts != nil {
 			for _, checked := range []*Engine{e, target} {
 				got, err := checked.independentClusterCatalog(ctx, snapshot, checked == target)
@@ -465,7 +468,7 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 		}
 		return nil
 	}); err != nil {
-		return fmt.Errorf("independent schema: restore proof: %w", err)
+		return fmt.Errorf("schema proof: restore proof: %w", err)
 	}
 	return nil
 }

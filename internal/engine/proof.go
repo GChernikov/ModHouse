@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,21 +19,13 @@ import (
 
 var errProofMissingObject = errcode.New("unexpected", "proof: object missing")
 
-// proveWritten proves the dumps (docs/DESIGN.md, "Schema refresh"): the modules, with
-// their schema/ and schema.lock as the dumps write them, are installed into a second
-// scratch database, and every managed object there is compared with the object of
-// e's database (the history), including unrefreshed dependencies;
-// the lock entry of every object not kept verbatim, its placeholders expanded, is
-// compared with the history too. A file kept verbatim that does not reproduce the
-// history was edited without a migration (ProofError.Edited).
-func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump, facts *dumpFacts) (*Plan, error) {
-	k := facts.k
-	history, err := facts.canonicalSchema(ctx)
-	if err != nil {
-		return nil, err
+// proofDifference qualifies catalog differences for both generation sources.
+func proofDifference(p *Project, dumps []*Dump, diff *DiffReport) error {
+	if diff.OK() && len(diff.Unverified) == 0 {
+		return nil
 	}
 	rep := &ProofError{Edited: map[string]string{}}
-	objects := make(map[string]string) // object → module/object
+	objects := make(map[string]string)
 	for _, m := range p.Modules {
 		for name := range schemaObjects(m) {
 			objects[name] = m.Name + "/" + name
@@ -49,52 +40,11 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump, fa
 			}
 		}
 	}
-	if e.opts.scratch == nil {
-		return nil, ErrNoScratch
-	}
-	staged, err := writtenFS(e.fsys, p, dumps)
-	if err != nil {
-		return nil, err
-	}
-	plan, err := e.installStaged(ctx, staged, dumps, history, nil, func(_ *Engine, _ *Plan, diff *DiffReport) error {
-		rep.add(diff, objects)
-
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, d := range dumps {
-		// Preserve the diagnostic order by object name, independent of file paths.
-		files := slices.SortedFunc(slices.Values(d.Files), func(a, b DumpFile) int {
-			return cmp.Compare(a.Object, b.Object)
-		})
-		for _, f := range files {
-			if f.Verbatim {
-				continue
-			}
-			name := f.Object
-			obj := d.Module + "/" + name
-			entry, err := e.lockDDL(ctx, k, d.Lock.Objects[name].DDL)
-			if err != nil {
-				return nil, fmt.Errorf("schema.lock of %s: %w", obj, err)
-			}
-			live, ok := history[name]
-			if !ok {
-				return nil, fmt.Errorf("%w from the history database: schema.lock of %s", errProofMissingObject, obj)
-			}
-			if diff, err := compareDDL(ctx, k, obj+" (schema.lock)", live, entry); err != nil {
-				return nil, err
-			} else if diff != nil {
-				rep.Diffs = append(rep.Diffs, *diff)
-			}
-		}
-	}
+	rep.add(diff, objects)
 	if !rep.empty() {
-		return nil, rep
+		return rep
 	}
-
-	return plan, nil
+	return fmt.Errorf("scratch catalog is not fully equivalent: unverified objects %s", strings.Join(diff.Unverified, ", "))
 }
 
 // installStaged runs the actual lock-based plan and compares the installed

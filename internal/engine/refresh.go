@@ -118,11 +118,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	head.opts.vars = refreshValues{generated: values, original: head.opts.vars}
-	plan, err := head.proveWritten(ctx, p, out, facts)
-	if err != nil {
-		return nil, err
-	}
-	if err := head.proveOrder(ctx, plan, out); err != nil {
+	if err := head.proveCatalog(ctx, p, out, facts, nil); err != nil {
 		return nil, err
 	}
 	return out, nil

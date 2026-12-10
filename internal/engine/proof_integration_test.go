@@ -68,8 +68,8 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if _, ok := facts.canonical["t"]; !ok {
 			t.Fatal("dump must populate the shared canonical snapshot")
 		}
-		if _, err := head.proveWritten(ctx, p, []*Dump{d}, facts); err != nil {
-			t.Fatalf("the files of the history: %v", err)
+		if err := head.proveCatalog(ctx, p, []*Dump{d}, facts, nil); err != nil {
+			t.Fatalf("the candidate files: %v", err)
 		}
 
 		return head, p, d, facts
@@ -86,7 +86,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		t.Parallel()
 		head, p, d, facts := dump(t)
 		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "parts_to_throw_insert = ${N}", "parts_to_throw_insert = 400", 1))
-		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
+		err := head.proveCatalog(ctx, p, []*Dump{d}, facts, nil)
 		wantProof(t, err, "m/t")
 	})
 	t.Run("kept file", func(t *testing.T) {
@@ -96,7 +96,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		head, p, d, facts := dump(t)
 		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "parts_to_throw_insert = ${N}", "parts_to_throw_insert = 400", 1))
 		d.Files[0].Verbatim = true
-		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
+		err := head.proveCatalog(ctx, p, []*Dump{d}, facts, nil)
 		wantProof(t, err, "m/t")
 		if !strings.Contains(err.Error(), "m/schema/t.sql does not create what the migrations give: "+EditHint) {
 			t.Errorf("no hint: %v", err)
@@ -111,7 +111,11 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		}
 		lo.DDL = strings.Replace(lo.DDL, "parts_to_throw_insert = ${N}", "parts_to_throw_insert = 400", 1)
 		d.Lock.Objects["t"] = lo
-		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
-		wantProof(t, err, "m/t (schema.lock)")
+		err := head.proveCatalog(ctx, p, []*Dump{d}, facts, nil)
+		var lockErr *SchemaLockError
+		if !errors.As(err, &lockErr) || len(lockErr.Diffs) != 1 || lockErr.Diffs[0].Object != "m/t" ||
+			!strings.Contains(err.Error(), "source lock") {
+			t.Fatalf("expected source lock mismatch: %v", err)
+		}
 	})
 }
