@@ -390,9 +390,9 @@ func TestProofDropsFromExecutedPlan(t *testing.T) {
 	}
 }
 
-// Preflight and history see the same executed plan: skipped files and recorded
-// migrations are absent; source text is retained only for history.
-func TestPlanHistory(t *testing.T) {
+// Preflight sees the executable plan: skipped files and recorded migrations
+// are absent, and bootstrap tail objects precede deferred migrations.
+func TestPlanExecutableScripts(t *testing.T) {
 	p := &Plan{Modules: []*ModulePlan{
 		{Name: "a", Action: ActionBootstrap, hasSchema: true, Schema: []*FilePlan{
 			{Module: "a", Path: "a.sql", Source: "raw a", SQL: "expanded a"},
@@ -403,18 +403,6 @@ func TestPlanHistory(t *testing.T) {
 		}},
 		{Name: "b", Migrations: []*MigrationPlan{{Path: "b.sql", Step: StepExecute, Source: "raw b", SQL: "expanded b"}}},
 	}, Tail: &TailPlan{Objects: []*FilePlan{{Module: "a", Path: "tail.sql", Source: "raw tail", SQL: "expanded tail"}}}}
-	history := []sqlfile.Script{{Path: "base.sql"}}
-	p.appendHistory(&history)
-	want := []sqlfile.Script{
-		{Path: "base.sql"},
-		{Module: "a", Path: "a.sql", Raw: "raw a", Schema: true},
-		{Module: "b", Path: "b.sql", Raw: "raw b"},
-		{Module: "a", Path: "tail.sql", Raw: "raw tail", Schema: true},
-		{Module: "a", Path: "late.sql", Raw: "raw late"},
-	}
-	if !reflect.DeepEqual(history, want) {
-		t.Fatalf("history %+v, want %+v", history, want)
-	}
 	wantSQL := []script{
 		{"expanded a", sqlfile.Up},
 		{"expanded b", sqlfile.Up},
