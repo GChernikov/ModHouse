@@ -42,8 +42,8 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		return nil, nil, fmt.Errorf("independent schema: requires isolated standalone environment")
 	}
 	replicatedDB := e.opts.topology.Replicated
-	if replicatedDB && (!e.opts.topology.IsCluster() || e.opts.topology.StateEngine != "" || e.opts.dump.ReplicatedArgs != ddl.OmitReplicatedArgs) {
-		return nil, nil, fmt.Errorf("independent schema: Replicated database requires configured cluster, default state engine and omitted Keeper arguments")
+	if err := e.validateCatalogTopology(); err != nil {
+		return nil, nil, err
 	}
 	cluster := e.opts.topology.OnCluster()
 	if e.opts.topology.IsCluster() && len(exclude) != 0 {
@@ -145,6 +145,15 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		return nil, nil, err
 	}
 	return dumps, values, nil
+}
+
+// validateCatalogTopology checks the shared configuration contract before
+// either source preparation or a restore can execute DDL.
+func (e *Engine) validateCatalogTopology() error {
+	if e.opts.topology.Replicated && (!e.opts.topology.IsCluster() || e.opts.topology.StateEngine != "" || e.opts.dump.ReplicatedArgs != ddl.OmitReplicatedArgs) {
+		return fmt.Errorf("catalog schema: Replicated database requires configured cluster, default state engine and omitted Keeper arguments")
+	}
+	return nil
 }
 
 // validateCatalogObjects enforces the same supported object and creation-fact

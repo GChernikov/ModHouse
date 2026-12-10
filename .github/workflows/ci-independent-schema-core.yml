@@ -86,7 +86,7 @@ jobs:
               replicas=4
               port=29000
               http=28123
-              tests='^Test(IndependentSchemaReplicatedDatabaseFacts|IndependentSchemaReplicatedDatabase|IndependentSchemaDisjointDatabaseLogs|ReplicatedCycle|ReplicatedRefusals)$'
+              tests='^Test(IndependentSchemaReplicatedDatabaseFacts|IndependentSchemaReplicatedDatabase|IndependentSchemaDisjointDatabaseLogs|NativeCatalogCluster|ReplicatedCycle|ReplicatedRefusals)$'
               ;;
             *)
               echo "Unknown validation profile" >&2

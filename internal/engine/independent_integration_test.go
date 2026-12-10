@@ -1618,24 +1618,28 @@ func TestNativeCatalogPipeline(t *testing.T) {
 
 
 // TestNativeCatalogCluster exercises the public refresh pipeline with native
-// migrations and replicated state tables on a homogeneous Atomic cluster.
+// migrations and replicated state tables in both supported cluster modes.
 func TestNativeCatalogCluster(t *testing.T) {
 	env := chtest.LoadEnv(t)
-	if !env.IsCluster() || env.IsReplicated() {
-		t.Skip("Atomic cluster only")
+	if !env.IsCluster() && !env.IsReplicated() {
+		t.Skip("cluster topology only")
+	}
+	args, quorum := independentKeeperArgs, env.Replicas()
+	if env.IsReplicated() {
+		args, quorum = ddl.OmitReplicatedArgs, 2
 	}
 	ctx := t.Context()
 	file := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
 	fsys := fstest.MapFS{
-		"m/schema/events.sql": file(env.SQL("CREATE TABLE IF NOT EXISTS events@on (id UInt64) ENGINE = ReplicatedMergeTree("+independentKeeperArgs+") ORDER BY id")),
+		"m/schema/events.sql": file(env.SQL("CREATE TABLE IF NOT EXISTS events@on (id UInt64) ENGINE = @replicated(events) ORDER BY id")),
 		"m/schema/local.sql": file(env.SQL("CREATE TABLE IF NOT EXISTS local@on (id UInt64) ENGINE = MergeTree ORDER BY id")),
 		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
 	}
 	newEngine := func(model fstest.MapFS) *Engine {
 		t.Helper()
 		e, err := New(chtest.Database(t, env), model,
-			WithAppliedBy("test"), WithTopology(Topology{Cluster: "{cluster}", InsertQuorum: env.Replicas()}),
-			WithDump(DumpConfig{ReplicatedArgs: independentKeeperArgs}),
+			WithAppliedBy("test"), WithTopology(Topology{Cluster: "{cluster}", Replicated: env.IsReplicated(), InsertQuorum: quorum}),
+			WithDump(DumpConfig{ReplicatedArgs: args}),
 			WithScratch(func(context.Context) (*sql.DB, func() error, error) {
 				return chtest.Database(t, env), func() error { return nil }, nil
 			}))
@@ -1668,9 +1672,19 @@ func TestNativeCatalogCluster(t *testing.T) {
 		t.Fatal("native cluster candidate lost objects or migration boundary")
 	}
 	for _, f := range dumps[0].Files {
-		if f.Object == "events" && (!strings.Contains(string(f.Content), "note") ||
-			!strings.Contains(string(f.Content), independentKeeperArgs)) {
+		if f.Object != "events" {
+			continue
+		}
+		content := string(f.Content)
+		if !strings.Contains(content, "note") || !strings.Contains(content, "ReplicatedMergeTree") {
 			t.Fatal("replicated definition or migration result lost")
+		}
+		if env.IsReplicated() {
+			if strings.Contains(content, "ReplicatedMergeTree(") || strings.Contains(content, "ON CLUSTER") {
+				t.Fatal("Replicated database definition must omit explicit Keeper arguments and ON CLUSTER")
+			}
+		} else if !strings.Contains(content, independentKeeperArgs) {
+			t.Fatal("portable Keeper template lost")
 		}
 	}
 	// The source database must remain intact after reverse-order proof.

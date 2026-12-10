@@ -1,2 +1,2 @@
-atomic-cluster
-native-catalog-refresh-with-atomic-cluster-state-and-keeper-proof
+replicated-database
+native-refresh-replicated-database-with-shared-topology-proof

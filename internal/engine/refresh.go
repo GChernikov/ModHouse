@@ -26,8 +26,8 @@ import (
 // This research cutover deliberately refuses unsupported source topologies
 // and migration-only bindings rather than falling back to lexical reconstruction.
 func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump, error) {
-	if e.opts.topology.Replicated {
-		return nil, fmt.Errorf("catalog refresh: Replicated database source preparation is not yet supported")
+	if err := e.validateCatalogTopology(); err != nil {
+		return nil, err
 	}
 	if e.opts.topology.IsCluster() && e.opts.topology.StateEngine != "" {
 		return nil, fmt.Errorf("catalog refresh: default cluster state engine required")
@@ -65,6 +65,11 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		// the model has none. Check the macro layout before writing them.
 		if _, _, err := e.independentReplicationEnv(ctx, hosts); err != nil {
 			return nil, err
+		}
+		if e.opts.topology.Replicated {
+			if _, err := e.independentDatabaseIdentity(ctx, hosts); err != nil {
+				return nil, err
+			}
 		}
 	}
 	owners := make(map[string]string)
