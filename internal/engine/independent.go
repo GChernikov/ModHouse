@@ -28,7 +28,7 @@ type independentScope struct {
 // an isolated scratch factory and the source's variable values. It supports
 // migration-free modules, local MergeTree storage and Kafka tables, and ClickHouse-source
 // dictionaries with explicitly authored masked-password bindings. Local views
-// and TO materialized views are supported in local models, including refreshable
+// and materialized views are supported in local models, including refreshable
 // views with explicitly authored EMPTY. Kafka consumer and producer edges require the
 // caller's explicit isolated-stream proof contract. One known
 // creation-only setting can be retained from the model. It returns in-memory
@@ -170,9 +170,6 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 					return nil, nil, fmt.Errorf("independent schema: %s: refreshable views require explicit authored EMPTY and local TO target", table.Name)
 				}
 				o.Empty = true
-			}
-			if o.IsMV() && (len(o.WritesInto()) != 1 || len(o.FiresOn) != 1) {
-				return nil, nil, fmt.Errorf("independent schema: %s: materialized view requires one local source and explicit TO target", table.Name)
 			}
 		}
 	}
@@ -450,6 +447,13 @@ func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool
 			return fmt.Errorf("independent schema: %s: view proof requires a local model without external dependencies", table.Name)
 		}
 		if o.IsMV() || o.IsRMV() {
+			// A view may own its storage instead of writing to an explicit
+			// TO table. Check that storage with the same policy, not its
+			// shape or number of sources. The installer and graph prove
+			// the actual dependencies.
+			if len(o.WritesInto()) == 0 && !independentLocalStorage(sqlfile.ScanRefs(o.Create).Engine) {
+				return fmt.Errorf("independent schema: %s: unsupported implicit MV storage", table.Name)
+			}
 			for _, name := range o.WritesInto() {
 				dst := g.Objects[name]
 				if dst == nil || (!independentLocalStorage(dst.Engine) && dst.Engine != "Kafka") {
@@ -471,7 +475,7 @@ func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool
 			if ref.Kind == sqlfile.RefTo && o.IsMV() && streamWriters[ref.To] && slices.Contains(o.WritesInto(), ref.To) {
 				continue
 			}
-			if !o.IsMV() || ref.Kind != ddl.RefFiresOn || !slices.Equal(o.FiresOn, []string{ref.To}) {
+			if !o.IsMV() || ref.Kind != ddl.RefFiresOn || !slices.Equal(o.FiresOn, []string{ref.To}) || len(o.WritesInto()) != 1 {
 				return fmt.Errorf("independent schema: %s: Kafka only supported as direct MV consumer source", table.Name)
 			}
 			streamReaders[ref.To]++
