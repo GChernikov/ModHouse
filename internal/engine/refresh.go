@@ -722,6 +722,12 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 	if o.Create.Kind == sqlfile.MaterializedView && sqlfile.ScanRefs(o.Definition.Source(pv.scripts)).Empty {
 		dumped = sqlfile.WithEmpty(dumped)
 	}
+	return restoreCreationSettings(dumped, o.CreationSettings)
+}
+
+// restoreCreationSettings retains explicitly known creation-only settings
+// absent from the catalog. The caller decides which facts are authoritative.
+func restoreCreationSettings(dumped string, settings []sqlfile.Setting) string {
 	shown := make(map[string]bool)
 	if sts := sqlfile.Statements(dumped); len(sts) > 0 {
 		for _, s := range sqlfile.TableSettings(sts[0]) {
@@ -729,7 +735,7 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 		}
 	}
 	var add []sqlfile.Setting
-	for _, s := range o.CreationSettings {
+	for _, s := range settings {
 		if !shown[s.Name] {
 			add = append(add, s)
 		}
