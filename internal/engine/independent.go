@@ -112,9 +112,12 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	declared := make(map[string]string)
 	for _, m := range p.Modules {
 		for _, f := range m.Schema {
-			def, err := independentBindingDefinition(string(f.Content), dbVar, values, cluster)
+			var def independentDefinition
+			var err error
 			if scope.structuralOnly {
 				def, err = readIndependentDefinition(string(f.Content), dbVar, values, true, cluster)
+			} else {
+				def, err = independentBindingDefinition(string(f.Content), dbVar, values, cluster)
 			}
 			if err != nil {
 				return nil, nil, fmt.Errorf("independent schema: %s: %w", f.Path, err)
