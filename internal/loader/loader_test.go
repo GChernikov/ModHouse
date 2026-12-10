@@ -241,7 +241,7 @@ func TestLoadSchemaOnly(t *testing.T) {
 		"m/migrations/1_init.sql":       file("SELECT 1"),
 		"dependency/migrations/2_a.sql": file("SELECT 2"),
 	}
-	p, err := Load(fsys, Options{SchemaOnly: true})
+	p, err := Load(fsys, Options{SkipMigrations: true, SkipTests: true})
 	if err != nil {
 		t.Fatal(err)
 	}

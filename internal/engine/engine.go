@@ -76,7 +76,7 @@ func (e *Engine) Lint(_ context.Context, opts ...RunOption) (*ValidationReport, 
 // history, test layout or database-backed rules. A base ref is not needed:
 // these checks describe the current model, not a migration transition.
 func (e *Engine) LintSchema(_ context.Context, opts ...RunOption) (*ValidationReport, error) {
-	p, err := loader.Load(e.fsys, loader.Options{RootName: e.opts.rootName, SchemaOnly: true})
+	p, err := loader.Load(e.fsys, loader.Options{RootName: e.opts.rootName, SkipMigrations: true, SkipTests: true})
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func (e *Engine) RuleParams(name string) map[string]any { return maps.Clone(e.op
 // PublicObjects returns the objects of the public layers of the project (layers), with
 // their module, by the schema.lock files (rule public_contract).
 func (e *Engine) PublicObjects() (map[string]string, error) {
-	p, err := e.Load()
+	p, err := loader.Load(e.fsys, loader.Options{RootName: e.opts.rootName, SkipMigrations: true, SkipTests: true})
 	if err != nil {
 		return nil, err
 	}

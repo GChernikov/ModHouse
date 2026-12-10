@@ -74,7 +74,9 @@ func (e *Engine) beginScoped(ctx context.Context, opts []RunOption, validate val
 		return nil, ErrNoDatabase
 	}
 	ro := newRunOptions(opts)
-	p, err := loader.Load(e.fsys, loader.Options{RootName: e.opts.rootName, SchemaOnly: scope == catalogProject})
+	p, err := loader.Load(e.fsys, loader.Options{
+		RootName: e.opts.rootName, SkipMigrations: scope == catalogProject, SkipTests: scope == catalogProject,
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -39,9 +39,10 @@ type Options struct {
 	// RootName is the module name for a single-module project without a name in
 	// module.yaml (the fs.FS root has no name of its own). Default "main".
 	RootName string
-	// SchemaOnly loads module metadata, schema files and locks, without
-	// migration or test contents. Module discovery remains unchanged.
-	SchemaOnly bool
+	// SkipMigrations leaves native migration files unread.
+	SkipMigrations bool
+	// SkipTests leaves test metadata unread. Module discovery is unchanged.
+	SkipTests bool
 }
 
 // Load reads the project at the root of fsys.
@@ -115,10 +116,12 @@ func loadModule(fsys fs.FS, dir, defaultName string, opts Options) (*project.Mod
 	if err := readSchema(fsys, m); err != nil {
 		return nil, err
 	}
-	if !opts.SchemaOnly {
+	if !opts.SkipMigrations {
 		if err := readMigrations(fsys, m); err != nil {
 			return nil, err
 		}
+	}
+	if !opts.SkipTests {
 		if err := readTests(fsys, m); err != nil {
 			return nil, err
 		}

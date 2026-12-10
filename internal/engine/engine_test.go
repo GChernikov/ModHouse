@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"reflect"
 	"slices"
@@ -371,5 +372,49 @@ func TestLintSchema(t *testing.T) {
 	}
 	if !reflect.DeepEqual(model, without) {
 		t.Fatalf("schema lint depends on migration files: %v versus %v", model, without)
+	}
+}
+
+// unreadableMigrationFS simulates an external migration file which cannot be
+// opened. The inventory and public model must never attempt to read it.
+type unreadableMigrationFS struct {
+	fs.FS
+}
+
+func (f unreadableMigrationFS) Open(name string) (fs.File, error) {
+	if name == "m/migrations/1_external.sql" {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+
+	return f.FS.Open(name)
+}
+
+func TestInventoryWithoutMigrationFiles(t *testing.T) {
+	t.Parallel()
+	fsys := fstest.MapFS{
+		"m/schema/t.sql":                     file("CREATE TABLE t (id UInt64) ENGINE = Memory"),
+		"m/migrations/1_external.sql":        file("SELECT 1"),
+		"m/tests/contracts/client/query.sql": file("SELECT id FROM t"),
+	}
+	eng, err := engine.New(nil, unreadableMigrationFS{FS: fsys})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Load(); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("native load must read migrations: %v", err)
+	}
+	inv, err := eng.Inventory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inv.Modules) != 1 || inv.Owners["t"] != "m" {
+		t.Fatalf("wrong inventory: %+v", inv)
+	}
+	m := inv.Modules[0]
+	if len(m.Consumers) != 1 || m.Consumers[0].Name != "client" {
+		t.Fatalf("consumer metadata lost: %+v", m.Consumers)
+	}
+	if _, err := eng.PublicObjects(); err != nil {
+		t.Fatal(err)
 	}
 }
