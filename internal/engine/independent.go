@@ -36,6 +36,7 @@ type independentScope struct {
 // Exact exclusions are allowed only for isolated, undeclared MergeTree tables.
 // Cluster mode supports homogeneous Atomic MergeTree and explicitly templated
 // ReplicatedMergeTree schemas with one replication group per configured shard.
+// Replicated databases use server defaults and strict all-host DDL-log proof.
 // Unsupported object kinds, engines, credentials and scopes are refused.
 func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope independentScope) ([]*Dump, Vars, error) {
 	owners, exclude := scope.owners, scope.exclude
@@ -45,11 +46,12 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	if e.opts.scratch == nil {
 		return nil, nil, ErrNoScratch
 	}
-	if e.opts.topology.Replicated {
-		return nil, nil, fmt.Errorf("independent schema: Replicated database topology not supported yet")
+	replicatedDB := e.opts.topology.Replicated
+	if replicatedDB && (!e.opts.topology.IsCluster() || e.opts.topology.StateEngine != "" || e.opts.dump.ReplicatedArgs != ddl.OmitReplicatedArgs) {
+		return nil, nil, fmt.Errorf("independent schema: Replicated database requires configured cluster, default state engine and omitted Keeper arguments")
 	}
 	cluster := e.opts.topology.OnCluster()
-	if cluster != "" && (len(exclude) != 0 || scope.isolatedStreams) {
+	if e.opts.topology.IsCluster() && (len(exclude) != 0 || scope.isolatedStreams) {
 		return nil, nil, fmt.Errorf("independent schema: cluster exclusions and streams not supported yet")
 	}
 	p, err := e.Load()
@@ -70,8 +72,12 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	if err := e.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = currentDatabase()").Scan(&databaseEngine); err != nil {
 		return nil, nil, fmt.Errorf("independent schema: read database engine: %w", err)
 	}
-	if databaseEngine != "Atomic" {
-		return nil, nil, fmt.Errorf("independent schema: Atomic database required")
+	wantEngine := "Atomic"
+	if replicatedDB {
+		wantEngine = "Replicated"
+	}
+	if databaseEngine != wantEngine {
+		return nil, nil, fmt.Errorf("independent schema: %s database required", wantEngine)
 	}
 	values := make(Vars, len(vars))
 	maps.Copy(values, vars)
@@ -145,10 +151,10 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 			return nil, nil, fmt.Errorf("independent schema: unsupported source object %s", table.Name)
 		}
 		o := facts.graph.Objects[table.Name]
-		if table.Engine == "ReplicatedMergeTree" && (cluster == "" || e.opts.dump.ReplicatedArgs != independentKeeperArgs) {
+		if table.Engine == "ReplicatedMergeTree" && !replicatedDB && (cluster == "" || e.opts.dump.ReplicatedArgs != independentKeeperArgs) {
 			return nil, nil, fmt.Errorf("independent schema: %s: explicit safe Keeper template and cluster required", table.Name)
 		}
-		if cluster != "" && ((table.Engine != "MergeTree" && table.Engine != "ReplicatedMergeTree") || len(o.Refs)+len(o.External)+len(o.Missing)+len(o.Refusals) != 0) {
+		if e.opts.topology.IsCluster() && ((table.Engine != "MergeTree" && table.Engine != "ReplicatedMergeTree") || len(o.Refs)+len(o.External)+len(o.Missing)+len(o.Refusals) != 0) {
 			return nil, nil, fmt.Errorf("independent schema: %s: cluster slice supports only independent MergeTree or ReplicatedMergeTree tables", table.Name)
 		}
 		switch table.Engine {
@@ -198,7 +204,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 			}
 			seen[f.Object] = true
 		}
-		if err := independentReconcileDump(d, facts, prior, &allocator, values, dbVar); err != nil {
+		if err := independentReconcileDump(d, facts, prior, &allocator, values, dbVar, replicatedDB); err != nil {
 			return nil, nil, err
 		}
 		dumps = append(dumps, d)
@@ -229,11 +235,19 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 	}
 	var hosts map[string]bool
 	var sourceGroups map[independentKeeperGroup]independentKeeperIdentity
+	var sourceLog independentDatabaseLog
+	var scratchLog independentDatabaseLog
 	var before func(*Engine) error
 	if e.opts.topology.IsCluster() {
 		hosts, err = e.independentClusterCatalog(ctx, snapshot, false)
 		if err != nil {
 			return fmt.Errorf("independent schema: source cluster: %w", err)
+		}
+		if e.opts.topology.Replicated {
+			sourceLog, err = e.independentDatabaseIdentity(ctx, hosts)
+			if err != nil {
+				return err
+			}
 		}
 		var sourceDB string
 		var sourceMacros map[string]independentReplicaMacro
@@ -254,6 +268,15 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 			}
 			if err := sameIndependentHosts(hosts, got); err != nil {
 				return err
+			}
+			if e.opts.topology.Replicated {
+				scratchLog, err = target.independentDatabaseIdentity(ctx, got)
+				if err != nil {
+					return err
+				}
+				if err := independentDisjointDatabaseLogs(sourceLog, scratchLog); err != nil {
+					return err
+				}
 			}
 			if len(replicated) != 0 {
 				db, macros, err := target.independentReplicationEnv(ctx, got)
@@ -353,6 +376,18 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 					return err
 				}
 			}
+			if e.opts.topology.Replicated {
+				current, err := target.independentDatabaseIdentity(ctx, hosts)
+				if err != nil {
+					return err
+				}
+				if current.path != scratchLog.path {
+					return fmt.Errorf("independent replicated database: scratch DDL identity changed")
+				}
+				if err := independentDisjointDatabaseLogs(sourceLog, current); err != nil {
+					return err
+				}
+			}
 			if err := target.proveOrder(ctx, plan, dumps); err != nil {
 				return err
 			}
@@ -361,7 +396,25 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 				if err != nil {
 					return err
 				}
-				return sameIndependentHosts(hosts, got)
+				if err := sameIndependentHosts(hosts, got); err != nil {
+					return err
+				}
+				if e.opts.topology.Replicated {
+					current, err := e.independentDatabaseIdentity(ctx, hosts)
+					if err != nil {
+						return err
+					}
+					if current != sourceLog {
+						return fmt.Errorf("independent replicated database: source DDL log changed during proof")
+					}
+					final, err := target.independentDatabaseIdentity(ctx, hosts)
+					if err != nil {
+						return err
+					}
+					if final.path != scratchLog.path {
+						return fmt.Errorf("independent replicated database: scratch DDL identity changed")
+					}
+				}
 			}
 			return nil
 		}); err != nil {
@@ -502,7 +555,7 @@ func independentDiff(ctx context.Context, source, target *Engine, excluded map[s
 
 // independentReconcileDump applies model-owned bindings and creation facts to
 // one staged module. Allocation state is shared by the whole project.
-func independentReconcileDump(d *Dump, facts *dumpFacts, prior map[string]independentDefinition, allocator *PortableDump, values Vars, dbVar string) error {
+func independentReconcileDump(d *Dump, facts *dumpFacts, prior map[string]independentDefinition, allocator *PortableDump, values Vars, dbVar string, replicatedDB bool) error {
 	for i, f := range d.Files {
 		content := string(f.Content)
 		entry := d.Lock.Objects[f.Object]
@@ -598,7 +651,7 @@ func independentReconcileDump(d *Dump, facts *dumpFacts, prior map[string]indepe
 			return fmt.Errorf("independent schema: %s: unsupported masked lock field", f.Object)
 		}
 		if engine == "ReplicatedMergeTree" {
-			if err := independentKeeperFile(content); err != nil {
+			if err := independentKeeperFile(content, replicatedDB); err != nil {
 				return fmt.Errorf("independent schema: %s: %w", f.Object, err)
 			}
 		}
@@ -712,7 +765,7 @@ func independentBindingDefinition(src, dbVar string, values Vars, cluster ...str
 		}
 	}
 	if engine == "ReplicatedMergeTree" {
-		if err := independentKeeperFile(src); err != nil {
+		if err := independentKeeperFile(src, !c.OnCluster); err != nil {
 			return independentDefinition{}, err
 		}
 	}
