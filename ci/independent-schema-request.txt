@@ -1,2 +1,2 @@
 standalone-corpus
-native-refresh-declared-dictionary-credential
+validate-generated-database-reference-locations-not-entire-ddl

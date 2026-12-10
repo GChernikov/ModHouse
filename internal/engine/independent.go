@@ -623,7 +623,7 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 		return fmt.Errorf("independent schema: %s: missing address %s", f.Object, bindErr.Address)
 	}
 	content = string(f.Content)
-	if old.generatedDBDDL != "" && old.generatedDBDDL != content {
+	if old.generatedDBDDL != "" && !generatedDatabaseBindings(old.generatedDBDDL, dbVar, f.Object, facts.k.Objects) {
 		return fmt.Errorf("independent schema: %s: generated database binding not reproduced; explicitly update the model", f.Object)
 	}
 	if hiddenLiteral(content) {
@@ -699,7 +699,7 @@ func independentOwners(p *Project, facts *dumpFacts, declared, explicit map[stri
 type independentDefinition struct {
 	name, engine     string
 	query            string // prior database-qualified QUERY, if any
-	generatedDBDDL   string // prior definition requiring exact server-derived regeneration
+	generatedDBDDL   string // prior definition with database references outside explicit binding addresses
 	bindings         map[string]string
 	refreshDefined   bool
 	refreshEmpty     bool
@@ -805,8 +805,8 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 		if !found && allowGeneratedDB && dbVar != "" && ph.Name == dbVar {
 			// The dump can emit its database variable in positions that
 			// are not author-owned binding addresses. Never transfer it
-			// by value or invent an address: require the regenerated
-			// definition itself to contain precisely the same SQL.
+			// by value or invent an address: validate its original location
+			// using the same database rewrite as catalog export.
 			d.generatedDBDDL = src
 			found = true
 		}
@@ -818,6 +818,51 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 		return independentDefinition{}, fmt.Errorf("masked definition is outside this slice")
 	}
 	return d, nil
+}
+
+// generatedDatabaseBindings validates the location of every generated database
+// placeholder using the export transform itself, not by comparing the old and
+// new definition. The sentinel cannot collide with an existing literal. Only
+// placeholders outside explicit binding addresses participate: those addresses
+// have their own reconciliation and restore proof.
+func generatedDatabaseBindings(src, dbVar, name string, objects map[string]bool) bool {
+	if dbVar == "" {
+		return false
+	}
+	sts := sqlfile.Statements(src)
+	if len(sts) != 1 {
+		return false
+	}
+	places := sqlfile.DefinitionPlaces(sts[0])
+	marker := "modhouse_database_binding_probe"
+	for strings.Contains(src, marker) || objects[marker] {
+		marker += "_"
+	}
+	count := 0
+	for _, ph := range slices.Backward(envsub.ScanAt(src)) {
+		if ph.Name != dbVar {
+			continue
+		}
+		inPlace := false
+		for _, place := range places {
+			if ph.Off >= place.Off && ph.Off < place.End {
+				inPlace = true
+				break
+			}
+		}
+		if !inPlace {
+			src = src[:ph.Off] + marker + src[ph.Off+len(ph.Text()):]
+			count++
+		}
+	}
+	transformed := ddl.Transform(src, ddl.TransformOptions{DB: marker, DatabaseVar: dbVar, Name: name, Objects: objects})
+	reproduced := 0
+	for _, ph := range envsub.Scan(transformed) {
+		if ph.Name == dbVar {
+			reproduced++
+		}
+	}
+	return count > 0 && reproduced == count && !strings.Contains(transformed, marker)
 }
 
 // independentDictionaryQuery returns the quoted QUERY token for the narrow

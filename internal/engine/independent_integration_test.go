@@ -1437,6 +1437,8 @@ func TestIndependentSchemaGeneratedDatabaseBinding(t *testing.T) {
 	for _, q := range []string{
 		"CREATE TABLE events_data (id UInt64) ENGINE = MergeTree ORDER BY id",
 		"CREATE TABLE all_events AS events_data ENGINE = Merge('"+db+"', '^events_data$')",
+		"CREATE VIEW pv AS SELECT id FROM events_data WHERE id < {n:UInt64}",
+		"CREATE VIEW c AS SELECT id FROM "+db+".pv(n = 10)",
 	} {
 		if _, err := a.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
@@ -1485,8 +1487,22 @@ func TestIndependentSchemaGeneratedDatabaseBinding(t *testing.T) {
 			t.Fatalf("generated database parameter file changed: %s", f.Path)
 		}
 	}
+	// The previous database reference is valid even when the visible
+	// definition changes. The new argument must come from the catalog.
+	if _, err := a.ExecContext(ctx, "CREATE OR REPLACE VIEW c AS SELECT id FROM "+db+".pv(n = 20)"); err != nil {
+		t.Fatal(err)
+	}
+	changed, _, err := newEngine(staged).independentSchemas(ctx, vars, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range changed[0].Files {
+		if f.Object == "c" && (!strings.Contains(string(f.Content), "${CH_DB}") || !strings.Contains(string(f.Content), "n = 20")) {
+			t.Fatal("changed view lost database binding or new argument")
+		}
+	}
 	// A manually authored structural placeholder is not a generated
-	// database qualifier. Exact regeneration must refuse it before restore.
+	// database qualifier. Location validation must refuse it before restore.
 	bad := maps.Clone(staged)
 	bad["m/schema/events_data.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE events_data (`${CH_DB}` UInt64) ENGINE = MergeTree ORDER BY tuple()")}
 	before := attempts
