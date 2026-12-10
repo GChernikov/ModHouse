@@ -107,7 +107,7 @@ func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump, 
 	if err != nil {
 		return nil, err
 	}
-	return e.installStaged(ctx, fsys, dumps, func(proof *Engine, _ *Plan) error {
+	return e.installStaged(ctx, fsys, dumps, nil, func(proof *Engine, _ *Plan) error {
 		return fn(proof.db)
 	})
 }
@@ -115,7 +115,7 @@ func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump, 
 // installStaged runs the actual lock-based plan and permits verification of
 // that exact plan and its database before scratch cleanup. The caller stages
 // the project once; neither this helper nor its callback publishes files.
-func (e *Engine) installStaged(ctx context.Context, fsys fs.FS, dumps []*Dump, fn func(*Engine, *Plan) error) (*Plan, error) {
+func (e *Engine) installStaged(ctx context.Context, fsys fs.FS, dumps []*Dump, before func(*Engine) error, fn func(*Engine, *Plan) error) (*Plan, error) {
 	if e.opts.scratch == nil {
 		return nil, ErrNoScratch
 	}
@@ -138,6 +138,11 @@ func (e *Engine) installStaged(ctx context.Context, fsys fs.FS, dumps []*Dump, f
 	proof, err = proof.ForScratch(ctx)
 	if err != nil {
 		return nil, errors.Join(err, drop())
+	}
+	if before != nil {
+		if err := before(proof); err != nil {
+			return nil, errors.Join(err, drop())
+		}
 	}
 	if err := proof.checkHistorySettings(ctx); err != nil {
 		return nil, errors.Join(err, drop())
