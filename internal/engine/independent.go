@@ -177,10 +177,14 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	// Kafka identifier values are unchanged by the server-to-file transform.
 	var identifiers []ddl.PortablePlace
 	for _, table := range facts.tables {
-		if _, exists := prior[table.Name]; exists || table.Engine != "Kafka" {
-			continue
+		places := ddl.ParameterizationOf(table.Name, table.Engine, facts.graph.Objects[table.Name].Create, dbVar).Places
+		if old, exists := prior[table.Name]; exists {
+			for _, place := range places {
+				allocator.remember(table.Engine, place, old.bindings[place.Address], values)
+			}
+		} else if table.Engine == "Kafka" {
+			identifiers = append(identifiers, places...)
 		}
-		identifiers = append(identifiers, ddl.ParameterizationOf(table.Name, table.Engine, facts.graph.Objects[table.Name].Create, dbVar).Places...)
 	}
 	allocator.planPrefixes("Kafka", identifiers)
 	dumps := make([]*Dump, 0, len(p.Modules))

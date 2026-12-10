@@ -1,2 +1,2 @@
 standalone-corpus
-identifier-prefix-planning
+reuse-authored-resource-bindings

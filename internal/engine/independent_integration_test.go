@@ -96,8 +96,8 @@ func TestIndependentSchemaVerticalSlice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next["KAFKA_BROKERS_2"] != "kafka:9092" {
-		t.Fatal("new object did not receive an independent collision-safe name")
+	if next["KAFKA_BROKERS"] != "kafka:9092" {
+		t.Fatal("new object did not reuse broker binding")
 	}
 	for _, f := range updated.Files {
 		s := string(f.Content)
@@ -111,8 +111,8 @@ func TestIndependentSchemaVerticalSlice(t *testing.T) {
 				t.Fatal("old bindings lost")
 			}
 		case "queue-a":
-			if !strings.Contains(s, "${KAFKA_BROKERS_2}") || strings.Contains(s, "${TOPIC_PREFIX}") {
-				t.Fatal("new object inherited an unrelated binding")
+			if !strings.Contains(s, "${KAFKA_BROKERS}") || !strings.Contains(s, "${TOPIC_PREFIX}") {
+				t.Fatal("new object did not reuse compatible bindings")
 			}
 		}
 	}
@@ -690,9 +690,9 @@ func TestIndependentSchemaModuleBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(dumps) != 2 || len(dumps[0].Files) != 1 || len(dumps[1].Files) != 1 ||
-		!strings.Contains(string(dumps[0].Files[0].Content), "${KAFKA_BROKERS_2}") ||
+		!strings.Contains(string(dumps[0].Files[0].Content), "${KAFKA_BROKERS}") ||
 		!strings.Contains(string(dumps[1].Files[0].Content), "${KAFKA_BROKERS}") ||
-		next["KAFKA_BROKERS_2"] != "kafka:9092" || len(vars) != 1 {
+		next["KAFKA_BROKERS"] != "kafka:9092" || len(vars) != 1 {
 		t.Fatal("cross-module name reservation or input isolation failed")
 	}
 	// A late failure in the second module must never yield the already staged

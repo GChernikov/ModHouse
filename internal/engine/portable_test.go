@@ -102,3 +102,25 @@ func TestGroupedPrefixes(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupedReuse(t *testing.T) {
+	a := groupedAllocator{names: &PortableDump{used: map[string]bool{"CUSTOM": true, "PFX": true, "OTHER": true}}}
+	place := ddl.PortablePlace{Role: "TOPIC", Value: "prod.orders"}
+	values := Vars{"CUSTOM": "prod.orders", "PFX": "prod.", "OTHER": "prod."}
+	a.remember("Kafka", place, "'${CUSTOM}'", values)
+	a.remember("Kafka", place, "'${PFX}orders'", values)
+	v, expression := a.binding("Kafka", "q", place)
+	if v.Name != "CUSTOM" || expression != "'${CUSTOM}'" {
+		t.Fatal("exact authored binding not preferred")
+	}
+	place.Value = "prod.payments"
+	v, expression = a.binding("Kafka", "q", place)
+	if v.Name != "PFX" || expression != "'${PFX}payments'" {
+		t.Fatal("authored prefix not reused")
+	}
+	a.remember("Kafka", place, "'${OTHER}payments'", values)
+	v, _ = a.binding("Kafka", "q", place)
+	if v.Name == "PFX" || v.Name == "OTHER" {
+		t.Fatal("ambiguous prefixes reused")
+	}
+}

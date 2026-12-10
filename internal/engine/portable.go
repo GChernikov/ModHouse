@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/envsub"
 )
 
 // PortableDump is what a portable dump (Portable) wrote and found (docs/spec/CLI.md,
@@ -109,6 +110,84 @@ type groupedAllocator struct {
 	names *PortableDump
 	groups map[parameterKey]string
 	prefixes map[parameterKey]string
+	prior map[parameterKey]map[string]bool
+}
+
+// remember indexes only simple authored bindings whose current expansion
+// matches the source. A name alone or an unused variable is not evidence.
+func (a *groupedAllocator) remember(scope string, place ddl.PortablePlace, expression string, values Vars) {
+	if place.Required {
+		return
+	}
+	ph := envsub.Scan(expression)
+	if len(ph) != 1 || !ph[0].Valid {
+		return
+	}
+	name := ph[0].Name
+	value, ok := values[name]
+	if !ok || value == "" {
+		return
+	}
+	key := parameterKey{scope: scope, role: place.Role, value: value}
+	start := "'"+ph[0].Text()
+	if expression == start+"'" && place.Value == value {
+		// whole-value binding
+	} else if scope == "Kafka" && (place.Role == "TOPIC" || place.Role == "GROUP") &&
+		strings.HasPrefix(expression, start) && strings.HasSuffix(expression, "'") {
+		suffix := strings.TrimSuffix(strings.TrimPrefix(expression, start), "'")
+		if !identifier(value) || !identifier(suffix) || !strings.ContainsAny(value[len(value)-1:], "._-") || value+suffix != place.Value {
+			return
+		}
+		key.role += "_PREFIX"
+	} else {
+		return
+	}
+	if a.prior == nil {
+		a.prior = make(map[parameterKey]map[string]bool)
+	}
+	if a.prior[key] == nil {
+		a.prior[key] = make(map[string]bool)
+	}
+	a.prior[key][name] = true
+}
+
+func identifier(value string) bool {
+	return value != "" && strings.Trim(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == ""
+}
+
+// reuse prefers an exact whole-value match. Ambiguous authored names or
+// overlapping prefix candidates are not resolved by guessing.
+func (a *groupedAllocator) reuse(scope, object string, place ddl.PortablePlace) (Variable, string, bool) {
+	if place.Required {
+		return Variable{}, "", false
+	}
+	key := parameterKey{scope: scope, role: place.Role, value: place.Value}
+	names := a.prior[key]
+	if len(names) > 1 {
+		return Variable{}, "", false
+	}
+	for name := range names {
+		v := Variable{Name: name, Object: object, Place: place.Address, Value: place.Value}
+		return v, v.expression(), true
+	}
+	if !identifier(place.Value) || scope != "Kafka" || (place.Role != "TOPIC" && place.Role != "GROUP") {
+		return Variable{}, "", false
+	}
+	var v Variable
+	var expression string
+	for k, names := range a.prior {
+		if k.scope != scope || k.role != place.Role+"_PREFIX" || !strings.HasPrefix(place.Value, k.value) || place.Value == k.value {
+			continue
+		}
+		for name := range names {
+			if v.Name != "" {
+				return Variable{}, "", false
+			}
+			v = Variable{Name: name, Object: object, Place: place.Address, Value: k.value}
+			expression = "'${"+name+"}"+strings.TrimPrefix(place.Value, k.value)+"'"
+		}
+	}
+	return v, expression, v.Name != ""
 }
 
 // planPrefixes examines only new, visible identifiers. A prefix is eligible
@@ -133,7 +212,7 @@ func (a *groupedAllocator) planPrefixes(scope string, places []ddl.PortablePlace
 		prefix := ""
 		first := true
 		for value := range values {
-			if value == "" || strings.Trim(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != "" {
+			if !identifier(value) {
 				prefix = ""
 				break
 			}
@@ -167,6 +246,9 @@ func (a *groupedAllocator) planPrefixes(scope string, places []ddl.PortablePlace
 // binding returns the variable and its SQL expression. Prefixes use the same
 // whole-value allocator; the fixed suffix belongs to the expression, not Vars.
 func (a *groupedAllocator) binding(scope, object string, place ddl.PortablePlace) (Variable, string) {
+	if v, expression, ok := a.reuse(scope, object, place); ok {
+		return v, expression
+	}
 	suffix := ""
 	if prefix := a.prefixes[parameterKey{scope: scope, role: place.Role, value: place.Value}]; prefix != "" && !place.Required {
 		suffix = strings.TrimPrefix(place.Value, prefix)
