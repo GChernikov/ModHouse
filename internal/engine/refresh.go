@@ -60,24 +60,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err := e.checkModeled(p, base, modules, installedNames); err != nil {
 		return nil, err
 	}
-	if err := e.checkHistorySettings(ctx); err != nil {
+	if err := e.refreshPreflight(ctx); err != nil {
 		return nil, err
-	}
-	if e.opts.topology.IsCluster() {
-		hosts, err := e.independentClusterCatalog(ctx, nil, false)
-		if err != nil {
-			return nil, fmt.Errorf("catalog refresh: source preflight: %w", err)
-		}
-		// Native installation creates replicated state tables even when
-		// the model has none. Check the macro layout before writing them.
-		if _, _, err := e.independentReplicationEnv(ctx, hosts); err != nil {
-			return nil, err
-		}
-		if e.opts.topology.Replicated {
-			if _, err := e.independentDatabaseIdentity(ctx, hosts); err != nil {
-				return nil, err
-			}
-		}
 	}
 	owners := make(map[string]string)
 	head, err := e.installScratch(ctx, BaseFS(ro.base), Modules(modules...), Owners(owners), oneByOne(), checkSource())
@@ -85,17 +69,17 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	values := make(Vars)
-	for _, f := range schemaFilesOf(p, installed) {
-		for _, ph := range envsub.Scan(string(f.Content)) {
-			if head.opts.vars != nil {
+	if head.opts.vars != nil {
+		for _, f := range schemaFilesOf(p, installed) {
+			for _, ph := range envsub.Scan(string(f.Content)) {
 				if value, ok := head.opts.vars.LookupVar(ph.Name); ok {
 					values[ph.Name] = value
 				}
 			}
 		}
-	}
-	if name := head.opts.dump.DatabaseVar; name != "" {
-		values[name], _ = head.opts.vars.LookupVar(name)
+		if name := head.opts.dump.DatabaseVar; name != "" {
+			values[name], _ = head.opts.vars.LookupVar(name)
+		}
 	}
 	prior, _, err := readPriorModel(p, head.opts.dump.DatabaseVar, values, head.opts.topology.OnCluster(), installed)
 	if err != nil {
@@ -107,7 +91,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 	for name, old := range prior {
 		if g.Objects[name] == nil && (old.authored() || base == nil || schemaFilesOf(base, installed)[name] == nil) {
-			return nil, fmt.Errorf("%w: %s: missing model object; remove or move its authored definition explicitly", errCatalogRefresh, name)
+			return nil, fmt.Errorf("%w: %s: missing model object; remove or move its authored definition explicitly",
+				errCatalogRefresh, name)
 		}
 	}
 	if err := head.validateCatalogObjects(ctx, g, g.Tables(), prior, true); err != nil {
@@ -142,6 +127,32 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 		return nil, err
 	}
 	return out, nil
+}
+
+// refreshPreflight checks the native source before any scratch DDL.
+func (e *Engine) refreshPreflight(ctx context.Context) error {
+	if err := e.checkHistorySettings(ctx); err != nil {
+		return err
+	}
+	if !e.opts.topology.IsCluster() {
+		return nil
+	}
+	hosts, err := e.independentClusterCatalog(ctx, nil, false)
+	if err != nil {
+		return fmt.Errorf("catalog refresh: source preflight: %w", err)
+	}
+	// Native installation creates replicated state tables even when
+	// the model has none. Check the macro layout before writing them.
+	if _, _, err := e.independentReplicationEnv(ctx, hosts); err != nil {
+		return err
+	}
+	if e.opts.topology.Replicated {
+		if _, err := e.independentDatabaseIdentity(ctx, hosts); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // refreshValues retains the caller's variable source for dependency migrations
