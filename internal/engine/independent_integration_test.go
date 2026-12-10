@@ -1539,3 +1539,102 @@ func TestIndependentSchemaGroupedKafka(t *testing.T) {
 		t.Fatal("repeat changed grouped variables or lock")
 	}
 }
+
+// TestNativeCatalogPipeline exercises the replacement contract on actual native
+// migrations: no executed SQL trace enters the candidate generator. The legacy
+// refresh is used only to construct the initial, already locked fixture.
+func TestNativeCatalogPipeline(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("standalone migration source")
+	}
+	ctx := t.Context()
+	file := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+	const firstVersion = 20260101000000
+	const lastVersion = 20260102000000
+	base := fstest.MapFS{
+		"m/schema/events.sql": file("CREATE TABLE IF NOT EXISTS events (id UInt64) ENGINE = MergeTree ORDER BY id"),
+		"m/schema/queue.sql": file("CREATE TABLE IF NOT EXISTS queue (s String) ENGINE = Kafka SETTINGS kafka_broker_list = '${BROKERS}', kafka_topic_list = 'dev.events', kafka_group_name = 'g', kafka_format = 'JSONEachRow'"),
+		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
+	}
+	vars := Vars{"BROKERS": "kafka:9092"}
+	newEngine := func(fsys fstest.MapFS) *Engine {
+		t.Helper()
+		e, err := New(chtest.Database(t, env), fsys, WithAppliedBy("test"), WithVars(vars),
+			WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+				return chtest.Database(t, env), func() error { return nil }, nil
+			}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	initial := newEngine(base)
+	p, err := initial.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := initial.RefreshSchemas(ctx, Modules("m"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first[0].Lock.Migration != firstVersion {
+		t.Fatal("initial migration boundary missing")
+	}
+	locked, err := writtenFS(base, p, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	headFS := maps.Clone(locked)
+	headFS["m/migrations/20260102000000_change.sql"] = file("ALTER TABLE events ADD COLUMN note String;\n" +
+		"CREATE TABLE queue_new (s String) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = 'dev.new', kafka_group_name = 'g', kafka_format = 'JSONEachRow';")
+	e := newEngine(headFS)
+	p, err = e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners := make(map[string]string)
+	source, err := e.installScratch(ctx, nil, BaseFS(locked), Modules("m"), Owners(owners), oneByOne(), checkSource())
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := maps.Clone(vars)
+	prior, _, err := readPriorModel(p, "", values, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := source.dumpFacts(ctx, p, nil, owners)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dumps, err := source.generateCatalog(ctx, p, facts, prior, values, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dumps) != 1 || len(dumps[0].Files) != 3 || dumps[0].Lock.Migration != lastVersion {
+		t.Fatal("candidate lost native migration boundary or objects")
+	}
+	for _, f := range dumps[0].Files {
+		switch f.Object {
+		case "events":
+			if !strings.Contains(string(f.Content), "note") {
+				t.Fatal("migration result not reflected in catalog")
+			}
+		case "queue", "queue_new":
+			if !strings.Contains(string(f.Content), "${BROKERS}") {
+				t.Fatal("existing binding not preserved or reused")
+			}
+		}
+	}
+	if dumps[0].Portable == nil || len(dumps[0].Portable.Variables) == 0 {
+		t.Fatal("new variable metadata missing")
+	}
+	source.opts.vars = values
+	plan, err := source.proveWritten(ctx, p, dumps, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.proveOrder(ctx, plan, dumps); err != nil {
+		t.Fatal(err)
+	}
+}
