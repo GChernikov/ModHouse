@@ -74,7 +74,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		source := &Engine{db: head.db, fsys: staged, opts: head.opts}
-		if err := source.checkCatalogLock(ctx, Modules("m")); err != nil {
+		if err := source.CheckCatalogLock(ctx, Modules("m")); err != nil {
 			t.Fatalf("structural lock check: %v", err)
 		}
 		var stale *SchemaLockError

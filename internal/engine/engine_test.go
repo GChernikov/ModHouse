@@ -418,3 +418,27 @@ func TestInventoryWithoutMigrationFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The native lock boundary can be checked without creating a database.
+func TestCheckMigrationBoundary(t *testing.T) {
+	t.Parallel()
+	fsys := fstest.MapFS{
+		"a/module.yaml":        file("depends_on: [b]\n"),
+		"a/schema.lock":        file("version: 6\nobjects: {}\n"),
+		"a/migrations/1.sql":   file("SELECT 1"),
+		"b/schema.lock":        file("version: 6\nobjects: {}\n"),
+		"b/migrations/2_b.sql": file("SELECT 2"),
+	}
+	eng, err := engine.New(nil, fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.CheckMigrationBoundary(engine.Modules("a")); err != nil {
+		t.Fatalf("unselected dependency and invalid version must not be reported: %v", err)
+	}
+	var stale *engine.SchemaLockError
+	err = eng.CheckMigrationBoundary()
+	if !errors.As(err, &stale) || len(stale.Stale) != 1 || stale.Stale[0] != "b/b/migrations/2_b.sql" {
+		t.Fatalf("expected stale native lock for b: %v", err)
+	}
+}
