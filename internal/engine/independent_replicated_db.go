@@ -23,7 +23,7 @@ func (e *Engine) independentDatabaseIdentity(ctx context.Context, hosts map[stri
 		return independentDatabaseLog{}, err
 	}
 	var count, ready uint64
-	if err := e.db.QueryRowContext(ctx, "SELECT count(), countIf(is_active = 1 AND replication_lag = 0) FROM system.clusters WHERE cluster = ?", srv.Database).Scan(&count, &ready); err != nil {
+	if err := e.db.QueryRowContext(ctx, "SELECT count(), countIf(is_active = 1 AND replication_lag = 0) FROM system.clusters WHERE cluster = ? AND database_shard_name != '' AND database_replica_name != ''", srv.Database).Scan(&count, &ready); err != nil {
 		return independentDatabaseLog{}, err
 	}
 	if count != uint64(len(hosts)) || ready != count {
