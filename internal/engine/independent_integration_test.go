@@ -18,7 +18,7 @@ import (
 // Keep single-module fixtures focused while exercising the same project-wide
 // implementation. No second single-module production algorithm is needed.
 func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars, error) {
-	dumps, values, err := e.independentSchemas(ctx, vars, nil)
+	dumps, values, err := e.independentSchemas(ctx, vars, independentScope{})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -604,7 +604,7 @@ func TestIndependentSchemaModules(t *testing.T) {
 		return e
 	}
 	e := newEngine(fsys)
-	dumps, vars, err := e.independentSchemas(ctx, nil, nil)
+	dumps, vars, err := e.independentSchemas(ctx, nil, independentScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -622,7 +622,7 @@ func TestIndependentSchemaModules(t *testing.T) {
 		t.Fatal(err)
 	}
 	e = newEngine(current)
-	repeated, _, err := e.independentSchemas(ctx, vars, nil)
+	repeated, _, err := e.independentSchemas(ctx, vars, independentScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -647,7 +647,7 @@ func TestIndependentSchemaModules(t *testing.T) {
 	}
 	refuse := func(owners map[string]string, reason string) {
 		t.Helper()
-		candidate, values, err := e.independentSchemas(ctx, vars, owners)
+		candidate, values, err := e.independentSchemas(ctx, vars, independentScope{owners: owners})
 		if candidate != nil || values != nil || err == nil || !strings.Contains(err.Error(), reason) {
 			t.Fatalf("expected refusal %q, got %v", reason, err)
 		}
@@ -685,7 +685,7 @@ func TestIndependentSchemaModuleBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	vars := Vars{"QUEUE_A_KAFKA_BROKER_LIST": "kafka:9092"}
-	dumps, next, err := e.independentSchemas(ctx, vars, map[string]string{"queue-a": "core"})
+	dumps, next, err := e.independentSchemas(ctx, vars, independentScope{owners: map[string]string{"queue-a": "core"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -697,7 +697,7 @@ func TestIndependentSchemaModuleBindings(t *testing.T) {
 	}
 	// A late failure in the second module must never yield the already staged
 	// first module. Same project and allocation path, mismatched source value.
-	dumps, next, err = e.independentSchemas(ctx, Vars{"QUEUE_A_KAFKA_BROKER_LIST": "wrong:9092"}, map[string]string{"queue-a": "core"})
+	dumps, next, err = e.independentSchemas(ctx, Vars{"QUEUE_A_KAFKA_BROKER_LIST": "wrong:9092"}, independentScope{owners: map[string]string{"queue-a": "core"}})
 	if dumps != nil || next != nil || err == nil || !strings.Contains(err.Error(), "source lock") {
 		t.Fatalf("expected full-project proof refusal, got %v", err)
 	}
@@ -807,7 +807,7 @@ func TestIndependentSchemaExternalJournal(t *testing.T) {
 	const journal = "external_migration_journal"
 	refuse := func(owners map[string]string, reason string, exclude ...string) {
 		t.Helper()
-		dumps, values, err := e.independentSchemas(ctx, nil, owners, exclude...)
+		dumps, values, err := e.independentSchemas(ctx, nil, independentScope{owners: owners, exclude: exclude})
 		if dumps != nil || values != nil || err == nil || !strings.Contains(err.Error(), reason) {
 			t.Fatalf("expected refusal %q, got %v", reason, err)
 		}
@@ -816,7 +816,7 @@ func TestIndependentSchemaExternalJournal(t *testing.T) {
 	refuse(nil, "existing ordinary MergeTree", "external_*")
 	refuse(nil, "duplicate or managed exclusion", journal, journal)
 	refuse(map[string]string{journal: "m"}, "duplicate or managed exclusion", journal)
-	dumps, values, err := e.independentSchemas(ctx, nil, nil, journal)
+	dumps, values, err := e.independentSchemas(ctx, nil, independentScope{exclude: []string{journal}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -835,7 +835,7 @@ func TestIndependentSchemaExternalJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	e = newEngine(current)
-	repeated, _, err := e.independentSchemas(ctx, values, nil, journal)
+	repeated, _, err := e.independentSchemas(ctx, values, independentScope{exclude: []string{journal}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -863,4 +863,93 @@ func TestIndependentSchemaExternalJournal(t *testing.T) {
 	drift = true
 	refuse(nil, "source changed during proof", journal)
 	t.Log("external journal excluded only from source scope; dependencies, wildcard and late source drift refused")
+}
+
+func TestIndependentSchemaKafkaConsumer(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("standalone only")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := a.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// This CI has no broker. Loopback port 1 deliberately points to no
+	// Kafka service; no live consumer group or delivery is tested here.
+	const queue = "CREATE TABLE queue (id UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = '127.0.0.1:1', kafka_topic_list = 'dev.events', kafka_group_name = 'dev_g', kafka_format = 'JSONEachRow'"
+	exec(queue)
+	exec("CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id")
+	exec("CREATE MATERIALIZED VIEW consume_events TO events AS SELECT id FROM queue")
+	exec("CREATE VIEW report AS SELECT id FROM events")
+	fsys := fstest.MapFS{
+		"m/module.yaml": {Data: []byte("")},
+		"m/schema/queue.sql": {Data: []byte(strings.NewReplacer("127.0.0.1:1", "${BROKERS}", "dev.events", "${TOPIC_PREFIX}events", "dev_g", "${GROUP_PREFIX}g").Replace(queue))},
+	}
+	attempts := 0
+	newEngine := func(project fstest.MapFS) *Engine {
+		t.Helper()
+		e, err := New(a, project, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+			attempts++
+			return chtest.Database(t, env), func() error { return nil }, nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := newEngine(fsys)
+	vars := Vars{"BROKERS": "127.0.0.1:1", "TOPIC_PREFIX": "dev.", "GROUP_PREFIX": "dev_"}
+	dumps, values, err := e.independentSchemas(ctx, vars, independentScope{})
+	if dumps != nil || values != nil || err == nil || !strings.Contains(err.Error(), "requires isolated stream proof") || attempts != 0 {
+		t.Fatalf("expected default refusal before scratch creation, got %v (attempts=%d)", err, attempts)
+	}
+	scope := independentScope{isolatedStreams: true}
+	dumps, values, err = e.independentSchemas(ctx, vars, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dumps) != 1 || len(dumps[0].Files) != 4 {
+		t.Fatal("unexpected restored model")
+	}
+	d := dumps[0]
+	mv := d.Lock.Objects["consume_events"]
+	if mv.After["queue"] != "fires_on" || mv.After["events"] != "to" {
+		t.Fatal("Kafka consumer dependencies missing")
+	}
+	for _, f := range d.Files {
+		if f.Object == "queue" {
+			for _, binding := range []string{"${BROKERS}", "${TOPIC_PREFIX}events", "${GROUP_PREFIX}g"} {
+				if !strings.Contains(string(f.Content), binding) {
+					t.Fatal("Kafka consumer binding lost")
+				}
+			}
+		}
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := writtenFS(fsys, p, dumps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e = newEngine(current)
+	repeated, _, err := e.independentSchemas(ctx, values, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(repeated[0].Lock.Marshal()) != string(d.Lock.Marshal()) {
+		t.Fatal("Kafka graph lock changed on repeat")
+	}
+	exec("CREATE MATERIALIZED VIEW duplicate_consumer TO events AS SELECT id FROM queue")
+	before := attempts
+	dumps, values, err = e.independentSchemas(ctx, vars, scope)
+	if dumps != nil || values != nil || err == nil || !strings.Contains(err.Error(), "multiple MVs on one Kafka stream") || attempts != before {
+		t.Fatalf("expected multiple-consumer refusal before scratch creation, got %v", err)
+	}
+	t.Log("Kafka consumer DDL and graph restored under explicit isolation contract; default and multiple-consumer cases refused; no broker delivery tested")
 }
