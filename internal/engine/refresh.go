@@ -84,13 +84,13 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if len(pv.problems) > 0 {
 		return nil, &ProvenanceError{Problems: pv.problems}
 	}
-	out := make([]*Dump, 0, len(modules))
-	for _, name := range modules {
-		d, err := head.dump(ctx, p, facts, name, runOptions{}, head.historyEmitter(ctx, pv, p.Module(name), facts))
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, d)
+	out, err := head.generateModuleDumps(ctx, p, facts, modules, func(m *Module) objectEmitter {
+		return head.historyEmitter(ctx, pv, m, facts)
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range out {
 		// The version that wrote the entries: kept when every entry is kept.
 		if m := p.Module(d.Module); m.Lock != nil &&
 			!slices.ContainsFunc(d.Files, func(f DumpFile) bool { return !f.Verbatim }) {

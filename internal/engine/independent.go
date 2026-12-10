@@ -225,48 +225,73 @@ func (e *Engine) generateCatalog(ctx context.Context, p *Project, facts *dumpFac
 		}
 	}
 	allocator.planCatalog(facts, keep, prior, values, dbVar)
-	dumps := make([]*Dump, 0, len(modules))
-	seen := make(map[string]bool)
+	// Sort once, preserving the allocation order within each module.
+	ordered := *facts
+	ordered.tables = slices.Clone(facts.tables)
+	paths := make(map[string]string)
 	for _, name := range modules {
 		m := p.Module(name)
-		// Preserve allocation order from the former path-sorted dump pass.
-		moduleFacts := *facts
-		moduleFacts.tables = slices.Clone(facts.tables)
-		files := schemaObjects(m)
-		filePath := func(t ddl.Table) string {
-			if f := files[t.Name]; f != nil {
-				return m.SchemaPath(f)
-			}
-			return t.Name + ".sql"
+		for object, f := range schemaObjects(m) {
+			paths[object] = m.SchemaPath(f)
 		}
-		slices.SortStableFunc(moduleFacts.tables, func(a, b ddl.Table) int {
-			return strings.Compare(filePath(a), filePath(b))
-		})
-		var portable PortableDump
-		emit := func(t ddl.Table, canonical string, f *DumpFile, entry *project.LockObject) error {
+	}
+	pathOf := func(t ddl.Table) string {
+		if path := paths[t.Name]; path != "" {
+			return path
+		}
+		return t.Name + ".sql"
+	}
+	slices.SortStableFunc(ordered.tables, func(a, b ddl.Table) int {
+		return strings.Compare(pathOf(a), pathOf(b))
+	})
+	reports := make(map[string]*PortableDump)
+	seen := make(map[string]bool)
+	dumps, err := e.generateModuleDumps(ctx, p, &ordered, modules, func(m *Module) objectEmitter {
+		portable := &PortableDump{}
+		reports[m.Name] = portable
+		return func(t ddl.Table, canonical string, f *DumpFile, entry *project.LockObject) error {
 			if seen[t.Name] || facts.owners[t.Name] != m.Name {
 				return fmt.Errorf("independent schema: %s: inconsistent object ownership", t.Name)
 			}
 			if err := e.catalogObject(ctx, m, facts, t, canonical, f, entry); err != nil {
 				return err
 			}
-			if err := independentReconcileObject(f, entry, facts, prior, &allocator, &portable, values, dbVar, replicatedDB); err != nil {
+			if err := independentReconcileObject(f, entry, facts, prior, &allocator, portable, values, dbVar, replicatedDB); err != nil {
 				return err
 			}
 			seen[t.Name] = true
 			return nil
 		}
-		d, err := e.dump(ctx, p, &moduleFacts, m.Name, runOptions{}, emit)
-		if err != nil {
-			return nil, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range dumps {
+		if report := reports[d.Module]; len(report.Variables) != 0 {
+			d.Portable = report
 		}
-		if len(portable.Variables) != 0 {
-			d.Portable = &portable
-		}
-		dumps = append(dumps, d)
 	}
 	if len(seen) != len(keep) {
 		return nil, fmt.Errorf("independent schema: source contains objects outside module scope")
+	}
+
+	return dumps, nil
+}
+
+// generateModuleDumps is the shared module traversal. Only the emission
+// policy differs while native refresh still supports its lexical contract.
+func (e *Engine) generateModuleDumps(ctx context.Context, p *Project, facts *dumpFacts, modules []string, emitter func(*Module) objectEmitter) ([]*Dump, error) {
+	dumps := make([]*Dump, 0, len(modules))
+	for _, name := range modules {
+		m := p.Module(name)
+		if m == nil {
+			return nil, &UnknownModuleError{Name: name}
+		}
+		d, err := e.dump(ctx, p, facts, name, runOptions{}, emitter(m))
+		if err != nil {
+			return nil, err
+		}
+		dumps = append(dumps, d)
 	}
 
 	return dumps, nil
