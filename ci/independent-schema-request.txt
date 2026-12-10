@@ -1,2 +1,2 @@
-atomic-cluster
-native-cluster-fixture-safe-keeper-template-and-database-var
+standalone-corpus
+native-catalog-repeat-identical-files-and-lock

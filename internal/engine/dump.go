@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"path"
@@ -225,6 +226,8 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 				return err
 			}
 		}
+		// Compare final bound SQL, not a canonical lock that can mask values.
+		f.Verbatim = sf != nil && bytes.Equal(sf.Content, f.Content)
 		lo.File = f.Path
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo

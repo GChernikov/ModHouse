@@ -1652,6 +1652,27 @@ func TestNativeCatalogPipeline(t *testing.T) {
 	if dumps[0].Portable == nil || len(dumps[0].Portable.Variables) == 0 {
 		t.Fatal("new variable metadata missing")
 	}
+	for _, v := range dumps[0].Portable.Variables {
+		if !v.Required {
+			vars[v.Name] = v.Value
+		}
+	}
+	current, err := writtenFS(headFS, p, dumps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := newEngine(current).RefreshSchemas(ctx, BaseFS(current), Modules("m"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again) != 1 || string(again[0].Lock.Marshal()) != string(dumps[0].Lock.Marshal()) {
+		t.Fatal("repeated native refresh changed the lock")
+	}
+	for _, f := range again[0].Files {
+		if !f.Verbatim || string(f.Content) != string(current["m/schema/"+f.Path].Data) {
+			t.Fatalf("repeated native refresh changed %s", f.Path)
+		}
+	}
 }
 
 
