@@ -18,11 +18,28 @@ import (
 // Stable error families preserve the diagnostic text while allowing callers
 // to distinguish catalog generation, configuration and proof failures.
 var (
-	errIndependentSchema = errors.New("independent schema")
-	errCatalogSchema = errors.New("catalog schema")
-	errCatalogProof = errors.New("catalog proof")
-	errIndependentReplicationProof = errors.New("independent replication")
-	errIndependentDatabaseProof = errors.New("independent replicated database")
+	errIndependentSchema                                           = errors.New("independent schema")
+	errCatalogSchema                                               = errors.New("catalog schema")
+	errCatalogProof                                                = errors.New("catalog proof")
+	errReplicationProof                                            = errors.New("independent replication")
+	errDatabaseProof                                               = errors.New("independent replicated database")
+	errClusterProof                                                = errors.New("independent cluster")
+	errCatalogRefresh                                              = errors.New("catalog refresh")
+	errExpectedOneCREATEDefinition                                 = errors.New("expected one CREATE definition")
+	errUnsupportedDefinition                                       = errors.New("unsupported definition")
+	errUnsupportedONCLUSTERClause                                  = errors.New("unsupported ON CLUSTER clause")
+	errMalformedPlaceholder                                        = errors.New("malformed placeholder")
+	errMaskedDefinitionIsOutsideThisSlice                          = errors.New("masked definition is outside this slice")
+	errExpectedOneReplicatedDefinition                             = errors.New("expected one replicated definition")
+	errExpectedUnqualifiedReplicatedCREATEMatchingDatabaseTopology = errors.New("expected unqualified replicated CREATE matching database topology")
+	errExpectedReplicatedMergeTreeFamilyDefinition                 = errors.New("expected replicated MergeTree family definition")
+	errExplicitUUIDNotSupportedInReplicatedDefinition              = errors.New("explicit UUID not supported in replicated definition")
+	errExplicitKeeperArgumentsNotSupportedInReplicatedDatabase     = errors.New("explicit Keeper arguments not supported in Replicated database")
+	errExplicitSafeKeeperTemplateRequired                          = errors.New("explicit safe Keeper template required")
+	errCreationOnlySetting                                         = errors.New("creation-only setting")
+	errUndefinedModelVariable                                      = errors.New("undefined variable")
+	errUnsupportedModelPlaceholder                                 = errors.New("unsupported placeholder")
+	errUnverifiedCatalog                                           = errors.New("scratch catalog is not fully equivalent: unverified objects")
 )
 
 // independentScope is internal until the caller and isolation contracts are
@@ -407,7 +424,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 					return err
 				}
 				if db == sourceDB || !maps.Equal(sourceMacros, macros) {
-					return fmt.Errorf("%w: distinct scratch database and identical macros required", errIndependentReplicationProof)
+					return fmt.Errorf("%w: distinct scratch database and identical macros required", errReplicationProof)
 				}
 			}
 			return nil
@@ -462,7 +479,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 				return err
 			}
 			if !maps.Equal(sourceGroups, currentGroups) {
-				return fmt.Errorf("%w: source group changed during proof", errIndependentReplicationProof)
+				return fmt.Errorf("%w: source group changed during proof", errReplicationProof)
 			}
 			targetGroups, err := target.independentReplicationIdentity(ctx, replicated, hosts)
 			if err != nil {
@@ -478,7 +495,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 				return err
 			}
 			if current.path != scratchLog.path {
-				return fmt.Errorf("%w: scratch DDL identity changed", errIndependentDatabaseProof)
+				return fmt.Errorf("%w: scratch DDL identity changed", errDatabaseProof)
 			}
 			if err := independentDisjointDatabaseLogs(sourceLog, current); err != nil {
 				return err
@@ -507,14 +524,14 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 					return err
 				}
 				if current != sourceLog {
-					return fmt.Errorf("%w: source DDL log changed during proof", errIndependentDatabaseProof)
+					return fmt.Errorf("%w: source DDL log changed during proof", errDatabaseProof)
 				}
 				final, err := target.independentDatabaseIdentity(ctx, hosts)
 				if err != nil {
 					return err
 				}
 				if final.path != scratchLog.path {
-					return fmt.Errorf("%w: scratch DDL identity changed", errIndependentDatabaseProof)
+					return fmt.Errorf("%w: scratch DDL identity changed", errDatabaseProof)
 				}
 			}
 		}
@@ -806,7 +823,7 @@ func independentBindingDefinition(src, dbVar string, values Vars, cluster ...str
 func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB bool, cluster ...string) (independentDefinition, error) {
 	sts := sqlfile.Statements(src)
 	if len(sts) != 1 {
-		return independentDefinition{}, fmt.Errorf("expected one CREATE definition")
+		return independentDefinition{}, errExpectedOneCREATEDefinition
 	}
 	c, ok := sqlfile.ParseCreate(sts[0])
 	scan := sqlfile.ScanRefs(src)
@@ -821,7 +838,7 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 		engine = "MaterializedView"
 	}
 	if !ok || (c.Kind != sqlfile.Table && c.Kind != sqlfile.Dictionary && c.Kind != sqlfile.View && c.Kind != sqlfile.MaterializedView) {
-		return independentDefinition{}, fmt.Errorf("unsupported definition")
+		return independentDefinition{}, errUnsupportedDefinition
 	}
 	if c.OnCluster {
 		// Accept only the configured ON CLUSTER clause, as emitted by dump.
@@ -836,7 +853,7 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 			}
 		}
 		if !valid {
-			return independentDefinition{}, fmt.Errorf("unsupported ON CLUSTER clause")
+			return independentDefinition{}, errUnsupportedONCLUSTERClause
 		}
 	}
 	if replicatedMergeTree(engine) {
@@ -859,17 +876,17 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 			}
 			place, ok := places["setting."+name]
 			if !ok || src[place.Off:place.End] != "1" {
-				return independentDefinition{}, fmt.Errorf("creation-only setting %s requires explicit literal 1", name)
+				return independentDefinition{}, fmt.Errorf("%w %s requires explicit literal 1", errCreationOnlySetting, name)
 			}
 			d.creationSettings = append(d.creationSettings, setting)
 		}
 	}
 	for _, ph := range envsub.ScanAt(src) {
 		if !ph.Valid {
-			return independentDefinition{}, fmt.Errorf("malformed placeholder")
+			return independentDefinition{}, errMalformedPlaceholder
 		}
 		if _, ok := values[ph.Name]; !ok {
-			return independentDefinition{}, fmt.Errorf("undefined variable %s", ph.Name)
+			return independentDefinition{}, fmt.Errorf("%w %s", errUndefinedModelVariable, ph.Name)
 		}
 		found := false
 		for address, place := range places {
@@ -897,11 +914,11 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 			found = true
 		}
 		if !found {
-			return independentDefinition{}, fmt.Errorf("unsupported placeholder %s", ph.Name)
+			return independentDefinition{}, fmt.Errorf("%w %s", errUnsupportedModelPlaceholder, ph.Name)
 		}
 	}
 	if strings.Contains(src, "[HIDDEN]") {
-		return independentDefinition{}, fmt.Errorf("masked definition is outside this slice")
+		return independentDefinition{}, errMaskedDefinitionIsOutsideThisSlice
 	}
 	return d, nil
 }

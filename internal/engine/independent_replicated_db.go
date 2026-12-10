@@ -27,7 +27,7 @@ func (e *Engine) independentDatabaseIdentity(ctx context.Context, hosts map[stri
 		return independentDatabaseLog{}, err
 	}
 	if count != uint64(len(hosts)) || ready != count {
-		return independentDatabaseLog{}, fmt.Errorf("independent replicated database: incomplete or lagging DDL group")
+		return independentDatabaseLog{}, fmt.Errorf("%w: incomplete or lagging DDL group", errDatabaseProof)
 	}
 	rows, err := e.db.QueryContext(ctx, `SELECT hostName(), zookeeper_path, log_ptr, max_log_ptr
 FROM clusterAllReplicas(?, system.database_replicas) WHERE database = ?
@@ -47,7 +47,7 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 		current := independentDatabaseLog{path: path, ptr: ptr}
 		if !hosts[host] || seen[host] || path == "" || path == "/" || ptr != maxPtr ||
 			(identity.path != "" && current != identity) {
-			return independentDatabaseLog{}, fmt.Errorf("independent replicated database: inconsistent DDL identity or log on %s", host)
+			return independentDatabaseLog{}, fmt.Errorf("%w: inconsistent DDL identity or log on %s", errDatabaseProof, host)
 		}
 		identity = current
 		seen[host] = true
@@ -56,7 +56,7 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 		return independentDatabaseLog{}, err
 	}
 	if len(seen) != len(hosts) || identity.path == "" {
-		return independentDatabaseLog{}, fmt.Errorf("independent replicated database: incomplete DDL identity")
+		return independentDatabaseLog{}, fmt.Errorf("%w: incomplete DDL identity", errDatabaseProof)
 	}
 	return identity, nil
 }
@@ -64,7 +64,7 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 func independentDisjointDatabaseLogs(source, target independentDatabaseLog) error {
 	a, b := strings.TrimRight(source.path, "/"), strings.TrimRight(target.path, "/")
 	if a == "" || b == "" || a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/") {
-		return fmt.Errorf("independent replicated database: source and scratch DDL paths overlap")
+		return fmt.Errorf("%w: source and scratch DDL paths overlap", errDatabaseProof)
 	}
 	return nil
 }

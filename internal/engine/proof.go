@@ -44,7 +44,7 @@ func proofDifference(p *Project, dumps []*Dump, diff *DiffReport) error {
 	if !rep.empty() {
 		return rep
 	}
-	return fmt.Errorf("scratch catalog is not fully equivalent: unverified objects %s", strings.Join(diff.Unverified, ", "))
+	return fmt.Errorf("%w %s", errUnverifiedCatalog, strings.Join(diff.Unverified, ", "))
 }
 
 // installStaged runs the actual lock-based plan and compares the installed

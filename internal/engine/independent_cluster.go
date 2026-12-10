@@ -54,7 +54,7 @@ WHERE name = ? SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 		}
 		if hosts[host] || engine != wantEngine {
 			_ = rows.Close()
-			return nil, fmt.Errorf("independent cluster: duplicate host or unexpected database engine on %s", host)
+			return nil, fmt.Errorf("%w: duplicate host or unexpected database engine on %s", errClusterProof, host)
 		}
 		hosts[host] = true
 	}
@@ -66,7 +66,7 @@ WHERE name = ? SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 		return nil, err
 	}
 	if configured == 0 || uint64(len(hosts)) != configured {
-		return nil, fmt.Errorf("independent cluster: database found on %d of %d configured replicas", len(hosts), configured)
+		return nil, fmt.Errorf("%w: database found on %d of %d configured replicas", errClusterProof, len(hosts), configured)
 	}
 	k := &ddl.Canonicalizer{Conn: e.db, DB: srv.Database, Objects: make(map[string]bool)}
 	for name := range expected {
@@ -105,14 +105,14 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 	}
 	for _, o := range objects {
 		if !hosts[o.host] {
-			return nil, fmt.Errorf("independent cluster: unexpected host %s", o.host)
+			return nil, fmt.Errorf("%w: unexpected host %s", errClusterProof, o.host)
 		}
 		if allowState && DefaultStateTables().Has(o.name) {
 			continue
 		}
 		want, ok := expected[o.name]
 		if !ok || seen[o.host][o.name] || !clusterCatalogEngine(o.engine) {
-			return nil, fmt.Errorf("independent cluster: unexpected object %s on %s", o.name, o.host)
+			return nil, fmt.Errorf("%w: unexpected object %s on %s", errClusterProof, o.name, o.host)
 		}
 		actual, err := k.Canonical(ctx, o.raw)
 		if err != nil {
@@ -120,13 +120,13 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 		}
 		// No masked values or semantic guesses in the first cluster slice.
 		if hiddenLiteral(actual) || actual != want {
-			return nil, fmt.Errorf("independent cluster: different DDL for %s on %s", o.name, o.host)
+			return nil, fmt.Errorf("%w: different DDL for %s on %s", errClusterProof, o.name, o.host)
 		}
 		seen[o.host][o.name] = true
 	}
 	for host, names := range seen {
 		if len(names) != len(expected) {
-			return nil, fmt.Errorf("independent cluster: missing objects on %s", host)
+			return nil, fmt.Errorf("%w: missing objects on %s", errClusterProof, host)
 		}
 	}
 	return hosts, nil
@@ -134,7 +134,7 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, srv.Database)
 
 func sameIndependentHosts(want, got map[string]bool) error {
 	if !maps.Equal(want, got) {
-		return fmt.Errorf("independent cluster: replica set changed")
+		return fmt.Errorf("%w: replica set changed", errClusterProof)
 	}
 	return nil
 }

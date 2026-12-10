@@ -29,15 +29,15 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	// Replicated databases use server-default Keeper arguments. Preserve
 	// the existing native configuration contract when dump args are unset.
 	if e.opts.topology.Replicated && e.opts.dump.ReplicatedArgs == "" {
-		options := e.opts
-		options.dump.ReplicatedArgs = ddl.OmitReplicatedArgs
-		e = &Engine{db: e.db, fsys: e.fsys, opts: options}
+		cfg := e.opts
+		cfg.dump.ReplicatedArgs = ddl.OmitReplicatedArgs
+		e = &Engine{db: e.db, fsys: e.fsys, opts: cfg}
 	}
 	if err := e.validateCatalogTopology(); err != nil {
 		return nil, err
 	}
 	if e.opts.topology.IsCluster() && e.opts.topology.StateEngine != "" {
-		return nil, fmt.Errorf("catalog refresh: default cluster state engine required")
+		return nil, fmt.Errorf("%w: default cluster state engine required", errCatalogRefresh)
 	}
 	ro := newRunOptions(opts)
 	p, err := e.Load()
@@ -107,7 +107,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 	for name, old := range prior {
 		if g.Objects[name] == nil && (old.authored() || base == nil || schemaFilesOf(base, installed)[name] == nil) {
-			return nil, fmt.Errorf("catalog refresh: %s: missing model object; remove or move its authored definition explicitly", name)
+			return nil, fmt.Errorf("%w: %s: missing model object; remove or move its authored definition explicitly", errCatalogRefresh, name)
 		}
 	}
 	if err := head.validateCatalogObjects(ctx, g, g.Tables(), prior, true); err != nil {
@@ -125,7 +125,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 	for _, name := range g.Names() {
 		if facts.k.HidesViewArgs(g.Objects[name].Create) {
-			return nil, fmt.Errorf("catalog refresh: %s: masked view arguments not supported", name)
+			return nil, fmt.Errorf("%w: %s: masked view arguments not supported", errCatalogRefresh, name)
 		}
 	}
 	out, err := head.generateCatalog(ctx, p, facts, prior, values, modules...)

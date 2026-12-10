@@ -27,22 +27,22 @@ func replicatedMergeTree(engine string) bool {
 func independentKeeperFile(content string, replicatedDB bool) error {
 	sts := sqlfile.Statements(content)
 	if len(sts) != 1 {
-		return fmt.Errorf("expected one replicated definition")
+		return errExpectedOneReplicatedDefinition
 	}
 	st := sts[0]
 	c, ok := sqlfile.ParseCreate(st)
 	if !ok || c.Kind != sqlfile.Table || c.OnCluster == replicatedDB || c.Database != "" || !independentKeeperComponent.MatchString(c.Name) {
-		return fmt.Errorf("expected unqualified replicated CREATE matching database topology")
+		return errExpectedUnqualifiedReplicatedCREATEMatchingDatabaseTopology
 	}
 	engine := sqlfile.EngineOf(st)
 	if !replicatedMergeTree(engine) {
-		return fmt.Errorf("expected replicated MergeTree family definition")
+		return errExpectedReplicatedMergeTreeFamilyDefinition
 	}
 	for i, tok := range st.Tokens {
 		if tok.Off >= c.End && tok.Is("UUID") {
 			// The first slice refuses explicit UUIDs, including ambiguous
 			// uses of the token, rather than allowing identity reuse.
-			return fmt.Errorf("explicit UUID not supported in replicated definition")
+			return errExplicitUUIDNotSupportedInReplicatedDefinition
 		}
 		if tok.Kind != sqlfile.Word || !tok.Is(engine) || i+1 >= len(st.Tokens) {
 			continue
@@ -50,7 +50,7 @@ func independentKeeperFile(content string, replicatedDB bool) error {
 		p, r, ok := sqlfile.KeeperArgs(st.Tokens, i+1)
 		if replicatedDB {
 			if ok || (engine == "ReplicatedMergeTree" && st.Tokens[i+1].Is("(")) {
-				return fmt.Errorf("explicit Keeper arguments not supported in Replicated database")
+				return errExplicitKeeperArgumentsNotSupportedInReplicatedDatabase
 			}
 			return nil
 		}
@@ -59,7 +59,7 @@ func independentKeeperFile(content string, replicatedDB bool) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("explicit safe Keeper template required")
+	return errExplicitSafeKeeperTemplateRequired
 }
 
 type independentReplicaMacro struct {
@@ -85,14 +85,14 @@ func (e *Engine) independentReplicationEnv(ctx context.Context, hosts map[string
 		return "", nil, err
 	}
 	if !independentKeeperComponent.MatchString(srv.Database) || e.opts.topology.StateEngine != "" {
-		return "", nil, fmt.Errorf("independent replication: safe database name and default state engine required")
+		return "", nil, fmt.Errorf("%w: safe database name and default state engine required", errReplicationProof)
 	}
 	shards, err := ddl.ReplicaShards(ctx, e.db, srv.Cluster)
 	if err != nil {
 		return "", nil, err
 	}
 	if len(shards) != len(hosts) {
-		return "", nil, fmt.Errorf("independent replication: incomplete configured shard mapping")
+		return "", nil, fmt.Errorf("%w: incomplete configured shard mapping", errReplicationProof)
 	}
 	rows, err := e.db.QueryContext(ctx, `SELECT hostName(), macro, substitution
 FROM clusterAllReplicas(?, system.macros) WHERE macro IN ('cluster', 'shard', 'replica')
@@ -108,23 +108,23 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster)
 			return "", nil, err
 		}
 		if !hosts[host] || !independentKeeperComponent.MatchString(value) {
-			return "", nil, fmt.Errorf("independent replication: unsafe or unexpected macro on %s", host)
+			return "", nil, fmt.Errorf("%w: unsafe or unexpected macro on %s", errReplicationProof, host)
 		}
 		m := macros[host]
 		switch name {
 		case "cluster":
 			if m.cluster != "" {
-				return "", nil, fmt.Errorf("independent replication: duplicate cluster macro")
+				return "", nil, fmt.Errorf("%w: duplicate cluster macro", errReplicationProof)
 			}
 			m.cluster = value
 		case "shard":
 			if m.shard != "" {
-				return "", nil, fmt.Errorf("independent replication: duplicate shard macro")
+				return "", nil, fmt.Errorf("%w: duplicate shard macro", errReplicationProof)
 			}
 			m.shard = value
 		case "replica":
 			if m.replica != "" {
-				return "", nil, fmt.Errorf("independent replication: duplicate replica macro")
+				return "", nil, fmt.Errorf("%w: duplicate replica macro", errReplicationProof)
 			}
 			m.replica = value
 		}
@@ -142,12 +142,12 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster)
 			return "", nil, err
 		}
 		if len(defaults) != len(hosts) {
-			return "", nil, fmt.Errorf("independent replication: incomplete replica defaults")
+			return "", nil, fmt.Errorf("%w: incomplete replica defaults", errReplicationProof)
 		}
 		for host := range hosts {
 			d := defaults[host]
 			if d.Path != "/clickhouse/tables/{uuid}/{shard}" || d.Name != "{replica}" {
-				return "", nil, fmt.Errorf("independent replication: unsupported replica defaults on %s", host)
+				return "", nil, fmt.Errorf("%w: unsupported replica defaults on %s", errReplicationProof, host)
 			}
 		}
 	}
@@ -165,13 +165,13 @@ func independentShardMacros(cluster string, hosts map[string]bool, shards map[st
 		m := macros[host]
 		n := shards[host]
 		if n <= 0 || m.cluster != cluster || m.shard == "" || m.replica == "" || replicas[m.replica] {
-			return fmt.Errorf("independent replication: inconsistent shard or replica macros on %s", host)
+			return fmt.Errorf("%w: inconsistent shard or replica macros on %s", errReplicationProof, host)
 		}
 		if old := shardNames[n]; old != "" && old != m.shard {
-			return fmt.Errorf("independent replication: different shard macros within configured shard %d", n)
+			return fmt.Errorf("%w: different shard macros within configured shard %d", errReplicationProof, n)
 		}
 		if old := shardNumbers[m.shard]; old != 0 && old != n {
-			return fmt.Errorf("independent replication: shared shard macro across configured shards")
+			return fmt.Errorf("%w: shared shard macro across configured shards", errReplicationProof)
 		}
 		shardNames[n], shardNumbers[m.shard], replicas[m.replica] = m.shard, n, true
 		m.shardNum = n
@@ -251,17 +251,17 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, db)
 		}
 		if !hosts[host] || seen[k] || uuid == "" || uuid == "00000000-0000-0000-0000-000000000000" ||
 			path != want || replica != m.replica || count != shardSizes[m.shardNum] {
-			return nil, fmt.Errorf("independent replication: unexpected Keeper identity for %s on %s", name, host)
+			return nil, fmt.Errorf("%w: unexpected Keeper identity for %s on %s", errReplicationProof, name, host)
 		}
 		group := independentKeeperGroup{table: name, shard: m.shardNum}
 		if old, ok := groups[group]; ok && (old.path != path || old.uuid != uuid) {
-			return nil, fmt.Errorf("independent replication: split Keeper group for %s in shard %d", name, m.shardNum)
+			return nil, fmt.Errorf("%w: split Keeper group for %s in shard %d", errReplicationProof, name, m.shardNum)
 		}
 		if old := tableUUIDs[name]; old != "" && old != uuid {
-			return nil, fmt.Errorf("independent replication: different UUIDs for %s across shards", name)
+			return nil, fmt.Errorf("%w: different UUIDs for %s across shards", errReplicationProof, name)
 		}
 		if other, ok := paths[path]; ok && other != group {
-			return nil, fmt.Errorf("independent replication: shared Keeper path between groups")
+			return nil, fmt.Errorf("%w: shared Keeper path between groups", errReplicationProof)
 		}
 		tableUUIDs[name] = uuid
 		groups[group] = independentKeeperIdentity{path: path, uuid: uuid}
@@ -272,7 +272,7 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster, db)
 		return nil, err
 	}
 	if len(seen) != len(names)*len(hosts) || len(groups) != len(names)*len(shardSizes) {
-		return nil, fmt.Errorf("independent replication: incomplete Keeper group")
+		return nil, fmt.Errorf("%w: incomplete Keeper group", errReplicationProof)
 	}
 	return groups, nil
 }
@@ -281,7 +281,7 @@ func independentDisjointGroups(source, target map[independentKeeperGroup]indepen
 	for name, a := range source {
 		for _, b := range target {
 			if a.path == b.path || a.uuid == b.uuid {
-				return fmt.Errorf("independent replication: source and scratch share identity for %s in shard %d", name.table, name.shard)
+				return fmt.Errorf("%w: source and scratch share identity for %s in shard %d", errReplicationProof, name.table, name.shard)
 			}
 		}
 	}
