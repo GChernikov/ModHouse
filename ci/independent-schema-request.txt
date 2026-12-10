@@ -1,2 +1,2 @@
 standalone-corpus
-restore-binding-diagnostic-precedence
+extract-catalog-generation-from-source-preparation

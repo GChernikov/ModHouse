@@ -88,26 +88,9 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	opts.vars = values
 	src := &Engine{db: e.db, fsys: e.fsys, opts: opts}
 
-	// Reserve all supplied names before allocation. Parsing the prior model
-	// requires every authored variable to be present in these values.
-	allocator := groupedAllocator{names: &PortableDump{used: make(map[string]bool)}}
-	for name := range values {
-		allocator.names.used[name] = true
-	}
-	prior := make(map[string]independentDefinition)
-	declared := make(map[string]string)
-	for _, m := range p.Modules {
-		for _, f := range m.Schema {
-			def, err := readIndependentDefinition(string(f.Content), dbVar, values, true, cluster)
-			if err != nil {
-				return nil, nil, fmt.Errorf("independent schema: %s: %w", f.Path, err)
-			}
-			if _, exists := prior[def.name]; exists || def.name != f.Stem() {
-				return nil, nil, fmt.Errorf("independent schema: duplicate or mismatched object definition in %s", f.Path)
-			}
-			prior[def.name] = def
-			declared[def.name] = m.Name
-		}
+	prior, declared, err := readPriorModel(p, dbVar, values, cluster)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	facts, err := src.dumpFacts(ctx, p, nil, nil)
@@ -173,6 +156,49 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 			return nil, nil, fmt.Errorf("independent schema: %s: authored object missing; explicitly remove or move its bindings", name)
 		}
 	}
+	dumps, err := src.generateCatalog(ctx, p, facts, prior, values)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := src.proveIndependent(ctx, p, dumps, facts, excluded); err != nil {
+		return nil, nil, err
+	}
+	return dumps, values, nil
+}
+
+// readPriorModel reads authored facts independently of how the source was prepared.
+func readPriorModel(p *Project, dbVar string, values Vars, cluster string) (map[string]independentDefinition, map[string]string, error) {
+	prior := make(map[string]independentDefinition)
+	declared := make(map[string]string)
+	for _, m := range p.Modules {
+		for _, f := range m.Schema {
+			def, err := readIndependentDefinition(string(f.Content), dbVar, values, true, cluster)
+			if err != nil {
+				return nil, nil, fmt.Errorf("independent schema: %s: %w", f.Path, err)
+			}
+			if _, exists := prior[def.name]; exists || def.name != f.Stem() {
+				return nil, nil, fmt.Errorf("independent schema: duplicate or mismatched object definition in %s", f.Path)
+			}
+			prior[def.name] = def
+			declared[def.name] = m.Name
+		}
+	}
+
+	return prior, declared, nil
+}
+
+// generateCatalog builds a candidate from prepared catalog facts and model
+// bindings. It performs no source installation, history analysis or restore.
+func (e *Engine) generateCatalog(ctx context.Context, p *Project, facts *dumpFacts, prior map[string]independentDefinition, values Vars) ([]*Dump, error) {
+	dbVar := e.opts.dump.DatabaseVar
+	replicatedDB := e.opts.topology.Replicated
+	// Reserve all supplied names before allocation. Parsing the prior model
+	// requires every authored variable to be present in these values.
+	allocator := groupedAllocator{names: &PortableDump{used: make(map[string]bool)}}
+	for name := range values {
+		allocator.names.used[name] = true
+	}
 	allocator.planCatalog(facts, nil, prior, values, dbVar)
 	dumps := make([]*Dump, 0, len(p.Modules))
 	seen := make(map[string]bool)
@@ -195,7 +221,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 			if seen[t.Name] || facts.owners[t.Name] != m.Name {
 				return fmt.Errorf("independent schema: %s: inconsistent object ownership", t.Name)
 			}
-			if err := src.catalogObject(ctx, m, facts, t, canonical, f, entry); err != nil {
+			if err := e.catalogObject(ctx, m, facts, t, canonical, f, entry); err != nil {
 				return err
 			}
 			if err := independentReconcileObject(f, entry, facts, prior, &allocator, &portable, values, dbVar, replicatedDB); err != nil {
@@ -204,9 +230,9 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 			seen[t.Name] = true
 			return nil
 		}
-		d, err := src.dump(ctx, p, &moduleFacts, m.Name, runOptions{}, emit)
+		d, err := e.dump(ctx, p, &moduleFacts, m.Name, runOptions{}, emit)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if len(portable.Variables) != 0 {
 			d.Portable = &portable
@@ -214,13 +240,10 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		dumps = append(dumps, d)
 	}
 	if len(seen) != len(facts.tables) {
-		return nil, nil, fmt.Errorf("independent schema: source contains objects outside module scope")
+		return nil, fmt.Errorf("independent schema: source contains objects outside module scope")
 	}
 
-	if err := src.proveIndependent(ctx, p, dumps, facts, excluded); err != nil {
-		return nil, nil, err
-	}
-	return dumps, values, nil
+	return dumps, nil
 }
 
 // proveIndependent installs the actual candidate once, compares the catalog
