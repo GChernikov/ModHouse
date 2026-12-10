@@ -333,13 +333,14 @@ func (p *PortableDump) name(object, role string) string {
 func (a *groupedAllocator) planCatalog(facts *dumpFacts, keep map[string]bool, prior map[string]independentDefinition, values Vars, dbVar string) {
 	identifiers := make(map[string][]ddl.PortablePlace)
 	for _, table := range facts.tables {
-		if keep != nil && !keep[table.Name] {
+		old, exists := prior[table.Name]
+		if !exists && keep != nil && !keep[table.Name] {
 			continue
 		}
 		places := ddl.PortableOf(table.Name, table.Engine, facts.graph.Objects[table.Name].Create, dbVar).Places
 		for _, place := range places {
 			scope := place.ResourceScope(table.Engine)
-			if old, exists := prior[table.Name]; exists {
+			if exists {
 				a.remember(scope, place, old.bindings[place.Address], values)
 			} else {
 				identifiers[scope] = append(identifiers[scope], place)

@@ -695,6 +695,38 @@ func TestIndependentSchemaModuleBindings(t *testing.T) {
 		next["KAFKA_BROKERS"] != "kafka:9092" || len(vars) != 1 {
 		t.Fatal("cross-module name reservation or input isolation failed")
 	}
+	// A native refresh can select one module without regenerating its
+	// dependencies. Existing dependency bindings still reserve reusable names.
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := e.dumpFacts(ctx, p, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior, declared, err := readPriorModel(p, "", vars, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts.owners, err = independentOwners(p, facts, declared, map[string]string{"queue-a": "core"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := e.generateCatalog(ctx, p, facts, prior, maps.Clone(vars), "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(selected) != 1 || selected[0].Module != "core" || len(selected[0].Files) != 1 ||
+		!strings.Contains(string(selected[0].Files[0].Content), "${KAFKA_BROKERS}") ||
+		selected[0].Portable == nil {
+		t.Fatal("selected generation lost dependency bindings or parameter metadata")
+	}
+	for _, v := range selected[0].Portable.Variables {
+		if next[v.Name] != v.Value || v.Object != "queue-a" {
+			t.Fatal("generated variable metadata differs from project-wide allocation")
+		}
+	}
 	// A late failure in the second module must never yield the already staged
 	// first module. Same project and allocation path, mismatched source value.
 	dumps, next, err = e.independentSchemas(ctx, Vars{"KAFKA_BROKERS": "wrong:9092"}, independentScope{isolated: true, owners: map[string]string{"queue-a": "core"}})

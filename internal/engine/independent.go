@@ -190,7 +190,7 @@ func readPriorModel(p *Project, dbVar string, values Vars, cluster string) (map[
 
 // generateCatalog builds a candidate from prepared catalog facts and model
 // bindings. It performs no source installation, history analysis or restore.
-func (e *Engine) generateCatalog(ctx context.Context, p *Project, facts *dumpFacts, prior map[string]independentDefinition, values Vars) ([]*Dump, error) {
+func (e *Engine) generateCatalog(ctx context.Context, p *Project, facts *dumpFacts, prior map[string]independentDefinition, values Vars, modules ...string) ([]*Dump, error) {
 	dbVar := e.opts.dump.DatabaseVar
 	replicatedDB := e.opts.topology.Replicated
 	// Reserve all supplied names before allocation. Parsing the prior model
@@ -199,10 +199,36 @@ func (e *Engine) generateCatalog(ctx context.Context, p *Project, facts *dumpFac
 	for name := range values {
 		allocator.names.used[name] = true
 	}
-	allocator.planCatalog(facts, nil, prior, values, dbVar)
-	dumps := make([]*Dump, 0, len(p.Modules))
+	all := len(modules) == 0
+	if all {
+		for _, m := range p.Modules {
+			modules = append(modules, m.Name)
+		}
+	}
+	selected := make(map[string]bool, len(modules))
+	for _, name := range modules {
+		if p.Module(name) == nil || selected[name] {
+			return nil, fmt.Errorf("independent schema: unknown or duplicate module %s", name)
+		}
+		selected[name] = true
+	}
+	keep := make(map[string]bool)
+	for _, table := range facts.tables {
+		if DefaultStateTables().Has(table.Name) {
+			continue
+		}
+		owner := facts.owners[table.Name]
+		if selected[owner] {
+			keep[table.Name] = true
+		} else if all {
+			return nil, fmt.Errorf("independent schema: source contains objects outside module scope")
+		}
+	}
+	allocator.planCatalog(facts, keep, prior, values, dbVar)
+	dumps := make([]*Dump, 0, len(modules))
 	seen := make(map[string]bool)
-	for _, m := range p.Modules {
+	for _, name := range modules {
+		m := p.Module(name)
 		// Preserve allocation order from the former path-sorted dump pass.
 		moduleFacts := *facts
 		moduleFacts.tables = slices.Clone(facts.tables)
@@ -239,7 +265,7 @@ func (e *Engine) generateCatalog(ctx context.Context, p *Project, facts *dumpFac
 		}
 		dumps = append(dumps, d)
 	}
-	if len(seen) != len(facts.tables) {
+	if len(seen) != len(keep) {
 		return nil, fmt.Errorf("independent schema: source contains objects outside module scope")
 	}
 
@@ -543,6 +569,7 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 		places := slices.DeleteFunc(found.Places, func(place ddl.PortablePlace) bool { return place.Required })
 		maps.Copy(bindings, allocator.bindPlaces(engine, f.Object, places, func(v Variable) {
 			values[v.Name] = v.Value
+			portable.Variables = append(portable.Variables, v)
 		}))
 	}
 	f.Content = []byte(content)

@@ -1,2 +1,2 @@
 standalone-corpus
-extract-catalog-generation-from-source-preparation
+catalog-selected-modules-and-variable-metadata
