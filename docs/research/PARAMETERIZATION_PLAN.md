@@ -56,7 +56,18 @@ requires catalog-wide planning, integration tests and explicit compatibility dec
 
 The common catalog emitter derives SQL and structural lock entries from the prepared
 ClickHouse catalog and the authored model. It does not read a native migration version.
-The native refresh adapter attaches the migration boundary before its installation proof;
-the existing public dump adapter retains its legacy module metadata behavior. External
+The native refresh adapter attaches the migration boundary after successful structural
+proof; the existing public dump adapter retains its legacy module metadata behavior. External
 catalog generation leaves the native migration marker at zero. This is an internal
 separation, not a change to the on-disk lock format or a new public command.
+
+## Authored bindings and native refresh
+
+The current model is authoritative for an explicitly authored variable expression at
+an object address. If the live catalog agrees with its expansion, preserve the
+expression, even when a migration used a literal or CREATE AS. If the expansion
+and catalog disagree, refuse the candidate. Equality in the proof environment does
+not imply equivalence of the migration and model in every other environment.
+Do not infer an author's intended binding from matching values in migration SQL.
+Migration-only expressions without a corresponding model declaration remain an
+explicit compatibility issue, not a reason to reconstruct history in the core.
