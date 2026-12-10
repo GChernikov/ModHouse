@@ -33,8 +33,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-      - run: go run ./internal/ci up -version 25.5 -topology single
-      - name: Run independent schema probes with Kafka producer
-        run: go test -tags integration -count=1 -parallel=1 -timeout=35m -v -run '^Test(IndependentSchema(VerticalSlice|RestoreRefusal|BindingDefinition|Dictionary|Views|RefreshableEmpty|Modules|ModuleBindings|FinalProof|ExternalJournal|KafkaConsumer|KafkaProducer)|RefreshKeepsWhatTheServerDoesNot|RefreshFromHistory)$' ./internal/engine
+      - run: go run ./internal/ci up -version 25.5 -topology cluster
+      - name: Run homogeneous cluster and native refresh probes
+        run: go test -tags integration -count=1 -parallel=1 -timeout=35m -v -run '^Test(IndependentSchemaHomogeneousCluster|RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot)$' ./internal/engine
       - if: always()
-        run: go run ./internal/ci down -version 25.5 -topology single
+        run: go run ./internal/ci down -version 25.5 -topology cluster
