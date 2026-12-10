@@ -26,7 +26,7 @@ type independentScope struct {
 // independentSchemas is the internal vertical slice of catalog-driven
 // refresh. Its caller must provide a quiescent, disposable source,
 // an isolated scratch factory and the source's variable values. It supports
-// migration-free modules, MergeTree and Kafka tables, and ClickHouse-source
+// migration-free modules, local MergeTree storage and Kafka tables, and ClickHouse-source
 // dictionaries with explicitly authored masked-password bindings. Local views
 // and TO materialized views are supported in local models, including refreshable
 // views with explicitly authored EMPTY. Kafka consumer and producer edges require the
@@ -452,11 +452,11 @@ func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool
 		if o.IsMV() || o.IsRMV() {
 			for _, name := range o.WritesInto() {
 				dst := g.Objects[name]
-				if dst == nil || (dst.Engine != "MergeTree" && dst.Engine != "Kafka") {
+				if dst == nil || (!independentLocalStorage(dst.Engine) && dst.Engine != "Kafka") {
 					return fmt.Errorf("independent schema: %s: unsupported MV target", table.Name)
 				}
 				if dst.Engine == "Kafka" {
-					if !o.IsMV() || len(o.FiresOn) != 1 || g.Objects[o.FiresOn[0]] == nil || g.Objects[o.FiresOn[0]].Engine != "MergeTree" {
+					if !o.IsMV() || len(o.FiresOn) != 1 || g.Objects[o.FiresOn[0]] == nil || !independentLocalStorage(g.Objects[o.FiresOn[0]].Engine) {
 						return fmt.Errorf("independent schema: %s: Kafka producer requires ordinary MV on local MergeTree", table.Name)
 					}
 					streamWriters[name] = true
@@ -480,7 +480,7 @@ func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool
 			}
 		}
 		for _, name := range o.FiresOn {
-			if src := g.Objects[name]; src == nil || (src.Engine != "MergeTree" && src.Engine != "Kafka") {
+			if src := g.Objects[name]; src == nil || (!independentLocalStorage(src.Engine) && src.Engine != "Kafka") {
 				return fmt.Errorf("independent schema: %s: unsupported MV source", table.Name)
 			}
 		}
@@ -709,8 +709,21 @@ func independentOwners(p *Project, facts *dumpFacts, declared, explicit map[stri
 	return owners, nil
 }
 
+// independentLocalStorage is the common admission policy for local storage
+// and MV endpoints. Keep the supported subset explicit: the broad native
+// *MergeTree classification also includes replicated and shared engines
+// whose identity and placement require different proofs.
+func independentLocalStorage(engine string) bool {
+	switch engine {
+	case "MergeTree", "ReplacingMergeTree", "AggregatingMergeTree":
+		return true
+	default:
+		return false
+	}
+}
+
 func independentEngine(engine string) bool {
-	return engine == "MergeTree" || engine == "ReplicatedMergeTree" || engine == "Kafka" || engine == "Dictionary" || engine == "View" || engine == "MaterializedView"
+	return independentLocalStorage(engine) || engine == "ReplicatedMergeTree" || engine == "Kafka" || engine == "Dictionary" || engine == "View" || engine == "MaterializedView"
 }
 
 type independentDefinition struct {
