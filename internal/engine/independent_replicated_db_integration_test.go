@@ -241,6 +241,15 @@ func TestIndependentSchemaReplicatedDatabase(t *testing.T) {
 	}
 	ctx := t.Context()
 	sourceEnv, a := chtest.NewDatabase(t, env)
+	// The fixture also has a Replicated database named modhouse, the same
+	// name as remote_servers.modhouse. Confirm the collision is exercised.
+	var static, dynamic uint64
+	if err := a.QueryRowContext(ctx, "SELECT countIf(database_shard_name = '' AND database_replica_name = ''), countIf(database_shard_name != '' AND database_replica_name != '') FROM system.clusters WHERE cluster = ?", env.Cluster).Scan(&static, &dynamic); err != nil {
+		t.Fatal(err)
+	}
+	if static != uint64(env.Replicas()) || dynamic != static {
+		t.Fatalf("expected same-named static and dynamic clusters, got %d and %d", static, dynamic)
+	}
 	exec := func(q string) {
 		t.Helper()
 		if _, err := a.ExecContext(ctx, q); err != nil {
