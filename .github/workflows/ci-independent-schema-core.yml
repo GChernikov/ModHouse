@@ -34,7 +34,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go run ./internal/ci up -version 25.5 -topology cluster
-      - name: Run homogeneous cluster, Keeper identity and native refresh probes
+      - name: Run homogeneous cluster and corrected Keeper identity fixture with native regressions
         run: go test -tags integration -count=1 -parallel=1 -timeout=35m -v -run '^Test(IndependentSchemaHomogeneousCluster|IndependentSchemaReplicatedKeeperFacts|RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot)$' ./internal/engine
       - if: always()
         run: go run ./internal/ci down -version 25.5 -topology cluster
