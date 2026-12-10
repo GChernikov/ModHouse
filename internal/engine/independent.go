@@ -425,74 +425,9 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 	if err != nil {
 		return err
 	}
-	replicated := make(map[string]bool)
-	sourceState := false
-	for _, table := range facts.tables {
-		if DefaultStateTables().Has(table.Name) {
-			sourceState = true
-			continue
-		}
-		if replicatedMergeTree(table.Engine) {
-			replicated[table.Name] = true
-		}
-	}
-	var hosts map[string]bool
-	var sourceGroups map[independentKeeperGroup]independentKeeperIdentity
-	var sourceLog independentDatabaseLog
-	var scratchLog independentDatabaseLog
-	var before func(*Engine) error
-	if e.opts.topology.IsCluster() {
-		hosts, err = e.independentClusterCatalog(ctx, snapshot, sourceState)
-		if err != nil {
-			return fmt.Errorf("independent schema: source cluster: %w", err)
-		}
-		if e.opts.topology.Replicated {
-			sourceLog, err = e.independentDatabaseIdentity(ctx, hosts)
-			if err != nil {
-				return err
-			}
-		}
-		var sourceDB string
-		var sourceMacros map[string]independentReplicaMacro
-		if len(replicated) != 0 {
-			sourceDB, sourceMacros, err = e.independentReplicationEnv(ctx, hosts)
-			if err != nil {
-				return err
-			}
-			sourceGroups, err = e.independentReplicationIdentity(ctx, replicated, hosts)
-			if err != nil {
-				return err
-			}
-		}
-		before = func(target *Engine) error {
-			got, err := target.independentClusterCatalog(ctx, nil, false)
-			if err != nil {
-				return fmt.Errorf("independent schema: scratch preflight: %w", err)
-			}
-			if err := sameIndependentHosts(hosts, got); err != nil {
-				return err
-			}
-			if e.opts.topology.Replicated {
-				scratchLog, err = target.independentDatabaseIdentity(ctx, got)
-				if err != nil {
-					return err
-				}
-				if err := independentDisjointDatabaseLogs(sourceLog, scratchLog); err != nil {
-					return err
-				}
-			}
-			if len(replicated) != 0 {
-				db, macros, err := target.independentReplicationEnv(ctx, got)
-				if err != nil {
-					return err
-				}
-				if db == sourceDB || !maps.Equal(sourceMacros, macros) {
-					return fmt.Errorf("%w: distinct scratch database and identical macros required",
-						errReplicationProof)
-				}
-			}
-			return nil
-		}
+	topology, err := e.catalogProofTopology(ctx, facts, snapshot)
+	if err != nil {
+		return err
 	}
 	staged, err := writtenFS(e.fsys, p, dumps)
 	if err != nil {
@@ -506,6 +441,9 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 	if err := source.CheckSchemaLock(ctx, Modules(modules...)); err != nil {
 		return fmt.Errorf("schema proof: source lock: %w", err)
 	}
+	before := func(target *Engine) error {
+		return topology.beforeInstall(ctx, target)
+	}
 	check := func(target *Engine, plan *Plan, report *DiffReport) error {
 		if err := proofDifference(p, dumps, report); err != nil {
 			return err
@@ -516,94 +454,213 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 		if err := e.proveVisibleViewArguments(ctx, target, facts); err != nil {
 			return err
 		}
-		// Detect visible drift after restore. Quiescence remains
-		// a caller contract, not a transactional snapshot guarantee.
-		report, err := independentDiff(ctx, e, target, excluded)
-		if err != nil {
+		if err := e.proveSourceUnchanged(ctx, target, excluded); err != nil {
 			return err
 		}
-		if !report.OK() || len(report.Unverified) != 0 {
-			return fmt.Errorf("%w: source changed during proof", errIndependentSchema)
+		if err := topology.afterInstall(ctx, e, target); err != nil {
+			return err
 		}
-		// Prove reverse order on the restored scratch database only.
-		if hosts != nil {
-			for _, checked := range []*Engine{e, target} {
-				got, err := checked.independentClusterCatalog(ctx, snapshot, sourceState || checked == target)
-				if err != nil {
-					return err
-				}
-				if err := sameIndependentHosts(hosts, got); err != nil {
-					return err
-				}
-			}
-		}
-		if len(replicated) != 0 {
-			currentGroups, err := e.independentReplicationIdentity(ctx, replicated, hosts)
-			if err != nil {
-				return err
-			}
-			if !maps.Equal(sourceGroups, currentGroups) {
-				return fmt.Errorf("%w: source group changed during proof", errReplicationProof)
-			}
-			targetGroups, err := target.independentReplicationIdentity(ctx, replicated, hosts)
-			if err != nil {
-				return err
-			}
-			if err := independentDisjointGroups(sourceGroups, targetGroups); err != nil {
-				return err
-			}
-		}
-		if e.opts.topology.Replicated {
-			current, err := target.independentDatabaseIdentity(ctx, hosts)
-			if err != nil {
-				return err
-			}
-			if current.path != scratchLog.path {
-				return fmt.Errorf("%w: scratch DDL identity changed", errDatabaseProof)
-			}
-			if err := independentDisjointDatabaseLogs(sourceLog, current); err != nil {
-				return err
-			}
-		}
+		// Reverse-order drop is confined to the restored scratch database.
 		if err := target.proveOrder(ctx, plan, dumps); err != nil {
 			return err
 		}
-		if hosts != nil {
-			remaining := maps.Clone(snapshot)
-			for _, d := range dumps {
-				for name := range d.Lock.Objects {
-					delete(remaining, name)
-				}
-			}
-			got, err := target.independentClusterCatalog(ctx, remaining, true)
-			if err != nil {
-				return err
-			}
-			if err := sameIndependentHosts(hosts, got); err != nil {
-				return err
-			}
-			if e.opts.topology.Replicated {
-				current, err := e.independentDatabaseIdentity(ctx, hosts)
-				if err != nil {
-					return err
-				}
-				if current != sourceLog {
-					return fmt.Errorf("%w: source DDL log changed during proof", errDatabaseProof)
-				}
-				final, err := target.independentDatabaseIdentity(ctx, hosts)
-				if err != nil {
-					return err
-				}
-				if final.path != scratchLog.path {
-					return fmt.Errorf("%w: scratch DDL identity changed", errDatabaseProof)
-				}
-			}
-		}
-		return nil
+
+		return topology.afterDrop(ctx, e, target, dumps)
 	}
 	if _, err := e.installStaged(ctx, staged, dumps, snapshot, before, check); err != nil {
 		return fmt.Errorf("schema proof: restore proof: %w", err)
 	}
+
+	return nil
+}
+
+// Detect visible drift after restore. Quiescence remains a caller contract,
+// not a transactional snapshot guarantee.
+func (e *Engine) proveSourceUnchanged(ctx context.Context, target *Engine, excluded map[string]bool) error {
+	report, err := independentDiff(ctx, e, target, excluded)
+	if err != nil {
+		return err
+	}
+	if !report.OK() || len(report.Unverified) != 0 {
+		return fmt.Errorf("%w: source changed during proof", errIndependentSchema)
+	}
+
+	return nil
+}
+
+// catalogTopologyProof holds physical source identity for the lifetime of a
+// restore proof. An empty hosts map denotes standalone mode.
+type catalogTopologyProof struct {
+	hosts        map[string]bool
+	snapshot     map[string]string
+	sourceState  bool
+	replicated   map[string]bool
+	replicatedDB bool
+	sourceDB     string
+	sourceMacros map[string]independentReplicaMacro
+	sourceGroups map[independentKeeperGroup]independentKeeperIdentity
+	sourceLog    independentDatabaseLog
+	scratchLog   independentDatabaseLog
+}
+
+func (e *Engine) catalogProofTopology(ctx context.Context, facts *dumpFacts, snapshot map[string]string,
+) (*catalogTopologyProof, error) {
+	p := &catalogTopologyProof{
+		snapshot: snapshot, replicated: make(map[string]bool), replicatedDB: e.opts.topology.Replicated,
+	}
+	for _, table := range facts.tables {
+		if DefaultStateTables().Has(table.Name) {
+			p.sourceState = true
+			continue
+		}
+		if replicatedMergeTree(table.Engine) {
+			p.replicated[table.Name] = true
+		}
+	}
+	if !e.opts.topology.IsCluster() {
+		return p, nil
+	}
+	var err error
+	p.hosts, err = e.independentClusterCatalog(ctx, snapshot, p.sourceState)
+	if err != nil {
+		return nil, fmt.Errorf("independent schema: source cluster: %w", err)
+	}
+	if p.replicatedDB {
+		p.sourceLog, err = e.independentDatabaseIdentity(ctx, p.hosts)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(p.replicated) != 0 {
+		p.sourceDB, p.sourceMacros, err = e.independentReplicationEnv(ctx, p.hosts)
+		if err != nil {
+			return nil, err
+		}
+		p.sourceGroups, err = e.independentReplicationIdentity(ctx, p.replicated, p.hosts)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return p, nil
+}
+
+func (p *catalogTopologyProof) beforeInstall(ctx context.Context, target *Engine) error {
+	if p.hosts == nil {
+		return nil
+	}
+	got, err := target.independentClusterCatalog(ctx, nil, false)
+	if err != nil {
+		return fmt.Errorf("independent schema: scratch preflight: %w", err)
+	}
+	if err := sameIndependentHosts(p.hosts, got); err != nil {
+		return err
+	}
+	if p.replicatedDB {
+		p.scratchLog, err = target.independentDatabaseIdentity(ctx, got)
+		if err != nil {
+			return err
+		}
+		if err := independentDisjointDatabaseLogs(p.sourceLog, p.scratchLog); err != nil {
+			return err
+		}
+	}
+	if len(p.replicated) != 0 {
+		db, macros, err := target.independentReplicationEnv(ctx, got)
+		if err != nil {
+			return err
+		}
+		if db == p.sourceDB || !maps.Equal(p.sourceMacros, macros) {
+			return fmt.Errorf("%w: distinct scratch database and identical macros required", errReplicationProof)
+		}
+	}
+
+	return nil
+}
+
+func (p *catalogTopologyProof) afterInstall(ctx context.Context, source, target *Engine) error {
+	if p.hosts != nil {
+		for _, checked := range []*Engine{source, target} {
+			got, err := checked.independentClusterCatalog(ctx, p.snapshot, p.sourceState || checked == target)
+			if err != nil {
+				return err
+			}
+			if err := sameIndependentHosts(p.hosts, got); err != nil {
+				return err
+			}
+		}
+	}
+	if err := p.proveGroups(ctx, source, target); err != nil {
+		return err
+	}
+	if !p.replicatedDB {
+		return nil
+	}
+	current, err := target.independentDatabaseIdentity(ctx, p.hosts)
+	if err != nil {
+		return err
+	}
+	if current.path != p.scratchLog.path {
+		return fmt.Errorf("%w: scratch DDL identity changed", errDatabaseProof)
+	}
+
+	return independentDisjointDatabaseLogs(p.sourceLog, current)
+}
+
+func (p *catalogTopologyProof) proveGroups(ctx context.Context, source, target *Engine) error {
+	if len(p.replicated) == 0 {
+		return nil
+	}
+	currentGroups, err := source.independentReplicationIdentity(ctx, p.replicated, p.hosts)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(p.sourceGroups, currentGroups) {
+		return fmt.Errorf("%w: source group changed during proof", errReplicationProof)
+	}
+	targetGroups, err := target.independentReplicationIdentity(ctx, p.replicated, p.hosts)
+	if err != nil {
+		return err
+	}
+
+	return independentDisjointGroups(p.sourceGroups, targetGroups)
+}
+
+func (p *catalogTopologyProof) afterDrop(ctx context.Context, source, target *Engine, dumps []*Dump) error {
+	if p.hosts == nil {
+		return nil
+	}
+	remaining := maps.Clone(p.snapshot)
+	for _, d := range dumps {
+		for name := range d.Lock.Objects {
+			delete(remaining, name)
+		}
+	}
+	got, err := target.independentClusterCatalog(ctx, remaining, true)
+	if err != nil {
+		return err
+	}
+	if err := sameIndependentHosts(p.hosts, got); err != nil {
+		return err
+	}
+	if !p.replicatedDB {
+		return nil
+	}
+	current, err := source.independentDatabaseIdentity(ctx, p.hosts)
+	if err != nil {
+		return err
+	}
+	if current != p.sourceLog {
+		return fmt.Errorf("%w: source DDL log changed during proof", errDatabaseProof)
+	}
+	final, err := target.independentDatabaseIdentity(ctx, p.hosts)
+	if err != nil {
+		return err
+	}
+	if final.path != p.scratchLog.path {
+		return fmt.Errorf("%w: scratch DDL identity changed", errDatabaseProof)
+	}
+
 	return nil
 }
 
