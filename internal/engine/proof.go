@@ -3,7 +3,6 @@ package engine
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -50,11 +49,14 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump, fa
 			}
 		}
 	}
-	plan, err := e.installWritten(ctx, p, dumps, func(written *sql.DB) error {
-		diff, err := diffFrom(ctx, e.db, written, history)
-		if err != nil {
-			return err
-		}
+	if e.opts.scratch == nil {
+		return nil, ErrNoScratch
+	}
+	staged, err := writtenFS(e.fsys, p, dumps)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := e.installStaged(ctx, staged, dumps, history, nil, func(_ *Engine, _ *Plan, diff *DiffReport) error {
 		rep.add(diff, objects)
 
 		return nil
@@ -95,27 +97,13 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump, fa
 	return plan, nil
 }
 
-// installWritten installs the modules of dumps, with their schema/ and schema.lock as
-// the dumps write them, into a second scratch database, calls fn with it and drops it.
-// Unlike the history install, it uses the new locks (the real fresh-install path).
-// Its executed plan also supplies the reverse order proof.
-func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump, fn func(*sql.DB) error) (*Plan, error) {
-	if e.opts.scratch == nil {
-		return nil, ErrNoScratch
-	}
-	fsys, err := writtenFS(e.fsys, p, dumps)
-	if err != nil {
-		return nil, err
-	}
-	return e.installStaged(ctx, fsys, dumps, nil, func(proof *Engine, _ *Plan) error {
-		return fn(proof.db)
-	})
-}
-
-// installStaged runs the actual lock-based plan and permits verification of
-// that exact plan and its database before scratch cleanup. The caller stages
-// the project once; neither this helper nor its callback publishes files.
-func (e *Engine) installStaged(ctx context.Context, fsys fs.FS, dumps []*Dump, before func(*Engine) error, fn func(*Engine, *Plan) error) (*Plan, error) {
+// installStaged runs the actual lock-based plan and compares the installed
+// catalog with the source snapshot. The caller interprets the report and can
+// verify additional facts on the same installation before scratch cleanup.
+// Neither this helper nor its callback publishes files.
+func (e *Engine) installStaged(ctx context.Context, fsys fs.FS, dumps []*Dump, snapshot map[string]string,
+	before func(*Engine) error, fn func(*Engine, *Plan, *DiffReport) error,
+) (*Plan, error) {
 	if e.opts.scratch == nil {
 		return nil, ErrNoScratch
 	}
@@ -152,7 +140,12 @@ func (e *Engine) installStaged(ctx context.Context, fsys fs.FS, dumps []*Dump, b
 		return nil, errors.Join(fmt.Errorf("install of the written schema: %w", err), drop())
 	}
 
-	return plan, errors.Join(fn(proof, plan), drop())
+	report, err := diffFrom(ctx, e.db, proof.db, snapshot)
+	if err != nil {
+		return nil, errors.Join(err, drop())
+	}
+
+	return plan, errors.Join(fn(proof, plan, report), drop())
 }
 
 // writtenFS is fsys with schema/ and schema.lock of the modules of dumps as the dumps

@@ -57,7 +57,72 @@ jobs:
               port=19000
               http=18123
               tags=integration,corpus
-              tests='^Test(RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot)$'
+              tests='^Test(RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot|ProofFailsOnAWrongFile)
+              ;;
+            atomic-cluster)
+              version=25.5
+              topology=cluster
+              shards=1
+              replicas=2
+              port=29000
+              http=28123
+              tests='^Test(IndependentSchemaHomogeneousCluster|IndependentSchemaReplicatedKeeperFacts|IndependentSchemaReplicatedCluster|RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot)$'
+              ;;
+            atomic-sharded)
+              version=26.10
+              topology=cluster
+              shards=2
+              replicas=4
+              port=29000
+              http=28123
+              tests='^Test(IndependentSchemaHomogeneousCluster|IndependentSchemaShardMacros|IndependentSchemaShardedReplication|RefreshFromHistory|RefreshKeepsWhatTheServerDoesNot)$'
+              ;;
+            replicated-database)
+              version=26.3
+              topology=replicated
+              shards=2
+              replicas=4
+              port=29000
+              http=28123
+              tests='^Test(IndependentSchemaReplicatedDatabaseFacts|IndependentSchemaReplicatedDatabase|IndependentSchemaDisjointDatabaseLogs|ReplicatedCycle|ReplicatedRefusals)$'
+              ;;
+            *)
+              echo "Unknown validation profile" >&2
+              exit 2
+              ;;
+          esac
+          dsns=()
+          for ((i=0; i<replicas; i++)); do
+            dsns+=("clickhouse://default:modhouse@localhost:$((port+i))/modhouse")
+          done
+          {
+            printf 'CH_VERSION=%s\n' "$version"
+            printf 'CH_TOPOLOGY=%s\n' "$topology"
+            printf 'TEST_TAGS=%s\n' "$tags"
+            printf 'TEST_PATTERN=%s\n' "$tests"
+            printf 'MODHOUSE_TEST_DSN=%s\n' "${dsns[0]}"
+            printf 'MODHOUSE_TEST_REPLICA_DSNS=%s\n' "${dsns[*]}"
+            printf 'MODHOUSE_TEST_TOPOLOGY=%s\n' "$topology"
+            printf 'MODHOUSE_TEST_CLUSTER=modhouse\n'
+            printf 'MODHOUSE_TEST_HTTP_URL=http://localhost:%s\n' "$http"
+            printf 'MODHOUSE_TEST_SHARDS=%s\n' "$shards"
+          } >> "$GITHUB_ENV"
+          printf 'Profile %s: ClickHouse %s, %s, %s replica(s)\n' "$profile" "$version" "$topology" "$replicas"
+      - name: Start test environment
+        run: go run ./internal/ci up -version "$CH_VERSION" -topology "$CH_TOPOLOGY"
+      - name: Run selected tests
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: go test -tags "$TEST_TAGS" -count=1 -parallel=1 -timeout=35m -v -run "$TEST_PATTERN" ./internal/engine
+      - name: Stop test environment
+        if: always() && env.CH_VERSION != ''
+        run: go run ./internal/ci down -version "$CH_VERSION" -topology "$CH_TOPOLOGY"
+      - name: Run pinned corpus in offline ClickHouse namespace
+        if: success() && env.CH_TOPOLOGY == 'single'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash internal/ci/isolated-schema-corpus.sh
+
               ;;
             atomic-cluster)
               version=25.5

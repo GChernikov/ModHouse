@@ -279,12 +279,8 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 	if err := source.CheckSchemaLock(ctx); err != nil {
 		return fmt.Errorf("independent schema: source lock: %w", err)
 	}
-	if _, err := e.installStaged(ctx, staged, dumps, before, func(target *Engine, plan *Plan) error {
+	if _, err := e.installStaged(ctx, staged, dumps, snapshot, before, func(target *Engine, plan *Plan, report *DiffReport) error {
 		if err := target.CheckSchemaLock(ctx); err != nil {
-			return err
-		}
-		report, err := diffFrom(ctx, e.db, target.db, snapshot)
-		if err != nil {
 			return err
 		}
 		if !report.OK() || len(report.Unverified) != 0 {
@@ -292,7 +288,7 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 		}
 		// Detect visible drift after restore. Quiescence remains
 		// a caller contract, not a transactional snapshot guarantee.
-		report, err = independentDiff(ctx, e, target, excluded)
+		report, err := independentDiff(ctx, e, target, excluded)
 		if err != nil {
 			return err
 		}
