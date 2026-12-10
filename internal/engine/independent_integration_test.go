@@ -396,7 +396,29 @@ func TestIndependentSchemaDictionary(t *testing.T) {
 	if got := chtest.Strings(t, b, "SELECT dictGet('"+targetDB+".dict_countries', 'name', toUInt64(1))"); len(got) != 1 || got[0] != "fr" {
 		t.Fatal("target dictionary lookup failed")
 	}
-	t.Log("explicit dictionary credential preserved, masked field reported without value, repeat and target lookup passed")
+	// Native refresh must use exactly the same credential reconciliation,
+	// starting with the declared model rather than the live source.
+	native, err := New(chtest.Database(t, env), current, WithVars(values), WithDump(DumpConfig{DatabaseVar: "CH_DB"}), WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+		return chtest.Database(t, env), func() error { return nil }, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeDumps, err := native.RefreshSchemas(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nativeDumps) != 1 || nativeDumps[0].Portable == nil || len(nativeDumps[0].Portable.Variables) != 1 ||
+		nativeDumps[0].Portable.Variables[0] != v {
+		t.Fatal("native refresh lost the declared credential metadata")
+	}
+	for _, f := range nativeDumps[0].Files {
+		if f.Object == "dict_countries" && (!strings.Contains(string(f.Content), "${DICT_PASSWORD}") ||
+			strings.Contains(string(f.Content), "[HIDDEN]") || strings.Contains(string(f.Content), "modhouse")) {
+			t.Fatal("native refresh lost or exposed credential")
+		}
+	}
+	t.Log("explicit dictionary credential preserved by independent and native refresh, masked field reported without value, repeat and target lookup passed")
 }
 
 func TestIndependentSchemaViews(t *testing.T) {

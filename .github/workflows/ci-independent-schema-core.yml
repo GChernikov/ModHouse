@@ -59,7 +59,7 @@ jobs:
               port=19000
               http=18123
               tags=integration,corpus
-              tests='^Test(NativeCatalogPipeline|CatalogBindingContract|ModeledChecksReplayedBaseMigrations|RefreshFromCatalog|RefreshKeepsWhatTheServerDoesNot|ProofFailsOnAWrongFile|PortableDump|MaterializeBindings|GroupedAllocator|GroupedPrefixes|GroupedReuse|GroupedSemanticPolicy|ParameterizationDictionaryRoles|ParameterizationKafkaRoles|IndependentSchemaGroupedKafka|IndependentSchemaVerticalSlice|IndependentSchemaModuleBindings)$'
+              tests='^Test(NativeCatalogPipeline|CatalogBindingContract|ModeledChecksReplayedBaseMigrations|RefreshFromCatalog|RefreshKeepsWhatTheServerDoesNot|ProofFailsOnAWrongFile|PortableDump|MaterializeBindings|GroupedAllocator|GroupedPrefixes|GroupedReuse|GroupedSemanticPolicy|ParameterizationDictionaryRoles|ParameterizationKafkaRoles|IndependentSchemaGroupedKafka|IndependentSchemaVerticalSlice|IndependentSchemaModuleBindings|IndependentSchemaDictionary)$'
               ;;
             atomic-cluster)
               version=25.5

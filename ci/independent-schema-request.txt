@@ -1,2 +1,2 @@
-replicated-database
-restore-default-config-and-local-replicated-models
+standalone-corpus
+native-refresh-declared-dictionary-credential

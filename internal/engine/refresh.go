@@ -113,11 +113,9 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err := head.validateCatalogObjects(g, g.Tables(), prior, true); err != nil {
 		return nil, err
 	}
-	for _, name := range g.Names() {
-		if hiddenLiteral(g.Objects[name].Create) {
-			return nil, fmt.Errorf("catalog refresh: %s: masked source not yet supported", name)
-		}
-	}
+	// The shared reconciler validates selected objects' masked values
+	// against explicitly declared model bindings. Do not reject supported
+	// dictionary credentials here, before that validation can run.
 	if err := head.proveGraph(ctx, p, g, installed); err != nil {
 		return nil, err
 	}
