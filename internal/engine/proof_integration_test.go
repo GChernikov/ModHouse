@@ -65,6 +65,12 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		d := dumps[0]
+		if d.Lock.Migration != 0 {
+			t.Fatal("catalog generation must not attach a native migration boundary")
+		}
+		// This test exercises the native installation proof. Attach its
+		// migration boundary just as RefreshSchemas does before that proof.
+		d.Lock.Migration = p.Module(d.Module).LastMigration()
 		if _, ok := facts.canonical["t"]; !ok {
 			t.Fatal("dump must populate the shared canonical snapshot")
 		}
