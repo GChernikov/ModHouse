@@ -396,6 +396,9 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 		if err := target.CheckSchemaLock(ctx, Modules(modules...)); err != nil {
 			return fmt.Errorf("target lock: %w", err)
 		}
+		if err := e.proveVisibleViewArguments(ctx, target, facts); err != nil {
+			return err
+		}
 		// Detect visible drift after restore. Quiescence remains
 		// a caller contract, not a transactional snapshot guarantee.
 		report, err := independentDiff(ctx, e, target, excluded)
@@ -482,6 +485,45 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 		return nil
 	}); err != nil {
 		return fmt.Errorf("schema proof: restore proof: %w", err)
+	}
+	return nil
+}
+
+// proveVisibleViewArguments complements canonical lock comparison on
+// releases where ClickHouse exposes the arguments. Never equate two masks.
+func (e *Engine) proveVisibleViewArguments(ctx context.Context, target *Engine, facts *dumpFacts) error {
+	if len(facts.k.Parameterized) == 0 {
+		return nil
+	}
+	targetDB, err := ddl.CurrentDatabase(ctx, target.db)
+	if err != nil {
+		return err
+	}
+	for _, table := range facts.tables {
+		name := table.Name
+		want, visible := ddl.VisibleViewArguments(facts.graph.Objects[name].Create, facts.k.DB, facts.k.Objects, facts.k.Parameterized)
+		if !visible {
+			return fmt.Errorf("catalog proof: %s: hidden view arguments cannot be verified", name)
+		}
+		if len(want) == 0 {
+			continue
+		}
+		if e.opts.topology.IsCluster() {
+			return fmt.Errorf("catalog proof: %s: clustered view argument proof not supported", name)
+		}
+		for _, check := range []struct {
+			engine *Engine
+			db     string
+		}{{e, facts.k.DB}, {target, targetDB}} {
+			raw, err := ddl.ShowCreate(ctx, check.engine.db, name)
+			if err != nil {
+				return err
+			}
+			got, visible := ddl.VisibleViewArguments(raw, check.db, facts.k.Objects, facts.k.Parameterized)
+			if !visible || !slices.Equal(want, got) {
+				return fmt.Errorf("catalog proof: %s: view arguments differ or are hidden", name)
+			}
+		}
 	}
 	return nil
 }
@@ -629,7 +671,8 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	if hiddenLiteral(content) {
 		return fmt.Errorf("independent schema: %s: unresolved hidden value", f.Object)
 	}
-	// The sole permitted masked lock field is a declared dictionary password.
+	// A declared dictionary password and canonical masks of visible view
+	// arguments are allowed. Actual view arguments are compared at restore.
 	lockForCheck := entry.DDL
 	if engine == "Dictionary" && bindings["source.password"] != "" {
 		var bindErr *ddl.BindError
@@ -637,6 +680,10 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 		if bindErr != nil {
 			return fmt.Errorf("independent schema: %s: missing password lock address", f.Object)
 		}
+	}
+	args, visible := ddl.VisibleViewArguments(facts.graph.Objects[f.Object].Create, facts.k.DB, facts.k.Objects, facts.k.Parameterized)
+	if visible && len(args) != 0 {
+		lockForCheck = ddl.IgnoreViewArgumentMasks(lockForCheck, facts.k.Parameterized)
 	}
 	if hiddenLiteral(lockForCheck) {
 		return fmt.Errorf("independent schema: %s: unsupported masked lock field", f.Object)

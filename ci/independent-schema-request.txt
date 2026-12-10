@@ -1,2 +1,2 @@
 standalone-corpus
-validate-generated-database-reference-locations-not-entire-ddl
+prove-visible-view-arguments-separately-from-canonical-lock
