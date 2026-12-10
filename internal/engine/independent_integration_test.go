@@ -953,3 +953,114 @@ func TestIndependentSchemaKafkaConsumer(t *testing.T) {
 	}
 	t.Log("Kafka consumer DDL and graph restored under explicit isolation contract; default and multiple-consumer cases refused; no broker delivery tested")
 }
+
+func TestIndependentSchemaKafkaProducer(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("standalone only")
+	}
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := a.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No broker is reachable in this fixture. The test proves the restored
+	// graph and absence of probe writes, not Kafka message delivery.
+	const queue = "CREATE TABLE outbox (id UInt64) ENGINE = Kafka SETTINGS kafka_broker_list = '127.0.0.1:1', kafka_topic_list = 'dev.out', kafka_group_name = 'dev_g', kafka_format = 'JSONEachRow'"
+	exec(queue)
+	for _, name := range []string{"events", "intermediate", "safe_events"} {
+		exec("CREATE TABLE "+name+" (id UInt64) ENGINE = MergeTree ORDER BY id")
+	}
+	exec("CREATE MATERIALIZED VIEW stage_events TO intermediate AS SELECT id FROM events")
+	exec("CREATE MATERIALIZED VIEW publish_events TO outbox AS SELECT id FROM intermediate")
+	fsys := fstest.MapFS{
+		"m/module.yaml": {Data: []byte("")},
+		"m/schema/outbox.sql": {Data: []byte(strings.NewReplacer("127.0.0.1:1", "${BROKERS}", "dev.out", "${TOPIC_PREFIX}out", "dev_g", "${GROUP_PREFIX}g").Replace(queue))},
+	}
+	var databases []string
+	newEngine := func(project fstest.MapFS) *Engine {
+		t.Helper()
+		e, err := New(a, project, WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+			b := chtest.Database(t, env)
+			name, err := ddl.CurrentDatabase(ctx, b)
+			if err != nil {
+				return nil, nil, err
+			}
+			databases = append(databases, name)
+			return b, func() error { return nil }, nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := newEngine(fsys)
+	vars := Vars{"BROKERS": "127.0.0.1:1", "TOPIC_PREFIX": "dev.", "GROUP_PREFIX": "dev_"}
+	dumps, values, err := e.independentSchemas(ctx, vars, independentScope{})
+	if dumps != nil || values != nil || err == nil || !strings.Contains(err.Error(), "requires isolated stream proof") || len(databases) != 0 {
+		t.Fatalf("expected default refusal before scratch creation, got %v", err)
+	}
+	scope := independentScope{isolatedStreams: true}
+	dumps, values, err = e.independentSchemas(ctx, vars, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dumps) != 1 || len(dumps[0].Files) != 6 {
+		t.Fatal("unexpected restored producer model")
+	}
+	d := dumps[0]
+	mv := d.Lock.Objects["publish_events"]
+	if mv.After["intermediate"] != "fires_on" || mv.After["outbox"] != "to" {
+		t.Fatal("Kafka producer dependencies missing")
+	}
+	for _, f := range d.Files {
+		if f.Object == "outbox" {
+			for _, binding := range []string{"${BROKERS}", "${TOPIC_PREFIX}out", "${GROUP_PREFIX}g"} {
+				if !strings.Contains(string(f.Content), binding) {
+					t.Fatal("Kafka producer binding lost")
+				}
+			}
+		}
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := writtenFS(fsys, p, dumps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e = newEngine(current)
+	repeated, _, err := e.independentSchemas(ctx, values, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(repeated[0].Lock.Marshal()) != string(d.Lock.Marshal()) {
+		t.Fatal("Kafka producer graph lock changed on repeat")
+	}
+	// Observe the actual graph-probe queries, even when the final reverse
+	// proof has already dropped the tables. A separate local table is the
+	// positive control: its insert must really have happened.
+	exec("SYSTEM FLUSH LOGS")
+	for _, db := range databases {
+		var unsafe, safe uint64
+		err := a.QueryRowContext(ctx, "SELECT countIf(position(query, 'INSERT INTO `events`') = 1 OR position(query, 'INSERT INTO `intermediate`') = 1 OR position(query, 'INSERT INTO `outbox`') = 1), countIf(position(query, 'INSERT INTO `safe_events`') = 1) FROM system.query_log WHERE current_database = ? AND query_kind = 'Insert'", db).Scan(&unsafe, &safe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if unsafe != 0 || safe == 0 {
+			t.Fatalf("expected unsafe direct and transitive probes skipped, safe probe executed; unsafe=%d safe=%d", unsafe, safe)
+		}
+	}
+	// Do not allow a stream to be both an input and an output endpoint.
+	exec("CREATE MATERIALIZED VIEW consume_outbox TO safe_events AS SELECT id FROM outbox")
+	before := len(databases)
+	dumps, values, err = e.independentSchemas(ctx, vars, scope)
+	if dumps != nil || values != nil || err == nil || !strings.Contains(err.Error(), "separate Kafka producer and consumer endpoints") || len(databases) != before {
+		t.Fatalf("expected mixed endpoint refusal before scratch creation, got %v", err)
+	}
+	t.Log("Kafka producer restored; query_log confirmed unsafe direct and transitive inserts skipped, local insert executed; mixed endpoint refused")
+}
