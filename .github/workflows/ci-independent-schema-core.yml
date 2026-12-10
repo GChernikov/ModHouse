@@ -68,7 +68,7 @@ jobs:
               replicas=2
               port=29000
               http=28123
-              tests='^Test(IndependentSchemaHomogeneousCluster|IndependentSchemaReplicatedKeeperFacts|IndependentSchemaReplicatedCluster|RefreshFromCatalog|RefreshKeepsWhatTheServerDoesNot)$'
+              tests='^Test(IndependentSchemaHomogeneousCluster|IndependentSchemaReplicatedKeeperFacts|IndependentSchemaReplicatedCluster|NativeCatalogCluster|RefreshFromCatalog)$'
               ;;
             atomic-sharded)
               version=26.10
@@ -77,7 +77,7 @@ jobs:
               replicas=4
               port=29000
               http=28123
-              tests='^Test(IndependentSchemaHomogeneousCluster|IndependentSchemaShardMacros|IndependentSchemaShardedReplication|RefreshFromCatalog|RefreshKeepsWhatTheServerDoesNot)$'
+              tests='^Test(IndependentSchemaHomogeneousCluster|IndependentSchemaShardMacros|IndependentSchemaShardedReplication|NativeCatalogCluster|RefreshFromCatalog)$'
               ;;
             replicated-database)
               version=26.3

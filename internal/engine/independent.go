@@ -151,6 +151,9 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 // contract regardless of whether the catalog comes from migrations or a live database.
 func (e *Engine) validateCatalogObjects(g *ddl.Graph, tables []ddl.Table, prior map[string]independentDefinition) error {
 	for _, table := range tables {
+		if DefaultStateTables().Has(table.Name) {
+			continue
+		}
 		o := g.Objects[table.Name]
 		if !e.opts.topology.IsCluster() {
 			// Standalone catalog equality does not prove physical replica
@@ -296,7 +299,12 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 		return err
 	}
 	replicated := make(map[string]bool)
+	sourceState := false
 	for _, table := range facts.tables {
+		if DefaultStateTables().Has(table.Name) {
+			sourceState = true
+			continue
+		}
 		if table.Engine == "ReplicatedMergeTree" {
 			replicated[table.Name] = true
 		}
@@ -307,7 +315,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 	var scratchLog independentDatabaseLog
 	var before func(*Engine) error
 	if e.opts.topology.IsCluster() {
-		hosts, err = e.independentClusterCatalog(ctx, snapshot, false)
+		hosts, err = e.independentClusterCatalog(ctx, snapshot, sourceState)
 		if err != nil {
 			return fmt.Errorf("independent schema: source cluster: %w", err)
 		}
@@ -389,7 +397,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 		// Prove reverse order on the restored scratch database only.
 		if hosts != nil {
 			for _, checked := range []*Engine{e, target} {
-				got, err := checked.independentClusterCatalog(ctx, snapshot, checked == target)
+				got, err := checked.independentClusterCatalog(ctx, snapshot, sourceState || checked == target)
 				if err != nil {
 					return err
 				}
@@ -430,7 +438,13 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 			return err
 		}
 		if hosts != nil {
-			got, err := target.independentClusterCatalog(ctx, nil, true)
+			remaining := maps.Clone(snapshot)
+			for _, d := range dumps {
+				for name := range d.Lock.Objects {
+					delete(remaining, name)
+				}
+			}
+			got, err := target.independentClusterCatalog(ctx, remaining, true)
 			if err != nil {
 				return err
 			}

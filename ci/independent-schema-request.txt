@@ -1,2 +1,2 @@
-standalone-corpus
-single-catalog-emission-with-export-or-model-binding-policy
+atomic-cluster
+native-catalog-refresh-with-atomic-cluster-state-and-keeper-proof

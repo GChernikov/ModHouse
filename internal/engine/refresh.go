@@ -26,8 +26,11 @@ import (
 // This research cutover deliberately refuses unsupported source topologies
 // and migration-only bindings rather than falling back to lexical reconstruction.
 func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump, error) {
-	if e.opts.topology.IsCluster() || e.opts.topology.Replicated {
-		return nil, fmt.Errorf("catalog refresh: cluster source preparation is not yet supported")
+	if e.opts.topology.Replicated {
+		return nil, fmt.Errorf("catalog refresh: Replicated database source preparation is not yet supported")
+	}
+	if e.opts.topology.IsCluster() && e.opts.topology.StateEngine != "" {
+		return nil, fmt.Errorf("catalog refresh: default cluster state engine required")
 	}
 	ro := newRunOptions(opts)
 	p, err := e.Load()
@@ -53,6 +56,17 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err := e.checkHistorySettings(ctx); err != nil {
 		return nil, err
 	}
+	if e.opts.topology.IsCluster() {
+		hosts, err := e.independentClusterCatalog(ctx, nil, false)
+		if err != nil {
+			return nil, fmt.Errorf("catalog refresh: source preflight: %w", err)
+		}
+		// Native installation creates replicated state tables even when
+		// the model has none. Check the macro layout before writing them.
+		if _, _, err := e.independentReplicationEnv(ctx, hosts); err != nil {
+			return nil, err
+		}
+	}
 	owners := make(map[string]string)
 	head, err := e.installScratch(ctx, BaseFS(ro.base), Modules(modules...), Owners(owners), oneByOne(), checkSource())
 	if err != nil {
@@ -71,7 +85,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if name := head.opts.dump.DatabaseVar; name != "" {
 		values[name], _ = head.opts.vars.LookupVar(name)
 	}
-	prior, _, err := readPriorModel(p, head.opts.dump.DatabaseVar, values, "", installed)
+	prior, _, err := readPriorModel(p, head.opts.dump.DatabaseVar, values, head.opts.topology.OnCluster(), installed)
 	if err != nil {
 		return nil, err
 	}

@@ -1616,3 +1616,65 @@ func TestNativeCatalogPipeline(t *testing.T) {
 	}
 }
 
+
+// TestNativeCatalogCluster exercises the public refresh pipeline with native
+// migrations and replicated state tables on a homogeneous Atomic cluster.
+func TestNativeCatalogCluster(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if !env.IsCluster() || env.IsReplicated() {
+		t.Skip("Atomic cluster only")
+	}
+	ctx := t.Context()
+	file := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+	fsys := fstest.MapFS{
+		"m/schema/events.sql": file(env.SQL("CREATE TABLE IF NOT EXISTS events@on (id UInt64) ENGINE = ReplicatedMergeTree("+independentKeeperArgs+") ORDER BY id")),
+		"m/schema/local.sql": file(env.SQL("CREATE TABLE IF NOT EXISTS local@on (id UInt64) ENGINE = MergeTree ORDER BY id")),
+		"m/migrations/20260101000000_init.sql": file("SELECT 1"),
+	}
+	newEngine := func(model fstest.MapFS) *Engine {
+		t.Helper()
+		e, err := New(chtest.Database(t, env), model,
+			WithAppliedBy("test"), WithTopology(Topology{Cluster: "{cluster}", InsertQuorum: env.Replicas()}),
+			WithDump(DumpConfig{ReplicatedArgs: independentKeeperArgs}),
+			WithScratch(func(context.Context) (*sql.DB, func() error, error) {
+				return chtest.Database(t, env), func() error { return nil }, nil
+			}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	initial := newEngine(fsys)
+	p, err := initial.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := initial.RefreshSchemas(ctx, Modules("m"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := writtenFS(fsys, p, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := maps.Clone(base)
+	head["m/migrations/20260102000000_add.sql"] = file(env.SQL("ALTER TABLE events@on ADD COLUMN note String"))
+	e := newEngine(head)
+	dumps, err := e.RefreshSchemas(ctx, BaseFS(base), Modules("m"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dumps) != 1 || len(dumps[0].Files) != 2 || dumps[0].Lock.Migration != 20260102000000 {
+		t.Fatal("native cluster candidate lost objects or migration boundary")
+	}
+	for _, f := range dumps[0].Files {
+		if f.Object == "events" && (!strings.Contains(string(f.Content), "note") ||
+			!strings.Contains(string(f.Content), independentKeeperArgs)) {
+			t.Fatal("replicated definition or migration result lost")
+		}
+	}
+	// The source database must remain intact after reverse-order proof.
+	if n := chtest.Scalar[uint64](t, e.db, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name IN ('events','local')"); n != 2 {
+		t.Fatal("restore proof removed source objects")
+	}
+}
