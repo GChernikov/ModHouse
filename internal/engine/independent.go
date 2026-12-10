@@ -107,7 +107,8 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		selected[m.Name] = true
 	}
 	var databaseEngine string
-	if err := e.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = currentDatabase()").Scan(&databaseEngine); err != nil {
+	if err := e.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = currentDatabase()").
+		Scan(&databaseEngine); err != nil {
 		return nil, nil, fmt.Errorf("independent schema: read database engine: %w", err)
 	}
 	wantEngine := "Atomic"
@@ -195,8 +196,10 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 // validateCatalogTopology checks the shared configuration contract before
 // either source preparation or a restore can execute DDL.
 func (e *Engine) validateCatalogTopology() error {
-	if e.opts.topology.Replicated && (!e.opts.topology.IsCluster() || e.opts.topology.StateEngine != "" || e.opts.dump.ReplicatedArgs != ddl.OmitReplicatedArgs) {
-		return fmt.Errorf("%w: Replicated database requires configured cluster, default state engine and omitted Keeper arguments",
+	if e.opts.topology.Replicated &&
+		(!e.opts.topology.IsCluster() || e.opts.topology.StateEngine != "" || e.opts.dump.ReplicatedArgs != ddl.OmitReplicatedArgs) {
+		return fmt.Errorf("%w: Replicated database requires configured cluster, default state engine "+
+			"and omitted Keeper arguments",
 			errCatalogSchema)
 	}
 	return nil
@@ -275,7 +278,8 @@ func (e *Engine) validateDistributed(ctx context.Context, g *ddl.Graph, o *ddl.O
 		len(targets) != 1 || g.Objects[targets[0]] == nil ||
 		!strings.HasSuffix(g.Objects[targets[0]].Engine, "MergeTree") ||
 		!clusterCatalogEngine(g.Objects[targets[0]].Engine) {
-		return "", fmt.Errorf("%w: %s: Distributed requires the configured literal cluster and a local MergeTree target",
+		return "", fmt.Errorf("%w: %s: Distributed requires the configured literal cluster "+
+			"and a local MergeTree target",
 			errIndependentSchema, o.Name)
 	}
 
@@ -297,7 +301,8 @@ func validateRefreshDefinition(o *ddl.Object, old independentDefinition, native 
 }
 
 // readPriorModel reads authored facts independently of how the source was prepared.
-func readPriorModel(p *Project, dbVar string, values Vars, cluster string, scope ...map[string]bool) (map[string]independentDefinition, map[string]string, error) {
+func readPriorModel(p *Project, dbVar string, values Vars, cluster string, scope ...map[string]bool,
+) (map[string]independentDefinition, map[string]string, error) {
 	prior := make(map[string]independentDefinition)
 	declared := make(map[string]string)
 	for _, m := range p.Modules {
@@ -324,7 +329,8 @@ func readPriorModel(p *Project, dbVar string, values Vars, cluster string, scope
 // generateCatalog builds a candidate from prepared catalog facts and model
 // bindings. It performs no source installation, history analysis or restore.
 func (e *Engine) generateCatalog(ctx context.Context,
-	p *Project, facts *dumpFacts, prior map[string]independentDefinition, values Vars, modules ...string) ([]*Dump, error) {
+	p *Project, facts *dumpFacts, prior map[string]independentDefinition, values Vars, modules ...string,
+) ([]*Dump, error) {
 	dbVar := e.opts.dump.DatabaseVar
 	replicatedDB := e.opts.topology.Replicated
 	// Reserve all supplied names before allocation. Parsing the prior model
@@ -382,16 +388,18 @@ func (e *Engine) generateCatalog(ctx context.Context,
 	dumps := make([]*Dump, 0, len(modules))
 	for _, name := range modules {
 		portable := &PortableDump{}
-		d, err := e.dump(ctx, p, &ordered, name, runOptions{}, func(t ddl.Table, f *DumpFile, entry *project.LockObject) error {
+		transform := func(t ddl.Table, f *DumpFile, entry *project.LockObject) error {
 			if seen[t.Name] || facts.owners[t.Name] != name {
 				return fmt.Errorf("%w: %s: inconsistent object ownership", errIndependentSchema, t.Name)
 			}
-			if err := independentReconcileObject(f, entry, facts, prior, &allocator, portable, values, dbVar, replicatedDB); err != nil {
+			if err := independentReconcileObject(f, entry, facts, prior, &allocator, portable, values,
+				dbVar, replicatedDB); err != nil {
 				return err
 			}
 			seen[t.Name] = true
 			return nil
-		})
+		}
+		d, err := e.dump(ctx, p, &ordered, name, runOptions{}, transform)
 		if err != nil {
 			return nil, err
 		}
@@ -410,7 +418,9 @@ func (e *Engine) generateCatalog(ctx context.Context,
 // proveCatalog installs the actual candidate once, compares the catalog
 // and proves reverse order. Cluster-specific physical identity checks surround
 // the shared structural proof.
-func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, facts *dumpFacts, excluded map[string]bool) error {
+func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, facts *dumpFacts,
+	excluded map[string]bool,
+) error {
 	snapshot, err := facts.canonicalSchema(ctx)
 	if err != nil {
 		return err
@@ -496,7 +506,7 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 	if err := source.CheckSchemaLock(ctx, Modules(modules...)); err != nil {
 		return fmt.Errorf("schema proof: source lock: %w", err)
 	}
-	if _, err := e.installStaged(ctx, staged, dumps, snapshot, before, func(target *Engine, plan *Plan, report *DiffReport) error {
+	check := func(target *Engine, plan *Plan, report *DiffReport) error {
 		if err := proofDifference(p, dumps, report); err != nil {
 			return err
 		}
@@ -590,7 +600,8 @@ func (e *Engine) proveCatalog(ctx context.Context, p *Project, dumps []*Dump, fa
 			}
 		}
 		return nil
-	}); err != nil {
+	}
+	if _, err := e.installStaged(ctx, staged, dumps, snapshot, before, check); err != nil {
 		return fmt.Errorf("schema proof: restore proof: %w", err)
 	}
 	return nil
@@ -608,7 +619,8 @@ func (e *Engine) proveVisibleViewArguments(ctx context.Context, target *Engine, 
 	}
 	for _, table := range facts.tables {
 		name := table.Name
-		want, visible := ddl.VisibleViewArguments(facts.graph.Objects[name].Create, facts.k.DB, facts.k.Objects, facts.k.Parameterized)
+		want, visible := ddl.VisibleViewArguments(facts.graph.Objects[name].Create,
+			facts.k.DB, facts.k.Objects, facts.k.Parameterized)
 		if !visible {
 			return fmt.Errorf("%w: %s: hidden view arguments cannot be verified", errCatalogProof, name)
 		}
@@ -647,7 +659,8 @@ func independentExclusions(g *ddl.Graph, excluded map[string]bool) error {
 			return fmt.Errorf("%w: %s: exclusion requires an existing ordinary MergeTree table",
 				errIndependentSchema, name)
 		}
-		if len(o.Refs)+len(o.External)+len(o.Missing)+len(o.Refusals)+len(o.FiresOn)+len(o.Loading) != 0 || o.Target != "" {
+		if len(o.Refs)+len(o.External)+len(o.Missing)+len(o.Refusals)+len(o.FiresOn)+len(o.Loading) != 0 ||
+			o.Target != "" {
 			return fmt.Errorf("%w: %s: excluded table has dependencies", errIndependentSchema, name)
 		}
 	}
@@ -699,7 +712,8 @@ func independentDiff(ctx context.Context, source, target *Engine, excluded map[s
 // independentReconcileObject applies model-owned bindings and creation facts
 // before the catalog traversal publishes an object into the candidate.
 func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *dumpFacts,
-	prior map[string]independentDefinition, allocator *groupedAllocator, portable *PortableDump, values Vars, dbVar string, replicatedDB bool,
+	prior map[string]independentDefinition, allocator *groupedAllocator, portable *PortableDump,
+	values Vars, dbVar string, replicatedDB bool,
 ) error {
 	content := string(f.Content)
 	engine := facts.graph.Objects[f.Object].Engine
@@ -723,7 +737,8 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 	found := ddl.PortableOf(f.Object, engine, content, dbVar)
 	// A Distributed cluster reference was checked against the configured
 	// topology and the actual local target before catalog generation.
-	localDistributed := engine == engineDistributed && len(found.Dependencies) == 1 && found.Dependencies[0].Kind == resourceCluster
+	localDistributed := engine == engineDistributed && len(found.Dependencies) == 1 &&
+		found.Dependencies[0].Kind == resourceCluster
 	if found.Unclassified || (len(found.Dependencies) != 0 && !localDistributed) {
 		return fmt.Errorf("%w: %s: unsupported resource", errIndependentSchema, f.Object)
 	}
@@ -796,7 +811,8 @@ func independentReconcileObject(f *DumpFile, entry *project.LockObject, facts *d
 			return fmt.Errorf("%w: %s: missing password lock address", errIndependentSchema, f.Object)
 		}
 	}
-	args, visible := ddl.VisibleViewArguments(facts.graph.Objects[f.Object].Create, facts.k.DB, facts.k.Objects, facts.k.Parameterized)
+	args, visible := ddl.VisibleViewArguments(facts.graph.Objects[f.Object].Create,
+		facts.k.DB, facts.k.Objects, facts.k.Parameterized)
 	if visible && len(args) != 0 {
 		lockForCheck = ddl.IgnoreViewArgumentMasks(lockForCheck, facts.k.Parameterized)
 	}
@@ -869,7 +885,8 @@ type independentDefinition struct {
 }
 
 func (d independentDefinition) authored() bool {
-	return len(d.bindings) != 0 || len(d.creationSettings) != 0 || d.refreshEmpty || d.query != "" || d.generatedDBDDL != ""
+	return len(d.bindings) != 0 || len(d.creationSettings) != 0 || d.refreshEmpty ||
+		d.query != "" || d.generatedDBDDL != ""
 }
 
 // independentBindingDefinition extracts model-owned expressions, not their
@@ -879,7 +896,8 @@ func independentBindingDefinition(src, dbVar string, values Vars, cluster ...str
 	return readIndependentDefinition(src, dbVar, values, false, cluster...)
 }
 
-func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB bool, cluster ...string) (independentDefinition, error) {
+func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB bool, cluster ...string,
+) (independentDefinition, error) {
 	sts := sqlfile.Statements(src)
 	if len(sts) != 1 {
 		return independentDefinition{}, errSingleCreate
@@ -896,7 +914,8 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 	if ok && c.Kind == sqlfile.MaterializedView {
 		engine = engineMaterializedView
 	}
-	if !ok || (c.Kind != sqlfile.Table && c.Kind != sqlfile.Dictionary && c.Kind != sqlfile.View && c.Kind != sqlfile.MaterializedView) {
+	if !ok || (c.Kind != sqlfile.Table && c.Kind != sqlfile.Dictionary &&
+		c.Kind != sqlfile.View && c.Kind != sqlfile.MaterializedView) {
 		return independentDefinition{}, errUnsupportedDefinition
 	}
 	if c.OnCluster {
@@ -905,7 +924,8 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 		valid := false
 		if len(cluster) == 1 && cluster[0] != "" {
 			for i, token := range sts[0].Tokens {
-				if i+2 < len(sts[0].Tokens) && token.Off >= c.End && token.Is("ON") && sts[0].Tokens[i+1].Is("CLUSTER") {
+				if i+2 < len(sts[0].Tokens) && token.Off >= c.End &&
+					token.Is("ON") && sts[0].Tokens[i+1].Is("CLUSTER") {
 					valid = sts[0].Tokens[i+2].Text == sqlfile.QuoteString(cluster[0])
 					break
 				}
@@ -958,7 +978,8 @@ func readIndependentDefinition(src, dbVar string, values Vars, allowGeneratedDB 
 		}
 		if !found && engine == engineDictionary && ph.Name == dbVar && dbVar != "" {
 			for i, token := range sts[0].Tokens {
-				if i > 0 && token.IsQuoted() && sts[0].Tokens[i-1].Is("QUERY") && ph.Off >= token.Off && ph.Off < token.End {
+				if i > 0 && token.IsQuoted() && sts[0].Tokens[i-1].Is("QUERY") &&
+					ph.Off >= token.Off && ph.Off < token.End {
 					d.query = token.Text
 					found = true
 					break
@@ -1018,7 +1039,9 @@ func generatedDatabaseBindings(src, dbVar, name string, objects map[string]bool)
 			count++
 		}
 	}
-	transformed := ddl.Transform(src, ddl.TransformOptions{DB: marker, DatabaseVar: dbVar, Name: name, Objects: objects})
+	transformed := ddl.Transform(src, ddl.TransformOptions{
+		DB: marker, DatabaseVar: dbVar, Name: name, Objects: objects,
+	})
 	reproduced := 0
 	for _, ph := range envsub.Scan(transformed) {
 		if ph.Name == dbVar {

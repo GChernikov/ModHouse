@@ -31,7 +31,8 @@ func independentKeeperFile(content string, replicatedDB bool) error {
 	}
 	st := sts[0]
 	c, ok := sqlfile.ParseCreate(st)
-	if !ok || c.Kind != sqlfile.Table || c.OnCluster == replicatedDB || c.Database != "" || !independentKeeperComponent.MatchString(c.Name) {
+	if !ok || c.Kind != sqlfile.Table || c.OnCluster == replicatedDB || c.Database != "" ||
+		!independentKeeperComponent.MatchString(c.Name) {
 		return errReplicatedTopology
 	}
 	engine := sqlfile.EngineOf(st)
@@ -158,7 +159,9 @@ SETTINGS skip_unavailable_shards = 0`, srv.Cluster)
 // independentShardMacros validates a bijection between configured shards and
 // shard macros. Replica names must also be globally unique: the default
 // ModHouse state engine shares one Keeper group across the whole cluster.
-func independentShardMacros(cluster string, hosts map[string]bool, shards map[string]int, macros map[string]independentReplicaMacro) error {
+func independentShardMacros(cluster string, hosts map[string]bool, shards map[string]int,
+	macros map[string]independentReplicaMacro,
+) error {
 	shardNames := make(map[int]string)
 	shardNumbers := make(map[string]int)
 	replicas := make(map[string]bool)

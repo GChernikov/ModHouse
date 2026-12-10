@@ -254,7 +254,7 @@ func TestIndependentSchemaRestoreRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(repeated.Files[0].Content, candidate.Files[0].Content) || string(repeated.Lock.Marshal()) != string(candidate.Lock.Marshal()) {
+	if !bytes.Equal(repeated.Files[0].Content, candidate.Files[0].Content) || !bytes.Equal(repeated.Lock.Marshal(), candidate.Lock.Marshal()) {
 		t.Fatal("creation-only declaration was unstable")
 	}
 	t.Log("missing creation-only setting refused; explicit model declaration restored successfully and remained stable")
@@ -720,8 +720,8 @@ func TestIndependentSchemaModuleBindings(t *testing.T) {
 		}
 	}
 	fsys := fstest.MapFS{
-		"core/module.yaml":    {Data: []byte("")},
-		"reports/module.yaml": {Data: []byte("")},
+		"core/module.yaml":           {Data: []byte("")},
+		"reports/module.yaml":        {Data: []byte("")},
 		"reports/schema/queue_a.sql": {Data: []byte("CREATE TABLE queue_a (s String) ENGINE = Kafka SETTINGS kafka_broker_list = '${KAFKA_BROKERS}', kafka_topic_list = 'dev.events', kafka_group_name = 'g', kafka_format = 'JSONEachRow'")},
 	}
 	e, err := New(a, fsys, WithScratch(func(scratchCtx context.Context) (*sql.DB, func() error, error) {

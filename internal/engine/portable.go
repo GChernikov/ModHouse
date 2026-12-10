@@ -88,7 +88,9 @@ func bindObject(file *DumpFile, entry *project.LockObject, bound map[string]stri
 // materializeBindings accepts distinct file and lock maps because some
 // explicitly authored CREATE-only facts are not retained by ClickHouse.
 // Report missing addresses in the file before missing addresses in its lock.
-func materializeBindings(file *DumpFile, entry *project.LockObject, fileBindings, lockBindings map[string]string) (*ddl.BindError, bool) {
+func materializeBindings(file *DumpFile, entry *project.LockObject,
+	fileBindings, lockBindings map[string]string,
+) (*ddl.BindError, bool) {
 	content, err := ddl.Bind(string(file.Content), fileBindings, false)
 	if err != nil {
 		return err, false
@@ -103,7 +105,9 @@ func materializeBindings(file *DumpFile, entry *project.LockObject, fileBindings
 
 // bindPlaces allocates a binding for each selected semantic place. Reporting
 // and credential policy belong to the caller, not the planner.
-func (a *groupedAllocator) bindPlaces(engine, object string, places []ddl.PortablePlace, record func(Variable)) map[string]string {
+func (a *groupedAllocator) bindPlaces(engine, object string, places []ddl.PortablePlace,
+	record func(Variable),
+) map[string]string {
 	bound := make(map[string]string, len(places))
 	for _, place := range places {
 		v, expression := a.binding(place.ResourceScope(engine), object, place)
@@ -151,7 +155,8 @@ func (a *groupedAllocator) remember(scope string, place ddl.PortablePlace, expre
 		// whole-value binding
 	case place.Prefix && strings.HasPrefix(expression, start) && strings.HasSuffix(expression, "'"):
 		suffix := strings.TrimSuffix(strings.TrimPrefix(expression, start), "'")
-		if !identifier(value) || !identifier(suffix) || !strings.ContainsAny(value[len(value)-1:], "._-") || value+suffix != place.Value {
+		if !identifier(value) || !identifier(suffix) ||
+			!strings.ContainsAny(value[len(value)-1:], "._-") || value+suffix != place.Value {
 			return
 		}
 		key.role += "_PREFIX"
@@ -192,7 +197,8 @@ func (a *groupedAllocator) reuse(scope, object string, place ddl.PortablePlace) 
 	var v Variable
 	var expression string
 	for k, names := range a.prior {
-		if k.scope != scope || k.role != place.Role+"_PREFIX" || !strings.HasPrefix(place.Value, k.value) || place.Value == k.value {
+		if k.scope != scope || k.role != place.Role+"_PREFIX" ||
+			!strings.HasPrefix(place.Value, k.value) || place.Value == k.value {
 			continue
 		}
 		for name := range names {
@@ -200,7 +206,7 @@ func (a *groupedAllocator) reuse(scope, object string, place ddl.PortablePlace) 
 				return Variable{}, "", false
 			}
 			v = Variable{Name: name, Object: object, Place: place.Address, Value: k.value}
-			expression = "'${"+name+"}"+strings.TrimPrefix(place.Value, k.value)+"'"
+			expression = "'${" + name + "}" + strings.TrimPrefix(place.Value, k.value) + "'"
 		}
 	}
 	return v, expression, v.Name != ""
@@ -272,7 +278,8 @@ func (a *groupedAllocator) binding(scope, object string, place ddl.PortablePlace
 		return v, expression
 	}
 	suffix := ""
-	if prefix := a.prefixes[parameterKey{scope: scope, role: place.Role, value: place.Value}]; prefix != "" && !place.Required {
+	prefix := a.prefixes[parameterKey{scope: scope, role: place.Role, value: place.Value}]
+	if prefix != "" && !place.Required {
 		suffix = strings.TrimPrefix(place.Value, prefix)
 		place.Role += "_PREFIX"
 		place.Value = prefix
@@ -348,7 +355,9 @@ func (p *PortableDump) nameTaken(name string) bool {
 
 // planCatalog collects semantic places from the selected catalog once, before
 // emission. Existing definitions are optional; live dump has none.
-func (a *groupedAllocator) planCatalog(facts *dumpFacts, keep map[string]bool, prior map[string]independentDefinition, values Vars, dbVar string) {
+func (a *groupedAllocator) planCatalog(facts *dumpFacts, keep map[string]bool,
+	prior map[string]independentDefinition, values Vars, dbVar string,
+) {
 	identifiers := make(map[string][]ddl.PortablePlace)
 	for _, table := range facts.tables {
 		old, exists := prior[table.Name]

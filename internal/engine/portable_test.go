@@ -93,7 +93,7 @@ func TestGroupedPrefixes(t *testing.T) {
 					t.Fatal("unexpected prefix")
 				}
 			} else if v.Name != "KAFKA_TOPIC_PREFIX" || v.Value != tc.want ||
-				expression != "'${KAFKA_TOPIC_PREFIX}" + strings.TrimPrefix(place.Value, tc.want) + "'" {
+				expression != "'${KAFKA_TOPIC_PREFIX}"+strings.TrimPrefix(place.Value, tc.want)+"'" {
 				t.Fatalf("unexpected prefix binding: %+v %s", v, expression)
 			}
 		}
