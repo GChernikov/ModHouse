@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"context"
 	"database/sql"
 	"strings"
 	"testing"
@@ -146,4 +147,89 @@ func TestIndependentSchemaReplicatedKeeperFacts(t *testing.T) {
 	}
 	t.Log("portable Keeper template produced disjoint source and scratch groups; actual rows replicated only within each group")
 	t.Log("canonical Diff accepted both replicas of the deliberately split Keeper group; replication identity requires separate proof")
+}
+
+func TestIndependentSchemaReplicatedCluster(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	if !env.IsCluster() || env.Shards != 1 {
+		t.Skip("one-shard ON CLUSTER topology only")
+	}
+	ctx := t.Context()
+	sourceEnv, a := chtest.NewDatabase(t, env)
+	remoteEnv := sourceEnv
+	remoteEnv.DSN = env.ReplicaDSN(t, 1, sourceEnv.Database())
+	ar := chtest.Open(t, remoteEnv)
+	exec := func(db *sql.DB, q string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(a, env.SQL("CREATE TABLE events@on (id UInt64) ENGINE = ReplicatedMergeTree("+independentKeeperArgs+") ORDER BY id"))
+	exec(a, "INSERT INTO events VALUES (11)")
+	exec(ar, "SYSTEM SYNC REPLICA events")
+	fsys := fstest.MapFS{"m/module.yaml": {Data: []byte("")}}
+	topology := WithTopology(Topology{Cluster: "{cluster}", InsertQuorum: env.Replicas()})
+	attempts := 0
+	scratch := func(context.Context) (*sql.DB, func() error, error) {
+		attempts++
+		return chtest.Database(t, env), func() error { return nil }, nil
+	}
+	newEngine := func(db *sql.DB, project fstest.MapFS, args string) *Engine {
+		t.Helper()
+		e, err := New(db, project, topology, WithDump(DumpConfig{ReplicatedArgs: args}), WithScratch(scratch))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	refuse := func(e *Engine, vars Vars, reason string) {
+		t.Helper()
+		before := attempts
+		d, v, err := e.independentSchemas(ctx, vars, independentScope{})
+		if d != nil || v != nil || err == nil || !strings.Contains(err.Error(), reason) || attempts != before {
+			t.Fatalf("expected refusal %q before scratch, got %v (attempts=%d want=%d)", reason, err, attempts, before)
+		}
+	}
+	refuse(newEngine(a, fsys, ""), nil, "explicit safe Keeper template")
+	refuse(newEngine(a, fsys, "'/unsafe/shared/path', '{replica}'"), nil, "explicit safe Keeper template")
+	e := newEngine(a, fsys, independentKeeperArgs)
+	d, vars, err := e.independentSchemas(ctx, nil, independentScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d) != 1 || len(d[0].Files) != 1 || !strings.Contains(string(d[0].Files[0].Content), independentKeeperArgs) {
+		t.Fatal("portable replicated definition missing")
+	}
+	p, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := writtenFS(fsys, p, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeat, _, err := newEngine(a, current, independentKeeperArgs).independentSchemas(ctx, vars, independentScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(repeat[0].Lock.Marshal()) != string(d[0].Lock.Marshal()) ||
+		string(repeat[0].Files[0].Content) != string(d[0].Files[0].Content) {
+		t.Fatal("replicated schema changed on repeat")
+	}
+	for _, db := range []*sql.DB{a, ar} {
+		if n := chtest.Scalar[uint64](t, db, "SELECT count() FROM events WHERE id = 11"); n != 1 {
+			t.Fatal("source data changed during reverse proof")
+		}
+	}
+	// A split replication group has equal canonical DDL but incompatible
+	// physical identities. It must fail before any scratch is created.
+	badEnv, bad := chtest.NewDatabase(t, env)
+	badRemoteEnv := badEnv
+	badRemoteEnv.DSN = env.ReplicaDSN(t, 1, badEnv.Database())
+	badr := chtest.Open(t, badRemoteEnv)
+	exec(bad, "CREATE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree('/clickhouse/independent-research/{database}/left', '{replica}') ORDER BY id")
+	exec(badr, "CREATE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree('/clickhouse/independent-research/{database}/right', '{replica}') ORDER BY id")
+	refuse(newEngine(bad, fsys, independentKeeperArgs), nil, "Keeper identity")
+	t.Log("replicated refresh and repeat succeeded; source rows retained; unsafe template and split group refused before scratch")
 }
