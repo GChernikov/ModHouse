@@ -161,8 +161,12 @@ func TestIndependentSchemaReplicatedDatabaseFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	snapshot, err := canonicalDDL(ctx, a, a, DefaultStateTables())
+	if err != nil {
+		t.Fatal(err)
+	}
 	var targetNodes []*sql.DB
-	_, err = e.installStaged(ctx, staged, []*Dump{d}, func(target *Engine) error {
+	_, err = e.installStaged(ctx, staged, []*Dump{d}, snapshot, func(target *Engine) error {
 		if targetEnv.Database() == sourceEnv.Database() {
 			t.Fatal("scratch database aliases source")
 		}
@@ -175,7 +179,10 @@ func TestIndependentSchemaReplicatedDatabaseFacts(t *testing.T) {
 			}
 		}
 		return nil
-	}, func(target *Engine, plan *Plan) error {
+	}, func(target *Engine, plan *Plan, report *DiffReport) error {
+		if !report.OK() || len(report.Unverified) != 0 {
+			t.Fatalf("staged catalog mismatch: %+v", report)
+		}
 		checkDB(targetEnv, targetNodes)
 		targetGroups := checkGroups(targetNodes)
 		for _, s := range sourceGroups {
