@@ -13,17 +13,17 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// independentSchema is the first internal vertical slice of catalog-driven
+// independentSchemas is the internal vertical slice of catalog-driven
 // refresh. Its caller must provide a quiescent, disposable standalone source,
 // an isolated scratch factory and the source's variable values. It supports
-// one migration-free module, MergeTree and Kafka tables, and ClickHouse-source
+// migration-free modules, MergeTree and Kafka tables, and ClickHouse-source
 // dictionaries with explicitly authored masked-password bindings. Local views
 // and TO materialized views are supported in MergeTree-only models, including
 // refreshable views with an explicitly authored EMPTY declaration. One known
 // creation-only setting can be retained from the model. It returns in-memory
 // artifacts only, after restore proof; it does not publish or prove reverse order.
 // Unsupported object kinds, engines, credentials and scopes are refused.
-func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars, error) {
+func (e *Engine) independentSchemas(ctx context.Context, vars Vars, owners map[string]string) ([]*Dump, Vars, error) {
 	if e.db == nil {
 		return nil, nil, ErrNoDatabase
 	}
@@ -37,12 +37,15 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(p.Modules) != 1 || len(p.Modules[0].Migrations) != 0 {
-		return nil, nil, fmt.Errorf("independent schema: exactly one module without native migrations required")
+	if len(p.Modules) == 0 {
+		return nil, nil, fmt.Errorf("independent schema: at least one module required")
 	}
-	m := p.Modules[0]
-	if len(m.DependsOn) != 0 || len(m.Objects) != 0 {
-		return nil, nil, fmt.Errorf("independent schema: module dependencies and object policies are not supported yet")
+	selected := make(map[string]bool, len(p.Modules))
+	for _, m := range p.Modules {
+		if selected[m.Name] || len(m.Migrations) != 0 || len(m.Objects) != 0 {
+			return nil, nil, fmt.Errorf("independent schema: %s: duplicate module, native migrations or object policies unsupported", m.Name)
+		}
+		selected[m.Name] = true
 	}
 	var databaseEngine string
 	if err := e.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = currentDatabase()").Scan(&databaseEngine); err != nil {
@@ -71,23 +74,31 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 		allocator.used[name] = true
 	}
 	prior := make(map[string]independentDefinition)
-	for _, f := range m.Schema {
-		def, err := independentBindingDefinition(string(f.Content), dbVar, values)
-		if err != nil {
-			return nil, nil, fmt.Errorf("independent schema: %s: %w", f.Path, err)
-		}
-		if _, exists := prior[def.name]; exists || def.name != f.Stem() {
-			return nil, nil, fmt.Errorf("independent schema: duplicate or mismatched object definition in %s", f.Path)
-		}
-		prior[def.name] = def
-		for _, expression := range def.bindings {
-			for _, ph := range envsub.Scan(expression) {
-				allocator.used[ph.Name] = true
+	declared := make(map[string]string)
+	for _, m := range p.Modules {
+		for _, f := range m.Schema {
+			def, err := independentBindingDefinition(string(f.Content), dbVar, values)
+			if err != nil {
+				return nil, nil, fmt.Errorf("independent schema: %s: %w", f.Path, err)
+			}
+			if _, exists := prior[def.name]; exists || def.name != f.Stem() {
+				return nil, nil, fmt.Errorf("independent schema: duplicate or mismatched object definition in %s", f.Path)
+			}
+			prior[def.name] = def
+			declared[def.name] = m.Name
+			for _, expression := range def.bindings {
+				for _, ph := range envsub.Scan(expression) {
+					allocator.used[ph.Name] = true
+				}
 			}
 		}
 	}
 
 	facts, err := src.dumpFacts(ctx, p, nil, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	facts.owners, err = independentOwners(p, facts, declared, owners)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -138,129 +149,34 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 			return nil, nil, fmt.Errorf("independent schema: invalid source graph")
 		}
 	}
-	d, err := src.dump(ctx, p, facts, m.Name, runOptions{}, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(d.Files) != len(facts.tables) {
-		return nil, nil, fmt.Errorf("independent schema: source contains objects outside module scope")
-	}
 	for _, name := range slices.Sorted(maps.Keys(prior)) {
-		if _, exists := d.Lock.Objects[name]; !exists && prior[name].authored() {
+		if _, exists := facts.graph.Objects[name]; !exists && prior[name].authored() {
 			return nil, nil, fmt.Errorf("independent schema: %s: authored object missing; explicitly remove or move its bindings", name)
 		}
 	}
-	for i, f := range d.Files {
-		content := string(f.Content)
-		entry := d.Lock.Objects[f.Object]
-		engine := facts.graph.Objects[f.Object].Engine
-		old, exists := prior[f.Object]
-		if exists && old.engine != engine && old.authored() {
-			return nil, nil, fmt.Errorf("independent schema: %s: incompatible engine", f.Object)
+	dumps := make([]*Dump, 0, len(p.Modules))
+	seen := make(map[string]bool)
+	for _, m := range p.Modules {
+		d, err := src.dump(ctx, p, facts, m.Name, runOptions{}, nil)
+		if err != nil {
+			return nil, nil, err
 		}
-		if old.refreshEmpty && !facts.graph.Objects[f.Object].IsRMV() {
-			return nil, nil, fmt.Errorf("independent schema: %s: authored EMPTY no longer applies", f.Object)
-		}
-		if old.refreshEmpty {
-			content = sqlfile.WithEmpty(content)
-		}
-		// Only known CREATE-only facts are accepted; never carry arbitrary
-		// disappeared settings forward from stale schema files.
-		if len(old.creationSettings) != 0 {
-			sts := sqlfile.Statements(content)
-			if len(sts) != 1 {
-				return nil, nil, fmt.Errorf("independent schema: %s: invalid generated definition", f.Object)
+		for _, f := range d.Files {
+			if seen[f.Object] || facts.owners[f.Object] != m.Name {
+				return nil, nil, fmt.Errorf("independent schema: %s: inconsistent object ownership", f.Object)
 			}
-			shown := make(map[string]bool)
-			for _, setting := range sqlfile.TableSettings(sts[0]) {
-				shown[setting.Name] = true
-			}
-			var add []sqlfile.Setting
-			for _, setting := range old.creationSettings {
-				if !shown[setting.Name] {
-					add = append(add, setting)
-				}
-			}
-			content = sqlfile.WithSettings(content, add)
+			seen[f.Object] = true
 		}
-		if old.query != "" && old.query != independentDictionaryQuery(content) {
-			return nil, nil, fmt.Errorf("independent schema: %s: database-qualified dictionary query changed; explicitly update the model", f.Object)
+		if err := independentReconcileDump(d, facts, prior, &allocator, values, dbVar); err != nil {
+			return nil, nil, err
 		}
-		found := ddl.PortableOf(f.Object, engine, content, dbVar)
-		if found.Unclassified || len(found.Dependencies) != 0 {
-			return nil, nil, fmt.Errorf("independent schema: %s: unsupported resource", f.Object)
-		}
-		bindings := maps.Clone(old.bindings)
-		if bindings == nil {
-			bindings = make(map[string]string)
-		}
-		if engine == "Dictionary" {
-			sts := sqlfile.Statements(content)
-			if len(sts) != 1 || sqlfile.SourceType(sts[0]) != "CLICKHOUSE" || dbVar == "" {
-				return nil, nil, fmt.Errorf("independent schema: %s: only ClickHouse dictionaries with database_var are supported", f.Object)
-			}
-			// This slice supports the masked PASSWORD slot only, not arbitrary
-			// hidden arguments or credential-bearing URLs. Never export a visible
-			// password, even if the server was configured to display secrets.
-			password, ok := sqlfile.DefinitionPlaces(sts[0])["source.password"]
-			if ok {
-				if content[password.Off:password.End] != "'[HIDDEN]'" {
-					return nil, nil, fmt.Errorf("independent schema: %s: visible dictionary password refused", f.Object)
-				}
-				expression := bindings["source.password"]
-				ph := envsub.Scan(expression)
-				if len(ph) != 1 || expression != "'"+ph[0].Text()+"'" || values[ph[0].Name] == "" {
-					return nil, nil, fmt.Errorf("independent schema: %s: declare source.password as a single variable and supply its value", f.Object)
-				}
-				if d.Portable == nil {
-					d.Portable = &PortableDump{}
-				}
-				d.Portable.Variables = append(d.Portable.Variables, Variable{
-					Name: ph[0].Name, Object: f.Object, Place: "source.password", Required: true,
-				})
-			}
-		}
-		for _, place := range found.Places {
-			if place.Required {
-				if engine != "Dictionary" || place.Address != "source.password" || bindings[place.Address] == "" {
-					return nil, nil, fmt.Errorf("independent schema: %s: unsupported hidden value or URL", f.Object)
-				}
-				continue
-			}
-			if !exists {
-				name := allocator.name(f.Object, place.Role)
-				values[name] = place.Value
-				bindings[place.Address] = "'${" + name + "}'"
-			}
-		}
-		content, bindErr := ddl.Bind(content, bindings, false)
-		if bindErr != nil {
-			return nil, nil, fmt.Errorf("independent schema: %s: missing address %s", f.Object, bindErr.Address)
-		}
-		entry.DDL, bindErr = ddl.Bind(entry.DDL, bindings, true)
-		if bindErr != nil {
-			return nil, nil, fmt.Errorf("independent schema: %s: missing lock address %s", f.Object, bindErr.Address)
-		}
-		if hiddenLiteral(content) {
-			return nil, nil, fmt.Errorf("independent schema: %s: unresolved hidden value", f.Object)
-		}
-		// The sole permitted masked lock field is a declared dictionary password.
-		lockForCheck := entry.DDL
-		if engine == "Dictionary" && bindings["source.password"] != "" {
-			lockForCheck, bindErr = ddl.Bind(lockForCheck, map[string]string{"source.password": "'redacted'"}, false)
-			if bindErr != nil {
-				return nil, nil, fmt.Errorf("independent schema: %s: missing password lock address", f.Object)
-			}
-		}
-		if hiddenLiteral(lockForCheck) {
-			return nil, nil, fmt.Errorf("independent schema: %s: unsupported masked lock field", f.Object)
-		}
-		d.Files[i].Content = []byte(content)
-		d.Lock.Objects[f.Object] = entry
+		dumps = append(dumps, d)
+	}
+	if len(seen) != len(facts.tables) {
+		return nil, nil, fmt.Errorf("independent schema: source contains objects outside module scope")
 	}
 
 	// Check the staged project, not the previous schema or a subset of it.
-	dumps := []*Dump{d}
 	staged, err := writtenFS(src.fsys, p, dumps)
 	if err != nil {
 		return nil, nil, err
@@ -301,33 +217,194 @@ func (e *Engine) independentSchema(ctx context.Context, vars Vars) (*Dump, Vars,
 			return fmt.Errorf("independent schema: source changed during proof")
 		}
 		if hasViews {
-			// Run the existing server probes on B only, never on A. Do not
-			// invent reference confirmations or silently accept new edges
-			// that were absent from the staged installation lock.
 			model, err := target.Load()
 			if err != nil {
 				return err
 			}
-			proved, err := target.proveGraph(ctx, model, nil, nil, map[string]bool{m.Name: true})
+			proved, err := target.proveGraph(ctx, model, nil, nil, selected)
 			if err != nil {
 				return fmt.Errorf("independent schema: scratch graph: %w", err)
 			}
-			for _, f := range d.Files {
-				o := proved.Objects[f.Object]
-				entry := d.Lock.Objects[f.Object]
-				if o == nil || !maps.Equal(entry.After, lockAfter(o)) {
-					return fmt.Errorf("independent schema: %s: scratch graph changed the staged dependencies", f.Object)
+			for _, d := range dumps {
+				for _, f := range d.Files {
+					o := proved.Objects[f.Object]
+					entry := d.Lock.Objects[f.Object]
+					if o == nil || !maps.Equal(entry.After, lockAfter(o)) {
+						return fmt.Errorf("independent schema: %s: scratch graph changed the staged dependencies", f.Object)
+					}
+					entry.Unconfirmed = o.Unconfirmed()
+					entry.TableFunctions = o.TableFunctions
+					d.Lock.Objects[f.Object] = entry
 				}
-				entry.Unconfirmed = o.Unconfirmed()
-				entry.TableFunctions = o.TableFunctions
-				d.Lock.Objects[f.Object] = entry
 			}
 		}
 		return nil
 	}); err != nil {
 		return nil, nil, fmt.Errorf("independent schema: restore proof: %w", err)
 	}
-	return d, values, nil
+	return dumps, values, nil
+}
+
+// independentReconcileDump applies model-owned bindings and creation facts to
+// one staged module. Allocation state is shared by the whole project.
+func independentReconcileDump(d *Dump, facts *dumpFacts, prior map[string]independentDefinition, allocator *PortableDump, values Vars, dbVar string) error {
+	for i, f := range d.Files {
+		content := string(f.Content)
+		entry := d.Lock.Objects[f.Object]
+		engine := facts.graph.Objects[f.Object].Engine
+		old, exists := prior[f.Object]
+		if exists && old.engine != engine && old.authored() {
+			return fmt.Errorf("independent schema: %s: incompatible engine", f.Object)
+		}
+		if old.refreshEmpty && !facts.graph.Objects[f.Object].IsRMV() {
+			return fmt.Errorf("independent schema: %s: authored EMPTY no longer applies", f.Object)
+		}
+		if old.refreshEmpty {
+			content = sqlfile.WithEmpty(content)
+		}
+		// Only known CREATE-only facts are accepted; never carry arbitrary
+		// disappeared settings forward from stale schema files.
+		if len(old.creationSettings) != 0 {
+			sts := sqlfile.Statements(content)
+			if len(sts) != 1 {
+				return fmt.Errorf("independent schema: %s: invalid generated definition", f.Object)
+			}
+			shown := make(map[string]bool)
+			for _, setting := range sqlfile.TableSettings(sts[0]) {
+				shown[setting.Name] = true
+			}
+			var add []sqlfile.Setting
+			for _, setting := range old.creationSettings {
+				if !shown[setting.Name] {
+					add = append(add, setting)
+				}
+			}
+			content = sqlfile.WithSettings(content, add)
+		}
+		if old.query != "" && old.query != independentDictionaryQuery(content) {
+			return fmt.Errorf("independent schema: %s: database-qualified dictionary query changed; explicitly update the model", f.Object)
+		}
+		found := ddl.PortableOf(f.Object, engine, content, dbVar)
+		if found.Unclassified || len(found.Dependencies) != 0 {
+			return fmt.Errorf("independent schema: %s: unsupported resource", f.Object)
+		}
+		bindings := maps.Clone(old.bindings)
+		if bindings == nil {
+			bindings = make(map[string]string)
+		}
+		if engine == "Dictionary" {
+			sts := sqlfile.Statements(content)
+			if len(sts) != 1 || sqlfile.SourceType(sts[0]) != "CLICKHOUSE" || dbVar == "" {
+				return fmt.Errorf("independent schema: %s: only ClickHouse dictionaries with database_var are supported", f.Object)
+			}
+			// This slice supports the masked PASSWORD slot only, not arbitrary
+			// hidden arguments or credential-bearing URLs. Never export a visible
+			// password, even if the server was configured to display secrets.
+			password, ok := sqlfile.DefinitionPlaces(sts[0])["source.password"]
+			if ok {
+				if content[password.Off:password.End] != "'[HIDDEN]'" {
+					return fmt.Errorf("independent schema: %s: visible dictionary password refused", f.Object)
+				}
+				expression := bindings["source.password"]
+				ph := envsub.Scan(expression)
+				if len(ph) != 1 || expression != "'"+ph[0].Text()+"'" || values[ph[0].Name] == "" {
+					return fmt.Errorf("independent schema: %s: declare source.password as a single variable and supply its value", f.Object)
+				}
+				if d.Portable == nil {
+					d.Portable = &PortableDump{}
+				}
+				d.Portable.Variables = append(d.Portable.Variables, Variable{
+					Name: ph[0].Name, Object: f.Object, Place: "source.password", Required: true,
+				})
+			}
+		}
+		for _, place := range found.Places {
+			if place.Required {
+				if engine != "Dictionary" || place.Address != "source.password" || bindings[place.Address] == "" {
+					return fmt.Errorf("independent schema: %s: unsupported hidden value or URL", f.Object)
+				}
+				continue
+			}
+			if !exists {
+				name := allocator.name(f.Object, place.Role)
+				values[name] = place.Value
+				bindings[place.Address] = "'${" + name + "}'"
+			}
+		}
+		content, bindErr := ddl.Bind(content, bindings, false)
+		if bindErr != nil {
+			return fmt.Errorf("independent schema: %s: missing address %s", f.Object, bindErr.Address)
+		}
+		entry.DDL, bindErr = ddl.Bind(entry.DDL, bindings, true)
+		if bindErr != nil {
+			return fmt.Errorf("independent schema: %s: missing lock address %s", f.Object, bindErr.Address)
+		}
+		if hiddenLiteral(content) {
+			return fmt.Errorf("independent schema: %s: unresolved hidden value", f.Object)
+		}
+		// The sole permitted masked lock field is a declared dictionary password.
+		lockForCheck := entry.DDL
+		if engine == "Dictionary" && bindings["source.password"] != "" {
+			lockForCheck, bindErr = ddl.Bind(lockForCheck, map[string]string{"source.password": "'redacted'"}, false)
+			if bindErr != nil {
+				return fmt.Errorf("independent schema: %s: missing password lock address", f.Object)
+			}
+		}
+		if hiddenLiteral(lockForCheck) {
+			return fmt.Errorf("independent schema: %s: unsupported masked lock field", f.Object)
+		}
+		d.Files[i].Content = []byte(content)
+		d.Lock.Objects[f.Object] = entry
+	}
+
+	return nil
+}
+
+// independentOwners resolves the entire source universe before any module
+// dump. Prior declarations and explicit assignments must agree. For a new
+// object with no explicit assignment, a unique prefix may determine ownership.
+// With exactly one module, an unprefixed object can belong to that module.
+func independentOwners(p *Project, facts *dumpFacts, declared, explicit map[string]string) (map[string]string, error) {
+	for _, name := range slices.Sorted(maps.Keys(explicit)) {
+		module := explicit[name]
+		if p.Module(module) == nil || facts.graph.Objects[name] == nil {
+			return nil, fmt.Errorf("independent schema: %s: unknown owner or source object", name)
+		}
+		if old := declared[name]; old != "" && old != module {
+			return nil, fmt.Errorf("independent schema: %s: conflicting ownership", name)
+		}
+	}
+	owners := make(map[string]string, len(facts.tables))
+	for _, table := range facts.tables {
+		name := table.Name
+		owner := declared[name]
+		if owner == "" {
+			owner = explicit[name]
+		}
+		if owner == "" {
+			for _, m := range p.Modules {
+				if m.Prefix == "" || !strings.HasPrefix(name, m.Prefix) {
+					continue
+				}
+				if owner != "" {
+					return nil, fmt.Errorf("independent schema: %s: ambiguous module prefix", name)
+				}
+				owner = m.Name
+			}
+			if owner == "" && len(p.Modules) == 1 {
+				owner = p.Modules[0].Name
+			}
+		}
+		m := p.Module(owner)
+		if m == nil {
+			return nil, fmt.Errorf("independent schema: %s: unassigned source object", name)
+		}
+		if m.Prefix != "" && !strings.HasPrefix(name, m.Prefix) {
+			return nil, fmt.Errorf("independent schema: %s: owner prefix mismatch", name)
+		}
+		owners[name] = owner
+	}
+	return owners, nil
 }
 
 func independentEngine(engine string) bool {
