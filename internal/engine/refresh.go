@@ -694,6 +694,13 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 		lockBindings = historyLockBindings(o, entry)
 	}
 	if bindErr, lockSide := materializeBindings(&file, &lock, bound, lockBindings); bindErr != nil {
+		// Preserve native refresh's existing diagnostic precedence on
+		// the error path, without repeating successful lock materialization.
+		if !lockSide {
+			if _, lockErr := ddl.Bind(entry, lockBindings, true); lockErr != nil {
+				bindErr, lockSide = lockErr, true
+			}
+		}
 		if lockSide {
 			pv.reportHistoryLock(module, name, o, bindErr)
 		} else {
@@ -716,8 +723,7 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 	return content, entry, nil
 }
 
-// bindHistoryLock restores the visible bindings of a complete definition.
-// An empty entry means the history cannot be safely reconstructed.
+// checkHistoryTTL rejects a history binding whose column was renamed.
 func (pv *provenance) checkHistoryTTL(module, name string, o *sqlfile.Origin) bool {
 	if o.StaleTTL != nil && o.Places["ttl"].Text != "" {
 		pv.report(module, name, o.StaleTTL,
@@ -728,6 +734,8 @@ func (pv *provenance) checkHistoryTTL(module, name string, o *sqlfile.Origin) bo
 	return true
 }
 
+// bindHistoryLock restores the visible bindings of a verbatim definition.
+// An empty entry means the history cannot be safely reconstructed.
 func (pv *provenance) bindHistoryLock(module, name, entry string, o *sqlfile.Origin) string {
 	lock, err := bindLock(o, entry)
 	if err != nil {

@@ -1,2 +1,2 @@
 standalone-corpus
-native-shared-binding-materialization
+restore-binding-diagnostic-precedence

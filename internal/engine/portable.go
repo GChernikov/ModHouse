@@ -86,15 +86,15 @@ func bindObject(file *DumpFile, entry *project.LockObject, bound map[string]stri
 
 // materializeBindings accepts distinct file and lock maps because some
 // explicitly authored CREATE-only facts are not retained by ClickHouse.
-// Validate the lock first, as native refresh has historically done.
+// Report missing addresses in the file before missing addresses in its lock.
 func materializeBindings(file *DumpFile, entry *project.LockObject, fileBindings, lockBindings map[string]string) (*ddl.BindError, bool) {
-	lock, err := ddl.Bind(entry.DDL, lockBindings, true)
-	if err != nil {
-		return err, true
-	}
 	content, err := ddl.Bind(string(file.Content), fileBindings, false)
 	if err != nil {
 		return err, false
+	}
+	lock, err := ddl.Bind(entry.DDL, lockBindings, true)
+	if err != nil {
+		return err, true
 	}
 	file.Content, entry.DDL = []byte(content), lock
 	return nil, false

@@ -189,6 +189,11 @@ func TestMaterializeBindings(t *testing.T) {
 	file := DumpFile{Content: []byte(src)}
 	lock := project.LockObject{DDL: canonical}
 	bindings := map[string]string{"setting.max_threads": "${THREADS}"}
+	missing := DumpFile{Content: []byte(canonical)}
+	if err, lockSide := bindObject(&missing, &lock, bindings); err == nil || lockSide ||
+		string(missing.Content) != canonical || lock.DDL != canonical {
+		t.Fatal("missing file address must take precedence over missing lock address")
+	}
 	if err, lockSide := bindObject(&file, &lock, bindings); err == nil || !lockSide ||
 		string(file.Content) != src || lock.DDL != canonical {
 		t.Fatal("missing lock address did not refuse atomically")
