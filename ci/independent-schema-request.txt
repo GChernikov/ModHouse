@@ -1,2 +1,2 @@
 standalone-corpus
-structural-roundtrip-ddb61a9
+generated-db-binding-ca25d1a
