@@ -44,3 +44,12 @@ D. Close proof-boundary and masked-value reporting gaps. Extract common artifact
 E. Report net Go delta (production/test separately) against this baseline and against main. Only after actual reduction and verified behavior decide whether independent mode should replace or complement native refresh. Public CLI and publication semantics are separate design decisions.
 
 No new production behavior in this checkpoint. No workflow launch or main modification.
+
+
+## CI operating procedure (2026-12-10)
+
+Gate A passed: run 48498209788 (five top-level tests, one conditional native subtest skipped). The static/dynamic cluster collision fix is verified.
+
+CI uses a permanent workflow on ci/independent-schema-core as of 42019c6f0c22903999ab8e41f16775edfd2e01dd. Synchronize reviewed code and tests first. When the previous run is complete, commit a change to ci/independent-schema-request.txt on that branch: first line is a fixed profile, second line is a fresh request identifier. Ordinary source commits do not trigger it. The workflow accepts only standalone-corpus (25.5 single), atomic-cluster (25.5 cluster), atomic-sharded (26.10 cluster), replicated-database (26.3 replicated). Do not pass arbitrary shell arguments or secrets through the request. Read the run for the request commit, then inspect logs, distinguishing CORPUS_ADMITTED from CORPUS_REFUSED. No full matrix or parallel research runs by default.
+
+Initial standalone-corpus validation is run 48502038763; its result is not yet known. The workflow also declares workflow_dispatch, but manual dispatch requires a workflow present on the default branch and a supported dispatch client. Neither is currently established for this branch-only workflow. Main is unchanged.
