@@ -111,6 +111,8 @@ jobs:
       - name: Start test environment
         run: go run ./internal/ci up -version "$CH_VERSION" -topology "$CH_TOPOLOGY"
       - name: Run selected tests
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: go test -tags "$TEST_TAGS" -count=1 -parallel=1 -timeout=35m -v -run "$TEST_PATTERN" ./internal/engine
       - name: Stop test environment
         if: always() && env.CH_VERSION != ''
