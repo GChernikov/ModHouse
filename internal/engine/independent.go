@@ -13,37 +13,22 @@ import (
 )
 
 // independentScope is internal until the caller and isolation contracts are
-// settled. isolatedStreams asserts that BOTH disposable databases have no
-// access to production brokers or consumer groups, including via DNS and
-// advertised listeners. ModHouse does not configure or verify that network
-// boundary. The default refuses Kafka in a model with views before restore.
+// settled. isolated asserts an exclusively owned, disposable standalone
+// environment for both source and scratch: no production network, credentials,
+// shared storage or Keeper. This assertion is not a sandbox implementation.
 type independentScope struct {
-	owners          map[string]string
-	exclude         []string
-	isolatedStreams bool
-	// structuralOnly is a research mode for trusted, disposable standalone
-	// fixtures. It omits behavioral probes and the independent engine
-	// allowlist, not binding, restoration, catalog or reverse-order proof.
-	// The caller owns the external-resource isolation boundary; do not
-	// expose this mode to production-connected scratch databases.
-	structuralOnly bool
+	owners   map[string]string
+	exclude  []string
+	isolated bool
 }
 
-// independentSchemas is the internal vertical slice of catalog-driven
-// refresh. Its caller must provide a quiescent, disposable source,
-// an isolated scratch factory and the source's variable values. It supports
-// migration-free modules, local MergeTree storage and Kafka tables, and ClickHouse-source
-// dictionaries with explicitly authored masked-password bindings. Local views
-// and materialized views are supported in local models, including refreshable
-// views with explicitly authored EMPTY. Kafka consumer and producer edges require the
-// caller's explicit isolated-stream proof contract. One known
-// creation-only setting can be retained from the model. It returns in-memory
-// artifacts only, after restore and reverse-order proof; it does not publish.
-// Exact exclusions are allowed only for isolated, undeclared MergeTree tables.
-// Cluster mode supports homogeneous Atomic MergeTree and explicitly templated
-// ReplicatedMergeTree schemas with one replication group per configured shard.
-// Replicated databases use server defaults and strict all-host DDL-log proof.
-// Unsupported object kinds, engines, credentials and scopes are refused.
+// independentSchemas reconstructs a parameterized catalog and proves its
+// structural equivalence and reverse installation order. Behavioral graph
+// probes belong to model validation, not this generator. Standalone callers
+// must supply an isolated environment; cluster callers retain the restricted
+// topology proof, including physical replication identity. The source must
+// remain quiescent. Hidden credentials require explicit model-owned bindings.
+// No artifacts are published here.
 func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope independentScope) ([]*Dump, Vars, error) {
 	owners, exclude := scope.owners, scope.exclude
 	if e.db == nil {
@@ -52,15 +37,15 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	if e.opts.scratch == nil {
 		return nil, nil, ErrNoScratch
 	}
-	if scope.structuralOnly && e.opts.topology.IsCluster() {
-		return nil, nil, fmt.Errorf("independent schema: structural-only experiment requires standalone topology")
+	if !e.opts.topology.IsCluster() && !scope.isolated {
+		return nil, nil, fmt.Errorf("independent schema: requires isolated standalone environment")
 	}
 	replicatedDB := e.opts.topology.Replicated
 	if replicatedDB && (!e.opts.topology.IsCluster() || e.opts.topology.StateEngine != "" || e.opts.dump.ReplicatedArgs != ddl.OmitReplicatedArgs) {
 		return nil, nil, fmt.Errorf("independent schema: Replicated database requires configured cluster, default state engine and omitted Keeper arguments")
 	}
 	cluster := e.opts.topology.OnCluster()
-	if e.opts.topology.IsCluster() && (len(exclude) != 0 || scope.isolatedStreams) {
+	if e.opts.topology.IsCluster() && len(exclude) != 0 {
 		return nil, nil, fmt.Errorf("independent schema: cluster exclusions and streams not supported yet")
 	}
 	p, err := e.Load()
@@ -112,7 +97,7 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	declared := make(map[string]string)
 	for _, m := range p.Modules {
 		for _, f := range m.Schema {
-			def, err := readIndependentDefinition(string(f.Content), dbVar, values, scope.structuralOnly, cluster)
+			def, err := readIndependentDefinition(string(f.Content), dbVar, values, true, cluster)
 			if err != nil {
 				return nil, nil, fmt.Errorf("independent schema: %s: %w", f.Path, err)
 			}
@@ -154,22 +139,18 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 	if err != nil {
 		return nil, nil, err
 	}
-	hasViews := false
 	for _, table := range facts.tables {
-		if DefaultStateTables().Has(table.Name) || (!scope.structuralOnly && !independentEngine(table.Engine)) {
+		if DefaultStateTables().Has(table.Name) {
 			return nil, nil, fmt.Errorf("independent schema: unsupported source object %s", table.Name)
 		}
 		o := facts.graph.Objects[table.Name]
-		if scope.structuralOnly {
+		if !e.opts.topology.IsCluster() {
 			// Standalone catalog equality does not prove physical replica
 			// identity. Keep those cases on the existing topology path.
 			for _, engine := range []string{table.Engine, sqlfile.ScanRefs(o.Create).Engine} {
 				if strings.HasPrefix(engine, "Replicated") || strings.HasPrefix(engine, "Shared") || engine == "KeeperMap" {
-					return nil, nil, fmt.Errorf("independent schema: %s: structural-only experiment cannot prove shared storage identity", table.Name)
+					return nil, nil, fmt.Errorf("independent schema: %s: standalone proof cannot establish shared storage identity", table.Name)
 				}
-			}
-			if table.Engine == "Kafka" && !scope.isolatedStreams {
-				return nil, nil, fmt.Errorf("independent schema: %s: isolated stream proof required", table.Name)
 			}
 		}
 		if table.Engine == "ReplicatedMergeTree" && !replicatedDB && (cluster == "" || e.opts.dump.ReplicatedArgs != independentKeeperArgs) {
@@ -178,30 +159,12 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		if e.opts.topology.IsCluster() && ((table.Engine != "MergeTree" && table.Engine != "ReplicatedMergeTree") || len(o.Refs)+len(o.External)+len(o.Missing)+len(o.Refusals) != 0) {
 			return nil, nil, fmt.Errorf("independent schema: %s: cluster slice supports only independent MergeTree or ReplicatedMergeTree tables", table.Name)
 		}
-		switch table.Engine {
-		case "View", "MaterializedView":
-			hasViews = true
-			if !scope.structuralOnly && len(o.Params) != 0 {
-				return nil, nil, fmt.Errorf("independent schema: %s: parameterized views are unsupported", table.Name)
+		if o.IsRMV() {
+			// The catalog loses EMPTY. Do not invent initial refresh semantics.
+			if !prior[table.Name].refreshEmpty || len(o.WritesInto()) != 1 {
+				return nil, nil, fmt.Errorf("independent schema: %s: refreshable views require explicit authored EMPTY and local TO target", table.Name)
 			}
-			if o.IsRMV() {
-				// The catalog loses EMPTY. Never infer the initial refresh
-				// policy from a missing clause in the dumped definition.
-				if !prior[table.Name].refreshEmpty || len(o.WritesInto()) != 1 {
-					return nil, nil, fmt.Errorf("independent schema: %s: refreshable views require explicit authored EMPTY and local TO target", table.Name)
-				}
-				o.Empty = true
-			}
-		}
-	}
-	if hasViews && !scope.structuralOnly {
-		if err := independentViewScope(facts.graph, facts.tables, scope.isolatedStreams); err != nil {
-			return nil, nil, err
-		}
-		cc := src.classesWith(p, facts.graph)
-		cycles, _ := facts.graph.Cycles(cc)
-		if len(facts.graph.Check(cc.Opaque))+len(cycles) != 0 {
-			return nil, nil, fmt.Errorf("independent schema: invalid source graph")
+			o.Empty = true
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(prior)) {
@@ -231,16 +194,16 @@ func (e *Engine) independentSchemas(ctx context.Context, vars Vars, scope indepe
 		return nil, nil, fmt.Errorf("independent schema: source contains objects outside module scope")
 	}
 
-	if err := src.proveIndependent(ctx, p, dumps, facts, selected, excluded, hasViews && !scope.structuralOnly); err != nil {
+	if err := src.proveIndependent(ctx, p, dumps, facts, excluded); err != nil {
 		return nil, nil, err
 	}
 	return dumps, values, nil
 }
 
-// proveIndependent checks the entire candidate. Graph probes may refine the
-// lock's metadata, but only an actual install of the final lock can supply
-// its reverse-order proof. Reinstall only if a refinement changed that lock.
-func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump, facts *dumpFacts, selected, excluded map[string]bool, hasViews bool) error {
+// proveIndependent installs the actual candidate once, compares the catalog
+// and proves reverse order. Cluster-specific physical identity checks surround
+// the shared structural proof.
+func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump, facts *dumpFacts, excluded map[string]bool) error {
 	snapshot, err := facts.canonicalSchema(ctx)
 	if err != nil {
 		return err
@@ -308,205 +271,106 @@ func (e *Engine) proveIndependent(ctx context.Context, p *Project, dumps []*Dump
 			return nil
 		}
 	}
-	for pass := 0; pass < 2; pass++ {
-		staged, err := writtenFS(e.fsys, p, dumps)
+	staged, err := writtenFS(e.fsys, p, dumps)
+	if err != nil {
+		return err
+	}
+	source := &Engine{db: e.db, fsys: staged, opts: e.opts}
+	if err := source.CheckSchemaLock(ctx); err != nil {
+		return fmt.Errorf("independent schema: source lock: %w", err)
+	}
+	if _, err := e.installStaged(ctx, staged, dumps, before, func(target *Engine, plan *Plan) error {
+		if err := target.CheckSchemaLock(ctx); err != nil {
+			return err
+		}
+		report, err := diffFrom(ctx, e.db, target.db, snapshot)
 		if err != nil {
 			return err
 		}
-		source := &Engine{db: e.db, fsys: staged, opts: e.opts}
-		if err := source.CheckSchemaLock(ctx); err != nil {
-			return fmt.Errorf("independent schema: source lock: %w", err)
+		if !report.OK() || len(report.Unverified) != 0 {
+			return fmt.Errorf("independent schema: scratch catalog is not fully equivalent")
 		}
-		changed := false
-		if _, err := e.installStaged(ctx, staged, dumps, before, func(target *Engine, plan *Plan) error {
-			if err := target.CheckSchemaLock(ctx); err != nil {
-				return err
-			}
-			report, err := diffFrom(ctx, e.db, target.db, snapshot)
-			if err != nil {
-				return err
-			}
-			if !report.OK() || len(report.Unverified) != 0 {
-				return fmt.Errorf("independent schema: scratch catalog is not fully equivalent")
-			}
-			if hasViews {
-				model, err := target.Load()
-				if err != nil {
-					return err
-				}
-				proved, err := target.proveGraph(ctx, model, nil, nil, selected)
-				if err != nil {
-					return fmt.Errorf("independent schema: scratch graph: %w", err)
-				}
-				for _, d := range dumps {
-					for _, f := range d.Files {
-						o := proved.Objects[f.Object]
-						entry := d.Lock.Objects[f.Object]
-						if o == nil || !maps.Equal(entry.After, lockAfter(o)) {
-							return fmt.Errorf("independent schema: %s: scratch graph changed the staged dependencies", f.Object)
-						}
-						unconfirmed := o.Unconfirmed()
-						changed = changed || !slices.Equal(entry.Unconfirmed, unconfirmed) || !slices.Equal(entry.TableFunctions, o.TableFunctions)
-						entry.Unconfirmed = unconfirmed
-						entry.TableFunctions = o.TableFunctions
-						d.Lock.Objects[f.Object] = entry
-					}
-				}
-			}
-			// Detect visible drift after the graph probes. Quiescence remains
-			// a caller contract, not a transactional snapshot guarantee.
-			report, err = independentDiff(ctx, e, target, excluded)
-			if err != nil {
-				return err
-			}
-			if !report.OK() || len(report.Unverified) != 0 {
-				return fmt.Errorf("independent schema: source changed during proof")
-			}
-			if changed {
-				return nil
-			}
-			// This is the database of the actual final-lock installation,
-			// not the caller's source. Use the shared native order proof.
-			if hosts != nil {
-				for _, checked := range []*Engine{e, target} {
-					got, err := checked.independentClusterCatalog(ctx, snapshot, checked == target)
-					if err != nil {
-						return err
-					}
-					if err := sameIndependentHosts(hosts, got); err != nil {
-						return err
-					}
-				}
-			}
-			if len(replicated) != 0 {
-				currentGroups, err := e.independentReplicationIdentity(ctx, replicated, hosts)
-				if err != nil {
-					return err
-				}
-				if !maps.Equal(sourceGroups, currentGroups) {
-					return fmt.Errorf("independent replication: source group changed during proof")
-				}
-				targetGroups, err := target.independentReplicationIdentity(ctx, replicated, hosts)
-				if err != nil {
-					return err
-				}
-				if err := independentDisjointGroups(sourceGroups, targetGroups); err != nil {
-					return err
-				}
-			}
-			if e.opts.topology.Replicated {
-				current, err := target.independentDatabaseIdentity(ctx, hosts)
-				if err != nil {
-					return err
-				}
-				if current.path != scratchLog.path {
-					return fmt.Errorf("independent replicated database: scratch DDL identity changed")
-				}
-				if err := independentDisjointDatabaseLogs(sourceLog, current); err != nil {
-					return err
-				}
-			}
-			if err := target.proveOrder(ctx, plan, dumps); err != nil {
-				return err
-			}
-			if hosts != nil {
-				got, err := target.independentClusterCatalog(ctx, nil, true)
+		// Detect visible drift after restore. Quiescence remains
+		// a caller contract, not a transactional snapshot guarantee.
+		report, err = independentDiff(ctx, e, target, excluded)
+		if err != nil {
+			return err
+		}
+		if !report.OK() || len(report.Unverified) != 0 {
+			return fmt.Errorf("independent schema: source changed during proof")
+		}
+		// This is the database of the actual final-lock installation,
+		// not the caller's source. Use the shared native order proof.
+		if hosts != nil {
+			for _, checked := range []*Engine{e, target} {
+				got, err := checked.independentClusterCatalog(ctx, snapshot, checked == target)
 				if err != nil {
 					return err
 				}
 				if err := sameIndependentHosts(hosts, got); err != nil {
 					return err
 				}
-				if e.opts.topology.Replicated {
-					current, err := e.independentDatabaseIdentity(ctx, hosts)
-					if err != nil {
-						return err
-					}
-					if current != sourceLog {
-						return fmt.Errorf("independent replicated database: source DDL log changed during proof")
-					}
-					final, err := target.independentDatabaseIdentity(ctx, hosts)
-					if err != nil {
-						return err
-					}
-					if final.path != scratchLog.path {
-						return fmt.Errorf("independent replicated database: scratch DDL identity changed")
-					}
+			}
+		}
+		if len(replicated) != 0 {
+			currentGroups, err := e.independentReplicationIdentity(ctx, replicated, hosts)
+			if err != nil {
+				return err
+			}
+			if !maps.Equal(sourceGroups, currentGroups) {
+				return fmt.Errorf("independent replication: source group changed during proof")
+			}
+			targetGroups, err := target.independentReplicationIdentity(ctx, replicated, hosts)
+			if err != nil {
+				return err
+			}
+			if err := independentDisjointGroups(sourceGroups, targetGroups); err != nil {
+				return err
+			}
+		}
+		if e.opts.topology.Replicated {
+			current, err := target.independentDatabaseIdentity(ctx, hosts)
+			if err != nil {
+				return err
+			}
+			if current.path != scratchLog.path {
+				return fmt.Errorf("independent replicated database: scratch DDL identity changed")
+			}
+			if err := independentDisjointDatabaseLogs(sourceLog, current); err != nil {
+				return err
+			}
+		}
+		if err := target.proveOrder(ctx, plan, dumps); err != nil {
+			return err
+		}
+		if hosts != nil {
+			got, err := target.independentClusterCatalog(ctx, nil, true)
+			if err != nil {
+				return err
+			}
+			if err := sameIndependentHosts(hosts, got); err != nil {
+				return err
+			}
+			if e.opts.topology.Replicated {
+				current, err := e.independentDatabaseIdentity(ctx, hosts)
+				if err != nil {
+					return err
 				}
-			}
-			return nil
-		}); err != nil {
-			return fmt.Errorf("independent schema: restore proof: %w", err)
-		}
-		if !changed {
-			return nil
-		}
-	}
-	return fmt.Errorf("independent schema: graph metadata did not stabilize")
-}
-
-
-// independentViewScope handles the extra restrictions of the legacy behavioral
-// proof. The caller has admitted every table and checks graph consistency.
-// Ordinary local endpoints need no second engine check: the existing graph,
-// installer and probes validate them. Kafka endpoints retain their isolation
-// and cardinality constraints; the proof does not verify broker delivery.
-func independentViewScope(g *ddl.Graph, tables []ddl.Table, isolatedStreams bool) error {
-	// Isolation is a project-wide precondition, not an object-local check.
-	// Catalog order can place a consumer MV before its Kafka source.
-	if !isolatedStreams {
-		for _, table := range tables {
-			if table.Engine == "Kafka" {
-				return fmt.Errorf("independent schema: %s: Kafka with views requires isolated stream proof", table.Name)
-			}
-		}
-	}
-	streamReaders := make(map[string]int)
-	streamWriters := make(map[string]bool)
-	for _, table := range tables {
-		o := g.Objects[table.Name]
-		if table.Engine == "Dictionary" || len(o.External) != 0 || len(o.Missing) != 0 || len(o.Refusals) != 0 {
-			return fmt.Errorf("independent schema: %s: view proof requires a local model without external dependencies", table.Name)
-		}
-		if o.IsMV() || o.IsRMV() {
-			// A view may own its storage instead of writing to an explicit
-			// TO table. Check that storage with the same policy, not its
-			// shape or number of sources. The installer and graph prove
-			// the actual dependencies.
-			if len(o.WritesInto()) == 0 && !independentLocalStorage(sqlfile.ScanRefs(o.Create).Engine) {
-				return fmt.Errorf("independent schema: %s: unsupported implicit MV storage", table.Name)
-			}
-			for _, name := range o.WritesInto() {
-				dst := g.Objects[name]
-				if dst != nil && dst.Engine == "Kafka" {
-					if !o.IsMV() || len(o.FiresOn) != 1 || g.Objects[o.FiresOn[0]] == nil || !independentLocalStorage(g.Objects[o.FiresOn[0]].Engine) {
-						return fmt.Errorf("independent schema: %s: Kafka producer requires ordinary MV on local MergeTree", table.Name)
-					}
-					streamWriters[name] = true
+				if current != sourceLog {
+					return fmt.Errorf("independent replicated database: source DDL log changed during proof")
+				}
+				final, err := target.independentDatabaseIdentity(ctx, hosts)
+				if err != nil {
+					return err
+				}
+				if final.path != scratchLog.path {
+					return fmt.Errorf("independent replicated database: scratch DDL identity changed")
 				}
 			}
 		}
-		for _, ref := range o.Refs {
-			dst := g.Objects[ref.To]
-			if dst == nil || dst.Engine != "Kafka" {
-				continue
-			}
-			if ref.Kind == sqlfile.RefTo && o.IsMV() && streamWriters[ref.To] && slices.Contains(o.WritesInto(), ref.To) {
-				continue
-			}
-			if !o.IsMV() || ref.Kind != ddl.RefFiresOn || !slices.Equal(o.FiresOn, []string{ref.To}) || len(o.WritesInto()) != 1 {
-				return fmt.Errorf("independent schema: %s: Kafka only supported as direct MV consumer source", table.Name)
-			}
-			streamReaders[ref.To]++
-			if streamReaders[ref.To] > 1 {
-				return fmt.Errorf("independent schema: %s: multiple MVs on one Kafka stream", ref.To)
-			}
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(streamWriters)) {
-		if streamReaders[name] != 0 {
-			return fmt.Errorf("independent schema: %s: separate Kafka producer and consumer endpoints required", name)
-		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("independent schema: restore proof: %w", err)
 	}
 	return nil
 }
@@ -730,23 +594,6 @@ func independentOwners(p *Project, facts *dumpFacts, declared, explicit map[stri
 	return owners, nil
 }
 
-// independentLocalStorage is the common admission policy for local storage
-// and MV endpoints. Keep the supported subset explicit: the broad native
-// *MergeTree classification also includes replicated and shared engines
-// whose identity and placement require different proofs.
-func independentLocalStorage(engine string) bool {
-	switch engine {
-	case "MergeTree", "ReplacingMergeTree", "AggregatingMergeTree", "SummingMergeTree", "VersionedCollapsingMergeTree":
-		return true
-	default:
-		return false
-	}
-}
-
-func independentEngine(engine string) bool {
-	return independentLocalStorage(engine) || engine == "ReplicatedMergeTree" || engine == "Kafka" || engine == "Dictionary" || engine == "View" || engine == "MaterializedView"
-}
-
 type independentDefinition struct {
 	name, engine     string
 	query            string // prior database-qualified QUERY, if any
@@ -757,7 +604,7 @@ type independentDefinition struct {
 }
 
 func (d independentDefinition) authored() bool {
-	return len(d.bindings) != 0 || len(d.creationSettings) != 0 || d.refreshEmpty || d.query != ""
+	return len(d.bindings) != 0 || len(d.creationSettings) != 0 || d.refreshEmpty || d.query != "" || d.generatedDBDDL != ""
 }
 
 // independentBindingDefinition extracts model-owned expressions, not their
