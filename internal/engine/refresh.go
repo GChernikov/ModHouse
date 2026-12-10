@@ -86,7 +86,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 	out := make([]*Dump, 0, len(modules))
 	for _, name := range modules {
-		d, err := head.dump(ctx, p, facts, name, runOptions{}, pv)
+		d, err := head.dump(ctx, p, facts, name, runOptions{}, head.historyEmitter(ctx, pv, p.Module(name), facts))
 		if err != nil {
 			return nil, err
 		}
@@ -570,6 +570,55 @@ func (pv *provenance) checkFileBindings(module, name string, sf *File, content s
 				"(the migrations, replayed from a base without schema.lock, write otherwise, or the object copies "+
 				"another): refresh from the commit whose schema/ holds it (--base-ref), or write the object with a "+
 				"full CREATE with the placeholder in a migration (if you changed it, remove the file of the object)")
+	}
+}
+
+// unchanged returns the schema.lock entry of an object when no migration of the history
+// touched it (provenance.touched) and its canonical DDL, its placeholders expanded with
+// the values of this run and formatted by this server, equals live: the object did not
+// change and keeps its file (sf) verbatim. Equal DDL alone does not tell: equal values
+// hide ${M} written where ${N} was, the server hides a password and the arguments of
+// the calls of parameterised views.
+func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *provenance, m *Module, sf *File,
+	name, live string,
+) (project.LockObject, bool) {
+	if sf == nil || m.Lock == nil || pv.touched(name) {
+		return project.LockObject{}, false
+	}
+	old, ok := m.Lock.Objects[name]
+	if !ok {
+		return project.LockObject{}, false
+	}
+	// Values in one environment cannot distinguish stale lock bindings from
+	// current ones. Derive the expected bindings, including canonical masking.
+	if !pv.lockBindingsMatch(name, live, old.DDL) {
+		return project.LockObject{}, false
+	}
+	// An entry this run cannot compare (a variable it does not define, a text this
+	// server does not format) counts as changed: the object is then taken from the
+	// history, which proves its own result.
+	want, err := e.lockDDL(ctx, k, old.DDL) // its error hides the values of the variables
+	if err != nil {
+		e.opts.logger.DebugContext(ctx, "schema.lock entry not compared", "object", name, "error", err)
+
+		return project.LockObject{}, false
+	}
+	same, err := k.Same(ctx, want, live)
+	if err != nil {
+		e.opts.logger.DebugContext(ctx, "schema.lock entry not compared", "object", name, "error",
+			e.redact.Wrap(err))
+
+		return project.LockObject{}, false
+	}
+
+	return old, same
+}
+
+// historyEmitter adapts native history metadata to the catalog generator.
+func (e *Engine) historyEmitter(ctx context.Context, pv *provenance, m *Module, facts *dumpFacts) objectEmitter {
+	files := schemaObjects(m)
+	return func(t ddl.Table, canonical string, file *DumpFile, lock *project.LockObject) error {
+		return e.historyObject(ctx, pv, m, facts, files, t, canonical, file, lock)
 	}
 }
 

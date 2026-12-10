@@ -1,2 +1,2 @@
 standalone-corpus
-separate-catalog-traversal-from-history-emission
+catalog-generator-without-provenance-dependency
