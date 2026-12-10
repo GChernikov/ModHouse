@@ -161,7 +161,26 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar}
 	}
 
-	if err := e.dumpTables(ctx, m, f, keep, d, pv); err != nil {
+	files := schemaObjects(m)
+	emit := func(t ddl.Table, canonical string, file *DumpFile, lock *project.LockObject) error {
+		cluster := e.dumpCluster(m, t.Name, file.Kind, t.Engine)
+		dumped, err := e.serverFile(ctx, f, t.Name, f.graph.Objects[t.Name].Create, cluster, nil)
+		if err != nil {
+			return err
+		}
+		content, entry, err := d.liveFile(t, dumped, ddl.LockDDL(canonical))
+		if err != nil {
+			return fmt.Errorf("%s: %w", t.Name, err)
+		}
+		file.Content, lock.DDL = []byte(content), entry
+		return nil
+	}
+	if pv != nil {
+		emit = func(t ddl.Table, canonical string, file *DumpFile, lock *project.LockObject) error {
+			return e.historyObject(ctx, pv, m, f, files, t, canonical, file, lock)
+		}
+	}
+	if err := e.dumpTables(ctx, m, f, keep, d, files, emit); err != nil {
 		return nil, err
 	}
 	if d.Portable != nil && len(d.Portable.hidden) > 0 {
@@ -171,16 +190,12 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 	return d, nil
 }
 
-// dumpTables dumps the tables to keep of the current database into d: the files (at the
-// path of the module's file of the object) and the lock entries with their class and
-// references from the graph of f. With the history of schema refresh (pv) an unchanged
-// object keeps its file and entry verbatim and a changed one comes from its definition
-// (fromHistory).
+// dumpTables enumerates catalog objects and their lock metadata. The caller
+// supplies the SQL and binding policy; this traversal does not interpret history.
 func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep map[string]bool, d *Dump,
-	pv *provenance,
+	files map[string]*File, emit func(ddl.Table, string, *DumpFile, *project.LockObject) error,
 ) error {
-	k, g, facts := f.k, f.graph, f
-	files := schemaObjects(m)
+	g, facts := f.graph, f
 	for _, t := range f.tables {
 		if !keep[t.Name] {
 			continue
@@ -205,49 +220,14 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		f.Path = t.Name + ".sql"
 		if sf != nil {
 			f.Path = m.SchemaPath(sf)
-		} else if old := pv.renamedFrom(files, t.Name); old != nil {
-			// A renamed object moves to a file of its new name in the folder of its old one.
-			f.Path = path.Join(path.Dir(m.SchemaPath(old)), f.Path)
+		}
+		if err := emit(t, canonical, &f, &lo); err != nil {
+			return err
+		}
+		if f.Content == nil {
+			continue // caller collected a diagnostic; it must refuse publication
 		}
 		lo.File = f.Path
-		cluster := e.dumpCluster(m, t.Name, f.Kind, t.Engine)
-		var (
-			old project.LockObject
-			ok  bool
-		)
-		if pv != nil {
-			old, ok = e.unchanged(ctx, k, pv, m, sf, t.Name, canonical)
-		}
-		switch {
-		case ok:
-			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
-			keepConfirmed(&lo, old)
-		case pv != nil:
-			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, src, canonical, cluster)
-			if err != nil {
-				return err
-			}
-			if content == "" {
-				continue // refresh reports the collected provenance problems before proof
-			}
-			f.Content, lo.DDL = []byte(content), entry
-		default:
-			dumped, err := e.serverFile(ctx, facts, t.Name, src, cluster, nil)
-			if err != nil {
-				return err
-			}
-			content, entry, err := d.liveFile(t, dumped, ddl.LockDDL(canonical))
-			if err != nil {
-				return fmt.Errorf("%s: %w", t.Name, err)
-			}
-			f.Content, lo.DDL = []byte(content), entry
-		}
-		if pv != nil {
-			pv.checkFileBindings(m.Name, t.Name, sf, string(f.Content))
-			if !f.Verbatim {
-				pv.checkOutputBindings(m.Name, t.Name, string(f.Content), lo.DDL, canonical)
-			}
-		}
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo
 	}

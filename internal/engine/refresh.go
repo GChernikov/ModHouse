@@ -573,6 +573,37 @@ func (pv *provenance) checkFileBindings(module, name string, sf *File, content s
 	}
 }
 
+// historyObject is the native refresh adapter. The catalog traversal supplies
+// the object and canonical DDL; history is used only here to select the authored
+// definition and preserve its metadata and diagnostics.
+func (e *Engine) historyObject(ctx context.Context, pv *provenance, m *Module, facts *dumpFacts,
+	files map[string]*File, t ddl.Table, canonical string, file *DumpFile, lock *project.LockObject,
+) error {
+	sf := files[t.Name]
+	if sf == nil {
+		if old := pv.renamedFrom(files, t.Name); old != nil {
+			file.Path = path.Join(path.Dir(m.SchemaPath(old)), file.Path)
+		}
+	}
+	if old, ok := e.unchanged(ctx, facts.k, pv, m, sf, t.Name, canonical); ok {
+		file.Content, file.Verbatim, lock.DDL = sf.Content, true, old.DDL
+		keepConfirmed(lock, old)
+	} else {
+		cluster := e.dumpCluster(m, t.Name, file.Kind, t.Engine)
+		content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, facts.graph.Objects[t.Name].Create, canonical, cluster)
+		if err != nil || content == "" {
+			return err
+		}
+		file.Content, lock.DDL = []byte(content), entry
+	}
+	pv.checkFileBindings(m.Name, t.Name, sf, string(file.Content))
+	if !file.Verbatim {
+		pv.checkOutputBindings(m.Name, t.Name, string(file.Content), lock.DDL, canonical)
+	}
+
+	return nil
+}
+
 // historyFile restores a changed object from history and server DDL. A refusal
 // records its cause and returns empty content without an error; operational errors
 // are returned immediately. A successful file always contains non-empty SQL.
