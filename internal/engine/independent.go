@@ -715,7 +715,7 @@ func independentOwners(p *Project, facts *dumpFacts, declared, explicit map[stri
 // whose identity and placement require different proofs.
 func independentLocalStorage(engine string) bool {
 	switch engine {
-	case "MergeTree", "ReplacingMergeTree", "AggregatingMergeTree":
+	case "MergeTree", "ReplacingMergeTree", "AggregatingMergeTree", "SummingMergeTree", "VersionedCollapsingMergeTree":
 		return true
 	default:
 		return false
