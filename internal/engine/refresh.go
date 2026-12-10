@@ -291,13 +291,16 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 // write into schema/ (checkModeled).
 func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, refreshed map[string]bool) []string {
 	var out []string
-	for _, st := range sqlfile.Statements(string(mig.Content)) {
+	raw := string(mig.Content)
+	for _, st := range sqlfile.Statements(raw) {
 		if st.Section != sqlfile.Up {
 			continue
 		}
 		// A single catalog cannot reveal a migration's original expression.
 		// Refuse rather than silently freeze it into a generated literal.
-		for _, ph := range envsub.Scan(st.Text()) {
+		// Use the original SQL span: Statement.Text inserts spaces between
+		// tokens and can break unquoted placeholder syntax.
+		for _, ph := range envsub.Scan(raw[st.Tokens[0].Off:st.Tokens[len(st.Tokens)-1].End]) {
 			if e.isVar(ph) {
 				out = append(out, fmt.Sprintf("%s:%d: migration variable ${%s} is not supported by catalog refresh; declare model bindings explicitly", mig.Path, st.Line, ph.Name))
 			}
@@ -315,8 +318,7 @@ func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, r
 		for _, n := range sqlfile.Changes(st) {
 			local := n.Database == "" || n.Database == "${"+e.opts.dump.DatabaseVar+"}"
 			if !local {
-				// The history follows the names of the project's database: it would take
-				// the change for one of an object of that name.
+				// The catalog proof covers the project database only.
 				out = append(out, fmt.Sprintf("%s:%d: %s changes %s.%s, of another database: schema refresh "+
 					"follows the objects of the project's database only; change it outside the migrations of "+
 					"modhouse", mig.Path, st.Line, st.Keyword(0), n.Database, n.Name))
