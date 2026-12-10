@@ -1,9 +1,7 @@
 package engine
 
 import (
-	"cmp"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -21,21 +19,13 @@ import (
 
 var errProofMissingObject = errcode.New("unexpected", "proof: object missing")
 
-// proveWritten proves the dumps (docs/DESIGN.md, "Schema refresh"): the modules, with
-// their schema/ and schema.lock as the dumps write them, are installed into a second
-// scratch database, and every managed object there is compared with the object of
-// e's database (the history), including unrefreshed dependencies;
-// the lock entry of every object not kept verbatim, its placeholders expanded, is
-// compared with the history too. A file kept verbatim that does not reproduce the
-// history was edited without a migration (ProofError.Edited).
-func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump, facts *dumpFacts) (*Plan, error) {
-	k := facts.k
-	history, err := facts.canonicalSchema(ctx)
-	if err != nil {
-		return nil, err
+// proofDifference qualifies catalog differences for both generation sources.
+func proofDifference(p *Project, dumps []*Dump, diff *DiffReport) error {
+	if diff.OK() && len(diff.Unverified) == 0 {
+		return nil
 	}
 	rep := &ProofError{Edited: map[string]string{}}
-	objects := make(map[string]string) // object → module/object
+	objects := make(map[string]string)
 	for _, m := range p.Modules {
 		for name := range schemaObjects(m) {
 			objects[name] = m.Name + "/" + name
@@ -50,66 +40,26 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump, fa
 			}
 		}
 	}
-	plan, err := e.installWritten(ctx, p, dumps, func(written *sql.DB) error {
-		diff, err := diffFrom(ctx, e.db, written, history)
-		if err != nil {
-			return err
-		}
-		rep.add(diff, objects)
-
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, d := range dumps {
-		// Preserve the diagnostic order by object name, independent of file paths.
-		files := slices.SortedFunc(slices.Values(d.Files), func(a, b DumpFile) int {
-			return cmp.Compare(a.Object, b.Object)
-		})
-		for _, f := range files {
-			if f.Verbatim {
-				continue
-			}
-			name := f.Object
-			obj := d.Module + "/" + name
-			entry, err := e.lockDDL(ctx, k, d.Lock.Objects[name].DDL)
-			if err != nil {
-				return nil, fmt.Errorf("schema.lock of %s: %w", obj, err)
-			}
-			live, ok := history[name]
-			if !ok {
-				return nil, fmt.Errorf("%w from the history database: schema.lock of %s", errProofMissingObject, obj)
-			}
-			if diff, err := compareDDL(ctx, k, obj+" (schema.lock)", live, entry); err != nil {
-				return nil, err
-			} else if diff != nil {
-				rep.Diffs = append(rep.Diffs, *diff)
-			}
-		}
-	}
+	rep.add(diff, objects)
 	if !rep.empty() {
-		return nil, rep
+		return rep
 	}
-
-	return plan, nil
+	return fmt.Errorf("%w %s", errUnverifiedCatalog, strings.Join(diff.Unverified, ", "))
 }
 
-// installWritten installs the modules of dumps, with their schema/ and schema.lock as
-// the dumps write them, into a second scratch database, calls fn with it and drops it.
-// Unlike the history install, it uses the new locks (the real fresh-install path).
-// Its executed plan also supplies the reverse order proof.
-func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump, fn func(*sql.DB) error) (*Plan, error) {
+// installStaged runs the lock-based restore plan and compares the installed
+// catalog with the source snapshot. The caller interprets the report and can
+// verify additional facts on the same installation before scratch cleanup.
+// Neither this helper nor its callback publishes files.
+func (e *Engine) installStaged(ctx context.Context, fsys fs.FS, dumps []*Dump, snapshot map[string]string,
+	before func(*Engine) error, fn func(*Engine, *Plan, *DiffReport) error,
+) error {
 	if e.opts.scratch == nil {
-		return nil, ErrNoScratch
-	}
-	fsys, err := writtenFS(e.fsys, p, dumps)
-	if err != nil {
-		return nil, err
+		return ErrNoScratch
 	}
 	db, drop, err := e.opts.scratch(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	modules := make([]string, len(dumps))
 	for i, d := range dumps {
@@ -118,24 +68,76 @@ func (e *Engine) installWritten(ctx context.Context, p *Project, dumps []*Dump, 
 	proof := &Engine{db: db, fsys: fsys, opts: e.opts}
 	tables, err := ddl.Tables(ctx, db)
 	if err != nil {
-		return nil, errors.Join(err, drop())
+		return errors.Join(err, drop())
 	}
 	if len(tables) != 0 {
-		return nil, errors.Join(ErrDatabaseNotEmpty, drop())
+		return errors.Join(ErrDatabaseNotEmpty, drop())
 	}
 	proof, err = proof.ForScratch(ctx)
 	if err != nil {
-		return nil, errors.Join(err, drop())
+		return errors.Join(err, drop())
+	}
+	if before != nil {
+		if err := before(proof); err != nil {
+			return errors.Join(err, drop())
+		}
 	}
 	if err := proof.checkHistorySettings(ctx); err != nil {
-		return nil, errors.Join(err, drop())
+		return errors.Join(err, drop())
 	}
-	plan, err := proof.Install(ctx, Modules(modules...), NoVerify(), NoLock(), oneByOne(), checkSource())
+	plan, err := proof.restoreCatalog(ctx, modules)
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("install of the written schema: %w", err), drop())
+		return errors.Join(fmt.Errorf("install of the written schema: %w", err), drop())
 	}
 
-	return plan, errors.Join(fn(db), drop())
+	report, err := diffFrom(ctx, e.db, proof.db, snapshot)
+	if err != nil {
+		return errors.Join(err, drop())
+	}
+
+	return errors.Join(fn(proof, plan, report), drop())
+}
+
+// restoreCatalog shares the schema planner and executor with Install, but
+// uses only schema files and lock entries, including those of dependencies.
+// It neither executes nor records migrations.
+func (e *Engine) restoreCatalog(ctx context.Context, modules []string) (*Plan, error) {
+	opts := []RunOption{Modules(modules...), NoVerify(), NoLock(), oneByOne(), checkSource()}
+	r, err := e.beginScoped(ctx, opts, validated, catalogProject)
+	if err != nil {
+		return nil, err
+	}
+	return r.restoreSchemaObjects(ctx)
+}
+
+// restoreSchemaObjects is used only in a fresh, isolated proof database.
+// Its plan contains schema files, including the streaming tail, and no migrations.
+func (r *run) restoreSchemaObjects(ctx context.Context) (*Plan, error) {
+	plan := &Plan{Mode: ModeFresh, Tail: &TailPlan{}}
+	for _, name := range r.order {
+		plan.Modules = append(plan.Modules, &ModulePlan{Name: name, Action: ActionBootstrap})
+	}
+	if err := r.planObjects(plan, r.order); err != nil {
+		return nil, err
+	}
+	scripts := plan.scripts()
+	if err := r.preflightWithRequirements(ctx, scripts, r.externals(plan), r.schemaRequirements(scripts)); err != nil {
+		return nil, err
+	}
+	if err := r.awaitDDL(ctx); err != nil {
+		return nil, err
+	}
+	rn := r.runner()
+	for _, mp := range plan.Modules {
+		if err := r.applyFiles(ctx, rn, mp.Schema, 1); err != nil {
+			return nil, err
+		}
+	}
+	if err := r.applyFiles(ctx, rn, plan.Tail.Objects, 1); err != nil {
+		return nil, err
+	}
+
+	return plan, nil
 }
 
 // writtenFS is fsys with schema/ and schema.lock of the modules of dumps as the dumps
@@ -192,7 +194,7 @@ func proofFiles(plan *Plan) []*FilePlan {
 
 // proofDrops projects the executed fresh-install plan onto refreshed objects.
 // All planned schema objects, including dependency modules, participate in the
-// order check; only refreshed objects are dropped from the history database.
+// order check; only candidate objects are dropped from the restored database.
 func proofDrops(plan *Plan, dumps []*Dump) ([]ddl.Dropped, error) {
 	type entry struct {
 		module string

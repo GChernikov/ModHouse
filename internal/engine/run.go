@@ -14,6 +14,7 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/errcode"
+	"github.com/gchernikov/modhouse/internal/loader"
 	"github.com/gchernikov/modhouse/internal/runner"
 	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
@@ -56,11 +57,26 @@ const (
 // begin loads the project, validates the selection (validated), reads the facts of the
 // server and opens the state store.
 func (e *Engine) begin(ctx context.Context, opts []RunOption, validate validation) (*run, error) {
+	return e.beginScoped(ctx, opts, validate, nativeProject)
+}
+
+// projectScope separates model operations from native migration operations.
+type projectScope bool
+
+const (
+	nativeProject  projectScope = false
+	catalogProject projectScope = true
+)
+
+func (e *Engine) beginScoped(ctx context.Context, opts []RunOption, validate validation, scope projectScope,
+) (*run, error) {
 	if e.db == nil {
 		return nil, ErrNoDatabase
 	}
 	ro := newRunOptions(opts)
-	p, err := e.Load()
+	p, err := loader.Load(e.fsys, loader.Options{
+		RootName: e.opts.rootName, SkipMigrations: scope == catalogProject, SkipTests: scope == catalogProject,
+	})
 	if err != nil {
 		return nil, err
 	}

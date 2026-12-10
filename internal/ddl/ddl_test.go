@@ -741,14 +741,15 @@ func TestPortableOf(t *testing.T) {
 			"Kafka", "CREATE TABLE k (`s` String) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', " +
 				"kafka_topic_list = 't', kafka_sasl_password = '[HIDDEN]'",
 			[]string{
-				"setting.kafka_broker_list=KAFKA_BROKER_LIST/kafka:9092/false",
+				"setting.kafka_broker_list=BROKERS/kafka:9092/false",
+				"setting.kafka_topic_list=TOPIC/t/false",
 				"setting.kafka_sasl_password=KAFKA_SASL_PASSWORD//true",
 			},
 		},
 		{
 			"", "CREATE DICTIONARY d (`id` UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'ch' USER 'u' " +
 				"PASSWORD '[HIDDEN]' DB '${CH_DB}' TABLE 't')) LIFETIME(MIN 0 MAX 300) LAYOUT(FLAT())",
-			[]string{"source.host=SOURCE_HOST/ch/false", "source.password=SOURCE_PASSWORD//true"},
+			[]string{"source.host=HOST/ch/false", "source.user=USER/u/false", "source.password=PASSWORD//true"},
 		},
 		{
 			"Distributed", "CREATE TABLE d (`id` UInt64) ENGINE = Distributed('prod', '${CH_DB}', 't', rand())",

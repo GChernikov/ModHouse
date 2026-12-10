@@ -197,8 +197,19 @@ WHERE database = ? AND NOT startsWith(name, '.')`, cluster, db)
 	return p, nil
 }
 
+// ReplicaShards returns the shard number of every replica in a static cluster
+// by host name. A same-named Replicated database's dynamic cluster must not
+// influence the placement of the configured remote_servers cluster.
+func ReplicaShards(ctx context.Context, c Conn, cluster string) (map[string]int, error) {
+	return readReplicaShards(ctx, c, cluster, " AND database_shard_name = '' AND database_replica_name = ''")
+}
+
 // replicaShards returns the shard number of every replica of the cluster by host name.
 func replicaShards(ctx context.Context, c Conn, cluster string) (map[string]int, error) {
+	return readReplicaShards(ctx, c, cluster, "")
+}
+
+func readReplicaShards(ctx context.Context, c Conn, cluster, filter string) (map[string]int, error) {
 	var replicas uint64
 	q := "SELECT uniqExact(hostName()) FROM clusterAllReplicas(?, system.one)"
 	if err := c.QueryRowContext(ctx, q, cluster).Scan(&replicas); err != nil {
@@ -206,7 +217,7 @@ func replicaShards(ctx context.Context, c Conn, cluster string) (map[string]int,
 	}
 	rows, err := c.QueryContext(ctx, `SELECT hostName(), min(shard_num), uniqExact(shard_num)
 FROM clusterAllReplicas(?, system.clusters)
-WHERE cluster = ? AND is_local
+WHERE cluster = ? AND is_local`+filter+`
 GROUP BY hostName()`, cluster, cluster)
 	if err != nil {
 		return nil, fmt.Errorf("read shards of %s: %w", cluster, err)

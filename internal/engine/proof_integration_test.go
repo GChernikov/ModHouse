@@ -12,7 +12,6 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/chtest"
 	"github.com/gchernikov/modhouse/internal/errcode"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // TestProofFailsOnAWrongFile: the proof of schema refresh installs the written files
@@ -36,7 +35,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 	fsys := fstest.MapFS{
 		"m/schema/t.sql": {Data: []byte("CREATE TABLE IF NOT EXISTS t" + on +
 			" (id UInt64, s String) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = ${N}")},
-		"m/migrations/20260101000000_init.sql": {Data: []byte("SELECT 1")},
+		"m/migrations/20260101000000_init.sql": {Data: []byte("SELECT throwIf(1)")},
 	}
 	dump := func(t *testing.T) (*Engine, *Project, *Dump, *dumpFacts) {
 		t.Helper()
@@ -44,13 +43,9 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var scripts []sqlfile.Script
-		head, err := eng.installScratch(ctx, &scripts)
+		head, err := eng.installScratch(ctx)
 		if err != nil {
 			t.Fatal(err)
-		}
-		pv := &provenance{
-			e: head, scripts: scripts, origins: sqlfile.History(scripts, head.isVar),
 		}
 		p, err := head.Load()
 		if err != nil {
@@ -60,15 +55,43 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d, err := head.dump(ctx, p, facts, "m", runOptions{}, pv)
-		if err != nil || len(pv.problems) > 0 {
-			t.Fatalf("dump: %v %+v", err, pv.problems)
+		values := Vars{"N": "300"}
+		prior, _, err := readPriorModel(p, "", values, env.OnCluster())
+		if err != nil {
+			t.Fatal(err)
 		}
+		dumps, err := head.generateCatalog(ctx, p, facts, prior, values, "m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := dumps[0]
+		if d.Lock.Migration != 0 {
+			t.Fatal("catalog generation must not attach a native migration boundary")
+		}
+		// A structurally correct catalog needs no migration boundary.
+		staged, err := writtenFS(head.fsys, p, dumps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := &Engine{db: head.db, fsys: staged, opts: head.opts}
+		if err := source.CheckCatalogLock(ctx, Modules("m")); err != nil {
+			t.Fatalf("structural lock check: %v", err)
+		}
+		var stale *SchemaLockError
+		if err := source.CheckSchemaLock(ctx, Modules("m")); !errors.As(err, &stale) || len(stale.Stale) != 1 {
+			t.Fatalf("native lock check must still detect a stale migration: %v", err)
+		}
+		// An unrelated, invalid migration must not even enter validation of
+		// the restored schema. Keep it in the staged filesystem deliberately.
+		staged["m/migrations/foreign.sql"] = &fstest.MapFile{Data: []byte("SELECT ${UNDECLARED_PROOF_VAR}")}
+		head.fsys = staged
+		// Restore must not execute the deliberately failing migration or
+		// require its version in the lock.
 		if _, ok := facts.canonical["t"]; !ok {
 			t.Fatal("dump must populate the shared canonical snapshot")
 		}
-		if _, err := head.proveWritten(ctx, p, []*Dump{d}, facts); err != nil {
-			t.Fatalf("the files of the history: %v", err)
+		if err := head.proveCatalog(ctx, p, []*Dump{d}, facts, nil); err != nil {
+			t.Fatalf("the candidate files: %v", err)
 		}
 
 		return head, p, d, facts
@@ -84,8 +107,8 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 	t.Run("file", func(t *testing.T) {
 		t.Parallel()
 		head, p, d, facts := dump(t)
-		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "ORDER BY id", "ORDER BY (id, s)", 1))
-		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
+		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "parts_to_throw_insert = ${N}", "parts_to_throw_insert = 400", 1))
+		err := head.proveCatalog(ctx, p, []*Dump{d}, facts, nil)
 		wantProof(t, err, "m/t")
 	})
 	t.Run("kept file", func(t *testing.T) {
@@ -93,9 +116,9 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		// A file kept as it is that does not create the object of the history was edited
 		// without a migration: the error says so.
 		head, p, d, facts := dump(t)
-		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "ORDER BY id", "ORDER BY (id, s)", 1))
+		d.Files[0].Content = []byte(strings.Replace(string(d.Files[0].Content), "parts_to_throw_insert = ${N}", "parts_to_throw_insert = 400", 1))
 		d.Files[0].Verbatim = true
-		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
+		err := head.proveCatalog(ctx, p, []*Dump{d}, facts, nil)
 		wantProof(t, err, "m/t")
 		if !strings.Contains(err.Error(), "m/schema/t.sql does not create what the migrations give: "+EditHint) {
 			t.Errorf("no hint: %v", err)
@@ -110,7 +133,11 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		}
 		lo.DDL = strings.Replace(lo.DDL, "parts_to_throw_insert = ${N}", "parts_to_throw_insert = 400", 1)
 		d.Lock.Objects["t"] = lo
-		_, err := head.proveWritten(ctx, p, []*Dump{d}, facts)
-		wantProof(t, err, "m/t (schema.lock)")
+		err := head.proveCatalog(ctx, p, []*Dump{d}, facts, nil)
+		var lockErr *SchemaLockError
+		if !errors.As(err, &lockErr) || len(lockErr.Diffs) != 1 || lockErr.Diffs[0].Object != "m/t" ||
+			!strings.Contains(err.Error(), "source lock") {
+			t.Fatalf("expected source lock mismatch: %v", err)
+		}
 	})
 }

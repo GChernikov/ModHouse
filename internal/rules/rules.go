@@ -252,6 +252,22 @@ func All() []Rule {
 	}
 }
 
+// SchemaRules returns the configurable static checks of a current schema.
+// Mixed rules (e.g. module_visibility) see only the schema in a schema-only
+// project. Migration transitions, tests and database-backed checks are not
+// part of this validation; absence of migrations must not imply they passed.
+func SchemaRules() []Rule {
+	return slices.DeleteFunc(All(), func(r Rule) bool {
+		switch r.(type) {
+		case migrationOrder, schemaLockCurrent, destructiveChange, emptyMigration,
+			testLayout, renameOfViewSource, materializeAfterAdd, publicTested, publicContract, downRoundtrip:
+			return true
+		default:
+			return false
+		}
+	})
+}
+
 // defaultLevels are the levels of the rules a project does not set: an error for what
 // breaks a deploy or another module, a warning for what is often right, disabled for
 // the data model, which a project turns on. module_dependencies is run by modhouse test.

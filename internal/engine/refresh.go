@@ -21,21 +21,24 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// RefreshSchemas regenerates schema/ and schema.lock of several modules with one
-// scratch install (docs/spec/CLI.md, "schema refresh"): InstallScratch of the modules
-// (Modules, with their dependencies) from BaseFS with the real values of the variables,
-// with server-observed ownership (Owners) and history from executed serial plans.
-// Prove the object graph against the server (GraphError), then dump each module
-// in the order given. An untouched object whose canonical DDL and visible lock
-// bindings agree keeps its file and entry verbatim; other files come from history,
-// with its placeholders (sqlfile.History; *ProvenanceError when that cannot be). Every
-// written module, changed or not, is proven by an install into a second scratch
-// database (WithScratch) compared with the first object by object, as check consistency
-// compares (*ProofError; docs/DESIGN.md, "Schema refresh"). The reverse order
-// proof uses the executed lock-based install plan. Without
-// Modules: every module with schema files. The caller creates and drops the scratch
-// database.
+// RefreshSchemas prepares the migration result, then generates its schema from
+// the catalog and the current model, not the history of executed statements.
+// This research cutover deliberately refuses unsupported source topologies
+// and migration-only bindings rather than falling back to lexical reconstruction.
 func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump, error) {
+	// Replicated databases use server-default Keeper arguments. Preserve
+	// the existing native configuration contract when dump args are unset.
+	if e.opts.topology.Replicated && e.opts.dump.ReplicatedArgs == "" {
+		cfg := e.opts
+		cfg.dump.ReplicatedArgs = ddl.OmitReplicatedArgs
+		e = &Engine{db: e.db, fsys: e.fsys, opts: cfg}
+	}
+	if err := e.validateCatalogTopology(); err != nil {
+		return nil, err
+	}
+	if e.opts.topology.IsCluster() && e.opts.topology.StateEngine != "" {
+		return nil, fmt.Errorf("%w: default cluster state engine required", errCatalogRefresh)
+	}
 	ro := newRunOptions(opts)
 	p, err := e.Load()
 	if err != nil {
@@ -57,58 +60,176 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err := e.checkModeled(p, base, modules, installedNames); err != nil {
 		return nil, err
 	}
-	if err := e.checkHistorySettings(ctx); err != nil {
+	if err := e.refreshPreflight(ctx); err != nil {
 		return nil, err
 	}
 	owners := make(map[string]string)
-	var scripts []sqlfile.Script
-	head, err := e.installScratch(ctx, &scripts, BaseFS(ro.base), Modules(modules...), Owners(owners))
+	head, err := e.installScratch(ctx, BaseFS(ro.base), Modules(modules...), Owners(owners), oneByOne(), checkSource())
 	if err != nil {
 		return nil, err
 	}
-	trace := sqlfile.History(scripts, head.isVar)
-	proven, err := head.proveGraph(ctx, p, scripts, trace, installed)
+	values := head.modelValues(p, installed)
+	prior, _, err := readPriorModel(p, head.opts.dump.DatabaseVar, values, head.opts.topology.OnCluster(), installed)
 	if err != nil {
 		return nil, err
 	}
-	pv := &provenance{
-		e: head, scripts: scripts, origins: trace,
-	}
-	facts, err := head.dumpFacts(ctx, p, proven, owners)
+	g, err := ddl.ReadGraph(ctx, head.db)
 	if err != nil {
 		return nil, err
 	}
-	if err := pv.checkUntouchedEdits(ctx, p, installedNames, facts); err != nil {
+	if err := checkRefreshModel(g, prior, base, installed); err != nil {
 		return nil, err
 	}
-	if len(pv.problems) > 0 {
-		return nil, &ProvenanceError{Problems: pv.problems}
+	if err := head.validateCatalogObjects(ctx, g, g.Tables(), prior, true); err != nil {
+		return nil, err
 	}
-	out := make([]*Dump, 0, len(modules))
-	for _, name := range modules {
-		d, err := head.dump(ctx, p, facts, name, runOptions{}, pv)
-		if err != nil {
-			return nil, err
+	// The shared reconciler validates selected objects' masked values
+	// against explicitly declared model bindings. Do not reject supported
+	// dictionary credentials here, before that validation can run.
+	if err := head.proveGraph(ctx, p, g, installed); err != nil {
+		return nil, err
+	}
+	facts, err := head.dumpFacts(ctx, p, g, owners)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkRefreshViewArguments(facts); err != nil {
+		return nil, err
+	}
+	proof, err := head.generateCatalog(ctx, p, facts, prior, values,
+		refreshProofModules(p, modules, installedNames)...)
+	if err != nil {
+		return nil, err
+	}
+	head.opts.vars = refreshValues{generated: values, original: head.opts.vars}
+	if err := head.proveCatalog(ctx, p, proof, facts, nil); err != nil {
+		return nil, err
+	}
+	// Only the native adapter attaches migration boundaries, after proof.
+	return nativeRefreshDumps(p, modules, proof), nil
+}
+
+// checkRefreshModel distinguishes removed plain objects from missing authored
+// declarations. Index the base once and report the first problem deterministically.
+func checkRefreshModel(g *ddl.Graph, prior map[string]independentDefinition, base *Project,
+	installed map[string]bool,
+) error {
+	var previous map[string]*File
+	if base != nil {
+		previous = schemaFilesOf(base, installed)
+	}
+	for _, name := range slices.Sorted(maps.Keys(prior)) {
+		if g.Objects[name] != nil {
+			continue
 		}
-		out = append(out, d)
-		// The version that wrote the entries: kept when every entry is kept.
-		if m := p.Module(d.Module); m.Lock != nil &&
-			!slices.ContainsFunc(d.Files, func(f DumpFile) bool { return !f.Verbatim }) {
-			d.Lock.ServerVersion = m.Lock.ServerVersion
+		if prior[name].authored() || previous[name] == nil {
+			return fmt.Errorf("%w: %s: missing model object; remove or move its authored definition explicitly",
+				errCatalogRefresh, name)
 		}
-	}
-	if len(pv.problems) > 0 {
-		return nil, &ProvenanceError{Problems: pv.problems}
-	}
-	plan, err := head.proveWritten(ctx, p, out, facts)
-	if err != nil {
-		return nil, err
-	}
-	if err := head.proveOrder(ctx, plan, out); err != nil {
-		return nil, err
 	}
 
-	return out, nil
+	return nil
+}
+
+func checkRefreshViewArguments(facts *dumpFacts) error {
+	for _, name := range facts.graph.Names() {
+		if facts.k.HidesViewArgs(facts.graph.Objects[name].Create) {
+			return fmt.Errorf("%w: %s: masked view arguments not supported", errCatalogRefresh, name)
+		}
+	}
+
+	return nil
+}
+
+// modelValues resolves the explicit bindings of the installed model.
+func (e *Engine) modelValues(p *Project, installed map[string]bool) Vars {
+	values := make(Vars)
+	if e.opts.vars == nil {
+		return values
+	}
+	for _, f := range schemaFilesOf(p, installed) {
+		for _, ph := range envsub.Scan(string(f.Content)) {
+			if value, ok := e.opts.vars.LookupVar(ph.Name); ok {
+				values[ph.Name] = value
+			}
+		}
+	}
+	if name := e.opts.dump.DatabaseVar; name != "" {
+		values[name], _ = e.opts.vars.LookupVar(name)
+	}
+
+	return values
+}
+
+// refreshProofModules includes migration-only dependencies in the same
+// generation pass. A single allocator sees the complete generated scope.
+// Existing dependency schemas are checked as written, not regenerated.
+func refreshProofModules(p *Project, selected, installed []string) []string {
+	modules := slices.Clone(selected)
+	for _, name := range installed {
+		if !slices.Contains(selected, name) && len(p.Module(name).SchemaFiles()) == 0 {
+			modules = append(modules, name)
+		}
+	}
+
+	return modules
+}
+
+// nativeRefreshDumps publishes only the selected modules and their native
+// migration boundaries. Temporary proof dependencies are never published.
+func nativeRefreshDumps(p *Project, selected []string, proof []*Dump) []*Dump {
+	out := make([]*Dump, 0, len(selected))
+	for _, d := range proof {
+		if slices.Contains(selected, d.Module) {
+			d.Lock.Migration = p.Module(d.Module).LastMigration()
+			out = append(out, d)
+		}
+	}
+
+	return out
+}
+
+// refreshPreflight checks the native source before any scratch DDL.
+func (e *Engine) refreshPreflight(ctx context.Context) error {
+	if err := e.checkHistorySettings(ctx); err != nil {
+		return err
+	}
+	if !e.opts.topology.IsCluster() {
+		return nil
+	}
+	hosts, err := e.independentClusterCatalog(ctx, nil, false)
+	if err != nil {
+		return fmt.Errorf("catalog refresh: source preflight: %w", err)
+	}
+	// Native installation creates replicated state tables even when
+	// the model has none. Check the macro layout before writing them.
+	if _, _, err := e.independentReplicationEnv(ctx, hosts); err != nil {
+		return err
+	}
+	if e.opts.topology.Replicated {
+		if _, err := e.independentDatabaseIdentity(ctx, hosts); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// refreshValues retains the caller's variable source for unchanged dependency
+// schemas and overlays the catalog generator's values for the restore proof.
+type refreshValues struct {
+	generated Vars
+	original  VarSource
+}
+
+func (v refreshValues) LookupVar(name string) (string, bool) {
+	if value, ok := v.generated[name]; ok {
+		return value, true
+	}
+	if v.original != nil {
+		return v.original.LookupVar(name)
+	}
+	return "", false
 }
 
 // checkHistorySettings refuses settings that can turn successful DDL into a
@@ -222,9 +343,11 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 		refreshed[m] = true
 	}
 	declared := make(map[string]string)
+	model := make(map[string]*File)
 	for _, m := range head.Modules {
-		for name := range schemaObjects(m) {
+		for name, f := range schemaObjects(m) {
 			declared[name] = m.Name
+			model[name] = f
 		}
 	}
 	rep := &UnmodeledError{}
@@ -232,7 +355,7 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 		if refreshed[name] {
 			rep.Problems = append(rep.Problems, e.schemaPlaces(head, bp, name)...)
 			for _, mig := range replayedBaseMigrations(bp, name) {
-				rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed)...)
+				rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed, model)...)
 			}
 		}
 		for _, mig := range newMigrations(head.Module(name), bp) {
@@ -243,7 +366,7 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 
 				continue
 			}
-			rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed)...)
+			rep.Problems = append(rep.Problems, e.unmodeled(mig, declared, refreshed, model)...)
 		}
 	}
 	if len(rep.Problems) > 0 {
@@ -255,13 +378,16 @@ func (e *Engine) checkModeled(head, bp *Project, modules, installed []string) er
 
 // unmodeled lists the statements of the Up section of a migration that refresh cannot
 // write into schema/ (checkModeled).
-func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, refreshed map[string]bool) []string {
+func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, refreshed map[string]bool,
+	model map[string]*File,
+) []string {
 	var out []string
-	for _, st := range sqlfile.Statements(string(mig.Content)) {
+	raw := string(mig.Content)
+	for _, st := range sqlfile.Statements(raw) {
 		if st.Section != sqlfile.Up {
 			continue
 		}
-		out = append(out, e.misplacedIn(mig.Path, st)...)
+		out = append(out, e.migrationBindingProblems(mig.Path, raw, st, model)...)
 		if sqlfile.IsCreateFunction(st) {
 			out = append(out, fmt.Sprintf("%s:%d: CREATE FUNCTION: a function is global, not an object of the "+
 				"database: it stays on the test server and a fresh install of schema/ does not create it; until "+
@@ -270,8 +396,7 @@ func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, r
 		for _, n := range sqlfile.Changes(st) {
 			local := n.Database == "" || n.Database == "${"+e.opts.dump.DatabaseVar+"}"
 			if !local {
-				// The history follows the names of the project's database: it would take
-				// the change for one of an object of that name.
+				// The catalog proof covers the project database only.
 				out = append(out, fmt.Sprintf("%s:%d: %s changes %s.%s, of another database: schema refresh "+
 					"follows the objects of the project's database only; change it outside the migrations of "+
 					"modhouse", mig.Path, st.Line, st.Keyword(0), n.Database, n.Name))
@@ -286,6 +411,69 @@ func (e *Engine) unmodeled(mig *project.Migration, declared map[string]string, r
 	}
 
 	return out
+}
+
+// migrationBindingProblems belongs to the native source adapter, not the
+// catalog emitter. A catalog cannot recover an original migration expression.
+func (e *Engine) migrationBindingProblems(file, raw string, st sqlfile.Statement, model map[string]*File) []string {
+	var out []string
+	// Use the original SQL span: Statement.Text can break placeholder syntax.
+	start := st.Tokens[0].Off
+	matched := matchingModelPlaces(raw, st, model, e.opts.dump.DatabaseVar)
+	for _, ph := range envsub.ScanAt(raw[start:st.Tokens[len(st.Tokens)-1].End]) {
+		if e.isVar(ph.Placeholder) && !slices.ContainsFunc(matched, func(p sqlfile.Place) bool {
+			return ph.Valid && start+ph.Off >= p.Off && start+ph.Off+len(ph.Text()) <= p.End
+		}) {
+			out = append(out, fmt.Sprintf("%s:%d: migration variable ${%s} is not supported by catalog refresh; "+
+				"declare model bindings explicitly", file, st.Line, ph.Name))
+		}
+	}
+	for _, setting := range sqlfile.TableSettings(st) {
+		if setting.Name == "allow_suspicious_low_cardinality_types" || setting.Name == "max_threads" {
+			out = append(out, fmt.Sprintf("%s:%d: CREATE-only setting %s requires explicit model metadata",
+				file, st.Line, setting.Name))
+		}
+	}
+
+	return out
+}
+
+// matchingModelPlaces verifies explicit intent in the current model, never
+// extracts a binding from migration history or compares concrete values.
+// Only a direct CREATE or ALTER of a single local object can match.
+func matchingModelPlaces(raw string, st sqlfile.Statement, model map[string]*File, dbVar string) []sqlfile.Place {
+	if st.Keyword(0) != "CREATE" && st.Keyword(0) != "ALTER" {
+		return nil
+	}
+	names := sqlfile.Changes(st)
+	if len(names) != 1 || (names[0].Database != "" && names[0].Database != "${"+dbVar+"}") {
+		return nil
+	}
+	f := model[names[0].Name]
+	if f == nil {
+		return nil
+	}
+	src := string(f.Content)
+	defs := sqlfile.Statements(src)
+	if len(defs) != 1 {
+		return nil
+	}
+	cr, ok := sqlfile.ParseCreate(defs[0])
+	if !ok || cr.Name != names[0].Name || cr.Database != "" {
+		return nil
+	}
+	authored := sqlfile.DefinitionPlaces(defs[0])
+	var matched []sqlfile.Place
+	for _, p := range sqlfile.Places(st) {
+		if p.Address == "on_cluster" {
+			continue
+		}
+		if prior, ok := authored[p.Address]; ok && raw[p.Off:p.End] == src[prior.Off:prior.End] {
+			matched = append(matched, p)
+		}
+	}
+
+	return matched
 }
 
 // installedSchema returns the schema files of module name that the scratch install runs:
@@ -394,314 +582,6 @@ func schemaObjects(m *Module) map[string]*File {
 	return out
 }
 
-// provenance is what schema refresh knows of the objects of its scratch install: the
-// scripts the install ran and the origin of every object (sqlfile.History).
-type provenance struct {
-	e        *Engine // with the values of the install
-	scripts  []sqlfile.Script
-	origins  map[string]*sqlfile.Origin
-	problems []ProvenanceProblem
-}
-
-// report records a refusal, preferring the responsible statement to the definition.
-func (pv *provenance) report(module, name string, at *sqlfile.Located, reason string) {
-	p := ProvenanceProblem{Module: module, Object: name, Reason: reason}
-	if at == nil {
-		if o := pv.origins[name]; o != nil {
-			at = &o.Definition
-		}
-	}
-	if at != nil {
-		p.Path, p.Line = pv.scripts[at.Script].Path, at.Line
-	}
-	pv.problems = append(pv.problems, p)
-}
-
-// writer locates the last statement that wrote a parameterized place.
-func (pv *provenance) writer(name, address string) *sqlfile.Located {
-	if o := pv.origins[name]; o != nil {
-		if w, ok := o.Places[address]; ok {
-			return &w.At
-		}
-	}
-	return nil
-}
-
-// fromSchemaFile reports whether the object is as a schema file created it: no
-// migration created it again, altered, renamed or exchanged it.
-func (pv *provenance) fromSchemaFile(name string) bool {
-	o := pv.origins[name]
-
-	return o != nil && o.Full && !o.Touched && pv.scripts[o.Definition.Script].Schema
-}
-
-// checkUntouchedEdits checks untouched source files, including dependency modules.
-// When canonical DDL masks a value, the scratch comparison cannot establish that
-// a changed file has the same semantics. Compare the original statements instead.
-func (pv *provenance) checkUntouchedEdits(ctx context.Context, p *Project, modules []string, facts *dumpFacts) error {
-	for _, module := range modules {
-		files := schemaObjects(p.Module(module))
-		for _, name := range slices.Sorted(maps.Keys(files)) {
-			if !pv.fromSchemaFile(name) || facts.graph.Objects[name] == nil {
-				continue
-			}
-			if err := pv.checkUntouchedEdit(ctx, module, name, string(files[name].Content), facts); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func (pv *provenance) checkUntouchedEdit(ctx context.Context, module, name, source string, facts *dumpFacts) error {
-	base := pv.scripts[pv.origins[name].Definition.Script].Raw
-	if base == source {
-		return nil
-	}
-	if !maps.EqualFunc(pv.bindings(base), pv.bindings(source), sqlfile.SameStatements) {
-		pv.report(module, name, nil, "schema file changed its placeholder bindings without a migration: "+
-			"write the change in a migration or revert the file")
-		return nil
-	}
-	if sqlfile.SameStatements(base, source) {
-		return nil
-	}
-	live, err := facts.canonicalDDL(ctx, name)
-	if err != nil {
-		return err
-	}
-	if hiddenLiteral(live) {
-		pv.report(module, name, nil, "schema file with values hidden by canonical DDL "+
-			"changed without a migration: "+
-			"write the change in a migration or revert the file")
-	}
-	return nil
-}
-
-// touched reports whether a migration of the history touched the object: it is not as a
-// schema file of the base created it (provenance.fromSchemaFile). Such an object is
-// written from its history, whatever its DDL is: equal DDL does not tell that nothing
-// changed (equal values hide ${M} written where ${N} was, a hidden password, a copy). An
-// object without an origin is not.
-func (pv *provenance) touched(name string) bool {
-	return pv.origins[name] != nil && !pv.fromSchemaFile(name)
-}
-
-// bindings returns only environment-dependent places of a single definition.
-func (pv *provenance) bindings(src string) map[string]string {
-	if !strings.Contains(src, "${") {
-		return nil
-	}
-	var out map[string]string
-	if sts := sqlfile.Statements(src); len(sts) > 0 {
-		for _, p := range sqlfile.DefinitionPlaces(sts[0]) {
-			text := src[p.Off:p.End]
-			if slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) {
-				if out == nil {
-					out = make(map[string]string)
-				}
-				out[p.Address] = text
-			}
-		}
-	}
-	return out
-}
-
-// lockBindingsMatch checks the lexical contract, not equality of expanded
-// values. Bind preserves fully masked places, exactly as for a newly written lock.
-func (pv *provenance) lockBindingsMatch(name, live, old string) bool {
-	o := pv.origins[name]
-	if o == nil {
-		return true
-	}
-	expected, err := bindLock(o, ddl.LockDDL(live))
-	return err == nil && maps.EqualFunc(pv.bindings(expected), pv.bindings(old), sqlfile.SameStatements)
-}
-
-// checkOutputBindings validates the emitted object against its history, even
-// when there was no HEAD schema file. Values in a single environment cannot
-// distinguish a lost variable from a literal or another variable.
-func (pv *provenance) checkOutputBindings(module, name, content, entry, live string) {
-	o := pv.origins[name]
-	if o == nil {
-		return
-	}
-	actual := pv.bindings(content)
-	delete(actual, "on_cluster") // deployment topology, not an object binding
-	if !maps.EqualFunc(o.Placeholders(), actual, sqlfile.SameStatements) {
-		pv.report(module, name, nil, "generated schema file bindings do not match the executed history")
-	}
-	if !pv.lockBindingsMatch(name, live, entry) {
-		pv.report(module, name, nil, "generated schema.lock bindings do not match the executed history")
-	}
-}
-
-// ran reports whether the history ran the schema file sf as it is: a file of the base
-// that the scratch install created its object with, not edited since.
-func (pv *provenance) ran(sf *File) bool {
-	return slices.ContainsFunc(pv.scripts, func(sc sqlfile.Script) bool {
-		return sc.Schema && sc.Path == sf.Path && sc.Raw == string(sf.Content)
-	})
-}
-
-// checkFileBindings protects the bindings of a HEAD file not executed as-is
-// against loss in the generated output. Untouched BASE/HEAD binding identity
-// was already checked by checkUntouchedEdits, including dependencies.
-func (pv *provenance) checkFileBindings(module, name string, sf *File, content string) {
-	if sf == nil {
-		return
-	}
-	source := string(sf.Content)
-	if source == content || !strings.Contains(source, "${") || pv.ran(sf) {
-		return
-	}
-	required := pv.bindings(source)
-	if len(required) == 0 {
-		return
-	}
-	written := pv.bindings(content)
-	for _, address := range slices.Sorted(maps.Keys(required)) {
-		text := required[address]
-		if actual, ok := written[address]; ok && sqlfile.SameStatements(text, actual) {
-			continue
-		}
-		pv.report(module, name, pv.writer(name, address),
-			"schema/ holds "+text+" at "+address+", which the file refresh writes does not hold "+
-				"(the migrations, replayed from a base without schema.lock, write otherwise, or the object copies "+
-				"another): refresh from the commit whose schema/ holds it (--base-ref), or write the object with a "+
-				"full CREATE with the placeholder in a migration (if you changed it, remove the file of the object)")
-	}
-}
-
-// historyFile restores a changed object from history and server DDL. A refusal
-// records its cause and returns empty content without an error; operational errors
-// are returned immediately. A successful file always contains non-empty SQL.
-func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFacts,
-	module, name, raw, canonical, cluster string,
-) (string, string, error) {
-	o := pv.origins[name]
-	entry := ddl.LockDDL(canonical)
-	var bound map[string]string
-	if o != nil && (o.FirstPlaceholder != nil || !o.Full) && !pv.checkIncomplete(module, name, o) {
-		return "", "", nil
-	}
-	if o != nil {
-		bound = o.Placeholders()
-		entry = pv.bindHistoryLock(module, name, entry, o)
-		if entry == "" {
-			return "", "", nil
-		}
-		if o.Verbatim() {
-			if sc := pv.scripts[o.Definition.Script]; sc.Schema && !o.Renamed {
-				return sc.Raw, entry, nil
-			}
-			def := o.Definition.Source(pv.scripts)
-			return ddl.OnCluster(sqlfile.NameEdit(def, name), name, cluster) + ";\n", entry, nil
-		}
-	}
-
-	dumped, err := e.serverFile(ctx, facts, name, raw, cluster, o)
-	if err != nil {
-		return "", "", err
-	}
-	content, bindErr := ddl.Bind(pv.kept(o, dumped), bound, false)
-	if bindErr != nil {
-		pv.report(module, name, pv.writer(name, bindErr.Address),
-			bindErr.Error()+" in the DDL refresh dumps: write the object with a full CREATE in a migration")
-		return "", "", nil
-	}
-	switch {
-	case facts.k.HidesViewArgs(raw):
-		pv.hiddenViewArg(module, name)
-		return "", "", nil
-	case hiddenLiteral(content):
-		pv.report(module, name, nil, "the server hides a value (a password, a key) "+
-			"that no statement of the history writes as a placeholder at its place, and the file would hold "+
-			"'[HIDDEN]': write the object with a full CREATE in a migration, the value as a placeholder")
-		return "", "", nil
-	}
-	return content, entry, nil
-}
-
-// bindHistoryLock restores the visible bindings of a complete definition.
-// An empty entry means the history cannot be safely reconstructed.
-func (pv *provenance) bindHistoryLock(module, name, entry string, o *sqlfile.Origin) string {
-	if o.StaleTTL != nil && o.Places["ttl"].Text != "" {
-		pv.report(module, name, o.StaleTTL,
-			"RENAME COLUMN of a column the TTL with a placeholder names: the server rewrites the TTL, "+
-				"refresh cannot; write ALTER TABLE … MODIFY TTL with the new name after it, in the same migration")
-		return ""
-	}
-	lock, err := bindLock(o, entry)
-	if err != nil {
-		pv.report(module, name, pv.writer(name, err.Address),
-			err.Error()+" ("+o.Places[err.Address].Text+"): write the object with a full CREATE in a migration")
-		return ""
-	}
-	return lock
-}
-
-// bindLock restores visible bindings for both generation and retention. Only
-// experimentally confirmed CREATE-only settings absent from the server DDL
-// may be omitted; they remain mandatory in the schema file.
-func bindLock(o *sqlfile.Origin, entry string) (string, *ddl.BindError) {
-	bound := o.Placeholders()
-	if o.Full && strings.HasSuffix(sqlfile.EngineOf(o.Definition.Statement), "MergeTree") {
-		if sts := sqlfile.Statements(entry); len(sts) > 0 {
-			places := sqlfile.DefinitionPlaces(sts[0])
-			for _, address := range []string{"setting.allow_suspicious_low_cardinality_types", "setting.max_threads"} {
-				if _, shown := places[address]; !shown && bound[address] != "" &&
-					o.Places[address].At.Keyword(0) == "CREATE" {
-					delete(bound, address)
-				}
-			}
-		}
-	}
-	return ddl.Bind(entry, bound, true)
-}
-
-// checkIncomplete accepts an incomplete definition only if its history contains
-// no evidence of an unresolved placeholder.
-func (pv *provenance) checkIncomplete(module, name string, o *sqlfile.Origin) bool {
-	switch {
-	case o.FirstPlaceholder != nil:
-		pv.report(module, name, o.FirstPlaceholder, "an unresolved placeholder in the definition or its source: "+
-			"refresh cannot restore it by address; write the object with a full CREATE using supported places")
-	case len(o.Placeholders()) != 0 && !supportedCopyBindings(o):
-		pv.report(module, name, nil, "the object copies a parameterized definition outside the supported CREATE AS "+
-			"settings and TTL: write it with a full CREATE")
-	default:
-		return true
-	}
-	return false
-}
-
-// supportedCopyBindings limits reconstruction to storage places whose inheritance
-// CREATE TABLE AS has been measured across the server matrix.
-func supportedCopyBindings(o *sqlfile.Origin) bool {
-	if o.Create.Kind != sqlfile.Table {
-		return false
-	}
-	for address := range o.Placeholders() {
-		if address != "ttl" && !strings.HasPrefix(address, "setting.") {
-			return false
-		}
-	}
-	return true
-}
-
-// hiddenViewArg refuses server-dumped DDL with a hidden view argument, even
-// when the object has no recorded origin.
-func (pv *provenance) hiddenViewArg(module, name string) {
-	var at *sqlfile.Located
-	if o := pv.origins[name]; o != nil {
-		at = o.LastAlter
-	}
-	pv.report(module, name, at,
-		"the server hides an argument of a parameterised view (26.11+) and the object is dumped from it: "+
-			"define it with a full CREATE in a migration, not an ALTER of its query")
-}
-
 // hiddenLiteral reports whether a string literal of ddl holds [HIDDEN].
 func hiddenLiteral(ddl string) bool {
 	return slices.ContainsFunc(sqlfile.LexCode(ddl), func(t sqlfile.Token) bool {
@@ -709,19 +589,22 @@ func hiddenLiteral(ddl string) bool {
 	})
 }
 
-// kept returns the DDL dumped from the server for an object with what its definition
-// says and the server does not keep (docs/DESIGN.md, "Schema refresh"): EMPTY of a
-// materialized view, and the settings in the SETTINGS of a CREATE TABLE that the dump
-// does not show: the server shows the settings of the table, not those of the query,
-// such as allow_suspicious_low_cardinality_types, without which the table cannot be
-// created again; not a setting a RESET SETTING of the history removed.
-func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
-	if o == nil {
-		return dumped
+// restoreCreationFacts applies only facts supplied by the caller that the
+// server may omit from its catalog.
+func restoreCreationFacts(content string, empty bool, settings []sqlfile.Setting) string {
+	if empty {
+		content = sqlfile.WithEmpty(content)
 	}
-	if o.Create.Kind == sqlfile.MaterializedView && sqlfile.ScanRefs(o.Definition.Source(pv.scripts)).Empty {
-		dumped = sqlfile.WithEmpty(dumped)
+	if len(settings) == 0 {
+		return content
 	}
+
+	return restoreCreationSettings(content, settings)
+}
+
+// restoreCreationSettings retains explicitly known creation-only settings
+// absent from the catalog. The caller decides which facts are authoritative.
+func restoreCreationSettings(dumped string, settings []sqlfile.Setting) string {
 	shown := make(map[string]bool)
 	if sts := sqlfile.Statements(dumped); len(sts) > 0 {
 		for _, s := range sqlfile.TableSettings(sts[0]) {
@@ -729,42 +612,13 @@ func (pv *provenance) kept(o *sqlfile.Origin, dumped string) string {
 		}
 	}
 	var add []sqlfile.Setting
-	for _, s := range o.CreationSettings {
+	for _, s := range settings {
 		if !shown[s.Name] {
 			add = append(add, s)
 		}
 	}
 
 	return sqlfile.WithSettings(dumped, add)
-}
-
-// renamedFrom returns the schema file of the name a renamed object had at its
-// definition; nil without a history, a rename or such a file.
-func (pv *provenance) renamedFrom(files map[string]*File, name string) *File {
-	if pv == nil {
-		return nil
-	}
-	o := pv.origins[name]
-	if o == nil || !o.Renamed || o.Create.Name == "" || o.Create.Name == name {
-		return nil
-	}
-
-	return files[o.Create.Name]
-}
-
-// defined returns the Keeper arguments of the replicated engine as the definition of
-// the object wrote them, "" when it left them out (sqlfile.ReplicatedArgs); nil without
-// a definition or such an engine.
-func defined(o *sqlfile.Origin) *string {
-	if o == nil {
-		return nil
-	}
-	args, ok := sqlfile.ReplicatedArgs(o.Definition.Statement)
-	if !ok {
-		return nil
-	}
-
-	return &args
 }
 
 // isVar reports whether a placeholder is a variable of the sources (not the database).

@@ -591,6 +591,41 @@ func TestRefreshKeepsSchemaPlaceholders(t *testing.T) {
 	}
 }
 
+// TestRefreshAuthoredBindingProof exercises the catalog contract without
+// depending on the history of parameter assignments.
+func TestRefreshAuthoredBindingProof(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	base := fstest.MapFS{"m/migrations/.keep": file("")}
+	head := fstest.MapFS{
+		"m/migrations/20260101000000_t.sql": file(env.SQL("CREATE TABLE IF NOT EXISTS t@on " +
+			"(id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = 300")),
+		"m/schema/t.sql": file(env.SQL("CREATE TABLE IF NOT EXISTS t@on " +
+			"(id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS parts_to_throw_insert = ${N}")),
+	}
+	t.Run("matching expansion", func(t *testing.T) {
+		t.Parallel()
+		e := testEngine(t, env, chtest.Database(t, env), head, engine.WithVars(engine.Vars{"N": "300"}))
+		d, err := one(e.RefreshSchemas(t.Context(), engine.BaseFS(base), engine.Modules("m")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Files) != 1 || !strings.Contains(string(d.Files[0].Content), "${N}") ||
+			!strings.Contains(d.Lock.Objects["t"].DDL, "${N}") || d.Lock.Migration != 20260101000000 {
+			t.Fatalf("authored binding or native boundary lost: %+v", d)
+		}
+	})
+	t.Run("different expansion", func(t *testing.T) {
+		t.Parallel()
+		e := testEngine(t, env, chtest.Database(t, env), head, engine.WithVars(engine.Vars{"N": "400"}))
+		_, err := e.RefreshSchemas(t.Context(), engine.BaseFS(base), engine.Modules("m"))
+		var lockErr *engine.SchemaLockError
+		if !errors.As(err, &lockErr) || len(lockErr.Diffs) != 1 || lockErr.Diffs[0].Object != "m/t" {
+			t.Fatalf("want a structural lock mismatch, got %v", err)
+		}
+	})
+}
+
 // dumpText is the files and the lock entries a refresh wrote, in order.
 func dumpText(d *engine.Dump) string {
 	var b strings.Builder

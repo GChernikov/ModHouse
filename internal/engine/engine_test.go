@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -325,5 +327,118 @@ func TestRefreshRefusesUnmodeled(t *testing.T) {
 	_, err = eng.RefreshSchemas(context.Background(), engine.BaseFS(base), engine.Modules("core", "reports"))
 	if !errors.As(err, &ue) || len(ue.Problems) != 1 || !strings.Contains(ue.Problems[0], "CREATE FUNCTION") {
 		t.Fatalf("both modules: %v", err)
+	}
+}
+
+// Model checks must neither accept ownership from a historical CREATE nor
+// require the external migrator's files to satisfy native migration rules.
+func TestLintSchema(t *testing.T) {
+	t.Parallel()
+	fsys := fstest.MapFS{
+		"m/module.yaml":                        file("prefix: m_\nexposes: [old]\n"),
+		"m/schema/t.sql":                       file("CREATE TABLE IF NOT EXISTS t (id UInt64) ENGINE = Memory"),
+		"m/schema.lock":                        file("version: 6\nobjects:\n  t:\n    kind: table\n    file: t.sql\n" +
+			"    ddl: CREATE TABLE t (id UInt64) ENGINE = Memory\n"),
+		"m/migrations/external.sql":            file("CREATE TABLE IF NOT EXISTS old (id UInt64) ENGINE = Memory"),
+		"m/migrations/20260101000000_init.sql": file("SELECT '${UNKNOWN}'"),
+	}
+	eng, err := engine.New(nil, fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native, err := eng.Lint(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := eng.LintSchema(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(rulesOf(native), "migration_names:m") ||
+		!slices.Contains(rulesOf(native), "variables:m") ||
+		slices.Contains(rulesOf(native), "module_visibility:m") {
+		t.Fatalf("native lint changed: %v", native.Violations)
+	}
+	got := rulesOf(model)
+	if !slices.Contains(got, "module_visibility:m") || !slices.Contains(got, "module_prefix:m") ||
+		slices.Contains(got, "migration_names:m") || slices.Contains(got, "variables:m") {
+		t.Fatalf("schema lint must validate current objects, not migration history: %v", model.Violations)
+	}
+	delete(fsys, "m/migrations/external.sql")
+	delete(fsys, "m/migrations/20260101000000_init.sql")
+	without, err := eng.LintSchema(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(model, without) {
+		t.Fatalf("schema lint depends on migration files: %v versus %v", model, without)
+	}
+}
+
+// unreadableMigrationFS simulates an external migration file which cannot be
+// opened. The inventory and public model must never attempt to read it.
+type unreadableMigrationFS struct {
+	fs.FS
+}
+
+func (f unreadableMigrationFS) Open(name string) (fs.File, error) {
+	if name == "m/migrations/1_external.sql" {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+
+	return f.FS.Open(name)
+}
+
+func TestInventoryWithoutMigrationFiles(t *testing.T) {
+	t.Parallel()
+	fsys := fstest.MapFS{
+		"m/schema/t.sql":                     file("CREATE TABLE t (id UInt64) ENGINE = Memory"),
+		"m/migrations/1_external.sql":        file("SELECT 1"),
+		"m/tests/contracts/client/query.sql": file("SELECT id FROM t"),
+	}
+	eng, err := engine.New(nil, unreadableMigrationFS{FS: fsys})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Load(); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("native load must read migrations: %v", err)
+	}
+	inv, err := eng.Inventory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inv.Modules) != 1 || inv.Owners["t"] != "m" {
+		t.Fatalf("wrong inventory: %+v", inv)
+	}
+	m := inv.Modules[0]
+	if len(m.Consumers) != 1 || m.Consumers[0].Name != "client" {
+		t.Fatalf("consumer metadata lost: %+v", m.Consumers)
+	}
+	if _, err := eng.PublicObjects(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The native lock boundary can be checked without creating a database.
+func TestCheckMigrationBoundary(t *testing.T) {
+	t.Parallel()
+	fsys := fstest.MapFS{
+		"a/module.yaml":        file("depends_on: [b]\n"),
+		"a/schema.lock":        file("version: 6\nobjects: {}\n"),
+		"a/migrations/1.sql":   file("SELECT 1"),
+		"b/schema.lock":        file("version: 6\nobjects: {}\n"),
+		"b/migrations/2_b.sql": file("SELECT 2"),
+	}
+	eng, err := engine.New(nil, fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.CheckMigrationBoundary(engine.Modules("a")); err != nil {
+		t.Fatalf("unselected dependency and invalid version must not be reported: %v", err)
+	}
+	var stale *engine.SchemaLockError
+	err = eng.CheckMigrationBoundary()
+	if !errors.As(err, &stale) || len(stale.Stale) != 1 || stale.Stale[0] != "b/b/migrations/2_b.sql" {
+		t.Fatalf("expected stale native lock for b: %v", err)
 	}
 }

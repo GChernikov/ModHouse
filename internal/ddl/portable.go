@@ -6,6 +6,8 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
+const engineKafka = "Kafka"
+
 // PortablePlace is a place of an object that a portable dump writes as a variable: a
 // value the server hides (Required: the dump cannot know it) or the address of a
 // service (Value: what it is on the dumped database).
@@ -14,6 +16,19 @@ type PortablePlace struct {
 	Role     string // the name of the place in its variable (sqlfile.PlaceRole)
 	Value    string
 	Required bool
+	// Prefix permits delimiter-aligned identifier prefixes, not arbitrary
+	// string splitting. It is set by semantic classification.
+	Prefix bool
+	// Scope separates resource families even when their SQL roles coincide.
+	// Empty uses the enclosing engine.
+	Scope string
+}
+
+func (p PortablePlace) ResourceScope(engine string) string {
+	if p.Scope != "" {
+		return p.Scope
+	}
+	return engine
 }
 
 // Dependency is a resource of the environment an object names and a portable dump keeps
@@ -49,18 +64,20 @@ func PortableOf(object, engine, ddl, dbVar string) Portable {
 	st := sts[0]
 	for _, p := range sqlfile.Places(st) {
 		v := ddl[p.Off:p.End]
-		role := sqlfile.PlaceRole(engine, p.Address)
+		role, prefix, scope := portableRole(engine, sqlfile.SourceType(st), p.Address)
 		quoted := strings.HasPrefix(v, "'")
 		switch {
 		case p.Address == "on_cluster" || p.Address == "ttl":
 		case role.Kind == sqlfile.RoleURL || strings.Contains(v, hidden):
 			// a URL may hold a secret the dump cannot see: never its value
-			out.Places = append(out.Places, PortablePlace{Address: p.Address, Role: role.Name, Required: true})
+			out.Places = append(out.Places, PortablePlace{
+				Address: p.Address, Role: role.Name, Required: true, Scope: scope,
+			})
 		case dbVar != "" && strings.Contains(v, "${"+dbVar+"}"):
 		case role.Kind == sqlfile.RoleAddress && quoted:
 			out.Places = append(out.Places, PortablePlace{
 				Address: p.Address, Role: role.Name,
-				Value: sqlfile.Unquote(v),
+				Value: sqlfile.Unquote(v), Prefix: prefix, Scope: scope,
 			})
 		case role.Kind == sqlfile.RoleCluster && quoted:
 			out.Dependencies = append(out.Dependencies, Dependency{
@@ -82,4 +99,37 @@ func PortableOf(object, engine, ddl, dbVar string) Portable {
 	}
 
 	return out
+}
+
+func portableRole(engine, source, address string) (sqlfile.Role, bool, string) {
+	role := sqlfile.PlaceRole(engine, address)
+	prefix := false
+	scope := ""
+	switch source {
+	case "CLICKHOUSE", "MYSQL", "POSTGRESQL":
+		scope = source + "_SOURCE"
+		switch address {
+		case "source.host":
+		role = sqlfile.Role{Name: "HOST", Kind: sqlfile.RoleAddress}
+		case "source.user":
+		role = sqlfile.Role{Name: "USER", Kind: sqlfile.RoleAddress}
+		case "source.password":
+		// Never export a credential even when the server reveals it.
+		role = sqlfile.Role{Name: "PASSWORD", Kind: sqlfile.RoleURL}
+		}
+	}
+	if engine == engineKafka {
+		switch address {
+		case "engine.0", "setting.kafka_broker_list":
+		role = sqlfile.Role{Name: "BROKERS", Kind: sqlfile.RoleAddress}
+		case "engine.1", "setting.kafka_topic_list":
+		role = sqlfile.Role{Name: "TOPIC", Kind: sqlfile.RoleAddress}
+		prefix = true
+		case "engine.2", "setting.kafka_group_name":
+		role = sqlfile.Role{Name: "GROUP", Kind: sqlfile.RoleAddress}
+		prefix = true
+		}
+	}
+
+	return role, prefix, scope
 }

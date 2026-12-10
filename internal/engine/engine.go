@@ -71,15 +71,30 @@ func (e *Engine) Lint(_ context.Context, opts ...RunOption) (*ValidationReport, 
 	return e.validate(p, newRunOptions(opts), withRules)
 }
 
+// LintSchema checks the current model without reading native migrations or
+// tests. It shares the schema rules with Lint, but does not check migration
+// history, test layout or database-backed rules. A base ref is not needed:
+// these checks describe the current model, not a migration transition.
+func (e *Engine) LintSchema(_ context.Context, opts ...RunOption) (*ValidationReport, error) {
+	p, err := loader.Load(e.fsys, loader.Options{RootName: e.opts.rootName, SkipMigrations: true, SkipTests: true})
+	if err != nil {
+		return nil, err
+	}
+
+	return e.validate(p, newRunOptions(opts), schemaRules)
+}
+
 // ruleSet is what validate runs besides the project errors (Lint, begin).
-type ruleSet bool
+type ruleSet uint8
 
 const (
-	// withRules: the rules whose level is not disabled too (lint, check).
-	withRules ruleSet = true
 	// projectErrorsOnly: only the project errors (install and every command that
 	// changes the database: rules never stop a deploy).
-	projectErrorsOnly ruleSet = false
+	projectErrorsOnly ruleSet = iota
+	// withRules: the rules whose level is not disabled too (lint, check).
+	withRules
+	// schemaRules: only the static checks of the current model.
+	schemaRules
 )
 
 func (e *Engine) validate(p *Project, ro runOptions, set ruleSet) (*ValidationReport, error) {
@@ -93,7 +108,7 @@ func (e *Engine) validate(p *Project, ro runOptions, set ruleSet) (*ValidationRe
 	if e.opts.vars != nil {
 		c.Vars = e.opts.vars.LookupVar
 	}
-	if ro.base != nil {
+	if ro.base != nil && set != schemaRules {
 		c.Base, err = loader.Load(ro.base, loader.Options{RootName: e.opts.rootName})
 		switch {
 		case errors.Is(err, ErrNoModules):
@@ -153,7 +168,7 @@ func (e *Engine) RuleParams(name string) map[string]any { return maps.Clone(e.op
 // PublicObjects returns the objects of the public layers of the project (layers), with
 // their module, by the schema.lock files (rule public_contract).
 func (e *Engine) PublicObjects() (map[string]string, error) {
-	p, err := e.Load()
+	p, err := loader.Load(e.fsys, loader.Options{RootName: e.opts.rootName, SkipMigrations: true, SkipTests: true})
 	if err != nil {
 		return nil, err
 	}
@@ -170,11 +185,17 @@ func (e *Engine) rules(set ruleSet) []rules.Rule {
 			out = append(out, r)
 		}
 	}
-	if set == withRules {
-		for _, r := range rules.All() {
-			if e.level(r.Name()) != LevelDisabled {
-				out = append(out, r)
-			}
+	var optional []rules.Rule
+	switch set {
+	case withRules:
+		optional = rules.All()
+	case schemaRules:
+		optional = rules.SchemaRules()
+	case projectErrorsOnly:
+	}
+	for _, r := range optional {
+		if e.level(r.Name()) != LevelDisabled {
+			out = append(out, r)
 		}
 	}
 

@@ -14,50 +14,12 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// proveGraph reads the object graph of the scratch database and proves it against the
-// server (docs/DESIGN.md, "Order"): the server's own dependency columns, the tables a
-// DESCRIBE of every view logs, the views an insert into every local table fires, the
-// load of every dictionary with a local source, the first refresh of every refreshable
-// view; plus the cycles order cannot fix. Warnings are logged. The graph is returned
-// with what the server confirmed of its references (schema.lock, "unconfirmed"). scripts
-// are those the install ran and trace what they did: the file of an object a migration
-// dropped or renamed is no problem (schema refresh removes it), a file the install did
-// not run creates nothing. installed are the modules of the install: the files of
-// another one (a module depending on those refreshed) are not expected in it.
-func (e *Engine) proveGraph(ctx context.Context, p *Project, scripts []sqlfile.Script, trace sqlfile.Trace,
-	installed map[string]bool,
-) (*ddl.Graph, error) {
-	g, err := ddl.ReadGraph(ctx, e.db)
-	if err != nil {
-		return nil, err
-	}
+// proveGraph validates the prepared catalog. CREATE-only metadata is supplied
+// by the model before this call; no executed migration trace is needed.
+func (e *Engine) proveGraph(ctx context.Context, p *Project, g *ddl.Graph, installed map[string]bool) error {
 	files := schemaFilesOf(p, installed)
-	markEmpty(g, files, scripts, trace)
 	cc := e.classesWith(p, g)
 	problems := g.Check(cc.Opaque)
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		gone := trace.Gone(name)
-		ran := slices.ContainsFunc(scripts, func(s sqlfile.Script) bool {
-			return s.Schema && s.Path == files[name].Path
-		})
-		switch {
-		case g.Objects[name] != nil, gone:
-		case !ran:
-			problems = append(problems, ddl.Problem{
-				Object: name,
-				Text:   "no object: the schema of the base ref does not create it and no migration does",
-				Advice: "a new object of an installed module needs a migration that creates it; schema refresh " +
-					"then writes its file (schema/ is not edited by hand)",
-			})
-		default:
-			problems = append(problems, ddl.Problem{
-				Object: name,
-				Text:   "created, but system.tables does not list it: not an object of the database",
-				Advice: "modhouse manages tables, views, dictionaries and other objects of system.tables; " +
-					"functions come in v0.2, global objects (users, roles, policies, workloads) are another tool's job",
-			})
-		}
-	}
 	cycles, warnings := g.Cycles(cc)
 	problems = append(problems, cycles...)
 	for _, w := range warnings {
@@ -67,7 +29,7 @@ func (e *Engine) proveGraph(ctx context.Context, p *Project, scripts []sqlfile.S
 
 	conn, err := e.db.Conn(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("probe connection: %w", err)
+		return fmt.Errorf("probe connection: %w", err)
 	}
 	defer conn.Close()
 	probes := &ddl.Probes{DB: conn, Graph: g, Opaque: cc.Opaque, Insertable: insertable, Logger: e.opts.logger}
@@ -86,7 +48,7 @@ func (e *Engine) proveGraph(ctx context.Context, p *Project, scripts []sqlfile.S
 		start := time.Now()
 		ps, err := step.run(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("graph probe %s: %w", step.name, err)
+			return fmt.Errorf("graph probe %s: %w", step.name, err)
 		}
 		e.opts.logger.InfoContext(ctx, "graph probe", "probe", step.name, "problems", len(ps),
 			"duration", time.Since(start).Round(time.Millisecond))
@@ -94,7 +56,7 @@ func (e *Engine) proveGraph(ctx context.Context, p *Project, scripts []sqlfile.S
 	}
 	e.warnUnconfirmed(ctx, g)
 	if len(problems) == 0 {
-		return g, nil
+		return nil
 	}
 	ge := &GraphError{}
 	for _, p := range problems {
@@ -109,7 +71,7 @@ func (e *Engine) proveGraph(ctx context.Context, p *Project, scripts []sqlfile.S
 		ge.Problems = append(ge.Problems, gp)
 	}
 
-	return nil, ge
+	return ge
 }
 
 // warnUnconfirmed logs the references the scan finds in the query of a view that the
@@ -143,21 +105,6 @@ func schemaFilesOf(p *Project, modules map[string]bool) map[string]*File {
 	}
 
 	return out
-}
-
-// markEmpty sets Empty of the refreshable views of g: the server does not keep EMPTY in
-// their DDL, the statement that defined a view last tells, else its file.
-func markEmpty(g *ddl.Graph, files map[string]*File, scripts []sqlfile.Script, trace sqlfile.Trace) {
-	for name, o := range g.Objects {
-		if !o.IsRMV() {
-			continue
-		}
-		if def := trace[name]; def != nil {
-			o.Empty = sqlfile.ScanRefs(def.Definition.Source(scripts)).Empty
-		} else if f := files[name]; f != nil {
-			o.Empty = sqlfile.ScanRefs(string(f.Content)).Empty
-		}
-	}
 }
 
 // insertable reports whether the data-flow probe may insert into a table of the engine:

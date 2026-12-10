@@ -112,9 +112,8 @@ func (renameOfViewSource) Check(c *Context) []Violation {
 		if base == nil {
 			base = &project.Module{Name: m.Name}
 		}
-		scripts, before := refreshScripts(base, m)
-		for _, sc := range scripts[before:] {
-			for _, st := range sqlfile.Statements(sc.Raw) {
+		for _, sc := range addedMigrations(base, m) {
+			for _, st := range sqlfile.Statements(string(sc.Content)) {
 				if st.Section != sqlfile.Up {
 					continue // Down undoes Up: its RENAME puts a table back
 				}
