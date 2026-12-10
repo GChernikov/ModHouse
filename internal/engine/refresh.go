@@ -600,7 +600,7 @@ func (e *Engine) historyFile(ctx context.Context, pv *provenance, facts *dumpFac
 		}
 	}
 
-	dumped, err := e.serverFile(ctx, facts, name, raw, cluster, o)
+	dumped, err := e.serverFile(ctx, facts, name, raw, cluster, defined(o))
 	if err != nil {
 		return "", "", err
 	}

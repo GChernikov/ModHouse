@@ -286,7 +286,7 @@ func (e *Engine) dumpCluster(m *Module, name, kind, engine string) string {
 // serverFile is the common server-to-file path for live, portable and history
 // dumps. A verbatim definition never enters it.
 func (e *Engine) serverFile(ctx context.Context, facts *dumpFacts,
-	name, raw, cluster string, origin *sqlfile.Origin,
+	name, raw, cluster string, keeperArgs *string,
 ) (string, error) {
 	formatted, err := ddl.Format(ctx, e.db, raw)
 	if err != nil {
@@ -297,7 +297,7 @@ func (e *Engine) serverFile(ctx context.Context, facts *dumpFacts,
 		DB: facts.k.DB, Objects: facts.k.Objects, Name: name, OnCluster: cluster,
 		ReplicatedArgs: dc.ReplicatedArgs, DatabaseVar: dc.DatabaseVar,
 		DefaultReplicaPath: facts.defaults.Path, DefaultReplicaName: facts.defaults.Name,
-		Defined: defined(origin),
+		Defined: keeperArgs,
 	}), nil
 }
 
