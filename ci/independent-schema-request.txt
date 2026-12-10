@@ -1,2 +1,2 @@
 standalone-corpus
-scan-original-migration-sql-for-bindings
+remove-rules-dependency-on-deleted-history-type
