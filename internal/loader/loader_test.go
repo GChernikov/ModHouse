@@ -233,3 +233,21 @@ func TestConsumerFolders(t *testing.T) {
 		t.Errorf("contracts: %v", m.Contracts)
 	}
 }
+
+// TestInterruptedDump: a module whose files a dump was replacing when it was killed is
+// refused, in either layout; what a dump prepared and did not move is ignored.
+func TestInterruptedDump(t *testing.T) {
+	for name, c := range map[string]struct {
+		path string
+		want error
+	}{
+		"a module":          {"core/.modhouse-dump/old/schema/t.sql", ErrInterruptedDump},
+		"a one-module root": {".modhouse-dump/old/schema.lock", ErrInterruptedDump},
+		"prepared only":     {"core/.modhouse-dump/new/schema/t.sql", nil},
+	} {
+		_, err := Load(fstest.MapFS{"core/schema/t.sql": file("CREATE TABLE t"), c.path: file("")}, Options{})
+		if !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+}

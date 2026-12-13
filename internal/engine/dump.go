@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -151,25 +152,53 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 	if err != nil {
 		return nil, err
 	}
+	boundary := m.LastMigration() // the history of schema refresh ran them all
+	if pv == nil {
+		if boundary, err = e.catalogDump(ctx, m, keep, len(ro.objects) > 0); err != nil {
+			return nil, err
+		}
+	}
 	d := &Dump{
 		Module: module, Partial: len(ro.objects) > 0,
 		Lock: &SchemaLock{
-			Version: project.LockVersion, ServerVersion: f.version, Migration: m.LastMigration(),
+			Version: project.LockVersion, ServerVersion: f.version, Migration: boundary,
 			Objects: map[string]project.LockObject{},
 		},
 	}
 	if ro.portable && pv == nil {
-		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar}
+		kp, err := e.newKeeper(ctx, f.k)
+		if err != nil {
+			return nil, err
+		}
+		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar, keeper: kp}
+		e.reserveNames(p, d.Portable.used)
 	}
 
 	if err := e.dumpTables(ctx, m, f, keep, d, pv); err != nil {
 		return nil, err
 	}
-	if d.Portable != nil && len(d.Portable.hidden) > 0 {
-		return nil, &HiddenValueError{Objects: d.Portable.hidden}
+	if pv == nil {
+		if err := checkExcludedRefs(d, e.opts.dump.Exclude); err != nil {
+			return nil, err
+		}
+	}
+	if d.Portable != nil {
+		if err := d.Portable.refused(f.k.DB); err != nil {
+			return nil, err
+		}
 	}
 
 	return d, nil
+}
+
+// catalogDump leaves the excluded objects (dump.exclude) out of keep and returns the
+// boundary of the lock of a dump that reads the catalog of the server alone.
+func (e *Engine) catalogDump(ctx context.Context, m *Module, keep map[string]bool, partial bool) (int64, error) {
+	if err := excludeObjects(keep, e.opts.dump.Exclude); err != nil {
+		return 0, err
+	}
+
+	return e.dumpBoundary(ctx, m, partial)
 }
 
 // dumpTables dumps the tables to keep of the current database into d: the files (at the
@@ -233,13 +262,9 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			}
 			f.Content, lo.DDL = []byte(content), entry
 		default:
-			dumped, err := e.serverFile(ctx, facts, t.Name, src, cluster, nil)
+			content, entry, err := e.liveDumpFile(ctx, facts, d, t, sf, src, canonical, cluster)
 			if err != nil {
 				return err
-			}
-			content, entry, err := d.liveFile(t, dumped, ddl.LockDDL(canonical))
-			if err != nil {
-				return fmt.Errorf("%s: %w", t.Name, err)
 			}
 			f.Content, lo.DDL = []byte(content), entry
 		}
@@ -255,6 +280,48 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 	slices.SortFunc(d.Files, func(a, b DumpFile) int { return strings.Compare(a.Path, b.Path) })
 
 	return nil
+}
+
+// liveDumpFile is the file and lock entry of object t without history: the server's DDL
+// by the transforms; in a portable dump with the portable places as variables and the
+// placeholders of the previous file sf kept (keeper, whose conflicts stop the dump once
+// every object is read).
+func (e *Engine) liveDumpFile(ctx context.Context, facts *dumpFacts, d *Dump, t ddl.Table, sf *File,
+	src, canonical, cluster string,
+) (string, string, error) {
+	dumped, err := e.serverFile(ctx, facts, t.Name, src, cluster, nil)
+	if err != nil {
+		return "", "", err
+	}
+	entry := ddl.LockDDL(canonical)
+	p := d.Portable
+	if p == nil {
+		return dumped, entry, nil
+	}
+	if p.dbVar == "" && ddl.NamesDatabase(dumped, facts.k.DB, facts.k.Objects, t.Name) {
+		p.dbNamed = append(p.dbNamed, t.Name)
+	}
+	content, entry, err := p.take(t, dumped, entry)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", t.Name, err)
+	}
+	// A HOST that is this server by another name has the reference the server tells.
+	remote := sqlfile.RemoteDatabase(src) == facts.k.DB && len(lockAfter(facts.graph.Objects[t.Name])) == 0
+	defer func() { p.sourceNames(t.Name, content, facts.k.DB, remote) }()
+	if sf == nil {
+		return content, entry, nil
+	}
+	kept, keptEntry, bound, ok := p.keeper.keep(ctx, t.Name, sf, dumped, content, entry, canonical)
+	if !ok {
+		return content, entry, nil // refused at the end, with the other conflicts
+	}
+	content = kept
+	p.adopt(t.Name, bound, p.keeper.seen)
+	for _, name := range droppedVars(string(sf.Content), content) {
+		p.Dropped = append(p.Dropped, DroppedVariable{Name: name, Object: t.Name})
+	}
+
+	return content, keptEntry, nil
 }
 
 // serverReplicaDefaults are default_replica_path and default_replica_name of the
@@ -359,6 +426,41 @@ func (e *Engine) dumpOwners(p *Project, recorded map[string]string) map[string]s
 		}
 	}
 	return owners
+}
+
+// excludeObjects drops from keep the objects that match a pattern of dump.exclude.
+func excludeObjects(keep map[string]bool, patterns []string) error {
+	for name := range keep {
+		for _, pat := range patterns {
+			ok, err := path.Match(pat, name)
+			if err != nil {
+				return fmt.Errorf("dump.exclude pattern %q: %w", pat, err)
+			}
+			if ok {
+				keep[name] = false
+			}
+		}
+	}
+
+	return nil
+}
+
+// checkExcludedRefs refuses a dump whose objects reference an excluded one of the same
+// database: installed without it, they would fail or read nothing.
+func checkExcludedRefs(d *Dump, patterns []string) error {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(d.Lock.Objects)) {
+		for _, to := range slices.Sorted(maps.Keys(d.Lock.Objects[name].After)) {
+			if slices.ContainsFunc(patterns, func(pat string) bool { ok, _ := path.Match(pat, to); return ok }) {
+				out = append(out, name+" → "+to)
+			}
+		}
+	}
+	if len(out) > 0 {
+		return &ExcludedRefError{Refs: out}
+	}
+
+	return nil
 }
 
 // dumpObjects selects the objects of the module from the resolved ownership.

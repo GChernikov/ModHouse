@@ -13,8 +13,13 @@ import (
 	"github.com/gchernikov/modhouse/internal/project"
 )
 
-// Write writes schemaDir and the adjacent schema.lock inside root. A full dump
-// removes old SQL files. A partial dump keeps them and merges the lock.
+// Write replaces schemaDir and the adjacent schema.lock inside root. A full dump removes
+// old SQL files, a partial one keeps them and merges the lock; other files of the
+// directory stay. Everything is first written next to them (project.DumpDir), then
+// renamed into place, schema.lock last: on an error the previous files are back, and a
+// process killed between the renames leaves them in DumpDir, which every command
+// refuses until they are restored (loader.ErrInterruptedDump). Several renames are no
+// transaction: do not read the module while a dump writes it.
 func (d *Dump) Write(root *os.Root, schemaDir string) error {
 	if err := checkDumpPaths(root, schemaDir, d.Files); err != nil {
 		return err
@@ -27,24 +32,126 @@ func (d *Dump) Write(root *os.Root, schemaDir string) error {
 		}
 		lock = merged
 	}
-	if err := root.MkdirAll(schemaDir, 0o755); err != nil {
+	if _, err := root.Stat(project.DumpOld); err == nil {
+		return fmt.Errorf("%w: %s holds the previous files of an interrupted dump", fs.ErrExist, project.DumpOld)
+	}
+	if err := root.RemoveAll(project.DumpDir); err != nil { // of a dump stopped before its first rename
 		return err
 	}
-	schema, err := root.OpenRoot(schemaDir)
-	if err != nil {
-		return err
+	if err := d.stage(root, schemaDir, lock.Marshal()); err != nil {
+		return errors.Join(err, root.RemoveAll(project.DumpDir))
 	}
-	defer schema.Close()
-	if !d.Partial {
-		if err := clearSchemaDir(schema); err != nil {
-			return err
-		}
-	}
-	if err := writeSchemaFiles(schema, d.Files); err != nil {
+	if err := swapDump(root, schemaDir, root.Rename); err != nil {
 		return err
 	}
 
-	return root.WriteFile(project.LockFile, lock.Marshal(), 0o644)
+	return root.RemoveAll(project.DumpDir)
+}
+
+// The files of a dump before and after it, in project.DumpDir.
+const (
+	stagedSchema = project.DumpDir + "/new/schema"
+	stagedLock   = project.DumpDir + "/new/" + project.LockFile
+	oldSchema    = project.DumpOld + "/schema"
+	oldLock      = project.DumpOld + "/" + project.LockFile
+)
+
+// stage writes the directory and the lock the dump gives into project.DumpDir.
+func (d *Dump) stage(root *os.Root, schemaDir string, lock []byte) error {
+	if err := root.MkdirAll(stagedSchema, 0o755); err != nil {
+		return err
+	}
+	staged, err := root.OpenRoot(stagedSchema)
+	if err != nil {
+		return err
+	}
+	defer staged.Close()
+	if err := copySchemaDir(root, schemaDir, staged); err != nil {
+		return err
+	}
+	if !d.Partial {
+		if err := clearSchemaDir(staged); err != nil {
+			return err
+		}
+	}
+	if err := writeSchemaFiles(staged, d.Files); err != nil {
+		return err
+	}
+
+	return root.WriteFile(stagedLock, lock, 0o644)
+}
+
+// copySchemaDir copies the schema directory, when there is one, into dst.
+func copySchemaDir(root *os.Root, dir string, dst *os.Root) error {
+	src, err := root.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+
+	return fs.WalkDir(src.FS(), ".", func(p string, e fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case e.IsDir():
+			return dst.MkdirAll(p, 0o755)
+		case e.Type()&fs.ModeSymlink != 0:
+			target, err := src.Readlink(p)
+			if err != nil {
+				return err
+			}
+
+			return dst.Symlink(target, p)
+		}
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		data, err := src.ReadFile(p)
+		if err != nil {
+			return err
+		}
+
+		return dst.WriteFile(p, data, info.Mode().Perm())
+	})
+}
+
+// swapDump renames the previous files away and the staged ones into place; on an error
+// it renames back what it did, newest first. The lock goes first and comes last: between
+// the renames a module has none, which no command takes for a whole one.
+func swapDump(root *os.Root, schemaDir string, rename func(from, to string) error) error {
+	if err := root.Mkdir(project.DumpOld, 0o755); err != nil {
+		return err
+	}
+	var done [][2]string
+	for _, step := range [][2]string{
+		{project.LockFile, oldLock},
+		{schemaDir, oldSchema},
+		{stagedSchema, schemaDir},
+		{stagedLock, project.LockFile},
+	} {
+		err := rename(step[0], step[1])
+		if errors.Is(err, fs.ErrNotExist) && strings.HasPrefix(step[1], project.DumpOld) {
+			continue // the first dump of the module
+		}
+		if err == nil {
+			done = append(done, step)
+
+			continue
+		}
+		for _, s := range slices.Backward(done) {
+			if back := root.Rename(s[1], s[0]); back != nil {
+				return errors.Join(err, fmt.Errorf("the previous files stay in %s: %w", project.DumpOld, back))
+			}
+		}
+
+		return errors.Join(err, root.RemoveAll(project.DumpDir))
+	}
+
+	return nil
 }
 
 func checkDumpPaths(root *os.Root, schemaDir string, files []DumpFile) error {

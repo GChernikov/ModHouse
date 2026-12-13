@@ -31,6 +31,9 @@ type Ref struct {
 	Name     string
 	Kind     RefKind
 	Line     int
+	// Remote: named by a CLICKHOUSE dictionary source whose HOST is no loopback, so an
+	// object of another server unless the server records it as a loading dependency.
+	Remote bool
 }
 
 // Refusal is a reference the graph cannot see: its target is computed or matched by
@@ -469,8 +472,23 @@ func (s *scanner) call(i int) {
 	s.ref(db, name, kind, t.Line)
 }
 
-// source reads `CLICKHOUSE(… DB 'd' TABLE 't' QUERY '…')` whose "(" is at i.
+// source reads the CLICKHOUSE source whose "(" is at i; with a HOST that is no loopback,
+// its references are Remote, and what cannot be resolved there is not refused: no order
+// depends on another server.
 func (s *scanner) source(i int) {
+	refs, refusals := len(s.out.Refs), len(s.out.Refusals)
+	s.localSource(i)
+	if !remoteSource(s.toks, i) {
+		return
+	}
+	for k := range s.out.Refs[refs:] {
+		s.out.Refs[refs+k].Remote = true
+	}
+	s.out.Refusals = s.out.Refusals[:refusals]
+}
+
+// localSource reads `CLICKHOUSE(… DB 'd' TABLE 't' QUERY '…')` whose "(" is at i.
+func (s *scanner) localSource(i int) {
 	var db, table string
 	line := s.at(i).Line
 	depth := 0
@@ -503,6 +521,42 @@ func (s *scanner) source(i int) {
 	if table != "" {
 		s.ref(db, table, RefSource, line)
 	}
+}
+
+// remoteSource reports whether the CLICKHOUSE source whose "(" is at i names a HOST that
+// is no loopback. It may still be a name of this server: only the server tells
+// (system.tables.loading_dependencies_table).
+func remoteSource(toks []Token, i int) bool {
+	for _, f := range sourceFields(toks, i) {
+		if strings.EqualFold(toks[f[0]].Value, "HOST") {
+			switch host := strings.ToLower(argValue(toks[f[1]])); host {
+			case "", "localhost", "127.0.0.1", "::1":
+				return false
+			default:
+				return !strings.Contains(host, "${") // unknown before the variable has its value
+			}
+		}
+	}
+
+	return false
+}
+
+// RemoteDatabase returns the DB of the CLICKHOUSE source of a dictionary that reads
+// another server (a HOST that is not a loopback), "" for any other DDL.
+func RemoteDatabase(ddl string) string {
+	toks := LexCode(ddl)
+	for i := 0; i+1 < len(toks); i++ {
+		if !toks[i].Is("CLICKHOUSE") || !toks[i+1].Is("(") || !remoteSource(toks, i+1) {
+			continue
+		}
+		for _, f := range sourceFields(toks, i+1) {
+			if strings.EqualFold(toks[f[0]].Value, "DB") {
+				return argValue(toks[f[1]])
+			}
+		}
+	}
+
+	return ""
 }
 
 // query scans the QUERY of a dictionary source; its references and refusals are

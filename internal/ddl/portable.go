@@ -32,6 +32,37 @@ type Portable struct {
 	Places       []PortablePlace
 	Dependencies []Dependency
 	Unclassified bool
+	// Kept are places that may name the environment and that the dump keeps as written
+	// (keptPlace): their values are the source's.
+	Kept []PortablePlace
+}
+
+// keptPlace reports whether a portable dump keeps the value at address as written but
+// lists it for review: the topics, the consumer group and the user of a Kafka table, the
+// user of a dictionary source.
+func keptPlace(engine, address string) bool {
+	switch address {
+	case "setting.kafka_topic_list", "setting.kafka_group_name", "setting.kafka_sasl_username", "source.user":
+		return true
+	case "engine.1", "engine.2":
+		return engine == "Kafka"
+	default:
+		return false
+	}
+}
+
+// nested reports whether the DDL of a table has a column of type Nested: the server
+// stores and shows it so only when the table was created with flatten_nested = 0, and a
+// session with the default (1) creates arrays from the same text.
+func nested(st sqlfile.Statement) bool {
+	toks := st.Tokens
+	for i := 0; i+1 < len(toks); i++ {
+		if toks[i].Kind == sqlfile.Word && strings.EqualFold(toks[i].Text, "Nested") && toks[i+1].Is("(") {
+			return true
+		}
+	}
+
+	return false
 }
 
 // PortableOf classifies the places (sqlfile.Places) of ddl, the DDL of object with the
@@ -48,29 +79,11 @@ func PortableOf(object, engine, ddl, dbVar string) Portable {
 	}
 	st := sts[0]
 	for _, p := range sqlfile.Places(st) {
-		v := ddl[p.Off:p.End]
-		role := sqlfile.PlaceRole(engine, p.Address)
-		quoted := strings.HasPrefix(v, "'")
-		switch {
-		case p.Address == "on_cluster" || p.Address == "ttl":
-		case role.Kind == sqlfile.RoleURL || strings.Contains(v, hidden):
-			// a URL may hold a secret the dump cannot see: never its value
-			out.Places = append(out.Places, PortablePlace{Address: p.Address, Role: role.Name, Required: true})
-		case dbVar != "" && strings.Contains(v, "${"+dbVar+"}"):
-		case role.Kind == sqlfile.RoleAddress && quoted:
-			out.Places = append(out.Places, PortablePlace{
-				Address: p.Address, Role: role.Name,
-				Value: sqlfile.Unquote(v),
-			})
-		case role.Kind == sqlfile.RoleCluster && quoted:
-			out.Dependencies = append(out.Dependencies, Dependency{
-				Kind: "cluster", Name: sqlfile.Unquote(v), Object: object,
-			})
-		case p.Address == "setting.storage_policy" && quoted && sqlfile.Unquote(v) != "default":
-			out.Dependencies = append(out.Dependencies, Dependency{
-				Kind: "storage_policy", Name: sqlfile.Unquote(v), Object: object,
-			})
-		}
+		out.classify(object, engine, ddl[p.Off:p.End], p.Address, dbVar)
+	}
+	if nested(st) {
+		out.Dependencies = append(out.Dependencies,
+			Dependency{Kind: "setting", Name: "flatten_nested = 0", Object: object})
 	}
 	if nc := sqlfile.NamedCollection(st); nc != "" {
 		out.Dependencies = append(out.Dependencies, Dependency{Kind: "named_collection", Name: nc, Object: object})
@@ -82,4 +95,28 @@ func PortableOf(object, engine, ddl, dbVar string) Portable {
 	}
 
 	return out
+}
+
+// classify adds the place at address of object, whose value as the dump writes it is v,
+// to what out found (PortableOf).
+func (out *Portable) classify(object, engine, v, address, dbVar string) {
+	role := sqlfile.PlaceRole(engine, address)
+	quoted := strings.HasPrefix(v, "'")
+	switch {
+	case address == "on_cluster" || address == "ttl":
+	case role.Kind == sqlfile.RoleURL || strings.Contains(v, hidden):
+		// a URL may hold a secret the dump cannot see: never its value
+		out.Places = append(out.Places, PortablePlace{Address: address, Role: role.Name, Required: true})
+	case dbVar != "" && strings.Contains(v, "${"+dbVar+"}"):
+	case role.Kind == sqlfile.RoleAddress && quoted:
+		out.Places = append(out.Places, PortablePlace{Address: address, Role: role.Name, Value: sqlfile.Unquote(v)})
+	case role.Kind == sqlfile.RoleCluster && quoted:
+		out.Dependencies = append(out.Dependencies,
+			Dependency{Kind: "cluster", Name: sqlfile.Unquote(v), Object: object})
+	case keptPlace(engine, address) && quoted:
+		out.Kept = append(out.Kept, PortablePlace{Address: address, Role: role.Name, Value: sqlfile.Unquote(v)})
+	case address == "setting.storage_policy" && quoted && sqlfile.Unquote(v) != "default":
+		out.Dependencies = append(out.Dependencies,
+			Dependency{Kind: "storage_policy", Name: sqlfile.Unquote(v), Object: object})
+	}
 }

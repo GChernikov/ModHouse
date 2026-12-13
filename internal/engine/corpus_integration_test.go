@@ -278,7 +278,8 @@ func execMigrations(t *testing.T, db *sql.DB, migrations fstest.MapFS) {
 //  7. the same generated rows give the same data in A and B (corpus_data_integration_test.go);
 //  8. check consistency from the middle of the history: schema/ of the first half of the
 //     migrations (a random cut in the nightly run) upgraded by the rest equals a fresh
-//     install.
+//     install;
+//  9. lint of the module;
 //
 // Before the schemas, on every topology, the fixtures of step 7 are checked to leave the
 // same data whatever the order of the views (fixturesIndependentOfViewOrder).
@@ -335,7 +336,9 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	if s.module != "" {
 		migrations["c/module.yaml"] = file(s.module)
 	}
-	dumped, err := install(t, a, migrations).Dump(ctx, "c")
+	// The journal of another tool proves nothing to a dump: it is of a module without them.
+	noMigrations := fstest.MapFS{"c/module.yaml": file(s.module)}
+	dumped, err := install(t, a, noMigrations).Dump(ctx, "c")
 	if err != nil {
 		t.Fatalf("dump: %v", err)
 	}

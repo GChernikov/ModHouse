@@ -203,8 +203,10 @@ an unchanged object verbatim.
   comparing re-formats the lock with the server checked. A `schema refresh` that keeps
   every entry keeps it too.
 - `migration`: the version of the newest migration of the module the schema includes
-  (absent: none). It is the last migration of HEAD for `schema refresh`, of the module's
-  files for `schema dump`; a partial dump keeps the one of the lock. Rule
+  (absent: none). It is the last migration of HEAD for `schema refresh`; for `schema dump`
+  the last one the journal of the database or the previous migrator proves applied, never
+  that of the files ([CLI.md, "schema dump"](CLI.md#schema-dump)); a partial dump keeps
+  the one of the lock. Rule
   `schema_lock_current` reports a migration after it, and `schema refresh` refuses a base
   ref whose lock records an older migration than the ref has ([CLI.md](CLI.md)). A
   bootstrap records the migrations up to it and runs the later ones after the module is
@@ -243,7 +245,10 @@ objects:
 - `fires_on`: the table whose inserts fire the MV, from `system.tables.dependencies_*`;
 - `to`: the MV target;
 - `engine`: the destination of `Buffer` / `Distributed`;
-- `source`: `TABLE` / `QUERY` of a `CLICKHOUSE` dictionary source;
+- `source`: `TABLE` / `QUERY` of a `CLICKHOUSE` dictionary source of this server: without
+  `HOST`, with a loopback, or with a `HOST` the server itself takes for local
+  (`system.tables.loading_dependencies_*`); any other `HOST` reads another server, no
+  reference;
 - `depends_on`: RMV `DEPENDS ON`;
 - `dict`: `dictGet*`, `dictHas`, `dictIsIn`, `dictionary()`, the `Dictionary` engine;
 - `join_get`;

@@ -709,17 +709,39 @@ default output is `modules_dir/M/schema`. `schema.lock` of the module, with each
 object's `file`, is written next to the output directory (`--out DIR` →
 `DIR/../schema.lock`).
 
-A full dump first removes the `.sql` files under the output directory and its
+A full dump removes the `.sql` files under the output directory and its
 subfolders (folders left empty are removed), so dropped objects disappear. With
 `--objects` the other files are kept and the objects are merged into the existing
 `schema.lock`.
+
+**Writing.** The new files are first written next to the old ones, in `.modhouse-dump/`,
+then renamed into place: the old `schema.lock` and directory away, the new directory,
+the new `schema.lock` last. An error puts the old ones back. These are several renames,
+not a transaction: a process killed between them leaves the old files in
+`.modhouse-dump/old`, and every command then refuses the module (`project_invalid`)
+until you move them back, or check the new ones, and delete `.modhouse-dump`. Read the
+module (copy, commit, install it) after the dump, not while it writes. `schema refresh`
+writes the same way.
+
+**The migration boundary.** `migration` of `schema.lock` says which migrations the files
+include, and an install records these as applied without running them. The catalog
+does not show it, so a dump of a module with migration files takes it from the journal
+of the database, else from the previous migrator (`adopt.previous`): the newest
+applied migration, when every one before it is applied too. When neither proves it, or
+one is missing in between, the dump is refused (exit 2, `dump_refused`, nothing
+written). A module without migrations gets no `migration`. With `--objects` the boundary
+of the existing `schema.lock` stays, whatever the database has; without a lock to merge
+into, a module with migrations is refused.
 
 The generated SQL stays inside the selected schema directory. The directory and its
 adjacent `schema.lock` must be ordinary paths rather than symbolic links.
 
 **What is dumped.** Objects of other modules (the inventory), the state tables and
 `.inner*` tables are skipped, and so are objects without the module's `prefix` when it
-has one. The inventory is `schema/` of the other modules, so tables created by the
+has one, and objects matching `dump.exclude` ([CONFIG.md](CONFIG.md)): the journal of
+another migrator, say. An excluded object leaves a full dump full: its file, as that of
+a dropped object, is removed; an object kept that references an excluded one is refused
+(exit 2, `dump_refused`). The inventory is `schema/` of the other modules, so tables created by the
 migrations of a migration-only module, or by another tool, are taken as well: use a
 prefix or `--objects` (comma-separated glob patterns) to exclude them.
 
@@ -798,10 +820,41 @@ the password of its userinfo hidden on both sides ([TESTS_FORMAT.md](TESTS_FORMA
 "Canonical DDL"), and need its variable. A `${` in a value the server shows is its text,
 not a placeholder: a URL holding one is still a required variable.
 
-**Refused** (exit 2, `dump_refused`, nothing written): an object whose file would still
-hold a value the server hides at no place the dump makes a variable, as the argument of
-a call of a parameterised view on 26.11+: installed, it would pass `'[HIDDEN]'`. Write
-that SQL by hand.
+**Refused** (exit 2, `dump_refused`, nothing written):
+
+- an object whose file would still hold a value the server hides at no place the dump
+  makes a variable, as the argument of a call of a parameterised view on 26.11+:
+  installed, it would pass `'[HIDDEN]'`. Write that SQL by hand;
+- without `dump.database_var`, an object whose file would name the dumped database where
+  the dump writes the database variable (a dictionary `DB` or `QUERY`,
+  `dictGet('db.d', …)`, a call `db.pv(…)`): installed elsewhere, it would read the
+  source database. The error lists the objects; set `dump.database_var`.
+
+**Previous files.** When the module already has a schema file of an object, the
+placeholders of that file are kept, by the address of their place
+([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand)),
+never by value:
+
+- a place that is one variable (`'${KAFKA_BROKERS}'`) keeps it; the live value is its
+  value in the dumped environment, and the output lists the kept name instead of a
+  generated one. Generated names never take a name the schema files or `vars` use;
+- a place that is an expression (`'${TOPIC_PREFIX}orders'`) must give the live value
+  with the values of `vars` of this run; otherwise, or when its variable is not
+  defined, the dump is refused with the object and the addresses (exit 2,
+  `dump_refused`, nothing written): change the file or the value;
+- one variable has one value: when the live values at two places of it differ (one was
+  altered), or differ from the value of `vars` its expressions were checked with, the
+  dump is refused with both places. Two variables of equal values stay two;
+- a literal of the previous file is not kept: a raw dump or a handwritten file writes
+  the values of the environment too. The place gets its variable as in a first dump;
+- a kept placeholder whose place the server no longer shows is dropped for a setting or
+  a TTL (`RESET SETTING`, `REMOVE TTL`), and refused for another place;
+- a placeholder elsewhere in the previous file (a comment, the query of a view) is not
+  put back: the output lists every variable that lost a place as **dropped**.
+
+The catalog alone cannot tell `${N}` from `${M}` of equal values, follow a `RENAME` or
+see what a `CREATE … AS` copied: the schema file is the authority on which variable a
+place has, and a renamed object starts as a new one.
 
 The output then lists:
 
@@ -811,13 +864,23 @@ The output then lists:
   a `Distributed` table, a storage policy other than `default`, a named collection;
 - **check by hand**: an object whose engine or dictionary source the dump does not know
   (not local, not one of the list): it may name the environment in places the dump left
-  as they are.
+  as they are;
+- **kept as written**, with the values of the source: the topics, the consumer group and
+  the user of a `Kafka` table, the user of a dictionary `SOURCE`, a string that holds
+  the name of the dumped database where the dump does not interpret it (`text`), and the
+  `DB` of a dictionary of another server when it has the name of the dumped database
+  (`source.db`): the dump cannot tell them apart and writes the variable there;
+- a table with a column of type `Nested` needs `flatten_nested = 0` where it is
+  installed (the server shows `Nested` only for a table created so; with the default 1
+  the same text creates arrays): listed as the dependency `setting flatten_nested = 0`.
+  Give it in `connection.settings`.
 
-Not done: a value in a free text (a comment, the query of a view) is not looked for; a
+Not done: a value in a free text (a comment, the query of a view) is not replaced; a
 user name, a topic or a group stays as written; on a cluster the dump reads the catalog
 of the server it is connected to. JSON: `portable` of the result, with `variables`
 (`name`, `object`, `place`, `value`, `required`), `dependencies` (`kind`, `name`,
-`object`) and `unclassified` (`object`, `engine`).
+`object`), `unclassified` (`object`, `engine`), `kept` (`object`, `place`, `value`) and
+`dropped` (`name`, `object`).
 
 ---
 

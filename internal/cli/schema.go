@@ -65,7 +65,11 @@ func (a *app) dumpCommand() *cobra.Command {
 // next to it; it returns the schema directory written.
 func saveDump(c *config.Config, eng *engine.Engine, d *engine.Dump, out string) (string, error) {
 	if out != "" {
-		parent := filepath.Dir(out)
+		abs, err := filepath.Abs(out) // "." has a parent too
+		if err != nil {
+			return "", err
+		}
+		parent := filepath.Dir(abs)
 		if err := os.MkdirAll(parent, 0o755); err != nil { //nolint:gosec // the operator's output directory
 			return "", err
 		}
@@ -75,7 +79,7 @@ func saveDump(c *config.Config, eng *engine.Engine, d *engine.Dump, out string) 
 		}
 		defer root.Close()
 
-		return out, d.Write(root, filepath.Base(out))
+		return out, d.Write(root, filepath.Base(abs))
 	}
 	p, err := eng.Load()
 	if err != nil {
@@ -146,6 +150,7 @@ func (a *app) diffCommand() *cobra.Command {
 
 func (a *app) schemaCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "schema", Short: "Work with schema/ of modules"}
+	a.refuseUnknown(cmd)
 	var (
 		modules []string
 		baseRef string

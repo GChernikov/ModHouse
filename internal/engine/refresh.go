@@ -47,11 +47,8 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 	installed := graph.Modules(p).Closure(modules...)
 	installedNames := slices.Sorted(maps.Keys(installed))
-	base, err := e.refreshBase(ro.base)
+	base, err := e.refreshBase(ro.base, p, installedNames)
 	if err != nil {
-		return nil, err
-	}
-	if err := checkBase(p, base, installedNames); err != nil {
 		return nil, err
 	}
 	if err := e.checkModeled(p, base, modules, installedNames); err != nil {
@@ -155,19 +152,47 @@ func refreshModules(p *Project, selected []string) ([]string, error) {
 	return out, nil
 }
 
-// refreshBase loads the optional base once for both pre-install checks.
-func (e *Engine) refreshBase(base fs.FS) (*Project, error) {
+// refreshBase loads the optional base once for the checks before the install, and refuses
+// one that is no base for the installed modules of head.
+func (e *Engine) refreshBase(base fs.FS, head *Project, installed []string) (*Project, error) {
 	if base == nil {
 		return nil, nil //nolint:nilnil // nil represents the absence of a base, not an error
 	}
 	p, err := (&Engine{fsys: base, opts: e.opts}).Load()
-	if errors.Is(err, ErrNoModules) {
-		return nil, nil //nolint:nilnil // empty base has the same semantics
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrNoModules) {
 		return nil, fmt.Errorf("base: %w", err)
 	}
-	return p, nil
+	if err != nil {
+		p = nil // a base without modules: every module is new
+	}
+	if err := checkNewModules(head, p, installed); err != nil {
+		return nil, err
+	}
+
+	return p, checkBase(head, p, installed)
+}
+
+// checkNewModules refuses a module the base ref does not have, with schema files and
+// migrations but no schema.lock that says which migrations the files include: the
+// scratch install creates the files and runs none of the migrations, and refresh would
+// write a lock that claims them all.
+func checkNewModules(head, bp *Project, installed []string) error {
+	rep := &BaseRefError{}
+	for _, name := range installed {
+		m := head.Module(name)
+		if bp != nil && bp.Module(name) != nil || m == nil || len(m.Schema) == 0 || m.Lock != nil ||
+			m.LastMigration() == 0 {
+			continue
+		}
+		rep.Problems = append(rep.Problems, fmt.Sprintf("module %s: the base ref does not have the module, and "+
+			"without schema.lock nothing tells which migrations its schema files include: pick a base ref with "+
+			"the schema before the migrations, or delete schema/ to write it from the migrations", name))
+	}
+	if len(rep.Problems) > 0 {
+		return rep
+	}
+
+	return nil
 }
 
 // checkBase refuses a base whose schema is not a base for the migrations of HEAD, for

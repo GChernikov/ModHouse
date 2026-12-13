@@ -480,6 +480,15 @@
 .result.portable.unclassified[] object
 .result.portable.unclassified[].object string
 .result.portable.unclassified[].engine string
+.result.portable.kept array, omitempty
+.result.portable.kept[] object
+.result.portable.kept[].object string
+.result.portable.kept[].place string
+.result.portable.kept[].value string
+.result.portable.dropped array, omitempty
+.result.portable.dropped[] object
+.result.portable.dropped[].name string
+.result.portable.dropped[].object string
 
 [schema refresh]
 .result array
@@ -509,6 +518,15 @@
 .result[].portable.unclassified[] object
 .result[].portable.unclassified[].object string
 .result[].portable.unclassified[].engine string
+.result[].portable.kept array, omitempty
+.result[].portable.kept[] object
+.result[].portable.kept[].object string
+.result[].portable.kept[].place string
+.result[].portable.kept[].value string
+.result[].portable.dropped array, omitempty
+.result[].portable.dropped[] object
+.result[].portable.dropped[].name string
+.result[].portable.dropped[].object string
 
 [status]
 .result object

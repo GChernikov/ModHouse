@@ -330,6 +330,14 @@ const (
 	ScenariosDir = "scenarios"
 )
 
+// DumpDir is where a dump prepares the files of a module, next to schema/, and DumpOld
+// where it keeps the previous ones until the new are in place. Left behind, DumpOld
+// holds the only copy of them (a dump killed between its renames).
+const (
+	DumpDir = ".modhouse-dump"
+	DumpOld = DumpDir + "/old"
+)
+
 // Consumer is the folder of a consumer in tests/contracts/: the queries an application
 // runs, as files (docs/spec/TESTS_FORMAT.md, "Contracts of consumers").
 type Consumer struct {
