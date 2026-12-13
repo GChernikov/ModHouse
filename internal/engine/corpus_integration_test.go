@@ -442,6 +442,13 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 			}
 		}
 	}
+	// 10. the schema without the migrations. Before the parallel steps, not among them: two
+	// more databases of a large schema (GitLab: 216 objects on four servers) at the same time
+	// take a server out of the memory of the machine.
+	t.Run("10 schema only", func(t *testing.T) {
+		corpusSchemaOnly(t, env, a, withDump(noMigrations, portable), portable)
+	})
+
 	// The other steps are independent, each in databases of its own: they run in
 	// parallel after this function returns (A is read by step 6 and written by step 7
 	// only).
@@ -498,11 +505,6 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 			t.Fatalf("install of the data control: %v", err)
 		}
 		sameData(t, env, s.name, a, b, control)
-	})
-
-	step("10 schema only", func(t *testing.T) {
-		t.Helper()
-		corpusSchemaOnly(t, env, a, withDump(noMigrations, portable), portable)
 	})
 
 	// 9. the rules: lint of the head against the empty base, every rule at warning but
