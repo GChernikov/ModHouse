@@ -53,6 +53,8 @@ values and infrastructure the target environment needs. Review the dump, supply
 the target configuration and use `install` to create a new database's objects.
 The source can remain managed by another migrator. See
 [Portable schema export](guides/PORTABLE_SCHEMA.md) for the workflow and its limits.
+To create only the schema and leave migrations to another tool, use `schema install` or
+`schema render` ([Use with an external migrator](guides/EXTERNAL_MIGRATOR.md)).
 
 ### Fresh install and upgrade are checked against each other
 

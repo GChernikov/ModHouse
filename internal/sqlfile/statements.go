@@ -143,3 +143,17 @@ func topLevel(toks []Token) iter.Seq2[int, Token] {
 		}
 	}
 }
+
+// UpTexts returns the statements of the Up section as they stand in src, each from its
+// first to its last token: comments inside a statement are kept, those between
+// statements and the ; left out.
+func UpTexts(src string) []string {
+	var out []string
+	for _, s := range Statements(src) {
+		if s.Section == Up {
+			out = append(out, src[s.Tokens[0].Off:s.Tokens[len(s.Tokens)-1].End])
+		}
+	}
+
+	return out
+}

@@ -145,6 +145,39 @@ func ShowCreate(ctx context.Context, c Conn, name string) (string, error) {
 	return dropImplicitIndexes(ddl), nil
 }
 
+// ReplicaDDL returns the texts of the DDL of every object of database db on the replicas of
+// the cluster, the different ones, read with readSettings: without the UUID, which a
+// refreshable view gives its target anew on the replica it runs on.
+func ReplicaDDL(ctx context.Context, c Conn, cluster, db string) (map[string][]string, error) {
+	rows, err := c.QueryContext(readContext(ctx), `SELECT name, groupUniqArray(create_table_query)
+FROM clusterAllReplicas(?, system.tables)
+WHERE database = ? AND NOT startsWith(name, '.') AND NOT startsWith(name, '_tmp_replace_')
+GROUP BY name`, cluster, db)
+	if err != nil {
+		return nil, fmt.Errorf("read the DDL of all replicas: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string][]string)
+	for rows.Next() {
+		var (
+			name  string
+			texts []string
+		)
+		if err := rows.Scan(&name, &texts); err != nil {
+			return nil, fmt.Errorf("read the DDL of all replicas: %w", err)
+		}
+		for i, t := range texts {
+			texts[i] = dropImplicitIndexes(t)
+		}
+		out[name] = texts
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the DDL of all replicas: %w", err)
+	}
+
+	return out, nil
+}
+
 // Placement is where the objects of a database exist in a cluster.
 type Placement struct {
 	// Replicas is the number of replicas of the cluster, Shards the number of its shards.

@@ -94,7 +94,8 @@ func (r *Runner) exampleServer(ctx context.Context, name, version string, port, 
 
 // starter runs examples/starter: `modhouse check` with the environment of its .env on
 // the ports of this run, then its e2e test, which runs the walkthrough of its README, and
-// the tutorials of docs/GET_STARTED.md and docs/guides/PORTABLE_SCHEMA.md on the same server.
+// the tutorials of docs/GET_STARTED.md, docs/guides/PORTABLE_SCHEMA.md and
+// docs/guides/EXTERNAL_MIGRATOR.md on the same server.
 func (r *Runner) starter(ctx context.Context, bin, version string, offset int, suffix, base string) (err error) {
 	port, httpPort := 37000+offset, 36123+offset
 	stop, err := r.exampleServer(ctx, "starter", version, port, httpPort, suffix)
@@ -114,7 +115,8 @@ func (r *Runner) starter(ctx context.Context, bin, version string, offset int, s
 	if err := r.Run(ctx, []string{
 		"MODHOUSE_TEST_DSN=" + dsn, "MODHOUSE_TEST_TOPOLOGY=single", "MODHOUSE_TEST_HTTP_URL=" + httpURL,
 		"MODHOUSE_BIN=" + bin,
-	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleStarter|TestGetStarted|TestPortableSchemaGuide",
+	}, "go", "test", "-tags", "e2e", "-count=1", "-run",
+		"TestExampleStarter|TestGetStarted|TestPortableSchemaGuide|TestExternalMigratorGuide",
 		"./examples/"); err != nil {
 		errs = append(errs, err)
 	}
@@ -163,7 +165,8 @@ func (r *Runner) shop(ctx context.Context, bin, version string, offset int, suff
 		"MODHOUSE_TEST_TOPOLOGY=cluster", "MODHOUSE_TEST_CLUSTER=shop", "MODHOUSE_EXAMPLES_HISTORY=1",
 		"MODHOUSE_EXAMPLES_BASE_REF=" + base,
 		fmt.Sprintf("MODHOUSE_TEST_HTTP_URL=http://localhost:%d", httpPort), "MODHOUSE_BIN=" + bin,
-	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleShop", "./examples/"); err != nil {
+	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleShop",
+		"./examples/"); err != nil {
 		errs = append(errs, err)
 	}
 

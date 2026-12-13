@@ -114,7 +114,7 @@ It does not automatically edit `modhouse.yaml`.
 
 Use a separate project for exports: a full dump replaces the module's previous
 schema inventory. When exporting from a database managed by another migrator,
-exclude its metadata tables with `--objects` or module prefixes as needed.
+name its metadata tables in `dump.exclude` (or use `--objects` or a module prefix).
 
 ## 3. Review and configure the target
 
@@ -216,6 +216,7 @@ settings.
 
 ## Next steps
 
-Keep your current migrator and use ModHouse only for fresh environments, or add
+Keep your current migrator and use ModHouse only for fresh environments
+([Use with an external migrator](EXTERNAL_MIGRATOR.md)), or add
 [tests](TESTING.md) against a disposable copy. If you later decide to manage
 migrations with ModHouse, follow [Moving to ModHouse](MIGRATING.md).

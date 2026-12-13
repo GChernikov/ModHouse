@@ -186,13 +186,18 @@ func (r *run) requirements(scripts []script) server.Requirements {
 	t := r.e.opts.topology
 	tables := r.st.Tables()
 	var req server.Requirements
-	if t.IsCluster() {
-		req.Macros = append(req.Macros, server.MacroNames(t.Engine())...)
+	if r.stateless {
+		// What tells that the database is empty: without it the server leaves objects out.
+		req.Grants = append(req.Grants, server.Grant{Privilege: "SHOW TABLES", Database: db})
+	} else {
+		if t.IsCluster() {
+			req.Macros = append(req.Macros, server.MacroNames(t.Engine())...)
+		}
+		for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT"} {
+			req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: tables.Versions})
+		}
+		req.Grants = append(req.Grants, r.lockGrants(db, tables.Lock)...)
 	}
-	for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT"} {
-		req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: tables.Versions})
-	}
-	req.Grants = append(req.Grants, r.lockGrants(db, tables.Lock)...)
 	on := func(stmtDB string) string {
 		if stmtDB == "" {
 			return db

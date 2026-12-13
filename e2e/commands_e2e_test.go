@@ -49,6 +49,8 @@ var commands = map[string][]string{
 	"diff":              {"diff"}, // --source and --target added
 	"schema dump":       {"schema", "dump", "--module", "core", "--out", "dump"},
 	"schema refresh":    {"schema", "refresh", "--base-ref", "base"},
+	"schema render":     {"schema", "render", "--module", "core", "--out", "render.sql"},
+	"schema install":    {"schema", "install", "--module", "core"},
 	"test":              {"test"},
 	"check":             {"check", "--base-ref", "base"},
 	"check consistency": {"check", "consistency", "--base-ref", "base"},
@@ -99,6 +101,14 @@ func TestCommands(t *testing.T) {
 	r.check("install", success, 0, "", a, false, "install", "--dry-run")
 	r.check("install", success, 0, "", a, true, "install")
 
+	// The schema without the journal: the file for another database, a run in that database,
+	// which is then not empty.
+	only, _ := chtest.NewDatabase(t, r.env)
+	r.check("schema render", success, 0, "", only.DSN, false, r.args("schema render", only.DSN)...)
+	r.check("schema install", success, 0, "", only.DSN, true, r.args("schema install", only.DSN)...)
+	r.check("schema install", refused, 2, "target_not_empty", only.DSN, false, r.args("schema install", only.DSN)...)
+	r.check("diff", success, 0, "", a, false, "diff", "--source", a, "--target", only.DSN)
+
 	// The installed database.
 	r.check("install", success, 0, "", a, false, "install")
 	r.check("verify", success, 0, "", a, false, "verify")
@@ -119,6 +129,9 @@ func TestCommands(t *testing.T) {
 	r.check("install", success, 0, "", a, true, "install")
 	r.write(u, "CREATE TABLE IF NOT EXISTS u @on (id UInt64) ENGINE = @replicated(u) ORDER BY id;\nSELECT 1;\n"+
 		"-- +modhouse down\nDROP TABLE IF EXISTS u @on SYNC;\n")
+	for _, cmd := range []string{"schema render", "schema install"} { // u is not in schema.lock
+		r.check(cmd, findings, 2, "artifact_refused", a, false, r.args(cmd, a)...)
+	}
 	r.check("plan", findings, 2, "migration_edited", a, false, "plan")
 	r.check("install", findings, 2, "migration_edited", a, false, "install")
 	r.check("reapply", success, 0, "", a, true, "reapply", "20260102000000")

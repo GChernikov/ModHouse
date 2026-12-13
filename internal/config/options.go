@@ -171,6 +171,21 @@ func (c *Connection) CheckDSN() error {
 	return nil
 }
 
+// SessionSettings are the ClickHouse settings every query of the connection has: those of
+// the DSN and of settings.
+func (c *Connection) SessionSettings() (map[string]string, error) {
+	o, err := c.ClickHouseOptions("")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(o.Settings))
+	for k, v := range o.Settings {
+		out[k] = fmt.Sprint(v)
+	}
+
+	return out, nil
+}
+
 // Open connects to the configured database (or to database when not empty) and pings
 // it within dial_timeout.
 func (c *Connection) Open(ctx context.Context, database string) (*sql.DB, error) {

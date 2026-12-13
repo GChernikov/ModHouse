@@ -65,6 +65,13 @@ func nested(st sqlfile.Statement) bool {
 	return false
 }
 
+// HasNested is nested of the first statement of ddl.
+func HasNested(ddl string) bool {
+	sts := sqlfile.Statements(ddl)
+
+	return len(sts) > 0 && nested(sts[0])
+}
+
 // PortableOf classifies the places (sqlfile.Places) of ddl, the DDL of object with the
 // engine as the dump writes it: a value with [HIDDEN] is required, the value of a place
 // whose role is an address is a variable, a cluster and a storage policy other than

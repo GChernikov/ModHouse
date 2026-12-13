@@ -490,6 +490,14 @@
 .result.portable.dropped[].name string
 .result.portable.dropped[].object string
 
+[schema install]
+.result object
+.result.database string
+.result.outcome string
+.result.modules array
+.result.modules[] string
+.result.objects number
+
 [schema refresh]
 .result array
 .result[] object
@@ -527,6 +535,17 @@
 .result[].portable.dropped[] object
 .result[].portable.dropped[].name string
 .result[].portable.dropped[].object string
+
+[schema render]
+.result object
+.result.file string
+.result.database string
+.result.modules array
+.result.modules[] string
+.result.objects number
+.result.statements number
+.result.settings array
+.result.settings[] string
 
 [status]
 .result object

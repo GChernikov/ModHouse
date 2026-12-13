@@ -25,6 +25,9 @@ details. What the commands print and how they exit: [Output and exit codes](OUTP
 | **Rollback** | | |
 | [`rollback`](#rollback) | roll back applied migrations on a database where rollback is allowed | the database |
 | [`reapply`](#reapply) | run a changed migration again: its Down as applied, then its new Up | the database |
+| **Without the migrations of ModHouse** | | |
+| [`schema render`](#schema-render) | write `schema/` of modules as one SQL file for this environment | the file |
+| [`schema install`](#schema-install) | create `schema/` of modules in an empty database, without state tables | the database |
 | **Other** | | |
 | [`diff`](#diff) | compare the schemas of two databases | nothing |
 | [`version`](#version) | print the version of `modhouse` | nothing |
@@ -881,6 +884,126 @@ of the server it is connected to. JSON: `portable` of the result, with `variable
 (`name`, `object`, `place`, `value`, `required`), `dependencies` (`kind`, `name`,
 `object`), `unclassified` (`object`, `engine`), `kept` (`object`, `place`, `value`) and
 `dropped` (`name`, `object`).
+
+---
+
+## schema render
+
+Write `schema/` of modules as one SQL file for this environment, without changing the database.
+
+Use it when something else than ModHouse creates the database: a script, another
+migrator, a container image. The file is made for one environment and one database, from
+the same `schema/` and `schema.lock` an install uses: do not edit or commit it. See
+[Use with an external migrator](../guides/EXTERNAL_MIGRATOR.md).
+
+```
+modhouse schema render --module M --out FILE.sql [--format text|json]
+```
+
+- **Changes:** FILE, readable by its owner only; the previous one is replaced once the
+  new one is whole. **It holds the values of the variables, secrets too.**
+- **Needs:** a connection to the target database, which it only reads.
+- **Exit 2 on:** files and values that do not give the whole schema
+  (`artifact_refused`); project errors; what the server lacks (`server_setup`). Nothing
+  is written then.
+
+```bash
+modhouse schema render --module shop --out /run/secrets/shop.sql
+```
+
+| Flag | What it does |
+|---|---|
+| `--module a,b` | these modules and their dependencies (required) |
+| `--out FILE` | the file to write: `.sql`, in an existing directory, not in `schema/`, `migrations/` or `tests/` of a module (required) |
+
+**Details**
+
+**The file** is `USE` of the target database, `SET` of the settings the statements need
+(those of the connection and `connection.settings`, the output mode of distributed DDL on a cluster), then
+the statements a fresh [`install`](#install) would run, in its order, one by one: the
+modules by their dependencies, the passive objects of each before its views, the objects
+that start to read or write on their own last. The same files, values and server give
+the same bytes. No migration, state table or data is in it.
+
+**Running it.** Every statement in order, in **one session**, stopping at the first
+error, as `clickhouse-client --multiquery < FILE.sql` does. An executor that opens a
+session per statement (HTTP without `session_id`) loses the database and the settings,
+and is not supported. The file does not check the database: it must be new and used by
+nobody else, as the statements have `IF NOT EXISTS`, which passes over an object that is
+already there and wrong.
+
+**Refused** (`artifact_refused`, with every reason):
+
+- a module without `schema.lock`, or with migrations its lock does not include: nothing
+  here runs a migration. Run `schema refresh` first;
+- an object that references one no selected module has;
+- a schema file that holds `'[HIDDEN]'`, a statement that is not the `CREATE` of its
+  object, or a value that changes the statements when it is written into them;
+- `dump.database_var` with another value than the database of the connection;
+- columns of type `Nested` and `flatten_nested` 1 in the session: the server would
+  create arrays.
+
+JSON: `file`, `database`, `modules`, `objects`, `statements` and the names of the
+`settings`; never a value. `${…}` without a value is an error that names the variable.
+
+---
+
+## schema install
+
+Create `schema/` of modules in an empty database, without state tables or migrations.
+
+Use it when the migrations are run by another tool and only the first install should be
+fast: the scheduler, the order and the checks are those of [`install`](#install), with
+no state tables, no lock and no journal. What comes after, the data and the history of
+that tool, is yours. See [Use with an external migrator](../guides/EXTERNAL_MIGRATOR.md).
+
+```
+modhouse schema install --module M [--format text|json]
+```
+
+- **Changes:** the database: every object of the modules is created.
+- **Needs:** an existing **empty** database that nothing else uses until you are done;
+  the grants of the statements and `SHOW TABLES`.
+- **Exit 2 on:** a database that is not empty (`target_not_empty`); files and values that
+  do not give the whole schema (`artifact_refused`, as [`schema render`](#schema-render));
+  what the server lacks (`server_setup`). Nothing is changed then.
+
+```bash
+modhouse schema install --module shop --format json
+```
+
+| Flag | What it does |
+|---|---|
+| `--module a,b` | these modules and their dependencies (required) |
+
+**Details**
+
+**Empty** means no table, view or dictionary, no detached table and no state table, on
+every replica in cluster topology, where the database must exist on each of them. An
+object equal to the one to create is refused too: the command is for a new database
+and is never repeated on one it touched.
+
+**No lock.** Two runs at once, or another tool creating objects meanwhile, are not
+supported and not always noticed. Give the run a database of its own, or hold your own
+lock from before it until your migrator has recorded its baseline.
+
+**Parallelism** is `install.parallel` ([CONFIG.md](CONFIG.md)), as in `install`.
+
+**Afterwards** every object is checked to be where it should, compared with `schema.lock`
+(with the values of this environment), and the database to have no other object and, on a
+cluster, the same definitions on every replica.
+
+**After an error**, look at `result` of the JSON document:
+
+| `ok` | `result` | The database |
+|---|---|---|
+| `true` | `outcome: installed` | has the schema of `schema.lock` |
+| `false` | `null` | was not changed |
+| `false` | `outcome: incomplete` | may have some of the objects: create it anew |
+
+ModHouse drops nothing. Never take a failed run for a schema to migrate on.
+
+JSON: `database`, `outcome`, `modules`, `objects`.
 
 ---
 
