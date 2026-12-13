@@ -101,7 +101,7 @@ and [environment configuration](docs/guides/CONFIGURATION.md#values-from-the-env
 
 ## Quick start
 
-Install the current development build (Go 1.26.11 or newer):
+Install the current development build (Go 1.26.12 or newer):
 
 ```bash
 go install github.com/gchernikov/modhouse/cmd/modhouse@latest
@@ -276,7 +276,7 @@ also reports unit-test coverage as `unit-coverage`.
 
 See the [security policy](SECURITY.md) for safe deployment and private reporting.
 
-Requirements: Go 1.26.11+, Docker with Compose, golangci-lint v2.
+Requirements: Go 1.26.12+, Docker with Compose, golangci-lint v2.
 
 ```bash
 make build                 # ./bin/modhouse

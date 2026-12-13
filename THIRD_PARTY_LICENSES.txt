@@ -4,7 +4,7 @@ The binary notices cover the four Linux and macOS targets in .goreleaser.yaml.
 The Laminar notice covers the SQL adapted for the source-only test corpus.
 
 The Go Authors
-Go toolchain (go1.26.11), LICENSE
+Go toolchain (go1.26.12), LICENSE
 ========================================================================
 
 Copyright 2009 The Go Authors.
