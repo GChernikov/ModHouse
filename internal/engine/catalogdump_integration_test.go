@@ -356,6 +356,16 @@ func TestPortableKeepsBindings(t *testing.T) {
 			t.Errorf("variables %q", got)
 		}
 	})
+	t.Run("a name only vars define", func(t *testing.T) {
+		t.Parallel()
+		d, err := same.dump(t, same.fs(nil), engine.Vars{"Q1_KAFKA_BROKER_LIST": "b:9092"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := variables(d); !slices.Contains(got, "q1 setting.kafka_broker_list Q1_KAFKA_BROKER_LIST=a:9092") {
+			t.Errorf("variables %q", got)
+		}
+	})
 	t.Run("a reserved name", func(t *testing.T) {
 		t.Parallel()
 		// q2 stands for its own broker under the name q1 would get.

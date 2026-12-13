@@ -840,7 +840,8 @@ never by value:
 
 - a place that is one variable (`'${KAFKA_BROKERS}'`) keeps it; the live value is its
   value in the dumped environment, and the output lists the kept name instead of a
-  generated one. Generated names never take a name the schema files or `vars` use;
+  generated one. A generated name never takes one the schema files use; one that only `vars`
+  define is taken, so that a dump into an empty module fits the values of an earlier one;
 - a place that is an expression (`'${TOPIC_PREFIX}orders'`) must give the live value
   with the values of `vars` of this run; otherwise, or when its variable is not
   defined, the dump is refused with the object and the addresses (exit 2,

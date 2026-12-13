@@ -280,19 +280,15 @@ func droppedVars(previous, content string) []string {
 }
 
 // reserveNames marks as used, before any name is allocated, every variable the schema
-// files of the project name and every configured variable (when the source can list
-// them): a generated name never takes one an author chose for another place.
-func (e *Engine) reserveNames(p *Project, used map[string]bool) {
+// files of the project name: a generated name never takes one an author chose for another
+// place. A variable that only vars define is not reserved: it is the value given for an
+// earlier dump, and the name must come out the same.
+func reserveNames(p *Project, used map[string]bool) {
 	for _, m := range p.Modules {
 		for _, f := range m.Schema {
 			for _, ph := range envsub.Scan(string(f.Content)) {
 				used[ph.Name] = true
 			}
-		}
-	}
-	if vs, ok := e.opts.vars.(Vars); ok {
-		for n := range vs {
-			used[n] = true
 		}
 	}
 }

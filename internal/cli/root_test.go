@@ -25,6 +25,21 @@ func TestUnknownCommandIsError(t *testing.T) {
 	}
 }
 
+// TestUnknownSubcommandIsError: a command that only has subcommands refuses another one; a
+// script would take its help and exit 0 for a command this binary does not have.
+func TestUnknownSubcommandIsError(t *testing.T) {
+	for _, args := range [][]string{{"schema", "no-such"}, {"schema", "no-such", "--format", "json"}} {
+		if code, out, errOut := run(t, args...); code != cli.ExitCodeError || !strings.Contains(out+errOut, "no-such") {
+			t.Errorf("%v: exit code %d, stdout %q, stderr %q", args, code, out, errOut)
+		}
+	}
+	for _, args := range [][]string{{"schema"}, {"schema", "--help"}, {"schema", "dump", "--help"}} {
+		if code, out, _ := run(t, args...); code != cli.ExitCodeOK || !strings.Contains(out, "Usage:") {
+			t.Errorf("%v: exit code %d, stdout %q", args, code, out)
+		}
+	}
+}
+
 // TestWithOutput: the option sets the writers of the root command.
 func TestWithOutput(t *testing.T) {
 	var stdout, stderr bytes.Buffer

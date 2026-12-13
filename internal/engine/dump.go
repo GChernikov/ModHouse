@@ -171,7 +171,7 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 			return nil, err
 		}
 		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar, keeper: kp}
-		e.reserveNames(p, d.Portable.used)
+		reserveNames(p, d.Portable.used)
 	}
 
 	if err := e.dumpTables(ctx, m, f, keep, d, pv); err != nil {
