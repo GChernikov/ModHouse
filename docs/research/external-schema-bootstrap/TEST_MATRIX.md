@@ -46,12 +46,12 @@ profile of another database, a missing variable, an unknown subcommand. A wrong 
 | Boundary, base without the module, exclusion | `TestDumpBoundary`, `TestRefreshNewModule`, `TestDumpExclude` |
 | Boundary: edited, failed, rolled back, partly applied, a partial dump | `TestDumpBoundary`, `TestDumpBoundaryManaged`, `TestDumpWritePartialBoundary` |
 | Sources of dictionaries, placeholders | `TestPortableSourceNames`, `TestPortableKeepsBindings`, `TestPortableForeignDatabase`, `TestPortableSecondServer` (two servers with other rows) |
-| Writing of a dump, also killed between two renames and two writers at once | `TestDumpWriteReplaces`, `TestDumpWriteFailure`, `TestDumpWriteKilled`, `TestDumpWriteBusy` |
+| Writing of a dump, also killed between two renames and two writers at once | `TestWriteReplaces`, `TestWriteFailure`, `TestWriteKilled`, `TestWriteBusy` (`internal/publish`) |
 | Render and install: result, order, refusals | `TestSchemaOnly`, `TestSchemaOnlyOrder`, `TestSchemaOnlyRefused`, `TestSchemaOnlyNested` |
 | Install: not empty (also on one replica), incomplete, grants | `TestSchemaInstallNotEmpty`, `TestSchemaInstallIncomplete`, `TestSchemaInstallGrants` |
 | Replicas: one that does not answer, an object of one only | `TestReplicaDDL`, `TestProveSchemaReplicas`, `TestSchemaInstallReplicas` |
-| Initial data: types, duplicates, order | `TestInitialData`, `TestInitialDataReplacing`, `TestInitialDataTinyLog` |
-| Initial data: refusals, a changed artifact, a failed restore, other commands, grants | `TestInitialDataDumpRefused`, `TestInitialDataShards`, `TestInitialDataArtifact`, `TestInitialDataIncomplete`, `TestInitialDataOtherCommands`, `TestInitialDataGrants` |
+| Initial data: types, duplicates, order | `TestInitialData`, `TestInitialDataReplacing`, `TestInitialDataTinyLog`, `TestInitialDataReplicatedDatabase` |
+| Initial data: refusals, a changed artifact, a failed restore, other commands, grants | `TestInitialDataDumpRefused`, `TestInitialDataShards`, `TestDataProblems`, `TestInitialDataArtifact`, `TestInitialDataIncomplete`, `TestInitialDataOtherCommands`, `TestInitialDataGrants` |
 | A real external migrator (Goose v3.29.0, the released command) | `TestExternalMigrator`, `TestExternalMigratorRefused` |
 | The guide as written | `TestExternalMigratorGuide` |
 | Public schemas: a portable dump, then both ways equal the source | `TestCorpus`, step 10 |
