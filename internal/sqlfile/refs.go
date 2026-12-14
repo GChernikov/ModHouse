@@ -510,7 +510,7 @@ func (s *scanner) localSource(i int) {
 		switch strings.ToUpper(t.Text) {
 		case "DB":
 			db = argValue(v)
-		case "TABLE":
+		case kwTable:
 			table = argValue(v)
 		case "QUERY":
 			if v.Kind == String {

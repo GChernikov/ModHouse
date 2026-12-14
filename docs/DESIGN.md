@@ -788,6 +788,7 @@ internal/
                         order) and Consistency on two fs.FS with scratch databases
   project/              domain model: Project, Module, File, Migration, Lock, Effect
   loader/               fs.FS → project model
+  publish/              the generated files of a module → its directory, all or none
   graph/                topological sort, cycle detection
   rules/                built-in rules
   kind/                 the kinds of objects (table, view, mv, rmv, dict, other)
@@ -877,6 +878,7 @@ flowchart BT
   text["text: envsub, sqlfile"]
   project["project: project, graph"]
   loader["loader"]
+  publish["publish"]
   rules["rules"]
   driver["driver: chsql"]
   catalog["catalog: server, ddl"]
@@ -896,6 +898,7 @@ flowchart BT
   project --> kind
   loader --> text
   loader --> project
+  publish --> project
   rules --> text
   rules --> project
   catalog --> text
@@ -904,6 +907,7 @@ flowchart BT
   store --> driver
   scratch --> text
   engine --> loader
+  engine --> publish
   engine --> rules
   engine --> catalog
   engine --> store
@@ -925,12 +929,13 @@ flowchart BT
 | text | `envsub`, `sqlfile` (→ `envsub`) | kind | |
 | project | `project`, `graph` (→ `project`) | kind | |
 | loader | `loader` | text, project | |
+| publish | `publish` | project | |
 | rules | `rules` | kind, text, project — the model, not the files | |
 | driver | `chsql` (error codes, scanning a column into a set) | — | yes |
 | catalog | `server` (facts on connect, preflight), `ddl` (catalog, probes, canonical DDL) | kind, text, driver — no project: the model of the server is apart from the lock format | yes |
 | store | `state`, `runner` (→ `state`) | text, driver | yes |
 | scratch | `testenv` (it does not check `test_environment`; `config.ScratchDatabases` does) | text | yes |
-| engine | `engine` | kind, text, project, loader, rules, driver, catalog, store — git-agnostic, scratch databases given by the caller | yes |
+| engine | `engine` | kind, text, project, loader, publish, rules, driver, catalog, store — git-agnostic, scratch databases given by the caller | yes |
 | checks | `modtest`, `check` (→ `modtest`) | kind, text, project, driver, catalog, engine — never store: they work on a schema created by any migrator | yes |
 | config | `config` (modhouse.yaml → options) | kind, text, project, rules, engine, scratch | yes |
 | git | `gitref` | — | |

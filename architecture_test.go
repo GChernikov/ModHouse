@@ -67,6 +67,8 @@ var layers = []layer{
 	},
 	// The project read from an fs.FS.
 	{name: "loader", pkgs: []string{"internal/loader"}, imports: []string{"errors", "text", "project"}},
+	// The generated files of a module put on disk.
+	{name: "publish", pkgs: []string{"internal/publish"}, imports: []string{"errors", "project"}},
 	// The rules of lint: on the model, not on the files.
 	{name: "rules", pkgs: []string{"internal/rules"}, imports: []string{"kind", "text", "project"}},
 
@@ -90,7 +92,7 @@ var layers = []layer{
 	// own.
 	{
 		name: "engine", pkgs: []string{"internal/engine"},
-		imports: []string{"errors", "kind", "text", "project", "loader", "rules", "driver", "catalog", "store"},
+		imports: []string{"errors", "kind", "text", "project", "loader", "publish", "rules", "driver", "catalog", "store"},
 		db:      true,
 	},
 	// The checks of a database: they work on a schema created by any migrator, so never
