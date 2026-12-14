@@ -8,7 +8,9 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
@@ -40,10 +42,49 @@ func CurrentDatabase(ctx context.Context, c Conn) (string, error) {
 	return db, nil
 }
 
+// replacement is a name the server gives a table while it replaces another (the refresh of
+// a view, CREATE OR REPLACE TABLE): TemporaryReplaceTableName of ClickHouse.
+var replacement = regexp.MustCompile("^_tmp_replace_[A-Za-z0-9_]+_[A-Za-z0-9_]+$")
+
+const (
+	// replacementWait is how long a read of the catalog waits for the server to finish the
+	// replacement of a table.
+	replacementWait  = 5 * time.Second
+	replacementPause = 50 * time.Millisecond
+)
+
+// settled reads the catalog again, for at most replacementWait, while it has a table of a
+// replacement in progress, which is no object of the project and gone a moment later. One
+// that stays longer is returned as any other object: nothing is left out silently.
+func settled[T any](ctx context.Context, read func() (T, error), names func(T) []string) (T, error) {
+	for end := time.Now().Add(replacementWait); ; {
+		out, err := read()
+		if err != nil || !slices.ContainsFunc(names(out), replacement.MatchString) || time.Now().After(end) {
+			return out, err
+		}
+		select {
+		case <-ctx.Done():
+			return out, ctx.Err()
+		case <-time.After(replacementPause):
+		}
+	}
+}
+
 // Tables lists the objects of the current database, sorted by name. Temporary tables
 // and names starting with "." (the .inner tables of materialized views, whose names
-// depend on UUIDs) are skipped.
+// depend on UUIDs) are skipped; a replacement in progress is waited for (settled).
 func Tables(ctx context.Context, c Conn) ([]Table, error) {
+	return settled(ctx, func() ([]Table, error) { return readTables(ctx, c) }, func(ts []Table) []string {
+		out := make([]string, len(ts))
+		for i, t := range ts {
+			out[i] = t.Name
+		}
+
+		return out
+	})
+}
+
+func readTables(ctx context.Context, c Conn) ([]Table, error) {
 	rows, err := c.QueryContext(ctx, `SELECT name, engine, notEmpty(parameterized_view_parameters)
 FROM system.tables
 WHERE database = currentDatabase() AND NOT is_temporary AND NOT startsWith(name, '.')

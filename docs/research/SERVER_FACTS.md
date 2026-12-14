@@ -359,6 +359,11 @@ The `Insert` row of `query_log` has `views = ['p.mv1','p.mv2']` and
 `query_views_log` rows carry the `initial_query_id` of the insert into the buffer: the
 forwarding is visible through the views it fires.
 
+**Names of a refresh in `system.tables`** (seen on 26.3, 2026-12-14): while the refresh of a
+view with `TO` runs, its result is a table `.tmp.inner_id.<uuid>`; when it is done, the two
+tables are swapped, and one is listed as `_tmp_replace_<hash>_<random>` for a moment. It is no
+object of anyone: a read of the catalog waits for it to go, and lists one that stays.
+
 **`system.view_refreshes`** lists RMVs on every version (status `Scheduled` right after
 creation). A non-`EMPTY` RMV refreshes at creation on every version (`EVERY` and
 `AFTER`: 3 of 3 rows in the target after 3 s; `EMPTY`: 0, `last_success_time` NULL).
