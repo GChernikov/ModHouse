@@ -288,8 +288,8 @@ func printDump(w io.Writer, d *engine.Dump, dir string) {
 	}
 }
 
-// printPortable prints what a portable dump wrote as variables and found the environment
-// needs (schema dump --portable).
+// printPortable prints what a dump wrote as variables and found the environment
+// needs (schema dump).
 func printPortable(w io.Writer, p *engine.PortableDump) {
 	if len(p.Variables) > 0 {
 		fprintf(w, "variables (vars of modhouse.yaml):\n")

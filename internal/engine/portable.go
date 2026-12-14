@@ -8,12 +8,13 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // codeDumpRefused is the code of the errors that stop a dump before it writes anything.
 const codeDumpRefused = "dump_refused"
 
-// PortableDump is what a portable dump (Portable) wrote and found (docs/spec/CLI.md,
+// PortableDump is what a dump of a live database wrote and found (docs/spec/CLI.md,
 // "schema dump"): the variables it wrote at the places that name the environment, the
 // dependencies of the environment the objects name, and the objects whose engine or
 // source it does not know.
@@ -33,9 +34,50 @@ type PortableDump struct {
 	dbVar   string   // the database variable, which the dump writes itself
 	hidden  []string // objects whose file would still hold '[HIDDEN]'
 	dbNamed []string // objects that name the database without a database variable
+	foreign []string // objects whose text names the database of another server (ForeignDatabaseError)
 }
 
-// KeptValue is a value of the source that a portable dump left in an object.
+// liveObject is an object as the server shows it: the file and the lock entry the dump
+// makes of it without variables of its own, and its canonical DDL.
+type liveObject struct {
+	dumped, entry, canonical string
+	// foreignDB and foreignText tell where the object names a database of another server
+	// that has the name of the dumped one: as the DB of its source, in a text with no place
+	// for a variable.
+	foreignDB, foreignText bool
+}
+
+// keepForeign writes the DB of a source on another server back into the file and the
+// entry, where the transforms and the canonical form took it for the dumped database. A
+// HOST that is this server by another name has the loading dependency the server tells.
+func (l *liveObject) keepForeign(o *ddl.Object, db string) error {
+	for _, call := range sqlfile.RemoteCalls(o.Create) {
+		l.foreignText = l.foreignText || sqlfile.NamesDatabase(call, db)
+	}
+	src := sqlfile.RemoteSourceOf(o.Create)
+	if src == nil || slices.Contains(o.Loading, src.Table) || src.Query != "" && len(o.Loading) > 0 {
+		return nil
+	}
+	l.foreignText = l.foreignText || sqlfile.NamesDatabase(src.Query, db)
+	l.foreignDB = src.DB == db
+	if !l.foreignDB {
+		return nil
+	}
+	for _, text := range []*string{&l.dumped, &l.entry} {
+		bound, err := ddl.Bind(*text, map[string]string{foreignPlace: sqlfile.QuoteString(db)}, false)
+		if err != nil {
+			return err
+		}
+		*text = bound
+	}
+
+	return nil
+}
+
+// foreignPlace is the address of the database of a dictionary source.
+const foreignPlace = "source.db"
+
+// KeptValue is a value of the source that a dump left in an object.
 type KeptValue struct {
 	Object string `json:"object"`
 	Place  string `json:"place"`
@@ -62,7 +104,7 @@ func (e *ExcludedRefError) Error() string {
 // Code is the code of the error (errcode).
 func (*ExcludedRefError) Code() string { return codeDumpRefused }
 
-// DatabaseNamedError is returned by a portable dump without dump.database_var when the
+// DatabaseNamedError is returned by Dump without dump.database_var when the
 // files of objects would name the dumped database in string literals or calls (a
 // dictionary DB or QUERY, dictGet('db.d'), db.pv(...)): installed elsewhere they would
 // read the source database. Nothing is written.
@@ -72,7 +114,7 @@ type DatabaseNamedError struct {
 }
 
 func (e *DatabaseNamedError) Error() string {
-	return "these objects name the database " + e.DB + " where a portable dump writes the database variable " +
+	return "these objects name the database " + e.DB + " where the dump writes the database variable " +
 		"(string literals, calls of parameterised views): " + strings.Join(e.Objects, ", ") + "; set " +
 		"dump.database_var in modhouse.yaml (e.g. CH_DB, with vars: CH_DB: \"${CLICKHOUSE_DB}\")"
 }
@@ -80,7 +122,25 @@ func (e *DatabaseNamedError) Error() string {
 // Code is the code of the error (errcode).
 func (*DatabaseNamedError) Code() string { return codeDumpRefused }
 
-// HiddenValueError is returned by a portable dump (Portable) when the file of an object
+// ForeignDatabaseError is returned by Dump when the query of a dictionary on
+// another server, or a call of remote(), names a database with the name of the dumped one:
+// no variable may stand there, and the database variable would read another database of
+// that server. Nothing is written.
+type ForeignDatabaseError struct {
+	DB      string
+	Objects []string
+}
+
+func (e *ForeignDatabaseError) Error() string {
+	return "these objects name a database " + e.DB + " of another server in a query or a call of remote(), where " +
+		"the dump cannot tell it from the dumped one: " + strings.Join(e.Objects, ", ") + "; read it through a " +
+		"dictionary with DB and TABLE in its source, or, when the address is this server, without the address"
+}
+
+// Code is the code of the error (errcode).
+func (*ForeignDatabaseError) Code() string { return codeDumpRefused }
+
+// HiddenValueError is returned by Dump when the file of an object
 // would hold a value the server hides at no place the dump makes a variable (an argument
 // of a parameterised view, 26.11+): installed, it would store '[HIDDEN]'. Nothing is
 // written.
@@ -97,7 +157,7 @@ func (e *HiddenValueError) Error() string {
 // Code is the code of the error (errcode).
 func (*HiddenValueError) Code() string { return codeDumpRefused }
 
-// Variable is a placeholder a portable dump wrote at a place of an object: Value is what
+// Variable is a placeholder a dump wrote at a place of an object: Value is what
 // the dumped database has there; Required, the server hides it and an operator gives it.
 type Variable struct {
 	Name     string `json:"name"`
@@ -107,7 +167,7 @@ type Variable struct {
 	Required bool   `json:"required,omitempty"`
 }
 
-// Unclassified is an object whose engine or dictionary source a portable dump does not
+// Unclassified is an object whose engine or dictionary source a dump does not
 // know: it may name the environment in places the dump left as they are.
 type Unclassified struct {
 	Object string `json:"object"`
@@ -115,10 +175,15 @@ type Unclassified struct {
 }
 
 // take writes the places of the object t that name the environment (ddl.PortableOf) as
-// variables into its file content and its lock entry, and records them.
-func (p *PortableDump) take(t ddl.Table, content, entry string,
-) (string, string, error) {
-	found := ddl.PortableOf(t.Name, t.Engine, content, p.dbVar)
+// variables into its file content and its lock entry, and records them; so does the
+// database of a source on another server.
+func (p *PortableDump) take(t ddl.Table, live liveObject) (string, string, error) {
+	found := ddl.PortableOf(t.Name, t.Engine, live.dumped, p.dbVar)
+	if live.foreignDB {
+		found.Places = append(found.Places, ddl.PortablePlace{
+			Address: foreignPlace, Role: sqlfile.PlaceRole(t.Engine, foreignPlace).Name, Value: p.keeper.k.DB,
+		})
+	}
 	bound := make(map[string]string, len(found.Places))
 	for _, pl := range found.Places {
 		name := p.name(t.Name, pl.Role)
@@ -134,14 +199,14 @@ func (p *PortableDump) take(t ddl.Table, content, entry string,
 	if found.Unclassified {
 		p.Unclassified = append(p.Unclassified, Unclassified{Object: t.Name, Engine: t.Engine})
 	}
-	content, err := ddl.Bind(content, bound, false)
+	content, err := ddl.Bind(live.dumped, bound, false)
 	if err != nil {
 		return "", "", err
 	}
 	if hiddenLiteral(content) {
 		p.hidden = append(p.hidden, t.Name)
 	}
-	entry, err = ddl.Bind(entry, bound, true)
+	entry, err := ddl.Bind(live.entry, bound, true)
 	if err != nil {
 		return "", "", err
 	}
@@ -150,16 +215,12 @@ func (p *PortableDump) take(t ddl.Table, content, entry string,
 }
 
 // sourceNames records for review where the final file of object still names the dumped
-// database in a text the dump does not interpret, and (remote) the database of another
-// server that has its name and so became the database variable.
-func (p *PortableDump) sourceNames(object, content, db string, remote bool) {
+// database in a text the dump does not interpret.
+func (p *PortableDump) sourceNames(object, content, db string) {
 	for _, text := range ddl.DatabaseTexts(content, db) {
 		if !slices.ContainsFunc(p.Kept, func(k KeptValue) bool { return k.Object == object && k.Value == text }) {
 			p.Kept = append(p.Kept, KeptValue{Object: object, Place: "text", Value: text})
 		}
-	}
-	if remote && p.dbVar != "" {
-		p.Kept = append(p.Kept, KeptValue{Object: object, Place: "source.db", Value: "${" + p.dbVar + "}"})
 	}
 }
 
@@ -171,6 +232,9 @@ func (p *PortableDump) refused(db string) error {
 	}
 	if len(p.hidden) > 0 {
 		return &HiddenValueError{Objects: p.hidden}
+	}
+	if len(p.foreign) > 0 {
+		return &ForeignDatabaseError{DB: db, Objects: p.foreign}
 	}
 	if len(p.dbNamed) > 0 {
 		return &DatabaseNamedError{DB: db, Objects: p.dbNamed}

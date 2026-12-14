@@ -33,13 +33,30 @@ func TestScanRefsRemoteSource(t *testing.T) {
 			t.Errorf("%s:\n got %v\nwant %v", sql, got, want)
 		}
 	}
-	for source, want := range map[string]string{
-		"HOST 'ch-a' DB 'ref' TABLE 'c'": "ref", "DB 'ref' TABLE 'c'": "", "HOST '::1' DB 'ref' TABLE 'c'": "",
-		"HOST 'ch-a' TABLE 'c'": "",
+	for source, want := range map[string]*RemoteSource{
+		"HOST 'ch-a' DB 'ref' TABLE 'c'": {DB: "ref", Table: "c"}, "DB 'ref' TABLE 'c'": nil,
+		"HOST '::1' DB 'ref' TABLE 'c'": nil, "HOST 'ch-a' QUERY 'SELECT 1'": {Query: "SELECT 1"},
 	} {
 		sql := "CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(" + source + ")) LAYOUT(FLAT())"
-		if got := RemoteDatabase(sql); got != want {
-			t.Errorf("%s: the database of another server is %q, want %q", source, got, want)
+		if got := RemoteSourceOf(sql); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: the source of another server is %+v, want %+v", source, got, want)
+		}
+	}
+}
+
+func TestRemoteCalls(t *testing.T) {
+	sql := "SELECT n FROM remote('ch-a:9000', 'db', 't') JOIN remote('localhost:9000', 'db', 't') " +
+		"JOIN remoteSecure('ch-b', db.t) JOIN cluster('c', db.t) JOIN remote('${HOST}', 'db', 't') WHERE remote = 1"
+	want := []string{"remote('ch-a:9000', 'db', 't')", "remoteSecure('ch-b', db.t)"}
+	if got := RemoteCalls(sql); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	for text, want := range map[string]bool{
+		"remote('a', 'db', 't')": true, "remoteSecure('a', db.t)": true, "SELECT n FROM `db.t`": true,
+		"SELECT db FROM other.db": false, "remote('db-a', 'other', 't')": false,
+	} {
+		if got := NamesDatabase(text, "db"); got != want {
+			t.Errorf("%s names the database: %v, want %v", text, got, want)
 		}
 	}
 }

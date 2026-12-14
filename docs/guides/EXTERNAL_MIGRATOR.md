@@ -52,7 +52,7 @@ dump:
   database_var: CH_DB
   exclude: [schema_migrations]
 YAML
-CLICKHOUSE_DB="$SOURCE_DB" modhouse --dsn "$SOURCE_DSN" schema dump --module shop --portable
+CLICKHOUSE_DB="$SOURCE_DB" modhouse --dsn "$SOURCE_DSN" schema dump --module shop
 ```
 
 Commit `modules/shop` with the number of the newest migration it includes: here 2. That

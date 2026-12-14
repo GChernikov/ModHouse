@@ -79,7 +79,7 @@ where the DDL requires it, including the dictionary source.
 
 <!-- e2e -->
 ```bash
-modhouse schema dump --module shop --portable
+modhouse schema dump --module shop
 ```
 
 ModHouse reads the source catalog and writes:
@@ -108,7 +108,8 @@ The dump report lists `DICT_COUNTRIES_SOURCE_PASSWORD` as required: the server h
 its value. `CH_DB` is the database variable already configured in the project.
 The SQL files retain placeholders; the lock records canonical DDL and dependencies.
 
-The dump also reports discovered infrastructure dependencies and unclassified objects.
+A second dump keeps the variables you renamed or wrote in these files. The dump also
+reports discovered infrastructure dependencies and unclassified objects.
 For machine-readable output, use `--format json` and read the `portable` field.
 It does not automatically edit `modhouse.yaml`.
 
@@ -142,7 +143,7 @@ required secrets and URLs from the target environment. Review the SQL for values
 that were not automatically parameterized before sharing or committing it.
 
 !!! warning "Isolate external systems"
-    A portable dump may retain Kafka topics, consumer group names, users and values
+    A dump may retain Kafka topics, consumer group names, users and values
     inside arbitrary SQL expressions. Installing objects can start consumers or
     refreshable views. Review all endpoints, credentials, topics, groups and other
     external inputs before deploying to a test environment. Do not connect it to
@@ -194,7 +195,7 @@ Keep the generated project only if you need it.
 |---|---|
 | Hidden credentials and supported URLs become required variables | Supply target secrets and URLs securely |
 | Supported service addresses become variables; the report includes source values | Override addresses for the target |
-| Local database references can use the configured database variable | Configure `dump.database_var` and its value |
+| References to the dumped database use the configured database variable; the database of a dictionary on another server gets its own | Configure `dump.database_var` and its value; give the other server the name of its database |
 | Named infrastructure dependencies are reported | Provide compatible clusters, storage policies, named collections and other prerequisites |
 | Unknown engines or dictionary sources are listed for review | Inspect them and all remaining environment-specific values |
 
@@ -202,7 +203,7 @@ For example, a Kafka broker address in a supported `Kafka` engine setting is
 parameterized, but its topic and consumer group are not automatically changed.
 A dump is not a guarantee that all secrets or environment-specific values have
 been removed. If a hidden value cannot be represented at a supported position,
-the portable dump refuses rather than writing an unusable definition.
+the dump refuses rather than writing an unusable definition.
 
 The workflow copies object definitions to a compatible environment; it does not
 copy data, users, grants, stream offsets or server configuration, convert arbitrary

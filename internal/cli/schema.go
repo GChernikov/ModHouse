@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -26,16 +27,20 @@ func (a *app) dumpCommand() *cobra.Command {
 		Use:   "dump --module M",
 		Short: "Write schema/ and schema.lock of a module from a live database",
 		Args:  cobra.NoArgs,
+		PreRunE: func(*cobra.Command, []string) error {
+			if !portable {
+				return fmt.Errorf("%w: --portable=false: every dump writes the values of the environment as variables",
+					errUsage)
+			}
+
+			return nil
+		},
 		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			c, err := a.config()
 			if err != nil {
 				return err
 			}
-			opts := []engine.RunOption{engine.Objects(objects...)}
-			if portable {
-				opts = append(opts, engine.Portable())
-			}
-			d, err := eng.Dump(cmd.Context(), module, opts...)
+			d, err := eng.Dump(cmd.Context(), module, engine.Objects(objects...))
 			if err != nil {
 				return err
 			}
@@ -54,8 +59,7 @@ func (a *app) dumpCommand() *cobra.Command {
 		"other files are kept and schema.lock is merged")
 	f.StringVar(&out, "out", "", "schema directory to write (default: schema/ of the module); "+
 		"schema.lock is written next to it")
-	f.BoolVar(&portable, "portable", false, "write the addresses and the hidden secrets as variables, "+
-		"and list the variables, the dependencies of the environment and what to check by hand")
+	f.BoolVar(&portable, "portable", true, "what every dump does; kept for scripts that give it")
 	_ = cmd.MarkFlagRequired("module")
 
 	return cmd

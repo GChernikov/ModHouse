@@ -47,7 +47,7 @@ and [placeholder limitations](spec/SCHEMA_REFRESH.md#files-from-the-history).
 ### Portable export from a live database
 
 The migration history is not required to copy an existing schema.
-`modhouse schema dump --module shop --portable` exports SQL and the installation
+`modhouse schema dump --module shop` exports SQL and the installation
 lock, parameterizes supported addresses, credentials and URLs, and reports the
 values and infrastructure the target environment needs. Review the dump, supply
 the target configuration and use `install` to create a new database's objects.
@@ -97,7 +97,7 @@ and an opt-in lock.
 | Workflow | clickhouse-migrations | ModHouse |
 |---|---|---|
 | Current schema | Dump a live database with `dump` | Derive per-object SQL with `schema refresh`, or export a live schema with `schema dump` |
-| Environment values | `migrate` and `down` substitute variables; `dump` does not reconstruct placeholders | Supported placeholders survive refresh; `schema dump --portable` parameterizes supported values in a live schema |
+| Environment values | `migrate` and `down` substitute variables; `dump` does not reconstruct placeholders | Supported placeholders survive refresh; `schema dump` parameterizes supported values in a live schema |
 | Fresh installation | Apply dumped SQL and record a baseline separately | `install` deploys schema and records migration history |
 | Validation | `dump --check` compares the live dump with a file | `check` compares fresh and upgraded schemas and runs tests |
 

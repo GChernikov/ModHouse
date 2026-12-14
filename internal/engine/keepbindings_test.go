@@ -18,14 +18,18 @@ func TestWholeVariable(t *testing.T) {
 
 func TestExcludeObjects(t *testing.T) {
 	keep := map[string]bool{"schema_migrations": true, "orders": true, "orders_tmp": false}
-	if err := excludeObjects(keep, []string{"schema_migrations", "*_tmp"}); err != nil {
+	excluded, err := excludeObjects(keep, []string{"schema_migrations", "schema_*", "*_tmp"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(excluded, []string{"schema_migrations"}) {
+		t.Errorf("excluded %v: an object the dump did not take is not excluded", excluded)
 	}
 	want := map[string]bool{"schema_migrations": false, "orders": true, "orders_tmp": false}
 	if !reflect.DeepEqual(keep, want) {
 		t.Errorf("got %v, want %v", keep, want)
 	}
-	if err := excludeObjects(keep, []string{"["}); err == nil {
+	if _, err := excludeObjects(keep, []string{"["}); err == nil {
 		t.Error("a bad pattern is no error")
 	}
 }

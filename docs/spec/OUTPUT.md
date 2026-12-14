@@ -109,7 +109,7 @@ not pass, so its code names the cause as for any command.
 | `target_refused` | 1 | `install --to` cannot reach the target: a fresh database, a selected module not installed, the module of the target past it |
 | `graph_invalid` | 2 | the object graph cannot order a fresh install |
 | `refresh_refused` | 2 | `schema refresh` cannot write the schema the history gives, or the base ref is no base for HEAD |
-| `dump_refused` | 2 | `schema dump` would write files that claim or name what they must not: a migration boundary nothing proves, a reference to an excluded object; with `--portable`, a hidden value at no place it can make a variable, the dumped database, placeholders that do not give the live objects; nothing was written |
+| `dump_refused` | 2 | `schema dump` would write files that claim or name what they must not: a migration boundary nothing proves, an excluded object of a module with migrations, a reference to an excluded object, a hidden value at no place it can make a variable, the dumped database, a database of another server in a query, placeholders that do not give the live objects; nothing was written |
 | `artifact_refused` | 2 | `schema render` or `schema install`: the files and the values of the environment do not give the whole schema; nothing was changed |
 | `target_not_empty` | 2 | `schema install`: the database has objects (detached ones and the state tables too); nothing was changed |
 | `lint_failed` | 2 | the verdict of `lint` |

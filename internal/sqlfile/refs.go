@@ -529,34 +529,86 @@ func (s *scanner) localSource(i int) {
 func remoteSource(toks []Token, i int) bool {
 	for _, f := range sourceFields(toks, i) {
 		if strings.EqualFold(toks[f[0]].Value, "HOST") {
-			switch host := strings.ToLower(argValue(toks[f[1]])); host {
-			case "", "localhost", "127.0.0.1", "::1":
-				return false
-			default:
-				return !strings.Contains(host, "${") // unknown before the variable has its value
-			}
+			return remoteHost(argValue(toks[f[1]]))
 		}
 	}
 
 	return false
 }
 
-// RemoteDatabase returns the DB of the CLICKHOUSE source of a dictionary that reads
-// another server (a HOST that is not a loopback), "" for any other DDL.
-func RemoteDatabase(ddl string) string {
+// remoteHost reports whether an address, with or without a port, is known and is no loopback.
+func remoteHost(address string) bool {
+	host := strings.ToLower(address)
+	if strings.Count(host, ":") == 1 {
+		host, _, _ = strings.Cut(host, ":")
+	}
+	switch host {
+	case "", "localhost", "127.0.0.1", "::1":
+		return false
+	default:
+		return !strings.Contains(host, "${") // unknown before the variable has its value
+	}
+}
+
+// RemoteSource is the CLICKHOUSE source of a dictionary whose HOST is no loopback. It may
+// still be this server by another name: only the server tells.
+type RemoteSource struct{ DB, Table, Query string }
+
+// RemoteSourceOf returns the RemoteSource of a dictionary, nil for any other DDL.
+func RemoteSourceOf(ddl string) *RemoteSource {
 	toks := LexCode(ddl)
 	for i := 0; i+1 < len(toks); i++ {
 		if !toks[i].Is("CLICKHOUSE") || !toks[i+1].Is("(") || !remoteSource(toks, i+1) {
 			continue
 		}
+		out := &RemoteSource{}
 		for _, f := range sourceFields(toks, i+1) {
-			if strings.EqualFold(toks[f[0]].Value, "DB") {
-				return argValue(toks[f[1]])
+			v := argValue(toks[f[1]])
+			switch strings.ToUpper(toks[f[0]].Value) {
+			case "DB":
+				out.DB = v
+			case "TABLE":
+				out.Table = v
+			case "QUERY":
+				out.Query = v
+			}
+		}
+
+		return out
+	}
+
+	return nil
+}
+
+// RemoteCalls returns the calls of the table functions remote and remoteSecure in ddl
+// whose address is no loopback.
+func RemoteCalls(ddl string) []string {
+	toks := LexCode(ddl)
+	var out []string
+	for i := 0; i+2 < len(toks); i++ {
+		remote := (toks[i].Is("remote") || toks[i].Is("remoteSecure")) && toks[i+1].Is("(")
+		if remote && remoteHost(argValue(toks[i+2])) {
+			if end := closingParen(toks, i+1); end < len(toks) {
+				out = append(out, ddl[toks[i].Off:toks[end].End])
 			}
 		}
 	}
 
-	return ""
+	return out
+}
+
+// NamesDatabase reports whether sql names the database db: before a dot, or as a whole
+// string literal.
+func NamesDatabase(sql, db string) bool {
+	toks := Lex(sql)
+	for i, t := range toks {
+		if t.IsQuoted() && Unquote(t.Text) == db || t.IsName() &&
+			(t.Value == db && i+1 < len(toks) && toks[i+1].Is(".") || strings.HasPrefix(t.Value, db+".")) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // query scans the QUERY of a dictionary source; its references and refusals are

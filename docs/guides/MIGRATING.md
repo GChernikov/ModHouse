@@ -50,16 +50,18 @@ modhouse schema dump --module reports                            # prefix report
 - Dump before the module has migrations of its own. A database that another tool made does
   not show which migration files its schema includes, so a dump of a module with
   migrations is refused unless `adopt.previous` (below) tells which are applied.
-- ClickHouse hides passwords: `schema dump` writes `PASSWORD '[HIDDEN]'` and lists the line;
-  write the placeholder there (`lint` refuses `'[HIDDEN]'`). Values of variables
-  (broker lists, topic prefixes) are written as they are on the server: put the
-  placeholders into the files once, then `schema refresh` keeps them. Commit `schema/`
+- `schema dump` writes the passwords the server hides and the addresses of services as
+  variables and lists them for `vars`; other values (topics, prefixes) are written as they
+  are on the server. Rename the variables or add your own once: the next dump and
+  `schema refresh` keep them by their place. Where the migrations of the previous tool
+  write a literal, keep the literal: a refresh that replays them refuses a placeholder they
+  do not write. Commit `schema/`
   and use that commit as the base of the next refreshes (`base_ref`): a refresh from an
   older base replays the migrations of the previous tool, writes the objects from them,
   and refuses a placeholder of `schema/` they write otherwise.
 - To copy the schema to another environment without taking the source database over,
   follow [Portable schema export](PORTABLE_SCHEMA.md). It uses
-  `schema dump --portable`, target-specific variables and `install`; no adoption
+  `schema dump`, target-specific variables and `install`; no adoption
   of the source is required.
 - Objects of other modules (their `schema/`), ModHouse's state tables and `.inner*`
   tables are skipped. Tables of the old migrator are not: name them in `dump.exclude`.

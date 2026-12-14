@@ -280,7 +280,7 @@ func execMigrations(t *testing.T, db *sql.DB, migrations fstest.MapFS) {
 //     migrations (a random cut in the nightly run) upgraded by the rest equals a fresh
 //     install;
 //  9. lint of the module;
-//  10. the catalog alone (corpusSchemaOnly): a portable dump of A, without migrations, gives
+//  10. the catalog alone (corpusSchemaOnly): the dump of A, without migrations, gives
 //     the objects of A by schema render and by schema install.
 //
 // Before the schemas, on every topology, the fixtures of step 7 are checked to leave the
@@ -302,7 +302,7 @@ func TestCorpus(t *testing.T) {
 	}
 }
 
-// corpusSchemaOnly compares a with databases made of its portable dump d, in fsys: by the
+// corpusSchemaOnly compares a with databases made of its dump d, in fsys: by the
 // rendered file in one session, and by schema install in parallel.
 func corpusSchemaOnly(t *testing.T, env chtest.Env, a *sql.DB, fsys fstest.MapFS, d *engine.Dump) {
 	t.Helper()
@@ -378,11 +378,11 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	if err != nil {
 		t.Fatalf("dump: %v", err)
 	}
-	portable, err := install(t, a, noMigrations).Dump(ctx, "c", engine.Portable())
+	portable, err := install(t, a, noMigrations).Dump(ctx, "c")
 	if err != nil {
-		t.Fatalf("portable dump: %v", err)
+		t.Fatalf("the second dump: %v", err)
 	}
-	restorePasswords(dumped)
+	asMigrations(dumped)
 	head := withDump(migrations, dumped)
 	timed("2 (dump)")
 

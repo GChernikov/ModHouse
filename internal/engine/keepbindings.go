@@ -8,16 +8,17 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// A portable dump of an object that already has a schema file keeps the placeholders of
+// A dump of an object that already has a schema file keeps the placeholders of
 // that file (docs/spec/CLI.md, "Portable dump", "Previous files"), by the address of
 // their place (sqlfile.DefinitionPlaces). Nothing is inferred from values: a literal is
 // never taken for the author's intent, and what the kept placeholders claim is checked
 // against the live objects (keeper).
 
-// BindingConflictError is returned by a portable dump when the placeholders of the
+// BindingConflictError is returned by Dump when the placeholders of the
 // previous schema files do not give the live objects, or name a place the server no
 // longer shows. Nothing is written.
 type BindingConflictError struct {
@@ -45,7 +46,7 @@ func (e *BindingConflictError) Error() string {
 // Code is the code of the error (errcode).
 func (*BindingConflictError) Code() string { return codeDumpRefused }
 
-// keeper keeps the placeholders of the previous files through one portable dump.
+// keeper keeps the placeholders of the previous files through one dump.
 type keeper struct {
 	// e has the database variable set to the dumped database.
 	e *Engine
@@ -101,10 +102,10 @@ func wholeVariable(text string) (string, bool) {
 
 // keep returns content and entry, the file and the lock entry the catalog gives for an
 // object, with the placeholders of its previous file put back, and those by address; ok
-// is false when it recorded a conflict. dumped is content before the dump made
-// variables, live the canonical DDL. A setting or TTL whose place is gone loses its
+// is false when it recorded a conflict. live is the object before the dump made variables.
+// A setting or TTL whose place is gone loses its
 // placeholder (RESET SETTING, REMOVE TTL); another place gone is a conflict.
-func (kp *keeper) keep(ctx context.Context, name string, sf *File, dumped, content, entry, live string,
+func (kp *keeper) keep(ctx context.Context, name string, sf *File, live liveObject, content, entry string,
 ) (string, string, map[string]string, bool) {
 	refuse := func(reason string, addresses ...string) (string, string, map[string]string, bool) {
 		kp.conflicts = append(kp.conflicts, BindingConflict{Object: name, Addresses: addresses, Reason: reason})
@@ -132,6 +133,11 @@ func (kp *keeper) keep(ctx context.Context, name string, sf *File, dumped, conte
 	if len(bound) == 0 {
 		return content, entry, nil, true
 	}
+	if dbVar := kp.e.opts.dump.DatabaseVar; live.foreignDB && slices.ContainsFunc(envsub.Scan(bound[foreignPlace]),
+		func(ph envsub.Placeholder) bool { return ph.Name == dbVar }) {
+		return refuse("${"+dbVar+"} is the database of this server, and the source reads another one: write its "+
+			"database, or a variable of its own", foreignPlace)
+	}
 	file, berr := ddl.Bind(content, bound, false)
 	if berr != nil {
 		return refuse(berr.Error(), berr.Address)
@@ -140,7 +146,7 @@ func (kp *keeper) keep(ctx context.Context, name string, sf *File, dumped, conte
 	if berr != nil {
 		return refuse(berr.Error(), berr.Address)
 	}
-	expressions := kp.observe(name, placeTexts(dumped), bound)
+	expressions := kp.observe(name, placeTexts(live.dumped), bound)
 	if why, failing := kp.reproduced(ctx, live, expressions); why != "" {
 		return refuse(why, failing...)
 	}
@@ -153,7 +159,8 @@ func (kp *keeper) keep(ctx context.Context, name string, sf *File, dumped, conte
 // expression needs the values of vars to be checked.
 func (kp *keeper) observe(object string, live, bound map[string]string) map[string]string {
 	expressions := make(map[string]string)
-	for a, text := range bound {
+	for _, a := range slices.Sorted(maps.Keys(bound)) {
+		text := bound[a]
 		o := observation{object: object, address: a}
 		name, ok := wholeVariable(text)
 		if !ok {
@@ -179,16 +186,46 @@ func (kp *keeper) observe(object string, live, bound map[string]string) map[stri
 	return expressions
 }
 
+// observeOthers records the live values of the variables of the dumped objects where the
+// files of the project that this dump does not write name them alone: objects of other
+// modules, those a partial dump leaves. Their expressions are not checked.
+func (kp *keeper) observeOthers(p *Project, g *ddl.Graph, dumped map[string]project.LockObject) {
+	shared := make(map[string]bool)
+	for _, names := range []map[string][]observation{kp.seen, kp.used} {
+		for name := range names {
+			shared[name] = name != kp.e.opts.dump.DatabaseVar
+		}
+	}
+	for _, m := range p.Modules {
+		files := schemaObjects(m)
+		for _, object := range slices.Sorted(maps.Keys(files)) {
+			o := g.Objects[object]
+			if _, ok := dumped[object]; ok || o == nil {
+				continue
+			}
+			live := placeTexts(ddl.LockDDL(o.Create))
+			bound := placeTexts(string(files[object].Content))
+			maps.DeleteFunc(bound, func(a, text string) bool {
+				name, whole := wholeVariable(text)
+				_, shown := live[a]
+
+				return !whole || !shown || !shared[name]
+			})
+			kp.observe(object, live, bound)
+		}
+	}
+}
+
 // reproduced checks that the live object has the values the expressions give with the
 // values of this run; otherwise it returns why not and the addresses that fail.
-func (kp *keeper) reproduced(ctx context.Context, live string, expressions map[string]string) (string, []string) {
+func (kp *keeper) reproduced(ctx context.Context, live liveObject, expressions map[string]string) (string, []string) {
 	if len(expressions) == 0 {
 		return "", nil
 	}
 	check := func(bound map[string]string) string {
 		// The entry with the live value at every other place: the variables the dump made
 		// for those need no value.
-		entry, berr := ddl.Bind(ddl.LockDDL(live), bound, true)
+		entry, berr := ddl.Bind(live.entry, bound, true)
 		if berr != nil {
 			return berr.Error()
 		}
@@ -196,7 +233,7 @@ func (kp *keeper) reproduced(ctx context.Context, live string, expressions map[s
 		if err != nil {
 			return "cannot be compared: " + err.Error()
 		}
-		same, err := kp.k.Same(ctx, want, live)
+		same, err := kp.k.Same(ctx, want, live.canonical)
 		switch {
 		case err != nil:
 			return "cannot be compared: " + kp.e.redact.Wrap(err).Error()
@@ -244,6 +281,7 @@ func (kp *keeper) finish() error {
 	if len(kp.conflicts) == 0 {
 		return nil
 	}
+	slices.SortStableFunc(kp.conflicts, func(a, b BindingConflict) int { return strings.Compare(a.Object, b.Object) })
 
 	return &BindingConflictError{Conflicts: kp.conflicts}
 }

@@ -24,8 +24,8 @@ type Dump struct {
 	Lock   *SchemaLock `json:"-"`
 	// Partial is set when Objects limited the dump; Write then keeps other files.
 	Partial bool `json:"partial"`
-	// Portable is what a portable dump (Portable) wrote as variables and found the
-	// environment needs; nil for another dump.
+	// Portable is what a dump wrote as variables and found the environment needs; nil for
+	// schema refresh, whose variables are those of the history.
 	Portable *PortableDump `json:"portable,omitempty"`
 }
 
@@ -45,8 +45,10 @@ type DumpFile struct {
 // skipping state tables and .inner tables; Objects narrows them further. An object
 // keeps the schema file it has in the module (any folder); a new one goes to the root
 // of schema/ (docs/DESIGN.md, "Naming and files"). A live database has no history: the
-// files are the server's DDL by the built-in transforms, with no placeholder but the
-// database variable.
+// files are the server's DDL by the built-in transforms, with the places that name the
+// environment as variables (PortableDump) and the placeholders of the previous files kept.
+// Nothing else may change the database meanwhile: the catalog and the journal are read
+// one after the other.
 func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*Dump, error) {
 	p, err := e.Load()
 	if err != nil {
@@ -165,7 +167,7 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 			Objects: map[string]project.LockObject{},
 		},
 	}
-	if ro.portable && pv == nil {
+	if pv == nil {
 		kp, err := e.newKeeper(ctx, f.k)
 		if err != nil {
 			return nil, err
@@ -181,8 +183,7 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 		if err := checkExcludedRefs(d, e.opts.dump.Exclude); err != nil {
 			return nil, err
 		}
-	}
-	if d.Portable != nil {
+		d.Portable.keeper.observeOthers(p, f.graph, d.Lock.Objects)
 		if err := d.Portable.refused(f.k.DB); err != nil {
 			return nil, err
 		}
@@ -192,10 +193,16 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 }
 
 // catalogDump leaves the excluded objects (dump.exclude) out of keep and returns the
-// boundary of the lock of a dump that reads the catalog of the server alone.
+// boundary of the lock of a dump that reads the catalog of the server alone. A module with
+// migrations excludes nothing: an install would record the one that creates the object.
 func (e *Engine) catalogDump(ctx context.Context, m *Module, keep map[string]bool, partial bool) (int64, error) {
-	if err := excludeObjects(keep, e.opts.dump.Exclude); err != nil {
+	excluded, err := excludeObjects(keep, e.opts.dump.Exclude)
+	if err != nil {
 		return 0, err
+	}
+	if len(excluded) > 0 && m.LastMigration() > 0 {
+		return 0, &BoundaryError{Module: m.Name, Reason: "dump.exclude leaves out " + strings.Join(excluded, ", ") +
+			", which one of them may have created"}
 	}
 
 	return e.dumpBoundary(ctx, m, partial)
@@ -283,9 +290,8 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 }
 
 // liveDumpFile is the file and lock entry of object t without history: the server's DDL
-// by the transforms; in a portable dump with the portable places as variables and the
-// placeholders of the previous file sf kept (keeper, whose conflicts stop the dump once
-// every object is read).
+// by the transforms, with the portable places as variables and the placeholders of the
+// previous file sf kept (keeper, whose conflicts stop the dump once every object is read).
 func (e *Engine) liveDumpFile(ctx context.Context, facts *dumpFacts, d *Dump, t ddl.Table, sf *File,
 	src, canonical, cluster string,
 ) (string, string, error) {
@@ -293,25 +299,26 @@ func (e *Engine) liveDumpFile(ctx context.Context, facts *dumpFacts, d *Dump, t 
 	if err != nil {
 		return "", "", err
 	}
-	entry := ddl.LockDDL(canonical)
 	p := d.Portable
-	if p == nil {
-		return dumped, entry, nil
+	live := liveObject{dumped: dumped, entry: ddl.LockDDL(canonical), canonical: canonical}
+	if err := live.keepForeign(facts.graph.Objects[t.Name], facts.k.DB); err != nil {
+		return "", "", fmt.Errorf("%s: %w", t.Name, err)
 	}
-	if p.dbVar == "" && ddl.NamesDatabase(dumped, facts.k.DB, facts.k.Objects, t.Name) {
-		p.dbNamed = append(p.dbNamed, t.Name)
-	}
-	content, entry, err := p.take(t, dumped, entry)
+	content, entry, err := p.take(t, live)
 	if err != nil {
 		return "", "", fmt.Errorf("%s: %w", t.Name, err)
 	}
-	// A HOST that is this server by another name has the reference the server tells.
-	remote := sqlfile.RemoteDatabase(src) == facts.k.DB && len(lockAfter(facts.graph.Objects[t.Name])) == 0
-	defer func() { p.sourceNames(t.Name, content, facts.k.DB, remote) }()
+	if p.dbVar == "" && ddl.NamesDatabase(content, facts.k.DB, facts.k.Objects, t.Name) {
+		p.dbNamed = append(p.dbNamed, t.Name)
+	}
+	if live.foreignText {
+		p.foreign = append(p.foreign, t.Name)
+	}
+	defer func() { p.sourceNames(t.Name, content, facts.k.DB) }()
 	if sf == nil {
 		return content, entry, nil
 	}
-	kept, keptEntry, bound, ok := p.keeper.keep(ctx, t.Name, sf, dumped, content, entry, canonical)
+	kept, keptEntry, bound, ok := p.keeper.keep(ctx, t.Name, sf, live, content, entry)
 	if !ok {
 		return content, entry, nil // refused at the end, with the other conflicts
 	}
@@ -428,21 +435,25 @@ func (e *Engine) dumpOwners(p *Project, recorded map[string]string) map[string]s
 	return owners
 }
 
-// excludeObjects drops from keep the objects that match a pattern of dump.exclude.
-func excludeObjects(keep map[string]bool, patterns []string) error {
-	for name := range keep {
-		for _, pat := range patterns {
+// excludeObjects drops from keep the objects that match a pattern of dump.exclude and
+// returns them.
+func excludeObjects(keep map[string]bool, patterns []string) ([]string, error) {
+	var out []string
+	for _, pat := range patterns {
+		for name := range keep {
 			ok, err := path.Match(pat, name)
 			if err != nil {
-				return fmt.Errorf("dump.exclude pattern %q: %w", pat, err)
+				return nil, fmt.Errorf("dump.exclude pattern %q: %w", pat, err)
 			}
-			if ok {
+			if ok && keep[name] {
 				keep[name] = false
+				out = append(out, name)
 			}
 		}
 	}
+	slices.Sort(out)
 
-	return nil
+	return out, nil
 }
 
 // checkExcludedRefs refuses a dump whose objects reference an excluded one of the same

@@ -17,7 +17,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/engine"
 )
 
-// TestPortableDump (docs/spec/CLI.md, "schema dump", --portable): a database made by
+// TestPortableDump (docs/spec/CLI.md, "Portable dump"): a database made by
 // another tool, dumped with no history. The password the server hides and the address of
 // a broker become variables named after the object and the place (a password required,
 // an address with its value), the database of a local dictionary the database variable,
@@ -58,7 +58,7 @@ func TestPortableDump(t *testing.T) {
 	newEngine := func(conn *sql.DB, fsys fstest.MapFS, vars engine.Vars) *engine.Engine {
 		return testEngine(t, env, conn, fsys, engine.WithVars(vars), engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
 	}
-	d, err := newEngine(src, fsys, vars).Dump(ctx, "m", engine.Portable())
+	d, err := newEngine(src, fsys, vars).Dump(ctx, "m")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestPortableDumpHiddenViewArg(t *testing.T) {
 	eng := testEngine(t, env, src, fstest.MapFS{"m/module.yaml": file("")},
 		engine.WithVars(engine.Vars{"CH_DB": dbName(t, src)}), engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
 	var he *engine.HiddenValueError
-	if _, err := eng.Dump(t.Context(), "m", engine.Portable()); !errors.As(err, &he) || !slices.Contains(he.Objects, "v") {
+	if _, err := eng.Dump(t.Context(), "m"); !errors.As(err, &he) || !slices.Contains(he.Objects, "v") {
 		t.Fatalf("want a HiddenValueError of v, got %v", err)
 	}
 }
@@ -185,11 +185,13 @@ func TestURLQueryCompared(t *testing.T) {
 		t.Fatal(err)
 	}
 	module := withDump(fsys, d)
-	if err := testEngine(t, env, a, module).CheckSchemaLock(ctx); err != nil {
+	url := engine.WithVars(engine.Vars{"U_URL": "http://localhost:1/x?dataset=orders"})
+	if err := testEngine(t, env, a, module, url).CheckSchemaLock(ctx); err != nil {
 		t.Errorf("the lock on its own database: %v", err)
 	}
-	if err := testEngine(t, env, b, module).CheckSchemaLock(ctx); err == nil {
-		t.Errorf("the lock of dataset=orders accepts dataset=customers")
+	var differs *engine.SchemaLockError
+	if err := testEngine(t, env, b, module, url).CheckSchemaLock(ctx); !errors.As(err, &differs) {
+		t.Errorf("the lock of dataset=orders on dataset=customers: %v", err)
 	}
 }
 
