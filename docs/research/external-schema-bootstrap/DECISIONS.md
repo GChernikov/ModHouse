@@ -127,6 +127,14 @@ Found with Goose v3.29.0 (`goose_db_version`: `Int64`, `UInt8`, `Date`, `DateTim
   thousand leave an order of magnitude, and the rows stay one block and one statement, under
   what the server parses at once (10 MiB). A bigger table is a data set, which belongs to a
   backup.
+- **Why these engines.** Each is the one a tool creates its journal with, by its source on
+  2026-12-14: `MergeTree` Goose; `TinyLog` golang-migrate, by default; `ReplacingMergeTree` and
+  `ReplicatedReplacingMergeTree` dbmate. `ReplicatedMergeTree` is the first one in a cluster.
+  Only Goose was run.
+- **Why these types.** Those journals, and that of the Liquibase extension, need `Int64`, `UInt8`,
+  `UInt64`, `String`, `Nullable(String)`, `Date`, `DateTime` and `DateTime64`. The others have no
+  code of their own but a name in a list and a setting for decimals, and the round trip test
+  covers a wide integer, `Decimal`, `UUID`, `Enum` and arrays; leaving them out would save nothing.
 - **The proof reads the rows back** with the same function, from each replica, and
   compares bytes. Not `count()`, and not the digest of the file: `"01"` in a file is 1 in the
   table. A wait of a minute is for replication only.
@@ -162,6 +170,18 @@ Found with Goose v3.29.0 (`goose_db_version`: `Int64`, `UInt8`, `Date`, `DateTim
   It does not prove that the lock is what the source has; `diff` does.
 - No `--parallel` flag: `install.parallel` exists.
 - After the first statement every failure is `incomplete`; nothing is dropped.
+
+## Simplifications considered and left out
+
+- **The boundary of a dump by the planner of `install` and `adopt`.** It has the same checks, but
+  it also expands the migrations that are not applied: a dump would need the values of their
+  variables.
+- **The checks of `data/` as a rule of `lint`.** A refused install would have the code
+  `project_errors` instead of `artifact_refused`.
+- **Every `.jsonl` in `data/` as generated**, like a `.sql` in `schema/`: a dump would delete a file
+  of the author. The lock tells which ones are ours.
+- **Not writing the database of a foreign source back** into the DDL before its variable: the entry
+  of the lock keeps a masked value, so the variable would not reach it.
 
 ## Not done
 
