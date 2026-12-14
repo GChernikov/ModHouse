@@ -54,14 +54,14 @@ type DataTable struct {
 }
 
 // dataEngines are the engines initial data is restored into: local tables that keep the
-// rows as they are inserted (dataSettings). A name with the prefix Replicated is the one
+// rows as they are inserted. A name with the prefix Replicated is the one
 // for a cluster.
 var dataEngines = []string{
 	"MergeTree", "ReplacingMergeTree", "ReplicatedMergeTree", "ReplicatedReplacingMergeTree", "TinyLog",
 }
 
 // dataTypes are the types whose values JSONEachRow writes and reads exactly with
-// readSettings and insertSettings (TestInitialDataTypes). Floats are not: the text of
+// readSettings and insertSettings (TestInitialData). Floats are not: the text of
 // one is read approximately.
 var dataTypes = []string{
 	"Int8", "Int16", "Int32", "Int64", "Int128", "Int256",

@@ -79,8 +79,9 @@ func (i *Info) FromReplicas(table string) (string, string) {
 }
 
 // CheckReplicas returns the number of replicas of the cluster once every one the
-// configuration names answered; a single server is one. A replica is told by its number in clusterAllReplicas
-// (_shard_num), which takes each host and port once: host names need not differ.
+// configuration names answered; a single server is one. A replica is told by its number in
+// clusterAllReplicas (_shard_num), which takes each host and port once: host names need
+// not differ.
 func (i *Info) CheckReplicas(ctx context.Context, c Conn) (int, error) {
 	if i.Cluster == "" {
 		return 1, nil

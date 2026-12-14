@@ -114,8 +114,8 @@ func (e *Engine) Render(ctx context.Context, session map[string]string, opts ...
 
 // InstallSchema creates the schema of the selected modules in the empty database of the
 // connection, with the order, the parallelism (WithParallel) and the checks of a fresh
-// install, compares every object with schema.lock, then restores the initial data. It writes no state and takes no
-// lock: nothing else may use the database meanwhile. The result is nil while nothing can
+// install, compares every object with schema.lock, then restores the initial data. It writes no
+// state and takes no lock: nothing else may use the database meanwhile. The result is nil while nothing can
 // have changed.
 func (e *Engine) InstallSchema(ctx context.Context, opts ...RunOption) (*SchemaInstall, error) {
 	r, plan, err := e.planSchema(ctx, opts)
@@ -264,12 +264,7 @@ func (r *run) proveSchema(ctx context.Context) error {
 	if err := r.checkLocks(ctx, r.order, nil); err != nil {
 		return err
 	}
-	declared := make(map[string]bool)
-	for _, name := range r.order {
-		for _, n := range r.declaredNames(r.p.Module(name)) {
-			declared[n] = true
-		}
-	}
+	declared := r.declared()
 	out := &SchemaLockError{}
 	for _, name := range slices.Sorted(maps.Keys(placement.Hosts)) {
 		if !declared[name] && !replacementTableName.MatchString(name) {
@@ -305,19 +300,11 @@ func (r *run) catalog(ctx context.Context) (*ddl.Placement, error) {
 
 		return singlePlacement(all), nil
 	}
-	replicas, err := r.srv.CheckReplicas(ctx, r.e.db)
-	if err != nil {
+	if _, err := r.srv.CheckReplicas(ctx, r.e.db); err != nil {
 		return nil, err
-	}
-	p, err := r.placement(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if p.Replicas != replicas {
-		return nil, fmt.Errorf("%w: %d of %d", server.ErrReplicaGone, p.Replicas, replicas)
 	}
 
-	return p, nil
+	return r.placement(ctx)
 }
 
 // differingReplicas returns the objects whose definitions are not the same on the

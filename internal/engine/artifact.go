@@ -34,16 +34,12 @@ func (e *ArtifactError) Error() string {
 func (*ArtifactError) Code() string { return "artifact_refused" }
 
 // artifactProblems are the reasons why the files of the selected modules are no whole
-// schema: no lock, migrations the lock does not include (nothing here runs them), a
+// schema, besides the project errors (rules.ProjectErrors, a module without a lock):
+// migrations the lock does not include (nothing here runs them), a
 // reference to an object no selected module has.
 func (r *run) artifactProblems() []string {
 	var out []string
-	in := make(map[string]bool)
-	for _, name := range r.order {
-		for _, n := range r.declaredNames(r.p.Module(name)) {
-			in[n] = true
-		}
-	}
+	in := r.declared()
 	if len(in) == 0 {
 		return []string{"the selected modules have no schema files"}
 	}
@@ -54,10 +50,6 @@ func (r *run) artifactProblems() []string {
 			continue
 		case len(m.Schema) == 0:
 			out = append(out, "module "+name+" has migrations and no schema files: run schema refresh")
-
-			continue
-		case m.Lock == nil:
-			out = append(out, "module "+name+" has no schema.lock")
 
 			continue
 		}
