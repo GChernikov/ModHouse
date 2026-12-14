@@ -345,28 +345,25 @@ func (r *run) renderSettings(session map[string]string) map[string]string {
 // tables, detached tables and state tables too. A replica that does not answer, or one
 // without the database, is an error, also in a Replicated database.
 func (r *run) checkEmpty(ctx context.Context) error {
-	from := func(table string) string { return "system." + table }
-	if r.srv.Cluster != "" {
-		from = func(table string) string {
-			return "clusterAllReplicas(" + sqlfile.QuoteString(r.srv.Cluster) + ", system." + table + ")"
-		}
-		replicas, err := r.srv.CheckReplicas(ctx, r.e.db)
-		if err != nil {
-			return err
-		}
-		ctx = r.srv.AllReplicas(ctx)
-		var have uint64
-		q := "SELECT uniqExact(_shard_num) FROM " + from("databases") + " WHERE name = ?"
-		if err := r.e.db.QueryRowContext(ctx, q, r.srv.Database).Scan(&have); err != nil {
-			return fmt.Errorf("read the databases of all replicas: %w", err)
-		}
-		if have != replicas {
-			return &PreflightError{Problems: []server.Problem{server.Problem(fmt.Sprintf(
-				"database %s does not exist on %d replica(s) of %s", r.srv.Database, replicas-have, r.srv.Cluster))}}
-		}
+	replicas, err := r.srv.CheckReplicas(ctx, r.e.db)
+	if err != nil {
+		return err
 	}
-	found, err := chsql.Set(ctx, r.e.db, "SELECT name FROM "+from("tables")+" WHERE database = ? AND NOT is_temporary "+
-		"UNION ALL SELECT concat(table, ' (detached)') FROM "+from("detached_tables")+" WHERE database = ?",
+	ctx = r.srv.AllReplicas(ctx)
+	databases, replica := r.srv.FromReplicas("system.databases")
+	var have uint64
+	q := "SELECT uniqExact(" + replica + ") FROM " + databases + " WHERE name = ?"
+	if err := r.e.db.QueryRowContext(ctx, q, r.srv.Database).Scan(&have); err != nil {
+		return fmt.Errorf("read the databases of all replicas: %w", err)
+	}
+	if missing := replicas - int(have); missing != 0 {
+		return &PreflightError{Problems: []server.Problem{server.Problem(fmt.Sprintf(
+			"database %s does not exist on %d replica(s) of %s", r.srv.Database, missing, r.srv.Cluster))}}
+	}
+	tables, _ := r.srv.FromReplicas("system.tables")
+	detached, _ := r.srv.FromReplicas("system.detached_tables")
+	found, err := chsql.Set(ctx, r.e.db, "SELECT name FROM "+tables+" WHERE database = ? AND NOT is_temporary "+
+		"UNION ALL SELECT concat(table, ' (detached)') FROM "+detached+" WHERE database = ?",
 		r.srv.Database, r.srv.Database)
 	if err != nil {
 		return fmt.Errorf("read the objects of %s: %w", r.srv.Database, err)
@@ -441,7 +438,7 @@ func (r *run) catalog(ctx context.Context) (*ddl.Placement, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.Replicas != int(replicas) { //nolint:gosec // a number of servers
+	if p.Replicas != replicas {
 		return nil, fmt.Errorf("%w: %d of %d", server.ErrReplicaGone, p.Replicas, replicas)
 	}
 

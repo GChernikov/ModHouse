@@ -177,13 +177,8 @@ func unfitType(typ string) string {
 // readData returns the rows of a table as the content of its file, one per replica that
 // has the table: a line each, sorted as bytes, duplicates too.
 func (r *run) readData(ctx context.Context, name string, columns []string) ([][]byte, error) {
-	from, shard := sqlfile.QuoteName(r.srv.Database)+"."+sqlfile.QuoteName(name), "toUInt32(1)"
-	if r.srv.Cluster != "" {
-		from = "clusterAllReplicas(" + sqlfile.QuoteString(r.srv.Cluster) + ", " + from + ")"
-		shard = "_shard_num"
-		ctx = r.srv.AllReplicas(ctx)
-	}
-	rows, err := r.e.db.QueryContext(ctx, fmt.Sprintf("SELECT %s AS `_replica`, "+
+	from, shard := r.srv.FromReplicas(sqlfile.QuoteName(r.srv.Database) + "." + sqlfile.QuoteName(name))
+	rows, err := r.e.db.QueryContext(r.srv.AllReplicas(ctx), fmt.Sprintf("SELECT %s AS `_replica`, "+
 		"formatRowNoNewline('JSONEachRow', %s) AS `_line` FROM %s ORDER BY `_replica`, `_line`%s",
 		shard, strings.Join(columns, ", "), from, readSettings))
 	if err != nil {
@@ -311,17 +306,6 @@ func (r *run) exportData(ctx context.Context, name string) ([]byte, int, error) 
 	}
 
 	return content, bytes.Count(content, []byte("\n")), nil
-}
-
-// replicas is the number of replicas that answer, all of those configured: 1 on a single
-// server.
-func (r *run) replicas(ctx context.Context) (int, error) {
-	if r.srv.Cluster == "" {
-		return 1, nil
-	}
-	n, err := r.srv.CheckReplicas(ctx, r.e.db)
-
-	return int(n), err //nolint:gosec // a number of servers
 }
 
 // onEvery reports whether the rows found (readData) are want on every replica. One
@@ -473,7 +457,7 @@ func (r *run) restoreData(ctx context.Context) ([]DataTable, error) {
 // awaitData returns the rows of a table once every replica has the same, and those of want
 // when given; false when they do not within dataWait. A single server has its rows at once.
 func (r *run) awaitData(ctx context.Context, name string, columns []string, want *[]byte) ([]byte, bool, error) {
-	replicas, err := r.replicas(ctx)
+	replicas, err := r.srv.CheckReplicas(ctx, r.e.db)
 	if err != nil {
 		return nil, false, err
 	}

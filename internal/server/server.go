@@ -67,10 +67,24 @@ func (i *Info) AllReplicas(ctx context.Context) context.Context {
 // ErrReplicaGone is returned when a replica that must answer did not.
 var ErrReplicaGone = errcode.New("server_setup", "not every replica of the cluster answered")
 
+// FromReplicas returns the FROM of a query that reads table (db.name, quoted) on every
+// replica, with the context of AllReplicas, and the expression of the number of the
+// replica a row is of. A single server is one replica.
+func (i *Info) FromReplicas(table string) (string, string) {
+	if i.Cluster == "" {
+		return table, "toUInt32(1)"
+	}
+
+	return "clusterAllReplicas(" + sqlfile.QuoteString(i.Cluster) + ", " + table + ")", "_shard_num"
+}
+
 // CheckReplicas returns the number of replicas of the cluster once every one the
-// configuration names answered. A replica is told by its number in clusterAllReplicas
+// configuration names answered; a single server is one. A replica is told by its number in clusterAllReplicas
 // (_shard_num), which takes each host and port once: host names need not differ.
-func (i *Info) CheckReplicas(ctx context.Context, c Conn) (uint64, error) {
+func (i *Info) CheckReplicas(ctx context.Context, c Conn) (int, error) {
+	if i.Cluster == "" {
+		return 1, nil
+	}
 	var configured, answered uint64
 	err := c.QueryRowContext(i.AllReplicas(ctx), `SELECT
     (SELECT uniqExact(host_name, port) FROM system.clusters WHERE cluster = ?),
@@ -83,7 +97,7 @@ func (i *Info) CheckReplicas(ctx context.Context, c Conn) (uint64, error) {
 		return 0, fmt.Errorf("%w: %d of %d of %s", ErrReplicaGone, answered, configured, i.Cluster)
 	}
 
-	return configured, nil
+	return int(configured), nil
 }
 
 // HasSetting reports whether the server knows the session setting.
