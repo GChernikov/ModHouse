@@ -722,7 +722,10 @@ then renamed into place: the old `schema.lock` and directory away, the new direc
 the new `schema.lock` last. An error puts the old ones back. These are several renames,
 not a transaction: a process killed between them leaves the old files in
 `.modhouse-dump/old`, and every command then refuses the module (`project_invalid`)
-until you move them back, or check the new ones, and delete `.modhouse-dump`. Read the
+until you move them back, or check the new ones, and delete `.modhouse-dump`. The
+directory belongs to the dump that created it: a second one into the same module is
+refused and changes nothing (`project_invalid`); so is the next one after a kill before
+the first rename, when the module is whole and you delete the directory. Read the
 module (copy, commit, install it) after the dump, not while it writes. `schema refresh`
 writes the same way.
 

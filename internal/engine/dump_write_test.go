@@ -70,13 +70,9 @@ func newDump() *Dump {
 }
 
 // TestDumpWriteReplaces: a full dump replaces the SQL files and the lock, keeps the
-// other files of the directory and leaves nothing behind; also after a dump that was
-// stopped before its first rename.
+// other files of the directory and leaves nothing behind.
 func TestDumpWriteReplaces(t *testing.T) {
 	dir, root := dumpedModule(t)
-	if err := root.MkdirAll(stagedSchema+"/half", 0o755); err != nil {
-		t.Fatal(err)
-	}
 	d := newDump()
 	if err := d.Write(root, "schema"); err != nil {
 		t.Fatal(err)
@@ -133,10 +129,101 @@ func TestDumpWriteFailure(t *testing.T) {
 	}
 }
 
+// TestDumpWriteBusy: the staging directory belongs to the writer that created it; a second
+// one, at any step of the first, is refused and leaves every file where it is. Of many at
+// once, each that succeeds leaves a whole module.
+func TestDumpWriteBusy(t *testing.T) {
+	dir, root := dumpedModule(t)
+	second := func(when string) {
+		before := tree(t, dir)
+		if err := newDump().Write(root, "schema"); !errors.Is(err, errDumpBusy) {
+			t.Errorf("%s: a second dump: %v", when, err)
+		}
+		if got := tree(t, dir); !maps.Equal(got, before) {
+			t.Errorf("%s: the second dump changed %v into %v", when, before, got)
+		}
+	}
+	d := newDump()
+	if err := d.stage(root, "schema", d.Lock.Marshal()); err != nil {
+		t.Fatal(err)
+	}
+	if err := swapDump(root, "schema", func(from, to string) error {
+		second(from)
+
+		return root.Rename(from, to)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	second("after the renames")
+
+	dir, root = dumpedModule(t)
+	const writers = 8
+	errs := make(chan error, writers)
+	for range writers {
+		go func() { errs <- newDump().Write(root, "schema") }()
+	}
+	done := 0
+	for range writers {
+		if err := <-errs; err == nil {
+			done++
+		} else if !errors.Is(err, errDumpBusy) {
+			t.Errorf("a writer among others: %v", err)
+		}
+	}
+	if done == 0 {
+		t.Error("no writer succeeded")
+	}
+	want := map[string]string{
+		"module.yaml": "", "schema/a/old.sql": "new", "schema/notes.md": "notes",
+		"schema.lock": string(newDump().Lock.Marshal()),
+	}
+	if got := tree(t, dir); !maps.Equal(got, want) {
+		t.Errorf("after many writers: %v, want %v", got, want)
+	}
+}
+
+// TestDumpWritePartialBoundary: a partial dump is merged only into a lock of the same
+// migrations; another directory (--out) without one gets none that claims them.
+func TestDumpWritePartialBoundary(t *testing.T) {
+	for name, prepare := range map[string]func(t *testing.T, root *os.Root, d *Dump){
+		"another migration": func(_ *testing.T, _ *os.Root, d *Dump) { d.Lock.Migration = 2 },
+		"no lock": func(t *testing.T, root *os.Root, d *Dump) {
+			t.Helper()
+			d.Lock.Migration = 2
+			if err := root.Remove(project.LockFile); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		dir, root := dumpedModule(t)
+		d := newDump()
+		d.Partial = true
+		prepare(t, root, d)
+		before := tree(t, dir)
+		if err := d.Write(root, "schema"); !errors.Is(err, errPartialDump) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got := tree(t, dir); !maps.Equal(got, before) {
+			t.Errorf("%s: the module became %v, was %v", name, got, before)
+		}
+	}
+}
+
 // TestDumpWriteKilled: a process killed after any rename leaves a module that is either
 // refused, with the old files in DumpOld, or whole; a second dump refuses it too.
 func TestDumpWriteKilled(t *testing.T) {
 	type killed struct{}
+	// Before the first rename the module is whole, and the next dump still refused.
+	dir, root := dumpedModule(t)
+	if err := newDump().stage(root, "schema", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loader.Load(os.DirFS(dir), loader.Options{}); err != nil {
+		t.Errorf("killed while it staged: load: %v", err)
+	}
+	if err := newDump().Write(root, "schema"); !errors.Is(err, errDumpBusy) {
+		t.Errorf("killed while it staged: the next dump: %v", err)
+	}
 	for step := range 5 {
 		dir, root := dumpedModule(t)
 		before := tree(t, dir)
@@ -164,7 +251,7 @@ func TestDumpWriteKilled(t *testing.T) {
 		if _, err := loader.Load(os.DirFS(dir), loader.Options{}); !errors.Is(err, loader.ErrInterruptedDump) {
 			t.Errorf("killed after rename %d: load: %v", step, err)
 		}
-		if err := newDump().Write(root, "schema"); !errors.Is(err, fs.ErrExist) {
+		if err := newDump().Write(root, "schema"); !errors.Is(err, errDumpBusy) {
 			t.Errorf("killed after rename %d: the next dump: %v", step, err)
 		}
 		left := tree(t, dir)

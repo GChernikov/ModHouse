@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
 )
 
@@ -18,25 +19,25 @@ import (
 // directory stay. Everything is first written next to them (project.DumpDir), then
 // renamed into place, schema.lock last: on an error the previous files are back, and a
 // process killed between the renames leaves them in DumpDir, which every command
-// refuses until they are restored (loader.ErrInterruptedDump). Several renames are no
-// transaction: do not read the module while a dump writes it.
+// refuses until they are restored (loader.ErrInterruptedDump). DumpDir belongs to the
+// writer that created it: another one is refused and deletes nothing. Several renames are
+// no transaction: do not read the module while a dump writes it.
 func (d *Dump) Write(root *os.Root, schemaDir string) error {
 	if err := checkDumpPaths(root, schemaDir, d.Files); err != nil {
+		return err
+	}
+	if err := root.Mkdir(project.DumpDir, 0o755); errors.Is(err, fs.ErrExist) {
+		return errDumpBusy
+	} else if err != nil {
 		return err
 	}
 	lock := d.Lock
 	if d.Partial {
 		merged, err := mergeLock(root, d.Lock)
 		if err != nil {
-			return err
+			return errors.Join(err, root.RemoveAll(project.DumpDir))
 		}
 		lock = merged
-	}
-	if _, err := root.Stat(project.DumpOld); err == nil {
-		return fmt.Errorf("%w: %s holds the previous files of an interrupted dump", fs.ErrExist, project.DumpOld)
-	}
-	if err := root.RemoveAll(project.DumpDir); err != nil { // of a dump stopped before its first rename
-		return err
 	}
 	if err := d.stage(root, schemaDir, lock.Marshal()); err != nil {
 		return errors.Join(err, root.RemoveAll(project.DumpDir))
@@ -44,9 +45,19 @@ func (d *Dump) Write(root *os.Root, schemaDir string) error {
 	if err := swapDump(root, schemaDir, root.Rename); err != nil {
 		return err
 	}
+	// Done: what a killed removal leaves must not look like the previous files.
+	if err := root.Rename(project.DumpOld, project.DumpDir+"/done"); err != nil {
+		return err
+	}
 
 	return root.RemoveAll(project.DumpDir)
 }
+
+// errDumpBusy is returned when project.DumpDir exists: another dump writes the module, or
+// one was killed.
+var errDumpBusy = errcode.New("project_invalid", project.DumpDir+" exists: another dump is writing this module, or "+
+	"one was interrupted. If none is running and it has no folder old (the previous files: move them back first), "+
+	"delete it")
 
 // The files of a dump before and after it, in project.DumpDir.
 const (
@@ -221,17 +232,28 @@ func clearSchemaDir(root *os.Root) error {
 	return nil
 }
 
+// errPartialDump is returned when the output directory of a partial dump (--out) has a lock
+// of other migrations than the module.
+var errPartialDump = errcode.New(codeDumpRefused, "partial dump refused")
+
 func mergeLock(root *os.Root, l *SchemaLock) (*SchemaLock, error) {
 	data, err := root.ReadFile(project.LockFile)
-	if errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && l.Migration == 0:
 		return l, nil
-	}
-	if err != nil {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("%w: a part of migration %d has no %s to merge into: dump the whole module",
+			errPartialDump, l.Migration, project.LockFile)
+	case err != nil:
 		return nil, err
 	}
 	old, err := project.ParseLock(data)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", project.LockFile, err)
+	}
+	if old.Migration != l.Migration {
+		return nil, fmt.Errorf("%w: migration %d cannot be merged into %s at %d: dump the whole module",
+			errPartialDump, l.Migration, project.LockFile, old.Migration)
 	}
 	maps.Copy(old.Objects, l.Objects)
 	old.ServerVersion = l.ServerVersion
