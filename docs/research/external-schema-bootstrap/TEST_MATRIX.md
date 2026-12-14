@@ -7,25 +7,31 @@ source by something other than the generator; V3 other values in the target; V4 
 
 | Group | Result |
 |---|---|
-| `make ci-commit` at `3006c2f`, the last change of production code | green, 9 of 9 environments |
+| GitHub Actions at `0222c59`, the last change of code | green, every job of the pull request |
+| `make ci-full` with two jobs, on the code of `0222c59` | 19 of 21, then the two others alone: green |
+| `make ci-commit` at `3006c2f` | green, 9 of 9 environments |
 | `make ci-full` with one job, at `abe0f19` | **green, 21 of 21** |
 | `make ci-full` with two jobs, three runs before | 19, 20 and 20 of 21: GitLab on 26.3 replicated failed in each, a 25.5 cluster in the first |
 
-The failures were the memory of the machine: four servers of GitLab next to another job and
+The two of the last run: GitLab on 26.3 replicated (a server killed for memory, `oom=true`), and
+`TestExternalMigrator` on the server that loads dictionaries at `CREATE`, where the test read one
+that was loaded before its rows; only the test changed.
+
+The failures of the runs before were the memory of the machine: four servers of GitLab next to another job and
 other containers, a server killed by the system. The new corpus step added to the peak and now
 runs before the parallel ones. Measured once each on one server: 3.80 GB at the peak, 4.14 GB
 on the base commit. The new commands are not among the heaviest queries.
 
 The tests of `internal/engine` by name (26.8, single server): none of the base commit is
-missing, 48 are new, all 106 cases of `TestRefreshParams` are there.
+missing at `3006c2f`, 48 are new, all 106 cases of `TestRefreshParams` are there.
 
 ## Proof without a network
 
 A container with `--network none`, the linux binary and the real `clickhouse-client`; the
 oracle is `system.tables` and `system.columns` read without ModHouse. 47 checks a release, on
-a single server, all pass: at `3006c2f` on 25.5.11.15, 26.3.62.3, 26.8.36.3 and 26.11.8.18,
-at `fee9d66` on 25.5.11.15, 26.3.62.3, 26.8.36.3 and 26.10.30.10. No run had both 26.10 and
-26.11. The CI matrix of the repository is another thing: it names its releases itself.
+a single server, all pass: at `0222c59` on 25.5.11.15, 26.3.62.3, 26.8.36.3, 26.10.3.7 and
+26.11.8.18, at `3006c2f` on 25.5.11.15, 26.3.62.3, 26.8.36.3 and 26.11.8.18,
+at `fee9d66` on 25.5.11.15, 26.3.62.3, 26.8.36.3 and 26.10.30.10. The CI matrix of the repository is another thing: it names its releases itself.
 
 | Level | Checks |
 |---|---|
