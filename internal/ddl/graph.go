@@ -155,8 +155,12 @@ func (g *Graph) Tables() []Table {
 }
 
 // ReadGraph reads the objects of the current database and scans their DDL. Temporary
-// tables and .inner tables are skipped.
+// tables and .inner tables are skipped; a replacement in progress is waited for (settled).
 func ReadGraph(ctx context.Context, c Conn) (*Graph, error) {
+	return settled(ctx, func() (*Graph, error) { return readGraph(ctx, c) }, (*Graph).Names)
+}
+
+func readGraph(ctx context.Context, c Conn) (*Graph, error) {
 	db, err := CurrentDatabase(ctx, c)
 	if err != nil {
 		return nil, err
