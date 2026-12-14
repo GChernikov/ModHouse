@@ -980,7 +980,9 @@ modhouse schema install --module shop --format json
 **Details**
 
 **Empty** means no table, view or dictionary, no detached table and no state table, on
-every replica in cluster topology, where the database must exist on each of them. An
+every replica in cluster topology, where the database must exist on each of them. Every
+replica `system.clusters` names must answer, also in a Replicated database and whatever
+`skip_unavailable_shards` says: one that does not is an error. An
 object equal to the one to create is refused too: the command is for a new database
 and is never repeated on one it touched.
 
@@ -991,8 +993,8 @@ lock from before it until your migrator has recorded its baseline.
 **Parallelism** is `install.parallel` ([CONFIG.md](CONFIG.md)), as in `install`.
 
 **Afterwards** every object is checked to be where it should, compared with `schema.lock`
-(with the values of this environment), and the database to have no other object and, on a
-cluster, the same definitions on every replica.
+(with the values of this environment), and the database to have, on every replica, no
+other object and the same definitions.
 
 **After an error**, look at `result` of the JSON document:
 

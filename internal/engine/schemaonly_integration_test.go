@@ -362,6 +362,77 @@ func TestSchemaInstallIncomplete(t *testing.T) {
 	}
 }
 
+// TestProveSchemaReplicas: the last check of an install looks at every replica: an object
+// on another one only, one it lacks and one it has otherwise are no installed schema.
+func TestProveSchemaReplicas(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if !env.IsCluster() {
+		t.Skip("needs a replica with objects of its own")
+	}
+	fsys := shopLocks(t, env, graphFS(env, map[string]string{
+		"a.sql": "CREATE TABLE IF NOT EXISTS a@on (id UInt64, n UInt32) ENGINE = MergeTree ORDER BY id",
+		"b.sql": "CREATE OR REPLACE VIEW b@on AS SELECT id, n FROM a",
+	}))
+	for name, c := range map[string]struct{ sql, want string }{
+		"nothing":          {"SELECT 1", ""},
+		"another object":   {"CREATE TABLE stray (id UInt64) ENGINE = Memory", "stray (created by something else"},
+		"a missing object": {"DROP VIEW b SYNC", "b"},
+		"another query":    {"CREATE OR REPLACE VIEW b AS SELECT id, n + 1 AS n FROM a", "b (differs between replicas)"},
+		"another column":   {"ALTER TABLE a ADD COLUMN x UInt8", "a (differs between replicas)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := chtest.Database(t, env)
+			eng := testEngine(t, env, db, fsys)
+			if _, err := eng.InstallSchema(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			other, err := sql.Open("clickhouse", env.ReplicaDSN(t, 1, dbName(t, db)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Close()
+			execOK(t, other, c.sql)
+			if err := eng.ProveSchema(t.Context()); c.want == "" && err != nil ||
+				c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Errorf("got %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+// TestSchemaInstallReplicas: a replica that does not answer is never passed over, also
+// when the connection says so, and replicas are not told by their host names.
+func TestSchemaInstallReplicas(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if !env.IsCluster() || chtest.Scalar[uint64](t, chtest.Open(t, env),
+		"SELECT count() FROM system.clusters WHERE cluster IN ('modhouse_down', 'modhouse_same_host')") == 0 {
+		t.Skip("needs the clusters modhouse_down and modhouse_same_host (docker/cluster)")
+	}
+	fsys := shopLocks(t, env, graphFS(env, map[string]string{"v.sql": "CREATE OR REPLACE VIEW v@on AS SELECT 1 AS one"}))
+	db := chtest.Database(t, env)
+	for _, skip := range []string{"0", "1"} {
+		conn, err := sql.Open("clickhouse", env.ReplicaDSN(t, 0, dbName(t, db))+"?skip_unavailable_shards="+skip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		res, err := testEngine(t, env, conn, fsys, engine.WithTopology(engine.Cluster("modhouse_down", ""))).
+			InstallSchema(t.Context())
+		if err == nil || res != nil || !strings.Contains(err.Error(), "9001") {
+			t.Errorf("skip_unavailable_shards = %s: a replica that does not answer: %+v %v", skip, res, err)
+		}
+	}
+	want(t, "objects", objectsOf(t, db), []string(nil))
+
+	if _, err := testEngine(t, env, db, fsys, engine.WithTopology(engine.Cluster("modhouse_same_host", ""))).
+		InstallSchema(t.Context()); err != nil {
+		t.Errorf("two replicas of one host name: %v", err)
+	}
+}
+
 // TestSchemaInstallGrants: the grants of the statements and of reading what the database
 // has are checked first; those of the state tables are not needed.
 func TestSchemaInstallGrants(t *testing.T) {

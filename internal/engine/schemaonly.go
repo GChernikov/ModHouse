@@ -180,7 +180,7 @@ func (e *Engine) planSchema(ctx context.Context, opts []RunOption) (*run, *Plan,
 	if err != nil {
 		return nil, nil, err
 	}
-	r.stateless = true
+	r.stateless, r.srv.EveryReplica = true, true
 	if problems := r.artifactProblems(); len(problems) > 0 {
 		return nil, nil, &ArtifactError{Problems: problems}
 	}
@@ -328,23 +328,27 @@ func (r *run) renderSettings(session map[string]string) map[string]string {
 }
 
 // checkEmpty refuses a database that has any object on any replica: hidden .inner
-// tables, detached tables and state tables too. An unreachable replica, or one without
-// the database, is an error, also in a Replicated database.
+// tables, detached tables and state tables too. A replica that does not answer, or one
+// without the database, is an error, also in a Replicated database.
 func (r *run) checkEmpty(ctx context.Context) error {
 	from := func(table string) string { return "system." + table }
 	if r.srv.Cluster != "" {
 		from = func(table string) string {
 			return "clusterAllReplicas(" + sqlfile.QuoteString(r.srv.Cluster) + ", system." + table + ")"
 		}
-		var missing uint64
-		q := "SELECT (SELECT uniqExact(hostName()) FROM " + from("one") + ") - (SELECT uniqExact(hostName()) FROM " +
-			from("databases") + " WHERE name = ?)"
-		if err := r.e.db.QueryRowContext(ctx, q, r.srv.Database).Scan(&missing); err != nil {
+		replicas, err := r.srv.CheckReplicas(ctx, r.e.db)
+		if err != nil {
+			return err
+		}
+		ctx = r.srv.AllReplicas(ctx)
+		var have uint64
+		q := "SELECT uniqExact(_shard_num) FROM " + from("databases") + " WHERE name = ?"
+		if err := r.e.db.QueryRowContext(ctx, q, r.srv.Database).Scan(&have); err != nil {
 			return fmt.Errorf("read the databases of all replicas: %w", err)
 		}
-		if missing > 0 {
+		if have != replicas {
 			return &PreflightError{Problems: []server.Problem{server.Problem(fmt.Sprintf(
-				"database %s does not exist on %d replica(s) of %s", r.srv.Database, missing, r.srv.Cluster))}}
+				"database %s does not exist on %d replica(s) of %s", r.srv.Database, replicas-have, r.srv.Cluster))}}
 		}
 	}
 	found, err := chsql.Set(ctx, r.e.db, "SELECT name FROM "+from("tables")+" WHERE database = ? AND NOT is_temporary "+
@@ -360,11 +364,16 @@ func (r *run) checkEmpty(ctx context.Context) error {
 	return nil
 }
 
-// proveSchema compares the database with the files: every object where it should be,
-// equal to schema.lock and alike on every replica, and no object besides them.
+// proveSchema compares the database with the files on every replica the configuration
+// names: every object where it should be and alike, equal to schema.lock, and no object
+// besides them anywhere.
 func (r *run) proveSchema(ctx context.Context) error {
-	if err := r.autoVerify(ctx, false); err != nil {
+	placement, err := r.catalog(ctx)
+	if err != nil {
 		return err
+	}
+	if rep := r.placementReport(placement); !rep.OK() {
+		return &VerifyError{Report: rep}
 	}
 	if err := r.checkLocks(ctx, r.order, nil); err != nil {
 		return err
@@ -375,14 +384,10 @@ func (r *run) proveSchema(ctx context.Context) error {
 			declared[n] = true
 		}
 	}
-	tables, err := ddl.Tables(ctx, r.e.db)
-	if err != nil {
-		return err
-	}
 	out := &SchemaLockError{}
-	for _, t := range tables {
-		if !declared[t.Name] && !replacementTableName.MatchString(t.Name) {
-			out.Mismatched = append(out.Mismatched, t.Name+" (created by something else meanwhile)")
+	for _, name := range slices.Sorted(maps.Keys(placement.Hosts)) {
+		if !declared[name] && !replacementTableName.MatchString(name) {
+			out.Mismatched = append(out.Mismatched, name+" (created by something else meanwhile)")
 		}
 	}
 	differ, err := r.differingReplicas(ctx)
@@ -397,6 +402,36 @@ func (r *run) proveSchema(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// catalog returns where every object of the database exists, of every replica the
+// configuration names.
+func (r *run) catalog(ctx context.Context) (*ddl.Placement, error) {
+	if r.srv.Cluster == "" {
+		tables, err := ddl.Tables(ctx, r.e.db)
+		if err != nil {
+			return nil, err
+		}
+		all := make(map[string]bool, len(tables))
+		for _, t := range tables {
+			all[t.Name] = true
+		}
+
+		return singlePlacement(all), nil
+	}
+	replicas, err := r.srv.CheckReplicas(ctx, r.e.db)
+	if err != nil {
+		return nil, err
+	}
+	p, err := r.placement(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if p.Replicas != int(replicas) { //nolint:gosec // a number of servers
+		return nil, fmt.Errorf("%w: %d of %d", server.ErrReplicaGone, p.Replicas, replicas)
+	}
+
+	return p, nil
 }
 
 // differingReplicas returns the objects whose definitions are not the same on the
