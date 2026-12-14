@@ -37,6 +37,8 @@ type Portable struct {
 	Kept []PortablePlace
 }
 
+const engineKafka = "Kafka"
+
 // keptPlace reports whether a portable dump keeps the value at address as written but
 // lists it for review: the topics, the consumer group and the user of a Kafka table, the
 // user of a dictionary source.
@@ -45,7 +47,7 @@ func keptPlace(engine, address string) bool {
 	case "setting.kafka_topic_list", "setting.kafka_group_name", "setting.kafka_sasl_username", "source.user":
 		return true
 	case "engine.1", "engine.2":
-		return engine == "Kafka"
+		return engine == engineKafka
 	default:
 		return false
 	}
