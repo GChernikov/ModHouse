@@ -134,13 +134,13 @@ func (p *PortableDump) write(ctx context.Context, t ddl.Table, sf *File, live li
 			Address: foreignPlace, Role: sqlfile.PlaceRole(t.Engine, foreignPlace).Name, Value: p.keeper.k.DB,
 		})
 	}
-	previous, values, ok := p.keeper.previous(ctx, t.Name, sf, live)
+	previous, ok := p.keeper.previous(ctx, t.Name, sf, live)
 	if !ok {
 		return "", "", nil
 	}
-	bound, required := maps.Clone(previous), make(map[string]bool)
-	if bound == nil {
-		bound = make(map[string]string, len(found.Places))
+	bound, required := make(map[string]string), make(map[string]bool)
+	for a, b := range previous {
+		bound[a] = b.text
 	}
 	for _, pl := range found.Places {
 		if _, ok := previous[pl.Address]; ok {
@@ -154,7 +154,7 @@ func (p *PortableDump) write(ctx context.Context, t ddl.Table, sf *File, live li
 			Name: name, Object: t.Name, Place: pl.Address, Value: pl.Value, Required: pl.Required,
 		})
 	}
-	p.keptVariables(t.Name, previous, values, required)
+	p.keptVariables(t.Name, previous, required)
 	p.Dependencies = append(p.Dependencies, found.Dependencies...)
 	for _, k := range found.Kept {
 		if _, ok := previous[k.Address]; !ok {
@@ -181,7 +181,7 @@ func (p *PortableDump) write(ctx context.Context, t ddl.Table, sf *File, live li
 
 // unbound records a placeholder of the previous file that cannot stand at its place as a
 // conflict; a variable of the dump itself is an error.
-func (p *PortableDump) unbound(object string, previous map[string]string, err *ddl.BindError) error {
+func (p *PortableDump) unbound(object string, previous map[string]binding, err *ddl.BindError) error {
 	if _, ok := previous[err.Address]; !ok {
 		return err
 	}
@@ -190,18 +190,18 @@ func (p *PortableDump) unbound(object string, previous map[string]string, err *d
 	return nil
 }
 
-// keptVariables reports the variables of the previous file of an object: values are the
-// live ones of those that stand alone, required the places whose value the server hides.
-func (p *PortableDump) keptVariables(object string, previous, values map[string]string, required map[string]bool) {
+// keptVariables reports the variables of the previous file of an object; required are the
+// places whose value the server hides.
+func (p *PortableDump) keptVariables(object string, previous map[string]binding, required map[string]bool) {
 	for _, a := range slices.Sorted(maps.Keys(previous)) {
-		_, whole := wholeVariable(previous[a])
-		for _, ph := range envsub.Scan(previous[a]) {
+		b := previous[a]
+		for _, ph := range envsub.Scan(b.text) {
 			if ph.Name == p.dbVar {
 				continue
 			}
-			v := Variable{Name: ph.Name, Object: object, Place: a, Required: whole && required[a]}
+			v := Variable{Name: ph.Name, Object: object, Place: a, Required: b.alone && required[a]}
 			if !v.Required {
-				v.Value = values[a]
+				v.Value = b.value
 			}
 			p.Variables = append(p.Variables, v)
 		}
