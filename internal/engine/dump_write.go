@@ -326,18 +326,16 @@ func clearSchemaDir(root *os.Root) error {
 	return nil
 }
 
-// errPartialDump is returned when the output directory of a partial dump (--out) has a lock
-// of other migrations than the module.
-var errPartialDump = errcode.New(codeDumpRefused, "partial dump refused")
-
+// mergeLock puts the objects of a partial dump into the lock next to the output directory
+// (--out may have one of other migrations than the module).
 func mergeLock(root *os.Root, l *SchemaLock) (*SchemaLock, error) {
 	data, err := root.ReadFile(project.LockFile)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && l.Migration == 0:
 		return l, nil
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, fmt.Errorf("%w: a part of migration %d has no %s to merge into: dump the whole module",
-			errPartialDump, l.Migration, project.LockFile)
+		return nil, refuseDump("a part of migration %d has no %s to merge into: dump the whole module", l.Migration,
+			project.LockFile)
 	case err != nil:
 		return nil, err
 	}
@@ -346,12 +344,12 @@ func mergeLock(root *os.Root, l *SchemaLock) (*SchemaLock, error) {
 		return nil, fmt.Errorf("%s: %w", project.LockFile, err)
 	}
 	if old.Migration != l.Migration {
-		return nil, fmt.Errorf("%w: migration %d cannot be merged into %s at %d: dump the whole module",
-			errPartialDump, l.Migration, project.LockFile, old.Migration)
+		return nil, refuseDump("a part of migration %d cannot be merged into %s at %d: dump the whole module",
+			l.Migration, project.LockFile, old.Migration)
 	}
 	if old.HasData() {
-		return nil, fmt.Errorf("%w: %s has initial data, which belongs to the whole schema: dump the whole module",
-			errPartialDump, project.LockFile)
+		return nil, refuseDump("%s has initial data, which belongs to the whole schema: dump the whole module",
+			project.LockFile)
 	}
 	maps.Copy(old.Objects, l.Objects)
 	old.ServerVersion = l.ServerVersion

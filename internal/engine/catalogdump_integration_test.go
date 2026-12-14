@@ -16,10 +16,10 @@ import (
 	"github.com/gchernikov/modhouse/internal/errcode"
 )
 
-// wantDumpRefused checks that err is a refusal of a dump of type E that names want.
-func wantDumpRefused[E error](t *testing.T, err error, want ...string) {
+// wantDumpRefused checks that err is a refusal of a dump that names want.
+func wantDumpRefused(t *testing.T, err error, want ...string) {
 	t.Helper()
-	var e E
+	var e *engine.DumpRefusedError
 	if !errors.As(err, &e) || errcode.Code(err) != "dump_refused" || !errcode.IsFinding(errcode.Code(err)) {
 		t.Fatalf("want %T, got %v", e, err)
 	}
@@ -89,9 +89,9 @@ func TestDumpBoundary(t *testing.T) {
 		execOK(t, db, env.SQL("CREATE TABLE t @on (id UInt64) ENGINE = MergeTree ORDER BY id"))
 		eng := testEngine(t, env, db, fsys)
 		_, err := eng.Dump(ctx, "m")
-		wantDumpRefused[*engine.BoundaryError](t, err, "module m", "adopt.previous")
+		wantDumpRefused(t, err, "module m", "adopt.previous")
 		_, err = eng.Dump(ctx, "m", engine.Objects("t"))
-		wantDumpRefused[*engine.BoundaryError](t, err, "--objects")
+		wantDumpRefused(t, err, "--objects")
 		// Without migrations the lock has no boundary; a partial dump keeps that of the lock.
 		d, err := testEngine(t, env, db, fstest.MapFS{"m/module.yaml": file("")}).Dump(ctx, "m")
 		if err != nil {
@@ -100,7 +100,7 @@ func TestDumpBoundary(t *testing.T) {
 		want(t, "migration", d.Lock.Migration, int64(0))
 		d.Lock.Migration = v1
 		_, err = testEngine(t, env, db, withDump(fsys, d)).Dump(ctx, "m", engine.Objects("t"))
-		wantDumpRefused[*engine.BoundaryError](t, err, "does not have the module")
+		wantDumpRefused(t, err, "does not have the module")
 	})
 
 	t.Run("previous migrator", func(t *testing.T) {
@@ -120,7 +120,7 @@ func TestDumpBoundary(t *testing.T) {
 		// V3 without V2: no boundary says that.
 		execOK(t, db, "INSERT INTO log VALUES ('V3')")
 		_, err = eng.Dump(ctx, "m")
-		wantDumpRefused[*engine.BoundaryError](t, err, "20260101000003_u.sql", "20260101000002_b.sql")
+		wantDumpRefused(t, err, "20260101000003_u.sql", "20260101000002_b.sql")
 		execOK(t, db, "INSERT INTO log VALUES ('V9')")
 		var unknown *engine.PreviousError
 		if _, err = eng.Dump(ctx, "m"); !errors.As(err, &unknown) || !slices.Equal(unknown.Unknown, []string{"V9"}) {
@@ -137,7 +137,7 @@ func TestDumpBoundary(t *testing.T) {
 		execOK(t, db, env.SQL("CREATE TABLE log @on (v String) ENGINE = @replicated(log) ORDER BY v"))
 		execOK(t, db, "INSERT INTO log VALUES ('V1')")
 		_, err := testEngine(t, env, db, squash, previousLog).Dump(t.Context(), "m")
-		wantDumpRefused[*engine.BoundaryError](t, err, "only a part of", "20260101000001_t.sql")
+		wantDumpRefused(t, err, "only a part of", "20260101000001_t.sql")
 	})
 }
 
@@ -168,7 +168,7 @@ func TestDumpBoundaryManaged(t *testing.T) {
 	const b = "m/migrations/20260101000002_b.sql"
 	_, err = testEngine(t, env, db, edited(b, env.SQL("-- +modhouse alias V2\n"+
 		"ALTER TABLE t @on ADD COLUMN IF NOT EXISTS b UInt16"))).Dump(ctx, "m")
-	wantDumpRefused[*engine.BoundaryError](t, err, b, "edited")
+	wantDumpRefused(t, err, b, "edited")
 	if _, err = testEngine(t, env, db, edited(b, env.SQL("-- +modhouse alias V2\n-- a comment\n"+
 		"ALTER TABLE t @on\n  ADD COLUMN IF NOT EXISTS b UInt8"))).Dump(ctx, "m"); err != nil {
 		t.Errorf("a cosmetic edit: %v", err)
@@ -176,10 +176,10 @@ func TestDumpBoundaryManaged(t *testing.T) {
 	older := maps.Clone(fsys)
 	delete(older, "m/migrations/20260101000003_u.sql")
 	_, err = testEngine(t, env, db, older).Dump(ctx, "m")
-	wantDumpRefused[*engine.BoundaryError](t, err, "20260101000003_u.sql", "newer than every file")
+	wantDumpRefused(t, err, "20260101000003_u.sql", "newer than every file")
 
 	_, err = testEngine(t, env, db, fsys, engine.WithDump(engine.DumpConfig{Exclude: []string{"u"}})).Dump(ctx, "m")
-	wantDumpRefused[*engine.BoundaryError](t, err, "dump.exclude", "u")
+	wantDumpRefused(t, err, "dump.exclude", "u")
 
 	// A partial dump merges into the lock of the same migrations only.
 	partial := func(boundary int64) error {
@@ -197,7 +197,7 @@ func TestDumpBoundaryManaged(t *testing.T) {
 	if err := partial(v3); err != nil {
 		t.Errorf("a partial dump of the same migrations: %v", err)
 	}
-	wantDumpRefused[*engine.BoundaryError](t, partial(v2), "--objects", "at 20260101000002")
+	wantDumpRefused(t, partial(v2), "--objects", "at 20260101000002")
 
 	// A rollback counts, whatever the previous migrator remembers; its journal is not read.
 	if _, err := testEngine(t, env, db, fsys, engine.WithAllowRollback(true)).Rollback(ctx, 0); err != nil {
@@ -209,7 +209,7 @@ func TestDumpBoundaryManaged(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, "migration after the rollback", d.Lock.Migration, int64(v2))
-	wantDumpRefused[*engine.BoundaryError](t, partial(v3), "at migration 20260101000002")
+	wantDumpRefused(t, partial(v3), "at migration 20260101000002")
 
 	// A failed migration may have changed a part of the schema.
 	broken := edited("m/migrations/20260101000003_u.sql", "SELECT throwIf(1)")
@@ -217,7 +217,7 @@ func TestDumpBoundaryManaged(t *testing.T) {
 		t.Fatal("the migration did not fail")
 	}
 	_, err = testEngine(t, env, db, broken).Dump(ctx, "m")
-	wantDumpRefused[*engine.BoundaryError](t, err, "20260101000003_u.sql", "failed")
+	wantDumpRefused(t, err, "20260101000003_u.sql", "failed")
 }
 
 var previousLog = engine.WithAdopt(engine.AdoptConfig{Previous: "SELECT v FROM log"})
@@ -277,7 +277,7 @@ func TestDumpExclude(t *testing.T) {
 	}
 	execOK(t, db, env.SQL("CREATE VIEW applied @on AS SELECT max(v) AS v FROM schema_migrations"))
 	_, err = testEngine(t, env, db, fsys, exclude).Dump(ctx, "m")
-	wantDumpRefused[*engine.ExcludedRefError](t, err, "applied → schema_migrations")
+	wantDumpRefused(t, err, "applied → schema_migrations")
 }
 
 // TestPortableSourceNames: what still names the dumped database after a portable dump is
@@ -313,7 +313,7 @@ func TestPortableSourceNames(t *testing.T) {
 	}
 	fsys := fstest.MapFS{"m/module.yaml": file("")}
 	_, err := testEngine(t, env, db, fsys, engine.WithDump(engine.DumpConfig{})).Dump(ctx, "m")
-	wantDumpRefused[*engine.DatabaseNamedError](t, err, "local", "loopback", "self", "v", "dump.database_var")
+	wantDumpRefused(t, err, "local", "loopback", "self", "v", "dump.database_var")
 
 	d, err := testEngine(t, env, db, fsys).Dump(ctx, "m")
 	if err != nil {
@@ -405,13 +405,13 @@ func TestPortableForeignDatabase(t *testing.T) {
 	stale.Files = slices.Clone(d.Files)
 	stale.Files[0].Content = []byte(strings.ReplaceAll(string(d.Files[0].Content), "${D_SOURCE_DB}", "${CH_DB}"))
 	_, err = testEngine(t, env, db, withDump(fsys, &stale)).Dump(ctx, "m")
-	wantDumpRefused[*engine.BindingConflictError](t, err, "source.db", "${CH_DB}")
+	wantDumpRefused(t, err, "source.db", "${CH_DB}")
 
 	query := chtest.Database(t, env)
 	execOK(t, query, "CREATE TABLE c (id UInt64, n String) ENGINE = MergeTree ORDER BY id")
 	execOK(t, query, dict("QUERY 'SELECT id, n FROM "+dbName(t, query)+".c'"))
 	_, err = testEngine(t, env, query, fsys).Dump(ctx, "m")
-	wantDumpRefused[*engine.ForeignDatabaseError](t, err, "another server", ": d;")
+	wantDumpRefused(t, err, "another server", ": d;")
 }
 
 // TestPortableSecondServer: a dictionary that reads the database of the same name on a
@@ -561,7 +561,7 @@ func TestPortableKeepsBindings(t *testing.T) {
 			fsys["other/schema/q2.sql"] = file(kafkaTable("q2", "${BROKERS}", "${OTHER}returns", "g"))
 			d, err := c.db.dump(t, fsys, nil)
 			if c.conflict {
-				wantDumpRefused[*engine.BindingConflictError](t, err, "q2 [setting.kafka_broker_list]", "${BROKERS}")
+				wantDumpRefused(t, err, "q2 [setting.kafka_broker_list]", "${BROKERS}")
 			} else if err != nil || slices.ContainsFunc(d.Files, func(f engine.DumpFile) bool { return f.Object == "q2" }) {
 				t.Errorf("%s: %v", name, err)
 			}
@@ -643,7 +643,7 @@ func TestPortableKeepsBindings(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, err := differ.dump(t, differ.fs(c.files), c.vars)
-			wantDumpRefused[*engine.BindingConflictError](t, err, c.want...)
+			wantDumpRefused(t, err, c.want...)
 		})
 	}
 }

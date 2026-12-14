@@ -18,33 +18,14 @@ import (
 // never taken for the author's intent, and what the kept placeholders claim is checked
 // against the live objects (keeper).
 
-// BindingConflictError is returned by Dump when the placeholders of the
-// previous schema files do not give the live objects, or name a place the server no
-// longer shows. Nothing is written.
-type BindingConflictError struct {
-	Conflicts []BindingConflict
+// bindingConflict is one object and its addresses that need a decision of the author: the
+// placeholders of its previous file do not give the live object, or name a place the
+// server no longer shows.
+type bindingConflict struct {
+	object    string
+	addresses []string
+	reason    string
 }
-
-// BindingConflict is one object and its addresses that need a decision of the author.
-type BindingConflict struct {
-	Object    string
-	Addresses []string
-	Reason    string
-}
-
-func (e *BindingConflictError) Error() string {
-	var b strings.Builder
-	b.WriteString("the placeholders of the previous schema files do not give the live objects; change the file " +
-		"or the value of its variable:")
-	for _, c := range e.Conflicts {
-		b.WriteString("\n  " + c.Object + " [" + strings.Join(c.Addresses, ", ") + "]: " + c.Reason)
-	}
-
-	return b.String()
-}
-
-// Code is the code of the error (errcode).
-func (*BindingConflictError) Code() string { return codeDumpRefused }
 
 // keeper keeps the placeholders of the previous files through one dump.
 type keeper struct {
@@ -56,7 +37,7 @@ type keeper struct {
 	seen map[string][]observation
 	used map[string][]observation
 	// conflicts found so far; with any, the dump writes nothing.
-	conflicts []BindingConflict
+	conflicts []bindingConflict
 }
 
 // observation is a place where a variable stands, with the live value there.
@@ -108,7 +89,7 @@ func wholeVariable(text string) (string, bool) {
 func (kp *keeper) keep(ctx context.Context, name string, sf *File, live liveObject, content, entry string,
 ) (string, string, map[string]string, bool) {
 	refuse := func(reason string, addresses ...string) (string, string, map[string]string, bool) {
-		kp.conflicts = append(kp.conflicts, BindingConflict{Object: name, Addresses: addresses, Reason: reason})
+		kp.conflicts = append(kp.conflicts, bindingConflict{name, addresses, reason})
 
 		return "", "", nil, false
 	}
@@ -271,9 +252,9 @@ func (kp *keeper) finish() error {
 		}
 		for _, o := range all {
 			if o.value != want {
-				kp.conflicts = append(kp.conflicts, BindingConflict{
-					Object: o.object, Addresses: []string{o.address},
-					Reason: "${" + name + "} has another value " + where + ": one variable cannot stand for both",
+				kp.conflicts = append(kp.conflicts, bindingConflict{
+					object: o.object, addresses: []string{o.address},
+					reason: "${" + name + "} has another value " + where + ": one variable cannot stand for both",
 				})
 			}
 		}
@@ -281,9 +262,14 @@ func (kp *keeper) finish() error {
 	if len(kp.conflicts) == 0 {
 		return nil
 	}
-	slices.SortStableFunc(kp.conflicts, func(a, b BindingConflict) int { return strings.Compare(a.Object, b.Object) })
+	slices.SortStableFunc(kp.conflicts, func(a, b bindingConflict) int { return strings.Compare(a.object, b.object) })
+	var b strings.Builder
+	for _, c := range kp.conflicts {
+		b.WriteString("\n  " + c.object + " [" + strings.Join(c.addresses, ", ") + "]: " + c.reason)
+	}
 
-	return &BindingConflictError{Conflicts: kp.conflicts}
+	return refuseDump("the placeholders of the previous schema files do not give the live objects; change the file "+
+		"or the value of its variable:%s", b.String())
 }
 
 // droppedVars returns the variables that stand at fewer places in content than in the

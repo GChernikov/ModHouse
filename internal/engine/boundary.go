@@ -8,22 +8,14 @@ import (
 	"github.com/gchernikov/modhouse/internal/state"
 )
 
-// BoundaryError is returned by Dump of a module with migrations when nothing proves
-// which of them the dumped files include: a fresh install would record migrations whose
-// effect schema/ lacks, or run again those it has. Nothing is written.
-type BoundaryError struct {
-	Module string
-	Reason string
+// unprovenBoundary refuses a dump of a module with migrations when nothing proves which of
+// them the dumped files include: a fresh install would record migrations whose effect
+// schema/ lacks, or run again those it has.
+func unprovenBoundary(m *Module, reason string) error {
+	return refuseDump("module %s has migrations, and %s: schema.lock would claim migrations the dumped schema may "+
+		"lack. Dump into a module without migrations, write the files with schema refresh, or name the migrations a "+
+		"previous migrator applied (adopt.previous)", m.Name, reason)
 }
-
-func (e *BoundaryError) Error() string {
-	return "module " + e.Module + " has migrations, and " + e.Reason + ": schema.lock would claim migrations " +
-		"the dumped schema may lack. Dump into a module without migrations, write the files with schema " +
-		"refresh, or name the migrations a previous migrator applied (adopt.previous)"
-}
-
-// Code is the code of the error (errcode).
-func (*BoundaryError) Code() string { return codeDumpRefused }
 
 // dumpBoundary returns the last migration of m whose effect the dumped database has, as
 // one authority tells, never as the files do: the journal (modhouse_versions) of an
@@ -34,7 +26,7 @@ func (e *Engine) dumpBoundary(ctx context.Context, m *Module, partial bool) (int
 	if m.LastMigration() == 0 {
 		return 0, nil
 	}
-	refuse := func(reason string) (int64, error) { return 0, &BoundaryError{Module: m.Name, Reason: reason} }
+	refuse := func(reason string) (int64, error) { return 0, unprovenBoundary(m, reason) }
 	if partial && m.Lock == nil {
 		return refuse("a partial dump (--objects) has no schema.lock to merge into")
 	}

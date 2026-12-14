@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -11,8 +12,21 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// codeDumpRefused is the code of the errors that stop a dump before it writes anything.
-const codeDumpRefused = "dump_refused"
+// DumpRefusedError stops a dump before it writes anything: the files would claim or name what
+// they must not, or could not be installed (docs/spec/CLI.md, "schema dump").
+type DumpRefusedError struct {
+	Reason string
+}
+
+func (e *DumpRefusedError) Error() string { return e.Reason }
+
+// Code is the code of the error (errcode).
+func (*DumpRefusedError) Code() string { return "dump_refused" }
+
+// refuseDump returns a DumpRefusedError.
+func refuseDump(format string, args ...any) error {
+	return &DumpRefusedError{Reason: fmt.Sprintf(format, args...)}
+}
 
 // PortableDump is what a dump of a live database wrote and found (docs/spec/CLI.md,
 // "schema dump"): the variables it wrote at the places that name the environment, the
@@ -34,7 +48,7 @@ type PortableDump struct {
 	dbVar   string   // the database variable, which the dump writes itself
 	hidden  []string // objects whose file would still hold '[HIDDEN]'
 	dbNamed []string // objects that name the database without a database variable
-	foreign []string // objects whose text names the database of another server (ForeignDatabaseError)
+	foreign []string // objects whose text names the database of another server
 }
 
 // liveObject is an object as the server shows it: the file and the lock entry the dump
@@ -89,73 +103,6 @@ type DroppedVariable struct {
 	Name   string `json:"name"`
 	Object string `json:"object"`
 }
-
-// ExcludedRefError is returned by Dump when objects reference one that dump.exclude
-// leaves out. Nothing is written.
-type ExcludedRefError struct {
-	Refs []string // "object → excluded object"
-}
-
-func (e *ExcludedRefError) Error() string {
-	return "these objects reference an object dump.exclude leaves out, and could not be installed without it: " +
-		strings.Join(e.Refs, ", ") + "; exclude them too, or keep it"
-}
-
-// Code is the code of the error (errcode).
-func (*ExcludedRefError) Code() string { return codeDumpRefused }
-
-// DatabaseNamedError is returned by Dump without dump.database_var when the
-// files of objects would name the dumped database in string literals or calls (a
-// dictionary DB or QUERY, dictGet('db.d'), db.pv(...)): installed elsewhere they would
-// read the source database. Nothing is written.
-type DatabaseNamedError struct {
-	DB      string
-	Objects []string
-}
-
-func (e *DatabaseNamedError) Error() string {
-	return "these objects name the database " + e.DB + " where the dump writes the database variable " +
-		"(string literals, calls of parameterised views): " + strings.Join(e.Objects, ", ") + "; set " +
-		"dump.database_var in modhouse.yaml (e.g. CH_DB, with vars: CH_DB: \"${CLICKHOUSE_DB}\")"
-}
-
-// Code is the code of the error (errcode).
-func (*DatabaseNamedError) Code() string { return codeDumpRefused }
-
-// ForeignDatabaseError is returned by Dump when the query of a dictionary on
-// another server, or a call of remote(), names a database with the name of the dumped one:
-// no variable may stand there, and the database variable would read another database of
-// that server. Nothing is written.
-type ForeignDatabaseError struct {
-	DB      string
-	Objects []string
-}
-
-func (e *ForeignDatabaseError) Error() string {
-	return "these objects name a database " + e.DB + " of another server in a query or a call of remote(), where " +
-		"the dump cannot tell it from the dumped one: " + strings.Join(e.Objects, ", ") + "; read it through a " +
-		"dictionary with DB and TABLE in its source, or, when the address is this server, without the address"
-}
-
-// Code is the code of the error (errcode).
-func (*ForeignDatabaseError) Code() string { return codeDumpRefused }
-
-// HiddenValueError is returned by Dump when the file of an object
-// would hold a value the server hides at no place the dump makes a variable (an argument
-// of a parameterised view, 26.11+): installed, it would store '[HIDDEN]'. Nothing is
-// written.
-type HiddenValueError struct {
-	Objects []string
-}
-
-func (e *HiddenValueError) Error() string {
-	return "the server hides a value of these objects at no place the dump makes a variable, and the file would " +
-		"hold '[HIDDEN]': " + strings.Join(e.Objects, ", ") + "; write their SQL by hand (the argument of a " +
-		"parameterised view: its value)"
-}
-
-// Code is the code of the error (errcode).
-func (*HiddenValueError) Code() string { return codeDumpRefused }
 
 // Variable is a placeholder a dump wrote at a place of an object: Value is what
 // the dumped database has there; Required, the server hides it and an operator gives it.
@@ -225,19 +172,25 @@ func (p *PortableDump) sourceNames(object, content, db string) {
 }
 
 // refused returns why the files of the dump of database db must not be written: values
-// that only the author knows, or that name the source.
+// that only the author knows, or that name the source, so that installed elsewhere they
+// would store '[HIDDEN]' or read the source.
 func (p *PortableDump) refused(db string) error {
 	if err := p.keeper.finish(); err != nil {
 		return err
 	}
-	if len(p.hidden) > 0 {
-		return &HiddenValueError{Objects: p.hidden}
-	}
-	if len(p.foreign) > 0 {
-		return &ForeignDatabaseError{DB: db, Objects: p.foreign}
-	}
-	if len(p.dbNamed) > 0 {
-		return &DatabaseNamedError{DB: db, Objects: p.dbNamed}
+	switch {
+	case len(p.hidden) > 0:
+		return refuseDump("the server hides a value of these objects at no place the dump makes a variable, and the "+
+			"file would hold '[HIDDEN]': %s; write their SQL by hand (the argument of a parameterised view: its value)",
+			strings.Join(p.hidden, ", "))
+	case len(p.foreign) > 0:
+		return refuseDump("these objects name a database %s of another server in a query or a call of remote(), where "+
+			"the dump cannot tell it from the dumped one: %s; read it through a dictionary with DB and TABLE in its "+
+			"source, or, when the address is this server, without the address", db, strings.Join(p.foreign, ", "))
+	case len(p.dbNamed) > 0:
+		return refuseDump("these objects name the database %s where the dump writes the database variable (string "+
+			"literals, calls of parameterised views): %s; set dump.database_var in modhouse.yaml (e.g. CH_DB, with "+
+			"vars: CH_DB: \"${CLICKHOUSE_DB}\")", db, strings.Join(p.dbNamed, ", "))
 	}
 
 	return nil

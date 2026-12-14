@@ -42,19 +42,10 @@ func refuseInitialData(p *Project, modules []string) error {
 	return nil
 }
 
-// InitialDataError is returned by Dump when the rows of a table cannot be a part of the
-// module. Nothing is written.
-type InitialDataError struct {
-	Object string
-	Reason string
+// refuseData refuses a dump when the rows of a table cannot be a part of the module.
+func refuseData(object, reason string) error {
+	return refuseDump("initial data of %s: %s", object, reason)
 }
-
-func (e *InitialDataError) Error() string {
-	return "initial data of " + e.Object + ": " + e.Reason
-}
-
-// Code is the code of the error (errcode).
-func (*InitialDataError) Code() string { return codeDumpRefused }
 
 // DataTable is a table whose rows are a part of a module.
 type DataTable struct {
@@ -216,7 +207,7 @@ func (r *run) readData(ctx context.Context, name string, columns []string) ([][]
 		}
 		i := len(out) - 1
 		if out[i] = append(append(out[i], line...), '\n'); len(out[i]) > project.MaxDataBytes {
-			return nil, fmt.Errorf("%w: %s has more than %d bytes of them", errDataLimit, name, project.MaxDataBytes)
+			return nil, refuseData(name, fmt.Sprintf("more than %d bytes", project.MaxDataBytes))
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -226,9 +217,6 @@ func (r *run) readData(ctx context.Context, name string, columns []string) ([][]
 	return out, nil
 }
 
-// errDataLimit is returned for more rows or bytes than initial data may have.
-var errDataLimit = errcode.New(codeDumpRefused, "too much for initial data")
-
 // dumpData reads the rows of the tables of the module with initial data into d and ties
 // them to their entries of the lock.
 func (e *Engine) dumpData(ctx context.Context, p *Project, f *dumpFacts, keep map[string]bool, d *Dump) error {
@@ -237,8 +225,8 @@ func (e *Engine) dumpData(ctx context.Context, p *Project, f *dumpFacts, keep ma
 		return nil
 	}
 	if d.Partial {
-		return fmt.Errorf("%w: module %s has initial data, which belongs to its whole schema: dump the whole module",
-			errPartialDump, m.Name)
+		return refuseDump("module %s has initial data, which belongs to its whole schema: dump the whole module",
+			m.Name)
 	}
 	r, err := e.begin(ctx, []RunOption{Modules(m.Name)}, unvalidated)
 	if err != nil {
@@ -261,7 +249,7 @@ func (e *Engine) dumpData(ctx context.Context, p *Project, f *dumpFacts, keep ma
 			reason = r.unfitDataTable(m, name, f.graph.Objects[name].Create, after)
 		}
 		if reason != "" {
-			return &InitialDataError{Object: name, Reason: reason}
+			return refuseData(name, reason)
 		}
 		content, n, err := r.exportData(ctx, name)
 		if err != nil {
@@ -304,7 +292,7 @@ func (r *run) exportData(ctx context.Context, name string) ([]byte, int, error) 
 		return nil, 0, err
 	}
 	if unfit != "" {
-		return nil, 0, &InitialDataError{Object: name, Reason: unfit}
+		return nil, 0, refuseData(name, unfit)
 	}
 	var n uint64
 	if err := r.e.db.QueryRowContext(ctx, "SELECT count() FROM "+sqlfile.QuoteName(name)+" SETTINGS final = 0").
@@ -312,14 +300,14 @@ func (r *run) exportData(ctx context.Context, name string) ([]byte, int, error) 
 		return nil, 0, fmt.Errorf("count the rows of %s: %w", name, err)
 	}
 	if n > project.MaxDataRows {
-		return nil, 0, fmt.Errorf("%w: %s has %d rows, the limit is %d", errDataLimit, name, n, project.MaxDataRows)
+		return nil, 0, refuseData(name, fmt.Sprintf("it has %d rows, the limit is %d", n, project.MaxDataRows))
 	}
 	content, same, err := r.awaitData(ctx, name, columns, nil)
 	if err != nil {
 		return nil, 0, err
 	}
 	if !same {
-		return nil, 0, &InitialDataError{Object: name, Reason: "its rows differ between the replicas"}
+		return nil, 0, refuseData(name, "its rows differ between the replicas")
 	}
 
 	return content, bytes.Count(content, []byte("\n")), nil

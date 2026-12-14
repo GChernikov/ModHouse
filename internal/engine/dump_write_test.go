@@ -241,7 +241,7 @@ func TestDumpWritePartialBoundary(t *testing.T) {
 		d.Partial = true
 		prepare(t, root, d)
 		before := tree(t, dir)
-		if err := d.Write(root, "schema"); !errors.Is(err, errPartialDump) {
+		if err := d.Write(root, "schema"); !errors.As(err, new(*DumpRefusedError)) {
 			t.Errorf("%s: %v", name, err)
 		}
 		if got := tree(t, dir); !maps.Equal(got, before) {

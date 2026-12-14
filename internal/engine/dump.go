@@ -213,8 +213,8 @@ func (e *Engine) catalogDump(ctx context.Context, m *Module, keep map[string]boo
 		return 0, err
 	}
 	if len(excluded) > 0 && m.LastMigration() > 0 {
-		return 0, &BoundaryError{Module: m.Name, Reason: "dump.exclude leaves out " + strings.Join(excluded, ", ") +
-			", which one of them may have created"}
+		return 0, unprovenBoundary(m, "dump.exclude leaves out "+strings.Join(excluded, ", ")+
+			", which one of them may have created")
 	}
 
 	return e.dumpBoundary(ctx, m, partial)
@@ -480,7 +480,8 @@ func checkExcludedRefs(d *Dump, patterns []string) error {
 		}
 	}
 	if len(out) > 0 {
-		return &ExcludedRefError{Refs: out}
+		return refuseDump("these objects reference an object dump.exclude leaves out, and could not be installed "+
+			"without it: %s; exclude them too, or keep it", strings.Join(out, ", "))
 	}
 
 	return nil

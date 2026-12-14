@@ -157,10 +157,8 @@ func TestPortableDumpHiddenViewArg(t *testing.T) {
 	}
 	eng := testEngine(t, env, src, fstest.MapFS{"m/module.yaml": file("")},
 		engine.WithVars(engine.Vars{"CH_DB": dbName(t, src)}), engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
-	var he *engine.HiddenValueError
-	if _, err := eng.Dump(t.Context(), "m"); !errors.As(err, &he) || !slices.Contains(he.Objects, "v") {
-		t.Fatalf("want a HiddenValueError of v, got %v", err)
-	}
+	_, err := eng.Dump(t.Context(), "m")
+	wantDumpRefused(t, err, "would hold '[HIDDEN]': v;")
 }
 
 // TestURLQueryCompared: two URL tables that differ only in the query of the URL read
