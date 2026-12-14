@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -121,44 +122,90 @@ type Unclassified struct {
 	Engine string `json:"engine"`
 }
 
-// take writes the places of the object t that name the environment (ddl.PortableOf) as
-// variables into its file content and its lock entry, and records them; so does the
-// database of a source on another server.
-func (p *PortableDump) take(t ddl.Table, live liveObject) (string, string, error) {
+// write returns the file and the lock entry of the object t with the placeholders of its
+// previous file sf, and the other places that name the environment (ddl.PortableOf) as
+// variables of their own, and records all of them; so is the database of a source on
+// another server. With a conflict (keeper) the result is not used: the dump is refused
+// once every object is read.
+func (p *PortableDump) write(ctx context.Context, t ddl.Table, sf *File, live liveObject) (string, string, error) {
 	found := ddl.PortableOf(t.Name, t.Engine, live.dumped, p.dbVar)
 	if live.foreignDB {
 		found.Places = append(found.Places, ddl.PortablePlace{
 			Address: foreignPlace, Role: sqlfile.PlaceRole(t.Engine, foreignPlace).Name, Value: p.keeper.k.DB,
 		})
 	}
-	bound := make(map[string]string, len(found.Places))
+	previous, values, ok := p.keeper.previous(ctx, t.Name, sf, live)
+	if !ok {
+		return "", "", nil
+	}
+	bound, required := maps.Clone(previous), make(map[string]bool)
+	if bound == nil {
+		bound = make(map[string]string, len(found.Places))
+	}
 	for _, pl := range found.Places {
+		if _, ok := previous[pl.Address]; ok {
+			required[pl.Address] = pl.Required
+
+			continue
+		}
 		name := p.name(t.Name, pl.Role)
 		bound[pl.Address] = "'${" + name + "}'"
 		p.Variables = append(p.Variables, Variable{
 			Name: name, Object: t.Name, Place: pl.Address, Value: pl.Value, Required: pl.Required,
 		})
 	}
+	p.keptVariables(t.Name, previous, values, required)
 	p.Dependencies = append(p.Dependencies, found.Dependencies...)
 	for _, k := range found.Kept {
-		p.Kept = append(p.Kept, KeptValue{Object: t.Name, Place: k.Address, Value: k.Value})
+		if _, ok := previous[k.Address]; !ok {
+			p.Kept = append(p.Kept, KeptValue{Object: t.Name, Place: k.Address, Value: k.Value})
+		}
 	}
 	if found.Unclassified {
 		p.Unclassified = append(p.Unclassified, Unclassified{Object: t.Name, Engine: t.Engine})
 	}
-	content, err := ddl.Bind(live.dumped, bound, false)
-	if err != nil {
-		return "", "", err
+	content, berr := ddl.Bind(live.dumped, bound, false)
+	if berr != nil {
+		return "", "", p.unbound(t.Name, previous, berr)
+	}
+	entry, berr := ddl.Bind(live.entry, bound, true)
+	if berr != nil {
+		return "", "", p.unbound(t.Name, previous, berr)
 	}
 	if hiddenLiteral(content) {
 		p.hidden = append(p.hidden, t.Name)
 	}
-	entry, err := ddl.Bind(live.entry, bound, true)
-	if err != nil {
-		return "", "", err
-	}
 
 	return content, entry, nil
+}
+
+// unbound records a placeholder of the previous file that cannot stand at its place as a
+// conflict; a variable of the dump itself is an error.
+func (p *PortableDump) unbound(object string, previous map[string]string, err *ddl.BindError) error {
+	if _, ok := previous[err.Address]; !ok {
+		return err
+	}
+	p.keeper.conflict(object, err.Error(), err.Address)
+
+	return nil
+}
+
+// keptVariables reports the variables of the previous file of an object: values are the
+// live ones of those that stand alone, required the places whose value the server hides.
+func (p *PortableDump) keptVariables(object string, previous, values map[string]string, required map[string]bool) {
+	for _, a := range slices.Sorted(maps.Keys(previous)) {
+		_, whole := wholeVariable(previous[a])
+		for _, ph := range envsub.Scan(previous[a]) {
+			if ph.Name == p.dbVar {
+				continue
+			}
+			v := Variable{Name: ph.Name, Object: object, Place: a, Required: whole && required[a]}
+			if !v.Required {
+				v.Value = values[a]
+			}
+			p.Variables = append(p.Variables, v)
+		}
+	}
 }
 
 // sourceNames records for review where the final file of object still names the dumped
@@ -194,43 +241,6 @@ func (p *PortableDump) refused(db string) error {
 	}
 
 	return nil
-}
-
-// adopt makes the report say what the file of object says: a place of the previous file
-// (bound) has the variables written there, not the one generated for it, whose name is
-// free again, and is no kept value. seen are the live values of those that stand alone.
-func (p *PortableDump) adopt(object string, bound map[string]string, seen map[string][]observation) {
-	required := make(map[string]bool)
-	p.Variables = slices.DeleteFunc(p.Variables, func(v Variable) bool {
-		_, ok := bound[v.Place]
-		if v.Object != object || !ok {
-			return false
-		}
-		delete(p.used, v.Name)
-		required[v.Place] = v.Required
-
-		return true
-	})
-	p.Kept = slices.DeleteFunc(p.Kept, func(k KeptValue) bool {
-		_, ok := bound[k.Place]
-
-		return k.Object == object && ok
-	})
-	for _, a := range slices.Sorted(maps.Keys(bound)) {
-		_, whole := wholeVariable(bound[a])
-		for _, ph := range envsub.Scan(bound[a]) {
-			if ph.Name == p.dbVar {
-				continue
-			}
-			v := Variable{Name: ph.Name, Object: object, Place: a, Required: whole && required[a]}
-			if i := slices.IndexFunc(seen[ph.Name], func(o observation) bool {
-				return o.object == object && o.address == a
-			}); i >= 0 && !v.Required {
-				v.Value = seen[ph.Name][i].value
-			}
-			p.Variables = append(p.Variables, v)
-		}
-	}
 }
 
 // name returns the variable of a place of an object: the object and the role of the

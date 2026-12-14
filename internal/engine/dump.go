@@ -316,9 +316,12 @@ func (e *Engine) liveDumpFile(ctx context.Context, facts *dumpFacts, d *Dump, t 
 	if err := live.keepForeign(facts.graph.Objects[t.Name], facts.k.DB); err != nil {
 		return "", "", fmt.Errorf("%s: %w", t.Name, err)
 	}
-	content, entry, err := p.take(t, live)
+	content, entry, err := p.write(ctx, t, sf, live)
 	if err != nil {
 		return "", "", fmt.Errorf("%s: %w", t.Name, err)
+	}
+	if content == "" {
+		return "", "", nil // a conflict: refused at the end, with the others
 	}
 	if p.dbVar == "" && ddl.NamesDatabase(content, facts.k.DB, facts.k.Objects, t.Name) {
 		p.dbNamed = append(p.dbNamed, t.Name)
@@ -326,21 +329,14 @@ func (e *Engine) liveDumpFile(ctx context.Context, facts *dumpFacts, d *Dump, t 
 	if live.foreignText {
 		p.foreign = append(p.foreign, t.Name)
 	}
-	defer func() { p.sourceNames(t.Name, content, facts.k.DB) }()
-	if sf == nil {
-		return content, entry, nil
-	}
-	kept, keptEntry, bound, ok := p.keeper.keep(ctx, t.Name, sf, live, content, entry)
-	if !ok {
-		return content, entry, nil // refused at the end, with the other conflicts
-	}
-	content = kept
-	p.adopt(t.Name, bound, p.keeper.seen)
-	for _, name := range droppedVars(string(sf.Content), content) {
-		p.Dropped = append(p.Dropped, DroppedVariable{Name: name, Object: t.Name})
+	p.sourceNames(t.Name, content, facts.k.DB)
+	if sf != nil {
+		for _, name := range droppedVars(string(sf.Content), content) {
+			p.Dropped = append(p.Dropped, DroppedVariable{Name: name, Object: t.Name})
+		}
 	}
 
-	return content, keptEntry, nil
+	return content, entry, nil
 }
 
 // serverReplicaDefaults are default_replica_path and default_replica_name of the

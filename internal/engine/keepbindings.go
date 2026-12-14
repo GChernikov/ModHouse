@@ -81,19 +81,21 @@ func wholeVariable(text string) (string, bool) {
 	return phs[0].Name, true
 }
 
-// keep returns content and entry, the file and the lock entry the catalog gives for an
-// object, with the placeholders of its previous file put back, and those by address; ok
-// is false when it recorded a conflict. live is the object before the dump made variables.
-// A setting or TTL whose place is gone loses its
-// placeholder (RESET SETTING, REMOVE TTL); another place gone is a conflict.
-func (kp *keeper) keep(ctx context.Context, name string, sf *File, live liveObject, content, entry string,
-) (string, string, map[string]string, bool) {
-	refuse := func(reason string, addresses ...string) (string, string, map[string]string, bool) {
-		kp.conflicts = append(kp.conflicts, bindingConflict{name, addresses, reason})
+// previous returns the placeholders of the previous file sf of an object to put back, by
+// address, and the live values of those that stand alone; ok is false when it recorded a
+// conflict. A setting or TTL whose place is gone loses its placeholder (RESET SETTING,
+// REMOVE TTL); another place gone is a conflict.
+func (kp *keeper) previous(ctx context.Context, name string, sf *File, live liveObject,
+) (map[string]string, map[string]string, bool) {
+	refuse := func(reason string, addresses ...string) (map[string]string, map[string]string, bool) {
+		kp.conflict(name, reason, addresses...)
 
-		return "", "", nil, false
+		return nil, nil, false
 	}
-	shown := placeTexts(content)
+	if sf == nil {
+		return nil, nil, true
+	}
+	shown := placeTexts(live.dumped)
 	bound := make(map[string]string)
 	var gone []string
 	for a, text := range placeTexts(string(sf.Content)) {
@@ -111,35 +113,29 @@ func (kp *keeper) keep(ctx context.Context, name string, sf *File, live liveObje
 
 		return refuse("the server shows no such place", gone...)
 	}
-	if len(bound) == 0 {
-		return content, entry, nil, true
-	}
 	if dbVar := kp.e.opts.dump.DatabaseVar; live.foreignDB && slices.ContainsFunc(envsub.Scan(bound[foreignPlace]),
 		func(ph envsub.Placeholder) bool { return ph.Name == dbVar }) {
 		return refuse("${"+dbVar+"} is the database of this server, and the source reads another one: write its "+
 			"database, or a variable of its own", foreignPlace)
 	}
-	file, berr := ddl.Bind(content, bound, false)
-	if berr != nil {
-		return refuse(berr.Error(), berr.Address)
-	}
-	lock, berr := ddl.Bind(entry, bound, true)
-	if berr != nil {
-		return refuse(berr.Error(), berr.Address)
-	}
-	expressions := kp.observe(name, placeTexts(live.dumped), bound)
+	values, expressions := kp.observe(name, placeTexts(live.dumped), bound)
 	if why, failing := kp.reproduced(ctx, live, expressions); why != "" {
 		return refuse(why, failing...)
 	}
 
-	return file, lock, bound, true
+	return bound, values, true
+}
+
+// conflict records that the placeholders of an object at addresses need a decision.
+func (kp *keeper) conflict(object, reason string, addresses ...string) {
+	kp.conflicts = append(kp.conflicts, bindingConflict{object, addresses, reason})
 }
 
 // observe records the live values of the variables of bound, by the places of the DDL
-// of the server, and returns the places bound to more than one variable alone: only an
-// expression needs the values of vars to be checked.
-func (kp *keeper) observe(object string, live, bound map[string]string) map[string]string {
-	expressions := make(map[string]string)
+// of the server, and returns them by place with the places bound to more than one variable
+// alone: only an expression needs the values of vars to be checked.
+func (kp *keeper) observe(object string, live, bound map[string]string) (map[string]string, map[string]string) {
+	values, expressions := make(map[string]string), make(map[string]string)
 	for _, a := range slices.Sorted(maps.Keys(bound)) {
 		text := bound[a]
 		o := observation{object: object, address: a}
@@ -160,11 +156,11 @@ func (kp *keeper) observe(object string, live, bound map[string]string) map[stri
 		if strings.HasPrefix(value, "'") {
 			value = sqlfile.Unquote(value)
 		}
-		o.value = value
+		o.value, values[a] = value, value
 		kp.seen[name] = append(kp.seen[name], o)
 	}
 
-	return expressions
+	return values, expressions
 }
 
 // observeOthers records the live values of the variables of the dumped objects where the
@@ -252,10 +248,8 @@ func (kp *keeper) finish() error {
 		}
 		for _, o := range all {
 			if o.value != want {
-				kp.conflicts = append(kp.conflicts, bindingConflict{
-					object: o.object, addresses: []string{o.address},
-					reason: "${" + name + "} has another value " + where + ": one variable cannot stand for both",
-				})
+				kp.conflict(o.object, "${"+name+"} has another value "+where+": one variable cannot stand for both",
+					o.address)
 			}
 		}
 	}
