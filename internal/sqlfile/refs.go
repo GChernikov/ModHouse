@@ -472,68 +472,25 @@ func (s *scanner) call(i int) {
 	s.ref(db, name, kind, t.Line)
 }
 
-// source reads the CLICKHOUSE source whose "(" is at i; with a HOST that is no loopback,
-// its references are Remote, and what cannot be resolved there is not refused: no order
-// depends on another server.
+// source reads the CLICKHOUSE source whose "(" is at i. Of one with a HOST that is no
+// loopback the references are Remote, and what cannot be resolved there is not refused: no
+// order depends on another server.
 func (s *scanner) source(i int) {
 	refs, refusals := len(s.out.Refs), len(s.out.Refusals)
-	s.localSource(i)
-	if !remoteSource(s.toks, i) {
+	src := clickHouseSource(s.toks, i)
+	if src.Query != "" {
+		s.query(src.Query, src.queryLine)
+	}
+	if src.Table != "" {
+		s.ref(src.DB, src.Table, RefSource, s.at(i).Line)
+	}
+	if !src.remote {
 		return
 	}
 	for k := range s.out.Refs[refs:] {
 		s.out.Refs[refs+k].Remote = true
 	}
 	s.out.Refusals = s.out.Refusals[:refusals]
-}
-
-// localSource reads `CLICKHOUSE(… DB 'd' TABLE 't' QUERY '…')` whose "(" is at i.
-func (s *scanner) localSource(i int) {
-	var db, table string
-	line := s.at(i).Line
-	depth := 0
-	for ; i < len(s.toks); i++ {
-		t := s.toks[i]
-		switch {
-		case t.Is("("):
-			depth++
-		case t.Is(")"):
-			depth--
-		}
-		if depth == 0 {
-			break
-		}
-		if depth != 1 || t.Kind != Word {
-			continue
-		}
-		v := s.at(i + 1)
-		switch strings.ToUpper(t.Text) {
-		case "DB":
-			db = argValue(v)
-		case kwTable:
-			table = argValue(v)
-		case "QUERY":
-			if v.Kind == String {
-				s.query(stringValue(v), v.Line)
-			}
-		}
-	}
-	if table != "" {
-		s.ref(db, table, RefSource, line)
-	}
-}
-
-// remoteSource reports whether the CLICKHOUSE source whose "(" is at i names a HOST that
-// is no loopback. It may still be a name of this server: only the server tells
-// (system.tables.loading_dependencies_table).
-func remoteSource(toks []Token, i int) bool {
-	for _, f := range sourceFields(toks, i) {
-		if strings.EqualFold(toks[f[0]].Value, "HOST") {
-			return remoteHost(argValue(toks[f[1]]))
-		}
-	}
-
-	return false
 }
 
 // remoteHost reports whether an address, with or without a port, is known and is no loopback.
@@ -551,30 +508,49 @@ func remoteHost(address string) bool {
 }
 
 // RemoteSource is the CLICKHOUSE source of a dictionary whose HOST is no loopback. It may
-// still be this server by another name: only the server tells.
+// still be this server by another name: only the server tells
+// (system.tables.loading_dependencies_table).
 type RemoteSource struct{ DB, Table, Query string }
+
+// dictSource is the CLICKHOUSE source of a dictionary, also of this server.
+type dictSource struct {
+	RemoteSource
+
+	remote    bool
+	queryLine int
+}
+
+// clickHouseSource reads `CLICKHOUSE(… DB 'd' TABLE 't' QUERY '…')` whose "(" is at i.
+func clickHouseSource(toks []Token, i int) dictSource {
+	var out dictSource
+	for _, f := range sourceFields(toks, i) {
+		t := toks[f[1]]
+		switch v := argValue(t); strings.ToUpper(toks[f[0]].Value) {
+		case "HOST":
+			out.remote = remoteHost(v)
+		case "DB":
+			out.DB = v
+		case kwTable:
+			out.Table = v
+		case "QUERY":
+			if t.Kind == String {
+				out.Query, out.queryLine = v, t.Line
+			}
+		}
+	}
+
+	return out
+}
 
 // RemoteSourceOf returns the RemoteSource of a dictionary, nil for any other DDL.
 func RemoteSourceOf(ddl string) *RemoteSource {
 	toks := LexCode(ddl)
 	for i := 0; i+1 < len(toks); i++ {
-		if !toks[i].Is("CLICKHOUSE") || !toks[i+1].Is("(") || !remoteSource(toks, i+1) {
-			continue
-		}
-		out := &RemoteSource{}
-		for _, f := range sourceFields(toks, i+1) {
-			v := argValue(toks[f[1]])
-			switch strings.ToUpper(toks[f[0]].Value) {
-			case "DB":
-				out.DB = v
-			case "TABLE":
-				out.Table = v
-			case "QUERY":
-				out.Query = v
+		if toks[i].Is("CLICKHOUSE") && toks[i+1].Is("(") {
+			if src := clickHouseSource(toks, i+1); src.remote {
+				return &src.RemoteSource
 			}
 		}
-
-		return out
 	}
 
 	return nil
