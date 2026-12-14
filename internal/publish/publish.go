@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -20,7 +19,7 @@ import (
 // Files are the generated files of a module.
 type Files struct {
 	Schema map[string][]byte // by path inside the schema directory
-	Data   map[string][]byte // the rows of the tables with initial data, by object
+	Data   map[string][]byte // the rows of the tables with initial data, by path inside data/
 	Lock   *project.Lock
 	// Merge is set for a part of the schema: the other files stay, and it gives the lock
 	// to write instead of Lock. It is called when no other writer can change the module.
@@ -45,11 +44,11 @@ func Write(root *os.Root, schemaDir string, f *Files) error {
 	} else if err != nil {
 		return err
 	}
-	dirs, err := f.stage(root, schemaDir)
+	folders, err := f.stage(root, schemaDir)
 	if err != nil {
 		return errors.Join(err, root.RemoveAll(project.DumpDir))
 	}
-	if err := swap(root, dirs, root.Rename); err != nil {
+	if err := swap(root, folders, root.Rename); err != nil {
 		return err
 	}
 	// Done: what a killed removal leaves must not look like the previous files.
@@ -74,64 +73,17 @@ const (
 	oldLock      = project.DumpOld + "/" + project.LockFile
 )
 
-// lockedRows are the objects whose rows the existing lock has: a dump replaces their
-// files. A lock that cannot be read has none this dump knows of.
-func lockedRows(root *os.Root) ([]string, error) {
-	data, err := root.ReadFile(project.LockFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	lock, err := project.ParseLock(data)
-	if err != nil {
-		return nil, nil //nolint:nilerr // the dump regenerates it
-	}
-	var out []string
-	for name, o := range lock.Objects {
-		if o.InitialData != nil {
-			out = append(out, name)
-		}
-	}
-
-	return out, nil
+// folder is a directory of the module as a dump leaves it: its files, and those of the
+// author next to them.
+type folder struct {
+	dir, staged string
+	files       map[string][]byte      // by path inside the directory
+	stale       func(path string) bool // a file of an earlier dump
 }
 
-// stageData stages the rows f gives: the files of the author next to them stay,
-// the rows of the old lock go. An empty directory is none.
-func (f *Files) stageData(root *os.Root, old []string) error {
-	if err := notLink(root, project.InitialDataDir); err != nil {
-		return err
-	}
-	empty := false
-	err := stageDir(root, project.InitialDataDir, stagedData, func(staged *os.Root) error {
-		for _, object := range old {
-			if err := staged.Remove(object + project.DataExt); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-		}
-		for object, rows := range f.Data {
-			if err := staged.WriteFile(object+project.DataExt, rows, 0o644); err != nil {
-				return err
-			}
-		}
-		left, err := fs.ReadDir(staged.FS(), ".")
-		empty = len(left) == 0
-
-		return err
-	})
-	if err != nil || !empty {
-		return err
-	}
-
-	return root.Remove(stagedData)
-}
-
-// stage writes the directories and the lock f gives into project.DumpDir and
-// returns the directories to replace: that of the schema and, when the module has or had
-// initial data, that of the rows.
-func (f *Files) stage(root *os.Root, schemaDir string) ([]string, error) {
+// stage writes the directories and the lock f gives into project.DumpDir and returns
+// them: that of the schema and, when the module has or had initial data, that of the rows.
+func (f *Files) stage(root *os.Root, schemaDir string) ([]folder, error) {
 	lock := f.Lock
 	if f.Merge != nil {
 		merged, err := f.Merge(root)
@@ -140,53 +92,92 @@ func (f *Files) stage(root *os.Root, schemaDir string) ([]string, error) {
 		}
 		lock = merged
 	}
-	err := stageDir(root, schemaDir, stagedSchema, func(staged *os.Root) error {
-		if f.Merge == nil {
-			if err := clearSchemaDir(staged); err != nil {
-				return err
-			}
-		}
-
-		return writeSchemaFiles(staged, f.Schema)
-	})
-	if err != nil {
-		return nil, err
-	}
-	dirs := []string{schemaDir}
+	folders := []folder{{
+		schemaDir, stagedSchema, f.Schema, func(p string) bool { return f.Merge == nil && isSchemaFile(p) },
+	}}
 	old, err := lockedRows(root)
 	if err != nil {
 		return nil, err
 	}
 	if len(old)+len(f.Data) > 0 {
-		dirs = append(dirs, project.InitialDataDir)
-		if err := f.stageData(root, old); err != nil {
+		if err := notLink(root, project.InitialDataDir); err != nil {
+			return nil, err
+		}
+		folders = append(folders, folder{
+			project.InitialDataDir, stagedData, f.Data, func(p string) bool { return old[p] },
+		})
+	}
+	for _, t := range folders {
+		if err := t.stage(root); err != nil {
 			return nil, err
 		}
 	}
 
-	return dirs, root.WriteFile(stagedLock, lock.Marshal(), 0o644)
+	return folders, root.WriteFile(stagedLock, lock.Marshal(), 0o644)
 }
 
-// stageDir copies the directory dir of the module to staged and changes the copy.
-func stageDir(root *os.Root, dir, staged string, change func(*os.Root) error) error {
-	if err := root.MkdirAll(staged, 0o755); err != nil {
+// lockedRows are the files in data/ with the rows the existing lock has. A lock that
+// cannot be read has none this dump knows of.
+func lockedRows(root *os.Root) (map[string]bool, error) {
+	data, err := root.ReadFile(project.LockFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil //nolint:nilnil // no lock, no rows
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool)
+	if lock, err := project.ParseLock(data); err == nil { // else the dump regenerates it
+		for name, o := range lock.Objects {
+			if o.InitialData != nil {
+				out[name+project.DataExt] = true
+			}
+		}
+	}
+
+	return out, nil
+}
+
+// isSchemaFile reports whether a full dump replaces the file at p of the schema directory:
+// a .sql in no hidden folder.
+func isSchemaFile(p string) bool {
+	folders := p[:strings.LastIndex(p, "/")+1]
+
+	return path.Ext(p) == ".sql" && !strings.Contains("/"+folders, "/.")
+}
+
+// stage makes t.staged: the files of t.dir but the stale ones, then those of t over them.
+// Directories without a file are left out, data/ itself too.
+func (t folder) stage(root *os.Root) error {
+	if err := root.MkdirAll(t.staged, 0o755); err != nil {
 		return err
 	}
-	dst, err := root.OpenRoot(staged)
+	dst, err := root.OpenRoot(t.staged)
 	if err != nil {
 		return err
 	}
 	defer dst.Close()
-	if err := copyDir(root, dir, dst); err != nil {
+	if err := t.keep(root, dst); err != nil {
+		return err
+	}
+	for name, content := range t.files {
+		if err := dst.MkdirAll(path.Dir(name), 0o755); err != nil {
+			return err
+		}
+		if err := dst.WriteFile(name, content, 0o644); err != nil {
+			return err
+		}
+	}
+	if left, err := fs.ReadDir(dst.FS(), "."); err != nil || len(left) > 0 || t.staged != stagedData {
 		return err
 	}
 
-	return change(dst)
+	return root.Remove(t.staged)
 }
 
-// copyDir copies a directory, when there is one, into dst.
-func copyDir(root *os.Root, dir string, dst *os.Root) error {
-	src, err := root.OpenRoot(dir)
+// keep copies the files of t.dir that are not stale into dst.
+func (t folder) keep(root, dst *os.Root) error {
+	src, err := root.OpenRoot(t.dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -196,12 +187,13 @@ func copyDir(root *os.Root, dir string, dst *os.Root) error {
 	defer src.Close()
 
 	return fs.WalkDir(src.FS(), ".", func(p string, e fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
+		if err != nil || e.IsDir() || t.stale(p) {
 			return err
-		case e.IsDir():
-			return dst.MkdirAll(p, 0o755)
-		case e.Type()&fs.ModeSymlink != 0:
+		}
+		if err := dst.MkdirAll(path.Dir(p), 0o755); err != nil {
+			return err
+		}
+		if e.Type()&fs.ModeSymlink != 0 {
 			target, err := src.Readlink(p)
 			if err != nil {
 				return err
@@ -224,19 +216,17 @@ func copyDir(root *os.Root, dir string, dst *os.Root) error {
 
 // swap renames the previous files away and the staged ones into place; on an error
 // it renames back what it did, newest first. The lock goes first and comes last: between
-// the renames a module has none, which no command takes for a whole one. dirs are the
-// directory of the schema and, when the dump touches it, that of the rows.
-func swap(root *os.Root, dirs []string, rename func(from, to string) error) error {
+// the renames a module has none, which no command takes for a whole one.
+func swap(root *os.Root, folders []folder, rename func(from, to string) error) error {
 	if err := root.Mkdir(project.DumpOld, 0o755); err != nil {
 		return err
 	}
 	steps := [][2]string{{project.LockFile, oldLock}}
-	staged := []string{stagedSchema, stagedData}
-	for i, dir := range dirs {
-		steps = append(steps, [2]string{dir, project.DumpOld + "/" + path.Base(staged[i])})
+	for _, t := range folders {
+		steps = append(steps, [2]string{t.dir, project.DumpOld + "/" + path.Base(t.staged)})
 	}
-	for i, dir := range dirs {
-		steps = append(steps, [2]string{staged[i], dir})
+	for _, t := range folders {
+		steps = append(steps, [2]string{t.staged, t.dir})
 	}
 	var done [][2]string
 	for _, step := range append(steps, [2]string{stagedLock, project.LockFile}) {
@@ -287,53 +277,6 @@ func notLink(root *os.Root, name string) error {
 		return err
 	case info.Mode()&os.ModeSymlink != 0:
 		return fmt.Errorf("%w: dump output %s is a symbolic link", fs.ErrInvalid, name)
-	}
-
-	return nil
-}
-
-func writeSchemaFiles(schema *os.Root, files map[string][]byte) error {
-	for name, content := range files {
-		p := filepath.FromSlash(name)
-		if err := schema.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			return err
-		}
-		if err := schema.WriteFile(p, content, 0o644); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func clearSchemaDir(root *os.Root) error {
-	var dirs []string
-	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return err
-		case d.IsDir() && p != "." && strings.HasPrefix(d.Name(), "."):
-			return fs.SkipDir
-		case d.IsDir():
-			dirs = append(dirs, p)
-		case filepath.Ext(p) == ".sql":
-			return root.Remove(p)
-		}
-
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	for _, d := range slices.Backward(dirs) {
-		if d == "." {
-			continue
-		}
-		if entries, err := fs.ReadDir(root.FS(), d); err == nil && len(entries) == 0 {
-			if err := root.Remove(d); err != nil {
-				return err
-			}
-		}
 	}
 
 	return nil

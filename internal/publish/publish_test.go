@@ -6,6 +6,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gchernikov/modhouse/internal/loader"
@@ -64,7 +66,7 @@ func dumpedModule(t *testing.T) (string, *os.Root) {
 func newFiles() *Files {
 	return &Files{
 		Schema: map[string][]byte{"a/old.sql": []byte("new")},
-		Data:   map[string][]byte{"old": []byte("{\"a\":1}\n")},
+		Data:   map[string][]byte{"old.jsonl": []byte("{\"a\":1}\n")},
 		Lock: &project.Lock{
 			Version: project.LockVersion, ServerVersion: "2",
 			Objects: map[string]project.LockObject{"old": {
@@ -101,6 +103,50 @@ func TestWriteReplaces(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "schema", "gone")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("an empty folder stays: %v", err)
+	}
+}
+
+// TestWriteKeeps: what a full dump takes for its own is a .sql in no hidden folder; links,
+// modes and other files are kept. A part keeps the other .sql files too.
+func TestWriteKeeps(t *testing.T) {
+	for name, partial := range map[string]bool{"full": false, "a part": true} {
+		dir, root := dumpedModule(t)
+		for _, p := range []string{"schema/.local/x.sql", "schema/b/.y/z.sql", "schema/b/run.sh", "schema/b/c/d.sql"} {
+			if err := root.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := root.WriteFile(p, []byte("mine"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := root.Symlink("notes.md", "schema/link.md"); err != nil {
+			t.Fatal(err)
+		}
+		d := newFiles()
+		want := []string{
+			"schema/.local/x.sql", "schema/a/old.sql", "schema/b/.y/z.sql", "schema/b/run.sh", "schema/link.md",
+			"schema/notes.md",
+		}
+		if partial {
+			d.Merge = func(*os.Root) (*project.Lock, error) { return d.Lock, nil }
+			want = append(want, "schema/b/c/d.sql", "schema/gone/gone.sql")
+		}
+		if err := Write(root, "schema", d); err != nil {
+			t.Fatal(err)
+		}
+		got := slices.Collect(maps.Keys(tree(t, dir)))
+		got = slices.DeleteFunc(got, func(p string) bool { return !strings.HasPrefix(p, "schema/") })
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", name, got, want)
+		}
+		if i, err := root.Stat("schema/b/run.sh"); err != nil || i.Mode().Perm() != 0o700 {
+			t.Errorf("%s: the mode of a file: %v %v", name, i, err)
+		}
+		if to, err := root.Readlink("schema/link.md"); err != nil || to != "notes.md" {
+			t.Errorf("%s: a link: %q %v", name, to, err)
+		}
 	}
 }
 

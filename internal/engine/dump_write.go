@@ -19,7 +19,7 @@ func (d *Dump) Write(root *os.Root, schemaDir string) error {
 		files.Schema[f.Path] = f.Content
 	}
 	for _, f := range d.InitialData {
-		files.Data[f.Object] = f.Content
+		files.Data[f.Object+project.DataExt] = f.Content
 	}
 	if d.Partial {
 		files.Merge = func(module *os.Root) (*project.Lock, error) { return mergeLock(module, d.Lock) }
