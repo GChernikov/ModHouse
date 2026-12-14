@@ -584,7 +584,7 @@ placeholder):
   placeholder of a file in `schema/` that the written file does not hold, when the
   scratch install did not run that file as it is (a base without `schema.lock` after a
   takeover, a file edited after the base): checked on the written file whatever wrote it
-  (`provenance.checkFileBindings`, shared by retained and regenerated files); a place the history writes a
+  (`provenance.checkFileBindings`; a file kept verbatim is that file); a place the history writes a
   placeholder to that the DDL of the server does not show (another number of engine
   arguments); a `RENAME COLUMN` of a column the TTL with a placeholder names, unless a
   `MODIFY TTL` writes it again after; a file that would hold a value the server hides
@@ -641,6 +641,25 @@ placeholder):
   dump, which writes nothing; the catalog gives the dependencies the target must
   have (a cluster, a storage policy, a named collection), and an engine or a source the
   dump does not know is listed to check by hand: no classifier of secrets in any text.
+
+- **one generator, two sources of placeholders** (studied 2026-12-14): `schema refresh` and
+  `schema dump` share the catalog, the graph, the transforms (`Engine.serverFile`), the
+  addresses of the places (`sqlfile.DefinitionPlaces`), the one function that writes a text at
+  an address (`ddl.Bind`) and the loop that makes the files and the lock (`Engine.dumpTables`),
+  which asks one of two for the SQL of an object: `provenance.write` (the history) or
+  `Engine.liveDumpFile` (the catalog, the previous file, the portable places). None of these
+  calls a migrator or reads a journal, and the second needs no history. A common model of the
+  evidence of both (bound, literal, removed, unknown) was drafted and left out: it added
+  code and removed no rule. What looks alike differs on purpose:
+  - a literal of the history is the author's word and stays; a literal of a previous file says
+    nothing, and the dump still makes an address a variable;
+  - a place that is gone loses its placeholder in both, but the history knows why, and the dump
+    refuses every place except a setting and a TTL;
+  - refresh compares the text of placeholders and never a value; the dump has only the values of
+    the live objects to check an old placeholder with;
+  - refresh binds the lock entry first and refuses before it asks the server for the file; the
+    dump needs the DDL of the server to know the places at all. One call that binds both broke
+    this order.
 
 - **initial data** (decided 2026-12-14): the rows of a small table as a part of a module whose
   migrations another tool runs, for its journal. Declared, never found; text the server writes

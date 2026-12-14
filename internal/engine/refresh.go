@@ -520,16 +520,10 @@ func (pv *provenance) bindings(src string) map[string]string {
 	if !strings.Contains(src, "${") {
 		return nil
 	}
-	var out map[string]string
-	if sts := sqlfile.Statements(src); len(sts) > 0 {
-		for _, p := range sqlfile.DefinitionPlaces(sts[0]) {
-			text := src[p.Off:p.End]
-			if slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) {
-				if out == nil {
-					out = make(map[string]string)
-				}
-				out[p.Address] = text
-			}
+	out := make(map[string]string)
+	for a, p := range sqlfile.DefinitionPlaces(src) {
+		if text := src[p.Off:p.End]; slices.ContainsFunc(envsub.Scan(text), pv.e.isVar) {
+			out[a] = text
 		}
 	}
 	return out
@@ -599,6 +593,27 @@ func (pv *provenance) checkFileBindings(module, name string, sf *File, content s
 				"another): refresh from the commit whose schema/ holds it (--base-ref), or write the object with a "+
 				"full CREATE with the placeholder in a migration (if you changed it, remove the file of the object)")
 	}
+}
+
+// write returns the file and lock entry of an object: those it has when it did not change
+// (Engine.unchanged), with the old entry, else those of its history, checked against the
+// bindings of the HEAD file and of the history. Both are empty after a refusal, which
+// refresh reports before the proof.
+func (pv *provenance) write(ctx context.Context, facts *dumpFacts, m *Module, sf *File,
+	name, canonical, cluster string,
+) (string, string, *project.LockObject, error) {
+	if old, ok := pv.e.unchanged(ctx, facts.k, pv, m, sf, name, canonical); ok {
+		return string(sf.Content), old.DDL, &old, nil
+	}
+	content, entry, err := pv.e.historyFile(ctx, pv, facts, m.Name, name, facts.graph.Objects[name].Create,
+		canonical, cluster)
+	if err != nil || content == "" {
+		return "", "", nil, err
+	}
+	pv.checkFileBindings(m.Name, name, sf, content)
+	pv.checkOutputBindings(m.Name, name, content, entry, canonical)
+
+	return content, entry, nil, nil
 }
 
 // historyFile restores a changed object from history and server DDL. A refusal
@@ -675,13 +690,11 @@ func (pv *provenance) bindHistoryLock(module, name, entry string, o *sqlfile.Ori
 func bindLock(o *sqlfile.Origin, entry string) (string, *ddl.BindError) {
 	bound := o.Placeholders()
 	if o.Full && strings.HasSuffix(sqlfile.EngineOf(o.Definition.Statement), "MergeTree") {
-		if sts := sqlfile.Statements(entry); len(sts) > 0 {
-			places := sqlfile.DefinitionPlaces(sts[0])
-			for _, address := range []string{"setting.allow_suspicious_low_cardinality_types", "setting.max_threads"} {
-				if _, shown := places[address]; !shown && bound[address] != "" &&
-					o.Places[address].At.Keyword(0) == "CREATE" {
-					delete(bound, address)
-				}
+		places := sqlfile.DefinitionPlaces(entry)
+		for _, address := range []string{"setting.allow_suspicious_low_cardinality_types", "setting.max_threads"} {
+			if _, shown := places[address]; !shown && bound[address] != "" &&
+				o.Places[address].At.Keyword(0) == "CREATE" {
+				delete(bound, address)
 			}
 		}
 	}

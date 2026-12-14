@@ -483,7 +483,7 @@ func TestHistoryCreateSettingWriteOrder(t *testing.T) {
 			t.Fatalf("%s: %+v", tc.sql, o)
 		}
 		var got string
-		if p, ok := DefinitionPlaces(Statements(raw)[0])["setting.a"]; ok {
+		if p, ok := DefinitionPlaces(raw)["setting.a"]; ok {
 			if text := raw[p.Off:p.End]; len(envsub.Scan(text)) > 0 {
 				got = text
 			}

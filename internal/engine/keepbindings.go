@@ -55,16 +55,13 @@ func (e *Engine) newKeeper(ctx context.Context, k *ddl.Canonicalizer) (*keeper, 
 }
 
 // placeTexts returns the text of each effective place of the first statement of content,
-// by address; on_cluster is topology, no part of the object.
+// by address; without on_cluster, which is topology, no part of the object.
 func placeTexts(content string) map[string]string {
 	out := make(map[string]string)
-	if sts := sqlfile.Statements(content); len(sts) > 0 {
-		for a, p := range sqlfile.DefinitionPlaces(sts[0]) {
-			if a != "on_cluster" {
-				out[a] = content[p.Off:p.End]
-			}
-		}
+	for a, p := range sqlfile.DefinitionPlaces(content) {
+		out[a] = content[p.Off:p.End]
 	}
+	delete(out, "on_cluster")
 
 	return out
 }
@@ -282,11 +279,9 @@ func droppedVars(previous, content string) []string {
 		for _, ph := range envsub.Scan(src) {
 			out[ph.Name]++
 		}
-		if sts := sqlfile.Statements(src); len(sts) > 0 {
-			if p, ok := sqlfile.DefinitionPlaces(sts[0])["on_cluster"]; ok {
-				for _, ph := range envsub.Scan(src[p.Off:p.End]) {
-					out[ph.Name]--
-				}
+		if p, ok := sqlfile.DefinitionPlaces(src)["on_cluster"]; ok {
+			for _, ph := range envsub.Scan(src[p.Off:p.End]) {
+				out[ph.Name]--
 			}
 		}
 

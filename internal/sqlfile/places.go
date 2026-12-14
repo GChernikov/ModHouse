@@ -99,11 +99,16 @@ func Places(st Statement) []Place {
 	return out
 }
 
-// DefinitionPlaces returns the effective parameterizable addresses of a single
-// definition. Unlike Places (which validates every occurrence), an overwritten
-// setting contributes only its final value, or no place for a complex value.
-func DefinitionPlaces(st Statement) map[string]Place {
+// DefinitionPlaces returns the effective parameterizable addresses of the first
+// statement of src, one definition. Unlike Places (which validates every occurrence), an
+// overwritten setting contributes only its final value, or no place for a complex value.
+func DefinitionPlaces(src string) map[string]Place {
 	out := make(map[string]Place)
+	sts := Statements(src)
+	if len(sts) == 0 {
+		return out
+	}
+	st := sts[0]
 	for _, p := range Places(st) {
 		out[p.Address] = p
 	}

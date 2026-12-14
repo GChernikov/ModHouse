@@ -228,7 +228,7 @@ func (e *Engine) catalogDump(ctx context.Context, m *Module, keep map[string]boo
 func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep map[string]bool, d *Dump,
 	pv *provenance,
 ) error {
-	k, g, facts := f.k, f.graph, f
+	g, facts := f.graph, f
 	files := schemaObjects(m)
 	for _, t := range f.tables {
 		if !keep[t.Name] {
@@ -260,39 +260,21 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		}
 		lo.File = f.Path
 		cluster := e.dumpCluster(m, t.Name, f.Kind, t.Engine)
-		var (
-			old project.LockObject
-			ok  bool
-		)
+		var content, entry string
 		if pv != nil {
-			old, ok = e.unchanged(ctx, k, pv, m, sf, t.Name, canonical)
+			var old *project.LockObject
+			content, entry, old, err = pv.write(ctx, facts, m, sf, t.Name, canonical, cluster)
+			if old != nil {
+				f.Verbatim = true
+				keepConfirmed(&lo, *old)
+			}
+		} else {
+			content, entry, err = e.liveDumpFile(ctx, facts, d, t, sf, src, canonical, cluster)
 		}
-		switch {
-		case ok:
-			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
-			keepConfirmed(&lo, old)
-		case pv != nil:
-			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, src, canonical, cluster)
-			if err != nil {
-				return err
-			}
-			if content == "" {
-				continue // refresh reports the collected provenance problems before proof
-			}
-			f.Content, lo.DDL = []byte(content), entry
-		default:
-			content, entry, err := e.liveDumpFile(ctx, facts, d, t, sf, src, canonical, cluster)
-			if err != nil {
-				return err
-			}
-			f.Content, lo.DDL = []byte(content), entry
+		if err != nil {
+			return err
 		}
-		if pv != nil {
-			pv.checkFileBindings(m.Name, t.Name, sf, string(f.Content))
-			if !f.Verbatim {
-				pv.checkOutputBindings(m.Name, t.Name, string(f.Content), lo.DDL, canonical)
-			}
-		}
+		f.Content, lo.DDL = []byte(content), entry
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo
 	}
