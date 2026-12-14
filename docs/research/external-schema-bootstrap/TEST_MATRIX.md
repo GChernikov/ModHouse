@@ -22,8 +22,10 @@ missing, 48 are new, all 106 cases of `TestRefreshParams` are there.
 ## Proof without a network
 
 A container with `--network none`, the linux binary and the real `clickhouse-client`; the
-oracle is `system.tables` and `system.columns` read without ModHouse. 47 checks on each of
-25.5.11.15, 26.3.62.3, 26.8.36.3 and 26.11.8.18 (single server), all pass.
+oracle is `system.tables` and `system.columns` read without ModHouse. 47 checks a release, on
+a single server, all pass: at `3006c2f` on 25.5.11.15, 26.3.62.3, 26.8.36.3 and 26.11.8.18,
+at `fee9d66` on 25.5.11.15, 26.3.62.3, 26.8.36.3 and 26.10.30.10. No run had both 26.10 and
+26.11. The CI matrix of the repository is another thing: it names its releases itself.
 
 | Level | Checks |
 |---|---|
@@ -42,11 +44,15 @@ profile of another database, a missing variable, an unknown subcommand. A wrong 
 | Subject | Tests |
 |---|---|
 | Boundary, base without the module, exclusion | `TestDumpBoundary`, `TestRefreshNewModule`, `TestDumpExclude` |
-| Sources of dictionaries, placeholders | `TestPortableSourceNames`, `TestPortableKeepsBindings`, `TestScanRefsRemoteSource` |
-| Writing of a dump, also killed between two renames | `TestDumpWriteReplaces`, `TestDumpWriteFailure`, `TestDumpWriteKilled` |
+| Boundary: edited, failed, rolled back, partly applied, a partial dump | `TestDumpBoundary`, `TestDumpBoundaryManaged`, `TestDumpWritePartialBoundary` |
+| Sources of dictionaries, placeholders | `TestPortableSourceNames`, `TestPortableKeepsBindings`, `TestPortableForeignDatabase`, `TestPortableSecondServer` (two servers with other rows) |
+| Writing of a dump, also killed between two renames and two writers at once | `TestDumpWriteReplaces`, `TestDumpWriteFailure`, `TestDumpWriteKilled`, `TestDumpWriteBusy` |
 | Render and install: result, order, refusals | `TestSchemaOnly`, `TestSchemaOnlyOrder`, `TestSchemaOnlyRefused`, `TestSchemaOnlyNested` |
 | Install: not empty (also on one replica), incomplete, grants | `TestSchemaInstallNotEmpty`, `TestSchemaInstallIncomplete`, `TestSchemaInstallGrants` |
-| Replicas | `TestReplicaDDL` |
+| Replicas: one that does not answer, an object of one only | `TestReplicaDDL`, `TestProveSchemaReplicas`, `TestSchemaInstallReplicas` |
+| Initial data: types, duplicates, order | `TestInitialData`, `TestInitialDataReplacing`, `TestInitialDataTinyLog` |
+| Initial data: refusals, a changed artifact, a failed restore, other commands, grants | `TestInitialDataDumpRefused`, `TestInitialDataShards`, `TestInitialDataArtifact`, `TestInitialDataIncomplete`, `TestInitialDataOtherCommands`, `TestInitialDataGrants` |
+| A real external migrator (Goose v3.29.0, the released command) | `TestExternalMigrator`, `TestExternalMigratorRefused` |
 | The guide as written | `TestExternalMigratorGuide` |
 | Public schemas: a portable dump, then both ways equal the source | `TestCorpus`, step 10 |
 
@@ -55,6 +61,9 @@ a single server, and for GitLab on a `Replicated` database.
 
 ## Not run
 
-- Kafka with a broker: tables and their order only. A dictionary of a real remote server.
+- Kafka with a broker: tables and their order only.
+- Goose in a cluster: the journal it creates there does not replicate, and the dump refuses it.
+  Other migrators.
+- The pilot ([PILOT_RUNBOOK.md](PILOT_RUNBOOK.md)).
 - Two `schema install` at once: unsupported, not tested as a feature.
 - 26.3.2.3, another patch release than the one tested. The linux/amd64 binary: built only.
