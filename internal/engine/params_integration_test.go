@@ -55,6 +55,10 @@ func TestRefreshParams(t *testing.T) {
 		return ", kafka_sasl_mechanism = 'PLAIN', kafka_sasl_username = 'u', kafka_sasl_password = " + password +
 			", kafka_security_protocol = 'sasl_plaintext'"
 	}
+	queue := func(broker, topic, group string) string {
+		return "CREATE TABLE IF NOT EXISTS q@on (s String) ENGINE = Kafka SETTINGS kafka_broker_list = '" + broker +
+			"', kafka_topic_list = '" + topic + "', kafka_group_name = '" + group + "', kafka_format = 'JSONEachRow'"
+	}
 	ttl := func(n string) string {
 		return ", d Date) ENGINE = MergeTree ORDER BY id TTL d + INTERVAL " + n + " DAY"
 	}
@@ -227,6 +231,32 @@ func TestRefreshParams(t *testing.T) {
 			name: "kafka: a value with a quote", schema: map[string]string{"k": kafka("k", ", kafka_client_id = '${Q}'")},
 			migration: "ALTER TABLE k@on MODIFY COMMENT 'x'", object: "k", want: []string{"'${Q}'"},
 			run: engine.Vars{"Q": "it's"}, alt: engine.Vars{"Q": `o'k\`},
+		},
+		// A prefix in an expression: the DDL of the server shows the joined value only, which
+		// ${TOPIC} and the literal give as well.
+		{
+			name: "kafka: a new table with a prefix of its topic", schema: map[string]string{"t": tbl("t", "", "")},
+			migration: queue("${BROKERS}", "${PREFIX}payments", "${GROUP}"), object: "q",
+			want:     []string{"'${BROKERS}'", "'${PREFIX}payments'", "'${GROUP}'"},
+			wantLock: []string{"'${BROKERS}'", "'${PREFIX}payments'", "'${GROUP}'"}, unwanted: []string{"${TOPIC}"},
+			run: engine.Vars{"BROKERS": "localhost:1", "PREFIX": "dev_", "GROUP": "g", "TOPIC": "dev_payments"},
+			alt: engine.Vars{"BROKERS": "localhost:2", "PREFIX": "stage_", "GROUP": "h", "TOPIC": "other"},
+		},
+		{
+			name:      "kafka: a prefix of the topic to a variable of an equal value",
+			schema:    map[string]string{"q": queue("${BROKERS}", "${PREFIX}payments", "g")},
+			migration: "DROP TABLE IF EXISTS q@on SYNC;\n" + queue("${BROKERS}", "${TOPIC}", "g"), object: "q",
+			want: []string{"'${TOPIC}'"}, wantLock: []string{"'${TOPIC}'"}, unwanted: []string{"${PREFIX}"},
+			run: engine.Vars{"BROKERS": "localhost:1", "PREFIX": "dev_", "TOPIC": "dev_payments"},
+			alt: engine.Vars{"BROKERS": "localhost:2", "PREFIX": "stage_", "TOPIC": "other"},
+		},
+		{
+			name:      "kafka: literals stay literals, the object written again by the server",
+			schema:    map[string]string{"q": queue("localhost:1", "dev_payments", "g")},
+			migration: "ALTER TABLE q@on MODIFY COMMENT 'paused'", object: "q",
+			want:     []string{"'localhost:1'", "'dev_payments'", "'g'", "'paused'"},
+			unwanted: []string{"${"},
+			run:      engine.Vars{"BROKERS": "localhost:1"}, alt: engine.Vars{"BROKERS": "localhost:2"},
 		},
 		// Moves.
 		{
