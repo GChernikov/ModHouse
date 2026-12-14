@@ -199,7 +199,8 @@ The same files drive validation and deployment.
   parameterize supported environment-specific values and install it in a new environment.
   Keep your existing migration tool. See [Portable schema export](docs/guides/PORTABLE_SCHEMA.md).
 - **Fresh databases for another migrator.** Use `schema install` or `schema render` to
-  create a new database without ModHouse's state tables and let your tool go on from there.
+  create a new database without ModHouse's state tables. The journal of your tool comes
+  along as initial data, so the tool runs only what is newer.
   See [Use with an external migrator](docs/guides/EXTERNAL_MIGRATOR.md).
 - **Existing databases.** Use `schema dump` and `adopt` to bring an existing database
   under ModHouse management.

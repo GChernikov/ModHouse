@@ -96,6 +96,9 @@ type ObjectEntry struct {
 	// Opaque objects have references schema refresh cannot see (a computed dictionary
 	// name, a Merge regex, a remote table function): not refused, initiators.
 	Opaque bool
+	// InitialData: the rows of the table Pattern names exactly are a part of the module
+	// (InitialDataDir), exported by schema dump and restored by schema install.
+	InitialData bool
 }
 
 // Matches reports whether the entry applies to the object named name.
@@ -218,8 +221,11 @@ type Module struct {
 	// Consumers are the folders of tests/contracts/, one per consumer, by name
 	// (docs/spec/TESTS_FORMAT.md, "Contracts of consumers").
 	Consumers []Consumer
-	HasLock   bool  // schema.lock exists
-	Lock      *Lock // parsed schema.lock, nil when absent or unreadable
+	// Data are the files of InitialDataDir by the object they hold the rows of, read only
+	// for a module with initial data. One over MaxDataBytes has no Content.
+	Data    map[string]*DataFile
+	HasLock bool  // schema.lock exists
+	Lock    *Lock // parsed schema.lock, nil when absent or unreadable
 	// LockErr is why schema.lock cannot be read (e.g. an older format); reported where
 	// the lock is compared, so that schema refresh can still regenerate it.
 	LockErr error
@@ -240,6 +246,41 @@ func (m *Module) LastMigration() int64 {
 
 	return out
 }
+
+// InitialData returns the tables of the module whose rows are a part of it, sorted.
+func (m *Module) InitialData() []string {
+	var out []string
+	for _, o := range m.Objects {
+		if o.InitialData {
+			out = append(out, o.Pattern)
+		}
+	}
+
+	return out
+}
+
+// HasInitialData reports whether rows are a part of the module: module.yaml declares
+// them, or schema.lock has some.
+func (m *Module) HasInitialData() bool {
+	return len(m.InitialData()) > 0 || m.Lock != nil && m.Lock.HasData()
+}
+
+// DataFile holds the rows of a table: one JSON object per line (JSONEachRow), sorted.
+type DataFile struct {
+	File
+
+	Size int64
+}
+
+// DataPath is the path of the file with the rows of an object, relative to its module.
+func DataPath(object string) string { return path.Join(InitialDataDir, object+DataExt) }
+
+// Limits of the initial data of one table: those of a journal of migrations, not of a
+// data set. schema dump and schema install refuse more and truncate nothing.
+const (
+	MaxDataRows  = 10_000
+	MaxDataBytes = 4 << 20
+)
 
 // SchemaPath returns the path of a schema file relative to schema/.
 func (m *Module) SchemaPath(f *File) string {
@@ -323,8 +364,11 @@ const (
 	ManifestFile  = "module.yaml"
 	SchemaDir     = "schema"
 	MigrationsDir = "migrations"
-	LockFile      = "schema.lock"
-	TestsDir      = "tests"
+	// InitialDataDir holds the rows of the tables with initial_data, <object>DataExt each.
+	InitialDataDir = "data"
+	DataExt        = ".jsonl"
+	LockFile       = "schema.lock"
+	TestsDir       = "tests"
 	// ContractsDir and ScenariosDir are the folders of tests/ (docs/spec/TESTS_FORMAT.md).
 	ContractsDir = "contracts"
 	ScenariosDir = "scenarios"

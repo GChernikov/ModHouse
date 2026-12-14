@@ -283,6 +283,10 @@ func printDump(w io.Writer, d *engine.Dump, dir string) {
 		fprintf(w, "%s (%s)\n", f.Path, f.Kind)
 	}
 	fprintf(w, "%d object(s) of %s written to %s, %d unchanged kept verbatim\n", len(d.Files), d.Module, dir, verbatim)
+	for _, f := range d.InitialData {
+		fprintf(w, "initial data of %s: %d row(s) as they are, for everyone who reads the repository\n",
+			f.Object, f.Rows)
+	}
 	if p := d.Portable; p != nil {
 		printPortable(w, p)
 	}

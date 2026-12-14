@@ -45,14 +45,17 @@ type run struct {
 }
 
 // validation tells begin whether to validate the selection first.
-type validation bool
+type validation int
 
 const (
-	// validated: the run executes the files of the project.
-	validated validation = true
 	// unvalidated: the run only reads (status, verify, CheckSchemaLock) or executes
 	// the applied content of the journal (Rollback).
-	unvalidated validation = false
+	unvalidated validation = iota
+	// validated: the run executes the files of the project, which have no initial data:
+	// it would leave the rows out.
+	validated
+	// artifact: the run is schema render or schema install, which know initial data.
+	artifact
 )
 
 // begin loads the project, validates the selection (validated), reads the facts of the
@@ -70,8 +73,13 @@ func (e *Engine) begin(ctx context.Context, opts []RunOption, validate validatio
 	if err != nil {
 		return nil, err
 	}
-	if validate == validated && !rep.OK() {
+	if validate != unvalidated && !rep.OK() {
 		return nil, &ValidationError{Violations: rep.Violations}
+	}
+	if validate == validated {
+		if err := refuseInitialData(p, rep.Modules); err != nil {
+			return nil, err
+		}
 	}
 
 	srv, err := server.Read(ctx, e.db, e.opts.topology.Cluster)

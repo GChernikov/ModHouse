@@ -2074,11 +2074,16 @@ ModHouse create new databases. Report and decisions:
 
 - **A dump is safe to publish** ✅: the migration boundary is proven, never taken from the
   files; `dump.exclude`; the placeholders of the previous files are kept by their place;
-  the files are staged and renamed into place.
+  the files are staged and renamed into place. One dump, with variables: `--portable` is an
+  alias of what it does (2026-12-14).
 - **`schema render`** ✅: one SQL file for one environment, run by any ClickHouse client.
 - **`schema install`** ✅: the scheduler of `install` on an empty database, no state tables, no
   lock, compared with `schema.lock` afterwards.
-- Settled: no templates with placeholders left, no baselines of other tools, no seed data, no
+- **Initial data** ✅: the rows of the journal of another migrator as a part of the module
+  (`objects.<name>.initial_data`, `data/`), so that it goes on from a new database by itself.
+  Proven with the released Goose.
+- Settled: no templates with placeholders left, no adapters for the journals of other tools,
+  no general seed data (small tables nothing references only), no
   lock for `schema install` (the caller owns the database).
 
 ### v0.2 — after the switch

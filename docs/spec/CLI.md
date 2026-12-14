@@ -700,7 +700,7 @@ modhouse schema dump --module shop --objects 'orders*'
 |---|---|
 | `--module M` | the module to write (required) |
 | `--objects PATTERN` | only the objects matching these glob patterns; other files kept |
-| `--out DIR` | write into DIR instead of `schema/` of the module |
+| `--out DIR` | write into DIR instead of `schema/` of the module, and `schema.lock` and `data/` next to DIR |
 | `--portable` | what every dump does, kept for scripts that give it; `--portable=false` is refused (`usage`): a dump without it would lose the variables of the previous files |
 
 **Details**
@@ -726,7 +726,8 @@ then renamed into place: the old `schema.lock` and directory away, the new direc
 the new `schema.lock` last. An error puts the old ones back. These are several renames,
 not a transaction: a process killed between them leaves the old files in
 `.modhouse-dump/old`, and every command then refuses the module (`project_invalid`)
-until you move them back, or check the new ones, and delete `.modhouse-dump`. The
+until you move them back, or check the new ones, and delete `.modhouse-dump`. `data/` is
+replaced with them when the module has or had initial data. The
 directory belongs to the dump that created it: a second one into the same module is
 refused and changes nothing (`project_invalid`); so is the next one after a kill before
 the first rename, when the module is whole and you delete the directory. Read the
@@ -816,6 +817,12 @@ kind).
 `schema refresh` writes files from the history of each object
 instead ([How schema refresh works](SCHEMA_REFRESH.md)); it uses these transforms only
 for an object whose definition is not one statement, and writes no variable of its own.
+
+**Initial data.** The rows of the tables that `module.yaml` declares `initial_data` for are
+written into `data/` ([MODULE_FORMAT.md, "Initial data"](MODULE_FORMAT.md#initial-data)): what
+is supported, the limits and the refusals (`dump_refused`) are there. The output names
+the tables and the numbers of rows, never a value. In cluster topology every replica must
+answer and have the same rows; the dump waits up to a minute for replication.
 
 ### Portable dump
 
@@ -958,7 +965,8 @@ modhouse schema render --module shop --out /run/secrets/shop.sql
 the statements a fresh [`install`](#install) would run, in its order, one by one: the
 modules by their dependencies, the passive objects of each before its views, the objects
 that start to read or write on their own last. The same files, values and server give
-the same bytes. No migration, state table or data is in it.
+the same bytes. No migration, state table or data is in it: a module with
+[initial data](MODULE_FORMAT.md#initial-data) is refused, use `schema install`.
 
 **Running it.** Every statement in order, in **one session**, stopping at the first
 error, as `clickhouse-client --multiquery < FILE.sql` does. An executor that opens a
@@ -989,18 +997,21 @@ Create `schema/` of modules in an empty database, without state tables or migrat
 
 Use it when the migrations are run by another tool and only the first install should be
 fast: the scheduler, the order and the checks are those of [`install`](#install), with
-no state tables, no lock and no journal. What comes after, the data and the history of
-that tool, is yours. See [Use with an external migrator](../guides/EXTERNAL_MIGRATOR.md).
+no state tables, no lock and no journal of ModHouse. The journal of that tool can come
+along as [initial data](MODULE_FORMAT.md#initial-data). See [Use with an external migrator](../guides/EXTERNAL_MIGRATOR.md).
 
 ```
 modhouse schema install --module M [--format text|json]
 ```
 
-- **Changes:** the database: every object of the modules is created.
+- **Changes:** the database: every object of the modules is created, the rows of the tables
+  with initial data are inserted.
 - **Needs:** an existing **empty** database that nothing else uses until you are done;
-  the grants of the statements and `SHOW TABLES`.
+  the grants of the statements and `SHOW TABLES`; `INSERT` and `SELECT` on the tables
+  with initial data.
 - **Exit 2 on:** a database that is not empty (`target_not_empty`); files and values that
-  do not give the whole schema (`artifact_refused`, as [`schema render`](#schema-render));
+  do not give the whole schema (`artifact_refused`, as [`schema render`](#schema-render)),
+  or whose initial data is not that of `schema.lock`;
   what the server lacks (`server_setup`). Nothing is changed then.
 
 ```bash
@@ -1030,17 +1041,28 @@ lock from before it until your migrator has recorded its baseline.
 (with the values of this environment), and the database to have, on every replica, no
 other object and the same definitions.
 
+**Initial data** is restored last, when the schema is proven. The files, their digests and
+limits, the engines, the shards and the references are checked before anything is
+created. The rows are inserted once; then every replica is read,
+for up to a minute until replication is done, and must have exactly the rows of the file.
+Anything else is `incomplete`: a refused insert (`sql_failed`; the message leaves out
+what the server says, which quotes the rows) and other rows than those of the file
+(`verify_failed`). Rows are not written into the log of ModHouse or the query log.
+ClickHouse 25.5 reads a time before 1970 with a fraction of a second wrong: the comparison
+finds such a row.
+
 **After an error**, look at `result` of the JSON document:
 
 | `ok` | `result` | The database |
 |---|---|---|
-| `true` | `outcome: installed` | has the schema of `schema.lock` |
+| `true` | `outcome: installed` | has the schema of `schema.lock` and the initial data |
 | `false` | `null` | was not changed |
 | `false` | `outcome: incomplete` | may have some of the objects: create it anew |
 
 ModHouse drops nothing. Never take a failed run for a schema to migrate on.
 
-JSON: `database`, `outcome`, `modules`, `objects`.
+JSON: `database`, `outcome`, `modules`, `objects`, and `initial_data` with the `object` and
+the `rows` of each table, when there are any.
 
 ---
 

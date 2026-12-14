@@ -71,6 +71,9 @@ func (a *app) schemaInstallCommand() *cobra.Command {
 			if res != nil {
 				a.output(res, func(w io.Writer) {
 					fprintf(w, "%s: %d object(s) in database %s\n", res.Outcome, res.Objects, res.Database)
+					for _, d := range res.InitialData {
+						fprintf(w, "initial data of %s: %d row(s)\n", d.Object, d.Rows)
+					}
 				})
 			}
 
@@ -105,7 +108,9 @@ func checkRenderPath(c *config.Config, eng *engine.Engine, out string) error {
 		return err
 	}
 	for _, m := range p.Modules {
-		for _, sub := range []string{project.SchemaDir, project.MigrationsDir, project.TestsDir} {
+		for _, sub := range []string{
+			project.SchemaDir, project.MigrationsDir, project.TestsDir, project.InitialDataDir,
+		} {
 			own := filepath.Join(modules, filepath.FromSlash(m.Dir), sub)
 			if rel, err := filepath.Rel(own, dir); err == nil && rel != ".." &&
 				!strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

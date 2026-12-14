@@ -6,7 +6,8 @@ environment-specific values. You can keep your existing migration tool.
 
 Use this to prepare a local development database, create an isolated CI or staging
 environment, or take a SQL snapshot of a live schema. No migration history or adoption
-of the source database is needed. The dump contains object definitions, not table data.
+of the source database is needed. The dump contains object definitions, not table data
+(but for [initial data](../spec/MODULE_FORMAT.md#initial-data) you declare).
 
 The following example uses two databases on a single disposable ClickHouse server.
 The source has a table and a dictionary with a local ClickHouse source; the target is

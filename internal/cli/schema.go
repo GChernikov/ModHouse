@@ -58,7 +58,7 @@ func (a *app) dumpCommand() *cobra.Command {
 	f.StringSliceVar(&objects, "objects", nil, "dump only objects matching these glob patterns; "+
 		"other files are kept and schema.lock is merged")
 	f.StringVar(&out, "out", "", "schema directory to write (default: schema/ of the module); "+
-		"schema.lock is written next to it")
+		"schema.lock and data/ are written next to it")
 	f.BoolVar(&portable, "portable", true, "what every dump does; kept for scripts that give it")
 	_ = cmd.MarkFlagRequired("module")
 

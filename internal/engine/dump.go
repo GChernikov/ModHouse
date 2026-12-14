@@ -24,6 +24,8 @@ type Dump struct {
 	Lock   *SchemaLock `json:"-"`
 	// Partial is set when Objects limited the dump; Write then keeps other files.
 	Partial bool `json:"partial"`
+	// InitialData are the files with the rows of the tables module.yaml declares.
+	InitialData []DataFile `json:"initial_data,omitempty"`
 	// Portable is what a dump wrote as variables and found the environment needs; nil for
 	// schema refresh, whose variables are those of the history.
 	Portable *PortableDump `json:"portable,omitempty"`
@@ -37,6 +39,13 @@ type DumpFile struct {
 	Content []byte `json:"-"`
 	// Verbatim is set when the object did not change and its file is kept as it is.
 	Verbatim bool `json:"verbatim,omitempty"`
+}
+
+// DataFile is the generated file with the rows of a table.
+type DataFile struct {
+	DataTable
+
+	Content []byte `json:"-"`
 }
 
 // Dump generates schema files and schema.lock of a module from the live database
@@ -180,6 +189,9 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 		return nil, err
 	}
 	if pv == nil {
+		if err := e.dumpData(ctx, p, f, keep, d); err != nil {
+			return nil, err
+		}
 		if err := checkExcludedRefs(d, e.opts.dump.Exclude); err != nil {
 			return nil, err
 		}

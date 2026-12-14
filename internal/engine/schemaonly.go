@@ -68,7 +68,8 @@ type RenderedSchema struct {
 
 // Outcomes of InstallSchema.
 const (
-	// SchemaInstalled: every object is created and equals schema.lock.
+	// SchemaInstalled: every object is created and equals schema.lock, every table with
+	// initial data has its rows.
 	SchemaInstalled = "installed"
 	// SchemaIncomplete: statements may have run and the schema is not proven; the database
 	// is of no use.
@@ -82,6 +83,8 @@ type SchemaInstall struct {
 	Modules  []string `json:"modules"`
 	// Objects is the number of objects of the schema.
 	Objects int `json:"objects"`
+	// InitialData are the tables whose rows are restored and compared.
+	InitialData []DataTable `json:"initial_data,omitempty"`
 }
 
 // Render returns the schema of the selected modules as one SQL file for the database of
@@ -91,6 +94,9 @@ type SchemaInstall struct {
 func (e *Engine) Render(ctx context.Context, session map[string]string, opts ...RunOption) (*RenderedSchema, error) {
 	r, plan, err := e.planSchema(ctx, opts)
 	if err != nil {
+		return nil, err
+	}
+	if err := refuseInitialData(r.p, r.order); err != nil {
 		return nil, err
 	}
 	settings := r.renderSettings(session)
@@ -125,7 +131,7 @@ func (e *Engine) Render(ctx context.Context, session map[string]string, opts ...
 
 // InstallSchema creates the schema of the selected modules in the empty database of the
 // connection, with the order, the parallelism (WithParallel) and the checks of a fresh
-// install, then compares every object with schema.lock. It writes no state and takes no
+// install, compares every object with schema.lock, then restores the initial data. It writes no state and takes no
 // lock: nothing else may use the database meanwhile. The result is nil while nothing can
 // have changed.
 func (e *Engine) InstallSchema(ctx context.Context, opts ...RunOption) (*SchemaInstall, error) {
@@ -155,6 +161,9 @@ func (e *Engine) InstallSchema(ctx context.Context, opts ...RunOption) (*SchemaI
 	if err := r.proveSchema(ctx); err != nil {
 		return out, fmt.Errorf("the installed schema is not proven, create the database anew: %w", err)
 	}
+	if out.InitialData, err = r.restoreData(ctx); err != nil {
+		return out, fmt.Errorf("the initial data is not restored, create the database anew: %w", err)
+	}
 	out.Outcome = SchemaInstalled
 
 	return out, nil
@@ -176,12 +185,17 @@ func (r *run) applySchema(ctx context.Context, plan *Plan) error {
 // planSchema plans the schema files of the selected modules as a bootstrap, once they
 // and the values of the environment are known to give the whole schema.
 func (e *Engine) planSchema(ctx context.Context, opts []RunOption) (*run, *Plan, error) {
-	r, err := e.begin(ctx, opts, validated)
+	r, err := e.begin(ctx, opts, artifact)
 	if err != nil {
 		return nil, nil, err
 	}
 	r.stateless, r.srv.EveryReplica = true, true
-	if problems := r.artifactProblems(); len(problems) > 0 {
+	problems := r.artifactProblems()
+	data, err := r.dataProblems(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if problems = append(problems, data...); len(problems) > 0 {
 		return nil, nil, &ArtifactError{Problems: problems}
 	}
 	plan := &Plan{Mode: ModeFresh, Tail: &TailPlan{}}

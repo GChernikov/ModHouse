@@ -37,10 +37,12 @@ func tree(t *testing.T, dir string) map[string]string {
 func dumpedModule(t *testing.T) (string, *os.Root) {
 	t.Helper()
 	dir := t.TempDir()
-	lock := &SchemaLock{Version: project.LockVersion, ServerVersion: "1", Objects: map[string]project.LockObject{}}
+	lock := &SchemaLock{ServerVersion: "1", Objects: map[string]project.LockObject{
+		"rows": {Kind: "table", File: "rows.sql", InitialData: &project.InitialData{Rows: 1, SHA256: "x"}},
+	}}
 	for p, s := range map[string]string{
 		"module.yaml": "", "schema/a/old.sql": "old", "schema/gone/gone.sql": "gone", "schema/notes.md": "notes",
-		"schema.lock": string(lock.Marshal()),
+		"schema.lock": string(lock.Marshal()), "data/rows.jsonl": "{}\n", "data/mine.jsonl": "{}\n",
 	} {
 		f := filepath.Join(dir, filepath.FromSlash(p))
 		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
@@ -61,25 +63,36 @@ func dumpedModule(t *testing.T) (string, *os.Root) {
 
 func newDump() *Dump {
 	return &Dump{
-		Files: []DumpFile{{Object: "old", Path: "a/old.sql", Content: []byte("new")}},
+		Files:       []DumpFile{{Object: "old", Path: "a/old.sql", Content: []byte("new")}},
+		InitialData: []DataFile{{DataTable: DataTable{Object: "old", Rows: 1}, Content: []byte("{\"a\":1}\n")}},
 		Lock: &SchemaLock{
 			Version: project.LockVersion, ServerVersion: "2",
-			Objects: map[string]project.LockObject{"old": {Kind: "table", File: "a/old.sql", DDL: "CREATE TABLE old"}},
+			Objects: map[string]project.LockObject{"old": {
+				Kind: "table", File: "a/old.sql", DDL: "CREATE TABLE old",
+				InitialData: &project.InitialData{Rows: 1, SHA256: "y"},
+			}},
 		},
 	}
 }
 
-// TestDumpWriteReplaces: a full dump replaces the SQL files and the lock, keeps the
-// other files of the directory and leaves nothing behind.
+// dumpedTree are the files of dumpedModule after newDump: without the rows of the old
+// lock, with the file next to them that no lock has.
+func dumpedTree(d *Dump) map[string]string {
+	return map[string]string{
+		"module.yaml": "", "schema/a/old.sql": "new", "schema/notes.md": "notes", "schema.lock": string(d.Lock.Marshal()),
+		"data/old.jsonl": "{\"a\":1}\n", "data/mine.jsonl": "{}\n",
+	}
+}
+
+// TestDumpWriteReplaces: a full dump replaces the SQL files and the lock and the rows, keeps the
+// other files of the directories and leaves nothing behind.
 func TestDumpWriteReplaces(t *testing.T) {
 	dir, root := dumpedModule(t)
 	d := newDump()
 	if err := d.Write(root, "schema"); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{
-		"module.yaml": "", "schema/a/old.sql": "new", "schema/notes.md": "notes", "schema.lock": string(d.Lock.Marshal()),
-	}
+	want := dumpedTree(d)
 	if got := tree(t, dir); !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
@@ -94,14 +107,15 @@ func TestDumpWriteReplaces(t *testing.T) {
 // TestDumpWriteFailure: an error at any step leaves the module as it was.
 func TestDumpWriteFailure(t *testing.T) {
 	boom := errors.New("disk full")
-	for step := 1; step <= 4; step++ {
+	for step := 1; step <= 6; step++ {
 		dir, root := dumpedModule(t)
 		before := tree(t, dir)
-		if err := newDump().stage(root, "schema", []byte("new lock")); err != nil {
+		dirs, err := newDump().stage(root, "schema", []byte("new lock"))
+		if err != nil {
 			t.Fatal(err)
 		}
 		n := 0
-		err := swapDump(root, "schema", func(from, to string) error {
+		err = swapDump(root, dirs, func(from, to string) error {
 			if n++; n == step {
 				return boom
 			}
@@ -129,6 +143,34 @@ func TestDumpWriteFailure(t *testing.T) {
 	}
 }
 
+// TestDumpWriteNoData: a dump without rows removes those of the old lock and an empty
+// directory, and does not touch data/ of a module whose lock has none.
+func TestDumpWriteNoData(t *testing.T) {
+	_, root := dumpedModule(t)
+	if err := root.Remove("data/mine.jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	d := newDump()
+	old := d.Lock.Objects["old"]
+	old.InitialData, d.InitialData = nil, nil
+	d.Lock.Objects["old"] = old
+	if err := d.Write(root, "schema"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.Stat("data"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("data/ stays: %v", err)
+	}
+	if err := root.Symlink(t.TempDir(), "data"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Write(root, "schema"); err != nil {
+		t.Errorf("data/ of the author: %v", err)
+	}
+	if err := newDump().Write(root, "schema"); !errors.Is(err, fs.ErrInvalid) {
+		t.Errorf("rows through a symbolic link: %v", err)
+	}
+}
+
 // TestDumpWriteBusy: the staging directory belongs to the writer that created it; a second
 // one, at any step of the first, is refused and leaves every file where it is. Of many at
 // once, each that succeeds leaves a whole module.
@@ -144,10 +186,11 @@ func TestDumpWriteBusy(t *testing.T) {
 		}
 	}
 	d := newDump()
-	if err := d.stage(root, "schema", d.Lock.Marshal()); err != nil {
+	dirs, err := d.stage(root, "schema", d.Lock.Marshal())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := swapDump(root, "schema", func(from, to string) error {
+	if err := swapDump(root, dirs, func(from, to string) error {
 		second(from)
 
 		return root.Rename(from, to)
@@ -173,10 +216,7 @@ func TestDumpWriteBusy(t *testing.T) {
 	if done == 0 {
 		t.Error("no writer succeeded")
 	}
-	want := map[string]string{
-		"module.yaml": "", "schema/a/old.sql": "new", "schema/notes.md": "notes",
-		"schema.lock": string(newDump().Lock.Marshal()),
-	}
+	want := dumpedTree(newDump())
 	if got := tree(t, dir); !maps.Equal(got, want) {
 		t.Errorf("after many writers: %v, want %v", got, want)
 	}
@@ -187,6 +227,7 @@ func TestDumpWriteBusy(t *testing.T) {
 func TestDumpWritePartialBoundary(t *testing.T) {
 	for name, prepare := range map[string]func(t *testing.T, root *os.Root, d *Dump){
 		"another migration": func(_ *testing.T, _ *os.Root, d *Dump) { d.Lock.Migration = 2 },
+		"a lock with rows":  func(*testing.T, *os.Root, *Dump) {},
 		"no lock": func(t *testing.T, root *os.Root, d *Dump) {
 			t.Helper()
 			d.Lock.Migration = 2
@@ -215,7 +256,7 @@ func TestDumpWriteKilled(t *testing.T) {
 	type killed struct{}
 	// Before the first rename the module is whole, and the next dump still refused.
 	dir, root := dumpedModule(t)
-	if err := newDump().stage(root, "schema", nil); err != nil {
+	if _, err := newDump().stage(root, "schema", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := loader.Load(os.DirFS(dir), loader.Options{}); err != nil {
@@ -224,11 +265,12 @@ func TestDumpWriteKilled(t *testing.T) {
 	if err := newDump().Write(root, "schema"); !errors.Is(err, errDumpBusy) {
 		t.Errorf("killed while it staged: the next dump: %v", err)
 	}
-	for step := range 5 {
+	for step := range 7 {
 		dir, root := dumpedModule(t)
 		before := tree(t, dir)
 		d := newDump()
-		if err := d.stage(root, "schema", d.Lock.Marshal()); err != nil {
+		dirs, err := d.stage(root, "schema", d.Lock.Marshal())
+		if err != nil {
 			t.Fatal(err)
 		}
 		func() {
@@ -238,7 +280,7 @@ func TestDumpWriteKilled(t *testing.T) {
 				}
 			}()
 			n := 0
-			_ = swapDump(root, "schema", func(from, to string) error {
+			_ = swapDump(root, dirs, func(from, to string) error {
 				if n == step {
 					panic(killed{})
 				}

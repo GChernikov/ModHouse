@@ -47,6 +47,9 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 	installed := graph.Modules(p).Closure(modules...)
 	installedNames := slices.Sorted(maps.Keys(installed))
+	if err := refuseInitialData(p, installedNames); err != nil {
+		return nil, err
+	}
 	base, err := e.refreshBase(ro.base, p, installedNames)
 	if err != nil {
 		return nil, err

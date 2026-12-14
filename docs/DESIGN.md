@@ -642,6 +642,14 @@ placeholder):
   have (a cluster, a storage policy, a named collection), and an engine or a source the
   dump does not know is listed to check by hand: no classifier of secrets in any text.
 
+- **initial data** (decided 2026-12-14): the rows of a small table as a part of a module whose
+  migrations another tool runs, for its journal. Declared, never found; text the server writes
+  and reads exactly, sorted by bytes; tied to the DDL in `schema.lock`, which then has a version
+  an older release refuses. Restored last and read back from every replica. Nothing may reference the
+  table, so the order of an install does not change. Every other command refuses the module
+  rather than leaving the rows out. Why each:
+  [DECISIONS.md](research/external-schema-bootstrap/DECISIONS.md).
+
 ### Unknown object kinds
 
 Any `CREATE` ModHouse does not model is an opaque

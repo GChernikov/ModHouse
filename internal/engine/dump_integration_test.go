@@ -41,12 +41,15 @@ func shopFS(t *testing.T, env chtest.Env) fstest.MapFS {
 func withDump(fsys fstest.MapFS, d *engine.Dump) fstest.MapFS {
 	out := maps.Clone(fsys)
 	for p := range out {
-		if strings.HasPrefix(p, d.Module+"/schema/") {
+		if strings.HasPrefix(p, d.Module+"/schema/") || strings.HasPrefix(p, d.Module+"/data/") {
 			delete(out, p)
 		}
 	}
 	for _, f := range d.Files {
 		out[d.Module+"/schema/"+f.Path] = file(string(f.Content))
+	}
+	for _, f := range d.InitialData {
+		out[d.Module+"/data/"+f.Object+".jsonl"] = file(string(f.Content))
 	}
 	out[d.Module+"/schema.lock"] = file(string(d.Lock.Marshal()))
 
