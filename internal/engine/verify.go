@@ -77,6 +77,11 @@ func (r *run) verify(ctx context.Context) (*VerifyReport, error) {
 		return nil, err
 	}
 
+	return r.placementReport(p), nil
+}
+
+// placementReport compares where the objects of the run exist with where they should.
+func (r *run) placementReport(p *ddl.Placement) *VerifyReport {
 	rep := &VerifyReport{}
 	for _, name := range r.order {
 		mv := ModuleVerification{Name: name, Present: []string{}}
@@ -97,7 +102,7 @@ func (r *run) verify(ctx context.Context) (*VerifyReport, error) {
 		rep.Modules = append(rep.Modules, mv)
 	}
 
-	return rep, nil
+	return rep
 }
 
 // placed reports whether an object is where its policy wants it: on every replica, on
@@ -137,6 +142,12 @@ func (r *run) placement(ctx context.Context) (*ddl.Placement, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return singlePlacement(found), nil
+}
+
+// singlePlacement is the Placement of the objects found on a single server.
+func singlePlacement(found map[string]bool) *ddl.Placement {
 	p := &ddl.Placement{Replicas: 1, Shards: 1, Hosts: make(map[string]int), PerShard: make(map[string]map[int]int)}
 	for n, ok := range found {
 		if ok {
@@ -144,7 +155,7 @@ func (r *run) placement(ctx context.Context) (*ddl.Placement, error) {
 		}
 	}
 
-	return p, nil
+	return p
 }
 
 func expectedReplicas(r Replicas) Replicas {

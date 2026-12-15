@@ -279,8 +279,9 @@ type Precondition struct {
 
 // Dump is the dump section.
 type Dump struct {
-	DatabaseVar    string `yaml:"database_var"`
-	ReplicatedArgs string `yaml:"replicated_args"`
+	DatabaseVar    string   `yaml:"database_var"`
+	ReplicatedArgs string   `yaml:"replicated_args"`
+	Exclude        []string `yaml:"exclude"`
 }
 
 // Graph is the graph section.

@@ -31,6 +31,7 @@ nav = [
     { "Consumer contracts" = "guides/CONTRACTS.md" },
     { "Configuring a project" = "guides/CONFIGURATION.md" },
     { "Portable schema export" = "guides/PORTABLE_SCHEMA.md" },
+    { "Use with an external migrator" = "guides/EXTERNAL_MIGRATOR.md" },
     { "Moving to ModHouse" = "guides/MIGRATING.md" },
     { "From Goose" = "guides/FROM_GOOSE.md" },
   ] },

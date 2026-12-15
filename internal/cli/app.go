@@ -37,6 +37,7 @@ type app struct {
 	result         any             // of the command (output)
 	text           func(io.Writer) // prints result as text
 	logFormat      string          // of stderr (outputFormat of --log-format), also on a usage error
+	unknownCommand error           // an argument of a command that only has subcommands (refuseUnknown)
 	messages       messages        // of the document: the warnings of the log
 	stepsMu        sync.Mutex
 	steps          []engine.RunStep // of the document: the journal events of the Engine of the command

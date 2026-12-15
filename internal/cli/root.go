@@ -49,6 +49,9 @@ func Execute(ctx context.Context, args []string, opts ...Option) int {
 	a.format = outputFormat(args, "format", "MODHOUSE_FORMAT")
 	a.logFormat = outputFormat(args, "log-format", "MODHOUSE_LOG_FORMAT")
 	cmd, err := root.ExecuteContextC(ctx)
+	if err == nil {
+		err = a.unknownCommand
+	}
 	if err != nil && !a.started && errcode.Code(err) == "" {
 		err = errcode.Wrap("usage", err) // of cobra: a command, a flag, an argument
 	}
@@ -113,6 +116,21 @@ func newRoot(opts ...Option) (*cobra.Command, *app) {
 	)
 
 	return root, a
+}
+
+// refuseUnknown makes an argument of group, a command that only has subcommands, an error
+// of usage: cobra shows the help and succeeds, and a script takes a command this binary
+// does not have for done.
+func (a *app) refuseUnknown(group *cobra.Command) {
+	help := group.HelpFunc()
+	group.SetHelpFunc(func(c *cobra.Command, args []string) { // also of the subcommands
+		if rest := c.Flags().Args(); c == group && len(rest) > 0 {
+			a.unknownCommand = fmt.Errorf("%w: unknown command %q for %q", errUsage, rest[0], c.CommandPath())
+
+			return
+		}
+		help(c, args)
+	})
 }
 
 // versionResult is the result of version.

@@ -178,13 +178,23 @@ func (f *fixture) usersHas(t *testing.T, column string) bool {
 }
 
 // lockFromDB writes schema.lock of module, generated from its objects in the database
-// (other objects of the database left out).
+// (other objects of the database left out), that includes every migration: a dump does
+// not claim what neither a journal nor a previous migrator proves, the test does.
 func (f *fixture) lockFromDB(t *testing.T, module string) {
 	t.Helper()
-	d, err := f.engine(t).Dump(context.Background(), module)
+	p, err := f.engine(t).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	without := maps.Clone(f.fs)
+	maps.DeleteFunc(without, func(path string, _ *fstest.MapFile) bool {
+		return strings.HasPrefix(path, module+"/migrations/")
+	})
+	d, err := f.engineOn(t, f.db, without).Dump(context.Background(), module)
 	if err != nil {
 		t.Fatalf("dump %s: %v", module, err)
 	}
+	d.Lock.Migration = p.Module(module).LastMigration()
 	for name, o := range d.Lock.Objects {
 		if f.fs[module+"/schema/"+o.File] == nil {
 			delete(d.Lock.Objects, name)

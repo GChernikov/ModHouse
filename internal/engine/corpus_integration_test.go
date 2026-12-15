@@ -278,7 +278,10 @@ func execMigrations(t *testing.T, db *sql.DB, migrations fstest.MapFS) {
 //  7. the same generated rows give the same data in A and B (corpus_data_integration_test.go);
 //  8. check consistency from the middle of the history: schema/ of the first half of the
 //     migrations (a random cut in the nightly run) upgraded by the rest equals a fresh
-//     install.
+//     install;
+//  9. lint of the module;
+//  10. the catalog alone (corpusSchemaOnly): the dump of A, without migrations, gives
+//     the objects of A by schema render and by schema install.
 //
 // Before the schemas, on every topology, the fixtures of step 7 are checked to leave the
 // same data whatever the order of the views (fixturesIndependentOfViewOrder).
@@ -297,6 +300,40 @@ func TestCorpus(t *testing.T) {
 			runCorpus(t, env, s)
 		})
 	}
+}
+
+// corpusSchemaOnly compares a with databases made of its dump d, in fsys: by the
+// rendered file in one session, and by schema install in parallel.
+func corpusSchemaOnly(t *testing.T, env chtest.Env, a *sql.DB, fsys fstest.MapFS, d *engine.Dump) {
+	t.Helper()
+	ctx := context.Background()
+	vars := engine.Vars{}
+	for _, v := range d.Portable.Variables {
+		if vars[v.Name] = v.Value; v.Required {
+			vars[v.Name] = "modhouse"
+		}
+	}
+	newEngine := func(db *sql.DB) *engine.Engine {
+		own := maps.Clone(vars)
+		own["CH_DB"] = dbName(t, db)
+
+		return testEngine(t, env, db, fsys, engine.WithVars(own), engine.WithParallel(4))
+	}
+	rendered, installed := chtest.Database(t, env), chtest.Database(t, env)
+	res, err := newEngine(rendered).Render(ctx, nil, engine.Modules("c"))
+	if err != nil {
+		t.Fatalf("schema render: %v", err)
+	}
+	if err := runRendered(t, env, res.SQL); err != nil {
+		t.Fatalf("the rendered file: %v", err)
+	}
+	diffOK(t, a, rendered)
+	ins, err := newEngine(installed).InstallSchema(ctx, engine.Modules("c"))
+	if err != nil {
+		t.Fatalf("schema install: %v", err)
+	}
+	diffOK(t, a, installed)
+	t.Logf("%d objects, %d statements, %d variables", ins.Objects, res.Statements, len(d.Portable.Variables))
 }
 
 func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
@@ -335,11 +372,17 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	if s.module != "" {
 		migrations["c/module.yaml"] = file(s.module)
 	}
-	dumped, err := install(t, a, migrations).Dump(ctx, "c")
+	// The journal of another tool proves nothing to a dump: it is of a module without them.
+	noMigrations := fstest.MapFS{"c/module.yaml": file(s.module)}
+	dumped, err := install(t, a, noMigrations).Dump(ctx, "c")
 	if err != nil {
 		t.Fatalf("dump: %v", err)
 	}
-	restorePasswords(dumped)
+	portable, err := install(t, a, noMigrations).Dump(ctx, "c")
+	if err != nil {
+		t.Fatalf("the second dump: %v", err)
+	}
+	asMigrations(dumped)
 	head := withDump(migrations, dumped)
 	timed("2 (dump)")
 
@@ -399,6 +442,13 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 			}
 		}
 	}
+	// 10. the schema without the migrations. Before the parallel steps, not among them: two
+	// more databases of a large schema (GitLab: 216 objects on four servers) at the same time
+	// take a server out of the memory of the machine.
+	t.Run("10 schema only", func(t *testing.T) {
+		corpusSchemaOnly(t, env, a, withDump(noMigrations, portable), portable)
+	})
+
 	// The other steps are independent, each in databases of its own: they run in
 	// parallel after this function returns (A is read by step 6 and written by step 7
 	// only).

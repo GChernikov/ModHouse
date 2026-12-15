@@ -186,6 +186,41 @@ func ShowCreate(ctx context.Context, c Conn, name string) (string, error) {
 	return dropImplicitIndexes(ddl), nil
 }
 
+// ReplicaDDL returns the texts of the DDL of every object of database db on the replicas of
+// the cluster, the different ones, read with readSettings: without the UUID, which a
+// refreshable view gives its target anew on the replica it runs on. An unreachable
+// replica is an error.
+func ReplicaDDL(ctx context.Context, c Conn, cluster, db string) (map[string][]string, error) {
+	rows, err := c.QueryContext(readContext(ctx), `SELECT name, groupUniqArray(create_table_query)
+FROM clusterAllReplicas(?, system.tables)
+WHERE database = ? AND NOT startsWith(name, '.') AND NOT startsWith(name, '_tmp_replace_')
+GROUP BY name
+SETTINGS skip_unavailable_shards = 0`, cluster, db)
+	if err != nil {
+		return nil, fmt.Errorf("read the DDL of all replicas: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string][]string)
+	for rows.Next() {
+		var (
+			name  string
+			texts []string
+		)
+		if err := rows.Scan(&name, &texts); err != nil {
+			return nil, fmt.Errorf("read the DDL of all replicas: %w", err)
+		}
+		for i, t := range texts {
+			texts[i] = dropImplicitIndexes(t)
+		}
+		out[name] = texts
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the DDL of all replicas: %w", err)
+	}
+
+	return out, nil
+}
+
 // Placement is where the objects of a database exist in a cluster.
 type Placement struct {
 	// Replicas is the number of replicas of the cluster, Shards the number of its shards.
@@ -200,7 +235,8 @@ type Placement struct {
 // ReplicaPlacement reads system.tables of every replica of the cluster
 // (clusterAllReplicas) for database db, and the shard of every replica: the row of
 // system.clusters each replica marks is_local (clusterAllReplicas numbers replicas,
-// not shards). An unreachable replica is an error.
+// not shards). A replica is told by that number (_shard_num), as host names may be the
+// same. An unreachable replica is an error.
 func ReplicaPlacement(ctx context.Context, c Conn, cluster, db string) (*Placement, error) {
 	p := &Placement{Hosts: make(map[string]int), PerShard: make(map[string]map[int]int)}
 	shards, err := replicaShards(ctx, c, cluster)
@@ -213,7 +249,7 @@ func ReplicaPlacement(ctx context.Context, c Conn, cluster, db string) (*Placeme
 		seen[s] = true
 	}
 	p.Shards = len(seen)
-	rows, err := c.QueryContext(ctx, `SELECT DISTINCT name, hostName()
+	rows, err := c.QueryContext(ctx, `SELECT DISTINCT name, _shard_num
 FROM clusterAllReplicas(?, system.tables)
 WHERE database = ? AND NOT startsWith(name, '.')`, cluster, db)
 	if err != nil {
@@ -221,15 +257,18 @@ WHERE database = ? AND NOT startsWith(name, '.')`, cluster, db)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var name, host string
-		if err := rows.Scan(&name, &host); err != nil {
+		var (
+			name    string
+			replica uint32
+		)
+		if err := rows.Scan(&name, &replica); err != nil {
 			return nil, fmt.Errorf("read tables of all replicas: %w", err)
 		}
 		p.Hosts[name]++
 		if p.PerShard[name] == nil {
 			p.PerShard[name] = make(map[int]int)
 		}
-		p.PerShard[name][shards[host]]++
+		p.PerShard[name][shards[replica]]++
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read tables of all replicas: %w", err)
@@ -238,34 +277,36 @@ WHERE database = ? AND NOT startsWith(name, '.')`, cluster, db)
 	return p, nil
 }
 
-// replicaShards returns the shard number of every replica of the cluster by host name.
-func replicaShards(ctx context.Context, c Conn, cluster string) (map[string]int, error) {
+// replicaShards returns the shard number of every replica of the cluster by the number
+// clusterAllReplicas gives it.
+func replicaShards(ctx context.Context, c Conn, cluster string) (map[uint32]int, error) {
 	var replicas uint64
-	q := "SELECT uniqExact(hostName()) FROM clusterAllReplicas(?, system.one)"
+	q := "SELECT uniqExact(_shard_num) FROM clusterAllReplicas(?, system.one)"
 	if err := c.QueryRowContext(ctx, q, cluster).Scan(&replicas); err != nil {
 		return nil, fmt.Errorf("count replicas of %s: %w", cluster, err)
 	}
-	rows, err := c.QueryContext(ctx, `SELECT hostName(), min(shard_num), uniqExact(shard_num)
+	rows, err := c.QueryContext(ctx, `SELECT _shard_num, any(hostName()), min(shard_num), uniqExact(shard_num)
 FROM clusterAllReplicas(?, system.clusters)
 WHERE cluster = ? AND is_local
-GROUP BY hostName()`, cluster, cluster)
+GROUP BY _shard_num`, cluster, cluster)
 	if err != nil {
 		return nil, fmt.Errorf("read shards of %s: %w", cluster, err)
 	}
 	defer rows.Close()
-	out := make(map[string]int)
+	out := make(map[uint32]int)
 	for rows.Next() {
 		var (
+			replica  uint32
 			host     string
 			shard, n uint64
 		)
-		if err := rows.Scan(&host, &shard, &n); err != nil {
+		if err := rows.Scan(&replica, &host, &shard, &n); err != nil {
 			return nil, fmt.Errorf("read shards of %s: %w", cluster, err)
 		}
 		if n > 1 {
 			return nil, fmt.Errorf("%w: replica %s is local in %d shards of %s", ErrShardUnknown, host, n, cluster)
 		}
-		out[host] = int(shard)
+		out[replica] = int(shard)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read shards of %s: %w", cluster, err)

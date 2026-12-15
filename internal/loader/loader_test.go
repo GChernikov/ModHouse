@@ -115,7 +115,18 @@ func TestLoadErrors(t *testing.T) {
 		"layer":       {fstest.MapFS{"a/module.yaml": file("layer: core\n")}, `unknown key "layer"`},
 		"object key": {
 			fstest.MapFS{"a/module.yaml": file("objects: {t: {except: [naming]}}\n")},
-			`objects: t: unknown key "except" (known: allow, replicas, opaque)`,
+			`objects: t: unknown key "except" (known: allow, replicas, opaque, initial_data)`,
+		},
+		"initial data of a pattern": {
+			fstest.MapFS{"a/module.yaml": file("objects: {'t*': {initial_data: true}}\n")},
+			"initial_data needs the exact name of a table",
+		},
+		"initial data and migrations": {
+			fstest.MapFS{
+				"a/module.yaml":        file("objects: {t: {initial_data: true}}\n"),
+				"a/migrations/1_t.sql": file("SELECT 1;\n"),
+			},
+			"initial_data is for a module whose migrations another tool runs",
 		},
 		"object pattern": {fstest.MapFS{"a/module.yaml": file("objects: {'[': {opaque: true}}\n")}, `pattern "["`},
 		"object entry":   {fstest.MapFS{"a/module.yaml": file("objects: {t: true}\n")}, "a/module.yaml"},
@@ -231,5 +242,52 @@ func TestConsumerFolders(t *testing.T) {
 	}
 	if !slices.Equal(m.Contracts, []string{"orders"}) {
 		t.Errorf("contracts: %v", m.Contracts)
+	}
+}
+
+// TestInterruptedDump: a module whose files a dump was replacing when it was killed is
+// refused, in either layout; what a dump prepared and did not move is ignored.
+func TestInterruptedDump(t *testing.T) {
+	for name, c := range map[string]struct {
+		path string
+		want error
+	}{
+		"a module":          {"core/.modhouse-dump/old/schema/t.sql", ErrInterruptedDump},
+		"a one-module root": {".modhouse-dump/old/schema.lock", ErrInterruptedDump},
+		"prepared only":     {"core/.modhouse-dump/new/schema/t.sql", nil},
+	} {
+		_, err := Load(fstest.MapFS{"core/schema/t.sql": file("CREATE TABLE t"), c.path: file("")}, Options{})
+		if !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+}
+
+// TestInitialData: the rows are read for a module that declares them or whose lock has
+// them, a file over the limit without its content; data/ of another module is its own.
+func TestInitialData(t *testing.T) {
+	t.Parallel()
+	big := strings.Repeat("x", project.MaxDataBytes+1)
+	p, err := Load(fstest.MapFS{
+		"a/module.yaml":      file("objects: {t: {initial_data: true}, u: {initial_data: false}}\n"),
+		"a/data/t.jsonl":     file("{}\n"),
+		"a/data/big.jsonl":   file(big),
+		"a/data/README.md":   file("mine"),
+		"b/module.yaml":      file(""),
+		"b/data/whose.jsonl": file("{}\n"),
+	}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := p.Module("a"), p.Module("b")
+	if got := a.InitialData(); !slices.Equal(got, []string{"t"}) || !a.HasInitialData() {
+		t.Errorf("initial data of a: %v", got)
+	}
+	if len(a.Data) != 2 || string(a.Data["t"].Content) != "{}\n" || a.Data["big"].Content != nil ||
+		a.Data["big"].Size != int64(len(big)) {
+		t.Errorf("files of a: %v", slices.Collect(maps.Keys(a.Data)))
+	}
+	if b.HasInitialData() || b.Data != nil {
+		t.Errorf("files of b: %v", b.Data)
 	}
 }

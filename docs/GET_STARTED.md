@@ -9,6 +9,7 @@ test and apply a migration to the same database.
 | You have | Start with |
 |---|---|
 | an existing schema to copy into another environment, without changing your migrator | [Portable schema export](guides/PORTABLE_SCHEMA.md): export, configure and install the schema |
+| a migration tool to keep, and new databases (CI, development) that take long to create | [Use with an external migrator](guides/EXTERNAL_MIGRATOR.md): `schema install` creates the schema, your tool goes on |
 | a new project, no database yet | [From scratch](#from-scratch), below; then [`examples/starter`](https://github.com/gchernikov/modhouse/tree/main/examples/starter), a project with tests and CI files to copy |
 | a ClickHouse database built by hand or by scripts, no migration tool | [Moving to ModHouse](guides/MIGRATING.md): `schema dump` writes the modules from the server, `adopt` takes each environment over |
 | a database managed by Goose or another migration tool | [Moving to ModHouse](guides/MIGRATING.md#from-another-migration-tool) explains how to take over the database. [From Goose](guides/FROM_GOOSE.md) covers SQL file compatibility. |

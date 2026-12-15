@@ -11,10 +11,10 @@ func TestEdges(t *testing.T) {
 	refs := func(q string) string { return fmt.Sprint(ScanRefs(q).Refs) }
 	for q, want := range map[string]string{
 		// 25.8 prints a qualified call of a parameterised view as one quoted name.
-		"SELECT * FROM `db.pv`(x = 1)": "[{db pv ref 1}]",
+		"SELECT * FROM `db.pv`(x = 1)": "[{db pv ref 1 false}]",
 		// A quoted alias is skipped like a bare one; a clause word is no alias.
-		"SELECT * FROM t `x` JOIN u ON 1": "[{ t ref 1} { u ref 1}]",
-		"SELECT * FROM t JOIN u ON 1":     "[{ t ref 1} { u ref 1}]",
+		"SELECT * FROM t `x` JOIN u ON 1": "[{ t ref 1 false} { u ref 1 false}]",
+		"SELECT * FROM t JOIN u ON 1":     "[{ t ref 1 false} { u ref 1 false}]",
 	} {
 		if got := refs(q); got != want {
 			t.Errorf("%s: refs %s, want %s", q, got, want)

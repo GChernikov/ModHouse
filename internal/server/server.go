@@ -42,18 +42,63 @@ type Info struct {
 	// Replicated is set by the caller in the replicated topology: a read of every
 	// replica of Cluster skips an unreachable one (AllReplicas).
 	Replicated bool
+	// EveryReplica is set by the caller when no replica may be skipped, whatever the
+	// topology (schema install).
+	EveryReplica bool
 }
 
 // AllReplicas returns ctx for a read of every replica of the cluster
 // (clusterAllReplicas): in the replicated topology with skip_unavailable_shards, as an
 // inactive replica of a Replicated database applies its log when it is back and a run
-// does not wait for it; elsewhere ctx (an unreachable replica is an error).
+// does not wait for it; elsewhere, and with EveryReplica, without it, whatever the
+// settings of the connection say: an unreachable replica is an error.
 func (i *Info) AllReplicas(ctx context.Context) context.Context {
-	if !i.Replicated {
+	if i.Cluster == "" {
 		return ctx
 	}
+	skip := 0
+	if i.Replicated && !i.EveryReplica {
+		skip = 1
+	}
 
-	return clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"skip_unavailable_shards": 1}))
+	return clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"skip_unavailable_shards": skip}))
+}
+
+// ErrReplicaGone is returned when a replica that must answer did not.
+var ErrReplicaGone = errcode.New("server_setup", "not every replica of the cluster answered")
+
+// FromReplicas returns the FROM of a query that reads table (db.name, quoted) on every
+// replica, with the context of AllReplicas, and the expression of the number of the
+// replica a row is of. A single server is one replica.
+func (i *Info) FromReplicas(table string) (string, string) {
+	if i.Cluster == "" {
+		return table, "toUInt32(1)"
+	}
+
+	return "clusterAllReplicas(" + sqlfile.QuoteString(i.Cluster) + ", " + table + ")", "_shard_num"
+}
+
+// CheckReplicas returns the number of replicas of the cluster once every one the
+// configuration names answered; a single server is one. A replica is told by its number in
+// clusterAllReplicas (_shard_num), which takes each host and port once: host names need
+// not differ.
+func (i *Info) CheckReplicas(ctx context.Context, c Conn) (int, error) {
+	if i.Cluster == "" {
+		return 1, nil
+	}
+	var configured, answered uint64
+	err := c.QueryRowContext(i.AllReplicas(ctx), `SELECT
+    (SELECT uniqExact(host_name, port) FROM system.clusters WHERE cluster = ?),
+    (SELECT uniqExact(_shard_num) FROM clusterAllReplicas(?, system.one))`, i.Cluster, i.Cluster).
+		Scan(&configured, &answered)
+	if err != nil {
+		return 0, fmt.Errorf("every replica of %s must answer: %w", i.Cluster, accessHint(err))
+	}
+	if answered != configured {
+		return 0, fmt.Errorf("%w: %d of %d of %s", ErrReplicaGone, answered, configured, i.Cluster)
+	}
+
+	return int(configured), nil
 }
 
 // HasSetting reports whether the server knows the session setting.

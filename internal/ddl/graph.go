@@ -286,12 +286,21 @@ func scanNames(ctx context.Context, c Conn, q string, add func(string, bool)) er
 	return nil
 }
 
+// elsewhere reports whether r, a reference of o, is an object of another server: one named
+// with a HOST that the server does not record as a loading dependency of o.
+func (g *Graph) elsewhere(o *Object, r sqlfile.Ref) bool {
+	here := (r.Database == "" || r.Database == g.Database) && slices.Contains(o.Loading, r.Name)
+
+	return r.Remote && !here
+}
+
 // scan fills the references of an object from its DDL.
 func (g *Graph) scan(o *Object) {
 	s := sqlfile.ScanRefs(o.Create)
 	o.Refresh, o.Empty, o.Refusals = s.Refresh, s.Empty, s.Refusals
 	seen := make(map[Edge]bool)
-	for _, r := range s.Refs {
+	refs := slices.DeleteFunc(s.Refs, func(r sqlfile.Ref) bool { return g.elsewhere(o, r) })
+	for _, r := range refs {
 		e := Edge{To: r.Name, Kind: r.Kind}
 		if r.Database != "" && r.Database != g.Database {
 			e.To = r.Database + "." + r.Name

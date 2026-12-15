@@ -177,6 +177,19 @@ func (r *run) lockGrants(db, table string) []server.Grant {
 	return out
 }
 
+// dataGrants are the privileges to insert the initial data into the database and to read
+// it back.
+func (r *run) dataGrants(db string) []server.Grant {
+	tables := r.dataTables()
+	out := make([]server.Grant, 0, 2*len(tables))
+	for _, t := range tables {
+		out = append(out, server.Grant{Privilege: "INSERT", Database: db, Table: t.name},
+			server.Grant{Privilege: "SELECT", Database: db, Table: t.name})
+	}
+
+	return out
+}
+
 // requirements are the macros and grants of the scripts and of the state tables, and
 // whether a replicated engine takes the server's defaults (usesReplicaDefaults). Of
 // the statements, CREATE, DROP and INSERT give grants; ALTER is not checked (its
@@ -186,13 +199,19 @@ func (r *run) requirements(scripts []script) server.Requirements {
 	t := r.e.opts.topology
 	tables := r.st.Tables()
 	var req server.Requirements
-	if t.IsCluster() {
-		req.Macros = append(req.Macros, server.MacroNames(t.Engine())...)
+	if r.stateless {
+		// What tells that the database is empty: without it the server leaves objects out.
+		req.Grants = append(req.Grants, server.Grant{Privilege: "SHOW TABLES", Database: db})
+		req.Grants = append(req.Grants, r.dataGrants(db)...)
+	} else {
+		if t.IsCluster() {
+			req.Macros = append(req.Macros, server.MacroNames(t.Engine())...)
+		}
+		for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT"} {
+			req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: tables.Versions})
+		}
+		req.Grants = append(req.Grants, r.lockGrants(db, tables.Lock)...)
 	}
-	for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT"} {
-		req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: tables.Versions})
-	}
-	req.Grants = append(req.Grants, r.lockGrants(db, tables.Lock)...)
 	on := func(stmtDB string) string {
 		if stmtDB == "" {
 			return db

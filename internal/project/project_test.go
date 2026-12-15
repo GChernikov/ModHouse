@@ -1,6 +1,7 @@
 package project
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -90,5 +91,37 @@ func TestLockRoundTrip(t *testing.T) {
 	}
 	if string((&Lock{}).Marshal()) != "version: 6\nobjects: {}\n" {
 		t.Fatal("empty lock")
+	}
+}
+
+// TestLockInitialData: a lock with rows has a version of its own, which a release without
+// them refuses; one without keeps the old version.
+func TestLockInitialData(t *testing.T) {
+	t.Parallel()
+	l := &Lock{Objects: map[string]LockObject{"t": {
+		Kind: "table", File: "t.sql", DDL: "CREATE TABLE t", InitialData: &InitialData{Rows: 2, SHA256: "ab"},
+	}}}
+	text := string(l.Marshal())
+	if !strings.HasPrefix(text, "version: 7\n") {
+		t.Errorf("a lock with rows:\n%s", text)
+	}
+	got, err := ParseLock([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := got.Objects["t"].InitialData; d == nil || *d != *l.Objects["t"].InitialData {
+		t.Errorf("read back %+v", d)
+	}
+	if _, err := ParseLock([]byte(strings.Replace(text, "version: 7", "version: 6", 1))); !errors.Is(err, ErrInvalidLock) {
+		t.Errorf("rows in a lock of version 6: %v", err)
+	}
+	o := l.Objects["t"]
+	o.InitialData = nil
+	l.Objects["t"] = o
+	if text = string(l.Marshal()); !strings.HasPrefix(text, "version: 6\n") {
+		t.Errorf("a lock without rows:\n%s", text)
+	}
+	if _, err := ParseLock([]byte(strings.Replace(text, "version: 6", "version: 7", 1))); !errors.Is(err, ErrInvalidLock) {
+		t.Errorf("version 7 without rows: %v", err)
 	}
 }

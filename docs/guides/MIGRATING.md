@@ -47,19 +47,24 @@ modhouse schema dump --module reports                            # prefix report
 - Run it against production, or a fresh copy of it, with the same ClickHouse version.
   `schema dump` only reads. The `schema.lock` it writes is what `adopt` later compares
   with production, and `SHOW CREATE` output can differ between ClickHouse versions.
-- ClickHouse hides passwords: `schema dump` writes `PASSWORD '[HIDDEN]'` and lists the line;
-  write the placeholder there (`lint` refuses `'[HIDDEN]'`). Values of variables
-  (broker lists, topic prefixes) are written as they are on the server: put the
-  placeholders into the files once, then `schema refresh` keeps them. Commit `schema/`
+- Dump before the module has migrations of its own. A database that another tool made does
+  not show which migration files its schema includes, so a dump of a module with
+  migrations is refused unless `adopt.previous` (below) tells which are applied.
+- `schema dump` writes the passwords the server hides and the addresses of services as
+  variables and lists them for `vars`; other values (topics, prefixes) are written as they
+  are on the server. Rename the variables or add your own once: the next dump and
+  `schema refresh` keep them by their place. Where the migrations of the previous tool
+  write a literal, keep the literal: a refresh that replays them refuses a placeholder they
+  do not write. Commit `schema/`
   and use that commit as the base of the next refreshes (`base_ref`): a refresh from an
   older base replays the migrations of the previous tool, writes the objects from them,
   and refuses a placeholder of `schema/` they write otherwise.
 - To copy the schema to another environment without taking the source database over,
   follow [Portable schema export](PORTABLE_SCHEMA.md). It uses
-  `schema dump --portable`, target-specific variables and `install`; no adoption
+  `schema dump`, target-specific variables and `install`; no adoption
   of the source is required.
 - Objects of other modules (their `schema/`), ModHouse's state tables and `.inner*`
-  tables are skipped. Tables of the old migrator are not: exclude them with `--objects`.
+  tables are skipped. Tables of the old migrator are not: name them in `dump.exclude`.
 - Files land in `schema/<object>.sql`; move them into folders as you like (folders do
   not change the order). `schema.lock` records what each object references, and an
   install creates every object after what it references, flows (Kafka MVs, refreshable

@@ -41,23 +41,39 @@ func shopFS(t *testing.T, env chtest.Env) fstest.MapFS {
 func withDump(fsys fstest.MapFS, d *engine.Dump) fstest.MapFS {
 	out := maps.Clone(fsys)
 	for p := range out {
-		if strings.HasPrefix(p, d.Module+"/schema/") {
+		if strings.HasPrefix(p, d.Module+"/schema/") || strings.HasPrefix(p, d.Module+"/data/") {
 			delete(out, p)
 		}
 	}
 	for _, f := range d.Files {
 		out[d.Module+"/schema/"+f.Path] = file(string(f.Content))
 	}
+	for _, f := range d.InitialData {
+		out[d.Module+"/data/"+f.Object+".jsonl"] = file(string(f.Content))
+	}
 	out[d.Module+"/schema.lock"] = file(string(d.Lock.Marshal()))
 
 	return out
 }
 
-// restorePasswords writes the placeholder of the password where a dump of a live
-// database has the server's '[HIDDEN]': the step of the author (rule hidden_secret).
-func restorePasswords(d *engine.Dump) {
+// asMigrations writes the values of the source where a dump wrote a variable of its own:
+// what the migrations of another tool have there. A value the server hides is the
+// password of the tests.
+func asMigrations(d *engine.Dump) {
+	values := make([]string, 0, 2*len(d.Portable.Variables)) //nolint:mnd // pairs
+	for _, v := range d.Portable.Variables {
+		if v.Required {
+			v.Value = "${CH_PASSWORD}"
+		}
+		values = append(values, "${"+v.Name+"}", v.Value)
+	}
+	literal := strings.NewReplacer(values...)
 	for i, f := range d.Files {
-		d.Files[i].Content = bytes.ReplaceAll(f.Content, []byte("PASSWORD '[HIDDEN]'"), []byte("PASSWORD '${CH_PASSWORD}'"))
+		d.Files[i].Content = []byte(literal.Replace(string(f.Content)))
+	}
+	for name, o := range d.Lock.Objects {
+		o.DDL = literal.Replace(o.DDL)
+		d.Lock.Objects[name] = o
 	}
 }
 
@@ -143,15 +159,14 @@ func TestDumpReproducesSchema(t *testing.T) {
 		}
 	}
 
-	// A live database has no history: the password is the server's '[HIDDEN]', which
-	// the author replaces (rule hidden_secret). Then the dump installs into another
-	// database with the same DDL, and the lock computed there is the same.
+	// The server hides the password: the place keeps the variable of the previous file.
+	// The dump installs into another database with the same DDL, and the lock computed
+	// there is the same.
 	if dict := string(d.Files[slices.IndexFunc(d.Files, func(f engine.DumpFile) bool {
 		return f.Object == "orders_dict"
-	})].Content); !strings.Contains(dict, "PASSWORD '[HIDDEN]'") {
-		t.Fatalf("dictionary without the hidden password:\n%s", dict)
+	})].Content); !strings.Contains(dict, "PASSWORD '${CH_PASSWORD}'") {
+		t.Fatalf("dictionary without the variable of the password:\n%s", dict)
 	}
-	restorePasswords(d)
 	b := chtest.Database(t, env)
 	dumped := withDump(fsys, d)
 	if _, err := testEngine(t, env, b, dumped).Install(ctx); err != nil {

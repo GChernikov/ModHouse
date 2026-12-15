@@ -161,6 +161,10 @@ adopt:
 dump:
   database_var: string   # optional, e.g. CLICKHOUSE_DB; replaces the database name inside
                          # string literals (dictionary DB '...', qualified names in queries)
+  exclude: [string]      # optional; path.Match patterns of object names a dump never
+                         # writes, e.g. [schema_migrations] (the journal of another
+                         # migrator); unlike --objects the dump stays full. Refused for
+                         # an object of a module that has migrations
   replicated_args: string  # optional; path and replica arguments of replicated engines
                            # in dump (schema refresh: as the defining statement wrote them):
                            # "omit" leaves out those equal to default_replica_path /

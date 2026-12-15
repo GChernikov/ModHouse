@@ -625,23 +625,30 @@ placeholder):
   is written by refresh, not by hand.
 - **the dump of a live database** (`schema dump`, an object without a definition in the
   history) has no history: the server's DDL by the built-in transforms on its tokens
-  (the database of an object of the database stripped, as `Normalise` does), no
-  placeholder but the database variable: the author writes the placeholders once
-  (decided 2026-11-26). With `--portable` (decided 2026-12-06), the dump writes them
-  itself at the places that name the environment, by the place, not by a value: a value
+  (the database of an object of the database stripped, as `Normalise` does). Since
+  2026-12-06 the dump writes placeholders itself at the places that name the environment, by the place, not by a value: a value
   the server hides (`'[HIDDEN]'`) becomes a variable the operator gives, an address of a
   service (a list of settings, the address argument of the engines of
   `sqlfile.Places`, the `HOST` and `URL` of a `SOURCE`) a variable with its value, named
-  after the object and the place. The decision of 2026-11-26 stands for the plain dump:
-  what it rejected was finding a value in the text (`ReverseVars`), which a place does
-  not do. Opt in, not the default: a takeover dumps once and keeps the names of its own
-  variables. A URL is a variable without a value (its credentials
+  after the object and the place. What was rejected (2026-11-26) is finding a value in the text (`ReverseVars`), which a place does
+  not do. First opt in (`--portable`), since 2026-12-14 the only dump: a plain one over a
+  module with variables wrote the values of its source over them, and one forgotten flag
+  lost them. The database variable stands for a database of this server alone: the same
+  name on another server (a `SOURCE` the server has no dependency for) gets its own. A URL is a variable without a value (its credentials
   or query may hold a token), and never reaches the formatter; only the database
   variable the dump writes itself counts as a placeholder in a value; a value the
   server hides at no place (the argument of a parameterised view on 26.11+) refuses the
   dump, which writes nothing; the catalog gives the dependencies the target must
   have (a cluster, a storage policy, a named collection), and an engine or a source the
   dump does not know is listed to check by hand: no classifier of secrets in any text.
+
+- **initial data** (decided 2026-12-14): the rows of a small table as a part of a module whose
+  migrations another tool runs, for its journal. Declared, never found; text the server writes
+  and reads exactly, sorted by bytes; tied to the DDL in `schema.lock`, which then has a version
+  an older release refuses. Restored last and read back from every replica. Nothing may reference the
+  table, so the order of an install does not change. Every other command refuses the module
+  rather than leaving the rows out. Why each:
+  [DECISIONS.md](research/external-schema-bootstrap/DECISIONS.md).
 
 ### Unknown object kinds
 
@@ -781,6 +788,7 @@ internal/
                         order) and Consistency on two fs.FS with scratch databases
   project/              domain model: Project, Module, File, Migration, Lock, Effect
   loader/               fs.FS → project model
+  publish/              the generated files of a module → its directory, all or none
   graph/                topological sort, cycle detection
   rules/                built-in rules
   kind/                 the kinds of objects (table, view, mv, rmv, dict, other)
@@ -870,6 +878,7 @@ flowchart BT
   text["text: envsub, sqlfile"]
   project["project: project, graph"]
   loader["loader"]
+  publish["publish"]
   rules["rules"]
   driver["driver: chsql"]
   catalog["catalog: server, ddl"]
@@ -889,6 +898,7 @@ flowchart BT
   project --> kind
   loader --> text
   loader --> project
+  publish --> project
   rules --> text
   rules --> project
   catalog --> text
@@ -897,6 +907,7 @@ flowchart BT
   store --> driver
   scratch --> text
   engine --> loader
+  engine --> publish
   engine --> rules
   engine --> catalog
   engine --> store
@@ -918,12 +929,13 @@ flowchart BT
 | text | `envsub`, `sqlfile` (→ `envsub`) | kind | |
 | project | `project`, `graph` (→ `project`) | kind | |
 | loader | `loader` | text, project | |
+| publish | `publish` | project | |
 | rules | `rules` | kind, text, project — the model, not the files | |
 | driver | `chsql` (error codes, scanning a column into a set) | — | yes |
 | catalog | `server` (facts on connect, preflight), `ddl` (catalog, probes, canonical DDL) | kind, text, driver — no project: the model of the server is apart from the lock format | yes |
 | store | `state`, `runner` (→ `state`) | text, driver | yes |
 | scratch | `testenv` (it does not check `test_environment`; `config.ScratchDatabases` does) | text | yes |
-| engine | `engine` | kind, text, project, loader, rules, driver, catalog, store — git-agnostic, scratch databases given by the caller | yes |
+| engine | `engine` | kind, text, project, loader, publish, rules, driver, catalog, store — git-agnostic, scratch databases given by the caller | yes |
 | checks | `modtest`, `check` (→ `modtest`) | kind, text, project, driver, catalog, engine — never store: they work on a schema created by any migrator | yes |
 | config | `config` (modhouse.yaml → options) | kind, text, project, rules, engine, scratch | yes |
 | git | `gitref` | — | |

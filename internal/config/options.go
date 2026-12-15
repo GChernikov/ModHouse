@@ -96,7 +96,9 @@ func (c *Config) adopt() engine.AdoptConfig {
 }
 
 func (c *Config) dump() engine.DumpConfig {
-	return engine.DumpConfig{DatabaseVar: c.Dump.DatabaseVar, ReplicatedArgs: c.Dump.ReplicatedArgs}
+	return engine.DumpConfig{
+		DatabaseVar: c.Dump.DatabaseVar, ReplicatedArgs: c.Dump.ReplicatedArgs, Exclude: c.Dump.Exclude,
+	}
 }
 
 func (c *Config) lock() engine.LockConfig {
@@ -167,6 +169,21 @@ func (c *Connection) CheckDSN() error {
 	}
 
 	return nil
+}
+
+// SessionSettings are the ClickHouse settings every query of the connection has: those of
+// the DSN and of settings.
+func (c *Connection) SessionSettings() (map[string]string, error) {
+	o, err := c.ClickHouseOptions("")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(o.Settings))
+	for k, v := range o.Settings {
+		out[k] = fmt.Sprint(v)
+	}
+
+	return out, nil
 }
 
 // Open connects to the configured database (or to database when not empty) and pings

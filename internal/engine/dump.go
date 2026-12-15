@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -23,8 +24,10 @@ type Dump struct {
 	Lock   *SchemaLock `json:"-"`
 	// Partial is set when Objects limited the dump; Write then keeps other files.
 	Partial bool `json:"partial"`
-	// Portable is what a portable dump (Portable) wrote as variables and found the
-	// environment needs; nil for another dump.
+	// InitialData are the files with the rows of the tables module.yaml declares.
+	InitialData []DataFile `json:"initial_data,omitempty"`
+	// Portable is what a dump wrote as variables and found the environment needs; nil for
+	// schema refresh, whose variables are those of the history.
 	Portable *PortableDump `json:"portable,omitempty"`
 }
 
@@ -38,14 +41,23 @@ type DumpFile struct {
 	Verbatim bool `json:"verbatim,omitempty"`
 }
 
+// DataFile is the generated file with the rows of a table.
+type DataFile struct {
+	DataTable
+
+	Content []byte `json:"-"`
+}
+
 // Dump generates schema files and schema.lock of a module from the live database
 // (docs/spec/CLI.md, "schema dump"). It takes the objects of the current database that no
 // other module declares (and that start with the module prefix, if it has one),
 // skipping state tables and .inner tables; Objects narrows them further. An object
 // keeps the schema file it has in the module (any folder); a new one goes to the root
 // of schema/ (docs/DESIGN.md, "Naming and files"). A live database has no history: the
-// files are the server's DDL by the built-in transforms, with no placeholder but the
-// database variable.
+// files are the server's DDL by the built-in transforms, with the places that name the
+// environment as variables (PortableDump) and the placeholders of the previous files kept.
+// Nothing else may change the database meanwhile: the catalog and the journal are read
+// one after the other.
 func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*Dump, error) {
 	p, err := e.Load()
 	if err != nil {
@@ -151,25 +163,61 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 	if err != nil {
 		return nil, err
 	}
+	boundary := m.LastMigration() // the history of schema refresh ran them all
+	if pv == nil {
+		if boundary, err = e.catalogDump(ctx, m, keep, len(ro.objects) > 0); err != nil {
+			return nil, err
+		}
+	}
 	d := &Dump{
 		Module: module, Partial: len(ro.objects) > 0,
 		Lock: &SchemaLock{
-			Version: project.LockVersion, ServerVersion: f.version, Migration: m.LastMigration(),
+			Version: project.LockVersion, ServerVersion: f.version, Migration: boundary,
 			Objects: map[string]project.LockObject{},
 		},
 	}
-	if ro.portable && pv == nil {
-		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar}
+	if pv == nil {
+		kp, err := e.newKeeper(ctx, f.k)
+		if err != nil {
+			return nil, err
+		}
+		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar, keeper: kp}
+		reserveNames(p, d.Portable.used)
 	}
 
 	if err := e.dumpTables(ctx, m, f, keep, d, pv); err != nil {
 		return nil, err
 	}
-	if d.Portable != nil && len(d.Portable.hidden) > 0 {
-		return nil, &HiddenValueError{Objects: d.Portable.hidden}
+	if pv == nil {
+		if err := e.dumpData(ctx, p, f, keep, d); err != nil {
+			return nil, err
+		}
+		if err := checkExcludedRefs(d, e.opts.dump.Exclude); err != nil {
+			return nil, err
+		}
+		d.Portable.keeper.observeOthers(p, f.graph, d.Lock.Objects)
+		if err := d.Portable.refused(f.k.DB); err != nil {
+			return nil, err
+		}
 	}
 
 	return d, nil
+}
+
+// catalogDump leaves the excluded objects (dump.exclude) out of keep and returns the
+// boundary of the lock of a dump that reads the catalog of the server alone. A module with
+// migrations excludes nothing: an install would record the one that creates the object.
+func (e *Engine) catalogDump(ctx context.Context, m *Module, keep map[string]bool, partial bool) (int64, error) {
+	excluded, err := excludeObjects(keep, e.opts.dump.Exclude)
+	if err != nil {
+		return 0, err
+	}
+	if len(excluded) > 0 && m.LastMigration() > 0 {
+		return 0, unprovenBoundary(m, "dump.exclude leaves out "+strings.Join(excluded, ", ")+
+			", which one of them may have created")
+	}
+
+	return e.dumpBoundary(ctx, m, partial)
 }
 
 // dumpTables dumps the tables to keep of the current database into d: the files (at the
@@ -233,13 +281,9 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			}
 			f.Content, lo.DDL = []byte(content), entry
 		default:
-			dumped, err := e.serverFile(ctx, facts, t.Name, src, cluster, nil)
+			content, entry, err := e.liveDumpFile(ctx, facts, d, t, sf, src, canonical, cluster)
 			if err != nil {
 				return err
-			}
-			content, entry, err := d.liveFile(t, dumped, ddl.LockDDL(canonical))
-			if err != nil {
-				return fmt.Errorf("%s: %w", t.Name, err)
 			}
 			f.Content, lo.DDL = []byte(content), entry
 		}
@@ -255,6 +299,44 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 	slices.SortFunc(d.Files, func(a, b DumpFile) int { return strings.Compare(a.Path, b.Path) })
 
 	return nil
+}
+
+// liveDumpFile is the file and lock entry of object t without history: the server's DDL
+// by the transforms, with the portable places as variables and the placeholders of the
+// previous file sf kept (keeper, whose conflicts stop the dump once every object is read).
+func (e *Engine) liveDumpFile(ctx context.Context, facts *dumpFacts, d *Dump, t ddl.Table, sf *File,
+	src, canonical, cluster string,
+) (string, string, error) {
+	dumped, err := e.serverFile(ctx, facts, t.Name, src, cluster, nil)
+	if err != nil {
+		return "", "", err
+	}
+	p := d.Portable
+	live := liveObject{dumped: dumped, entry: ddl.LockDDL(canonical), canonical: canonical}
+	if err := live.keepForeign(facts.graph.Objects[t.Name], facts.k.DB); err != nil {
+		return "", "", fmt.Errorf("%s: %w", t.Name, err)
+	}
+	content, entry, err := p.write(ctx, t, sf, live)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", t.Name, err)
+	}
+	if content == "" {
+		return "", "", nil // a conflict: refused at the end, with the others
+	}
+	if p.dbVar == "" && ddl.NamesDatabase(content, facts.k.DB, facts.k.Objects, t.Name) {
+		p.dbNamed = append(p.dbNamed, t.Name)
+	}
+	if live.foreignText {
+		p.foreign = append(p.foreign, t.Name)
+	}
+	p.sourceNames(t.Name, content, facts.k.DB)
+	if sf != nil {
+		for _, name := range droppedVars(string(sf.Content), content) {
+			p.Dropped = append(p.Dropped, DroppedVariable{Name: name, Object: t.Name})
+		}
+	}
+
+	return content, entry, nil
 }
 
 // serverReplicaDefaults are default_replica_path and default_replica_name of the
@@ -359,6 +441,46 @@ func (e *Engine) dumpOwners(p *Project, recorded map[string]string) map[string]s
 		}
 	}
 	return owners
+}
+
+// excludeObjects drops from keep the objects that match a pattern of dump.exclude and
+// returns them.
+func excludeObjects(keep map[string]bool, patterns []string) ([]string, error) {
+	var out []string
+	for _, pat := range patterns {
+		for name := range keep {
+			ok, err := path.Match(pat, name)
+			if err != nil {
+				return nil, fmt.Errorf("dump.exclude pattern %q: %w", pat, err)
+			}
+			if ok && keep[name] {
+				keep[name] = false
+				out = append(out, name)
+			}
+		}
+	}
+	slices.Sort(out)
+
+	return out, nil
+}
+
+// checkExcludedRefs refuses a dump whose objects reference an excluded one of the same
+// database: installed without it, they would fail or read nothing.
+func checkExcludedRefs(d *Dump, patterns []string) error {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(d.Lock.Objects)) {
+		for _, to := range slices.Sorted(maps.Keys(d.Lock.Objects[name].After)) {
+			if slices.ContainsFunc(patterns, func(pat string) bool { ok, _ := path.Match(pat, to); return ok }) {
+				out = append(out, name+" → "+to)
+			}
+		}
+	}
+	if len(out) > 0 {
+		return refuseDump("these objects reference an object dump.exclude leaves out, and could not be installed "+
+			"without it: %s; exclude them too, or keep it", strings.Join(out, ", "))
+	}
+
+	return nil
 }
 
 // dumpObjects selects the objects of the module from the resolved ownership.

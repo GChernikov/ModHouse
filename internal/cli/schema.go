@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -26,16 +27,20 @@ func (a *app) dumpCommand() *cobra.Command {
 		Use:   "dump --module M",
 		Short: "Write schema/ and schema.lock of a module from a live database",
 		Args:  cobra.NoArgs,
+		PreRunE: func(*cobra.Command, []string) error {
+			if !portable {
+				return fmt.Errorf("%w: --portable=false: every dump writes the values of the environment as variables",
+					errUsage)
+			}
+
+			return nil
+		},
 		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			c, err := a.config()
 			if err != nil {
 				return err
 			}
-			opts := []engine.RunOption{engine.Objects(objects...)}
-			if portable {
-				opts = append(opts, engine.Portable())
-			}
-			d, err := eng.Dump(cmd.Context(), module, opts...)
+			d, err := eng.Dump(cmd.Context(), module, engine.Objects(objects...))
 			if err != nil {
 				return err
 			}
@@ -53,9 +58,8 @@ func (a *app) dumpCommand() *cobra.Command {
 	f.StringSliceVar(&objects, "objects", nil, "dump only objects matching these glob patterns; "+
 		"other files are kept and schema.lock is merged")
 	f.StringVar(&out, "out", "", "schema directory to write (default: schema/ of the module); "+
-		"schema.lock is written next to it")
-	f.BoolVar(&portable, "portable", false, "write the addresses and the hidden secrets as variables, "+
-		"and list the variables, the dependencies of the environment and what to check by hand")
+		"schema.lock and data/ are written next to it")
+	f.BoolVar(&portable, "portable", true, "what every dump does; kept for scripts that give it")
 	_ = cmd.MarkFlagRequired("module")
 
 	return cmd
@@ -65,7 +69,11 @@ func (a *app) dumpCommand() *cobra.Command {
 // next to it; it returns the schema directory written.
 func saveDump(c *config.Config, eng *engine.Engine, d *engine.Dump, out string) (string, error) {
 	if out != "" {
-		parent := filepath.Dir(out)
+		abs, err := filepath.Abs(out) // "." has a parent too
+		if err != nil {
+			return "", err
+		}
+		parent := filepath.Dir(abs)
 		if err := os.MkdirAll(parent, 0o755); err != nil { //nolint:gosec // the operator's output directory
 			return "", err
 		}
@@ -75,7 +83,7 @@ func saveDump(c *config.Config, eng *engine.Engine, d *engine.Dump, out string) 
 		}
 		defer root.Close()
 
-		return out, d.Write(root, filepath.Base(out))
+		return out, d.Write(root, filepath.Base(abs))
 	}
 	p, err := eng.Load()
 	if err != nil {
@@ -146,6 +154,7 @@ func (a *app) diffCommand() *cobra.Command {
 
 func (a *app) schemaCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "schema", Short: "Work with schema/ of modules"}
+	a.refuseUnknown(cmd)
 	var (
 		modules []string
 		baseRef string
@@ -200,7 +209,7 @@ func (a *app) schemaCommand() *cobra.Command {
 		"modules to refresh, repeatable or comma-separated (default: every module with schema/)")
 	refresh.Flags().StringVar(&baseRef, "base-ref", "",
 		"git ref with the schema before the new migrations (default: base_ref of the config)")
-	cmd.AddCommand(refresh, a.dumpCommand())
+	cmd.AddCommand(refresh, a.dumpCommand(), a.renderCommand(), a.schemaInstallCommand())
 
 	return cmd
 }

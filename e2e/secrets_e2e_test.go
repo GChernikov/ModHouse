@@ -136,6 +136,21 @@ func TestSecrets(t *testing.T) {
 	if out := runs("sql_failed", a, "rollback"); !bytes.Contains(out, []byte("down of ${SECRET}")) {
 		t.Fatalf("the error does not show the placeholder:\n%s", out)
 	}
+	// schema render writes the secret into its file, and only there.
+	fresh, _ := chtest.NewDatabase(t, r.env)
+	runs("", fresh.DSN, r.args("schema render", fresh.DSN)...)
+	rendered := filepath.Join(r.dir, "render.sql")
+	info, err := os.Stat(rendered)
+	if err != nil || info.Mode().Perm() != 0o600 || !strings.Contains(r.read("render.sql"), secret) {
+		t.Errorf("the rendered file: %v %v", info, err)
+	}
+	r.remove("render.sql")
+	res := r.run(fresh.DSN, append([]string{"--log-level", "debug", "--format", "json"},
+		r.args("schema install", fresh.DSN)...)...)
+	if scan("schema install", append(res.stdout, res.stderr...)); res.exit != 0 {
+		t.Fatalf("schema install: %s", res.stderr)
+	}
+	runs("target_not_empty", fresh.DSN, r.args("schema install", fresh.DSN)...)
 	b, _ := chtest.NewDatabase(t, r.env)
 	runs("databases_differ", a, "diff", "--source", a, "--target", b.DSN)
 	r.write("modules/core/migrations/20260103000000_bad.sql", "SELECT throwIf(1, 'up of ${SECRET}');\n")

@@ -109,13 +109,18 @@ stderr 'verify failed'
 sql 'CREATE VIEW orders_v AS SELECT id, amount FROM orders WHERE amount > 0'
 modhouse verify
 
-# schema dump writes the database as its variable; a live database has no history, so
-# the password is the server's '[HIDDEN]' (rule hidden_secret). Without --objects it
-# would also take daily: reports has no schema/ that declares it.
-modhouse schema dump --module shop --objects 'orders*' --out dump/schema
-stdout '9 object\(s\) of shop'
+# schema dump writes the database as its variable and keeps the variables of the files,
+# also of a password the server hides. A part of the module at another migration than
+# its schema.lock is refused; the whole takes daily too: reports has no schema/ that
+# declares it.
+! modhouse schema dump --module shop --objects 'orders*' --out dump/schema
+code 2
+stderr 'dump the whole module'
+! exists dump
+modhouse schema dump --module shop --out dump/schema
+stdout '10 object\(s\) of shop'
 grep 'DB ''\$\{CH_DB\}''' dump/schema/orders_dict.sql
-grep 'PASSWORD ''\[HIDDEN\]''' dump/schema/orders_dict.sql
+grep 'PASSWORD ''\$\{CH_PASSWORD\}''' dump/schema/orders_dict.sql
 grep '`\$\{CH_DB\}`.orders' dump/schema/orders_dict.sql
 exists dump/schema.lock
 

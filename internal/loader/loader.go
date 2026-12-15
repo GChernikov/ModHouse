@@ -30,6 +30,9 @@ var migrationPattern = regexp.MustCompile(`^(\d{1,14})_(.*)\.sql$`)
 var (
 	// ErrNoModules is returned when the project contains no modules.
 	ErrNoModules = errcode.New("project_invalid", "no modules found")
+	// ErrInterruptedDump is returned for a module whose files a dump was replacing when
+	// it was killed.
+	ErrInterruptedDump = errcode.New("project_invalid", "a schema dump was interrupted")
 	// errInvalidManifest is returned for a module.yaml with unknown keys or values.
 	errInvalidManifest = errcode.New("project_invalid", "invalid module.yaml")
 )
@@ -47,6 +50,9 @@ func Load(fsys fs.FS, opts Options) (*project.Project, error) {
 		opts.RootName = "main"
 	}
 
+	if err := interruptedDump(fsys, "."); err != nil {
+		return nil, err
+	}
 	single, err := isModuleDir(fsys, ".")
 	if err != nil {
 		return nil, err
@@ -69,6 +75,9 @@ func Load(fsys fs.FS, opts Options) (*project.Project, error) {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
+		if err := interruptedDump(fsys, e.Name()); err != nil {
+			return nil, err
+		}
 		ok, err := isModuleDir(fsys, e.Name())
 		if err != nil {
 			return nil, err
@@ -87,6 +96,21 @@ func Load(fsys fs.FS, opts Options) (*project.Project, error) {
 	}
 
 	return p, nil
+}
+
+// interruptedDump refuses a directory where a dump was killed between its renames: its
+// schema/ or schema.lock may be missing, and the previous ones are in project.DumpOld.
+func interruptedDump(fsys fs.FS, dir string) error {
+	old := path.Join(dir, project.DumpOld)
+	if _, err := fs.Stat(fsys, old); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+
+	return fmt.Errorf("%w: %s holds the previous %s/, %s and %s/ it replaced: move them back, or check the "+
+		"new ones, then delete %s", ErrInterruptedDump, old, project.SchemaDir, project.LockFile,
+		project.InitialDataDir, path.Join(dir, project.DumpDir))
 }
 
 // isModuleDir reports whether dir contains module.yaml, schema/ or migrations/.
@@ -130,7 +154,7 @@ func loadModule(fsys fs.FS, dir, defaultName string) (*project.Module, error) {
 		return nil, err
 	}
 
-	return m, nil
+	return m, readData(fsys, m)
 }
 
 type manifest struct {
@@ -146,6 +170,8 @@ type objectEntry struct {
 	Allow    map[string]string `yaml:"allow"`
 	Replicas string            `yaml:"replicas"`
 	Opaque   bool              `yaml:"opaque"`
+
+	InitialData bool `yaml:"initial_data"`
 }
 
 var manifestKeys = []string{"name", "depends_on", "prefix", "exposes", "objects"}
@@ -191,8 +217,13 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 		if _, err := path.Match(k, ""); err != nil {
 			return fmt.Errorf("%w: %s: objects: pattern %q: %w", errInvalidManifest, p, k, err)
 		}
+		if o.InitialData && strings.ContainsAny(k, `*?[\`) {
+			return fmt.Errorf("%w: %s: objects: initial_data needs the exact name of a table, got the pattern %q",
+				errInvalidManifest, p, k)
+		}
 		m.Objects = append(m.Objects, project.ObjectEntry{
 			Pattern: k, Allow: o.Allow, Replicas: project.Replicas(o.Replicas), Opaque: o.Opaque,
+			InitialData: o.InitialData,
 		})
 	}
 	if mf.Exposes != nil {
@@ -202,7 +233,7 @@ func readManifest(fsys fs.FS, m *project.Module) error {
 	return nil
 }
 
-var objectKeys = []string{"allow", "replicas", "opaque"}
+var objectKeys = []string{"allow", "replicas", "opaque", "initial_data"}
 
 // checkObjectKeys refuses an entry of objects (of module.yaml at p) that is no mapping,
 // and a key of one that is not one of objectKeys.
@@ -337,6 +368,48 @@ func readSchema(fsys fs.FS, m *project.Module) error {
 
 		return nil
 	})
+}
+
+// readData reads the files of data/ with the rows of objects; other files there are the
+// author's. A module with initial data has no migrations of its own: modhouse would
+// record them in its journal and leave the rows out.
+func readData(fsys fs.FS, m *project.Module) error {
+	if !m.HasInitialData() {
+		return nil
+	}
+	if len(m.Migrations) > 0 {
+		return fmt.Errorf("%w: %s: objects: initial_data is for a module whose migrations another tool runs, and "+
+			"this one has %s/", errInvalidManifest, m.Manifest, project.MigrationsDir)
+	}
+	m.Data = make(map[string]*project.DataFile)
+	dir := path.Join(m.Dir, project.InitialDataDir)
+	entries, err := fs.ReadDir(fsys, dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		object, ok := strings.CutSuffix(e.Name(), project.DataExt)
+		if !ok || e.IsDir() {
+			continue
+		}
+		f := &project.DataFile{File: project.File{Path: path.Join(dir, e.Name())}}
+		info, err := fs.Stat(fsys, f.Path)
+		if err != nil {
+			return err
+		}
+		f.Size = info.Size()
+		if f.Size <= project.MaxDataBytes {
+			if f.Content, err = fs.ReadFile(fsys, f.Path); err != nil {
+				return err
+			}
+		}
+		m.Data[object] = f
+	}
+
+	return nil
 }
 
 func readMigrations(fsys fs.FS, m *project.Module) error {

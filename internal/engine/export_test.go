@@ -1,5 +1,17 @@
 package engine
 
+import "context"
+
+// ProveSchema is the check InstallSchema ends with, of a database as it is.
+func (e *Engine) ProveSchema(ctx context.Context) error {
+	r, _, err := e.planSchema(ctx, nil)
+	if err != nil {
+		return err
+	}
+
+	return r.proveSchema(ctx)
+}
+
 // SkipProjectErrors leaves project errors out, for tests of what the engine does
 // behind them (an install without schema.lock, the runner refusing SET).
 func SkipProjectErrors(names ...string) Option {

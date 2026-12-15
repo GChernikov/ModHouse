@@ -36,6 +36,8 @@ var results = map[string]any{
 	"diff":              engine.DiffReport{},
 	"schema dump":       engine.Dump{},
 	"schema refresh":    []*engine.Dump{},
+	"schema render":     engine.RenderedSchema{},
+	"schema install":    engine.SchemaInstall{},
 	"test":              modtest.Report{},
 	"check":             check.ProjectReport{},
 	"check consistency": check.ConsistencyReport{},

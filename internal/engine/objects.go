@@ -267,6 +267,18 @@ func (r *run) declaredNames(m *Module) []string {
 	return out
 }
 
+// declared are the objects of the modules of the run, skipped ones included.
+func (r *run) declared() map[string]bool {
+	out := make(map[string]bool)
+	for _, module := range r.order {
+		for _, o := range r.objects().byModule[module] {
+			out[o.name] = true
+		}
+	}
+
+	return out
+}
+
 // bootstrapOrder is order C (docs/DESIGN.md, "Order") for the modules bootstrapped by a
 // run, given in install order: per module its objects outside the tail, passive
 // before triggers wherever the references allow; then one tail of the initiators and

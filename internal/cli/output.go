@@ -283,13 +283,17 @@ func printDump(w io.Writer, d *engine.Dump, dir string) {
 		fprintf(w, "%s (%s)\n", f.Path, f.Kind)
 	}
 	fprintf(w, "%d object(s) of %s written to %s, %d unchanged kept verbatim\n", len(d.Files), d.Module, dir, verbatim)
+	for _, f := range d.InitialData {
+		fprintf(w, "initial data of %s: %d row(s) as they are, for everyone who reads the repository\n",
+			f.Object, f.Rows)
+	}
 	if p := d.Portable; p != nil {
 		printPortable(w, p)
 	}
 }
 
-// printPortable prints what a portable dump wrote as variables and found the environment
-// needs (schema dump --portable).
+// printPortable prints what a dump wrote as variables and found the environment
+// needs (schema dump).
 func printPortable(w io.Writer, p *engine.PortableDump) {
 	if len(p.Variables) > 0 {
 		fprintf(w, "variables (vars of modhouse.yaml):\n")
@@ -307,6 +311,15 @@ func printPortable(w io.Writer, p *engine.PortableDump) {
 	}
 	for _, dep := range p.Dependencies {
 		fprintf(w, "  %s %s (%s)\n", strings.ReplaceAll(dep.Kind, "_", " "), dep.Name, dep.Object)
+	}
+	if len(p.Kept) > 0 {
+		fprintf(w, "kept as written, the values of the source (check them for the target):\n")
+	}
+	for _, k := range p.Kept {
+		fprintf(w, "  %s %s: %q\n", k.Object, k.Place, k.Value)
+	}
+	for _, d := range p.Dropped {
+		fprintf(w, "dropped: ${%s} of the previous file of %s lost a place\n", d.Name, d.Object)
 	}
 	for _, u := range p.Unclassified {
 		fprintf(w, "check by hand: %s (engine %s): it may name the environment where the dump does not look\n",

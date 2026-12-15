@@ -3,6 +3,7 @@ package ddl
 import (
 	"cmp"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -60,6 +61,33 @@ func Transform(raw string, o TransformOptions) string {
 	ddl = header(ddl, o.Name, o.OnCluster)
 
 	return ddl + ";\n"
+}
+
+// NamesDatabase reports whether ddl, a schema file as Transform writes it without a
+// database variable, still names the database db where Transform would write the
+// variable (a string literal, a call of a parameterised view): a portable dump without
+// dump.database_var would keep the source database there.
+func NamesDatabase(ddl, db string, objects map[string]bool, name string) bool {
+	o := TransformOptions{DB: db, Objects: objects, Name: name}
+	probe := o
+	probe.DatabaseVar = "MODHOUSE_DATABASE_PROBE"
+
+	return transformTokens(ddl, probe) != transformTokens(ddl, o)
+}
+
+// DatabaseTexts returns the string literals of ddl, a schema file, that still hold the
+// name of the database db as a word: a text of the author, or a reference the transforms
+// do not know.
+func DatabaseTexts(ddl, db string) []string {
+	var out []string
+	word := regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(db) + `($|[^A-Za-z0-9_])`)
+	for _, t := range sqlfile.LexCode(ddl) {
+		if v := sqlfile.Unquote(t.Text); db != "" && t.IsQuoted() && word.MatchString(v) && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+
+	return out
 }
 
 // transformTokens: the database of objects outside literals stripped (kept before a

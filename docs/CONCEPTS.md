@@ -57,7 +57,7 @@ full layout, including the supported test files, see [Module format](spec/MODULE
 ### Portable schemas
 
 You can also start with a live ClickHouse database rather than migration history.
-[`schema dump --portable`](spec/CLI.md#portable-dump) writes per-object SQL files
+[`schema dump`](spec/CLI.md#portable-dump) writes per-object SQL files
 and `schema.lock`, replaces supported environment-specific values with placeholders,
 and reports the variables, infrastructure dependencies and objects to review.
 Supply the target environment's values and run `install` against a new database.

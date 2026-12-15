@@ -463,6 +463,10 @@
 .result.files[].kind string
 .result.files[].verbatim bool, omitempty
 .result.partial bool
+.result.initial_data array, omitempty
+.result.initial_data[] object
+.result.initial_data[].object string
+.result.initial_data[].rows number
 .result.portable object, omitempty
 .result.portable.variables array
 .result.portable.variables[] object
@@ -480,6 +484,27 @@
 .result.portable.unclassified[] object
 .result.portable.unclassified[].object string
 .result.portable.unclassified[].engine string
+.result.portable.kept array, omitempty
+.result.portable.kept[] object
+.result.portable.kept[].object string
+.result.portable.kept[].place string
+.result.portable.kept[].value string
+.result.portable.dropped array, omitempty
+.result.portable.dropped[] object
+.result.portable.dropped[].name string
+.result.portable.dropped[].object string
+
+[schema install]
+.result object
+.result.database string
+.result.outcome string
+.result.modules array
+.result.modules[] string
+.result.objects number
+.result.initial_data array, omitempty
+.result.initial_data[] object
+.result.initial_data[].object string
+.result.initial_data[].rows number
 
 [schema refresh]
 .result array
@@ -492,6 +517,10 @@
 .result[].files[].kind string
 .result[].files[].verbatim bool, omitempty
 .result[].partial bool
+.result[].initial_data array, omitempty
+.result[].initial_data[] object
+.result[].initial_data[].object string
+.result[].initial_data[].rows number
 .result[].portable object, omitempty
 .result[].portable.variables array
 .result[].portable.variables[] object
@@ -509,6 +538,26 @@
 .result[].portable.unclassified[] object
 .result[].portable.unclassified[].object string
 .result[].portable.unclassified[].engine string
+.result[].portable.kept array, omitempty
+.result[].portable.kept[] object
+.result[].portable.kept[].object string
+.result[].portable.kept[].place string
+.result[].portable.kept[].value string
+.result[].portable.dropped array, omitempty
+.result[].portable.dropped[] object
+.result[].portable.dropped[].name string
+.result[].portable.dropped[].object string
+
+[schema render]
+.result object
+.result.file string
+.result.database string
+.result.modules array
+.result.modules[] string
+.result.objects number
+.result.statements number
+.result.settings array
+.result.settings[] string
 
 [status]
 .result object
