@@ -189,6 +189,11 @@ func LoadEnv(tb testing.TB) Env {
 // Open connects to the database under test and closes the connection when the test ends.
 func Open(tb testing.TB, env Env) *sql.DB {
 	tb.Helper()
+	return OpenContext(tb.Context(), tb, env)
+}
+
+func OpenContext(ctx context.Context, tb testing.TB, env Env) *sql.DB {
+	tb.Helper()
 
 	db, err := sql.Open("clickhouse", env.DSN)
 	if err != nil {
@@ -196,7 +201,7 @@ func Open(tb testing.TB, env Env) *sql.DB {
 	}
 	tb.Cleanup(func() { _ = db.Close() })
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
 		tb.Fatalf("ping ClickHouse: %v", err)
@@ -209,7 +214,12 @@ func Open(tb testing.TB, env Env) *sql.DB {
 // connection to it and drops it when the test ends.
 func Database(tb testing.TB, env Env) *sql.DB {
 	tb.Helper()
-	_, db := NewDatabase(tb, env)
+	return DatabaseContext(tb.Context(), tb, env)
+}
+
+func DatabaseContext(ctx context.Context, tb testing.TB, env Env) *sql.DB {
+	tb.Helper()
+	_, db := NewDatabaseContext(ctx, tb, env)
 
 	return db
 }
@@ -218,21 +228,31 @@ func Database(tb testing.TB, env Env) *sql.DB {
 // DSN).
 func NewDatabase(tb testing.TB, env Env) (Env, *sql.DB) {
 	tb.Helper()
+	return NewDatabaseContext(tb.Context(), tb, env)
+}
+
+func NewDatabaseContext(ctx context.Context, tb testing.TB, env Env) (Env, *sql.DB) {
+	tb.Helper()
 
 	var b [4]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		tb.Fatal(err)
 	}
 
-	return NamedDatabase(tb, env, "test_"+hex.EncodeToString(b[:]))
+	return NamedDatabaseContext(ctx, tb, env, "test_"+hex.EncodeToString(b[:]))
 }
 
 // NamedDatabase is NewDatabase with a given name, dropped first if it exists: a name
 // only one test uses.
 func NamedDatabase(tb testing.TB, env Env, name string) (Env, *sql.DB) {
 	tb.Helper()
+	return NamedDatabaseContext(tb.Context(), tb, env, name)
+}
 
-	dbEnv, drop, err := CreateDatabase(context.Background(), Open(tb, env), env, name)
+func NamedDatabaseContext(ctx context.Context, tb testing.TB, env Env, name string) (Env, *sql.DB) {
+	tb.Helper()
+
+	dbEnv, drop, err := CreateDatabase(ctx, OpenContext(ctx, tb, env), env, name)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -242,7 +262,7 @@ func NamedDatabase(tb testing.TB, env Env, name string) (Env, *sql.DB) {
 		}
 	})
 
-	return dbEnv, Open(tb, dbEnv)
+	return dbEnv, OpenContext(ctx, tb, dbEnv)
 }
 
 // CreateDatabase creates the database name with admin (ON CLUSTER in cluster topology;
@@ -359,8 +379,13 @@ func EagerDictionaries(tb testing.TB, env Env) bool {
 // Scalar returns the value of the single row and column of query q on db.
 func Scalar[T any](tb testing.TB, db *sql.DB, q string, args ...any) T {
 	tb.Helper()
+	return ScalarContext[T](tb.Context(), tb, db, q, args...)
+}
+
+func ScalarContext[T any](ctx context.Context, tb testing.TB, db *sql.DB, q string, args ...any) T {
+	tb.Helper()
 	var v T
-	if err := db.QueryRowContext(context.Background(), q, args...).Scan(&v); err != nil {
+	if err := db.QueryRowContext(ctx, q, args...).Scan(&v); err != nil {
 		tb.Fatalf("%s: %v", q, err)
 	}
 

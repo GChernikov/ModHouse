@@ -116,6 +116,34 @@ func hidesViewArg(ddl, db string, params map[string]bool) bool {
 	return false
 }
 
+// VisibleViewArguments returns the ordered, database-normalized arguments
+// without exposing them in diagnostics. False means at least one argument is
+// hidden by the server and cannot be proven from this catalog.
+func VisibleViewArguments(ddl, db string, objects, params map[string]bool) ([]string, bool) {
+	normalized, _ := Normalise(ddl, db, objects)
+	var values []string
+	for _, a := range viewArgs(normalized, "", params) {
+		if a.Hidden {
+			return nil, false
+		}
+		values = append(values, a.View, a.Name, normalized[a.Off:a.End])
+	}
+	return values, true
+}
+
+// IgnoreViewArgumentMasks removes only the canonical mask at recognized
+// parameterized-view arguments. Callers must prove visible argument equality
+// separately; this is not a comparison or a way to recover hidden values.
+func IgnoreViewArgumentMasks(ddl string, params map[string]bool) string {
+	var edits []edit
+	for _, a := range viewArgs(ddl, "", params) {
+		if a.Hidden {
+			edits = append(edits, edit{a.Off, a.End, "'redacted'"})
+		}
+	}
+	return apply(ddl, edits)
+}
+
 // WithViewArgValues returns sel with each hidden argument of a call of a parameterised
 // view of g replaced by the default value of the type of its parameter (a value of the
 // right type: the tables the query reads do not depend on it); false when a hidden named

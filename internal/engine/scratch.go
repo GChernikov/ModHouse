@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 	"github.com/gchernikov/modhouse/internal/state"
 )
 
@@ -20,13 +19,12 @@ import (
 // variable is set to the scratch database. No verify, no lock. Used by schema refresh
 // and check consistency.
 func (e *Engine) InstallScratch(ctx context.Context, opts ...RunOption) error {
-	_, err := e.installScratch(ctx, nil, opts...)
+	_, err := e.installScratch(ctx, opts...)
 	return err
 }
 
-// installScratch optionally returns the executed history of the successful
-// serial installs, without instrumentation in the regular install path.
-func (e *Engine) installScratch(ctx context.Context, history *[]sqlfile.Script, opts ...RunOption) (*Engine, error) {
+// installScratch prepares the source database and returns its engine.
+func (e *Engine) installScratch(ctx context.Context, opts ...RunOption) (*Engine, error) {
 	if e.db == nil {
 		return nil, ErrNoDatabase
 	}
@@ -44,11 +42,6 @@ func (e *Engine) installScratch(ctx context.Context, history *[]sqlfile.Script, 
 	// BaseFS is what to install first, not a base for the rules of the installs.
 	scratchOpts := append(slices.Clone(opts), BaseFS(nil), NoVerify(), NoLock(), sourceOrder())
 	ro := newRunOptions(opts)
-	if history != nil {
-		// History is only used by refresh, where no script can be skipped by
-		// a dry run or an AroundMigration callback, and execution is serial.
-		scratchOpts = append(scratchOpts, oneByOne(), checkSource())
-	}
 	if base := ro.base; base != nil {
 		baseEng := &Engine{db: e.db, fsys: base, opts: head.opts}
 		bp, err := baseEng.Load()
@@ -60,11 +53,9 @@ func (e *Engine) installScratch(ctx context.Context, history *[]sqlfile.Script, 
 			present := slices.DeleteFunc(slices.Clone(ro.modules), func(m string) bool { return bp.Module(m) == nil })
 			if len(present) > 0 || len(ro.modules) == 0 {
 				baseOpts := append(slices.Clone(scratchOpts), Modules(present...), AroundMigration(nil))
-				plan, err := baseEng.Install(ctx, baseOpts...)
-				if err != nil {
+				if _, err := baseEng.Install(ctx, baseOpts...); err != nil {
 					return nil, fmt.Errorf("install base: %w", err)
 				}
-				plan.appendHistory(history)
 			}
 		}
 	}
@@ -73,11 +64,9 @@ func (e *Engine) installScratch(ctx context.Context, history *[]sqlfile.Script, 
 			return nil, err
 		}
 	}
-	plan, err := head.Install(ctx, scratchOpts...)
-	if err != nil {
+	if _, err := head.Install(ctx, scratchOpts...); err != nil {
 		return nil, fmt.Errorf("install HEAD: %w", err)
 	}
-	plan.appendHistory(history)
 
 	return head, nil
 }

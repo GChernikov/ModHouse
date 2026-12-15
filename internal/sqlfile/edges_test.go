@@ -36,11 +36,10 @@ func TestEdges(t *testing.T) {
 		len(a.Actions) != 1 || a.Actions[0].Verb != "ADD" || a.Actions[0].Name != "x" {
 		t.Errorf("ALTER … ON CLUSTER: %+v", a)
 	}
-	// A mutation after ON CLUSTER does not change the definition.
-	trace := history([]Script{{Path: "m.sql", Raw: "CREATE TABLE t (a UInt8) ENGINE = Memory;\n" +
-		"ALTER TABLE t ON CLUSTER c DELETE WHERE 1;\n"}})
-	if o := trace["t"]; !o.Touched || o.LastAlter != nil {
-		t.Errorf("ALTER … ON CLUSTER … DELETE: %+v", o)
+	// Data mutations must not be classified as definition edits.
+	st := Statements("ALTER TABLE t ON CLUSTER c DELETE WHERE 1")[0]
+	if definesCommand(st, 6) {
+		t.Error("DELETE classified as a definition edit")
 	}
 	if n := Statements("SELECT\n1")[0].EndLine(); n != 2 {
 		t.Errorf("EndLine %d", n)

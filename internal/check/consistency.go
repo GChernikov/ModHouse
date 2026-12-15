@@ -392,25 +392,23 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	if freshErr != nil {
 		return nil, fmt.Errorf("fresh install: %w", freshErr)
 	}
-	diff, err := engine.Diff(ctx, upgrade, fresh)
-	if err != nil {
-		return nil, err
-	}
-
 	rep := newReports(inv, into)
 	c.addUpdated(rep.addTests(mt))
 	owner := func(object string) *ModuleConsistency {
 		return rep.of(cmp.Or(inv.Owners[object], freshOwners[object], upgradeOwners[object]))
 	}
-	rep.addDiff(diff, owner, freshOwners)
+	if err := rep.addLock(head.CheckMigrationBoundary(opts...)); err != nil {
+		return nil, err
+	}
+	diff, err := rep.comparePrepared(ctx, upgrade, fresh, freshEng, opts, owner, freshOwners)
+	if err != nil {
+		return nil, err
+	}
 	edited, err := editedFiles(head, c.Base)
 	if err != nil {
 		return nil, err
 	}
 	rep.addEdited(diff, owner, edited)
-	if err := rep.addLock(freshEng.CheckSchemaLock(ctx, opts...)); err != nil {
-		return nil, err
-	}
 	if err := rep.addContract(ctx, ct, fresh); err != nil {
 		return nil, err
 	}
@@ -421,6 +419,24 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	}
 
 	return rep.list, nil
+}
+
+// comparePrepared compares two already prepared databases and the target model.
+// The caller owns database creation, migration history and cleanup.
+// Ownership is supplied by the source adapter, not inferred from migration SQL here.
+func (r *reports) comparePrepared(ctx context.Context, source, target *sql.DB, targetEngine *engine.Engine,
+	opts []engine.RunOption, owner func(string) *ModuleConsistency, targetOwners map[string]string,
+) (*engine.DiffReport, error) {
+	diff, err := engine.Diff(ctx, source, target)
+	if err != nil {
+		return nil, err
+	}
+	r.addDiff(diff, owner, targetOwners)
+	if err := r.addLock(targetEngine.CheckCatalogLock(ctx, opts...)); err != nil {
+		return nil, err
+	}
+
+	return diff, nil
 }
 
 // migrationTests loads the tests of the migrations for the upgrade path into db; with

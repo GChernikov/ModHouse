@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"path"
@@ -10,7 +11,6 @@ import (
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/server"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 // SchemaLock is the content of schema.lock (docs/spec/MODULE_FORMAT.md).
@@ -57,7 +57,15 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 		return nil, err
 	}
 
-	return e.dump(ctx, p, f, module, ro, nil)
+	result, err := e.dump(ctx, p, f, module, ro, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Preserve the legacy Dump API's native module metadata. Catalog emission
+	// itself must not derive a migration boundary from the project.
+	result.Lock.Migration = p.Module(module).LastMigration()
+
+	return result, nil
 }
 
 // dumpFacts are what a dump reads of the database, once for all the modules of schema
@@ -138,10 +146,14 @@ func (e *Engine) dumpFacts(ctx context.Context, p *Project, g *ddl.Graph,
 	return f, nil
 }
 
-// dump is Dump of the project p with the facts f; with the history of schema refresh
-// (pv) the objects come from it.
+// objectTransform applies model or export bindings to an already generated
+// SQL file and lock entry. All callers use the same catalog emission.
+type objectTransform func(ddl.Table, *DumpFile, *project.LockObject) error
+
+// dump builds a module from catalog facts, with an optional binding policy.
+// A caller that uses native migrations attaches its version metadata separately.
 func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module string, ro runOptions,
-	pv *provenance,
+	transform objectTransform,
 ) (*Dump, error) {
 	m := p.Module(module)
 	if m == nil {
@@ -154,15 +166,25 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 	d := &Dump{
 		Module: module, Partial: len(ro.objects) > 0,
 		Lock: &SchemaLock{
-			Version: project.LockVersion, ServerVersion: f.version, Migration: m.LastMigration(),
+			Version: project.LockVersion, ServerVersion: f.version,
 			Objects: map[string]project.LockObject{},
 		},
 	}
-	if ro.portable && pv == nil {
+	if ro.portable && transform == nil {
 		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar}
+		allocator := groupedAllocator{names: d.Portable}
+		if d.Portable.dbVar != "" {
+			d.Portable.used[d.Portable.dbVar] = true
+		}
+		allocator.planCatalog(f, keep, nil, nil, d.Portable.dbVar)
+		transform = func(t ddl.Table, file *DumpFile, lock *project.LockObject) error {
+			if err := d.Portable.take(&allocator, t, file, lock); err != nil {
+				return fmt.Errorf("%s: %w", t.Name, err)
+			}
+			return nil
+		}
 	}
-
-	if err := e.dumpTables(ctx, m, f, keep, d, pv); err != nil {
+	if err := e.dumpTables(ctx, m, f, keep, d, schemaObjects(m), transform); err != nil {
 		return nil, err
 	}
 	if d.Portable != nil && len(d.Portable.hidden) > 0 {
@@ -172,16 +194,11 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 	return d, nil
 }
 
-// dumpTables dumps the tables to keep of the current database into d: the files (at the
-// path of the module's file of the object) and the lock entries with their class and
-// references from the graph of f. With the history of schema refresh (pv) an unchanged
-// object keeps its file and entry verbatim and a changed one comes from its definition
-// (fromHistory).
+// dumpTables emits SQL and lock metadata once, then applies optional bindings.
 func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep map[string]bool, d *Dump,
-	pv *provenance,
+	files map[string]*File, transform objectTransform,
 ) error {
-	k, g, facts := f.k, f.graph, f
-	files := schemaObjects(m)
+	g, facts := f.graph, f
 	for _, t := range f.tables {
 		if !keep[t.Name] {
 			continue
@@ -206,49 +223,21 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		f.Path = t.Name + ".sql"
 		if sf != nil {
 			f.Path = m.SchemaPath(sf)
-		} else if old := pv.renamedFrom(files, t.Name); old != nil {
-			// A renamed object moves to a file of its new name in the folder of its old one.
-			f.Path = path.Join(path.Dir(m.SchemaPath(old)), f.Path)
 		}
-		lo.File = f.Path
 		cluster := e.dumpCluster(m, t.Name, f.Kind, t.Engine)
-		var (
-			old project.LockObject
-			ok  bool
-		)
-		if pv != nil {
-			old, ok = e.unchanged(ctx, k, pv, m, sf, t.Name, canonical)
+		content, err := e.serverFile(ctx, facts, t.Name, src, cluster, nil)
+		if err != nil {
+			return err
 		}
-		switch {
-		case ok:
-			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
-			keepConfirmed(&lo, old)
-		case pv != nil:
-			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, src, canonical, cluster)
-			if err != nil {
+		f.Content, lo.DDL = []byte(content), ddl.LockDDL(canonical)
+		if transform != nil {
+			if err := transform(t, &f, &lo); err != nil {
 				return err
 			}
-			if content == "" {
-				continue // refresh reports the collected provenance problems before proof
-			}
-			f.Content, lo.DDL = []byte(content), entry
-		default:
-			dumped, err := e.serverFile(ctx, facts, t.Name, src, cluster, nil)
-			if err != nil {
-				return err
-			}
-			content, entry, err := d.liveFile(t, dumped, ddl.LockDDL(canonical))
-			if err != nil {
-				return fmt.Errorf("%s: %w", t.Name, err)
-			}
-			f.Content, lo.DDL = []byte(content), entry
 		}
-		if pv != nil {
-			pv.checkFileBindings(m.Name, t.Name, sf, string(f.Content))
-			if !f.Verbatim {
-				pv.checkOutputBindings(m.Name, t.Name, string(f.Content), lo.DDL, canonical)
-			}
-		}
+		// Compare final bound SQL, not a canonical lock that can mask values.
+		f.Verbatim = sf != nil && bytes.Equal(sf.Content, f.Content)
+		lo.File = f.Path
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo
 	}
@@ -286,7 +275,7 @@ func (e *Engine) dumpCluster(m *Module, name, kind, engine string) string {
 // serverFile is the common server-to-file path for live, portable and history
 // dumps. A verbatim definition never enters it.
 func (e *Engine) serverFile(ctx context.Context, facts *dumpFacts,
-	name, raw, cluster string, origin *sqlfile.Origin,
+	name, raw, cluster string, keeperArgs *string,
 ) (string, error) {
 	formatted, err := ddl.Format(ctx, e.db, raw)
 	if err != nil {
@@ -297,49 +286,8 @@ func (e *Engine) serverFile(ctx context.Context, facts *dumpFacts,
 		DB: facts.k.DB, Objects: facts.k.Objects, Name: name, OnCluster: cluster,
 		ReplicatedArgs: dc.ReplicatedArgs, DatabaseVar: dc.DatabaseVar,
 		DefaultReplicaPath: facts.defaults.Path, DefaultReplicaName: facts.defaults.Name,
-		Defined: defined(origin),
+		Defined: keeperArgs,
 	}), nil
-}
-
-// unchanged returns the schema.lock entry of an object when no migration of the history
-// touched it (provenance.touched) and its canonical DDL, its placeholders expanded with
-// the values of this run and formatted by this server, equals live: the object did not
-// change and keeps its file (sf) verbatim. Equal DDL alone does not tell: equal values
-// hide ${M} written where ${N} was, the server hides a password and the arguments of
-// the calls of parameterised views.
-func (e *Engine) unchanged(ctx context.Context, k *ddl.Canonicalizer, pv *provenance, m *Module, sf *File,
-	name, live string,
-) (project.LockObject, bool) {
-	if sf == nil || m.Lock == nil || pv.touched(name) {
-		return project.LockObject{}, false
-	}
-	old, ok := m.Lock.Objects[name]
-	if !ok {
-		return project.LockObject{}, false
-	}
-	// Values in one environment cannot distinguish stale lock bindings from
-	// current ones. Derive the expected bindings, including canonical masking.
-	if !pv.lockBindingsMatch(name, live, old.DDL) {
-		return project.LockObject{}, false
-	}
-	// An entry this run cannot compare (a variable it does not define, a text this
-	// server does not format) counts as changed: the object is then taken from the
-	// history, which proves its own result.
-	want, err := e.lockDDL(ctx, k, old.DDL) // its error hides the values of the variables
-	if err != nil {
-		e.opts.logger.DebugContext(ctx, "schema.lock entry not compared", "object", name, "error", err)
-
-		return project.LockObject{}, false
-	}
-	same, err := k.Same(ctx, want, live)
-	if err != nil {
-		e.opts.logger.DebugContext(ctx, "schema.lock entry not compared", "object", name, "error",
-			e.redact.Wrap(err))
-
-		return project.LockObject{}, false
-	}
-
-	return old, same
 }
 
 // dumpOwners resolves the ownership once: declarations win over the objects

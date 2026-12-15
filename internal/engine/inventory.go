@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/gchernikov/modhouse/internal/graph"
+	"github.com/gchernikov/modhouse/internal/loader"
 	"github.com/gchernikov/modhouse/internal/project"
 )
 
@@ -37,8 +38,9 @@ type InventoryModule struct {
 }
 
 // Inventory returns the inventory of the selected modules (Modules, SkipTags).
+// Schema ownership and consumer metadata do not depend on native migrations.
 func (e *Engine) Inventory(opts ...RunOption) (*Inventory, error) {
-	p, err := e.Load()
+	p, err := loader.Load(e.fsys, loader.Options{RootName: e.opts.rootName, SkipMigrations: true})
 	if err != nil {
 		return nil, err
 	}

@@ -201,26 +201,18 @@ func (placeholderPlace) Check(c *Context) []Violation {
 	return out
 }
 
-// refreshScripts are the scripts a schema refresh of module m from base runs: the
-// schema files of base (the first before) and the migrations added since by version.
-func refreshScripts(base, m *project.Module) ([]sqlfile.Script, int) {
-	var scripts []sqlfile.Script
-	for _, f := range base.Schema {
-		scripts = append(scripts, sqlfile.Script{Module: m.Name, Path: f.Path, Raw: string(f.Content), Schema: true})
-	}
-	before := len(scripts)
-	applied := make(map[int64]bool)
+// addedMigrations returns migrations not present at the base revision.
+func addedMigrations(base, m *project.Module) []*project.Migration {
+	applied := make(map[int64]bool, len(base.Migrations))
 	for _, mig := range base.Migrations {
 		applied[mig.Version] = true
 	}
-	migs := slices.Clone(m.Migrations)
+	migs := slices.DeleteFunc(slices.Clone(m.Migrations), func(mig *project.Migration) bool {
+		return applied[mig.Version]
+	})
 	slices.SortFunc(migs, func(a, b *project.Migration) int { return cmp.Compare(a.Version, b.Version) })
-	for _, mig := range migs {
-		if !applied[mig.Version] {
-			scripts = append(scripts, sqlfile.Script{Module: m.Name, Path: mig.Path, Raw: string(mig.Content)})
-		}
-	}
-	return scripts, before
+
+	return migs
 }
 
 // materializeAfterAdd: an index or a projection added to a table by the migrations added
@@ -250,8 +242,7 @@ func (r materializeAfterAdd) Check(c *Context) []Violation {
 		if base == nil {
 			base = &project.Module{Name: m.Name}
 		}
-		scripts, before := refreshScripts(base, m)
-		adds, materialized := addedItems(scripts[before:], exempt)
+		adds, materialized := addedItems(addedMigrations(base, m), exempt)
 		for _, a := range adds {
 			if materialized[a.alterItem] {
 				continue
@@ -281,19 +272,19 @@ type addedItem struct {
 
 // addedItems returns the indexes and projections the Up sections of the scripts add, and
 // those they materialize, of tables not in exempt and not created by the scripts.
-func addedItems(scripts []sqlfile.Script, exempt map[string]bool) ([]addedItem, map[alterItem]bool) {
+func addedItems(scripts []*project.Migration, exempt map[string]bool) ([]addedItem, map[alterItem]bool) {
 	var adds []addedItem
 	materialized := make(map[alterItem]bool)
 	created := make(map[string]bool)
 	for _, sc := range scripts {
-		for _, st := range sqlfile.Statements(sc.Raw) {
+		for _, st := range sqlfile.Statements(string(sc.Content)) {
 			if cr, ok := sqlfile.ParseCreate(st); ok && st.Section == sqlfile.Up && cr.Kind == sqlfile.Table {
 				created[cr.Name] = true
 			}
 		}
 	}
 	for _, sc := range scripts {
-		for _, st := range sqlfile.Statements(sc.Raw) {
+		for _, st := range sqlfile.Statements(string(sc.Content)) {
 			a, ok := sqlfile.ParseAlter(st)
 			if !ok || st.Section != sqlfile.Up || exempt[a.Name] || created[a.Name] {
 				continue

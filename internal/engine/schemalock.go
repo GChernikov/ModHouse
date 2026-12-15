@@ -112,19 +112,12 @@ func (e *Engine) lockDDL(ctx context.Context, k *ddl.Canonicalizer, entry string
 // file includes the migration. Differences are returned as *SchemaLockError. No modhouse
 // state is read.
 func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
-	r, err := e.begin(ctx, opts, unvalidated)
+	r, err := e.schemaLockRun(ctx, opts, nativeProject)
 	if err != nil {
 		return err
 	}
-	if selected := r.ro.modules; len(selected) > 0 {
-		r.order = slices.DeleteFunc(r.order, func(n string) bool { return !slices.Contains(selected, n) })
-	}
-	var stale []string
-	for _, n := range r.order {
-		stale = append(stale, staleLockMigrations(r.p.Module(n))...)
-	}
-	r.order = slices.DeleteFunc(r.order, func(n string) bool { return len(r.moduleObjects(r.p.Module(n))) == 0 })
-	err = r.checkLocks(ctx, r.order, nil)
+	stale := staleForModules(r.p, r.order)
+	err = r.checkStructuralLocks(ctx)
 	if len(stale) == 0 {
 		return err
 	}
@@ -135,6 +128,76 @@ func (e *Engine) CheckSchemaLock(ctx context.Context, opts ...RunOption) error {
 	lockErr.Stale = stale
 
 	return lockErr
+}
+
+// CheckCatalogLock compares only the structural lock entries. The native
+// migration boundary is an adapter concern and is not evidence of DDL equality.
+func (e *Engine) CheckCatalogLock(ctx context.Context, opts ...RunOption) error {
+	r, err := e.schemaLockRun(ctx, opts, catalogProject)
+	if err != nil {
+		return err
+	}
+
+	return r.checkStructuralLocks(ctx)
+}
+
+// CheckMigrationBoundary checks the native version metadata without a database.
+// It is not a structural check and is only needed by the native adapter.
+func (e *Engine) CheckMigrationBoundary(opts ...RunOption) error {
+	p, err := e.Load()
+	if err != nil {
+		return err
+	}
+	ro := newRunOptions(opts)
+	_, order, err := selectModules(p, ro.modules)
+	if err != nil {
+		return err
+	}
+	stale := staleForModules(p, lockModules(order, ro.modules))
+	if len(stale) != 0 {
+		return &SchemaLockError{Stale: stale}
+	}
+
+	return nil
+}
+
+func staleForModules(p *Project, modules []string) []string {
+	stale := make([]string, 0, len(modules))
+	for _, n := range modules {
+		stale = append(stale, staleLockMigrations(p.Module(n))...)
+	}
+
+	return stale
+}
+
+// schemaLockRun selects exactly the requested modules, not their dependencies.
+func (e *Engine) schemaLockRun(ctx context.Context, opts []RunOption, scope projectScope) (*run, error) {
+	r, err := e.beginScoped(ctx, opts, unvalidated, scope)
+	if err != nil {
+		return nil, err
+	}
+	r.order = lockModules(r.order, r.ro.modules)
+
+	return r, nil
+}
+
+func lockModules(order, selected []string) []string {
+	if len(selected) == 0 {
+		return order
+	}
+
+	return slices.DeleteFunc(order, func(n string) bool { return !slices.Contains(selected, n) })
+}
+
+func (r *run) checkStructuralLocks(ctx context.Context) error {
+	modules := make([]string, 0, len(r.order))
+	for _, name := range r.order {
+		if len(r.moduleObjects(r.p.Module(name))) != 0 {
+			modules = append(modules, name)
+		}
+	}
+
+	return r.checkLocks(ctx, modules, nil)
 }
 
 // staleLockMigrations returns the valid migrations beyond the lock boundary,
