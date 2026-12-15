@@ -3,6 +3,7 @@
 package ddl_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -44,5 +45,53 @@ func TestRefreshWaitBounded(t *testing.T) {
 	}
 	if d := time.Since(start); d > 15*time.Second {
 		t.Fatalf("the wait took %s", d)
+	}
+}
+
+// TestReplacementInProgress: the table the server makes while it replaces another (a refresh
+// of a view) is no object of the database and is waited for; one that stays is listed.
+func TestReplacementInProgress(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	const name = "_tmp_replace_4a63128a04297a6b_iaykreng454a637c"
+	for _, tc := range []struct {
+		name  string
+		stays bool
+	}{{"gone in a moment", false}, {"stays", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			db := chtest.Database(t, env)
+			if _, err := db.ExecContext(ctx, "CREATE TABLE "+name+" (x UInt8) ENGINE = Memory"); err != nil {
+				t.Fatal(err)
+			}
+			dropped := make(chan error, 1)
+			if !tc.stays {
+				go func() {
+					time.Sleep(time.Second)
+					_, err := db.ExecContext(ctx, "DROP TABLE "+name)
+					dropped <- err
+				}()
+			}
+			g, err := ddl.ReadGraph(ctx, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.Contains(g.Names(), name); got != tc.stays {
+				t.Errorf("the graph has %s: %v, want %v", name, got, tc.stays)
+			}
+			tables, err := ddl.Tables(ctx, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(tables) > 0; got != tc.stays {
+				t.Errorf("tables %+v, want one: %v", tables, tc.stays)
+			}
+			if !tc.stays {
+				if err := <-dropped; err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }

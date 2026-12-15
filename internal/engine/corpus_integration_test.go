@@ -582,6 +582,9 @@ var corpus = []corpusSchema{
 		match:       regexp.MustCompile(`^backend/clickhouse/migrations/\d+_[^/]*\.up\.sql$`),
 		skip:        regexp.MustCompile(`_readonly_`), // a user, a role and grants
 		checkpoints: []int{24, 49, 72, 108},
+		prepare: func(sql string, _ corpusVars) string {
+			return blockColumns(sql, "allow_experimental_block_number_column = 1", "logs_new", "traces_new")
+		},
 		rejectedCuts: []corpusRejectedCut{
 			{release: "26.8", count: 65, object: "logs_sampling_mv", reason: "column with name 'Environment'"},
 			{release: "25.5", count: 112, object: "sessions_joined_vw", reason: "Unknown expression identifier `Fingerprint`"},
@@ -842,7 +845,50 @@ func langfuse(cluster bool) func(string, corpusVars) string {
 			clause, prefix = "ON CLUSTER '{cluster}'", "Replicated"
 		}
 
-		return strings.NewReplacer("{CLICKHOUSE_CLUSTER_CLAUSE}", clause, "{CLICKHOUSE_REPLICATION_PREFIX}", prefix).
+		sql = strings.NewReplacer("{CLICKHOUSE_CLUSTER_CLAUSE}", clause, "{CLICKHOUSE_REPLICATION_PREFIX}", prefix).
 			Replace(sql)
+
+		return blockColumns(sql, "enable_block_number_column = 1, enable_block_offset_column = 1", "scores",
+			"dataset_run_items_rmt")
 	}
+}
+
+// blockColumnsAlter matches an ALTER that turns the block columns on.
+var blockColumnsAlter = regexp.MustCompile(`(?is)^ALTER TABLE \S+\s[^;]*MODIFY SETTING (enable|allow_experimental)_block_number_column\b`)
+
+// blockColumns creates tables with the settings of the block columns, and leaves out the
+// ALTER that turns them on later: the patch releases of December 2026 (26.8 and newer)
+// refuse it on an existing table, also when the value stays (code 36).
+func blockColumns(sql, settings string, tables ...string) string {
+	var out []string
+	changed := false
+	for _, st := range sqlfile.Statements(sql) {
+		if len(st.Tokens) == 0 {
+			continue
+		}
+		q := sql[st.Tokens[0].Off:st.Tokens[len(st.Tokens)-1].End]
+		c, _ := sqlfile.ParseCreate(st)
+		switch {
+		case blockColumnsAlter.MatchString(q):
+			changed = true
+
+			continue
+		case c.Kind == sqlfile.Table && slices.Contains(tables, c.Name):
+			changed = true
+			if strings.Contains(q, "SETTINGS ") {
+				q += ", " + settings
+			} else {
+				q += "\nSETTINGS " + settings
+			}
+		}
+		out = append(out, q)
+	}
+	if !changed {
+		return sql
+	}
+	if len(out) == 0 {
+		return "SELECT 1;\n" // the migration keeps its number
+	}
+
+	return strings.Join(out, ";\n\n") + ";\n"
 }
