@@ -49,6 +49,8 @@ var commands = map[string][]string{
 	"diff":              {"diff"}, // --source and --target added
 	"schema dump":       {"schema", "dump", "--module", "core", "--out", "dump"},
 	"schema refresh":    {"schema", "refresh", "--base-ref", "base"},
+	"schema install":    {"schema", "install"},
+	"schema render":     {"schema", "render", "--out", "rendered.sql"},
 	"test":              {"test"},
 	"check":             {"check", "--base-ref", "base"},
 	"check consistency": {"check", "consistency", "--base-ref", "base"},
@@ -106,6 +108,10 @@ func TestCommands(t *testing.T) {
 	r.check("test", success, 0, "", a, false, "test")
 	r.check("diff", success, 0, "", a, false, r.args("diff", a)...)
 	r.check("schema dump", success, 0, "", a, false, r.args("schema dump", a)...)
+	r.check("schema render", success, 0, "", a, false, r.args("schema render", a)...)
+	r.check("schema install", findings, 2, "target_not_empty", a, false, r.args("schema install", a)...)
+	empty, _ := chtest.NewDatabase(t, r.env)
+	r.check("schema install", success, 0, "", empty.DSN, true, r.args("schema install", empty.DSN)...)
 	r.check("check consistency", success, 0, "", a, false, r.args("check consistency", a)...)
 	r.check("check", success, 0, "", a, false, r.args("check", a)...)
 	r.check("adopt", refused, 2, "adopt_refused", a, false, "adopt")

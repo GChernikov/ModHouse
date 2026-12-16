@@ -79,7 +79,7 @@ where the DDL requires it, including the dictionary source.
 
 <!-- e2e -->
 ```bash
-modhouse schema dump --module shop --portable
+modhouse schema dump --module shop
 ```
 
 ModHouse reads the source catalog and writes:
@@ -97,15 +97,19 @@ The dictionary's generated SQL contains a source like this (excerpt):
 
 ```sql
 SOURCE(CLICKHOUSE(
-    USER 'default'
-    PASSWORD '${DICT_COUNTRIES_SOURCE_PASSWORD}'
+    USER '${shop.dict_countries.source.user}'
+    PASSWORD '${shop.dict_countries.source.password}'
     DB '${CH_DB}'
     TABLE 'countries'
 ))
 ```
 
-The dump report lists `DICT_COUNTRIES_SOURCE_PASSWORD` as required: the server hides
-its value. `CH_DB` is the database variable already configured in the project.
+Each variable is named after the module, the object and the place: the same name in
+every dump, whatever the value. The dump report lists
+`shop.dict_countries.source.user` with its value in the source, `default`, and
+`shop.dict_countries.source.password` as required: the server hides its value. `CH_DB`
+is the database variable already configured in the project. You may rename a variable in
+the SQL file, say to a shared `${CH_USER}`: the next dump keeps what you wrote.
 The SQL files retain placeholders; the lock records canonical DDL and dependencies.
 
 The dump also reports discovered infrastructure dependencies and unclassified objects.
@@ -125,7 +129,8 @@ Replace the example's configuration with:
 cat > modhouse.yaml <<'YAML'
 vars:
   CH_DB: "${CLICKHOUSE_DB}"
-  DICT_COUNTRIES_SOURCE_PASSWORD: "${DICT_PASSWORD}"
+  shop.dict_countries.source.user: "${CH_USER}"
+  shop.dict_countries.source.password: "${DICT_PASSWORD}"
 dump:
   database_var: CH_DB
 YAML
@@ -142,8 +147,8 @@ required secrets and URLs from the target environment. Review the SQL for values
 that were not automatically parameterized before sharing or committing it.
 
 !!! warning "Isolate external systems"
-    A portable dump may retain Kafka topics, consumer group names, users and values
-    inside arbitrary SQL expressions. Installing objects can start consumers or
+    The values a dump reports are those of the source, and it may retain values inside
+    arbitrary SQL expressions. Installing objects can start consumers or
     refreshable views. Review all endpoints, credentials, topics, groups and other
     external inputs before deploying to a test environment. Do not connect it to
     production streams or services unintentionally.
@@ -193,14 +198,14 @@ Keep the generated project only if you need it.
 | Automatically handled in supported positions | Still your responsibility |
 |---|---|
 | Hidden credentials and supported URLs become required variables | Supply target secrets and URLs securely |
-| Supported service addresses become variables; the report includes source values | Override addresses for the target |
+| Supported service addresses, Kafka topics and groups, source users become variables; the report includes source values | Override them for the target |
 | Local database references can use the configured database variable | Configure `dump.database_var` and its value |
 | Named infrastructure dependencies are reported | Provide compatible clusters, storage policies, named collections and other prerequisites |
 | Unknown engines or dictionary sources are listed for review | Inspect them and all remaining environment-specific values |
 
-For example, a Kafka broker address in a supported `Kafka` engine setting is
-parameterized, but its topic and consumer group are not automatically changed.
-A dump is not a guarantee that all secrets or environment-specific values have
+For example, the broker, the topic and the consumer group of a `Kafka` table become
+variables with the values of the source: give the target its own, or it consumes the
+same topic. A dump is not a guarantee that all secrets or environment-specific values have
 been removed. If a hidden value cannot be represented at a supported position,
 the portable dump refuses rather than writing an unusable definition.
 

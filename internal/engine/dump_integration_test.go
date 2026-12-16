@@ -54,11 +54,42 @@ func withDump(fsys fstest.MapFS, d *engine.Dump) fstest.MapFS {
 	return out
 }
 
-// restorePasswords writes the placeholder of the password where a dump of a live
-// database has the server's '[HIDDEN]': the step of the author (rule hidden_secret).
+// withDumpVars is the option of the variables of testEngine for db and those the dump d
+// wrote, with their values.
+func withDumpVars(t *testing.T, db *sql.DB, d *engine.Dump) engine.Option {
+	t.Helper()
+	vars := engine.Vars{
+		"CH_DB": dbName(t, db), "CH_PASSWORD": "modhouse", "KAFKA_BROKERS": "kafka:9092", "TOPIC_PREFIX": "dev.",
+	}
+	for _, v := range d.Portable.Variables {
+		if _, ok := vars[v.Name]; !ok {
+			vars[v.Name] = v.Value
+		}
+	}
+
+	return engine.WithVars(vars)
+}
+
+// restorePasswords writes what migrations of module c wrote where a dump of a live
+// database writes variables of its own: the placeholder of the password where the server
+// hides it, the value of an address.
 func restorePasswords(d *engine.Dump) {
+	r := make([]string, 0, 2*len(d.Portable.Variables))
+	for _, v := range d.Portable.Variables {
+		switch {
+		case v.Required && strings.HasSuffix(v.Place, "password"):
+			r = append(r, "${"+v.Name+"}", "${CH_PASSWORD}")
+		case strings.HasPrefix(v.Name, "c."): // a variable of the dump: its value
+			r = append(r, "${"+v.Name+"}", strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(v.Value))
+		}
+	}
+	rp := strings.NewReplacer(r...)
 	for i, f := range d.Files {
-		d.Files[i].Content = bytes.ReplaceAll(f.Content, []byte("PASSWORD '[HIDDEN]'"), []byte("PASSWORD '${CH_PASSWORD}'"))
+		d.Files[i].Content = []byte(rp.Replace(string(f.Content)))
+	}
+	for name, o := range d.Lock.Objects {
+		o.DDL = rp.Replace(o.DDL)
+		d.Lock.Objects[name] = o
 	}
 }
 
@@ -144,19 +175,19 @@ func TestDumpReproducesSchema(t *testing.T) {
 		}
 	}
 
-	// A live database has no history: the password is the server's '[HIDDEN]', which
-	// the author replaces (rule hidden_secret). Then the dump installs into another
+	// A live database has no history: the server hides the password, and the dump keeps
+	// the placeholder of the previous file there. Then the dump installs into another
 	// database with the same DDL, and the lock computed there is the same.
 	if dict := string(d.Files[slices.IndexFunc(d.Files, func(f engine.DumpFile) bool {
 		return f.Object == "orders_dict"
-	})].Content); !strings.Contains(dict, "PASSWORD '[HIDDEN]'") {
-		t.Fatalf("dictionary without the hidden password:\n%s", dict)
+	})].Content); !strings.Contains(dict, "PASSWORD '${CH_PASSWORD}'") {
+		t.Fatalf("dictionary without the placeholder of its password:\n%s", dict)
 	}
-	restorePasswords(d)
 	b := chtest.Database(t, env)
 	dumped := withDump(fsys, d)
-	if _, err := testEngine(t, env, b, dumped).Install(ctx); err != nil {
-		t.Fatalf("install dump: %v", err)
+	vars := withDumpVars(t, b, d)
+	if _, err := testEngine(t, env, b, dumped, vars).Install(ctx); err != nil {
+		t.Fatalf("install dump: %v", explain(err))
 	}
 	diffOK(t, a, b)
 	// Normalisation strips database prefixes everywhere, so check that the dumped
@@ -178,7 +209,7 @@ func TestDumpReproducesSchema(t *testing.T) {
 		Scan(&amount); err != nil || amount != "1.5" {
 		t.Fatalf("dictGet from the dumped dictionary: %q, %v", amount, err)
 	}
-	again, err := testEngine(t, env, b, dumped).Dump(ctx, "shop")
+	again, err := testEngine(t, env, b, dumped, vars).Dump(ctx, "shop")
 	if err != nil {
 		t.Fatal(err)
 	}

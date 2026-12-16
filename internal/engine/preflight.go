@@ -189,10 +189,12 @@ func (r *run) requirements(scripts []script) server.Requirements {
 	if t.IsCluster() {
 		req.Macros = append(req.Macros, server.MacroNames(t.Engine())...)
 	}
-	for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT"} {
-		req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: tables.Versions})
+	if !r.stateless {
+		for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT"} {
+			req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: tables.Versions})
+		}
+		req.Grants = append(req.Grants, r.lockGrants(db, tables.Lock)...)
 	}
-	req.Grants = append(req.Grants, r.lockGrants(db, tables.Lock)...)
 	on := func(stmtDB string) string {
 		if stmtDB == "" {
 			return db

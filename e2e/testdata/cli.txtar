@@ -109,15 +109,32 @@ stderr 'verify failed'
 sql 'CREATE VIEW orders_v AS SELECT id, amount FROM orders WHERE amount > 0'
 modhouse verify
 
-# schema dump writes the database as its variable; a live database has no history, so
-# the password is the server's '[HIDDEN]' (rule hidden_secret). Without --objects it
-# would also take daily: reports has no schema/ that declares it.
-modhouse schema dump --module shop --objects 'orders*' --out dump/schema
-stdout '9 object\(s\) of shop'
+# The database is at the migration 20260601000000, which schema.lock of shop does not
+# include yet: a part of the module cannot merge into that lock.
+! modhouse schema dump --module shop --objects 'orders*' --out dump/schema
+code 2
+stderr 'the schema.lock a partial dump \(--objects\) merges into at 20260101000000'
+! exists dump/.modhouse-dump
+# schema dump writes the database as its variable and keeps the placeholders of the
+# files of the module: the password the server hides stays ${CH_PASSWORD}. A whole
+# dump also takes daily: reports has no schema/ that declares it. The boundary is what
+# the journal applied.
+modhouse schema dump --module shop --out dump/schema
+stdout 'object\(s\) of shop'
+stdout 'CH_PASSWORD: required'
 grep 'DB ''\$\{CH_DB\}''' dump/schema/orders_dict.sql
-grep 'PASSWORD ''\[HIDDEN\]''' dump/schema/orders_dict.sql
+grep 'PASSWORD ''\$\{CH_PASSWORD\}''' dump/schema/orders_dict.sql
 grep '`\$\{CH_DB\}`.orders' dump/schema/orders_dict.sql
-exists dump/schema.lock
+grep '^migration: 20260601000000' dump/schema.lock
+! exists dump/.modhouse-dump
+# Run again into the same directory, the dump keeps what is there, byte for byte.
+cp dump/schema/orders_dict.sql orders_dict.before
+cp dump/schema.lock lock.before
+modhouse schema dump --module shop --out dump/schema
+cmp dump/schema/orders_dict.sql orders_dict.before
+cmp dump/schema.lock lock.before
+! modhouse schema dump --module shop --portable=false
+stderr 'every dump is portable'
 
 # schema refresh. schema/ lacks the new migration: a fresh install runs it after the
 # bootstrap and agrees with the upgraded one, but schema.lock does not include it.

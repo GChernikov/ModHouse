@@ -306,7 +306,6 @@ func matchEngine(patterns []string) func(string) bool {
 type RunOption func(*runOptions)
 
 type runOptions struct {
-	portable        bool
 	modules         []string
 	base            fs.FS
 	afterBase       func(context.Context) error
@@ -318,6 +317,7 @@ type runOptions struct {
 	noLock          bool
 	noVerify        bool
 	objects         []string
+	previous        *previousFiles
 	owners          map[string]string
 	explain         bool
 	sourceOrder     bool
@@ -403,13 +403,22 @@ func Owners(m map[string]string) RunOption { return func(o *runOptions) { o.owne
 
 // Objects limits Dump to objects whose names match any of the glob patterns
 // (path.Match syntax).
+// previousFiles are the files of an earlier dump elsewhere (OutputFiles).
+type previousFiles struct {
+	schema []*project.File
+	lock   *project.Lock
+}
+
+// OutputFiles makes Dump take the previous files of the module from where it writes
+// (schema dump --out) rather than from the module: the schema files, paths relative to
+// the schema directory, and the schema.lock next to them (nil without one).
+func OutputFiles(schema []*project.File, lock *project.Lock) RunOption {
+	return func(o *runOptions) { o.previous = &previousFiles{schema, lock} }
+}
+
 func Objects(patterns ...string) RunOption {
 	return func(o *runOptions) { o.objects = append(o.objects, patterns...) }
 }
-
-// Portable makes Dump write the places of an object that name the environment as
-// variables and report its dependencies (docs/spec/CLI.md, "schema dump", --portable).
-func Portable() RunOption { return func(o *runOptions) { o.portable = true } }
 
 // sourceOrder orders a scratch install by the references in the schema files instead of
 // schema.lock (InstallScratch: schema refresh writes the lock, check consistency installs

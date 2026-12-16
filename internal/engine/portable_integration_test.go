@@ -58,7 +58,7 @@ func TestPortableDump(t *testing.T) {
 	newEngine := func(conn *sql.DB, fsys fstest.MapFS, vars engine.Vars) *engine.Engine {
 		return testEngine(t, env, conn, fsys, engine.WithVars(vars), engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
 	}
-	d, err := newEngine(src, fsys, vars).Dump(ctx, "m", engine.Portable())
+	d, err := newEngine(src, fsys, vars).Dump(ctx, "m")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,8 +68,10 @@ func TestPortableDump(t *testing.T) {
 		got = append(got, v.Name+"="+v.Value+map[bool]string{true: " required"}[v.Required])
 	}
 	want := []string{
-		"DICT_COUNTRIES_SOURCE_PASSWORD= required", "EVENTS_QUEUE_KAFKA_BROKER_LIST=kafka:9092",
-		"EVENTS_QUEUE_KAFKA_SASL_PASSWORD= required", "FEED_Q_URL= required", "FEED_URL= required",
+		"m.dict_countries.source.password= required", "m.dict_countries.source.user=default",
+		"m.events_queue.setting.kafka_broker_list=kafka:9092", "m.events_queue.setting.kafka_group_name=g",
+		"m.events_queue.setting.kafka_sasl_password= required", "m.events_queue.setting.kafka_topic_list=events",
+		"m.feed.engine.0= required", "m.feed_q.engine.0= required",
 	}
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Errorf("variables %q, want %q", got, want)
@@ -94,10 +96,12 @@ func TestPortableDump(t *testing.T) {
 	// Another environment: its database, the password, the broker.
 	target := chtest.Database(t, env)
 	tvars := engine.Vars{
-		"CH_DB": dbName(t, target), "DICT_COUNTRIES_SOURCE_PASSWORD": "modhouse",
-		"EVENTS_QUEUE_KAFKA_BROKER_LIST": "kafka:9092", "EVENTS_QUEUE_KAFKA_SASL_PASSWORD": "secret",
-		"FEED_URL":   "http://u:pw_" + secret + "@localhost:2/y?token=" + secret, // another address
-		"FEED_Q_URL": "http://localhost:1/z?q=it's&token=" + secret,
+		"CH_DB": dbName(t, target), "m.dict_countries.source.password": "modhouse",
+		"m.dict_countries.source.user": "default", "m.events_queue.setting.kafka_broker_list": "kafka:9092",
+		"m.events_queue.setting.kafka_topic_list": "events", "m.events_queue.setting.kafka_group_name": "g",
+		"m.events_queue.setting.kafka_sasl_password": "secret",
+		"m.feed.engine.0":   "http://u:pw_" + secret + "@localhost:2/y?token=" + secret, // another address
+		"m.feed_q.engine.0": "http://localhost:1/z?q=it's&token=" + secret,
 	}
 	module := withDump(fsys, d)
 	if _, err := newEngine(target, module, tvars).Install(ctx); err != nil {
@@ -120,7 +124,7 @@ func TestPortableDump(t *testing.T) {
 		t.Errorf("the lock with the address of the target: %v", err)
 	}
 	wrong := maps.Clone(tvars)
-	wrong["FEED_URL"] = "http://u:pw_" + secret + "@localhost:3/y?token=" + secret
+	wrong["m.feed.engine.0"] = "http://u:pw_" + secret + "@localhost:3/y?token=" + secret
 	if err := newEngine(target, module, wrong).CheckSchemaLock(ctx); err == nil {
 		t.Errorf("the lock accepts another address of the URL")
 	}
@@ -157,9 +161,9 @@ func TestPortableDumpHiddenViewArg(t *testing.T) {
 	}
 	eng := testEngine(t, env, src, fstest.MapFS{"m/module.yaml": file("")},
 		engine.WithVars(engine.Vars{"CH_DB": dbName(t, src)}), engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
-	var he *engine.HiddenValueError
-	if _, err := eng.Dump(t.Context(), "m", engine.Portable()); !errors.As(err, &he) || !slices.Contains(he.Objects, "v") {
-		t.Fatalf("want a HiddenValueError of v, got %v", err)
+	var re *engine.DumpRefusedError
+	if _, err := eng.Dump(t.Context(), "m"); !errors.As(err, &re) || !strings.Contains(re.Reason, "'[HIDDEN]': v;") {
+		t.Fatalf("want a DumpRefusedError of v, got %v", err)
 	}
 }
 
@@ -185,10 +189,11 @@ func TestURLQueryCompared(t *testing.T) {
 		t.Fatal(err)
 	}
 	module := withDump(fsys, d)
-	if err := testEngine(t, env, a, module).CheckSchemaLock(ctx); err != nil {
+	vars := engine.WithVars(engine.Vars{"m.u.engine.0": "http://localhost:1/x?dataset=orders"})
+	if err := testEngine(t, env, a, module, vars).CheckSchemaLock(ctx); err != nil {
 		t.Errorf("the lock on its own database: %v", err)
 	}
-	if err := testEngine(t, env, b, module).CheckSchemaLock(ctx); err == nil {
+	if err := testEngine(t, env, b, module, vars).CheckSchemaLock(ctx); err == nil {
 		t.Errorf("the lock of dataset=orders accepts dataset=customers")
 	}
 }

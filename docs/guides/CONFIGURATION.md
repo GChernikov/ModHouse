@@ -443,11 +443,11 @@ dump:
     another name and `RENAME`).
 - The variables of the test server may have any values, empty or equal to each other:
   refresh finds where a placeholder goes by its place in the object, not by its value.
-- `schema dump` of a live database has no history: it writes the values and
-  `PASSWORD '[HIDDEN]'`, which `lint` refuses until you write the placeholder; turn the
-  other values that differ between environments into placeholders by hand, once. With
-  `--portable` it writes the hidden secrets and the addresses as variables itself and
-  lists them for `vars` ([portable dump](../spec/CLI.md#portable-dump)).
+- `schema dump` of a live database has no history: it writes the hidden secrets, the
+  addresses, Kafka topics and groups as variables named after their place, keeps the
+  placeholders you wrote in the previous files, and lists them for `vars`
+  ([portable dump](../spec/CLI.md#portable-dump)); turn the other values that differ
+  between environments into placeholders by hand, once.
 - Keeper arguments of replicated engines. `schema refresh` writes them as the
   statement that defined the object wrote them, also for an object changed by `ALTER`
   (whose file comes from the server): left out stays left out, an explicit path stays

@@ -470,6 +470,18 @@
 .result.portable.unclassified[] object
 .result.portable.unclassified[].object string
 .result.portable.unclassified[].engine string
+.result.portable.dropped array, omitempty
+.result.portable.dropped[] object
+.result.portable.dropped[].name string
+.result.portable.dropped[].object string
+
+[schema install]
+.result object
+.result.database string
+.result.outcome string
+.result.modules array
+.result.modules[] string
+.result.objects number
 
 [schema refresh]
 .result array
@@ -499,6 +511,21 @@
 .result[].portable.unclassified[] object
 .result[].portable.unclassified[].object string
 .result[].portable.unclassified[].engine string
+.result[].portable.dropped array, omitempty
+.result[].portable.dropped[] object
+.result[].portable.dropped[].name string
+.result[].portable.dropped[].object string
+
+[schema render]
+.result object
+.result.file string
+.result.database string
+.result.modules array
+.result.modules[] string
+.result.objects number
+.result.statements number
+.result.settings array
+.result.settings[] string
 
 [status]
 .result object

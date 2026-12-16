@@ -56,7 +56,7 @@ modhouse schema dump --module reports                            # prefix report
   and refuses a placeholder of `schema/` they write otherwise.
 - To copy the schema to another environment without taking the source database over,
   follow [Portable schema export](PORTABLE_SCHEMA.md). It uses
-  `schema dump --portable`, target-specific variables and `install`; no adoption
+  `schema dump`, target-specific variables and `install`; no adoption
   of the source is required.
 - Objects of other modules (their `schema/`), ModHouse's state tables and `.inner*`
   tables are skipped. Tables of the old migrator are not: exclude them with `--objects`.

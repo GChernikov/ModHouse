@@ -227,6 +227,17 @@ type statement struct {
 	line int
 }
 
+// Texts returns the statements of the Up section of src as Exec runs them, one by one.
+func Texts(src string) []string {
+	stmts := statements(src, sqlfile.Up)
+	out := make([]string, 0, len(stmts))
+	for _, s := range stmts {
+		out = append(out, s.text)
+	}
+
+	return out
+}
+
 // statements returns the statements of a section (sqlfile.Statements), each as the
 // source text from its first to its last token: comments inside a statement are kept,
 // those between statements and the ; left out.

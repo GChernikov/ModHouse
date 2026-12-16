@@ -409,7 +409,7 @@ func (variables) Check(c *Context) []Violation {
 				switch {
 				case !p.Valid:
 					v.Message = fmt.Sprintf(
-						"malformed placeholder %q: use ${NAME} with NAME matching ^[A-Z][A-Z0-9_]*$",
+						"malformed placeholder %q: a name is "+envsub.NameRule,
 						p.Text())
 				case !defined(c.Vars, p.Name):
 					v.Message = fmt.Sprintf("variable ${%s} is not defined in vars", p.Name)

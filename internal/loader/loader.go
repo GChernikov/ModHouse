@@ -29,6 +29,9 @@ var migrationPattern = regexp.MustCompile(`^(\d{1,14})_(.*)\.sql$`)
 var (
 	// ErrNoModules is returned when the project contains no modules.
 	ErrNoModules = errcode.New("project_invalid", "no modules found")
+	// ErrInterruptedDump is returned for a module whose files a dump was replacing when
+	// it was killed.
+	ErrInterruptedDump = errcode.New("project_invalid", "a schema dump was interrupted")
 	// errInvalidManifest is returned for a module.yaml with unknown keys or values.
 	errInvalidManifest = errcode.New("project_invalid", "invalid module.yaml")
 )
@@ -46,6 +49,9 @@ func Load(fsys fs.FS, opts Options) (*project.Project, error) {
 		opts.RootName = "main"
 	}
 
+	if err := interruptedDump(fsys, "."); err != nil {
+		return nil, err
+	}
 	single, err := isModuleDir(fsys, ".")
 	if err != nil {
 		return nil, err
@@ -68,6 +74,9 @@ func Load(fsys fs.FS, opts Options) (*project.Project, error) {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
+		if err := interruptedDump(fsys, e.Name()); err != nil {
+			return nil, err
+		}
 		ok, err := isModuleDir(fsys, e.Name())
 		if err != nil {
 			return nil, err
@@ -86,6 +95,20 @@ func Load(fsys fs.FS, opts Options) (*project.Project, error) {
 	}
 
 	return p, nil
+}
+
+// interruptedDump refuses a directory where a dump was killed between its renames: its
+// schema/ or schema.lock may be missing, and the previous ones are in project.DumpOld.
+func interruptedDump(fsys fs.FS, dir string) error {
+	old := path.Join(dir, project.DumpOld)
+	if _, err := fs.Stat(fsys, old); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+
+	return fmt.Errorf("%w: %s holds the previous %s/ and %s it replaced: move them back, or check the new ones, "+
+		"then delete %s", ErrInterruptedDump, old, project.SchemaDir, project.LockFile, path.Join(dir, project.DumpDir))
 }
 
 // isModuleDir reports whether dir contains module.yaml, schema/ or migrations/.
@@ -314,8 +337,48 @@ func readSchema(fsys fs.FS, m *project.Module) error {
 		return err
 	}
 	m.HasSchema = true
+	var err error
+	m.Schema, err = readSchemaTree(fsys, dir)
 
-	return fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
+	return err
+}
+
+// ReadDumpOutput reads what a dump wrote into schemaDir of fsys (schema dump --out): its
+// schema files as readSchema does, paths relative to schemaDir, and the schema.lock next
+// to it; none when schemaDir does not exist, no lock without one.
+func ReadDumpOutput(fsys fs.FS, schemaDir string) ([]*project.File, *project.Lock, error) {
+	if _, err := fs.Stat(fsys, schemaDir); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	} else if err != nil {
+		return nil, nil, err
+	}
+	sub, err := fs.Sub(fsys, schemaDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	files, err := readSchemaTree(sub, ".")
+	if err != nil {
+		return nil, nil, err
+	}
+	lockPath := path.Join(path.Dir(schemaDir), project.LockFile)
+	data, err := fs.ReadFile(fsys, lockPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return files, nil, nil
+	} else if err != nil {
+		return nil, nil, err
+	}
+	lock, err := project.ParseLock(data)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", lockPath, err)
+	}
+
+	return files, lock, nil
+}
+
+// readSchemaTree reads the .sql files of dir and of its subfolders, hidden ones skipped.
+func readSchemaTree(fsys fs.FS, dir string) ([]*project.File, error) {
+	var out []*project.File
+	err := fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
@@ -332,10 +395,12 @@ func readSchema(fsys fs.FS, m *project.Module) error {
 		if err != nil {
 			return err
 		}
-		m.Schema = append(m.Schema, &project.File{Path: p, Content: data})
+		out = append(out, &project.File{Path: p, Content: data})
 
 		return nil
 	})
+
+	return out, err
 }
 
 func readMigrations(fsys fs.FS, m *project.Module) error {

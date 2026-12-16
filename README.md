@@ -195,7 +195,7 @@ The same files drive validation and deployment.
 - **Fresh installs.** Create downstream objects before activating streaming consumers,
   reducing the risk of message loss. Refreshable materialized views start after the
   required schema objects are ready, following the order in `schema.lock`.
-- **Portable schema export.** Use `schema dump --portable` to export a live schema,
+- **Portable schema export.** Use `schema dump` to export a live schema,
   parameterize supported environment-specific values and install it in a new environment.
   Keep your existing migration tool. See [Portable schema export](docs/guides/PORTABLE_SCHEMA.md).
 - **Existing databases.** Use `schema dump` and `adopt` to bring an existing database

@@ -62,6 +62,18 @@ func Transform(raw string, o TransformOptions) string {
 	return ddl + ";\n"
 }
 
+// NamesDatabase reports whether ddl, a schema file as Transform writes it without a
+// database variable, still names the database db where Transform would write the
+// variable (a string literal, a call of a parameterised view): a dump without
+// dump.database_var would keep the source database there.
+func NamesDatabase(ddl, db string, objects map[string]bool, name string) bool {
+	o := TransformOptions{DB: db, Objects: objects, Name: name}
+	probe := o
+	probe.DatabaseVar = "MODHOUSE_DATABASE_PROBE"
+
+	return transformTokens(ddl, probe) != transformTokens(ddl, o)
+}
+
 // transformTokens: the database of objects outside literals stripped (kept before a
 // call: a parameterised view called by its bare name resolves against the default
 // database in a refreshable view on 25.5, SERVER_FACTS), references to the database

@@ -33,8 +33,9 @@ Plus `MODHOUSE_LOG_LEVEL` / `MODHOUSE_LOG_FORMAT` for the global flags ([CLI.md]
 Every **string value** in the file supports `${VAR}` expanded from the process
 environment when the file is loaded. Users choose their own env names.
 
-- Syntax and escaping as in SQL files: `${NAME}`, `NAME` = `^[A-Z][A-Z0-9_]*$`,
-  `$${` → literal `${`.
+- Syntax and escaping as in SQL files: `${NAME}` ([MODULE_FORMAT.md](MODULE_FORMAT.md#sql-file-processing)),
+  `$${` → literal `${`. Use the names of the environment, `${CLICKHOUSE_DB}`; a key of
+  `vars` may have dots, `shop.orders_queue.setting.kafka_topic_list: "${ORDERS_TOPIC}"`.
 - Undefined env variable → error at load time.
 - Expansion happens once, on load; it is separate from SQL variable substitution
   (`vars`, below).

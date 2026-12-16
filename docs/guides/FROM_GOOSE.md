@@ -84,19 +84,20 @@ vars:
 | `${NAME}`, not defined | `''`, silently | error before anything runs |
 | `$NAME` | value | left as is |
 | `${NAME:-default}`, `${NAME:?}` | supported | error: put the default in `vars` |
-| `${lower_case}` | value | error: names are `^[A-Z][A-Z0-9_]*$` |
+| `${lower_case}` | value | value; also dotted names, `${shop.t.engine.0}` |
 | `$$` | `$` | left as is (`$$heredoc$$` stays) |
 | `$${` | `${`… | `${` literally, not substituted |
 | `'^a$'`, `'$.path'`, `'$1'` | error "Expected identifier" | left as is |
 
-To reuse variable references unchanged, use the `${NAME}` form with uppercase names
-and define each name in `vars`. See the table for other forms.
+To reuse variable references unchanged, use the `${NAME}` form and define each name in
+`vars`. See the table for other forms.
 
 ## State
 
 - Goose keeps `goose_db_version` (`version_id`, `is_applied`, `tstamp`). ModHouse uses
   its own [migration journal, `modhouse_versions`](../spec/STATE_TABLES.md#modhouse_versions).
-  To use Goose’s history during a takeover, see [Moving to ModHouse](MIGRATING.md#from-goose-or-a-goose-based-layout).
+  ModHouse does not read it: bring the database to the baseline with Goose, then adopt
+  ([Moving to ModHouse](MIGRATING.md#from-goose-or-a-goose-based-layout)).
 - An applied migration whose file changed is an error (`install` reports it as
   **edited**). Fix it with a new migration, or with
   `modhouse reapply VERSION` where rollback is allowed.

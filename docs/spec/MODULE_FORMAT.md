@@ -434,7 +434,10 @@ Applied to every `.sql` file (schema, migrations) before execution:
 1. **Variables.** `${NAME}` is replaced with the value of `NAME` from the configured
    variable source (`vars` in `modhouse.yaml`), everywhere in the file, including
    comments and the Down section.
-    - `NAME` must match `^[A-Z][A-Z0-9_]*$`; any other `${...}` is an error.
+    - `NAME` is one or more components separated by dots, each of letters (either
+      case), digits, `_` and `-XX` (a byte in upper-case hex): `${CH_DB}`,
+      `${shop.orders_queue.setting.kafka_topic_list}`; any other `${...}` (a space, a
+      default value) is an error.
     - Undefined variable → error (rule `variables`, checked by `lint` against the
       configured `vars`).
     - `$${` produces a literal `${` and is not substituted.

@@ -23,8 +23,8 @@ type Dump struct {
 	Lock   *SchemaLock `json:"-"`
 	// Partial is set when Objects limited the dump; Write then keeps other files.
 	Partial bool `json:"partial"`
-	// Portable is what a portable dump (Portable) wrote as variables and found the
-	// environment needs; nil for another dump.
+	// Portable is what a dump of a live database wrote as variables and found the
+	// environment needs; nil for schema refresh.
 	Portable *PortableDump `json:"portable,omitempty"`
 }
 
@@ -44,14 +44,18 @@ type DumpFile struct {
 // skipping state tables and .inner tables; Objects narrows them further. An object
 // keeps the schema file it has in the module (any folder); a new one goes to the root
 // of schema/ (docs/DESIGN.md, "Naming and files"). A live database has no history: the
-// files are the server's DDL by the built-in transforms, with no placeholder but the
-// database variable.
+// files are the server's DDL by the built-in transforms, with the places that name the
+// environment as variables (PortableDump) and the placeholders of the previous files
+// kept. Nothing else may change the database meanwhile.
 func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*Dump, error) {
 	p, err := e.Load()
 	if err != nil {
 		return nil, err
 	}
 	ro := newRunOptions(opts)
+	if ro.previous != nil {
+		p = ro.previous.into(p, module)
+	}
 	f, err := e.dumpFacts(ctx, p, nil, ro.owners)
 	if err != nil {
 		return nil, err
@@ -151,22 +155,32 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 	if err != nil {
 		return nil, err
 	}
+	boundary := m.LastMigration() // the history of schema refresh has every migration
+	if pv == nil {
+		if boundary, err = e.dumpBoundary(ctx, m, len(ro.objects) > 0); err != nil {
+			return nil, err
+		}
+	}
 	d := &Dump{
 		Module: module, Partial: len(ro.objects) > 0,
 		Lock: &SchemaLock{
-			Version: project.LockVersion, ServerVersion: f.version, Migration: m.LastMigration(),
+			Version: project.LockVersion, ServerVersion: f.version, Migration: boundary,
 			Objects: map[string]project.LockObject{},
 		},
 	}
-	if ro.portable && pv == nil {
-		d.Portable = &PortableDump{used: map[string]bool{}, dbVar: e.opts.dump.DatabaseVar}
+	if pv == nil {
+		if d.Portable, err = e.newPortable(ctx, p, module, f.k); err != nil {
+			return nil, err
+		}
 	}
-
 	if err := e.dumpTables(ctx, m, f, keep, d, pv); err != nil {
 		return nil, err
 	}
-	if d.Portable != nil && len(d.Portable.hidden) > 0 {
-		return nil, &HiddenValueError{Objects: d.Portable.hidden}
+	if pv == nil {
+		d.Portable.keeper.observeOthers(p, f.graph, d.Lock.Objects)
+		if err := d.Portable.refused(f.k.DB); err != nil {
+			return nil, err
+		}
 	}
 
 	return d, nil
@@ -237,7 +251,8 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			if err != nil {
 				return err
 			}
-			content, entry, err := d.liveFile(t, dumped, ddl.LockDDL(canonical))
+			live := liveObject{dumped: dumped, entry: ddl.LockDDL(canonical), canonical: canonical}
+			content, entry, err := d.Portable.write(ctx, t, sf, live)
 			if err != nil {
 				return fmt.Errorf("%s: %w", t.Name, err)
 			}
@@ -402,4 +417,24 @@ func keepConfirmed(lo *project.LockObject, old project.LockObject) {
 	if len(lo.TableFunctions) == 0 {
 		lo.TableFunctions = old.TableFunctions
 	}
+}
+
+// into returns p with the files of module replaced by pf.
+func (pf *previousFiles) into(p *Project, module string) *Project {
+	out := *p
+	out.Modules = slices.Clone(p.Modules)
+	for i, m := range out.Modules {
+		if m.Name != module {
+			continue
+		}
+		c := *m
+		c.Schema, c.Lock, c.HasLock, c.LockErr = nil, pf.lock, pf.lock != nil, nil
+		for _, f := range pf.schema {
+			p := path.Join(m.Dir, project.SchemaDir, f.Path)
+			c.Schema = append(c.Schema, &project.File{Path: p, Content: f.Content})
+		}
+		out.Modules[i] = &c
+	}
+
+	return &out
 }

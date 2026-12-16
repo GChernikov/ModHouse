@@ -722,7 +722,7 @@ func TestPortableOf(t *testing.T) {
 	places := func(p Portable) []string {
 		var out []string
 		for _, pl := range p.Places {
-			out = append(out, fmt.Sprintf("%s=%s/%s/%v", pl.Address, pl.Role, pl.Value, pl.Required))
+			out = append(out, fmt.Sprintf("%s=%s/%v/%v", pl.Address, pl.Value, pl.Required, pl.Quoted))
 		}
 		for _, d := range p.Dependencies {
 			out = append(out, d.Kind+":"+d.Name)
@@ -741,14 +741,18 @@ func TestPortableOf(t *testing.T) {
 			"Kafka", "CREATE TABLE k (`s` String) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', " +
 				"kafka_topic_list = 't', kafka_sasl_password = '[HIDDEN]'",
 			[]string{
-				"setting.kafka_broker_list=KAFKA_BROKER_LIST/kafka:9092/false",
-				"setting.kafka_sasl_password=KAFKA_SASL_PASSWORD//true",
+				"setting.kafka_broker_list=kafka:9092/false/true",
+				"setting.kafka_topic_list=t/false/true",
+				"setting.kafka_sasl_password=/true/true",
 			},
 		},
 		{
-			"", "CREATE DICTIONARY d (`id` UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'ch' USER 'u' " +
+			"", "CREATE DICTIONARY d (`id` UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'ch' PORT 9000 USER 'u' " +
 				"PASSWORD '[HIDDEN]' DB '${CH_DB}' TABLE 't')) LIFETIME(MIN 0 MAX 300) LAYOUT(FLAT())",
-			[]string{"source.host=SOURCE_HOST/ch/false", "source.password=SOURCE_PASSWORD//true"},
+			[]string{
+				"source.host=ch/false/true", "source.port=9000/false/false", "source.user=u/false/true",
+				"source.password=/true/true",
+			},
 		},
 		{
 			"Distributed", "CREATE TABLE d (`id` UInt64) ENGINE = Distributed('prod', '${CH_DB}', 't', rand())",
@@ -759,7 +763,7 @@ func TestPortableOf(t *testing.T) {
 		{"S3", "CREATE TABLE s (`id` UInt64) ENGINE = S3(s3_conf, format = 'CSV')", []string{"named_collection:s3_conf"}},
 		{
 			"URL", "CREATE TABLE u (`id` UInt64) ENGINE = URL('http://u:[HIDDEN]@h/x', 'CSV')",
-			[]string{"engine.0=URL//true"},
+			[]string{"engine.0=/true/true"},
 		},
 		{
 			"MongoDB", "CREATE TABLE m (`id` UInt64) ENGINE = MongoDB('h:27017', 'db', 'c', 'u', 'p')",
@@ -767,7 +771,7 @@ func TestPortableOf(t *testing.T) {
 		},
 		{
 			"", "CREATE DICTIONARY r (`id` UInt64) PRIMARY KEY id SOURCE(REDIS(HOST 'h')) LIFETIME(0) LAYOUT(FLAT())",
-			[]string{"source.host=SOURCE_HOST/h/false", "unclassified"},
+			[]string{"source.host=h/false/true", "unclassified"},
 		},
 		{"ReplacingMergeTree", "CREATE TABLE r (`id` UInt64, `v` UInt8) ENGINE = ReplacingMergeTree(v) ORDER BY id", nil},
 	} {
@@ -777,7 +781,7 @@ func TestPortableOf(t *testing.T) {
 	}
 	// A ${ the server shows is not a placeholder: a URL is required, an address its value.
 	got := places(PortableOf("o", "URL", "CREATE TABLE u (`id` UInt64) ENGINE = URL('http://h/x?t=${T}', 'CSV')", "CH_DB"))
-	if !slices.Equal(got, []string{"engine.0=URL//true"}) {
+	if !slices.Equal(got, []string{"engine.0=/true/true"}) {
 		t.Errorf("a literal ${ in a URL: %q", got)
 	}
 }

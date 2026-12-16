@@ -86,7 +86,7 @@ func TestParseErrors(t *testing.T) {
 		"bad lock":        {"lock: {enabled: sometimes}", "true or false"},
 		"lock auto":       {"lock: {enabled: auto}", "true or false"},
 		"bad duration":    {"lock: {ttl: 5}", "invalid duration"},
-		"bad var":         {"vars: {lower: x}", "lower"},
+		"bad var":         {"vars: {'a b': x}", "a b"},
 		"module sets":     {"module_sets: {all: [a]}", "module_sets"},
 		"parallel":        {"install: {parallel: -1}", "install.parallel"},
 		"adopt auto":      {"adopt: {auto: true}", "adopt.auto was removed (install no longer adopts"},

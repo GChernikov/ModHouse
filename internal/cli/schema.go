@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/config"
 	"github.com/gchernikov/modhouse/internal/engine"
 	"github.com/gchernikov/modhouse/internal/gitref"
+	"github.com/gchernikov/modhouse/internal/loader"
 	"github.com/gchernikov/modhouse/internal/project"
 )
 
@@ -31,9 +33,23 @@ func (a *app) dumpCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if !portable {
+				return fmt.Errorf("%w: --portable=false was removed: every dump is portable", errUsage)
+			}
 			opts := []engine.RunOption{engine.Objects(objects...)}
-			if portable {
-				opts = append(opts, engine.Portable())
+			if out != "" {
+				abs, err := filepath.Abs(out)
+				if err != nil {
+					return err
+				}
+				// The previous files are those of the output, when it has them.
+				schema, lock, err := loader.ReadDumpOutput(os.DirFS(filepath.Dir(abs)), filepath.Base(abs))
+				if err != nil {
+					return err
+				}
+				if schema != nil || lock != nil {
+					opts = append(opts, engine.OutputFiles(schema, lock))
+				}
 			}
 			d, err := eng.Dump(cmd.Context(), module, opts...)
 			if err != nil {
@@ -54,8 +70,7 @@ func (a *app) dumpCommand() *cobra.Command {
 		"other files are kept and schema.lock is merged")
 	f.StringVar(&out, "out", "", "schema directory to write (default: schema/ of the module); "+
 		"schema.lock is written next to it")
-	f.BoolVar(&portable, "portable", false, "write the addresses and the hidden secrets as variables, "+
-		"and list the variables, the dependencies of the environment and what to check by hand")
+	f.BoolVar(&portable, "portable", true, "no effect: every dump is portable (an earlier release needed it)")
 	_ = cmd.MarkFlagRequired("module")
 
 	return cmd
@@ -200,7 +215,7 @@ func (a *app) schemaCommand() *cobra.Command {
 		"modules to refresh, repeatable or comma-separated (default: every module with schema/)")
 	refresh.Flags().StringVar(&baseRef, "base-ref", "",
 		"git ref with the schema before the new migrations (default: base_ref of the config)")
-	cmd.AddCommand(refresh, a.dumpCommand())
+	cmd.AddCommand(refresh, a.dumpCommand(), a.schemaInstallCommand(), a.renderCommand())
 
 	return cmd
 }

@@ -627,15 +627,18 @@ placeholder):
   history) has no history: the server's DDL by the built-in transforms on its tokens
   (the database of an object of the database stripped, as `Normalise` does), no
   placeholder but the database variable: the author writes the placeholders once
-  (decided 2026-11-26). With `--portable` (decided 2026-12-06), the dump writes them
-  itself at the places that name the environment, by the place, not by a value: a value
-  the server hides (`'[HIDDEN]'`) becomes a variable the operator gives, an address of a
-  service (a list of settings, the address argument of the engines of
-  `sqlfile.Places`, the `HOST` and `URL` of a `SOURCE`) a variable with its value, named
-  after the object and the place. The decision of 2026-11-26 stands for the plain dump:
-  what it rejected was finding a value in the text (`ReverseVars`), which a place does
-  not do. Opt in, not the default: a takeover dumps once and keeps the names of its own
-  variables. A URL is a variable without a value (its credentials
+  (decided 2026-11-26). Since 2026-12-16 every dump (`--portable` of 2026-12-06 was opt
+  in) writes them itself at the places that name the environment, by the place, not by a
+  value: a value the server hides (`'[HIDDEN]'`) becomes a variable the operator gives,
+  an address of a service or a name in it (a list of settings, the broker, topic and
+  group of `Kafka`, the address argument of the engines of `sqlfile.Places`, `HOST`,
+  `PORT`, `USER` and `URL` of a `SOURCE`) a variable with its value. The name is the
+  module, the object and the address, each component escaped (`envsub.Name`): no suffix
+  by order, so a dump run again gives the same names. What the 2026-11-26 decision
+  rejected was finding a value in the text (`ReverseVars`), which a place does not do.
+  The previous files are the only record of the author's choices: their placeholders
+  go back by their place, checked against the live values before anything is written
+  (keepbindings.go), never inferred from a value. A URL is a variable without a value (its credentials
   or query may hold a token), and never reaches the formatter; only the database
   variable the dump writes itself counts as a placeholder in a value; a value the
   server hides at no place (the argument of a parameterised view on 26.11+) refuses the

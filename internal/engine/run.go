@@ -37,6 +37,8 @@ type run struct {
 	// with its dependencies (rollback and reapply act on the modules of the journal and
 	// on the dependents of the selection).
 	journalWide bool
+	// stateless: the run uses no state table (InstallSchema, Render).
+	stateless bool
 }
 
 // validation tells begin whether to validate the selection first.

@@ -483,8 +483,8 @@ func (c *Config) check() error {
 	errs = append(errs, c.Layers.check()...)
 	for name := range c.Vars {
 		if !envsub.ValidName(name) {
-			errs = append(errs, fmt.Errorf("%w: vars: invalid variable name %q (want ^[A-Z][A-Z0-9_]*$)", ErrInvalid,
-				name))
+			errs = append(errs, fmt.Errorf("%w: vars: invalid variable name %q (want %s)", ErrInvalid,
+				name, envsub.NameRule))
 		}
 	}
 	if c.Install.Parallel < 0 {
