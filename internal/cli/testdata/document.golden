@@ -483,6 +483,12 @@
 .result.portable.dropped[].object string
 .result.excluded array, omitempty
 .result.excluded[] string
+.result.initial_data array, omitempty
+.result.initial_data[] object
+.result.initial_data[].path string
+.result.initial_data[].object string
+.result.initial_data[].kind string
+.result.initial_data[].verbatim bool, omitempty
 
 [schema install]
 .result object
@@ -527,6 +533,12 @@
 .result[].portable.dropped[].object string
 .result[].excluded array, omitempty
 .result[].excluded[] string
+.result[].initial_data array, omitempty
+.result[].initial_data[] object
+.result[].initial_data[].path string
+.result[].initial_data[].object string
+.result[].initial_data[].kind string
+.result[].initial_data[].verbatim bool, omitempty
 
 [schema render]
 .result object

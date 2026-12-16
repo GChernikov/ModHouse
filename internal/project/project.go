@@ -316,11 +316,12 @@ const (
 
 // The layout of a module (docs/spec/MODULE_FORMAT.md).
 const (
-	ManifestFile  = "module.yaml"
-	SchemaDir     = "schema"
-	MigrationsDir = "migrations"
-	LockFile      = "schema.lock"
-	TestsDir      = "tests"
+	ManifestFile   = "module.yaml"
+	SchemaDir      = "schema"
+	InitialDataDir = "initial_data"
+	MigrationsDir  = "migrations"
+	LockFile       = "schema.lock"
+	TestsDir       = "tests"
 	// ContractsDir and ScenariosDir are the folders of tests/ (docs/spec/TESTS_FORMAT.md).
 	ContractsDir = "contracts"
 	ScenariosDir = "scenarios"

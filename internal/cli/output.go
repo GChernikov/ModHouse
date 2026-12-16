@@ -271,6 +271,9 @@ func printDump(w io.Writer, d *engine.Dump, dir string) {
 		fprintf(w, "%s (%s)\n", f.Path, f.Kind)
 	}
 	fprintf(w, "%d object(s) of %s written to %s, %d unchanged kept verbatim\n", len(d.Files), d.Module, dir, verbatim)
+	for _, f := range d.InitialData {
+		fprintf(w, "initial_data/%s (initial data)\n", f.Path)
+	}
 	for _, o := range d.Excluded {
 		fprintf(w, "excluded (dump.exclude): %s\n", o)
 	}

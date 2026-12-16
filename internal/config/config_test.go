@@ -382,3 +382,23 @@ naming:
 		t.Fatalf("recommended: %v", err)
 	}
 }
+
+func TestInitialDataConfig(t *testing.T) {
+	for _, tc := range []struct {
+		yaml string
+		ok   bool
+	}{
+		{"dump: {initial_data: [goose_db_version]}", true},
+		{"dump: {initial_data: [a], exclude: [other]}", true},
+		{"dump: {initial_data: [a], exclude: [a]}", false},
+		{"dump: {initial_data: [abc], exclude: ['a*']}", false},
+		{"dump: {initial_data: [a, a]}", false},
+		{"dump: {initial_data: ['*']}", false},
+		{"dump: {initial_data: ['../foo']}", false},
+	} {
+		_, err := config.Parse([]byte(tc.yaml), env(nil))
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.yaml, err)
+		}
+	}
+}

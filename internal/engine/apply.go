@@ -20,6 +20,9 @@ import (
 //
 // The returned plan is the one executed (with DryRun: the one that would be).
 func (e *Engine) Install(ctx context.Context, opts ...RunOption) (*Plan, error) {
+	if err := e.noNativeInitialData(); err != nil {
+		return nil, err
+	}
 	r, err := e.begin(ctx, opts, validated)
 	if err != nil {
 		return nil, err
@@ -33,6 +36,9 @@ func (e *Engine) Install(ctx context.Context, opts ...RunOption) (*Plan, error) 
 // schema.lock, then each module is recorded adopted. Schema objects are not touched and
 // no migration runs or is recorded.
 func (e *Engine) Adopt(ctx context.Context, opts ...RunOption) (*Plan, error) {
+	if err := e.noNativeInitialData(); err != nil {
+		return nil, err
+	}
 	r, err := e.begin(ctx, opts, validated)
 	if err != nil {
 		return nil, err

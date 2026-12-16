@@ -279,7 +279,8 @@ type Dump struct {
 	ReplicatedArgs string `yaml:"replicated_args"`
 	// Exclude are names or path.Match patterns of objects of the database that belong to
 	// another tool (the journal of an external migrator).
-	Exclude []string `yaml:"exclude"`
+	Exclude     []string `yaml:"exclude"`
+	InitialData []string `yaml:"initial_data"`
 }
 
 // Graph is the graph section.
@@ -462,6 +463,7 @@ func (c *Config) check() error {
 				ErrInvalid, p))
 		}
 	}
+	errs = append(errs, c.Dump.checkInitialData()...)
 	for name := range c.Vars {
 		if !envsub.ValidName(name) {
 			errs = append(errs, fmt.Errorf("%w: vars: invalid variable name %q (want %s)", ErrInvalid,
@@ -620,4 +622,24 @@ func (c *Config) ModulesPath() string {
 	}
 
 	return filepath.Join(filepath.Dir(c.Path), c.ModulesDir)
+}
+
+// checkInitialData checks the explicit allowlist, not the presence of schema files:
+// a project must be able to configure it before its first live dump.
+func (d Dump) checkInitialData() []error {
+	var errs []error
+	seen := make(map[string]bool)
+	for _, name := range d.InitialData {
+		if project.NotFileName(name) != "" || strings.ContainsAny(name, "*?[]") || seen[name] {
+			errs = append(errs, fmt.Errorf("%w: dump.initial_data: invalid or repeated table name %q",
+				ErrInvalid, name))
+		}
+		seen[name] = true
+		for _, pattern := range d.Exclude {
+			if ok, _ := path.Match(pattern, name); ok {
+				errs = append(errs, fmt.Errorf("%w: dump.initial_data: %q also matches dump.exclude", ErrInvalid, name))
+			}
+		}
+	}
+	return errs
 }

@@ -30,7 +30,10 @@ type Dump struct {
 	// environment needs; nil for schema refresh.
 	Portable *PortableDump `json:"portable,omitempty"`
 	// Excluded are the objects of the database dump.exclude left out.
-	Excluded []string `json:"excluded,omitempty"`
+	Excluded    []string   `json:"excluded,omitempty"`
+	InitialData []DumpFile `json:"initial_data,omitempty"`
+	// Live dumps replace selected data artifacts; schema refresh does not touch them.
+	live bool
 }
 
 // DumpFile is one generated schema file.
@@ -58,6 +61,9 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 		return nil, err
 	}
 	ro := newRunOptions(opts)
+	if err := e.checkDataDump(ro); err != nil {
+		return nil, err
+	}
 	if ro.previous != nil {
 		p = ro.previous.into(p, module)
 	}
@@ -88,7 +94,7 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 		return nil, err
 	}
 	d := newDump(m, f, len(ro.objects) > 0, boundary)
-	d.Excluded = excluded
+	d.Excluded, d.live = excluded, true
 	if d.Portable, err = e.newPortable(ctx, p, module, f.k); err != nil {
 		return nil, err
 	}
@@ -108,15 +114,27 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	if err != nil {
 		return nil, err
 	}
-	if err := checkExcludedRefs(d, e.opts.dump.Exclude); err != nil {
-		return nil, err
-	}
-	d.Portable.keeper.observeOthers(p, f.graph, d.Lock.Objects)
-	if err := d.Portable.refused(f.k.DB); err != nil {
+	if err := e.finishLiveDump(ctx, p, m, f, d); err != nil {
 		return nil, err
 	}
 
 	return d, nil
+}
+
+// finishLiveDump performs the remaining refusals before the dump can write files.
+func (e *Engine) finishLiveDump(ctx context.Context, p *Project, m *Module, f *dumpFacts, d *Dump) error {
+	if err := checkExcludedRefs(d, e.opts.dump.Exclude); err != nil {
+		return err
+	}
+	if err := e.captureInitialData(ctx, p, m, f, d); err != nil {
+		return err
+	}
+	d.Portable.keeper.observeOthers(p, f.graph, d.Lock.Objects)
+	if err := d.Portable.refused(f.k.DB); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // checkDumpCatalog guards live dumps against silently dropping objects that

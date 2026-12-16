@@ -4,5 +4,5 @@ vars:
   CH_DB: "${CLICKHOUSE_DB}"
 dump:
   database_var: CH_DB
-  # The journal of goose belongs to goose: never dumped, never compared.
-  exclude: [goose_db_version]
+  # Capture the current journal rows alongside the normal schema.
+  initial_data: [goose_db_version]

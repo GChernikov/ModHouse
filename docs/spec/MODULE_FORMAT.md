@@ -566,3 +566,12 @@ modules, not by two files of a module (in different folders), not in a spelling 
 differs only in case (a case-insensitive file system would mix the files), and not as
 a state table of ModHouse. With `naming` in the config, names match the pattern of their
 engine, role or kind after the module prefix (rule `naming`; [CONFIG.md](CONFIG.md)).
+
+
+## Optional initial data
+
+`<module>/initial_data/<table>.sql` is a generated artifact of a full live
+`schema dump` for each table named in `dump.initial_data` which belongs to the module.
+It contains only the captured literal INSERT (or the empty marker). Its DDL stays in
+`schema/` and its schema lock entry is unchanged. These files are not migrations,
+schema definitions or variable templates. Commit them with the same snapshot.

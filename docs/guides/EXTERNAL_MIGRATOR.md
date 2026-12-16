@@ -1,93 +1,87 @@
 # Use ModHouse with an external migrator
 
-Keep your migrator: it owns the history of migrations, its journal and the production
-deployment. ModHouse keeps the schema that history gives, as a snapshot in Git, and
-installs, renders, lints, tests and compares it. A new database (a merge request, a test
-environment) starts from the snapshot instead of the whole history, and the migrator
-applies only what came after it.
+Keep your migrator: it owns the migration history and production deployment. ModHouse
+keeps a snapshot of the resulting schema in Git, including the current contents of the
+migrator's journal. Install the snapshot in a new database and let your migrator apply
+only the changes after it.
 
-[`examples/goose`](https://github.com/gchernikov/modhouse/tree/main/examples/goose) does this with goose; its test,
-`TestGooseBaseline`, runs every step below.
+[`examples/goose`](https://github.com/gchernikov/modhouse/tree/main/examples/goose) and `TestGooseBaseline` exercise three consecutive
+merge requests, including one that changes only data.
 
 ## The contract
 
-One commit holds, for the same version X of the migrator:
-
-1. the snapshot of ModHouse: `schema/` and `schema.lock` of the modules, dumped from a
-   database at X;
-2. the **baseline** of the migrator at X: what its journal holds at X, written by a script
-   of the project (for goose, the applied versions; for a migrator with checksums or a
-   list of applied migrations, those);
-3. if the later migrations or the tests need it, the reference data, loaded by the
-   project.
-
-The migrator never appears in `schema.lock`, and ModHouse writes no journal of its own
-(`schema install`). Its journal is excluded on both sides:
+One commit holds `schema/`, `schema.lock` and `initial_data/` of the modules, all dumped
+from the same database at the same migration boundary. Keep the source quiescent
+(no concurrent DDL or writes to the selected tables) throughout the dump.
 
 ```yaml
 dump:
   database_var: CH_DB
-  exclude: [goose_db_version]   # dumped by nobody, compared by nobody
+  initial_data: [goose_db_version]
 ```
 
-If the migrator cannot be told its journal reliably (all applied versions, their
-checksums, their order), this fast start is not for it: run its whole history.
+The journal's DDL is a normal schema object. Its rows, including every version,
+timestamp and checksum the external migrator stores, are written to
+`initial_data/goose_db_version.sql`. ModHouse has no knowledge of the journal schema.
+This is an opt-in snapshot for small independent MergeTree tables on a single server,
+not a data backup (see [Configuration](../spec/CONFIG.md)).
+Do not put sensitive data in the allowlist. For an unsupported journal or topology,
+use the external migrator's normal bootstrap instead. `dump.exclude` still excludes
+objects entirely; it must not overlap the initial-data list.
 
 ## Once: the first snapshot
 
-1. Bring an isolated reference database to X with the migrator, with no other DDL
-   meanwhile.
-2. `modhouse schema dump --module M` for every module, and the baseline of X from the
-   same state.
-3. Give the variables of the dump values in `vars`; rename them where several objects
-   share one (a broker, a topic prefix): the next dump keeps what you write.
-4. Prove it: `modhouse schema install` into an empty database, restore the baseline, the
-   migrator has nothing pending, `modhouse diff` against the reference, `modhouse test`.
-5. Commit the snapshot, the baseline and the scripts together.
+1. Bring an isolated reference database to X with the external migrator.
+2. `modhouse schema dump --module M` for every module.
+3. Assign values to the generated variables in `vars`, and rename shared variables if
+   necessary. Later dumps preserve names.
+4. Install the snapshot in an empty database with `modhouse schema install`.
+   Check that the migrator has no pending migrations, run `modhouse diff` against the
+   reference and run the project's tests.
+5. Commit the schema, lock and initial-data files together.
 
 ## Every merge request
 
-The migrations of the merge request change the snapshot of BASE (the commit it merges
-into):
-
 ```bash
-# A: the schema of BASE, upgraded by the new migrations only.
+# A: the BASE snapshot already carries its journal.
 (cd "$BASE_WORKTREE" && modhouse --dsn "$A" schema install)
-project-restore-baseline "$A" "$BASE_WORKTREE"
-project-assert-pending "$A" "$BASE_WORKTREE" "$HEAD_WORKTREE"   # exactly the new ones
+project-assert-pending "$A" "$BASE_WORKTREE" "$HEAD_WORKTREE"
 project-migrate "$A" "$HEAD_WORKTREE"
 
-# The author: the snapshot and the baseline of HEAD, dumped from A over the files of HEAD.
+# Author: refresh the HEAD files from A (including the moving journal).
 (cd "$HEAD_WORKTREE" && modhouse --dsn "$A" schema dump --module M)
 
 # CI: B is HEAD as committed, never dumped again from A.
 (cd "$HEAD_WORKTREE" && modhouse --dsn "$B" schema install)
-project-restore-baseline "$B" "$HEAD_WORKTREE"
 project-assert-no-pending "$B" "$HEAD_WORKTREE"
 (cd "$HEAD_WORKTREE" && modhouse lint)
 (cd "$HEAD_WORKTREE" && modhouse diff --source "$A" --target "$B")
 (cd "$HEAD_WORKTREE" && modhouse --dsn "$B" test)
 ```
 
-`project-*` are the scripts of the project, not commands of ModHouse. A snapshot the
-author forgot to dump again differs from A: `diff` exits 2. The two databases need the
-same release of ClickHouse, the same topology and equivalent values of `vars`; isolate
-their Kafka topics and dictionary sources from production and from each other. `diff`
-compares the DDL: the data, backfills and the effects of the DML of the migrations are
-for the tests of the project.
+The project uses its migrator's own status and migration commands for the
+`project-*` steps. No project script generates or restores the journal. Check the
+expected applied migration versions/checksums as well as pending ones. A stale
+journal may leave migrations pending even when `diff` reports equivalent schemas
+(e.g. a DML-only migration). The project tests actual application data and backfills;
+`diff` compares DDL only.
 
-Dumped again from A into HEAD, the snapshot keeps the placeholders you wrote; a dump
-of the same database gives the same bytes.
+Use the same ClickHouse release and equivalent topology and variable values for A and B;
+isolate streaming sources from production and from each other. A repeated full dump
+from the same quiescent source preserves placeholders and deterministic journal rows.
 
 ## New environments
 
-- A new database: `modhouse schema install` (or `modhouse schema render` and a SQL
-  client), check it, restore the baseline of the commit, then run the migrator: at the
-  commit it has nothing to do, at a later release it applies the new migrations.
-- An existing database is upgraded by the migrator, never installed over. To check it
-  against the snapshot, install the snapshot into a scratch database and `diff` them.
+- New: `modhouse schema install` (or `modhouse schema render` and a SQL client), then run
+  the external migrator. The journal is already initialized at the snapshot boundary.
+- Existing: run only the external migrator; never load the snapshot onto an existing
+  database. Compare its schema against a scratch database installed from the snapshot.
 
 ## Moving to the migrator of ModHouse later
 
-Freeze the migrator at a version X, bring every environment to X, and adopt the snapshot
-as a baseline: [Moving to ModHouse](MIGRATING.md).
+Freeze the external migrator at X and bring all existing environments to X. Remove
+`dump.initial_data` and the generated data artifacts (retain the journal's DDL while
+its table exists). Verify the baseline, then run `adopt` once for each existing
+environment. Do not register aliases or replay the old migration history. Subsequent
+changes use ModHouse migrations; when no longer needed, drop the old journal in a
+migration. See [Moving to ModHouse](MIGRATING.md).

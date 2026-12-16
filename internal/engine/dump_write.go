@@ -29,6 +29,9 @@ func (d *Dump) Write(root *os.Root, schemaDir string) error {
 		}
 		lock = merged
 	}
+	if err := d.checkInitialDataPaths(root, schemaDir); err != nil {
+		return err
+	}
 	if err := root.MkdirAll(schemaDir, 0o755); err != nil {
 		return err
 	}
@@ -51,6 +54,9 @@ func (d *Dump) Write(root *os.Root, schemaDir string) error {
 		}
 	}
 
+	if err := d.writeInitialData(root); err != nil {
+		return err
+	}
 	return root.WriteFile(project.LockFile, lock.Marshal(), 0o644)
 }
 
@@ -135,4 +141,68 @@ func mergeLock(root *os.Root, l *SchemaLock) (*SchemaLock, error) {
 	old.ServerVersion = l.ServerVersion
 
 	return old, nil
+}
+
+// writeInitialData replaces the generated SQL of a live full dump, including stale
+// artifacts of tables removed from the allowlist. No data directory is needed otherwise.
+func (d *Dump) writeInitialData(root *os.Root) error {
+	if !d.live || d.Partial {
+		return nil
+	}
+	files := d.InitialData
+	if len(files) > 0 {
+		if err := root.MkdirAll(project.InitialDataDir, 0o755); err != nil {
+			return err
+		}
+	}
+	data, err := root.OpenRoot(project.InitialDataDir)
+	if errors.Is(err, fs.ErrNotExist) && len(files) == 0 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	if err := clearSchemaDir(data); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if err := data.WriteFile(f.Path, f.Content, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *Dump) checkInitialDataPaths(root *os.Root, schemaDir string) error {
+	if !d.live {
+		return nil
+	}
+	if schemaDir == project.InitialDataDir {
+		return refuseDump("schema output must not be initial_data/")
+	}
+	if err := checkDumpPaths(root, project.InitialDataDir, d.InitialData); err != nil {
+		return err
+	}
+	info, err := root.Lstat(project.InitialDataDir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case !info.IsDir():
+		return refuseDump("initial_data output is not a directory")
+	}
+	// If the allowlist was removed, a partial live dump still must not leave
+	// the old baseline looking current.
+	if d.Partial {
+		entries, err := fs.ReadDir(root.FS(), project.InitialDataDir)
+		if err != nil {
+			return err
+		}
+		if len(entries) > 0 {
+			return refuseDump("initial_data exists; use a full dump to update or remove it")
+		}
+	}
+	return nil
 }

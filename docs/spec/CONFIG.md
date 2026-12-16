@@ -171,6 +171,11 @@ dump:
                          # that would exclude one, or of an object that references one,
                          # is refused (dump_refused).
 
+  initial_data: [string] # optional; exact names of small independent MergeTree tables
+                         # capture rows in initial_data/ alongside normal schema DDL;
+                         # single-server external-migrator workflow only; no overlap
+                         # with exclude, no wildcards or partial dumps.
+
 graph:                   # the object graph of schema refresh (DESIGN.md, "Order")
   passive_engines: [string]    # added to the default list: engines (path.Match patterns)
                                # that receive data only through INSERT; any other engine

@@ -114,6 +114,8 @@ type Plan struct {
 	// bootstrapped modules and what references them. A bootstrapped module is recorded
 	// installed once the tail is done; migrations newer than its lock run next.
 	Tail *TailPlan `json:"tail,omitempty"`
+	// initialData is used only for stateless schema install/render, before initiators.
+	initialData []*FilePlan
 	// To is the target version of the run (To): later migrations stay pending.
 	To int64 `json:"to,omitempty"`
 	// PartlyVerified: migrations after To stay pending, so the verification after applying

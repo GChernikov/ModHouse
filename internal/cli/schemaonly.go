@@ -104,7 +104,9 @@ func checkRenderPath(c *config.Config, eng *engine.Engine, out string) error {
 		return err
 	}
 	for _, m := range p.Modules {
-		for _, sub := range []string{project.SchemaDir, project.MigrationsDir, project.TestsDir} {
+		for _, sub := range []string{
+			project.SchemaDir, project.MigrationsDir, project.TestsDir, project.InitialDataDir,
+		} {
 			own := filepath.Join(modules, filepath.FromSlash(m.Dir), sub)
 			if rel, err := filepath.Rel(own, dir); err == nil && rel != ".." &&
 				!strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

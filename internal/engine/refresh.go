@@ -41,7 +41,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
-	modules, err := refreshModules(p, ro.modules)
+	modules, err := e.refreshModules(p, ro.modules)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,10 @@ AND coalesce(toFloat64OrNull(value), 1) != 0`)
 
 // refreshModules returns the modules to refresh: those selected, else every module with
 // schema files (ErrNoSchema when there is none).
-func refreshModules(p *Project, selected []string) ([]string, error) {
+func (e *Engine) refreshModules(p *Project, selected []string) ([]string, error) {
+	if err := e.noNativeInitialData(); err != nil {
+		return nil, err
+	}
 	if len(selected) > 0 {
 		return selected, nil
 	}

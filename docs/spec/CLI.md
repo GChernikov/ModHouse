@@ -723,6 +723,20 @@ written: restore them from Git.
 The generated SQL stays inside the selected schema directory. The directory and its
 adjacent `schema.lock` must be ordinary paths rather than symbolic links.
 
+**Initial data.** With `dump.initial_data`, a full live dump additionally replaces
+`initial_data/<table>.sql` adjacent to `schema/` and `schema.lock` (also with `--out`).
+The selected table remains a normal schema object, including its lock entry. The file
+contains one generated INSERT with explicit columns and literal Values serialized by
+ClickHouse, or an explicit empty snapshot. Every row, including duplicates, is captured
+in deterministic order. No variable substitution is performed on row values.
+A full dump removes outdated SQL artifacts even when the allowlist becomes empty.
+Only exact names of independent plain MergeTree tables without TTL or generated
+columns (DEFAULT is supported), at most 10,000 rows and 1 MiB of SQL per table, are
+supported initially, on single-server topology. Partial dumps and overlap with
+`dump.exclude` are refused. The live database must remain quiescent; exporting rows
+requires SELECT on each selected table. Commit the files together; never select sensitive
+rows. JSON adds optional `initial_data` (an array of file metadata, never row values).
+
 **The migration boundary.** `migration` of `schema.lock` is the last migration of
 ModHouse whose effect the dumped database has, as its journal (`modhouse_versions`)
 tells, never as the files do: 0 for a module without migrations, and the journal is not
@@ -897,7 +911,7 @@ of the result, with `variables` (`name`, `object`, `place`, `value`, `required`)
 Create `schema/` of modules in an empty database, without state tables or migrations.
 
 Use it for a database whose history another tool keeps (an external migrator, a test
-environment): the schema of the modules as their files describe it, created in the
+environment): the schema and optional initial_data of the modules as their files describe them, created in the
 order and with the checks of `install`. ModHouse writes no state table, no journal and
 takes no lock; the migrations of the modules are not read. A database that ModHouse
 will manage afterwards is installed with [`install`](#install).
@@ -927,7 +941,11 @@ modhouse schema install --module shop
 3. The database must have no object (also a detached one, an `.inner` table, a state
    table) on any replica of the cluster, and exist on each: else `target_not_empty`,
    nothing changed.
-4. The files run as `install` runs them (`install.parallel`).
+4. The files run as `install` runs them (`install.parallel`). On single-server topology,
+   load and verify the configured initial-data rows after the module bodies, before the
+   initiator tail. Missing or stale artifacts refuse before changes; a failed insert or
+   row verification leaves the database incomplete. SELECT and INSERT on the tables
+   are required. Native install, adopt and schema refresh refuse initial_data.
 5. The proof: every object where it should be ([`verify`](#verify)), equal to
    `schema.lock` (canonical DDL), and no other object. Only then the outcome is
    `installed`.
@@ -970,8 +988,9 @@ clickhouse-client --multiquery < /secure/shop.sql
   database, proof) are the caller's.
 - The file holds the values of the variables, secrets too: it is never printed, written
   all at once (an error leaves the previous file), and refused inside `schema/`,
-  `migrations/` or `tests/` of a module. Do not commit it, delete it after use.
-- The same input gives the same bytes. No state table, no journal, no data.
+  `migrations/`, `tests/` or `initial_data/` of a module. Do not commit it, delete it after use.
+- The same input gives the same bytes. No ModHouse state table or journal. Configured initial-data INSERTs are included
+  before initiators, with literal values unchanged. Render does not verify restored rows.
 
 JSON: `file`, `database`, `modules`, `objects`, `statements`, `settings` (their names).
 

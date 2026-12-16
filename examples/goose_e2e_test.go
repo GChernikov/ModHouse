@@ -20,68 +20,61 @@ import (
 	"github.com/gchernikov/modhouse/internal/chtest"
 )
 
-// TestGooseBaseline (docs/guides/EXTERNAL_MIGRATOR.md): goose keeps the history, ModHouse
-// the snapshot of the schema at a version X of goose. A database installed from the
-// snapshot, with the journal of goose restored for X, gets from goose only the
-// migrations after X; the snapshot of the next merge request is dumped from such a
-// database and its install equals the upgraded one, a stale one does not.
+// TestGooseBaseline proves that the moving journal travels with each snapshot,
+// without teaching ModHouse anything about goose's internal table layout.
 func TestGooseBaseline(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
 	if env.IsCluster() || env.IsReplicated() {
-		t.Skip("the example is written for one server")
+		t.Skip("initial_data supports one server")
 	}
 	g := newGooseProject(t, env)
-
-	// Once: a reference database brought to X by goose, its snapshot and baseline.
 	ref := g.database(t)
 	want(t, "goose up to X", g.up(t, ref, 2), []int64{1, 2})
 	g.modhouse(t, ref, 0, "schema", "dump", "--module", "shop")
-	g.writeBaseline(t, g.applied(t, ref))
 	base := g.snapshot(t)
 
-	// A new database from the snapshot: nothing is left for goose.
-	fresh := g.database(t)
-	g.modhouse(t, fresh, 0, "schema", "install")
-	g.restoreBaseline(t, fresh)
-	want(t, "pending after the baseline", g.pending(t, fresh, 2), []int64(nil))
+	// Three consecutive merge requests, including the last, which changes only data.
+	for version := 3; version <= 5; version++ {
+		t.Run(strconv.Itoa(version), func(t *testing.T) {
+			g.restore(t, base)
+			a := g.database(t)
+			g.modhouse(t, a, 0, "schema", "install")
+			want(t, "pending at BASE", g.pending(t, a, version), []int64{int64(version)})
+			want(t, "new migration", g.up(t, a, version), []int64{int64(version)})
+			want(t, "not applied again", g.up(t, a, version), []int64(nil))
+			g.modhouse(t, a, 0, "schema", "dump", "--module", "shop")
+			head := g.snapshot(t)
+			g.modhouse(t, a, 0, "schema", "dump", "--module", "shop")
+			want(t, "stable full dump", g.snapshot(t), head)
 
-	// A merge request adds migration 3. A: BASE snapshot + baseline X, then goose runs
-	// only 3; the dump of A over the files of HEAD is the snapshot of HEAD, baseline Y.
-	a := g.database(t)
-	g.modhouse(t, a, 0, "schema", "install")
-	g.restoreBaseline(t, a)
-	want(t, "pending of the merge request", g.pending(t, a, 3), []int64{3})
-	want(t, "applied by goose", g.up(t, a, 3), []int64{3})
-	g.modhouse(t, a, 0, "schema", "dump", "--module", "shop")
-	g.writeBaseline(t, g.applied(t, a))
-	want(t, "baseline Y", g.readBaseline(t), []int64{1, 2, 3})
-	// Dumped again from A, the snapshot does not change.
-	head := g.snapshot(t)
-	g.modhouse(t, a, 0, "schema", "dump", "--module", "shop")
-	want(t, "the snapshot dumped again", g.snapshot(t), head)
+			// B uses HEAD as committed, not A's migration history.
+			b := g.database(t)
+			g.modhouse(t, b, 0, "schema", "install")
+			want(t, "pending at HEAD", g.pending(t, b, version), []int64(nil))
+			want(t, "journal rows", journalRows(t, b), journalRows(t, a))
+			g.modhouse(t, nil, 0, "lint")
+			g.modhouse(t, nil, 0, "diff", "--source", a.dsn, "--target", b.dsn)
 
-	// B: the snapshot of HEAD installed and its baseline restored is A, but for the journal
-	// of goose (dump.exclude); a snapshot left at BASE is not.
-	b := g.database(t)
-	g.modhouse(t, b, 0, "schema", "install")
-	g.restoreBaseline(t, b)
-	want(t, "pending after baseline Y", g.pending(t, b, 3), []int64(nil))
-	g.modhouse(t, nil, 0, "lint")
-	g.modhouse(t, nil, 0, "diff", "--source", a.dsn, "--target", b.dsn)
-	stale := g.database(t)
-	g.restore(t, base)
-	g.modhouse(t, stale, 0, "schema", "install")
-	g.modhouse(t, nil, 2, "diff", "--source", a.dsn, "--target", stale.dsn)
-	g.restore(t, head)
+			// A stale baseline is detected by goose even if the DDL did not change.
+			g.restore(t, base)
+			stale := g.database(t)
+			g.modhouse(t, stale, 0, "schema", "install")
+			want(t, "stale journal", g.pending(t, stale, version), []int64{int64(version)})
+			diffCode := 2
+			if version == 5 {
+				diffCode = 0
+			}
+			g.modhouse(t, nil, diffCode, "diff", "--source", a.dsn, "--target", stale.dsn)
+			base = head
+		})
+	}
+}
 
-	// The next merge request adds migration 4: on B, which started from the snapshot of
-	// HEAD, goose runs 4 only, once; the journal has every version once.
-	want(t, "pending of the next merge request", g.pending(t, b, 4), []int64{4})
-	want(t, "applied by goose", g.up(t, b, 4), []int64{4})
-	want(t, "applied again", g.up(t, b, 4), []int64(nil))
-	want(t, "the journal of goose", chtest.Strings(t, b.db,
-		"SELECT toString(version_id) FROM goose_db_version ORDER BY version_id"), []string{"0", "1", "2", "3", "4"})
+func journalRows(t *testing.T, db *gooseDB) []string {
+	t.Helper()
+	return chtest.Strings(t, db.db, "SELECT formatRow('Values', version_id, is_applied, date, tstamp) "+
+		"FROM goose_db_version ORDER BY version_id, tstamp")
 }
 
 // gooseProject is a copy of examples/goose: the files of ModHouse and the migrations of
@@ -172,76 +165,12 @@ func (g *gooseProject) pending(t *testing.T, db *gooseDB, n int) []int64 {
 	return out
 }
 
-// applied returns the versions goose applied to db.
-func (g *gooseProject) applied(t *testing.T, db *gooseDB) []int64 {
-	t.Helper()
-	versions := chtest.Strings(t, db.db, "SELECT toString(version_id) FROM goose_db_version "+
-		"WHERE is_applied AND version_id > 0 ORDER BY version_id")
-	out := make([]int64, 0, len(versions))
-	for _, v := range versions {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, n)
-	}
-
-	return out
-}
-
-// restoreBaseline is the script of the project that writes the journal of goose for the
-// versions of baseline.txt, after the snapshot is installed: goose creates its table, as
-// on its first run, and the rows of the versions are those it writes for an applied
-// migration.
-func (g *gooseProject) restoreBaseline(t *testing.T, db *gooseDB) {
-	t.Helper()
-	baseline := g.readBaseline(t)
-	if _, err := g.provider(t, db, len(baseline)).Status(t.Context()); err != nil {
-		t.Fatalf("create the journal of goose: %v", err)
-	}
-	for _, v := range baseline {
-		if _, err := db.db.ExecContext(t.Context(),
-			"INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)", v); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func (g *gooseProject) writeBaseline(t *testing.T, versions []int64) {
-	t.Helper()
-	var b strings.Builder
-	for _, v := range versions {
-		b.WriteString(strconv.FormatInt(v, 10) + "\n")
-	}
-	if err := os.WriteFile(filepath.Join(g.dir, "baseline.txt"), []byte(b.String()), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (g *gooseProject) readBaseline(t *testing.T) []int64 {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(g.dir, "baseline.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := make([]int64, 0, strings.Count(string(data), "\n"))
-	for f := range strings.FieldsSeq(string(data)) {
-		n, err := strconv.ParseInt(f, 10, 64)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, n)
-	}
-
-	return out
-}
-
-// snapshot returns the files of the snapshot of shop and baseline.txt, by path.
+// snapshot returns the files of the snapshot of shop, by path.
 func (g *gooseProject) snapshot(t *testing.T) map[string]string {
 	t.Helper()
 	out := make(map[string]string)
 	root := filepath.Join(g.dir, "modules", "shop")
-	for _, p := range []string{"schema/*.sql", "schema.lock"} {
+	for _, p := range []string{"schema/*.sql", "initial_data/*.sql", "schema.lock"} {
 		files, _ := filepath.Glob(filepath.Join(root, p))
 		for _, f := range files {
 			data, err := os.ReadFile(f)
@@ -251,9 +180,6 @@ func (g *gooseProject) snapshot(t *testing.T) map[string]string {
 			out[f] = string(data)
 		}
 	}
-	if data, err := os.ReadFile(filepath.Join(g.dir, "baseline.txt")); err == nil {
-		out[filepath.Join(g.dir, "baseline.txt")] = string(data)
-	}
 
 	return out
 }
@@ -261,10 +187,12 @@ func (g *gooseProject) snapshot(t *testing.T) map[string]string {
 // restore puts back the files of a snapshot (a checkout of its commit).
 func (g *gooseProject) restore(t *testing.T, files map[string]string) {
 	t.Helper()
-	sql, _ := filepath.Glob(filepath.Join(g.dir, "modules", "shop", "schema", "*.sql"))
-	for _, f := range sql {
-		if err := os.Remove(f); err != nil {
-			t.Fatal(err)
+	for _, sub := range []string{"schema", "initial_data"} {
+		files, _ := filepath.Glob(filepath.Join(g.dir, "modules", "shop", sub, "*.sql"))
+		for _, f := range files {
+			if err := os.Remove(f); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	for _, f := range slices.Sorted(maps.Keys(files)) {

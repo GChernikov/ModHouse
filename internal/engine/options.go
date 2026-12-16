@@ -131,6 +131,8 @@ type DumpConfig struct {
 	// external migrator): a dump does not write them, diff and schema install do not
 	// compare or count them.
 	Exclude []string
+	// InitialData are exact names of small independent tables whose rows are captured.
+	InitialData []string
 }
 
 // WithTopology sets the topology; default a single server (Topology{}).

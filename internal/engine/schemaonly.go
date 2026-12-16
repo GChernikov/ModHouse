@@ -103,8 +103,8 @@ func (e *Engine) Render(ctx context.Context, opts ...RunOption) (*RenderedSchema
 	for _, name := range out.Settings {
 		b.WriteString("SET " + name + " = " + sqlfile.QuoteString(fmt.Sprint(settings[name])) + ";\n")
 	}
-	for _, f := range proofFiles(plan) {
-		out.Objects++
+	out.Objects = len(proofFiles(plan))
+	for _, f := range schemaInstallFiles(plan) {
 		b.WriteString("\n-- " + f.Path + "\n")
 		for _, text := range runner.Texts(f.SQL) {
 			out.Statements++
@@ -145,6 +145,12 @@ func (e *Engine) InstallSchema(ctx context.Context, opts ...RunOption) (*SchemaI
 			return out, fmt.Errorf("the database is left incomplete, create it anew: %w", err)
 		}
 	}
+	if err := r.applyFiles(ctx, rn, plan.initialData, 1); err != nil {
+		return out, fmt.Errorf("the database is left incomplete, create it anew: %w", err)
+	}
+	if err := r.verifyInitialData(ctx, plan.initialData); err != nil {
+		return out, fmt.Errorf("the database is left incomplete, create it anew: %w", err)
+	}
 	if err := r.applyFiles(ctx, rn, plan.Tail.Objects, 1); err != nil {
 		return out, fmt.Errorf("the database is left incomplete, create it anew: %w", err)
 	}
@@ -179,6 +185,10 @@ func (e *Engine) planSchema(ctx context.Context, opts []RunOption) (*run, *Plan,
 		return nil, nil, &NoSchemaError{Modules: noSchema}
 	}
 	if err := r.planObjects(plan, r.order); err != nil {
+		return nil, nil, err
+	}
+
+	if err := r.planInitialData(plan); err != nil {
 		return nil, nil, err
 	}
 

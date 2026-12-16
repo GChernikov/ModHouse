@@ -38,6 +38,9 @@ func (e *Engine) PlanAdopt(ctx context.Context, opts ...RunOption) (*Plan, error
 // planInstall plans Install (CLI.md, "install"): mode detection, unmanaged-schema
 // guard, then per module bootstrap or pending migrations.
 func (r *run) planInstall(ctx context.Context) (*Plan, error) {
+	if err := r.e.noNativeInitialData(); err != nil {
+		return nil, err
+	}
 	snap, err := r.snapshot(ctx)
 	if err != nil {
 		return nil, err
@@ -394,6 +397,9 @@ func (r *run) filePlans(objs []*object) ([]*FilePlan, error) {
 // schema.lock. A module an earlier run adopted (its journal is the adopt event alone) is
 // left as it is: a run after a failure adopts the rest.
 func (r *run) planAdopt(ctx context.Context, snap *snapshot) (*Plan, error) {
+	if err := r.e.noNativeInitialData(); err != nil {
+		return nil, err
+	}
 	var (
 		bad  NotAdoptableError
 		todo []string

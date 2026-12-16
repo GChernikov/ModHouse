@@ -118,7 +118,8 @@ It does not automatically edit `modhouse.yaml`.
 
 Use a separate project for exports: a full dump replaces the module's previous
 schema inventory. When exporting from a database managed by another migrator,
-exclude its journal with `dump.exclude` so it is also omitted from comparisons.
+use `dump.initial_data` to capture a supported external migration journal, or
+`dump.exclude` to omit it entirely. See [External migrator](EXTERNAL_MIGRATOR.md).
 
 ## 3. Review and configure the target
 
