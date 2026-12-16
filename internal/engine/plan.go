@@ -425,6 +425,9 @@ func (r *run) planAdopt(ctx context.Context, snap *snapshot) (*Plan, error) {
 	if err := r.adoptable(ctx, todo); err != nil {
 		return nil, err
 	}
+	if err := r.verifyBefore(ctx, todo); err != nil {
+		return nil, err
+	}
 	for _, name := range todo {
 		plan.Modules = append(plan.Modules, &ModulePlan{Name: name, Action: ActionAdopt})
 	}

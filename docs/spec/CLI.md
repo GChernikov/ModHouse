@@ -722,9 +722,10 @@ adjacent `schema.lock` must be ordinary paths rather than symbolic links.
 ModHouse whose effect the dumped database has, as its journal (`modhouse_versions`)
 tells, never as the files do: 0 for a module without migrations, and the journal is not
 read. A module with migrations must be installed, every applied migration with its file
-unedited (checksum), no failed one, and the applied ones first in the order of the
-module; else the dump is refused (`dump_refused`): use `schema refresh`, or dump into a
-module without migrations. No other migrator is read.
+unedited (checksum), no version whose latest event is `failed` or `unknown` (its file
+deleted since or not: it may have changed a part of the schema), and the applied ones
+first in the order of the module; else the dump is refused (`dump_refused`): use
+`schema refresh`, or dump into a module without migrations. No other migrator is read.
 
 **What is dumped.** Objects of other modules (the inventory), the state tables,
 `.inner*` tables and the objects of `dump.exclude` (listed as `excluded`) are skipped, and so are objects without the module's `prefix` when it
@@ -750,15 +751,19 @@ kind).
     - before a call (a parameterised view) it becomes `${<dump.database_var>}`, and is
       kept without it;
     - inside literals — dictionary `DB '...'`, qualified names in dictionary queries, a
-      literal equal to the database name compared with a column `database` in a
-      dictionary query (`WHERE database = ''db''`), the name of a dictionary `'db.d'` given
+      literal equal to the database name compared with the column `database` in a
+      dictionary query that reads one table of `system` and nothing else (`SELECT … FROM
+      system.parts WHERE database = ''db''`: no join, `WITH`, `UNION`, subquery or second
+      table, the column unqualified), the name of a dictionary `'db.d'` given
       to `dictGet`, `dictHas`, `joinGet`, … — the database name is replaced by
       `${<dump.database_var>}` when configured and kept otherwise. It must not be
       stripped there: a dictionary query does not resolve unqualified names in its `DB`.
       Only a `CLICKHOUSE` source without `HOST` reads this server: the `DB` and query of
       another source or host, the arguments of `remote()` and `remoteSecure()`, and any
-      other literal equal to the name (data: `'db'`, `'db.orders'`) are kept as written;
-      the first are listed to **check by hand** (below).
+      other literal equal to the name (data: `'db'`, `'db.orders'`, `database = 'db'` of
+      another query) are kept as written; the first, and a query of this server that
+      keeps a literal equal to the name, are listed to **check by hand** (below) with the
+      reason.
 4. `CREATE TABLE | DICTIONARY | MATERIALIZED VIEW` → add `IF NOT EXISTS`;
    `CREATE VIEW` → `CREATE OR REPLACE VIEW`.
 5. Add `ON CLUSTER '<cluster>'` in cluster topology, except for objects allowed
@@ -789,9 +794,12 @@ The dump is a module another environment can install as it is, with its own valu
 ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand))
 are written as placeholders, by their place, never by their value:
 
-- **a value the server hides** (`'[HIDDEN]'`: a password of a dictionary `SOURCE`, a
-  Kafka SASL password, the secret of S3, the password of MySQL or PostgreSQL) becomes a
-  variable **without a value**: the operator of the target environment gives it;
+- **a credential** (the `PASSWORD` of a dictionary `SOURCE`, `kafka_sasl_password`, the
+  password argument of `MySQL` and `PostgreSQL`) and any other **value the server hides**
+  (`'[HIDDEN]'`: the secret of `S3`, whose arguments have no fixed position) becomes a
+  variable **without a value**, whether the server hides the credential or shows it: the
+  operator of the target environment gives it. Its value is in no file, lock entry,
+  report or error;
 - **a URL** (the URL argument of `URL`, `S3`, `S3Queue`, `HDFS`; the `URL` of a
   dictionary `SOURCE`) becomes a variable **without a value** too: its credentials or its
   query may hold a secret (a token) that releases before 26.3 show;
@@ -972,8 +980,8 @@ modhouse adopt [selection] [--skip-tag T] [--no-verify] [--no-lock] [--format te
   object is touched, no migration runs or is recorded. Takes the lock.
 - **Needs:** the objects of `schema/` in the database and equal to `schema.lock`; the
   preconditions of `adopt` in the configuration.
-- **Exit 2 on:** a failed precondition; a missing or different object; a module already
-  installed, with migrations or with a migration in `schema.lock`.
+- **Exit 2 on:** a failed precondition; a missing, misplaced or different object; a
+  module already installed, with migrations or with a migration in `schema.lock`.
 
 ```bash
 modhouse plan --adopt
@@ -983,7 +991,7 @@ modhouse adopt
 | Flag | What it does |
 |---|---|
 | `--module a,b` | adopt these modules and their dependencies |
-| `--no-verify` | skip the verification afterwards |
+| `--no-verify` | skip the verification, before and after |
 | `--no-lock` | do not take the lock |
 | `--skip-tag T` | leave out the objects tagged T |
 
@@ -1009,9 +1017,12 @@ modhouse adopt
 3. **Every object** of `schema/` of the modules to adopt must exist and **match
    `schema.lock`** of its module (canonical DDL, [MODULE_FORMAT.md](MODULE_FORMAT.md)).
    Missing objects exit 2 with the list; a mismatch exits 2 with a diff per object.
-4. Under the lock, steps 1 to 3 again; then the state tables are created and an `adopt`
+4. **The verification** ([verify](#verify)), unless `--no-verify`: an object missing on
+   a replica or placed against its `replicas` policy exits 2 with the report
+   (`verify_failed`), and nothing is recorded; fixed, a new run adopts.
+5. Under the lock, steps 1 to 4 again; then the state tables are created and an `adopt`
    event of version 0 is written for each module.
-5. Then the verification, unless `--no-verify`.
+6. Then the verification once more, unless `--no-verify`.
 
 `modhouse plan --adopt` shows the same without changes.
 

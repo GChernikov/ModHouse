@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/state"
@@ -67,8 +69,17 @@ func (e *Engine) dumpBoundary(ctx context.Context, m *Module, partial bool) (int
 }
 
 // appliedByJournal returns the migrations of an installed module its journal has applied,
-// or the reason why their files do not tell what the database has.
+// or the reason why their files do not tell what the database has: a version whose
+// latest event is failed or unknown, with its file or without (deleted since), may have
+// changed a part of the schema.
 func (r *run) appliedByJournal(ctx context.Context, m *Module, ms *state.ModuleState) (map[int64]bool, string, error) {
+	for _, v := range slices.Sorted(maps.Keys(ms.Latest)) {
+		if e := ms.Latest[v]; e.Action == state.Failed || e.Action == state.Unknown {
+			reason := fmt.Sprintf("migration %d (%s) %s and may have changed a part of the schema", v, e.File, e.Action)
+
+			return nil, reason, nil
+		}
+	}
 	for _, w := range withoutFile(m, ms) {
 		if w.NewerThanFiles {
 			return nil, "the database has " + w.File + ", newer than every file of the module", nil
@@ -76,9 +87,6 @@ func (r *run) appliedByJournal(ctx context.Context, m *Module, ms *state.ModuleS
 	}
 	done := make(map[int64]bool)
 	for _, mig := range m.Migrations {
-		if e := ms.Latest[mig.Version]; e.Action == state.Failed || e.Action == state.Unknown {
-			return nil, mig.Path + " failed and may have changed a part of the schema", nil
-		}
 		e, ok := ms.Applied(mig.Version)
 		if !ok {
 			continue

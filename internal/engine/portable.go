@@ -60,7 +60,7 @@ type Variable struct {
 
 // Unclassified is an object whose engine or dictionary source a dump does not know: it
 // may name the environment in places the dump left as they are. Reason, when set, is
-// what it names (ddl.ForeignNamesDatabase).
+// what it names (ddl.KeptDatabaseName).
 type Unclassified struct {
 	Object string `json:"object"`
 	Engine string `json:"engine"`
@@ -127,15 +127,11 @@ func (p *PortableDump) write(ctx context.Context, t ddl.Table, sf *File, live li
 	}
 	p.keptVariables(t.Name, previous, required)
 	p.Dependencies = append(p.Dependencies, found.Dependencies...)
-	switch {
+	switch reason := ddl.KeptDatabaseName(live.dumped, p.db); {
 	case found.Unclassified:
 		p.Unclassified = append(p.Unclassified, Unclassified{Object: t.Name, Engine: t.Engine})
-	case ddl.ForeignNamesDatabase(live.dumped, p.db):
-		p.Unclassified = append(p.Unclassified, Unclassified{
-			Object: t.Name, Engine: t.Engine,
-			Reason: "names a database " + p.db + " of another server or source, kept as it is: " +
-				"an equal name is no proof that it is this one",
-		})
+	case reason != "":
+		p.Unclassified = append(p.Unclassified, Unclassified{Object: t.Name, Engine: t.Engine, Reason: reason})
 	}
 	content, berr := ddl.Bind(live.dumped, bound, false)
 	if berr != nil {

@@ -609,11 +609,48 @@ func keeperArgs(toks []sqlfile.Token, open int) []edit {
 	}
 }
 
-// databaseLiteral reports whether the string literal toks[i] of a query is compared with
-// a column database (WHERE database = 'db' of system tables): the one literal of a query
-// known to name a database; any other equal to it is data.
+// databaseLiteral reports whether the string literal toks[i] of a query names a
+// database: compared with the unqualified column database of a query that reads one table
+// of the database system and nothing else (an INVALIDATE_QUERY of system.parts). In any
+// other query a column database may be data, and its literal is kept.
 func databaseLiteral(toks []sqlfile.Token, i int) bool {
-	return i >= 2 && toks[i-1].Is("=") && toks[i-2].IsName() && strings.EqualFold(toks[i-2].Value, "database")
+	if i < 2 || !toks[i-1].Is("=") || !toks[i-2].IsName() || !strings.EqualFold(toks[i-2].Value, "database") ||
+		i >= 3 && toks[i-3].Is(".") {
+		return false
+	}
+
+	return systemQuery(toks)
+}
+
+// systemQuery reports whether the tokens of a query read exactly one table of the database
+// system: one FROM system.name, no other table after it (a comma before the next clause),
+// and no JOIN, WITH, UNION or ARRAY JOIN.
+func systemQuery(toks []sqlfile.Token) bool {
+	from := -1
+	for j, t := range toks {
+		switch {
+		case t.Is("JOIN"), t.Is("WITH"), t.Is("UNION"), t.Is("ARRAY"):
+			return false
+		case t.Is("FROM") && from >= 0:
+			return false
+		case t.Is("FROM"):
+			from = j
+		}
+	}
+	if from < 0 || from+3 >= len(toks) || !toks[from+1].IsName() || toks[from+1].Value != "system" ||
+		!toks[from+2].Is(".") || !toks[from+3].IsName() {
+		return false
+	}
+	for _, t := range toks[from+4:] {
+		switch {
+		case t.Is("WHERE"), t.Is("PREWHERE"), t.Is("GROUP"), t.Is("ORDER"), t.Is("LIMIT"), t.Is("SETTINGS"):
+			return true
+		case t.Is(","):
+			return false
+		}
+	}
+
+	return true
 }
 
 // objectArg reports whether the string literal toks[i] is the first argument of a

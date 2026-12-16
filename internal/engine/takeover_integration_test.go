@@ -4,6 +4,7 @@ package engine_test
 
 import (
 	"database/sql"
+	"errors"
 	"maps"
 	"testing"
 	"testing/fstest"
@@ -106,4 +107,44 @@ func TestNativeTakeover(t *testing.T) {
 		want(t, "runs of the next migration", n, 1)
 	}
 	diffOK(t, prod, fresh)
+}
+
+// TestAdoptVerifiesFirst (docs/spec/CLI.md, "adopt"): on a cluster, a view of the
+// baseline that only the connected replica has (another tool forgot ON CLUSTER) refuses
+// the adoption before the journal is written; created on every replica, the same
+// adoption passes, with nothing to clean up.
+func TestAdoptVerifiesFirst(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if !env.IsCluster() {
+		t.Skip("a replica without an object needs a cluster")
+	}
+	ctx := t.Context()
+	db := chtest.Database(t, env)
+	execOK(t, db, env.SQL("CREATE TABLE orders @on (id UInt64) ENGINE = @replicated(orders) ORDER BY id"))
+	execOK(t, db, "CREATE VIEW orders_v AS SELECT id FROM orders") // this replica only
+	d, err := testEngine(t, env, db, fstest.MapFS{"m/module.yaml": file("")}).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := withDump(fstest.MapFS{"m/module.yaml": file("")}, d)
+
+	_, err = testEngine(t, env, db, baseline).Adopt(ctx)
+	var verr *engine.VerifyError
+	if !errors.As(err, &verr) || len(verr.Report.Modules) != 1 || len(verr.Report.Modules[0].Misplaced) != 1 ||
+		verr.Report.Modules[0].Misplaced[0].Object != "orders_v" {
+		t.Fatalf("want the misplaced view before the adoption, got %v", err)
+	}
+	if n := chtest.Strings(t, db, "SELECT toString(count()) FROM system.tables WHERE database = currentDatabase() "+
+		"AND name = 'modhouse_versions'"); n[0] != "0" {
+		if events := journalOf(t, db); len(events) > 0 {
+			t.Fatalf("the refused adoption wrote %v", events)
+		}
+	}
+
+	execOK(t, db, env.SQL("CREATE VIEW IF NOT EXISTS orders_v @on AS SELECT id FROM orders"))
+	if _, err := testEngine(t, env, db, baseline).Adopt(ctx); err != nil {
+		t.Fatalf("the adoption after the fix: %v", err)
+	}
+	want(t, "journal", journalOf(t, db), []string{"m/0 adopt"})
 }

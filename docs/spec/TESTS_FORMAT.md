@@ -324,7 +324,10 @@ the same text whatever version printed the input), then normalised on its tokens
    keyword list of each release). Other databases, `default` included, stay.
 2. The SQL of a dictionary `QUERY '…'` / `INVALIDATE_QUERY '…'`: qualifications as in 1
    and `database = 'db'` → `database = '<db>'` for a `CLICKHOUSE` source without `HOST`
-   (of this server), comments dropped, whitespace between tokens collapsed to one space.
+   (of this server), in a query that reads one table of `system` and nothing else (no
+   join, `WITH`, `UNION`, subquery or second table, the column unqualified): elsewhere
+   the column may be data, and two values of it stay different. Comments are dropped,
+   whitespace between tokens collapsed to one space.
 3. Dictionary `DB 'db'` of such a source → `DB '<db>'`; the database argument `'db'` of
    the `Distributed`, `Buffer` and `Merge` engines and of the table functions `merge`,
    `cluster`, `clusterAllReplicas` (the server stores `currentDatabase()` there as the

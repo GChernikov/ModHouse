@@ -176,6 +176,16 @@ func TestDumpBoundaryManaged(t *testing.T) {
 	}
 	_, err = testEngine(t, env, db, broken).Dump(ctx, "m")
 	wantDumpRefused(t, err, "20260101000003_u.sql", "failed")
+	// So does one whose file was deleted since: the journal tells, not the files; the
+	// refusal comes before a file is written.
+	_, err = testEngine(t, env, db, older).Dump(ctx, "m")
+	wantDumpRefused(t, err, "20260101000003_u.sql", "failed")
+	// A statement whose answer was lost: unknown, the same.
+	execOK(t, db, "INSERT INTO modhouse_versions (module, version, action, file, checksum, run_id) "+
+		"SELECT module, version, 'unknown', file, checksum, run_id FROM modhouse_versions "+
+		"WHERE version = 20260101000003 ORDER BY event_at DESC LIMIT 1")
+	_, err = testEngine(t, env, db, older).Dump(ctx, "m")
+	wantDumpRefused(t, err, "20260101000003_u.sql", "unknown")
 }
 
 // keptDB is a database with two Kafka tables of one broker (second: that of q2) and a

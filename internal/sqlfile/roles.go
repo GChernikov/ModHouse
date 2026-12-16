@@ -19,6 +19,9 @@ const (
 	RoleCluster
 	// RoleURL is a URL, which may hold a secret (credentials, a token in its query).
 	RoleURL
+	// RoleSecret is a credential (a password, a secret key): required, its value never
+	// written, whether the server hides it or not.
+	RoleSecret
 )
 
 // Role is what the value of a place of an object names.
@@ -34,8 +37,8 @@ var engineRoles = map[string]map[int]RoleKind{
 	"S3Queue":     {0: RoleURL},
 	"URL":         {0: RoleURL},
 	"HDFS":        {0: RoleURL},
-	"MySQL":       {0: RoleAddress},
-	"PostgreSQL":  {0: RoleAddress},
+	"MySQL":       {0: RoleAddress, 4: RoleSecret},
+	"PostgreSQL":  {0: RoleAddress, 4: RoleSecret},
 }
 
 // addressSettings are the settings of streaming engines that hold the address of their
@@ -50,7 +53,8 @@ var sourceAddresses = map[string]bool{"host": true, "port": true, "user": true}
 
 // PlaceRole returns the role of the value at a place (Place.Address) of an object with
 // the engine: an argument of engineRoles, an address setting, a key of a dictionary
-// SOURCE. A secret is told by the server, which hides it ('[HIDDEN]'), not by its role.
+// SOURCE. A credential of the list (RoleSecret) is a secret whatever the server shows;
+// any other value the server hides ('[HIDDEN]') is one too (ddl.PortableOf).
 func PlaceRole(engine, address string) Role {
 	switch kind, key, _ := strings.Cut(address, "."); kind {
 	case "engine":
@@ -64,13 +68,18 @@ func PlaceRole(engine, address string) Role {
 
 		return Role{Kind: engineRoles[engine][n]}
 	case "setting":
-		if addressSettings[key] {
+		switch {
+		case addressSettings[key]:
 			return Role{Kind: RoleAddress}
+		case key == "kafka_sasl_password":
+			return Role{Kind: RoleSecret}
 		}
 	case "source":
 		switch {
 		case key == "url":
 			return Role{Kind: RoleURL}
+		case key == "password":
+			return Role{Kind: RoleSecret}
 		case sourceAddresses[key]:
 			return Role{Kind: RoleAddress}
 		}

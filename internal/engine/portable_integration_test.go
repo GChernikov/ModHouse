@@ -4,6 +4,7 @@ package engine_test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -245,7 +246,11 @@ func TestPortableTargets(t *testing.T) {
 		"CREATE TABLE paid @on (id UInt64, amount UInt64) ENGINE = @replicated(paid) ORDER BY id",
 		"CREATE TABLE totals @on (n UInt64) ENGINE = @replicated(totals) ORDER BY n",
 		"CREATE MATERIALIZED VIEW paid_mv @on TO paid AS SELECT id, amount FROM orders",
-		"CREATE MATERIALIZED VIEW totals_rmv @on REFRESH EVERY 1 HOUR TO totals AS SELECT count() AS n FROM orders",
+		// APPEND: the server refuses an RMV that replaces the rows of a replicated table
+		// in a database that is not Replicated (each refresh would replace them on its
+		// replica only). Without ON CLUSTER: the built-in placement of kind rmv on a
+		// cluster, one copy; the test needs no other.
+		"CREATE MATERIALIZED VIEW totals_rmv REFRESH EVERY 1 HOUR APPEND TO totals AS SELECT count() AS n FROM orders",
 		"CREATE DICTIONARY amounts @on (id UInt64, amount UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
 			"PASSWORD 'modhouse' DB '" + nameA + "' TABLE 'orders')) LIFETIME(0) LAYOUT(FLAT())",
 		// a source with a HOST, under the name of A: not proved to be this database (the
@@ -255,6 +260,11 @@ func TestPortableTargets(t *testing.T) {
 		"CREATE VIEW labeled @on AS SELECT id, '" + nameA + "' AS label, '" + nameA + ".orders' AS src, " +
 			"dictGet('" + nameA + ".amounts', 'amount', id) AS amount FROM orders",
 		"CREATE TABLE queue @on (s String) ENGINE = Kafka('kafka-a:9092', 'a_orders', 'a_group', 'JSONEachRow')",
+		// a column database of the data, which a value equal to the name of A is not
+		"CREATE TABLE accounts @on (id UInt64, database String) ENGINE = @replicated(accounts) ORDER BY id",
+		"CREATE DICTIONARY owners @on (id UInt64, database String) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
+			"PASSWORD 'modhouse' QUERY 'SELECT id, database FROM " + nameA + ".accounts WHERE database = \\'" + nameA +
+			"\\'')) LIFETIME(0) LAYOUT(FLAT())",
 	} {
 		execOK(t, a, env.SQL(s))
 	}
@@ -263,7 +273,8 @@ func TestPortableTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u := d.Portable.Unclassified; len(u) != 1 || u[0].Object != "far" || !strings.Contains(u[0].Reason, nameA) {
+	if u := d.Portable.Unclassified; len(u) != 2 || u[0].Object != "far" || !strings.Contains(u[0].Reason, nameA) ||
+		u[1].Object != "owners" || !strings.Contains(u[1].Reason, "kept as data") {
 		t.Errorf("to check by hand: %+v", u)
 	}
 	module := withDump(fsys, d)
@@ -278,6 +289,7 @@ func TestPortableTargets(t *testing.T) {
 			vars[v.Name] = v.Value
 		}
 		vars["m.amounts.source.password"], vars["m.far.source.password"] = "modhouse", "modhouse"
+		vars["m.owners.source.password"] = "modhouse"
 		vars["m.queue.engine.0"], vars["m.queue.engine.1"], vars["m.queue.engine.2"] = "kafka-b:9092", "b_orders", "b_group"
 
 		return engine.WithVars(vars)
@@ -296,7 +308,8 @@ func TestPortableTargets(t *testing.T) {
 	diffOK(t, b, c)
 
 	for _, q := range []string{
-		"INSERT INTO orders VALUES (2, 20)", "SYSTEM RELOAD DICTIONARY amounts", "SYSTEM REFRESH VIEW totals_rmv",
+		"INSERT INTO orders VALUES (2, 20)", "INSERT INTO accounts VALUES (1, '" + nameA + "'), (2, 'other')",
+		"SYSTEM RELOAD DICTIONARY amounts", "SYSTEM RELOAD DICTIONARY owners", "SYSTEM REFRESH VIEW totals_rmv",
 		"SYSTEM WAIT VIEW totals_rmv",
 	} {
 		execOK(t, b, q)
@@ -306,10 +319,14 @@ func TestPortableTargets(t *testing.T) {
 		"SELECT concat(toString(id), ' ', label, ' ', src, ' ', toString(amount)) FROM labeled"),
 		[]string{"2 " + nameA + " " + nameA + ".orders 20"})
 	want(t, "the materialized view of B", chtest.Strings(t, b, "SELECT toString(id) FROM paid"), []string{"2"})
-	want(t, "the refreshable view of B", chtest.Strings(t, b, "SELECT toString(n) FROM totals"), []string{"1"})
+	want(t, "the refreshable view of B", chtest.Strings(t, b, "SELECT toString(max(n)) FROM totals"), []string{"1"})
+	// The dictionary of B reads the accounts of B, the value of the data kept.
+	want(t, "the dictionary of B", chtest.Strings(t, b,
+		"SELECT concat(toString(dictHas('owners', toUInt64(1))), toString(dictHas('owners', toUInt64(2))))"),
+		[]string{"10"})
 	want(t, "the materialized view of A", chtest.Strings(t, a, "SELECT toString(id) FROM paid"), []string{"1"})
 	for _, row := range chtest.Strings(t, b, "SELECT concat(name, ': ', create_table_query) FROM system.tables "+
-		"WHERE database = currentDatabase() AND name NOT IN ('far', 'labeled')") {
+		"WHERE database = currentDatabase() AND name NOT IN ('far', 'labeled', 'owners')") {
 		if strings.Contains(row, nameA) {
 			t.Errorf("an object of B names A: %s", row)
 		}
@@ -323,5 +340,58 @@ func TestPortableTargets(t *testing.T) {
 		"name = 'queue'")
 	if len(queue) != 1 || !strings.Contains(queue[0], "'kafka-b:9092', 'b_orders', 'b_group'") {
 		t.Errorf("the Kafka table of B: %q", queue)
+	}
+}
+
+// TestSecretPlaces (docs/spec/CLI.md, "Portable dump"): a known credential is a required
+// variable whether the server hides it or shows it:
+// its value is in no file, lock entry or report, and a name the author gave it is kept
+// by the next dump.
+func TestSecretPlaces(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("one server is enough: the classification does not depend on the topology")
+	}
+	ctx := t.Context()
+	secret := "s3cr3t" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	db := chtest.Database(t, env)
+	execOK(t, db, "CREATE TABLE s (id UInt64) ENGINE = MySQL('localhost:1', 'db', 't', 'u', '"+secret+"')")
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	d, err := testEngine(t, env, db, fsys).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text strings.Builder
+	text.Write(report)
+	text.Write(d.Lock.Marshal())
+	for _, f := range d.Files {
+		text.Write(f.Content)
+	}
+	if strings.Contains(text.String(), secret) {
+		t.Fatalf("the dump shows the secret:\n%s", text.String())
+	}
+	if !slices.ContainsFunc(d.Portable.Variables, func(v engine.Variable) bool {
+		return v.Name == "m.s.engine.4" && v.Required && v.Value == ""
+	}) {
+		t.Errorf("variables %+v", d.Portable.Variables)
+	}
+	// The author names it; the next dump keeps the name and still shows no value.
+	renamed := withDump(fsys, d)
+	renamed["m/schema/s.sql"] = file(strings.ReplaceAll(string(renamed["m/schema/s.sql"].Data),
+		"${m.s.engine.4}", "${MYSQL_PASSWORD}"))
+	again, err := testEngine(t, env, db, renamed).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := string(again.Files[0].Content); !strings.Contains(c, "'${MYSQL_PASSWORD}'") || strings.Contains(c, secret) {
+		t.Errorf("the dump again:\n%s", c)
+	}
+	if report, err := json.Marshal(again); err != nil || strings.Contains(string(report), secret) {
+		t.Errorf("the report of the dump again shows the secret: %s", report)
 	}
 }

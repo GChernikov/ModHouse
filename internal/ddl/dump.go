@@ -2,6 +2,7 @@ package ddl
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -324,25 +325,45 @@ func OnCluster(ddl, name, cluster string) string {
 	return ddl[:c.End] + " ON CLUSTER " + sqlfile.QuoteString(cluster) + ddl[c.End:]
 }
 
-// ForeignNamesDatabase reports whether ddl, a schema file as Transform writes it, names a
-// database called db where Transform keeps it: the DB or the query of a dictionary source
-// not of this server (localSource), the database argument of remote(). An equal name
-// proves nothing about which database it is.
-func ForeignNamesDatabase(ddl, db string) bool {
+// KeptDatabaseName returns why the dump must be checked by hand where ddl, a schema file
+// as Transform writes it, keeps a name equal to the database db: the DB or the query of a
+// dictionary source not of this server (localSource) or the database argument of
+// remote(), which an equal name does not prove to be this database; a literal equal to
+// db in the query of a source of this server, which Transform keeps as data
+// (databaseLiteral). "" when it keeps none.
+func KeptDatabaseName(ddl, db string) string {
+	const foreign = "names a database %s of another server or source, kept as it is: an equal name is no proof " +
+		"that it is this one"
 	toks, local := sqlfile.LexCode(ddl), localSource(ddl)
 	for i, t := range toks {
-		switch {
-		case !t.IsQuoted() || i == 0:
-		case toks[i-1].Is("DB") && !local && sqlfile.Unquote(t.Text) == db:
-			return true
-		case (toks[i-1].Is("QUERY") || toks[i-1].Is("INVALIDATE_QUERY")) && !local &&
-			namesQualifier(sqlfile.Unquote(t.Text), db):
-			return true
-		}
 		if t.Kind == sqlfile.Word && remoteFunctions[t.Text] && i+1 < len(toks) && toks[i+1].Is("(") {
 			if a := engineArg(toks, i+2, 1); a >= 0 && sqlfile.Unquote(toks[a].Text) == db {
-				return true
+				return fmt.Sprintf(foreign, db)
 			}
+		}
+		if !t.IsQuoted() || i == 0 {
+			continue
+		}
+		query := toks[i-1].Is("QUERY") || toks[i-1].Is("INVALIDATE_QUERY")
+		switch v := sqlfile.Unquote(t.Text); {
+		case toks[i-1].Is("DB") && !local && v == db, query && !local && namesQualifier(v, db):
+			return fmt.Sprintf(foreign, db)
+		case query && local && keptLiteral(v, db):
+			return "has '" + db + "' in the query of its source, kept as data: write the database variable there " +
+				"by hand if it names this database"
+		}
+	}
+
+	return ""
+}
+
+// keptLiteral reports whether the SQL query has a string literal equal to db that is not
+// a database (databaseLiteral).
+func keptLiteral(query, db string) bool {
+	toks := sqlfile.Lex(query)
+	for i, t := range toks {
+		if t.IsQuoted() && sqlfile.Unquote(t.Text) == db && !databaseLiteral(toks, i) {
+			return true
 		}
 	}
 

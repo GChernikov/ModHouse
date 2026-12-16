@@ -229,10 +229,11 @@ func TestTransform(t *testing.T) {
 				"QUERY '\\n  SELECT id FROM `probe`.t1 JOIN probe.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'probe\\' " +
 				"AND database = \\'probe\\' AND x = \\'probe.t1\\' AND dictGet(\\'probe.d\\', \\'v\\', 1)\\n'))",
 			TransformOptions{DB: "probe", Name: "d", Objects: objects, DatabaseVar: "CH_DB"},
-			// a literal is data, but where a column database compares it or dictGet takes it
+			// a literal is data (database = 'probe' too: the query is not of system), but
+			// the name dictGet takes
 			"CREATE DICTIONARY IF NOT EXISTS d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB '${CH_DB}' " +
 				"QUERY '\n  SELECT id FROM `${CH_DB}`.t1 JOIN ${CH_DB}.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'probe\\' " +
-				"AND database = \\'${CH_DB}\\' AND x = \\'probe.t1\\' AND dictGet(\\'${CH_DB}.d\\', \\'v\\', 1)\n'));\n",
+				"AND database = \\'probe\\' AND x = \\'probe.t1\\' AND dictGet(\\'${CH_DB}.d\\', \\'v\\', 1)\n'));\n",
 		},
 		{
 			// another host: its DB and QUERY name databases there, even under the same name
@@ -812,6 +813,28 @@ func TestPortableOf(t *testing.T) {
 			t.Errorf("%s:\n got %q\nwant %q", c.ddl, got, c.want)
 		}
 	}
+	// A known credential is required and has no value, whether the server hides it or a
+	// server shows it in clear (a synthetic open value).
+	// The secret of S3 is not by its position (S3(url, format, compression) has no
+	// credentials): '[HIDDEN]' tells it.
+	for _, value := range []string{"[HIDDEN]", "s3cr3t-open"} {
+		for engine, ddl := range map[string]string{
+			"Kafka":      "CREATE TABLE k (`s` String) ENGINE = Kafka SETTINGS kafka_sasl_password = '" + value + "'",
+			"":           "CREATE DICTIONARY d (`id` UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(PASSWORD '" + value + "'))",
+			"MySQL":      "CREATE TABLE m (`id` UInt64) ENGINE = MySQL('h:3306', 'db', 't', 'u', '" + value + "')",
+			"PostgreSQL": "CREATE TABLE p (`id` UInt64) ENGINE = PostgreSQL('h:5432', 'db', 't', 'u', '" + value + "')",
+		} {
+			var secret []PortablePlace
+			for _, pl := range PortableOf("o", engine, ddl, "CH_DB").Places {
+				if pl.Required {
+					secret = append(secret, pl)
+				}
+			}
+			if len(secret) == 0 || secret[len(secret)-1].Value != "" || strings.Contains(fmt.Sprint(secret), value) {
+				t.Errorf("%s: the credential %+v", ddl, secret)
+			}
+		}
+	}
 	// A ${ the server shows is not a placeholder: a URL is required, an address its value.
 	got := places(PortableOf("o", "URL", "CREATE TABLE u (`id` UInt64) ENGINE = URL('http://h/x?t=${T}', 'CSV')", "CH_DB"))
 	if !slices.Equal(got, []string{"engine.0=/true/true"}) {
@@ -894,20 +917,67 @@ func TestGraphCatalog(t *testing.T) {
 	}
 }
 
-// TestForeignNamesDatabase: a database called like the dumped one on another server or
-// source is told to check by hand; one of this server is not.
-func TestForeignNamesDatabase(t *testing.T) {
-	for ddl, want := range map[string]bool{
-		"CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'h' DB 'x' TABLE 't'))":          true,
-		"CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT 1 FROM x.t'))": true,
-		"CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(MYSQL(DB 'x' TABLE 't'))":                        true,
-		"CREATE VIEW v AS SELECT 1 FROM remote('h', 'x', 't')":                                                  true,
-		"CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB 'x' TABLE 't'))":                   false,
-		"CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'h' DB 'y' TABLE 't'))":          false,
-		"CREATE VIEW v AS SELECT 'x' FROM remote('h', 'y', 't')":                                                false,
+// TestKeptDatabaseName: a database called like the dumped one on another server or
+// source, or a literal equal to its name kept as data in a query of this server, is told
+// to check by hand; one of this server Transform rewrote is not.
+func TestKeptDatabaseName(t *testing.T) {
+	const dict = "CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE("
+	for ddl, want := range map[string]string{
+		dict + "CLICKHOUSE(HOST 'h' DB 'x' TABLE 't'))":                                   "another server",
+		dict + "CLICKHOUSE(HOST 'h' QUERY 'SELECT 1 FROM x.t'))":                          "another server",
+		dict + "MYSQL(DB 'x' TABLE 't'))":                                                 "another server",
+		"CREATE VIEW v AS SELECT 1 FROM remote('h', 'x', 't')":                            "another server",
+		dict + "CLICKHOUSE(QUERY 'SELECT id FROM t WHERE database = \\'x\\''))":           "kept as data",
+		dict + "CLICKHOUSE(DB 'x' TABLE 't'))":                                            "",
+		dict + "CLICKHOUSE(HOST 'h' DB 'y' TABLE 't'))":                                   "",
+		dict + "CLICKHOUSE(QUERY 'SELECT 1 FROM system.parts WHERE database = \\'x\\''))": "",
+		"CREATE VIEW v AS SELECT 'x' FROM remote('h', 'y', 't')":                          "",
 	} {
-		if got := ForeignNamesDatabase(ddl, "x"); got != want {
-			t.Errorf("%s: %v", ddl, got)
+		if got := KeptDatabaseName(ddl, "x"); want == "" && got != "" || !strings.Contains(got, want) {
+			t.Errorf("%s: %q", ddl, got)
+		}
+	}
+}
+
+// TestDatabaseLiteral (docs/spec/TESTS_FORMAT.md, canonical DDL): database = 'db' names
+// the database only in a query that reads one table of system; elsewhere the column may
+// be data, so two databases with different values of it are not made equal, and the
+// dump keeps the value.
+func TestDatabaseLiteral(t *testing.T) {
+	src := func(where string) string {
+		return "SOURCE(CLICKHOUSE(QUERY 'SELECT id FROM " + where + "'))"
+	}
+	for query, named := range map[string]bool{
+		"system.parts WHERE database = \\'a\\'":                                              true,
+		"system.parts AS p WHERE database = \\'a\\' AND table = \\'t\\'":                     true,
+		"orders WHERE database = \\'a\\'":                                                    false,
+		"system.parts WHERE p.database = \\'a\\'":                                            false,
+		"system.parts, orders WHERE database = \\'a\\'":                                      false,
+		"system.parts AS p, orders WHERE database = \\'a\\'":                                 false,
+		"system.parts p, orders WHERE database = \\'a\\'":                                    false,
+		"system.parts JOIN orders USING id WHERE database = \\'a\\'":                         false,
+		"(SELECT id, database FROM system.parts) WHERE database = \\'a\\'":                   false,
+		"system.parts WHERE database IN (SELECT database FROM orders) OR database = \\'a\\'": false,
+	} {
+		na, _ := Normalise(src(query), "a", nil)
+		nb, _ := Normalise(src(strings.ReplaceAll(query, "\\'a\\'", "\\'b\\'")), "b", nil)
+		if (na == nb) != named {
+			t.Errorf("%s: a and b equal %v, want %v (%s | %s)", query, na == nb, named, na, nb)
+		}
+		got := Transform("CREATE DICTIONARY a.d (id UInt64) PRIMARY KEY id "+src(query),
+			TransformOptions{DB: "a", Name: "d", DatabaseVar: "CH_DB"})
+		if strings.Contains(got, "${CH_DB}") != named {
+			t.Errorf("%s: dumped %s", query, got)
+		}
+	}
+	// A CTE or an alias named like the database qualifies its own columns: kept.
+	objects := map[string]bool{"orders": true}
+	for _, q := range []string{
+		"CREATE VIEW a.v AS WITH a AS (SELECT 1 AS id) SELECT a.id FROM a",
+		"CREATE VIEW a.v AS SELECT a.id FROM orders AS a",
+	} {
+		if got := Transform(q, TransformOptions{DB: "a", Name: "v", Objects: objects}); !strings.Contains(got, "a.id") {
+			t.Errorf("%s: %s", q, got)
 		}
 	}
 }

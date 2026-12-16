@@ -96,6 +96,21 @@ modhouse status
 stdout 'pending shop/migrations/20260602000000_failing.sql \(last failed at .* by run <run_id>: statement 2 of 2'
 modhouse status --format json
 stdout '"action": "failed",[\s\S]*"run_id": "<run_id>",\n\s*"error": "statement 2 of 2'
+
+# While the journal has the failed migration, a dump is refused before it writes a file,
+# the file of the migration deleted or not: its first statement may have changed the
+# schema.
+rm modules/shop/migrations/20260602000000_failing.sql
+! modhouse schema dump --module shop --out dump/schema
+code 2
+stderr 'migration 20260602000000 \(20260602000000_failing.sql\) failed and may have changed'
+! exists dump/schema.lock
+# Go forward (docs/guides/MIGRATION_PLAYBOOK.md): the fixed migration runs, and rolled
+# back it leaves the database at 20260601000000.
+cp fixed.sql modules/shop/migrations/20260602000000_failing.sql
+modhouse install
+modhouse rollback --to 20260601000000
+stdout 'rollback shop/20260602000000_failing.sql'
 rm modules/shop/migrations/20260602000000_failing.sql
 
 # verify finds a view dropped by hand (on one replica in cluster topology).
@@ -363,3 +378,8 @@ tail: 2 object(s), 1 skipped by tag
 -- failing.sql --
 SELECT 1;
 SELECT throwIf(1, 'boom')
+-- fixed.sql --
+SELECT 1;
+SELECT 2
+-- +goose Down
+SELECT 1

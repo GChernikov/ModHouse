@@ -54,8 +54,7 @@ func PortableOf(object, engine, ddl, dbVar string) Portable {
 		quoted := strings.HasPrefix(v, "'")
 		switch {
 		case p.Address == "on_cluster" || p.Address == "ttl":
-		case role.Kind == sqlfile.RoleURL || strings.Contains(v, hidden):
-			// a URL may hold a secret the dump cannot see: never its value
+		case secret(role, v):
 			out.Places = append(out.Places, PortablePlace{Address: p.Address, Required: true, Quoted: true})
 		case dbVar != "" && strings.Contains(v, "${"+dbVar+"}"):
 		case role.Kind == sqlfile.RoleAddress:
@@ -95,4 +94,11 @@ func addressPlace(address, v string) (PortablePlace, bool) {
 	}
 
 	return PortablePlace{}, false
+}
+
+// secret reports whether the value v of a place with the role is one the dump never
+// writes: a credential, one the server hides, a URL (its credentials or query may hold a
+// secret the dump cannot see).
+func secret(role sqlfile.Role, v string) bool {
+	return role.Kind == sqlfile.RoleURL || role.Kind == sqlfile.RoleSecret || strings.Contains(v, hidden)
 }
