@@ -217,7 +217,9 @@ topologies, or synchronize an already installed schema on subsequent dumps.
 In a configured cluster or replicated topology, a live dump checks whether any
 selected object exists only on another replica. It refuses before writing files
 if the connected server does not see the complete selected catalog or the other
-replicas cannot be read. Connect to a replica with the full catalog, or narrow
+replicas cannot be read. This requires
+[cluster metadata and remote read grants](../spec/CLI.md#schema-dump).
+Connect to a replica with the full catalog, or narrow
 the scope of the dump deliberately. Merging definitions from several replicas is
 not supported; neither this check nor `diff` proves DDL equivalence across all
 replicas.

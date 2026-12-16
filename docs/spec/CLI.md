@@ -685,7 +685,12 @@ modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--format text|j
 
 - **Changes:** the files `schema/` and `schema.lock` of the module: a full dump removes
   the schema files of objects that are gone.
-- **Needs:** a connection to the database to describe.
+- **Needs:** a connection to the database to describe. In cluster or replicated
+  topology the reader also needs the cluster metadata grants: `SELECT` on
+  `system.macros`, `system.clusters`, `system.tables`, and `system.one`, and
+  `REMOTE` for `clusterAllReplicas`. The configured remote connections must be
+  able to read the same catalog on every replica. No DDL or data-write grants
+  are needed for the dump.
 
 ```bash
 modhouse schema dump --module shop

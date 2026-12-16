@@ -182,8 +182,15 @@ func TestDumpIndependentOfProfile(t *testing.T) {
 		"m/schema/03_view/v.sql": f.sql("CREATE OR REPLACE VIEW v%s AS SELECT id, p FROM t"),
 	}
 	install(t, f.engine(t))
+	grants := []string{"SELECT, SHOW ON @db.*"}
+	if f.env.IsCluster() {
+		// A live dump must now prove that the connected catalog is complete.
+		// Give the reader only the additional cluster metadata/remote grants.
+		grants = append(grants, "SELECT ON system.macros", "SELECT ON system.clusters",
+			"SELECT ON system.tables", "SELECT ON system.one", "REMOTE ON *.*")
+	}
 	conn := f.newUser(t, "print_pretty_type_names = 1, show_table_uuid_in_table_create_query_if_not_nil = 1, "+
-		"format_display_secrets_in_show_and_select = 1", "SELECT, SHOW ON @db.*")
+		"format_display_secrets_in_show_and_select = 1", grants...)
 	var pretty string
 	if err := conn.QueryRowContext(t.Context(), "SELECT getSetting('print_pretty_type_names')").Scan(&pretty); err != nil {
 		t.Fatal(err)
