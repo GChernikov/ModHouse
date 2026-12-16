@@ -2090,6 +2090,21 @@ what consumers need; both depend on the contract the consumer declares).
   - **Native flow** ✅: `TestNativeTakeover` (dump → adopt → the first migration refreshed
     from the baseline → the adopted database and a new one alike → the next migration
     once on both).
+  - **Simpler** ✅: no compatibility with unreleased versions (the alias annotation, its
+    rule and column, `--portable`, an adopt of an earlier release, old lock versions);
+    a dump writes its files in place, every refusal first (Git restores them); a live
+    dump and the dump of schema refresh share one loop of objects. Not taken: the
+    placeholders of the previous files kept by the machinery of refresh, which proves
+    them by a scratch install a dump does not have.
+  - **Portability acceptance** ✅ (addendum, 2026-12-16): the database is replaced only
+    where it names this server's — the `DB` and query of a `CLICKHOUSE` source without
+    `HOST`, `database = 'db'` in such a query, `dictGet('db.d')` and the like; a source of
+    another host or type and `remote()` keep their names and a same-named one is listed
+    to check by hand; any other literal equal to the name is data. Canonical DDL follows
+    the same rule. `TestPortableTargets`: one dump into B by schema install and C by
+    render, the view, dictionary, MV and RMV resolved in B on its rows, Kafka of the
+    target, the port a number. Not confirmed, not taken: credentials a server shows in
+    clear (every release in the matrix hides those of Kafka, the URL and the source).
   - Not taken: reference data in the snapshot (JSONL), a lock v7, the history of another
     migrator, a generic runner of migrators.
 

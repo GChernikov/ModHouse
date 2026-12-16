@@ -40,6 +40,7 @@ type PortableDump struct {
 	Dropped      []Dropped        `json:"dropped,omitempty"`
 
 	module   string
+	db       string              // the dumped database
 	keeper   *keeper             // of the previous files
 	reserved map[string][]string // the places each variable of the schema files stands at
 	dbVar    string              // the database variable, which the dump writes itself
@@ -58,10 +59,12 @@ type Variable struct {
 }
 
 // Unclassified is an object whose engine or dictionary source a dump does not know: it
-// may name the environment in places the dump left as they are.
+// may name the environment in places the dump left as they are. Reason, when set, is
+// what it names (ddl.ForeignNamesDatabase).
 type Unclassified struct {
 	Object string `json:"object"`
 	Engine string `json:"engine"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // Dropped is a variable of a previous file that lost a place in an object: the server no
@@ -87,7 +90,7 @@ func (e *Engine) newPortable(ctx context.Context, p *Project, module string, k *
 	}
 	dbVar := e.opts.dump.DatabaseVar
 
-	return &PortableDump{module: module, keeper: kp, reserved: reservedNames(p, dbVar), dbVar: dbVar}, nil
+	return &PortableDump{module: module, db: k.DB, keeper: kp, reserved: reservedNames(p, dbVar), dbVar: dbVar}, nil
 }
 
 // write returns the file and the lock entry of the object t with the placeholders of its
@@ -124,8 +127,15 @@ func (p *PortableDump) write(ctx context.Context, t ddl.Table, sf *File, live li
 	}
 	p.keptVariables(t.Name, previous, required)
 	p.Dependencies = append(p.Dependencies, found.Dependencies...)
-	if found.Unclassified {
+	switch {
+	case found.Unclassified:
 		p.Unclassified = append(p.Unclassified, Unclassified{Object: t.Name, Engine: t.Engine})
+	case ddl.ForeignNamesDatabase(live.dumped, p.db):
+		p.Unclassified = append(p.Unclassified, Unclassified{
+			Object: t.Name, Engine: t.Engine,
+			Reason: "names a database " + p.db + " of another server or source, kept as it is: " +
+				"an equal name is no proof that it is this one",
+		})
 	}
 	content, berr := ddl.Bind(live.dumped, bound, false)
 	if berr != nil {

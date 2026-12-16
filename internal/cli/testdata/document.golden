@@ -476,6 +476,7 @@
 .result.portable.unclassified[] object
 .result.portable.unclassified[].object string
 .result.portable.unclassified[].engine string
+.result.portable.unclassified[].reason string, omitempty
 .result.portable.dropped array, omitempty
 .result.portable.dropped[] object
 .result.portable.dropped[].name string
@@ -519,6 +520,7 @@
 .result[].portable.unclassified[] object
 .result[].portable.unclassified[].object string
 .result[].portable.unclassified[].engine string
+.result[].portable.unclassified[].reason string, omitempty
 .result[].portable.dropped array, omitempty
 .result[].portable.dropped[] object
 .result[].portable.dropped[].name string

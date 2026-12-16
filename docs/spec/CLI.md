@@ -750,10 +750,15 @@ kind).
     - before a call (a parameterised view) it becomes `${<dump.database_var>}`, and is
       kept without it;
     - inside literals — dictionary `DB '...'`, qualified names in dictionary queries, a
-      literal equal to the database name inside a dictionary query, e.g.
-      `WHERE database = ''db''` — the database name is replaced by
+      literal equal to the database name compared with a column `database` in a
+      dictionary query (`WHERE database = ''db''`), the name of a dictionary `'db.d'` given
+      to `dictGet`, `dictHas`, `joinGet`, … — the database name is replaced by
       `${<dump.database_var>}` when configured and kept otherwise. It must not be
       stripped there: a dictionary query does not resolve unqualified names in its `DB`.
+      Only a `CLICKHOUSE` source without `HOST` reads this server: the `DB` and query of
+      another source or host, the arguments of `remote()` and `remoteSecure()`, and any
+      other literal equal to the name (data: `'db'`, `'db.orders'`) are kept as written;
+      the first are listed to **check by hand** (below).
 4. `CREATE TABLE | DICTIONARY | MATERIALIZED VIEW` → add `IF NOT EXISTS`;
    `CREATE VIEW` → `CREATE OR REPLACE VIEW`.
 5. Add `ON CLUSTER '<cluster>'` in cluster topology, except for objects allowed
@@ -851,13 +856,16 @@ The output then lists:
   a `Distributed` table, a storage policy other than `default`, a named collection;
 - **check by hand**: an object whose engine or dictionary source the dump does not know
   (not local, not one of the list): it may name the environment in places the dump left
-  as they are;
+  as they are; and one that names a database called like the dumped one on another
+  server or source (the `DB` or query of a dictionary source with a `HOST` or of
+  another type, the database of `remote()`), kept as written: an equal name does not
+  prove it is this database;
 - **dropped**: a variable of a previous file that stands at no place now.
 
 Not done: a value in a free text (a comment, the query of a view) is not looked for; on
 a cluster the dump reads the catalog of the server it is connected to. JSON: `portable`
 of the result, with `variables` (`name`, `object`, `place`, `value`, `required`),
-`dependencies` (`kind`, `name`, `object`), `unclassified` (`object`, `engine`) and
+`dependencies` (`kind`, `name`, `object`), `unclassified` (`object`, `engine`, `reason`) and
 `dropped` (`name`, `object`).
 
 ---

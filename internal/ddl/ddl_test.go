@@ -57,6 +57,20 @@ func TestNormalise(t *testing.T) {
 				"WHERE database = \\'<db>\\' AND table = \\'t\\''))",
 		},
 		{"CREATE TABLE xprobe.t1 (a String) ENGINE = Memory", "probe", "CREATE TABLE xprobe.t1 (a String) ENGINE = Memory"},
+		// Names of another server, and data equal to the name of the database, are kept.
+		{
+			"SOURCE(CLICKHOUSE(HOST 'h' DB 'x' QUERY 'SELECT id FROM x.t1 WHERE database = \\'x\\''))", "x",
+			"SOURCE(CLICKHOUSE(HOST 'h' DB 'x' QUERY 'SELECT id FROM x.t1 WHERE database = \\'x\\''))",
+		},
+		{
+			"SOURCE(MYSQL(DB 'x' TABLE 't1'))", "x", "SOURCE(MYSQL(DB 'x' TABLE 't1'))",
+		},
+		{
+			"CREATE VIEW x.v AS SELECT 'x' AS a, 'x.t1' AS b, dictGet('x.d', 'v', 1) AS c " +
+				"FROM remote('h', 'x', 't1'), remote('h', x.t1), x.t1", "x",
+			"CREATE VIEW v AS SELECT 'x' AS a, 'x.t1' AS b, dictGet('d', 'v', 1) AS c " +
+				"FROM remote('h', 'x', 't1'), remote('h', x.t1), t1",
+		},
 		// A database named like a column: only names of objects lose the qualification.
 		{
 			"CREATE VIEW events.v\n(\n    `events.name` Array(String)\n)\nAS SELECT\n    events.name,\n" +
@@ -212,10 +226,29 @@ func TestTransform(t *testing.T) {
 			"QUERY 'SELECT id, v FROM probe.t1'))\nLIFETIME(MIN 0 MAX 300)\nLAYOUT(HASHED());\n"},
 		{
 			"dict with database var", "CREATE DICTIONARY probe.d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB 'probe' " +
-				"QUERY '\\n  SELECT id FROM `probe`.t1 JOIN probe.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'probe\\'\\n'))",
+				"QUERY '\\n  SELECT id FROM `probe`.t1 JOIN probe.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'probe\\' " +
+				"AND database = \\'probe\\' AND x = \\'probe.t1\\' AND dictGet(\\'probe.d\\', \\'v\\', 1)\\n'))",
 			TransformOptions{DB: "probe", Name: "d", Objects: objects, DatabaseVar: "CH_DB"},
+			// a literal is data, but where a column database compares it or dictGet takes it
 			"CREATE DICTIONARY IF NOT EXISTS d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB '${CH_DB}' " +
-				"QUERY '\n  SELECT id FROM `${CH_DB}`.t1 JOIN ${CH_DB}.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'${CH_DB}\\'\n'));\n",
+				"QUERY '\n  SELECT id FROM `${CH_DB}`.t1 JOIN ${CH_DB}.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'probe\\' " +
+				"AND database = \\'${CH_DB}\\' AND x = \\'probe.t1\\' AND dictGet(\\'${CH_DB}.d\\', \\'v\\', 1)\n'));\n",
+		},
+		{
+			// another host: its DB and QUERY name databases there, even under the same name
+			"dict of another host", "CREATE DICTIONARY probe.d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'h' DB 'probe' " +
+				"QUERY 'SELECT id FROM probe.t1 WHERE database = \\'probe\\''))",
+			TransformOptions{DB: "probe", Name: "d", Objects: objects, DatabaseVar: "CH_DB"},
+			"CREATE DICTIONARY IF NOT EXISTS d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'h' DB 'probe' " +
+				"QUERY 'SELECT id FROM probe.t1 WHERE database = \\'probe\\''));\n",
+		},
+		{
+			// remote() reads another server; a literal 'db.name' outside dictGet is data
+			"remote and data", "CREATE VIEW probe.v AS SELECT 'probe' AS a, 'probe.t1' AS b, dictGet('probe.d', 'v', 1) AS c " +
+				"FROM remote('h', 'probe', 't1') AS r, remote('h', probe.t1) AS s, probe.t1",
+			TransformOptions{DB: "probe", Name: "v", Objects: objects, DatabaseVar: "CH_DB"},
+			"CREATE OR REPLACE VIEW v AS SELECT 'probe' AS a, 'probe.t1' AS b, dictGet('${CH_DB}.d', 'v', 1) AS c " +
+				"FROM remote('h', 'probe', 't1') AS r, remote('h', probe.t1) AS s, t1;\n",
 		},
 		{
 			"parameterised view calls keep the database", "CREATE MATERIALIZED VIEW probe.r\nREFRESH EVERY 1 HOUR TO probe.t\n" +
@@ -858,5 +891,23 @@ func TestGraphCatalog(t *testing.T) {
 	if k.DB != "scratch" || !maps.Equal(k.Objects, map[string]bool{"a": true, "z": true}) ||
 		!maps.Equal(k.Parameterized, map[string]bool{"z": true}) {
 		t.Fatalf("canonicalizer: %+v", k)
+	}
+}
+
+// TestForeignNamesDatabase: a database called like the dumped one on another server or
+// source is told to check by hand; one of this server is not.
+func TestForeignNamesDatabase(t *testing.T) {
+	for ddl, want := range map[string]bool{
+		"CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'h' DB 'x' TABLE 't'))":          true,
+		"CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT 1 FROM x.t'))": true,
+		"CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(MYSQL(DB 'x' TABLE 't'))":                        true,
+		"CREATE VIEW v AS SELECT 1 FROM remote('h', 'x', 't')":                                                  true,
+		"CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB 'x' TABLE 't'))":                   false,
+		"CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'h' DB 'y' TABLE 't'))":          false,
+		"CREATE VIEW v AS SELECT 'x' FROM remote('h', 'y', 't')":                                                false,
+	} {
+		if got := ForeignNamesDatabase(ddl, "x"); got != want {
+			t.Errorf("%s: %v", ddl, got)
+		}
 	}
 }

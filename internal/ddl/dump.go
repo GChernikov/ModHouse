@@ -92,7 +92,7 @@ func transformTokens(ddl string, o TransformOptions) string {
 		}
 		o.Objects[o.Name] = true
 	}
-	toks := sqlfile.LexCode(ddl)
+	toks, local := sqlfile.LexCode(ddl), localSource(ddl)
 	var edits []edit
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
@@ -104,9 +104,11 @@ func transformTokens(ddl string, o TransformOptions) string {
 			name := strings.TrimPrefix(t.Value, db+".")
 			edits = append(edits, edit{t.Off, t.End, sqlfile.QuoteName(keep + "." + name)})
 		case quotedString: // the database argument of dbArgEngine too (dumpString)
-			if s := dumpString(toks, i, db, keep, o.Objects); s != t.Text {
+			if s := dumpString(toks, i, db, keep, o.Objects, local); s != t.Text {
 				edits = append(edits, edit{t.Off, t.End, s})
 			}
+		case remoteCall:
+			i = sqlfile.ClosingParen(toks, i+1)
 		case definerClause:
 			e, n := definer(toks, i)
 			edits = append(edits, e)
@@ -136,12 +138,12 @@ func unqualify(toks []sqlfile.Token, i int, db, keep string) []edit {
 }
 
 // dumpString returns the text of the string literal toks[i] in a schema file: the
-// database (keep) where the literal names it in the position of a database (DB 'db', the
-// database argument of Distributed, Buffer, Merge, cluster(), remote(), …), an object
-// of the database 'db.name'
-// (dictGet), and in the SQL of a dictionary query (qualifiers and a literal equal to
-// the database); \n escapes written as line breaks.
-func dumpString(toks []sqlfile.Token, i int, db, keep string, objects map[string]bool) string {
+// database (keep) where the literal names it in the position of a database (DB 'db' of a
+// source of this server, the database argument of Distributed, Buffer, Merge,
+// cluster(), …), an object of the database 'db.name' (dictGet), and in the SQL of a
+// query of a source of this server (local, localSource: qualifiers and databaseLiteral);
+// \n escapes written as line breaks.
+func dumpString(toks []sqlfile.Token, i int, db, keep string, objects map[string]bool, local bool) string {
 	t := toks[i]
 	v := sqlfile.Unquote(t.Text)
 	var prev sqlfile.Token
@@ -150,12 +152,13 @@ func dumpString(toks []sqlfile.Token, i int, db, keep string, objects map[string
 	}
 	switch {
 	case db == "" || keep == db:
-	case prev.Is("QUERY") || prev.Is("INVALIDATE_QUERY"):
+	case (prev.Is("QUERY") || prev.Is("INVALIDATE_QUERY")) && local:
 		return lineBreaks(sqlfile.QuoteString(dumpQuery(v, db, keep, objects)))
-	case v == db && (prev.Is("DB") || databaseArg(toks, i)):
+	case prev.Is("QUERY") || prev.Is("INVALIDATE_QUERY"):
+	case v == db && (prev.Is("DB") && local || databaseArg(toks, i)):
 		return sqlfile.QuoteString(keep)
 	}
-	if name, ok := strings.CutPrefix(v, db+"."); ok && db != "" && keep != db && objects[name] {
+	if name, ok := strings.CutPrefix(v, db+"."); ok && db != "" && keep != db && objects[name] && objectArg(toks, i) {
 		return sqlfile.QuoteString(keep + "." + name)
 	}
 
@@ -163,19 +166,22 @@ func dumpString(toks []sqlfile.Token, i int, db, keep string, objects map[string
 }
 
 // dumpQuery rewrites the SQL of a dictionary query: a qualifier with the database of an
-// object, and a string literal equal to the database (WHERE database = 'db'), become the
-// database variable (keep).
+// object, a literal 'db.name' of objectArg and a literal equal to the database compared
+// with a column database (databaseLiteral) become the database variable (keep).
 func dumpQuery(query, db, keep string, objects map[string]bool) string {
 	toks := sqlfile.Lex(query)
 	var edits []edit
 	for i, t := range toks {
+		name, named := strings.CutPrefix(sqlfile.Unquote(t.Text), db+".")
 		switch {
 		case qualifier(toks, i, db, objects) && t.Kind == sqlfile.Ident:
 			edits = append(edits, edit{t.Off, t.End, "`" + keep + "`"})
 		case qualifier(toks, i, db, objects):
 			edits = append(edits, edit{t.Off, t.End, keep})
-		case t.IsQuoted() && sqlfile.Unquote(t.Text) == db:
+		case t.IsQuoted() && sqlfile.Unquote(t.Text) == db && databaseLiteral(toks, i):
 			edits = append(edits, edit{t.Off, t.End, sqlfile.QuoteString(keep)})
+		case t.IsQuoted() && named && objects[name] && objectArg(toks, i):
+			edits = append(edits, edit{t.Off, t.End, sqlfile.QuoteString(keep + "." + name)})
 		}
 	}
 
@@ -316,4 +322,41 @@ func OnCluster(ddl, name, cluster string) string {
 	}
 
 	return ddl[:c.End] + " ON CLUSTER " + sqlfile.QuoteString(cluster) + ddl[c.End:]
+}
+
+// ForeignNamesDatabase reports whether ddl, a schema file as Transform writes it, names a
+// database called db where Transform keeps it: the DB or the query of a dictionary source
+// not of this server (localSource), the database argument of remote(). An equal name
+// proves nothing about which database it is.
+func ForeignNamesDatabase(ddl, db string) bool {
+	toks, local := sqlfile.LexCode(ddl), localSource(ddl)
+	for i, t := range toks {
+		switch {
+		case !t.IsQuoted() || i == 0:
+		case toks[i-1].Is("DB") && !local && sqlfile.Unquote(t.Text) == db:
+			return true
+		case (toks[i-1].Is("QUERY") || toks[i-1].Is("INVALIDATE_QUERY")) && !local &&
+			namesQualifier(sqlfile.Unquote(t.Text), db):
+			return true
+		}
+		if t.Kind == sqlfile.Word && remoteFunctions[t.Text] && i+1 < len(toks) && toks[i+1].Is("(") {
+			if a := engineArg(toks, i+2, 1); a >= 0 && sqlfile.Unquote(toks[a].Text) == db {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// namesQualifier reports whether the SQL query qualifies a name with db.
+func namesQualifier(query, db string) bool {
+	toks := sqlfile.Lex(query)
+	for i := 0; i+1 < len(toks); i++ {
+		if toks[i].IsName() && toks[i].Value == db && toks[i+1].Is(".") {
+			return true
+		}
+	}
+
+	return false
 }

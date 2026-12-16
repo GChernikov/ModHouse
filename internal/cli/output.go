@@ -300,8 +300,11 @@ func printPortable(w io.Writer, p *engine.PortableDump) {
 		fprintf(w, "  %s %s (%s)\n", strings.ReplaceAll(dep.Kind, "_", " "), dep.Name, dep.Object)
 	}
 	for _, u := range p.Unclassified {
-		fprintf(w, "check by hand: %s (engine %s): it may name the environment where the dump does not look\n",
-			u.Object, u.Engine)
+		why := u.Reason
+		if why == "" {
+			why = "it may name the environment where the dump does not look"
+		}
+		fprintf(w, "check by hand: %s (engine %s): %s\n", u.Object, u.Engine, why)
 	}
 	for _, d := range p.Dropped {
 		fprintf(w, "dropped: ${%s} of the previous file of %s stands at no place now\n", d.Name, d.Object)

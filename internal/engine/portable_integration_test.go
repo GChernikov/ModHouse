@@ -226,3 +226,101 @@ func TestLockErrorHidesValues(t *testing.T) {
 		t.Errorf("the error shows the value: %v", err)
 	}
 }
+
+// TestPortableTargets (docs/spec/CLI.md, "Portable dump"): one dump of A installed into
+// B by schema install and into C by schema render and a client is the same schema in
+// both, and resolves in its own database: the view and the dictionary read the rows of
+// B, the materialized view writes to the table of B, the refreshable view reads and
+// writes there, and no DDL of B names A but where it is meant: a source of another
+// server called like A (listed to check by hand) and data equal to the name of A. Kafka
+// gets the broker, topic and group of the target.
+func TestPortableTargets(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	nameA := dbName(t, a)
+	for _, s := range []string{
+		"CREATE TABLE orders @on (id UInt64, amount UInt64) ENGINE = @replicated(orders) ORDER BY id",
+		"CREATE TABLE paid @on (id UInt64, amount UInt64) ENGINE = @replicated(paid) ORDER BY id",
+		"CREATE TABLE totals @on (n UInt64) ENGINE = @replicated(totals) ORDER BY n",
+		"CREATE MATERIALIZED VIEW paid_mv @on TO paid AS SELECT id, amount FROM orders",
+		"CREATE MATERIALIZED VIEW totals_rmv @on REFRESH EVERY 1 HOUR TO totals AS SELECT count() AS n FROM orders",
+		"CREATE DICTIONARY amounts @on (id UInt64, amount UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
+			"PASSWORD 'modhouse' DB '" + nameA + "' TABLE 'orders')) LIFETIME(0) LAYOUT(FLAT())",
+		// another server, under the name of A: not this database
+		"CREATE DICTIONARY far @on (id UInt64, amount UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'far.invalid' " +
+			"PORT 9000 DB '" + nameA + "' TABLE 'orders')) LIFETIME(0) LAYOUT(FLAT())",
+		"CREATE VIEW labeled @on AS SELECT id, '" + nameA + "' AS label, '" + nameA + ".orders' AS src, " +
+			"dictGet('" + nameA + ".amounts', 'amount', id) AS amount FROM orders",
+		"CREATE TABLE queue @on (s String) ENGINE = Kafka('kafka-a:9092', 'a_orders', 'a_group', 'JSONEachRow')",
+	} {
+		execOK(t, a, env.SQL(s))
+	}
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	d, err := testEngine(t, env, a, fsys).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := d.Portable.Unclassified; len(u) != 1 || u[0].Object != "far" || !strings.Contains(u[0].Reason, nameA) {
+		t.Errorf("to check by hand: %+v", u)
+	}
+	module := withDump(fsys, d)
+	for _, f := range d.Files {
+		if strings.Contains(string(f.Content), "'modhouse'") {
+			t.Errorf("%s holds the password", f.Path)
+		}
+	}
+	varsOf := func(db *sql.DB) engine.Option {
+		vars := engine.Vars{"CH_DB": dbName(t, db), "CH_PASSWORD": "modhouse"}
+		for _, v := range d.Portable.Variables {
+			vars[v.Name] = v.Value
+		}
+		vars["m.amounts.source.password"] = "modhouse"
+		vars["m.queue.engine.0"], vars["m.queue.engine.1"], vars["m.queue.engine.2"] = "kafka-b:9092", "b_orders", "b_group"
+
+		return engine.WithVars(vars)
+	}
+	b, c := chtest.Database(t, env), chtest.Database(t, env)
+	if _, err := testEngine(t, env, b, module, varsOf(b)).InstallSchema(ctx); err != nil {
+		t.Fatalf("schema install: %v", explain(err))
+	}
+	rendered, err := testEngine(t, env, c, module, varsOf(c)).Render(ctx)
+	if err != nil {
+		t.Fatalf("schema render: %v", explain(err))
+	}
+	if err := runRendered(t, env, rendered.SQL); err != nil {
+		t.Fatal(err)
+	}
+	diffOK(t, b, c)
+
+	for _, q := range []string{
+		"INSERT INTO orders VALUES (2, 20)", "SYSTEM RELOAD DICTIONARY amounts", "SYSTEM REFRESH VIEW totals_rmv",
+		"SYSTEM WAIT VIEW totals_rmv",
+	} {
+		execOK(t, b, q)
+	}
+	execOK(t, a, "INSERT INTO orders VALUES (1, 10)")
+	want(t, "the view of B", chtest.Strings(t, b,
+		"SELECT concat(toString(id), ' ', label, ' ', src, ' ', toString(amount)) FROM labeled"),
+		[]string{"2 " + nameA + " " + nameA + ".orders 20"})
+	want(t, "the materialized view of B", chtest.Strings(t, b, "SELECT toString(id) FROM paid"), []string{"2"})
+	want(t, "the refreshable view of B", chtest.Strings(t, b, "SELECT toString(n) FROM totals"), []string{"1"})
+	want(t, "the materialized view of A", chtest.Strings(t, a, "SELECT toString(id) FROM paid"), []string{"1"})
+	for _, row := range chtest.Strings(t, b, "SELECT concat(name, ': ', create_table_query) FROM system.tables "+
+		"WHERE database = currentDatabase() AND name NOT IN ('far', 'labeled')") {
+		if strings.Contains(row, nameA) {
+			t.Errorf("an object of B names A: %s", row)
+		}
+	}
+	// The port of a source is a variable that keeps its type: a number.
+	if far := chtest.Strings(t, b, "SELECT create_table_query FROM system.tables WHERE database = currentDatabase() "+
+		"AND name = 'far'"); len(far) != 1 || !strings.Contains(far[0], "PORT 9000 ") {
+		t.Errorf("the source of far in B: %q", far)
+	}
+	queue := chtest.Strings(t, b, "SELECT engine_full FROM system.tables WHERE database = currentDatabase() AND "+
+		"name = 'queue'")
+	if len(queue) != 1 || !strings.Contains(queue[0], "'kafka-b:9092', 'b_orders', 'b_group'") {
+		t.Errorf("the Kafka table of B: %q", queue)
+	}
+}

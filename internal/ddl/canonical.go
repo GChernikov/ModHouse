@@ -284,7 +284,7 @@ const (
 //
 // The bool reports a name written in backquotes, which formatQuery may print unquoted.
 func Normalise(ddl, db string, objects map[string]bool) (string, bool) {
-	quoted := false
+	quoted, local := false, localSource(ddl)
 	toks := sqlfile.LexCode(ddl)
 	edits := implicitIndexes(toks)
 	for i := 0; i < len(toks); i++ {
@@ -297,9 +297,11 @@ func Normalise(ddl, db string, objects map[string]bool) (string, bool) {
 			edits = append(edits, edit{t.Off, t.End, sqlfile.QuoteName(strings.TrimPrefix(t.Value, db+"."))})
 			quoted = true
 		case quotedString:
-			if s := normaliseString(toks, i, db, objects); s != t.Text {
+			if s := normaliseString(toks, i, db, objects, local); s != t.Text {
 				edits = append(edits, edit{t.Off, t.End, s})
 			}
+		case remoteCall:
+			i = sqlfile.ClosingParen(toks, i+1)
 		case definerClause:
 			e, n := definer(toks, i)
 			edits = append(edits, e)
@@ -330,6 +332,7 @@ const (
 	definerClause              // DEFINER = user SQL SECURITY DEFINER (definer)
 	replicatedEngine           // Replicated*MergeTree(
 	dbArgEngine                // an engine or table function with a database argument (dbArgEngines)
+	remoteCall                 // remote(…): names of another server, left as they are
 )
 
 // constructAt recognizes the construct at toks[i] of DDL read from database db with
@@ -353,6 +356,8 @@ func constructAt(toks []sqlfile.Token, i int, db string, objects map[string]bool
 		return replicatedEngine
 	case call && isDBArgEngine(t.Text):
 		return dbArgEngine
+	case call && remoteFunctions[t.Text]:
+		return remoteCall
 	}
 
 	return plain
@@ -419,8 +424,12 @@ func implicitIndexes(toks []sqlfile.Token) []edit {
 // function is evaluated at CREATE).
 var dbArgEngines = map[string]int{
 	"Distributed": 1, "Buffer": 0, "Merge": 0,
-	"merge": 0, "remote": 1, "remoteSecure": 1, "cluster": 1, "clusterAllReplicas": 1,
+	"merge": 0, "cluster": 1, "clusterAllReplicas": 1,
 }
+
+// remoteFunctions read another server: their database and qualified names are of that
+// server, whatever they are called.
+var remoteFunctions = map[string]bool{"remote": true, "remoteSecure": true}
 
 func isDBArgEngine(name string) bool {
 	_, ok := dbArgEngines[name]
@@ -501,8 +510,9 @@ func isQuotedCall(toks []sqlfile.Token, i int, db string, objects map[string]boo
 		toks[i+1].Is("(") && toks[i+1].Off == t.End
 }
 
-// normaliseString returns the normalised text of the string literal toks[i].
-func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]bool) string {
+// normaliseString returns the normalised text of the string literal toks[i]; local, the
+// dictionary source of the DDL reads this server (localSource).
+func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]bool, local bool) string {
 	t := toks[i]
 	v := sqlfile.Unquote(t.Text)
 	var prev sqlfile.Token
@@ -510,14 +520,16 @@ func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]
 		prev = toks[i-1]
 	}
 	switch {
+	case (prev.Is("QUERY") || prev.Is("INVALIDATE_QUERY")) && !local:
+		return sqlfile.QuoteString(collapse(v, "", objects))
 	case prev.Is("QUERY") || prev.Is("INVALIDATE_QUERY"):
 		return sqlfile.QuoteString(collapse(v, db, objects))
 	case prev.Is("PASSWORD"):
 		return PasswordPlaceholder
-	case prev.Is("DB") && v == db:
+	case prev.Is("DB") && v == db && local:
 		return DBPlaceholder
 	}
-	if name, ok := strings.CutPrefix(v, db+"."); ok && db != "" && objects[name] {
+	if name, ok := strings.CutPrefix(v, db+"."); ok && db != "" && objects[name] && objectArg(toks, i) {
 		return sqlfile.QuoteString(name)
 	}
 
@@ -525,9 +537,9 @@ func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]
 }
 
 // collapse normalises the SQL of a dictionary query: qualifications with db of objects
-// removed (and inside its string literals), a literal equal to db → '<db>' (the query
-// runs on this server: such a literal names the database), comments dropped, every run
-// of whitespace between tokens turned into one space.
+// removed (and inside its string literals), a literal equal to db compared with a column
+// database → '<db>' (databaseLiteral), comments dropped, every run of whitespace between
+// tokens turned into one space. db is "" for a query of another server.
 func collapse(query, db string, objects map[string]bool) string {
 	toks := sqlfile.Lex(query)
 	var (
@@ -556,8 +568,8 @@ func collapse(query, db string, objects map[string]bool) string {
 		}
 		text := t.Text
 		if t.IsQuoted() {
-			text = normaliseString(toks, i, db, objects)
-			if db != "" && sqlfile.Unquote(t.Text) == db {
+			text = normaliseString(toks, i, db, objects, true)
+			if db != "" && sqlfile.Unquote(t.Text) == db && databaseLiteral(toks, i) {
 				text = DBPlaceholder // WHERE database = 'db' (system.parts of INVALIDATE_QUERY)
 			}
 		}
@@ -595,4 +607,23 @@ func keeperArgs(toks []sqlfile.Token, open int) []edit {
 	return []edit{
 		{toks[path].Off, toks[path].End, PathPlaceholder}, {toks[replica].Off, toks[replica].End, ReplicaPlaceholder},
 	}
+}
+
+// databaseLiteral reports whether the string literal toks[i] of a query is compared with
+// a column database (WHERE database = 'db' of system tables): the one literal of a query
+// known to name a database; any other equal to it is data.
+func databaseLiteral(toks []sqlfile.Token, i int) bool {
+	return i >= 2 && toks[i-1].Is("=") && toks[i-2].IsName() && strings.EqualFold(toks[i-2].Value, "database")
+}
+
+// objectArg reports whether the string literal toks[i] is the first argument of a
+// function that takes the name of a dictionary or a Join table ('db.name': dictGet,
+// dictHas, joinGet, …); another literal 'db.name' is data.
+func objectArg(toks []sqlfile.Token, i int) bool {
+	if i < 2 || !toks[i-1].Is("(") || toks[i-2].Kind != sqlfile.Word {
+		return false
+	}
+	f := toks[i-2].Text
+
+	return strings.HasPrefix(f, "dict") || strings.HasPrefix(f, "joinGet")
 }
