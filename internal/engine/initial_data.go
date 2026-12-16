@@ -12,6 +12,7 @@ import (
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
+	"github.com/gchernikov/modhouse/internal/server"
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
@@ -32,31 +33,40 @@ func initialDataInvalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", errInitialData, fmt.Sprintf(format, args...))
 }
 
-func (e *Engine) checkDataDump(ctx context.Context, ro runOptions) error {
+func (e *Engine) checkDataDump(ctx context.Context, ro runOptions) (dataCluster, error) {
 	if len(e.opts.dump.InitialData) == 0 {
-		return nil
+		return dataCluster{}, nil
 	}
 	if len(ro.objects) > 0 {
-		return refuseDump("dump.initial_data needs a full module dump (without --objects)")
-	}
-	if e.opts.topology.IsCluster() {
-		return refuseDump("dump.initial_data supports single-server topology only")
+		return dataCluster{}, refuseDump("dump.initial_data needs a full module dump (without --objects)")
 	}
 	if e.db == nil {
-		return ErrNoDatabase
+		return dataCluster{}, ErrNoDatabase
 	}
-	var dbEngine string
-	if err := e.db.QueryRowContext(ctx, "SELECT engine FROM system.databases "+
-		"WHERE name = currentDatabase() SETTINGS "+initialDataReadSettings).Scan(&dbEngine); err != nil {
-		return fmt.Errorf("initial_data: read source database engine: %w", err)
+	if !e.opts.topology.IsCluster() {
+		var dbEngine string
+		if err := e.db.QueryRowContext(ctx, "SELECT engine FROM system.databases "+
+			"WHERE name = currentDatabase() SETTINGS "+initialDataReadSettings).Scan(&dbEngine); err != nil {
+			return dataCluster{}, fmt.Errorf("initial_data: read source database engine: %w", err)
+		}
+		if dbEngine == "Replicated" {
+			return dataCluster{}, refuseDump("dump.initial_data: set replicated topology for Replicated databases")
+		}
+		return dataCluster{}, nil
 	}
-	if dbEngine == "Replicated" {
-		return refuseDump("dump.initial_data supports single-server topology only, not Replicated databases")
+	srv, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
+	if err != nil {
+		return dataCluster{}, err
 	}
-	return nil
+	if (srv.DatabaseEngine == "Replicated") != e.opts.topology.Replicated {
+		return dataCluster{}, refuseDump("dump.initial_data: set replicated topology for Replicated databases only")
+	}
+	return resolveDataCluster(ctx, e.db, srv)
 }
 
-func (e *Engine) captureInitialData(ctx context.Context, p *Project, m *Module, f *dumpFacts, d *Dump) error {
+func (e *Engine) captureInitialData(ctx context.Context, p *Project, m *Module,
+	f *dumpFacts, d *Dump, cluster dataCluster,
+) error {
 	names := e.opts.dump.InitialData
 	if len(names) == 0 {
 		return nil
@@ -77,12 +87,17 @@ func (e *Engine) captureInitialData(ctx context.Context, p *Project, m *Module, 
 			}
 			return refuseDump("dump.initial_data: table %q is not in the dump", name)
 		}
-		if err := checkDataObject(f, o); err != nil {
+		if err := checkDataObject(f, o, cluster); err != nil {
 			return err
 		}
 		data, err := e.readInitialData(ctx, name)
 		if err != nil {
 			return err
+		}
+		if cluster.name != "" {
+			if err := cluster.prove(ctx, e.db, name, data); err != nil {
+				return err
+			}
 		}
 		d.InitialData = append(d.InitialData, DumpFile{
 			Path: name + initialDataExt, Object: name, Kind: "data", Content: []byte(data),
@@ -107,10 +122,10 @@ func dataOutsideModule(p *Project, m *Module, owner, name string) bool {
 
 // Scope: a small independent journal, not a backup. Inserting into a source of an MV
 // would change other tables, and a dependent dictionary could read before insertion.
-func checkDataObject(f *dumpFacts, o *ddl.Object) error {
-	if o.Engine != "MergeTree" || f.classes[o.Name].Class != ddl.Passive || hasTTL(o.Create) ||
+func checkDataObject(f *dumpFacts, o *ddl.Object, cluster dataCluster) error {
+	if o.Engine != cluster.engine() || f.classes[o.Name].Class != ddl.Passive || hasTTL(o.Create) ||
 		len(o.Refs)+len(o.External)+len(o.Missing) != 0 {
-		return refuseDump("dump.initial_data: %q must be an independent MergeTree table without TTL", o.Name)
+		return refuseDump("dump.initial_data: %q must be an independent %s table without TTL", o.Name, cluster.engine())
 	}
 	for _, other := range f.graph.Objects {
 		if slices.Contains(other.RefNames(), o.Name) {
@@ -198,10 +213,15 @@ func (e *Engine) readInitialData(ctx context.Context, name string) (string, erro
 	return sql, nil
 }
 
-func (r *run) planInitialData(plan *Plan) error {
+func (r *run) planInitialData(ctx context.Context, plan *Plan) error {
 	names := r.e.opts.dump.InitialData
-	if len(names) > 0 && r.e.opts.topology.IsCluster() {
-		return initialDataInvalid("only single-server topology is supported")
+	var cluster dataCluster
+	if len(names) > 0 {
+		var err error
+		cluster, err = resolveDataCluster(ctx, r.e.db, r.srv)
+		if err != nil {
+			return err
+		}
 	}
 	if err := r.checkDataArtifacts(names); err != nil {
 		return err
@@ -214,7 +234,7 @@ func (r *run) planInitialData(plan *Plan) error {
 		if !slices.Contains(r.order, o.module) {
 			continue
 		}
-		if err := r.planDataFile(plan, o); err != nil {
+		if err := r.planDataFile(plan, o, cluster); err != nil {
 			return err
 		}
 	}
@@ -248,13 +268,14 @@ func (r *run) checkDataArtifacts(names []string) error {
 	return nil
 }
 
-func (r *run) planDataFile(plan *Plan, o *object) error {
+func (r *run) planDataFile(plan *Plan, o *object, cluster dataCluster) error {
 	name := o.name
 	c, text, _ := r.e.firstCreate(o.file)
 	_, storage := sqlfile.Source(c, text)
-	if storage != "MergeTree" || o.class.Class != ddl.Passive || o.skipped != "" ||
+	if storage != cluster.engine() || o.class.Class != ddl.Passive || o.skipped != "" ||
 		len(o.after) != 0 || hasTTL(text) || len(r.p.Module(o.module).Migrations) != 0 {
-		return initialDataInvalid("%s must be an independent MergeTree table without TTL or ModHouse migrations", name)
+		return initialDataInvalid("%s must be an independent %s table without TTL or ModHouse migrations",
+			name, cluster.engine())
 	}
 	for _, other := range r.objects().byName {
 		if slices.Contains(other.after, name) {
@@ -269,10 +290,14 @@ func (r *run) planDataFile(plan *Plan, o *object) error {
 	if err := validateDataSQL(name, string(data)); err != nil {
 		return err
 	}
+	sql := string(data)
+	if cluster.name != "" {
+		sql = cluster.installSQL(name, sql)
+	}
 	// No variable substitution. Do not show row values in the normal runner debug log.
 	plan.initialData = append(plan.initialData, &FilePlan{
 		Module: o.module, Object: name,
-		Path: p, SQL: string(data), Class: "initial_data",
+		Path: p, SQL: sql, Class: "initial_data",
 	})
 	return nil
 }
@@ -368,6 +393,10 @@ func (e *Engine) noNativeInitialData() error {
 // verifyInitialData checks the complete restored rows, including empty snapshots,
 // before any streaming initiator starts. It does not compare application data.
 func (r *run) verifyInitialData(ctx context.Context, files []*FilePlan) error {
+	// Clustered files already contain their all-replica proofs, in both install and render.
+	if r.e.opts.topology.IsCluster() {
+		return nil
+	}
 	for _, f := range files {
 		got, err := r.e.readInitialData(ctx, f.Object)
 		if err != nil {

@@ -61,7 +61,8 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 		return nil, err
 	}
 	ro := newRunOptions(opts)
-	if err := e.checkDataDump(ctx, ro); err != nil {
+	dataCluster, err := e.checkDataDump(ctx, ro)
+	if err != nil {
 		return nil, err
 	}
 	if ro.previous != nil {
@@ -114,7 +115,7 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	if err != nil {
 		return nil, err
 	}
-	if err := e.finishLiveDump(ctx, p, m, f, d); err != nil {
+	if err := e.finishLiveDump(ctx, p, m, f, d, dataCluster); err != nil {
 		return nil, err
 	}
 
@@ -122,11 +123,13 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 }
 
 // finishLiveDump performs the remaining refusals before the dump can write files.
-func (e *Engine) finishLiveDump(ctx context.Context, p *Project, m *Module, f *dumpFacts, d *Dump) error {
+func (e *Engine) finishLiveDump(ctx context.Context, p *Project, m *Module,
+	f *dumpFacts, d *Dump, cluster dataCluster,
+) error {
 	if err := checkExcludedRefs(d, e.opts.dump.Exclude); err != nil {
 		return err
 	}
-	if err := e.captureInitialData(ctx, p, m, f, d); err != nil {
+	if err := e.captureInitialData(ctx, p, m, f, d, cluster); err != nil {
 		return err
 	}
 	d.Portable.keeper.observeOthers(p, f.graph, d.Lock.Objects)
@@ -341,10 +344,19 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 	return nil
 }
 
+// In a Replicated database the server reports the default Keeper arguments even
+// when the user did not write them. The database normally refuses explicit arguments.
+func (e *Engine) dumpReplicatedArgs() string {
+	if e.opts.topology.Replicated && e.opts.dump.ReplicatedArgs == "" {
+		return ddl.OmitReplicatedArgs
+	}
+	return e.opts.dump.ReplicatedArgs
+}
+
 // serverReplicaDefaults are default_replica_path and default_replica_name of the
 // connected server (one host), read only for dump.replicated_args "omit".
 func (e *Engine) serverReplicaDefaults(ctx context.Context) (server.ReplicaDefault, error) {
-	if e.opts.dump.ReplicatedArgs != ddl.OmitReplicatedArgs {
+	if e.dumpReplicatedArgs() != ddl.OmitReplicatedArgs {
 		return server.ReplicaDefault{}, nil
 	}
 	hosts, err := server.ReplicaDefaults(ctx, e.db, "")
@@ -379,7 +391,7 @@ func (e *Engine) serverFile(ctx context.Context, facts *dumpFacts,
 	dc := e.opts.dump
 	return ddl.Transform(formatted, ddl.TransformOptions{
 		DB: facts.k.DB, Objects: facts.k.Objects, Name: name, OnCluster: cluster,
-		ReplicatedArgs: dc.ReplicatedArgs, DatabaseVar: dc.DatabaseVar,
+		ReplicatedArgs: e.dumpReplicatedArgs(), DatabaseVar: dc.DatabaseVar,
 		DefaultReplicaPath: facts.defaults.Path, DefaultReplicaName: facts.defaults.Name,
 		Defined: defined(origin),
 	}), nil

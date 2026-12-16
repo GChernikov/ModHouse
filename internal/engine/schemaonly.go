@@ -188,7 +188,7 @@ func (e *Engine) planSchema(ctx context.Context, opts []RunOption) (*run, *Plan,
 		return nil, nil, err
 	}
 
-	if err := r.planInitialData(plan); err != nil {
+	if err := r.planInitialData(ctx, plan); err != nil {
 		return nil, nil, err
 	}
 

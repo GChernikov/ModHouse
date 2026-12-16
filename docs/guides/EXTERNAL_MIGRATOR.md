@@ -25,8 +25,12 @@ dump:
 The journal's DDL is a normal schema object. Its rows, including every version,
 timestamp and checksum the external migrator stores, are written to
 `initial_data/goose_db_version.sql`. ModHouse has no knowledge of the journal schema.
-This is an opt-in snapshot for small independent MergeTree tables on a single server,
-not a data backup (see [Configuration](../spec/CONFIG.md)).
+This is an opt-in snapshot for small independent MergeTree tables on a single server
+or ReplicatedMergeTree tables in a one-shard cluster, not a data backup
+(see [Configuration](../spec/CONFIG.md)). All journal replicas must be reachable and
+identical at dump time; install and render restore the journal once with a full
+replica quorum and verify its contents before starting streaming objects. Multi-shard
+journals and independent per-node histories are not supported.
 Do not put sensitive data in the allowlist. For an unsupported journal or topology,
 use the external migrator's normal bootstrap instead. `dump.exclude` still excludes
 objects entirely; it must not overlap the initial-data list.

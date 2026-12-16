@@ -730,10 +730,13 @@ contains one generated INSERT with explicit columns and literal Values serialize
 ClickHouse, or an explicit empty snapshot. Every row, including duplicates, is captured
 in deterministic order. No variable substitution is performed on row values.
 A full dump removes outdated SQL artifacts even when the allowlist becomes empty.
-Only exact names of independent plain MergeTree tables without TTL or generated
-columns (DEFAULT is supported), at most 10,000 rows and 1 MiB of SQL per table, are
-supported initially, on single-server topology (not Replicated databases). Install
-and render also reject artifacts beyond these size and row limits. Partial dumps and
+Only exact names of independent MergeTree tables (single server) or ReplicatedMergeTree
+tables (one shard and one complete replication group, in cluster or replicated
+topology) without TTL or generated columns (DEFAULT is supported) are supported,
+at most 10,000 rows and 1 MiB of SQL per table. A clustered dump checks all replicas
+against the same snapshot, including duplicate rows and empty tables; unavailable or
+divergent replicas and multi-shard topologies are refused. Install and render also
+reject artifacts beyond these size and row limits. Partial dumps and
 overlap with `dump.exclude` are refused. The live database must remain quiescent;
 exporting rows requires SELECT on each selected table with full row and column visibility.
 Journal reads fail on read, timeout or result overflow instead of accepting partial
@@ -807,7 +810,9 @@ kind).
     - otherwise by `dump.replicated_args`: `omit` leaves out the arguments equal to the
       server's `default_replica_path` / `default_replica_name` (`{database}` and
       `{table}` in them expanded), a template replaces them;
-    - when unset or not equal, they are kept as reported, with the database name in the
+    - when unset in replicated topology, use `omit`: the database normally refuses
+      explicit Keeper arguments, though SHOW CREATE reports its defaults;
+    - otherwise when unset or not equal, they are kept as reported, with the database name in the
       path turned back into `{database}`: ClickHouse keeps macros such as `{uuid}`,
       `{shard}`, `{replica}` but expands `{database}`.
 
@@ -944,11 +949,16 @@ modhouse schema install --module shop
 3. The database must have no object (also a detached one, an `.inner` table, a state
    table) on any replica of the cluster, and exist on each: else `target_not_empty`,
    nothing changed.
-4. The files run as `install` runs them (`install.parallel`). On single-server topology,
-   load and verify the configured initial-data rows after the module bodies, before the
-   initiator tail. Missing or stale artifacts refuse before changes; a failed insert or
-   row verification leaves the database incomplete. SELECT and INSERT on the tables
-   are required. Native install, adopt and schema refresh refuse initial_data.
+4. The files run as `install` runs them (`install.parallel`). Load and verify the
+   configured initial-data rows after the module bodies, before the initiator tail.
+   For a replicated journal, prove the complete replication group is present and empty,
+   insert once with a quorum of every replica, and verify the snapshot on all replicas.
+   Render includes the same SQL guards and insert. Unavailable replicas are errors even
+   in replicated topology; no additional journal configuration is needed. Missing or
+   stale artifacts refuse before changes; a failed insert or row verification leaves the
+   database incomplete. SELECT and INSERT on the tables are required; for clustered
+   journals also SELECT on system.replicas and REMOTE. Native install, adopt and schema
+   refresh refuse initial_data.
 5. The proof: every object where it should be ([`verify`](#verify)), equal to
    `schema.lock` (canonical DDL), and no other object. Only then the outcome is
    `installed`.
@@ -987,13 +997,16 @@ clickhouse-client --multiquery < /secure/shop.sql
   statement of `install` (`distributed_ddl_output_mode` on a cluster, the settings of
   `topology.settings`); then the statements of each schema file, under a comment with its
   path. The client runs them in one session, in this order, stops at the first error,
-  on an empty database that nothing else uses: the checks of `schema install` (empty
-  database, proof) are the caller's.
+  on an empty database that nothing else uses: the whole-schema checks of
+  `schema install` (empty database, proof) are the caller's.
 - The file holds the values of the variables, secrets too: it is never printed, written
   all at once (an error leaves the previous file), and refused inside `schema/`,
   `migrations/`, `tests/` or `initial_data/` of a module. Do not commit it, delete it after use.
-- The same input gives the same bytes. No ModHouse state table or journal. Configured initial-data INSERTs are included
-  before initiators, with literal values unchanged. Render does not verify restored rows.
+- The same input gives the same bytes. No ModHouse state table or journal. Configured
+  initial-data INSERTs are included before initiators, with literal values unchanged.
+  For a single server, verification of restored rows is the caller's. For a replicated
+  journal, the SQL itself checks the group, inserts with full quorum and verifies the
+  snapshot on every replica before initiators are created.
 
 JSON: `file`, `database`, `modules`, `objects`, `statements`, `settings` (their names).
 

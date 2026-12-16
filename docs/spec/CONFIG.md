@@ -162,7 +162,8 @@ dump:
                            # "omit" leaves out those equal to default_replica_path /
                            # default_replica_name; a template replaces them, e.g.
                            # "'/clickhouse/tables/{uuid}/{shard}', '{replica}'";
-                           # default: as reported, database name in the path → {database}
+                           # default: omit in replicated topology; otherwise as reported,
+                           # database name in the path → {database}
   exclude: [string]      # optional; names or path.Match patterns of objects of another
                          # tool (the journal of an external migrator, goose_db_version):
                          # schema dump does not write them, diff does not compare them on
@@ -172,9 +173,10 @@ dump:
                          # is refused (dump_refused).
 
   initial_data: [string] # optional; exact names of small independent MergeTree tables
+                         # (single) or ReplicatedMergeTree tables (one shard, all replicas);
                          # capture rows in initial_data/ alongside normal schema DDL;
-                         # single-server external-migrator workflow only (not Replicated databases);
-                         # no overlap with exclude, no wildcards or partial dumps.
+                         # external-migrator workflow only; no overlap with exclude,
+                         # no wildcards or partial dumps.
 
 graph:                   # the object graph of schema refresh (DESIGN.md, "Order")
   passive_engines: [string]    # added to the default list: engines (path.Match patterns)

@@ -119,8 +119,8 @@ type AdoptConfig struct {
 type DumpConfig struct {
 	// ReplicatedArgs replaces the path and replica arguments of replicated engines,
 	// e.g. "'/clickhouse/{cluster}/{shard}/{database}/{table}-{uuid}', '{replica}'".
-	// Empty keeps them as ClickHouse reports them, with the database name in the path
-	// replaced by {database}.
+	// Empty omits server defaults in replicated topology; otherwise keeps them as
+	// ClickHouse reports them, with the database name in the path replaced by {database}.
 	ReplicatedArgs string
 	// DatabaseVar is the variable that replaces the database name inside string
 	// literals: dictionary DB '...' and qualified names in dictionary queries, e.g.
