@@ -16,10 +16,13 @@ import (
 )
 
 const (
-	initialDataExt    = ".sql"
-	initialDataRows   = 10_000
-	initialDataBytes  = 1 << 20
-	initialDataEmpty  = "-- No rows.\n"
+	initialDataExt   = ".sql"
+	initialDataRows  = 10_000
+	initialDataBytes = 1 << 20
+	initialDataEmpty = "-- No rows.\n"
+	// Never accept a partial result caused by a server/user profile's overflow policy.
+	initialDataReadSettings = "read_overflow_mode = 'throw', timeout_overflow_mode = 'throw', " +
+		"result_overflow_mode = 'throw'"
 	initialDataValues = " SETTINGS async_insert = 0, input_format_values_interpret_expressions = 0 VALUES\n"
 )
 
@@ -29,7 +32,7 @@ func initialDataInvalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", errInitialData, fmt.Sprintf(format, args...))
 }
 
-func (e *Engine) checkDataDump(ro runOptions) error {
+func (e *Engine) checkDataDump(ctx context.Context, ro runOptions) error {
 	if len(e.opts.dump.InitialData) == 0 {
 		return nil
 	}
@@ -38,6 +41,17 @@ func (e *Engine) checkDataDump(ro runOptions) error {
 	}
 	if e.opts.topology.IsCluster() {
 		return refuseDump("dump.initial_data supports single-server topology only")
+	}
+	if e.db == nil {
+		return ErrNoDatabase
+	}
+	var dbEngine string
+	if err := e.db.QueryRowContext(ctx, "SELECT engine FROM system.databases "+
+		"WHERE name = currentDatabase() SETTINGS "+initialDataReadSettings).Scan(&dbEngine); err != nil {
+		return fmt.Errorf("initial_data: read source database engine: %w", err)
+	}
+	if dbEngine == "Replicated" {
+		return refuseDump("dump.initial_data supports single-server topology only, not Replicated databases")
 	}
 	return nil
 }
@@ -114,7 +128,7 @@ func hasTTL(text string) bool {
 // replaying a value recomputed at insertion would not be a snapshot of the table.
 func (e *Engine) dataColumns(ctx context.Context, name string) ([]string, error) {
 	rows, err := e.db.QueryContext(ctx, "SELECT name, default_kind FROM system.columns "+
-		"WHERE database = currentDatabase() AND table = ? ORDER BY position", name)
+		"WHERE database = currentDatabase() AND table = ? ORDER BY position SETTINGS "+initialDataReadSettings, name)
 	if err != nil {
 		return nil, fmt.Errorf("initial_data %s: read columns: %w", name, err)
 	}
@@ -148,7 +162,7 @@ func (e *Engine) readInitialData(ctx context.Context, name string) (string, erro
 		return "", err
 	}
 	query := fmt.Sprintf("SELECT formatRow('Values', %s) FROM %s LIMIT %d "+
-		"SETTINGS date_time_output_format = 'unix_timestamp', max_result_bytes = %d, result_overflow_mode = 'throw'",
+		"SETTINGS date_time_output_format = 'unix_timestamp', max_result_bytes = %d, "+initialDataReadSettings,
 		strings.Join(cols, ", "), sqlfile.QuoteName(name), initialDataRows+1, initialDataBytes*2)
 	rows, err := e.db.QueryContext(ctx, query)
 	if err != nil {
@@ -178,8 +192,8 @@ func (e *Engine) readInitialData(ctx context.Context, name string) (string, erro
 	slices.Sort(tuples)
 	sql := "INSERT INTO " + sqlfile.QuoteName(name) + " (" + strings.Join(cols, ", ") + ")" +
 		initialDataValues + strings.Join(tuples, ",\n") + ";\n"
-	if len(sql) > initialDataBytes {
-		return "", initialDataInvalid("%s: exceeds %d bytes", name, initialDataBytes)
+	if err := validateDataSQL(name, sql); err != nil {
+		return "", err
 	}
 	return sql, nil
 }
@@ -269,8 +283,11 @@ func validateDataSQL(name, text string) error {
 	if text == initialDataEmpty {
 		return nil
 	}
+	if len(text) > initialDataBytes {
+		return initialDataInvalid("%s: exceeds %d bytes", name, initialDataBytes)
+	}
 	header, values, found := strings.Cut(text, initialDataValues)
-	if len(text) > initialDataBytes || !found || !strings.HasPrefix(values, "(") ||
+	if !found || !strings.HasPrefix(values, "(") ||
 		!strings.HasSuffix(values, ");\n") || !validDataHeader(name, header) {
 		return initialDataInvalid("%s: expected generated VALUES insert (or empty snapshot)", name)
 	}
@@ -280,6 +297,33 @@ func validateDataSQL(name, text string) error {
 	}
 	if i, ok := sqlfile.ParseInsert(stmts[0]); !ok || i.Name != name || i.Database != "" {
 		return initialDataInvalid("%s: INSERT must target the configured table", name)
+	}
+	return validateDataRows(name, values)
+}
+
+// Count outer tuples, not lines or inner tuples. The server still validates the
+// actual literal values; reject an oversized or malformed artifact during planning.
+func validateDataRows(name, values string) error {
+	depth, rows := 0, 0
+	for _, tok := range sqlfile.LexCode(values) {
+		switch {
+		case tok.Is("("):
+			if depth == 0 {
+				rows++
+				if rows > initialDataRows {
+					return initialDataInvalid("%s: exceeds %d rows", name, initialDataRows)
+				}
+			}
+			depth++
+		case tok.Is(")"):
+			depth--
+			if depth < 0 {
+				return initialDataInvalid("%s: unbalanced VALUES tuples", name)
+			}
+		}
+	}
+	if depth != 0 {
+		return initialDataInvalid("%s: unbalanced VALUES tuples", name)
 	}
 	return nil
 }

@@ -732,10 +732,13 @@ in deterministic order. No variable substitution is performed on row values.
 A full dump removes outdated SQL artifacts even when the allowlist becomes empty.
 Only exact names of independent plain MergeTree tables without TTL or generated
 columns (DEFAULT is supported), at most 10,000 rows and 1 MiB of SQL per table, are
-supported initially, on single-server topology. Partial dumps and overlap with
-`dump.exclude` are refused. The live database must remain quiescent; exporting rows
-requires SELECT on each selected table. Commit the files together; never select sensitive
-rows. JSON adds optional `initial_data` (an array of file metadata, never row values).
+supported initially, on single-server topology (not Replicated databases). Install
+and render also reject artifacts beyond these size and row limits. Partial dumps and
+overlap with `dump.exclude` are refused. The live database must remain quiescent;
+exporting rows requires SELECT on each selected table with full row and column visibility.
+Journal reads fail on read, timeout or result overflow instead of accepting partial
+results. Commit the files together; never select sensitive rows. JSON adds optional
+`initial_data` (an array of file metadata, never row values).
 
 **The migration boundary.** `migration` of `schema.lock` is the last migration of
 ModHouse whose effect the dumped database has, as its journal (`modhouse_versions`)

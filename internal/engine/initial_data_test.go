@@ -47,3 +47,16 @@ func TestInitialDataSQL(t *testing.T) {
 		}
 	}
 }
+
+func TestInitialDataRowLimit(t *testing.T) {
+	header := "INSERT INTO `journal` (`a`)" + initialDataValues
+	// Many nested tuples or parentheses inside strings are still one row each.
+	maxRows := header + strings.Repeat("((1,'(')),", initialDataRows-1) + "((1,')'));\n"
+	if err := validateDataSQL("journal", maxRows); err != nil {
+		t.Fatal(err)
+	}
+	tooMany := header + strings.Repeat("(1),", initialDataRows) + "(1);\n"
+	if err := validateDataSQL("journal", tooMany); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("oversized artifact: %v", err)
+	}
+}

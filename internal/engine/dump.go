@@ -61,7 +61,7 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 		return nil, err
 	}
 	ro := newRunOptions(opts)
-	if err := e.checkDataDump(ro); err != nil {
+	if err := e.checkDataDump(ctx, ro); err != nil {
 		return nil, err
 	}
 	if ro.previous != nil {

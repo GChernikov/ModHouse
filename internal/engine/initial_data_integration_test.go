@@ -25,6 +25,12 @@ func TestInitialData(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "single-server") {
 			t.Fatalf("unsupported topology: %v", err)
 		}
+		if env.IsReplicated() {
+			_, err := testEngine(t, env, src, fsys, opt, engine.WithTopology(engine.Topology{})).Dump(t.Context(), "m")
+			if err == nil || !strings.Contains(err.Error(), "Replicated databases") {
+				t.Fatalf("misconfigured Replicated source: %v", err)
+			}
+		}
 		return
 	}
 	ctx := t.Context()

@@ -12,7 +12,9 @@ merge requests, including one that changes only data.
 
 One commit holds `schema/`, `schema.lock` and `initial_data/` of the modules, all dumped
 from the same database at the same migration boundary. Keep the source quiescent
-(no concurrent DDL or writes to the selected tables) throughout the dump.
+(no concurrent DDL or writes to the selected tables) throughout the dump. Use an account that can
+see all journal rows and columns (no row policies that filter the journal). Read limits
+must permit the entire snapshot; journal reads force overflow errors instead of partial results.
 
 ```yaml
 dump:
