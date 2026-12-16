@@ -248,9 +248,10 @@ func TestPortableTargets(t *testing.T) {
 		"CREATE MATERIALIZED VIEW totals_rmv @on REFRESH EVERY 1 HOUR TO totals AS SELECT count() AS n FROM orders",
 		"CREATE DICTIONARY amounts @on (id UInt64, amount UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
 			"PASSWORD 'modhouse' DB '" + nameA + "' TABLE 'orders')) LIFETIME(0) LAYOUT(FLAT())",
-		// another server, under the name of A: not this database
-		"CREATE DICTIONARY far @on (id UInt64, amount UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'far.invalid' " +
-			"PORT 9000 DB '" + nameA + "' TABLE 'orders')) LIFETIME(0) LAYOUT(FLAT())",
+		// a source with a HOST, under the name of A: not proved to be this database (the
+		// host resolves: a server that loads dictionaries at CREATE resolves it then)
+		"CREATE DICTIONARY far @on (id UInt64, amount UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST '127.0.0.1' " +
+			"PORT 9000 USER 'default' PASSWORD 'modhouse' DB '" + nameA + "' TABLE 'orders')) LIFETIME(0) LAYOUT(FLAT())",
 		"CREATE VIEW labeled @on AS SELECT id, '" + nameA + "' AS label, '" + nameA + ".orders' AS src, " +
 			"dictGet('" + nameA + ".amounts', 'amount', id) AS amount FROM orders",
 		"CREATE TABLE queue @on (s String) ENGINE = Kafka('kafka-a:9092', 'a_orders', 'a_group', 'JSONEachRow')",
@@ -276,7 +277,7 @@ func TestPortableTargets(t *testing.T) {
 		for _, v := range d.Portable.Variables {
 			vars[v.Name] = v.Value
 		}
-		vars["m.amounts.source.password"] = "modhouse"
+		vars["m.amounts.source.password"], vars["m.far.source.password"] = "modhouse", "modhouse"
 		vars["m.queue.engine.0"], vars["m.queue.engine.1"], vars["m.queue.engine.2"] = "kafka-b:9092", "b_orders", "b_group"
 
 		return engine.WithVars(vars)
