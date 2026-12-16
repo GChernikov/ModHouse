@@ -2080,8 +2080,7 @@ what consumers need; both depend on the contract the consumer declares).
     `.`; a byte else is `-XX`), the topic and group of Kafka and the host, port and user
     of a dictionary source among them; a placeholder the previous files wrote at the
     same place is kept, so a dump of the same database writes the same bytes. Boundary
-    by the journal of ModHouse only; files staged and swapped (`.modhouse-dump`), an
-    interrupted swap refused until it is cleaned up.
+    by the journal of ModHouse only; every refusal before the first file is written.
   - **`schema install` and `schema render`** ✅: `schema/` of every module into an empty
     database, no state tables, no migrations, proved by verify, the lock and no other
     object; or rendered as one SQL file.

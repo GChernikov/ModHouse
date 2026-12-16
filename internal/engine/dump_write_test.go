@@ -44,7 +44,7 @@ func TestDumpWritePartialBoundary(t *testing.T) {
 		if got, _ := root.ReadFile(mhproject.LockFile); string(got) != tc.lock {
 			t.Errorf("%s: the lock became %s", name, got)
 		}
-		for _, p := range []string{"schema", mhproject.DumpDir} {
+		for _, p := range []string{"schema"} {
 			if _, err := root.Stat(p); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("%s: %s is there: %v", name, p, err)
 			}
@@ -53,8 +53,7 @@ func TestDumpWritePartialBoundary(t *testing.T) {
 }
 
 // TestDumpWriteReplaces: a full dump replaces the SQL files and keeps the others of the
-// schema directory and its hidden folders; nothing of the staging is left. A directory a
-// dump left (killed) refuses the next one, which deletes nothing.
+// schema directory and its hidden folders.
 func TestDumpWriteReplaces(t *testing.T) {
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
@@ -84,18 +83,9 @@ func TestDumpWriteReplaces(t *testing.T) {
 			t.Errorf("%s: %q %v", p, got, err)
 		}
 	}
-	for _, p := range []string{"schema/old.sql", mhproject.DumpDir} {
+	for _, p := range []string{"schema/old.sql"} {
 		if _, err := root.Stat(p); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s is there: %v", p, err)
 		}
-	}
-	if err := root.MkdirAll(mhproject.DumpOld, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.Write(root, "schema"); !errors.Is(err, engine.ErrDumpBusy) {
-		t.Errorf("a dump over a killed one: %v", err)
-	}
-	if _, err := root.Stat(mhproject.DumpOld); err != nil {
-		t.Errorf("the previous files of the killed dump: %v", err)
 	}
 }

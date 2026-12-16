@@ -114,7 +114,6 @@ modhouse verify
 ! modhouse schema dump --module shop --objects 'orders*' --out dump/schema
 code 2
 stderr 'the schema.lock a partial dump \(--objects\) merges into at 20260101000000'
-! exists dump/.modhouse-dump
 # schema dump writes the database as its variable and keeps the placeholders of the
 # files of the module: the password the server hides stays ${CH_PASSWORD}. A whole
 # dump also takes daily: reports has no schema/ that declares it. The boundary is what
@@ -126,7 +125,6 @@ grep 'DB ''\$\{CH_DB\}''' dump/schema/orders_dict.sql
 grep 'PASSWORD ''\$\{CH_PASSWORD\}''' dump/schema/orders_dict.sql
 grep '`\$\{CH_DB\}`.orders' dump/schema/orders_dict.sql
 grep '^migration: 20260601000000' dump/schema.lock
-! exists dump/.modhouse-dump
 # Run again into the same directory, the dump keeps what is there, byte for byte.
 cp dump/schema/orders_dict.sql orders_dict.before
 cp dump/schema.lock lock.before

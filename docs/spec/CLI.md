@@ -711,12 +711,9 @@ A full dump replaces the `.sql` files under the output directory and its subfold
 `--objects` the other files are kept and the objects are merged into the existing
 `schema.lock`, which must have the same migration boundary (below).
 
-The files are written all or none: first into `.modhouse-dump/` next to the output
-directory, then renamed into place, `schema.lock` last; on an error the previous files
-are back. A dump killed between the renames leaves the previous files in
-`.modhouse-dump/old/`, and every command refuses the module (`project_invalid`) until
-they are moved back or the new ones checked and the folder deleted; a dump that finds
-`.modhouse-dump/` refuses to start. Nothing else may write the module meanwhile.
+Every refusal (below) comes before the first file is written. The files are then
+written in place, `schema.lock` last; a dump that fails midway leaves them partly
+written: restore them from Git.
 
 The generated SQL stays inside the selected schema directory. The directory and its
 adjacent `schema.lock` must be ordinary paths rather than symbolic links.
