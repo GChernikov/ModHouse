@@ -63,8 +63,53 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	if err != nil {
 		return nil, err
 	}
+	m := p.Module(module)
+	if m == nil {
+		return nil, &UnknownModuleError{Name: module}
+	}
+	keep, err := dumpObjects(m, f.tables, f.owners, ro.objects)
+	if err != nil {
+		return nil, err
+	}
+	excluded := excludeObjects(keep, e.opts.dump.Exclude)
+	if len(excluded) > 0 && len(m.Migrations) > 0 {
+		return nil, unprovenBoundary(m, "dump.exclude leaves out "+strings.Join(excluded, ", ")+
+			", which one of them may have created")
+	}
+	boundary, err := e.dumpBoundary(ctx, m, len(ro.objects) > 0)
+	if err != nil {
+		return nil, err
+	}
+	d := newDump(m, f, len(ro.objects) > 0, boundary)
+	d.Excluded = excluded
+	if d.Portable, err = e.newPortable(ctx, p, module, f.k); err != nil {
+		return nil, err
+	}
+	err = e.dumpTables(ctx, m, f, keep, d, nil, func(o dumpedObject) (objectFile, error) {
+		dumped, err := e.serverFile(ctx, f, o.t.Name, o.src, o.cluster, nil)
+		if err != nil {
+			return objectFile{}, err
+		}
+		live := liveObject{dumped: dumped, entry: ddl.LockDDL(o.canonical), canonical: o.canonical}
+		content, entry, err := d.Portable.write(ctx, o.t, o.sf, live)
+		if err != nil {
+			return objectFile{}, fmt.Errorf("%s: %w", o.t.Name, err)
+		}
 
-	return e.dump(ctx, p, f, module, ro, nil)
+		return objectFile{content: content, entry: entry}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := checkExcludedRefs(d, e.opts.dump.Exclude); err != nil {
+		return nil, err
+	}
+	d.Portable.keeper.observeOthers(p, f.graph, d.Lock.Objects)
+	if err := d.Portable.refused(f.k.DB); err != nil {
+		return nil, err
+	}
+
+	return d, nil
 }
 
 // dumpFacts are what a dump reads of the database, once for all the modules of schema
@@ -145,67 +190,41 @@ func (e *Engine) dumpFacts(ctx context.Context, p *Project, g *ddl.Graph,
 	return f, nil
 }
 
-// dump is Dump of the project p with the facts f; with the history of schema refresh
-// (pv) the objects come from it.
-func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module string, ro runOptions,
-	pv *provenance,
-) (*Dump, error) {
-	m := p.Module(module)
-	if m == nil {
-		return nil, &UnknownModuleError{Name: module}
-	}
-	keep, err := dumpObjects(m, f.tables, f.owners, ro.objects)
-	if err != nil {
-		return nil, err
-	}
-	boundary := m.LastMigration() // the history of schema refresh has every migration
-	var excluded []string
-	if pv == nil {
-		if excluded = excludeObjects(keep, e.opts.dump.Exclude); len(excluded) > 0 && len(m.Migrations) > 0 {
-			return nil, unprovenBoundary(m, "dump.exclude leaves out "+strings.Join(excluded, ", ")+
-				", which one of them may have created")
-		}
-		if boundary, err = e.dumpBoundary(ctx, m, len(ro.objects) > 0); err != nil {
-			return nil, err
-		}
-	}
-	d := &Dump{
-		Module: module, Partial: len(ro.objects) > 0, Excluded: excluded,
+// newDump is an empty dump of module m at the migration boundary.
+func newDump(m *Module, f *dumpFacts, partial bool, boundary int64) *Dump {
+	return &Dump{
+		Module: m.Name, Partial: partial,
 		Lock: &SchemaLock{
 			Version: project.LockVersion, ServerVersion: f.version, Migration: boundary,
 			Objects: map[string]project.LockObject{},
 		},
 	}
-	if pv == nil {
-		if d.Portable, err = e.newPortable(ctx, p, module, f.k); err != nil {
-			return nil, err
-		}
-	}
-	if err := e.dumpTables(ctx, m, f, keep, d, pv); err != nil {
-		return nil, err
-	}
-	if pv == nil {
-		if err := checkExcludedRefs(d, e.opts.dump.Exclude); err != nil {
-			return nil, err
-		}
-		d.Portable.keeper.observeOthers(p, f.graph, d.Lock.Objects)
-		if err := d.Portable.refused(f.k.DB); err != nil {
-			return nil, err
-		}
-	}
+}
 
-	return d, nil
+// dumpedObject is what dumpTables knows of an object before its file is written: sf is
+// the module's file of it, nil for a new one.
+type dumpedObject struct {
+	t                       ddl.Table
+	sf                      *File
+	src, canonical, cluster string
+}
+
+// objectFile is the file of an object and its lock DDL; verbatim keeps the old entry,
+// skip leaves the object out (problems reported later).
+type objectFile struct {
+	content, entry string
+	verbatim, skip bool
+	old            project.LockObject
 }
 
 // dumpTables dumps the tables to keep of the current database into d: the files (at the
-// path of the module's file of the object) and the lock entries with their class and
-// references from the graph of f. With the history of schema refresh (pv) an unchanged
-// object keeps its file and entry verbatim and a changed one comes from its definition
-// (fromHistory).
+// path of the module's file of the object, file writes the content) and the lock
+// entries with their class and references from the graph of f. pv, the history of schema
+// refresh, moves a renamed object next to its old file.
 func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep map[string]bool, d *Dump,
-	pv *provenance,
+	pv *provenance, file func(dumpedObject) (objectFile, error),
 ) error {
-	k, g, facts := f.k, f.graph, f
+	g, facts := f.graph, f
 	files := schemaObjects(m)
 	for _, t := range f.tables {
 		if !keep[t.Name] {
@@ -237,43 +256,17 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 		}
 		lo.File = f.Path
 		cluster := e.dumpCluster(m, t.Name, f.Kind, t.Engine)
-		var (
-			old project.LockObject
-			ok  bool
-		)
-		if pv != nil {
-			old, ok = e.unchanged(ctx, k, pv, m, sf, t.Name, canonical)
-		}
+		out, err := file(dumpedObject{t: t, sf: sf, src: src, canonical: canonical, cluster: cluster})
 		switch {
-		case ok:
-			f.Content, f.Verbatim, lo.DDL = sf.Content, true, old.DDL
-			keepConfirmed(&lo, old)
-		case pv != nil:
-			content, entry, err := e.historyFile(ctx, pv, facts, m.Name, t.Name, src, canonical, cluster)
-			if err != nil {
-				return err
-			}
-			if content == "" {
-				continue // refresh reports the collected provenance problems before proof
-			}
-			f.Content, lo.DDL = []byte(content), entry
+		case err != nil:
+			return err
+		case out.skip:
+			continue
+		case out.verbatim:
+			f.Content, f.Verbatim, lo.DDL = sf.Content, true, out.old.DDL
+			keepConfirmed(&lo, out.old)
 		default:
-			dumped, err := e.serverFile(ctx, facts, t.Name, src, cluster, nil)
-			if err != nil {
-				return err
-			}
-			live := liveObject{dumped: dumped, entry: ddl.LockDDL(canonical), canonical: canonical}
-			content, entry, err := d.Portable.write(ctx, t, sf, live)
-			if err != nil {
-				return fmt.Errorf("%s: %w", t.Name, err)
-			}
-			f.Content, lo.DDL = []byte(content), entry
-		}
-		if pv != nil {
-			pv.checkFileBindings(m.Name, t.Name, sf, string(f.Content))
-			if !f.Verbatim {
-				pv.checkOutputBindings(m.Name, t.Name, string(f.Content), lo.DDL, canonical)
-			}
+			f.Content, lo.DDL = []byte(out.content), out.entry
 		}
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo
