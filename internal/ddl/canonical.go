@@ -527,12 +527,41 @@ func shadowedQualifier(toks []sqlfile.Token, i int, db string) bool {
 			continue
 		}
 		if j > 0 && toks[j-1].Is("AS") && (j+1 == len(toks) || !toks[j+1].Is(".")) ||
-			j+2 < len(toks) && toks[j+1].Is("AS") && toks[j+2].Is("(") {
+			j+2 < len(toks) && toks[j+1].Is("AS") && toks[j+2].Is("(") || implicitAlias(toks, j) {
 			return true
 		}
 	}
 
 	return false
+}
+
+// implicitAlias reports whether toks[j] is the alias, written without AS, of a table or a
+// subquery of FROM or JOIN: FROM [db.]t a, JOIN (SELECT …) a, FROM x, t a.
+func implicitAlias(toks []sqlfile.Token, j int) bool {
+	if j == 0 || j+1 < len(toks) && toks[j+1].Is(".") {
+		return false
+	}
+	k := j - 1
+	switch {
+	case toks[k].Is(")"):
+		for depth := 0; k >= 0; k-- {
+			switch {
+			case toks[k].Is(")"):
+				depth++
+			case toks[k].Is("("):
+				depth--
+			}
+			if depth == 0 {
+				break
+			}
+		}
+	case toks[k].IsName() && k >= 2 && toks[k-1].Is(".") && toks[k-2].IsName():
+		k -= 2
+	case !toks[k].IsName():
+		return false
+	}
+
+	return k >= 1 && (toks[k-1].Is("FROM") || toks[k-1].Is("JOIN") || toks[k-1].Is(","))
 }
 
 // isQuotedCall reports whether toks[i] is `db.name` called as a function, name an object

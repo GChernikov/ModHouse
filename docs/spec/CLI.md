@@ -774,8 +774,9 @@ kind).
       other literal equal to the name (data: `'db'`, `'db.orders'`, `database = 'db'` of
       another query) are kept as written; the first, and a query of this server that
       keeps a literal or qualifier equal to the name, are listed to **check by hand**
-      (below) with the reason. A qualifier shadowed by an explicit alias or CTE is
-      kept in ambiguous expression positions, not resolved by a full SQL parser.
+      (below) with the reason. A qualifier shadowed by an alias (`AS db`, or without
+      `AS` after a table or subquery of `FROM` / `JOIN`: `FROM t db`) or a CTE is kept
+      in ambiguous expression positions, not resolved by a full SQL parser.
       Remote calls are left alone also inside dictionary query strings.
 4. `CREATE TABLE | DICTIONARY | MATERIALIZED VIEW` → add `IF NOT EXISTS`;
    `CREATE VIEW` → `CREATE OR REPLACE VIEW`.

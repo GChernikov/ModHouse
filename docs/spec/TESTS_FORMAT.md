@@ -318,7 +318,8 @@ the same text whatever version printed the input), then normalised on its tokens
 
 1. `db.name` → `name`, only where `name` is an object of the database: a column
    `db.name` of a Nested `db` stays when name is not an object; ambiguous expression
-   qualifiers shadowed by an explicit alias or CTE are also kept. Also inside the string literal that names a
+   qualifiers shadowed by an alias (with `AS`, or without it after a table or subquery of
+   `FROM` / `JOIN`) or a CTE are also kept. Also inside the string literal that names a
    dictionary or a Join table (`dictGet('db.dict', …)`, `joinGet`; another literal
    `'db.name'` is data) and in a parameterised-view call printed as one quoted name (`` `db.pv`(…) ``,
    25.8+), written in backquotes and formatted again (which names the server quotes is a

@@ -413,6 +413,10 @@ func TestPortableAliasQueries(t *testing.T) {
 		"CREATE DICTIONARY alias_orders (id UInt64, value UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
 			"PASSWORD 'modhouse' QUERY 'SELECT id, " + db + ".orders AS value FROM " + db + ".accounts AS " + db +
 			"')) LIFETIME(0) LAYOUT(FLAT())",
+		// the same alias written without AS
+		"CREATE DICTIONARY implicit_orders (id UInt64, value UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
+			"PASSWORD 'modhouse' QUERY 'SELECT id, " + db + ".orders AS value FROM " + db + ".accounts " + db +
+			"')) LIFETIME(0) LAYOUT(FLAT())",
 		"CREATE DICTIONARY alias_database (id UInt64, database String) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
 			"PASSWORD 'modhouse' QUERY 'SELECT toUInt64(dummy) + 1 AS id, \\'" + db + "\\' AS database FROM system.one " +
 			"WHERE database = \\'" + db + "\\'')) LIFETIME(0) LAYOUT(FLAT())",
@@ -424,12 +428,13 @@ func TestPortableAliasQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Portable.Unclassified) != 2 {
-		t.Fatalf("want two queries to check by hand: %+v", d.Portable.Unclassified)
+	if len(d.Portable.Unclassified) != 3 {
+		t.Fatalf("want three queries to check by hand: %+v", d.Portable.Unclassified)
 	}
 	vars := engine.Vars{
 		"CH_DB": dbName(t, dst), "m.alias_orders.source.user": "default", "m.alias_orders.source.password": "modhouse",
 		"m.alias_database.source.user": "default", "m.alias_database.source.password": "modhouse",
+		"m.implicit_orders.source.user": "default", "m.implicit_orders.source.password": "modhouse",
 	}
 	if _, err := testEngine(t, env, dst, withDump(fsys, d), engine.WithVars(vars)).InstallSchema(ctx); err != nil {
 		t.Fatal(err)
@@ -438,6 +443,7 @@ func TestPortableAliasQueries(t *testing.T) {
 	execOK(t, dst, "INSERT INTO accounts VALUES (1, 20)")
 	for _, conn := range []*sql.DB{src, dst} {
 		execOK(t, conn, "SYSTEM RELOAD DICTIONARY alias_orders")
+		execOK(t, conn, "SYSTEM RELOAD DICTIONARY implicit_orders")
 		execOK(t, conn, "SYSTEM RELOAD DICTIONARY alias_database")
 		want(t, "the database alias", chtest.Strings(t, conn,
 			"SELECT dictGet('alias_database', 'database', toUInt64(1))"), []string{db})
@@ -446,5 +452,9 @@ func TestPortableAliasQueries(t *testing.T) {
 		"SELECT toString(dictGet('alias_orders', 'value', toUInt64(1)))"), []string{"10"})
 	want(t, "target orders", chtest.Strings(t, dst,
 		"SELECT toString(dictGet('alias_orders', 'value', toUInt64(1)))"), []string{"20"})
+	want(t, "source orders without AS", chtest.Strings(t, src,
+		"SELECT toString(dictGet('implicit_orders', 'value', toUInt64(1)))"), []string{"10"})
+	want(t, "target orders without AS", chtest.Strings(t, dst,
+		"SELECT toString(dictGet('implicit_orders', 'value', toUInt64(1)))"), []string{"20"})
 	diffOK(t, src, dst)
 }

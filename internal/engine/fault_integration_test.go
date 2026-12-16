@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/gchernikov/modhouse/internal/chtest"
@@ -204,4 +205,28 @@ func objects(t *testing.T, db *sql.DB) map[string]bool {
 	}
 
 	return out
+}
+
+// TestDumpUnavailableReplica (docs/spec/CLI.md, "schema dump", cluster topology): with
+// a replica of the cluster stopped, the catalog cannot be proved complete, and a full
+// live dump fails instead of writing what the connected replica alone has.
+func TestDumpUnavailableReplica(t *testing.T) {
+	env := chtest.LoadEnv(t)
+	compose := os.Getenv("MODHOUSE_TEST_COMPOSE")
+	if !env.IsCluster() || compose == "" {
+		t.Skip("needs the cluster of two and MODHOUSE_TEST_COMPOSE")
+	}
+	ctx := context.Background()
+	db := chtest.Database(t, env)
+	if _, err := db.ExecContext(ctx, env.SQL("CREATE TABLE t@on (id UInt64) ENGINE = MergeTree ORDER BY id")); err != nil {
+		t.Fatal(err)
+	}
+	eng := testEngine(t, env, db, fstest.MapFS{"m/module.yaml": file("")})
+	run(t, compose+" stop -t 1 ch2")
+	t.Cleanup(func() { run(t, compose+" up -d --wait ch2") })
+	d, err := eng.Dump(ctx, "m")
+	if err == nil || d != nil {
+		t.Fatalf("a dump with ch2 stopped: %v, %v", d, err)
+	}
+	t.Logf("dump with ch2 stopped: %v", err)
 }

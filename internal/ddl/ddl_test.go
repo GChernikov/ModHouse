@@ -997,6 +997,17 @@ func TestPortableQueryBoundaries(t *testing.T) {
 			"SELECT a.orders AS value FROM accounts AS a", "check its meaning",
 		},
 		{
+			// an alias without AS, of a table or of a subquery
+			"implicit alias", "QUERY 'SELECT a.orders AS value FROM a.accounts a'",
+			"SELECT a.orders AS value FROM ${CH_DB}.accounts a",
+			"SELECT a.orders AS value FROM accounts a", "check its meaning",
+		},
+		{
+			"subquery alias", "QUERY 'SELECT a.orders AS value FROM (SELECT orders FROM a.accounts) a'",
+			"SELECT a.orders AS value FROM (SELECT orders FROM ${CH_DB}.accounts) a",
+			"SELECT a.orders AS value FROM (SELECT orders FROM accounts) a", "check its meaning",
+		},
+		{
 			"cte", "QUERY 'WITH a AS (SELECT 1 AS orders) SELECT a.orders FROM a'",
 			"SELECT a.orders FROM a", "SELECT a.orders FROM a", "check its meaning",
 		},
