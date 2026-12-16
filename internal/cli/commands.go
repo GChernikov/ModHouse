@@ -179,7 +179,7 @@ func (a *app) adoptCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "adopt",
-		Short: "Take over a database that already has the schema of the modules",
+		Short: "Take over a database whose schema is the baseline in schema/",
 		Args:  cobra.NoArgs,
 		RunE: a.engineRun(true, func(cmd *cobra.Command, eng *engine.Engine) error {
 			opts := sel.options()

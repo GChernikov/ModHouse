@@ -31,9 +31,6 @@ type run struct {
 	st    *state.Store
 	objs  *objectSet // objects(), computed once
 
-	prev     map[string]bool // previous(), read once
-	prevRead bool
-
 	first     state.Journal // of the first snapshot of the run (meanwhile)
 	firstRead bool
 	// journalWide: meanwhile looks at every module of the journal, not the selection

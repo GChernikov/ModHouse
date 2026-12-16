@@ -264,11 +264,32 @@ type Install struct {
 
 // Adopt is the adopt section.
 type Adopt struct {
-	Auto          bool           `yaml:"auto"`
 	Preconditions []Precondition `yaml:"preconditions"`
-	// Previous is a query returning the names of the migrations a migrator used before
-	// modhouse applied (one column of strings), matched with the aliases of migrations.
-	Previous string `yaml:"previous"`
+}
+
+// removedKeys are keys of earlier releases that do nothing any more, with what to do.
+var removedKeys = map[string]string{
+	"adopt.auto": "install no longer adopts: run modhouse adopt once, at the baseline commit",
+	"adopt.previous": "adopt no longer reads the journal of the previous migrator: bring the database to " +
+		"the baseline with that migrator, then run modhouse adopt",
+}
+
+// checkRemoved refuses a key of removedKeys, naming what replaces it.
+func checkRemoved(root *yaml.Node) error {
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		sec := root.Content[i+1]
+		if sec.Kind != yaml.MappingNode {
+			continue
+		}
+		for j := 0; j+1 < len(sec.Content); j += 2 {
+			key := root.Content[i].Value + "." + sec.Content[j].Value
+			if why, ok := removedKeys[key]; ok {
+				return fmt.Errorf("%w: %s was removed (%s); delete it", ErrInvalid, key, why)
+			}
+		}
+	}
+
+	return nil
 }
 
 // Precondition is a query that must return true before adopt.
@@ -391,6 +412,9 @@ func Parse(data []byte, lookup Lookup) (*Config, error) {
 		content = append(content, root.Content[i], root.Content[i+1])
 	}
 	root.Content = content
+	if err := checkRemoved(root); err != nil {
+		return nil, err
+	}
 	// Node.Decode cannot reject unknown fields; decode the re-encoded document.
 	clean, err := yaml.Marshal(root)
 	if err != nil {

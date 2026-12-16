@@ -64,6 +64,7 @@ compared: what `schema refresh` and `install` log goes to stderr. An example hol
 | [`idempotent_ddl`](#idempotent_ddl) | `error` | [Migrations](#migrations) |
 | [`non_idempotent_statement`](#non_idempotent_statement) | `warning` | [Migrations](#migrations) |
 | [`empty_migration`](#empty_migration) | `warning` | [Migrations](#migrations) |
+| [`migration_aliases`](#migration_aliases) | `warning` | [Migrations](#migrations) |
 | [`hidden_secret`](#hidden_secret) | `error` | [Migrations](#migrations) |
 | [`placeholder_place`](#placeholder_place) | `error` | [Migrations](#migrations) |
 | [`rename_of_view_source`](#rename_of_view_source) | `error` | [Migrations](#migrations) |
@@ -93,7 +94,6 @@ compared: what `schema refresh` and `install` log goes to stderr. An example hol
 | [`schema_lock`](#schema_lock) | project error | [The project](#the-project) |
 | [`migration_names`](#migration_names) | project error | [The project](#the-project) |
 | [`unique_versions`](#unique_versions) | project error | [The project](#the-project) |
-| [`migration_aliases`](#migration_aliases) | project error | [The project](#the-project) |
 | [`file_object_name`](#file_object_name) | project error | [The project](#the-project) |
 | [`module_prefix`](#module_prefix) | project error | [The project](#the-project) |
 | [`variables`](#variables) | project error | [The project](#the-project) |
@@ -251,6 +251,28 @@ CREATE TABLE IF NOT EXISTS orders (day Date, amount UInt64) ENGINE = MergeTree O
 -- modules/shop/migrations/20260102000000_nothing.sql --
 -- +modhouse up
 -- the backfill moved to the next release
+```
+
+### `migration_aliases`
+
+**Default level:** `warning` · **Runs in:** `lint` and the first step of `modhouse check`
+
+**Checks.** A migration has no `-- +modhouse alias <name>` line.
+
+**Why.** Earlier releases matched the line with the migrations of a migrator used before ModHouse (`adopt.previous`). `adopt` now takes a baseline without migrations ([CLI.md, "adopt"](CLI.md#adopt)): the line has no effect.
+
+**Exceptions.** Keep the line in a migration a database applied: it is a part of the checksum, and removing it is an edit. Do not write it in a new one.
+
+```txtar
+$ modhouse lint
+shop/migrations/20260101000000_orders.sql: warning: -- +modhouse alias has no effect (adopt takes a baseline, it reads no other migrator); keep it in an applied migration, whose checksum it is a part of, and do not write it in a new one [migration_aliases]
+0 error(s), 1 warning(s) in 1 module(s)
+-- modhouse.yaml --
+-- modules/shop/module.yaml --
+-- modules/shop/migrations/20260101000000_orders.sql --
+-- +modhouse alias 001_orders.sql
+-- +modhouse up
+CREATE TABLE IF NOT EXISTS orders (day Date, amount UInt64) ENGINE = MergeTree ORDER BY day;
 ```
 
 ### `hidden_secret`
@@ -1196,34 +1218,6 @@ depends_on: [shop]
 -- modules/reports/migrations/20260101000000_daily.sql --
 -- +modhouse up
 CREATE VIEW IF NOT EXISTS daily AS SELECT day, sum(amount) AS amount FROM orders GROUP BY day;
-```
-
-### `migration_aliases`
-
-**Default level:** project error · **Runs in:** `lint`, `check`, `plan`, `install`, `adopt` and `reapply`, before any change
-
-**Checks.** An alias of a migration is one word, written once and unique in the project.
-
-**Why.** Commands that take a migration (`rollback`, `reapply`) accept its alias: one alias must name one migration.
-
-**Exceptions.** No exception: a project error is always wrong.
-
-```txtar
-$ modhouse lint
-shop/migrations/20260101000000_orders.sql: alias 001_orders.sql is also used by shop/migrations/20260102000000_orders_status.sql [migration_aliases]
-shop/migrations/20260102000000_orders_status.sql: alias 001_orders.sql is also used by shop/migrations/20260101000000_orders.sql [migration_aliases]
-2 error(s), 0 warning(s) in 1 module(s)
-[exit 2]
--- modhouse.yaml --
--- modules/shop/module.yaml --
--- modules/shop/migrations/20260101000000_orders.sql --
--- +modhouse alias 001_orders.sql
--- +modhouse up
-CREATE TABLE IF NOT EXISTS orders (day Date, amount UInt64) ENGINE = MergeTree ORDER BY day;
--- modules/shop/migrations/20260102000000_orders_status.sql --
--- +modhouse alias 001_orders.sql
--- +modhouse up
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS status String;
 ```
 
 ### `file_object_name`

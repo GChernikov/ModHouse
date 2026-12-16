@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -350,7 +351,8 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 		}
 	})
 
-	// The refreshed lock lets a database migrated by another tool be adopted.
+	// The refreshed lock lets a database migrated by another tool be adopted, at the
+	// baseline: without the migrations, none in schema.lock.
 	t.Run("adopt with the refreshed lock", func(t *testing.T) {
 		t.Parallel()
 		adoptable := chtest.Database(t, env)
@@ -364,7 +366,15 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 				t.Fatalf("%s: %v", f.Path, err)
 			}
 		}
-		if _, err := testEngine(t, env, adoptable, refreshed).Adopt(t.Context(), engine.Modules("shop")); err != nil {
+		baseline := fstest.MapFS{}
+		for p, f := range refreshed {
+			if !strings.Contains(p, "/migrations/") {
+				baseline[p] = f
+			}
+		}
+		lock := regexp.MustCompile(`(?m)^migration: \d+\n`).ReplaceAll(refreshed["shop/schema.lock"].Data, nil)
+		baseline["shop/schema.lock"] = &fstest.MapFile{Data: lock}
+		if _, err := testEngine(t, env, adoptable, baseline).Adopt(t.Context(), engine.Modules("shop")); err != nil {
 			t.Fatalf("adopt with the refreshed lock: %v", err)
 		}
 	})

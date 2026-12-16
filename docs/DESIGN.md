@@ -34,7 +34,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Concurrency | a lock in v0.1, on by default in every topology (`lock.enabled: true`), because v0.1 deploys via the container entrypoint and every instance runs `install`: KeeperMap on a cluster, generations of a table on a single server (no Keeper there by default); `--no-lock` per run |
 | Test safety | scenarios (truncate + data) and scratch databases only where `test_environment: true`; read-only checks (`test --no-scenarios`, `verify`) anywhere |
 | Drift gate | v0.2; against the last recorded schema fingerprint; refuses by default, `--allow-drift` overrides |
-| Auto-adopt | `adopt.auto: true` lets `install` take over a database on first run (deploy via container entrypoint) — v0.1 |
+| Takeover | `adopt` once per environment at a baseline without migrations (the previous migrator frozen at its last version); `install` never takes a database over, `adopt` reads no other migrator's journal (removed 2026-12-16: `adopt.auto`, `adopt.previous`, aliases) |
 | Logging | `--log-level` (default info) / `--log-format` (text \| json), stderr; results on stdout; progress lines per module / object / migration / tail |
 | Timeouts | `connection.dial_timeout` 5s; `test --timeout` 10m per module; scratch cleanup 2m; no statement timeout by default |
 | `schema dump` | an object keeps its file, a new one goes to the root of `schema/`; `schema refresh`: a changed object is the statement that defined it, with its placeholders ([Schema refresh](#schema-refresh)); a live database: built-in transforms on the tokens |
@@ -150,7 +150,6 @@ rule.
 | `schema_lock` | `schema.lock` of a module lists every object of its schema files and nothing else (run `schema refresh`) |
 | `migration_names` | migration file naming |
 | `unique_versions` | migration versions globally unique |
-| `migration_aliases` | an alias of a migration is one word, written once, unique in the project (MODULE_FORMAT.md, "Aliases") |
 | `file_object_name` | schema file contains `CREATE ...` (any kind) of the object named by the file; the name can be a file name everywhere |
 | `module_prefix` | objects of a prefixed module start with the prefix |
 | `variables` | every `${VAR}` well-formed and defined |
@@ -175,6 +174,7 @@ rule never stops a deploy.
 | `hidden_secret` | no `'[HIDDEN]'` in a string of a `CREATE` or an `ALTER`: what the server shows instead of a password or another secret, written by the dump of a live database |
 | `file_encoding` | every SQL file of a module is valid UTF-8: the server executes a statement with invalid UTF-8 in a literal and stores the bytes (SERVER_FACTS addendum 2026-11-24), so it is not a project error |
 | `empty_migration` | a migration has a statement in its Up section: one without is journaled as applied and does nothing (a forgotten body). An empty or missing Down is not reported: such a migration stops a `rollback` |
+| `migration_aliases` | a warning: a migration has no `-- +modhouse alias` line, which no longer has an effect (MODULE_FORMAT.md, "Aliases") |
 | `placeholder_place` | in a module with `schema/`, a placeholder of a `CREATE` or a defining `ALTER TABLE` stands where `schema refresh` writes it back by its place: a setting, the TTL of a table, an argument of an engine that names a resource of the environment, a key of a dictionary `SOURCE`, the database variable (MODULE_FORMAT, "Where a placeholder may stand"; [Schema refresh](#schema-refresh)); a rule, not a project error: a module of migrations only is never refreshed, and `install` runs the statement. `schema refresh` refuses the placeholder whatever the level |
 | `rename_of_view_source` | with `--base-ref`: the Up sections of the migrations added since the ref do not `RENAME TABLE` a table that materialized views fire on (`fires_on` of `schema.lock` at the ref or now): up to 26.3 the views stay with the name, on 26.10 neither table fires them and the inserts are lost with no error (SERVER_FACTS addendum 2026-11-10); `EXCHANGE TABLES` / `CREATE OR REPLACE TABLE` keep the views at the name. A view created on a table and the table renamed within the new migrations is not seen (the lock knows the names of now) |
 | `materialize_after_add` | with `--base-ref`: an index or projection the migrations added since the ref add (`ADD INDEX` / `ADD PROJECTION`) is materialized by them too (`MATERIALIZE INDEX` / `PROJECTION` of the same table and name, in any of them, Up sections only): the server accepts the `ADD` alone, and the item covers only the parts written after it until they merge. A table allowed the rule in `objects` of its module, or one that the new migrations create (no old parts), is left alone (from the tools survey of 2026-11-13: chschema emits the `MATERIALIZE` as a manual step) |
@@ -232,7 +232,7 @@ without `IF NOT EXISTS` of the next generation, which one run wins (decided 2026
 stage LK). Lock only when the plan is not empty; re-plan under the lock (later instances of
 one deploy wait, re-plan and exit 0); TTL + heartbeat, a lock left behind taken over
 by the next run (no command of its own: the SQL of the playbook in an emergency). Taken by
-`install` (incl. auto-adopt), `adopt`, `rollback`, `reapply`. Details in [spec/STATE_TABLES.md](spec/STATE_TABLES.md).
+`install`, `adopt`, `rollback`, `reapply`. Details in [spec/STATE_TABLES.md](spec/STATE_TABLES.md).
 
 ---
 

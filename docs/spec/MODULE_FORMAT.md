@@ -308,7 +308,7 @@ value on production (no group prefix) compares exactly, and a lock written on an
 ClickHouse version is re-formatted by the live server first. A mismatch is reported as a
 diff of the two canonical texts (`-` schema.lock, `+` live).
 
-- `adopt` / auto-adopt compares every live object of the module with the lock (no
+- `adopt` compares every live object of the module with the lock (no
   scratch database needed at deploy time); any mismatch, an object missing from the
   lock, or a module with `schema/` but without `schema.lock` → exit 2 with the list.
 - A `schema.lock` of an older format version (1: DDL hashes; 2–3: without `file`,
@@ -386,24 +386,12 @@ diff of the two canonical texts (`-` schema.lock, `+` live).
 
 ### Aliases
 
-A migration that a migrator used before ModHouse applied under another name names it in a
-line of its own:
-
-```sql
--- +modhouse alias 0042_add_is_deleted_to_raw_orders
-ALTER TABLE ...
-```
-
-- The name is opaque: one word, compared as is with the names the previous migrator
-  applied (`adopt.previous`, [CONFIG.md](CONFIG.md)); ModHouse knows nothing of that migrator's format.
-- No two migrations of the project share an alias (rule `migration_aliases`): each name
-  of the previous migrator is one migration of ModHouse. A migration may have several,
-  one per line: it squashes them (e.g. the baseline that stands for the history of the
-  previous migrator before its own dump). It is done only when the previous migrator
-  applied all of them; some but not all refuse the adopt.
-- The line is part of the file (checksum, `content`); every event of the migration
-  records the alias in `alias` ([STATE_TABLES.md](STATE_TABLES.md)).
-- Taking a database over from the previous migrator: [CLI.md, "adopt"](CLI.md#adopt).
+Earlier releases took a database over from a migrator that kept running, by the names
+of its migrations (`-- +modhouse alias <name>`, `adopt.previous`). `adopt` now takes a
+baseline without migrations ([CLI.md, "adopt"](CLI.md#adopt)), so the line has no
+effect: rule `migration_aliases` warns about it. It stays in a migration a database
+applied, since it is a part of the checksum; a new migration does not have it. The
+journal keeps the `alias` of the events written then ([STATE_TABLES.md](STATE_TABLES.md)).
 
 ### Exceptions
 

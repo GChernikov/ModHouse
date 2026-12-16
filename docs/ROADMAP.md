@@ -19,10 +19,13 @@ deployment entry point, environment-specific options and application tests usabl
 - `install`: fresh / managed, `--dry-run`, `--skip-tag`, module list
   (may be built from env: `--module core,reports,$OPTIONAL_MODULES`), linear order
   per module (`--allow-out-of-order` for dev), edited applied migration → error,
-  **auto-adopt** (`adopt.auto` + preconditions) for deploys via entrypoint, auto-verify.
+  auto-verify. (**Auto-adopt**, `adopt.auto`, removed 2026-12-16: `install` never takes a
+  database over, `adopt` runs once per environment.)
 - `adopt` with SQL preconditions and comparison with the committed `schema.lock`;
   unmanaged-schema guard.
-- **Takeover without a freeze** (added 2026-11-16 for a project whose previous migrator
+- **Takeover without a freeze** (added 2026-11-16, **removed 2026-12-16**: `adopt` takes a
+  baseline without migrations, the previous migrator frozen at its last version and its
+  journal not read; the line stays inert, rule `migration_aliases` warns about it. Was: for a project whose previous migrator
   keeps getting migrations until every environment has switched): a migration names
   itself in the previous migrator (`-- +modhouse alias <name>`, several for a squash),
   `adopt.previous` lists what that migrator applied; adopt records those, executes the
@@ -36,7 +39,7 @@ deployment entry point, environment-specific options and application tests usabl
   = failure; cf. chkit); unknown outcome handled (unfinished `distributed_ddl_queue`
   entries are awaited before applying).
 - **Keeper lock** (moved from v0.2): on by default in cluster topology, taken by
-  `install` / auto-adopt / `adopt` / `rollback` / `reapply`, `--no-lock`, `unlock` —
+  `install` / `adopt` / `rollback` / `reapply`, `--no-lock`, `unlock` —
   to serialize deployments when multiple application instances run `install` together.
 - **Down migrations on allowed environments:** optional `Down` sections, `rollback`,
   `reapply`, gated by `allow_rollback` (the consuming project sets it per environment) —
@@ -44,7 +47,6 @@ deployment entry point, environment-specific options and application tests usabl
   M2).
 - `verify`: missing objects, replica placement (all replicas / exactly one for RMV).
 - `validate`: rules `module_graph`, `schema_lock`, `migration_names`, `unique_versions`,
-  `migration_aliases`,
   `migration_order` (`--base-ref`), `file_object_name`, `module_prefix`, `on_cluster`,
   `idempotent_ddl`, `variables`, `unique_object_names`; deterministic, all violations.
 - `test`: smoke, contracts, scenarios, layer dependencies; works on a schema created by

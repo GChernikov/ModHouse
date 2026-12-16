@@ -22,7 +22,6 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 var migrationPattern = regexp.MustCompile(`^(\d{1,14})_(.*)\.sql$`)
@@ -346,7 +345,7 @@ func readMigrations(fsys fs.FS, m *project.Module) error {
 		return err
 	}
 	for _, f := range files {
-		mig := &project.Migration{File: *f, Aliases: sqlfile.Aliases(string(f.Content))}
+		mig := &project.Migration{File: *f}
 		if sm := migrationPattern.FindStringSubmatch(f.Name()); sm != nil {
 			v, err := strconv.ParseInt(sm[1], 10, 64)
 			if err == nil {

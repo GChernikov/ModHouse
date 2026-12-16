@@ -89,6 +89,8 @@ func TestParseErrors(t *testing.T) {
 		"bad var":         {"vars: {lower: x}", "lower"},
 		"module sets":     {"module_sets: {all: [a]}", "module_sets"},
 		"parallel":        {"install: {parallel: -1}", "install.parallel"},
+		"adopt auto":      {"adopt: {auto: true}", "adopt.auto was removed (install no longer adopts"},
+		"adopt previous":  {"adopt: {previous: 'SELECT 1'}", "adopt.previous was removed"},
 		"hosts":           {"connection: {hosts: [h]}", "hosts"},
 		"policies":        {"policies: [{match: {kind: [rmv]}, replicas: one}]", "policies"},
 		"graph opaque":    {"graph: {opaque: [d]}", "opaque"},

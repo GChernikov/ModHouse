@@ -152,7 +152,13 @@ func TestCommands(t *testing.T) {
 	r.write(bad, "SELECT 2;\n-- +modhouse down\nSELECT id FROM no_such_table;\n")
 	r.check("reapply", sqlFailure, 1, "sql_failed", a, true, "reapply", "20260103000000")
 
-	// adopt of a database whose objects match schema/.
+	// adopt of a database whose objects match schema/, at a baseline: no migration, none
+	// in schema.lock.
+	for _, f := range []string{"20260101000000_t.sql", "20260103000000_bad.sql"} {
+		r.remove("modules/core/migrations/" + f)
+	}
+	lock := regexp.MustCompile(`(?m)^migration: \d+\n`).ReplaceAllString(r.read("modules/core/schema.lock"), "")
+	r.write("modules/core/schema.lock", lock)
 	c, cdb := chtest.NewDatabase(t, r.env)
 	for _, f := range []string{"t.sql", "t_v.sql"} {
 		r.exec(cdb, r.read("modules/core/schema/"+f))

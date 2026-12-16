@@ -299,7 +299,6 @@ naming:
 |---|---|---|---|---|
 | `test_environment` | true | true | false | false |
 | `allow_rollback` | true | true | true (if the team wants it) | false |
-| `adopt.auto` | — | — | when taking over (see [MIGRATING.md](MIGRATING.md)) | when taking over |
 | `lock.enabled` | true | true | true | true |
 
 - `test_environment: true` allows the destructive operations: scenario data (truncate

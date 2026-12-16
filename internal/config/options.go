@@ -85,9 +85,7 @@ func (c *Config) topology() engine.Topology {
 }
 
 func (c *Config) adopt() engine.AdoptConfig {
-	a := engine.AdoptConfig{
-		Auto: c.Adopt.Auto, Previous: c.Adopt.Previous,
-	}
+	var a engine.AdoptConfig
 	for _, p := range c.Adopt.Preconditions {
 		a.Preconditions = append(a.Preconditions, engine.Precondition{Name: p.Name, Query: p.Query})
 	}

@@ -448,7 +448,7 @@ func TestFailedMigrationIsRetried(t *testing.T) {
 	})
 }
 
-func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
+func TestUnmanagedGuardAndAdopt(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	// Another migrator created the schema.
@@ -465,6 +465,18 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 	var unmanaged *engine.UnmanagedSchemaError
 	if !errors.As(err, &unmanaged) {
 		t.Fatalf("want UnmanagedSchemaError, got %v", err)
+	}
+
+	// The baseline has no migration: with them, adopt is refused before any query.
+	var notAdoptable *engine.NotAdoptableError
+	_, err = f.engine(t).Adopt(t.Context(), core)
+	if !errors.As(err, &notAdoptable) || !slices.Equal(notAdoptable.Migrations, []string{"core"}) {
+		t.Fatalf("want NotAdoptableError for the migrations of core, got %v", err)
+	}
+	for p := range f.fs {
+		if strings.HasPrefix(p, "core/migrations/") {
+			delete(f.fs, p)
+		}
 	}
 
 	delete(f.fs, "core/schema.lock")
@@ -497,7 +509,6 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 	}
 
 	_, err = f.engine(t).Adopt(t.Context()) // reports has no schema/
-	var notAdoptable *engine.NotAdoptableError
 	if !errors.As(err, &notAdoptable) {
 		t.Fatalf("want NotAdoptableError, got %v", err)
 	}
@@ -505,16 +516,20 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 	// An empty module (e.g. an integration without objects yet) has nothing to compare
 	// and is adopted along.
 	f.fs["empty/module.yaml"] = &fstest.MapFile{Data: []byte("depends_on: [core]\n")}
-	auto := engine.WithAdopt(engine.AdoptConfig{Auto: true, Preconditions: []engine.Precondition{
+	holds := engine.WithAdopt(engine.AdoptConfig{Preconditions: []engine.Precondition{
 		{Name: "legacy reached X1", Query: "SELECT max(v) >= 'X1' FROM legacy"},
 	}})
-	plan := install(t, f.engine(t, auto), engine.Modules("core", "empty"))
-	if !plan.Adopt {
-		t.Fatal("install did not auto-adopt")
+	both := engine.Modules("core", "empty")
+	plan, err := f.engine(t, holds).Adopt(t.Context(), both)
+	if err != nil || !plan.Adopt {
+		t.Fatalf("adopt: %+v %v", plan, err)
 	}
-	want(t, "events", f.events(t), []string{
-		"core/20260101000000 adopt", "core/20260102000000 adopt", "core/0 adopt", "empty/0 adopt",
-	})
+	want(t, "events", f.events(t), []string{"core/0 adopt", "empty/0 adopt"})
+	// Again: the modules adopted are left as they are, nothing is written.
+	if _, err := f.engine(t, holds).Adopt(t.Context(), both); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "events after a second adopt", len(f.events(t)), 2)
 
 	// reports is bootstrapped normally now that the database is managed.
 	install(t, f.engine(t))
@@ -524,6 +539,11 @@ func TestUnmanagedGuardAdoptAndAutoAdopt(t *testing.T) {
 func TestAdoptMissingObjects(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	for p := range f.fs {
+		if strings.HasPrefix(p, "core/migrations/") {
+			delete(f.fs, p)
+		}
+	}
 	f.exec(t, string(f.fs["core/schema/01_table/users.sql"].Data))
 	_, err := f.engine(t).Adopt(t.Context(), engine.Modules("core"))
 	var missing *engine.MissingObjectsError
@@ -824,23 +844,28 @@ func TestRollbackRefusals(t *testing.T) {
 	want(t, "events after the refusals", f.events(t), events)
 }
 
-// TestConcurrentInstall: two runs on a fresh and on an adoptable database; exactly one
-// applies, the other waits for the lock, re-plans and finds nothing to do.
+// TestConcurrentInstall: two installs on a fresh database, two adopts on an adoptable
+// one; exactly one applies, the other waits for the lock, re-plans and finds nothing to
+// do.
 func TestConcurrentInstall(t *testing.T) {
 	t.Parallel()
 	t.Run("fresh", func(t *testing.T) {
 		concurrentInstall(t, nil, nil, 5)
 	})
 	t.Run("adoptable", func(t *testing.T) {
-		auto := []engine.Option{engine.WithAdopt(engine.AdoptConfig{Auto: true})}
-		concurrentInstall(t, auto, func(f *fixture) {
+		concurrentInstall(t, nil, func(f *fixture) {
+			for p := range f.fs {
+				if strings.HasPrefix(p, "core/migrations/") {
+					delete(f.fs, p)
+				}
+			}
 			for _, p := range []string{
 				"core/schema/01_table/users.sql", "core/schema/03_view/users_v.sql", "core/schema/07_sink/users_sink.sql",
 			} {
 				f.exec(t, string(f.fs[p].Data))
 			}
 			f.lockFromDB(t, "core")
-		}, 3, engine.Modules("core"))
+		}, 1, engine.Modules("core"))
 	})
 }
 
@@ -862,7 +887,12 @@ func concurrentInstall(t *testing.T, opts []engine.Option, setup func(*fixture),
 	for i := range 2 {
 		wg.Go(func() {
 			//nolint:contextcheck // the scratch databases live as long as the test
-			plans[i], errs[i] = f.engineOn(t, f.db, f.fs, opts...).Install(ctx, run...)
+			eng := f.engineOn(t, f.db, f.fs, opts...)
+			if setup != nil {
+				plans[i], errs[i] = eng.Adopt(ctx, run...)
+			} else {
+				plans[i], errs[i] = eng.Install(ctx, run...)
+			}
 		})
 	}
 	wg.Wait()

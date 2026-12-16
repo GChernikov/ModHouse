@@ -235,32 +235,31 @@ func TestMigrationOrder(t *testing.T) {
 	}
 }
 
-// TestMigrationAliases: an alias of two words or none, one written twice in a file and
-// one shared by migrations of two modules are violations; several distinct aliases of
-// one migration (a squash) are not.
+// TestMigrationAliases: every migration with an alias line is named, once; a line that
+// only looks like one (another word, not at the start of a line) is not.
 func TestMigrationAliases(t *testing.T) {
 	p := load(t, fstest.MapFS{
 		"a/migrations/20260101000000_x.sql": file("-- +modhouse alias V1\nSELECT 1"),
-		"a/migrations/20260101000001_y.sql": file("-- +modhouse alias V2\n-- +modhouse alias V3\n-- +modhouse alias V2\nSELECT 1"),
-		"a/migrations/20260101000002_z.sql": file("-- +modhouse alias two words\nSELECT 1"),
-		"a/migrations/20260101000003_e.sql": file("-- +modhouse alias\nSELECT 1"),
+		"a/migrations/20260101000001_y.sql": file("-- +modhouse alias V2\n-- +modhouse alias V3\nSELECT 1"),
 		"b/migrations/20260101000004_w.sql": file("  -- +modhouse alias V1\nSELECT 1"),
 		"b/migrations/20260101000005_v.sql": file("-- +modhouse aliases V9\nSELECT 1 -- +modhouse alias V8"),
 	})
 	vs := Run(&Context{Project: p}, []Rule{migrationAliases{}})
 	got := make([]string, 0, len(vs))
 	for _, v := range vs {
-		got = append(got, v.Path+": "+v.Message)
+		got = append(got, v.Path)
+		if !strings.Contains(v.Message, "has no effect") {
+			t.Errorf("%s: %s", v.Path, v.Message)
+		}
 	}
 	want := []string{
-		"a/migrations/20260101000000_x.sql: alias V1 is also used by b/migrations/20260101000004_w.sql",
-		"a/migrations/20260101000001_y.sql: alias V2 is written twice",
-		"a/migrations/20260101000002_z.sql: alias \"two words\": expected one word, -- +modhouse alias <name>",
-		"a/migrations/20260101000003_e.sql: alias \"\": expected one word, -- +modhouse alias <name>",
-		"b/migrations/20260101000004_w.sql: alias V1 is also used by a/migrations/20260101000000_x.sql",
+		"a/migrations/20260101000000_x.sql", "a/migrations/20260101000001_y.sql", "b/migrations/20260101000004_w.sql",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)
+	}
+	if l := DefaultLevel("migration_aliases"); l != LevelWarning {
+		t.Errorf("level %s, want a warning", l)
 	}
 }
 

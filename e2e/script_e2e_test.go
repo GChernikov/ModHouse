@@ -196,6 +196,27 @@ func scriptParams(t *testing.T, env chtest.Env) testscript.Params {
 				ts.Check(err)
 				_, _ = ts.Stdout().Write([]byte(out))
 			},
+			// baseline MODULE puts the module at its baseline for adopt: its migrations moved
+			// aside, the migration of its schema.lock left out; ! baseline MODULE restores them.
+			"baseline": func(ts *testscript.TestScript, neg bool, args []string) {
+				if len(args) != 1 {
+					ts.Fatalf("usage: [!] baseline MODULE")
+				}
+				dir := ts.MkAbs(filepath.Join("modules", args[0]))
+				lock, migrations := filepath.Join(dir, "schema.lock"), filepath.Join(dir, "migrations")
+				if neg {
+					ts.Check(os.Rename(migrations+".off", migrations))
+					ts.Check(os.Rename(lock+".off", lock))
+
+					return
+				}
+				data, err := os.ReadFile(lock)
+				ts.Check(err)
+				ts.Check(os.Rename(migrations, migrations+".off"))
+				ts.Check(os.Rename(lock, lock+".off"))
+				data = regexp.MustCompile(`(?m)^migration: \d+\n`).ReplaceAll(data, nil)
+				ts.Check(os.WriteFile(lock, data, 0o600))
+			},
 			"shop": func(ts *testscript.TestScript, neg bool, args []string) {
 				if neg || len(args) != 1 {
 					ts.Fatalf("usage: shop DIR")

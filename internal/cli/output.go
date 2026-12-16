@@ -54,18 +54,6 @@ func printObjects(w io.Writer, objects []*engine.ObjectPlan) {
 	}
 }
 
-// aliasNote names the migration in the previous migrator, if it has an alias.
-func aliasNote(aliases []string) string {
-	switch len(aliases) {
-	case 0:
-		return ""
-	case 1:
-		return ", alias " + aliases[0]
-	default:
-		return fmt.Sprintf(", aliases %s … %s (%d)", aliases[0], aliases[len(aliases)-1], len(aliases))
-	}
-}
-
 func printPlan(w io.Writer, p *engine.Plan, sql shownSQL) {
 	mode := string(p.Mode)
 	if p.Adopt {
@@ -144,7 +132,7 @@ func printDeferredMigrations(w io.Writer, p *engine.Plan, sql shownSQL) {
 }
 
 func printMigration(w io.Writer, mig *engine.MigrationPlan, sql shownSQL) {
-	fprintf(w, "  migration %s (%s%s)\n", mig.Path, mig.Step, aliasNote(mig.Aliases))
+	fprintf(w, "  migration %s (%s)\n", mig.Path, mig.Step)
 	for _, d := range mig.Destructive {
 		fprintf(w, "    destructive, line %d: %s\n", d.Line, d.What)
 	}

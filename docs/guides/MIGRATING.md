@@ -110,11 +110,10 @@ adopt:
       query: "SELECT max(version) >= '20260301000000' FROM schema_migrations"
 ```
 
-If deployments run `modhouse install` from the application's container entrypoint,
-set `adopt.auto: true`. The first `install` on each environment then adopts
-(preconditions, lock comparison, verify) and continues with any new migrations; later
-runs are ordinary installs. On a cluster the lock makes sure that only one starting
-container does it.
+`install` never takes a database over: run `modhouse adopt` once on each environment,
+at the baseline commit, before deployments run `install` (from the application's
+container entrypoint, say). An `install` on a database that has the schema and no state
+tables stops and suggests `adopt`.
 
 Adopt a staging copy first: adopt, `verify`, deploy again (nothing to do), apply one
 new migration. Then go through the environments.
@@ -147,63 +146,12 @@ The steps above hold. In addition:
    tool's migrations are not in ModHouse, so they cannot be rolled back through it.
 7. Remove the old tool after every environment has been adopted.
 
-### Without a freeze: a migration for each of the old tool's
-
-When the old tool keeps getting migrations while the environments switch one by one, or
-the environments are at different versions of it, mirror it instead of freezing it:
-
-1. The old tool's history before some base (a squashed dump, an archive) is one ModHouse
-   migration, the first of its module, with every name of that history as an alias:
-   it is done only where the old tool applied all of them.
-2. Every migration of the old tool after the base is one ModHouse migration, in the same
-   order within a module, its name in the old tool as alias:
-   `-- +modhouse alias <name>` ([MODULE_FORMAT.md, "Aliases"](../spec/MODULE_FORMAT.md#aliases)); a new migration of the old
-   tool gets its ModHouse twin in the same change. A check in the repository that every
-   migration of the old tool has exactly one alias keeps them paired: ModHouse does not
-   read the old tool's files.
-3. `adopt.previous` lists what the old tool applied:
-
-   ```yaml
-   adopt:
-     auto: true
-     previous: "SELECT version FROM schema_migrations"
-   ```
-
-   The query returns what is applied **now**. A tool that records a rollback as a row
-   with a flag, not by deleting the row, needs the latest row of each version, and its
-   own rows (a base record) left out, or a migration rolled back would be recorded as
-   applied. `WHERE is_deleted = 0` alone is not enough even on a `ReplacingMergeTree`:
-   merges run when they run and never across partitions, so both rows of a version may
-   stay. Take the latest row yourself:
-
-   ```yaml
-   previous: >
-     SELECT version FROM migration_history
-     WHERE version != 'base'
-     GROUP BY version HAVING argMax(is_deleted, applied_at) = 0
-   ```
-
-   On a cluster whose history is sharded, read the `Distributed` table: one host holds
-   only its part.
-
-   On the first `install` of an environment ModHouse records the migrations the old tool
-   applied, executes the others and compares the result with `schema.lock` ([CLI.md](../spec/CLI.md),
-   "adopt"). It refuses before any change when the old tool applied a migration that has
-   no twin or left a gap.
-4. Ship the switch in a release without new migrations: the environments it reaches are
-   at the head, and the comparison runs before anything is changed.
-5. Once ModHouse ran on an environment, the old tool must not: it does not see what
-   ModHouse executed. The migrations ported with their Down sections roll back through
-   ModHouse, the old tool's included.
-
 ### From Goose or a Goose-based layout
 
-Choose the takeover procedure above based on whether you can freeze Goose. With a
-freeze, you can use an `adopt.preconditions` query against `goose_db_version` to check
-that Goose reached the freeze version. Without a freeze, configure `adopt.previous`
-to return the Goose migrations that are currently applied. Give the corresponding
-ModHouse migrations matching aliases. ModHouse tracks its own history in `modhouse_versions`.
-Stop running Goose against an environment after ModHouse takes it over.
+Freeze Goose as above: an `adopt.preconditions` query against `goose_db_version` checks
+that Goose reached the freeze version. ModHouse tracks its own history in
+`modhouse_versions`; it does not read Goose's. Stop running Goose against an environment
+after ModHouse takes it over.
 
 If you are porting SQL files, see [From Goose](FROM_GOOSE.md) for file format,
 versioning, and variable substitution.

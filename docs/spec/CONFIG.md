@@ -148,15 +148,10 @@ install:
                          # one by one. Migrations always run one by one.
 
 adopt:
-  auto: bool             # default false; `install` adopts automatically when state tables
-                         # are missing but the schema exists (v0.1)
   preconditions:
     - name: string
       query: string      # must return a single true/1 value, otherwise adopt fails
-  previous: string       # query returning one column of strings: the names of the
-                         # migrations a migrator used before modhouse applied, matched with
-                         # the aliases of the migrations (MODULE_FORMAT.md, "Aliases";
-                         # CLI.md, "adopt")
+                         # (CLI.md, "adopt"); e.g. the previous migrator reached the baseline
 
 dump:
   database_var: string   # optional, e.g. CLICKHOUSE_DB; replaces the database name inside
@@ -386,21 +381,14 @@ dump:
   replicated_args: omit
 
 adopt:
-  auto: true
   preconditions:
     - name: previous migrator reached the freeze version
       query: "SELECT max(version) >= '20260301000000' FROM schema_migrations"
 ```
 
-Without a freeze, when the previous migrator keeps getting migrations until each
-environment switches: every one of its migrations is a migration of ModHouse with its
-name as alias, and `previous` lists what it applied:
-
-```yaml
-adopt:
-  auto: true
-  previous: "SELECT version FROM schema_migrations"
-```
+`adopt.auto` and `adopt.previous` of earlier releases are refused (`config_invalid`)
+with what replaces them: `install` no longer takes a database over, and `adopt` takes a
+baseline without reading the journal of the previous migrator.
 
 Note: an env variable that is legitimately empty (e.g. `KAFKA_GROUP_PREFIX=`) is
 defined and expands to an empty string; only unset variables are errors.
