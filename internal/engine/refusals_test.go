@@ -21,7 +21,7 @@ func TestRefusals(t *testing.T) {
 		{&engine.PreconditionError{Name: "no_writes"}, "adopt_refused", "no_writes"},
 		{&engine.MissingObjectsError{Objects: []string{"core/orders"}}, "adopt_refused", "core/orders"},
 		{&engine.NotAdoptableError{Migrations: []string{"core"}}, "adopt_refused", "core"},
-		{&engine.NotAdoptableError{Unfinished: []string{"core"}}, "adopt_refused", "earlier release"},
+		{&engine.NotAdoptableError{Installed: []string{"core"}}, "adopt_refused", "already installed"},
 		{&engine.NotAppliedError{Version: 20260101000000}, "rollback_refused", "20260101000000"},
 		{&engine.MissingFileError{Module: "core", Version: 20260101000000}, "rollback_refused", "20260101000000"},
 		{&engine.TargetError{Version: 20260101000000, Module: "core"}, "target_refused", "20260101000000"},

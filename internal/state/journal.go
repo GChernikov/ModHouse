@@ -49,13 +49,11 @@ type Event struct {
 	Duration    time.Duration
 	AppliedBy   string
 	ToolVersion string
-	// RunID is the run that wrote the event; Record defaults it to Config.Run. "" for an
-	// event written before the column.
+	// RunID is the run that wrote the event; Record defaults it to Config.Run.
 	RunID string
 }
 
-// eventColumns are the columns Record writes. Column alias (the names of a migration in
-// a migrator used before modhouse, written by earlier releases) stays NULL.
+// eventColumns are the columns Record writes.
 const eventColumns = "module, version, action, file, checksum, content, error, duration_ms, applied_by, " +
 	"tool_version, run_id"
 
@@ -243,21 +241,6 @@ func (m *ModuleState) AdoptedOnly() bool {
 	e, ok := m.Latest[0]
 
 	return ok && len(m.Latest) == 1 && e.Action == Adopt
-}
-
-// Adopting reports whether the module is not installed but has adopt events: an adopt
-// that recorded migrations (an earlier release) was interrupted.
-func (m *ModuleState) Adopting() bool {
-	if m.Installed() {
-		return false
-	}
-	for _, e := range m.Latest {
-		if e.Action == Adopt {
-			return true
-		}
-	}
-
-	return false
 }
 
 // Installed reports whether version 0 is applied.

@@ -357,3 +357,53 @@ func TestPortableKeepsBindings(t *testing.T) {
 		})
 	}
 }
+
+// TestDumpExclude (docs/spec/CONFIG.md, dump.exclude): an excluded object is in no file
+// and no lock entry of a full dump, what references it cannot be dumped without it, diff
+// does not compare it on either side, and schema install leaves it to its owner.
+func TestDumpExclude(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	ctx := t.Context()
+	db := chtest.Database(t, env)
+	for _, s := range []string{
+		"CREATE TABLE orders @on (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"CREATE TABLE schema_migrations @on (v String) ENGINE = MergeTree ORDER BY v",
+	} {
+		execOK(t, db, env.SQL(s))
+	}
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	exclude := engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB", Exclude: []string{"schema_*"}})
+	d, err := testEngine(t, env, db, fsys, exclude).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Files) != 1 || d.Files[0].Object != "orders" || len(d.Lock.Objects) != 1 || d.Partial ||
+		!slices.Equal(d.Excluded, []string{"schema_migrations"}) {
+		t.Errorf("want a full dump of orders, got %+v", d)
+	}
+
+	// Installed elsewhere, and the owner creates its journal another way: diff compares
+	// the rest; without the exclusion the journals differ.
+	other := chtest.Database(t, env)
+	if _, err := testEngine(t, env, other, withDump(fsys, d), exclude).InstallSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	execOK(t, other, env.SQL("CREATE TABLE schema_migrations @on (v String, at DateTime) ENGINE = MergeTree ORDER BY v"))
+	rep, err := engine.Diff(ctx, db, other, "schema_*")
+	if err != nil || !rep.OK() || !slices.Equal(rep.Excluded, []string{"schema_migrations"}) {
+		t.Errorf("diff with the exclusion: %+v %v", rep, err)
+	}
+	if rep, err := engine.Diff(ctx, db, other); err != nil || rep.OK() {
+		t.Errorf("diff without it: %+v %v", rep, err)
+	}
+	// A table of the module that is gone is still a difference.
+	execOK(t, other, env.SQL("DROP TABLE orders @on SYNC"))
+	if rep, err := engine.Diff(ctx, db, other, "schema_*"); err != nil || !slices.Equal(rep.OnlySource, []string{"orders"}) {
+		t.Errorf("a missing object of the module: %+v %v", rep, err)
+	}
+
+	execOK(t, db, env.SQL("CREATE VIEW applied @on AS SELECT max(v) AS v FROM schema_migrations"))
+	_, err = testEngine(t, env, db, fsys, exclude).Dump(ctx, "m")
+	wantDumpRefused(t, err, "applied → schema_migrations")
+}

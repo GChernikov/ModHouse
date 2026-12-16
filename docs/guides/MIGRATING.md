@@ -47,19 +47,19 @@ modhouse schema dump --module reports                            # prefix report
 - Run it against production, or a fresh copy of it, with the same ClickHouse version.
   `schema dump` only reads. The `schema.lock` it writes is what `adopt` later compares
   with production, and `SHOW CREATE` output can differ between ClickHouse versions.
-- ClickHouse hides passwords: `schema dump` writes `PASSWORD '[HIDDEN]'` and lists the line;
-  write the placeholder there (`lint` refuses `'[HIDDEN]'`). Values of variables
-  (broker lists, topic prefixes) are written as they are on the server: put the
-  placeholders into the files once, then `schema refresh` keeps them. Commit `schema/`
-  and use that commit as the base of the next refreshes (`base_ref`): a refresh from an
-  older base replays the migrations of the previous tool, writes the objects from them,
-  and refuses a placeholder of `schema/` they write otherwise.
+- Values that differ between environments (brokers, topics, groups, dictionary
+  sources) become `${…}` placeholders, and a password ClickHouse hides becomes a
+  required one: the dump lists them ([CLI.md](../spec/CLI.md#portable-dump)). Give them
+  values in `vars`, rename them as you like: the next dump keeps what you write.
+  Commit `schema/` and use that commit as the base of the next refreshes (`base_ref`).
 - To copy the schema to another environment without taking the source database over,
   follow [Portable schema export](PORTABLE_SCHEMA.md). It uses
   `schema dump`, target-specific variables and `install`; no adoption
   of the source is required.
 - Objects of other modules (their `schema/`), ModHouse's state tables and `.inner*`
-  tables are skipped. Tables of the old migrator are not: exclude them with `--objects`.
+  tables are skipped. The journal of the old migrator is not: leave it out with
+  `dump.exclude` ([CONFIG.md](../spec/CONFIG.md)), which `diff` then does not compare
+  either.
 - Files land in `schema/<object>.sql`; move them into folders as you like (folders do
   not change the order). `schema.lock` records what each object references, and an
   install creates every object after what it references, flows (Kafka MVs, refreshable
@@ -129,7 +129,7 @@ The steps above hold. In addition:
 3. **Guard with a precondition** on the old tool's version table (above). An
    environment that is behind X refuses adoption instead of being recorded wrongly.
 4. **Keep the old table** as history. ModHouse never changes, truncates or drops tables
-   that no module declares (`schema dump` and `diff` do read them; exclude it there).
+   that no module declares; `dump.exclude` keeps it out of `schema dump` and `diff`.
 5. **Port, don't replay.** The old migrations are not copied: `schema/` already
    contains their result. New changes are ModHouse migrations. Logic that the old tool
    computed at run time becomes `vars`, e.g. a `CLUSTER_HOST_COUNT` variable for an
@@ -145,6 +145,9 @@ The steps above hold. In addition:
    Rollback needs `allow_rollback: true` and migrations with a Down section. The old
    tool's migrations are not in ModHouse, so they cannot be rolled back through it.
 7. Remove the old tool after every environment has been adopted.
+
+Not ready to freeze it? Keep it, and keep the schema it gives in ModHouse as a snapshot:
+[Use ModHouse with an external migrator](EXTERNAL_MIGRATOR.md).
 
 ### From Goose or a Goose-based layout
 

@@ -352,8 +352,8 @@ diff of the two canonical texts (`-` schema.lock, `+` live).
   differs, the statements of Up and of Down are compared token by token with the stored
   content: a **cosmetic edit** (comments, whitespace, `-- +goose` markers rewritten as
   `-- +modhouse`) passes, `status` does not report it and `install` goes on. A change of
-  any token, of the section of a statement, or of an annotation (`-- +modhouse alias`,
-  `breaking`) is an **error**; an exception (`-- +modhouse allow`) changes nothing that
+  any token, of the section of a statement, or of an annotation (`-- +modhouse
+  breaking`) is an **error**; an exception (`-- +modhouse allow`) changes nothing that
   runs, so adding or changing one is cosmetic.
 
     An edit is an **error**: reported by `status`, and `install` refuses to run until it is
@@ -383,15 +383,6 @@ diff of the two canonical texts (`-` schema.lock, `+` live).
   says why on the line before the statement: `-- +modhouse allow destructive_change:
   <reason>`. `install` does not refuse; `plan` lists these statements of the migrations
   it would execute (text and JSON `destructive`).
-
-### Aliases
-
-Earlier releases took a database over from a migrator that kept running, by the names
-of its migrations (`-- +modhouse alias <name>`, `adopt.previous`). `adopt` now takes a
-baseline without migrations ([CLI.md, "adopt"](CLI.md#adopt)), so the line has no
-effect: rule `migration_aliases` warns about it. It stays in a migration a database
-applied, since it is a part of the checksum; a new migration does not have it. The
-journal keeps the `alias` of the events written then ([STATE_TABLES.md](STATE_TABLES.md)).
 
 ### Exceptions
 
@@ -476,8 +467,8 @@ Applied to every `.sql` file (schema, migrations) before execution:
     goose's markers are still read, so that files taken over from goose keep their
     checksums: `-- +goose Up`, `Down`, `StatementBegin`, `StatementEnd` (any case of the
     word, as in goose); `-- +goose ENVSUB ON|OFF` is ignored (substitution is always done,
-    step 1). The two families are not mixed in one file (`alias`, `breaking` and `allow`
-    are not section markers and go with either).
+    step 1). The two families are not mixed in one file (`breaking` and `allow` are
+    not section markers and go with either).
 
     **A malformed marker is a project error** (`section_markers`, always checked, no
     settings): `lint`, `plan`, `install` and every command that executes files stop before

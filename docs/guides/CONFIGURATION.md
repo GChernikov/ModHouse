@@ -420,6 +420,7 @@ variable:
 dump:
   database_var: CH_DB            # database name inside string literals → ${CH_DB}
   replicated_args: omit           # leave out Keeper arguments equal to the server's defaults
+  exclude: [goose_db_version]     # the journal of an external migrator: never dumped or compared
 ```
 
 - A placeholder stands where refresh writes it back by its place: the value of a setting

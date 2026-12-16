@@ -75,9 +75,6 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 			outOfOrder = append(outOfOrder, ooo...)
 			mp.AppliedWithoutFile = withoutFile(m, ms)
 		} else {
-			if ms.Adopting() {
-				return nil, &NotAdoptableError{Unfinished: []string{name}}
-			}
 			if err := r.planBootstrap(m, ms, mp); err != nil {
 				return nil, err
 			}
@@ -407,8 +404,6 @@ func (r *run) planAdopt(ctx context.Context, snap *snapshot) (*Plan, error) {
 		case ms.AdoptedOnly():
 		case ms.Installed():
 			bad.Installed = append(bad.Installed, name)
-		case ms.Adopting():
-			bad.Unfinished = append(bad.Unfinished, name)
 		case len(m.Migrations) > 0 || m.Lock != nil && m.Lock.Migration != 0:
 			bad.Migrations = append(bad.Migrations, name)
 		case len(m.SQLFiles()) > 0 && len(m.SchemaFiles()) == 0:

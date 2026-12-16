@@ -477,10 +477,7 @@ modhouse install --dry-run   # print the statements only
    `plan`, `adopt` and `reapply` check the same.
 2. **Variables** of the selected modules are checked against `vars`.
 3. **Mode.** When the database has no state tables but objects of `schema/` exist, the
-   run stops (exit 2) and suggests `adopt`: `install` never takes a database over. A
-   module not installed whose adopt by an earlier release did not finish (it has
-   `adopt` events but no version 0) is refused as well (`adopt_refused`): finish it with
-   that release.
+   run stops (exit 2) and suggests `adopt`: `install` never takes a database over.
 4. **Preflight**, when the plan is not empty and not `--dry-run`, before the lock and
    before anything is applied. Every problem is listed; exit 1. It refuses:
     - ClickHouse Cloud (`cloud_mode = 1`); a database with engine `Replicated` outside
@@ -700,7 +697,6 @@ modhouse schema dump --module shop --objects 'orders*'
 | `--module M` | the module to write (required) |
 | `--objects PATTERN` | only the objects matching these glob patterns; other files kept |
 | `--out DIR` | write into DIR instead of `schema/` of the module; the previous files are those of DIR when it has any |
-| `--portable` | no effect: every dump is portable; `--portable=false` is a usage error |
 
 **Details**
 
@@ -733,8 +729,8 @@ unedited (checksum), no failed one, and the applied ones first in the order of t
 module; else the dump is refused (`dump_refused`): use `schema refresh`, or dump into a
 module without migrations. No other migrator is read.
 
-**What is dumped.** Objects of other modules (the inventory), the state tables and
-`.inner*` tables are skipped, and so are objects without the module's `prefix` when it
+**What is dumped.** Objects of other modules (the inventory), the state tables,
+`.inner*` tables and the objects of `dump.exclude` (listed as `excluded`) are skipped, and so are objects without the module's `prefix` when it
 has one. The inventory is `schema/` of the other modules, so tables created by the
 migrations of a migration-only module, or by another tool, are taken as well: use a
 prefix or `--objects` (comma-separated glob patterns) to exclude them.
@@ -999,8 +995,6 @@ modhouse adopt
     - one with migrations, or whose `schema.lock` has a `migration`, is refused: the
       baseline has none (check out the baseline commit). The history of the previous
       migrator stays its own; ModHouse neither reads nor records it;
-    - one whose adopt by an earlier release did not finish (`adopt` events of
-      migrations, no version 0) is refused: finish it with that release;
     - one without `schema/` is refused, it has nothing to compare with. An empty module
       (no schema or migrations) is adopted along: it has nothing to compare and needs
       no `schema.lock`.
@@ -1152,8 +1146,9 @@ modhouse diff --source "$STAND_DSN" --target "$PROD_DSN"
 It compares:
 
 - the canonical DDL of the two databases ([TESTS_FORMAT.md](TESTS_FORMAT.md)), both
-  formatted by the source server, the state tables and `.inner*` tables excluded: a
-  line diff per object that differs;
+  formatted by the source server, the state tables, `.inner*` tables and the objects
+  of `dump.exclude` ([CONFIG.md](CONFIG.md)) excluded on both sides, the last listed as
+  `excluded`: a line diff per object that differs;
 - the tables each materialized view of both databases fires on
   (`system.tables.dependencies_table`): an edge the DDL does not show. A view dropped
   without `SYNC` and created again has been seen without it. Each such view is

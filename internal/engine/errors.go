@@ -166,17 +166,15 @@ func (e *MissingObjectsError) Error() string {
 func (*MissingObjectsError) Code() string { return codeAdoptRefused }
 
 // NotAdoptableError is returned by Adopt for modules that are installed, have
-// migrations or no schema/, and by Adopt and Install for a module whose adopt by an
-// earlier release did not finish.
+// migrations or no schema/.
 type NotAdoptableError struct {
 	Installed  []string
 	NoSchema   []string
 	Migrations []string
-	Unfinished []string
 }
 
 func (e *NotAdoptableError) empty() bool {
-	return len(e.Installed)+len(e.NoSchema)+len(e.Migrations)+len(e.Unfinished) == 0
+	return len(e.Installed)+len(e.NoSchema)+len(e.Migrations) == 0
 }
 
 func (e *NotAdoptableError) Error() string {
@@ -190,10 +188,6 @@ func (e *NotAdoptableError) Error() string {
 	if len(e.Migrations) > 0 {
 		parts = append(parts, "migrations or a migration in schema.lock, adopt takes a baseline without them "+
 			"(check out the baseline commit): "+list(e.Migrations))
-	}
-	if len(e.Unfinished) > 0 {
-		parts = append(parts, "an adopt of an earlier release did not finish, finish it with that release: "+
-			list(e.Unfinished))
 	}
 
 	return "cannot adopt modules (" + strings.Join(parts, "; ") + ")"

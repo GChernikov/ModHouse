@@ -25,7 +25,8 @@ deployment entry point, environment-specific options and application tests usabl
   unmanaged-schema guard.
 - **Takeover without a freeze** (added 2026-11-16, **removed 2026-12-16**: `adopt` takes a
   baseline without migrations, the previous migrator frozen at its last version and its
-  journal not read; the line stays inert, rule `migration_aliases` warns about it. Was: for a project whose previous migrator
+  journal not read; the annotation, the rule, the column and the refusals of the old
+  keys removed too, as no release had them. Was: for a project whose previous migrator
   keeps getting migrations until every environment has switched): a migration names
   itself in the previous migrator (`-- +modhouse alias <name>`, several for a squash),
   `adopt.previous` lists what that migrator applied; adopt records those, executes the
@@ -2068,6 +2069,31 @@ what consumers need; both depend on the contract the consumer declares).
   - Not now: placeholders in the query of a view, the `REFRESH` of an RMV (a candidate:
     one clause like the TTL), arguments `key = value` of an engine.
 
+### v0.1 schema manager — a snapshot next to any migrator (before the v0.1.0 release)
+
+- **Decided 2026-12-16**: ModHouse keeps the schema as a snapshot whoever migrates the
+  database; a takeover without a freeze is gone. One branch, a commit per stage:
+  - **Adopt takes a baseline only** ✅: `adopt.auto`, `adopt.previous` and aliases refused
+    or inert (above, v0.1); `adopt` at a baseline without migrations.
+  - **Every dump is portable** ✅: `--portable` is the default and `--portable=false`
+    refused. Names are deterministic: `${module.object.place}` (letters, digits, `_`,
+    `.`; a byte else is `-XX`), the topic and group of Kafka and the host, port and user
+    of a dictionary source among them; a placeholder the previous files wrote at the
+    same place is kept, so a dump of the same database writes the same bytes. Boundary
+    by the journal of ModHouse only; files staged and swapped (`.modhouse-dump`), an
+    interrupted swap refused until it is cleaned up.
+  - **`schema install` and `schema render`** ✅: `schema/` of every module into an empty
+    database, no state tables, no migrations, proved by verify, the lock and no other
+    object; or rendered as one SQL file.
+  - **External migrator** ✅: `dump.exclude` (dump, `diff` on both sides, the proof of
+    `schema install`), [EXTERNAL_MIGRATOR.md](guides/EXTERNAL_MIGRATOR.md), `examples/goose`
+    and `TestGooseBaseline` in the examples job.
+  - **Native flow** ✅: `TestNativeTakeover` (dump → adopt → the first migration refreshed
+    from the baseline → the adopted database and a new one alike → the next migration
+    once on both).
+  - Not taken: reference data in the snapshot (JSONL), a lock v7, the history of another
+    migrator, a generic runner of migrators.
+
 ### v0.2 — after the switch
 
 - **Moved from the spec and the guides** (stage S, 2026-11-28: the spec describes only
@@ -3014,9 +3040,7 @@ commit after a green ci-local:
    `Config` / `Engine`, `modhousetest.Run` / `RunConsistency` / `RunProject`); about 60
    of the 136 root identifiers are result and error types.
 
-**Before switching a project from its previous migrator**: every environment is checked read-only with `modhouse plan
---adopt` (runs `adopt.previous` and checks its names, gaps and squashes; compares an
-environment at the head with `schema.lock`); an environment behind the head is compared
-only after its missing migrations ran, by its first `install`, which fails before the
-modules are recorded installed. Findings from a takeover go into `v0.1.x` patch
+**Before switching a project from its previous migrator**: the migrator is frozen at a
+baseline, and every environment is checked read-only with `modhouse plan --adopt`
+(compares it with `schema.lock` and runs `adopt.preconditions`). Findings from a takeover go into `v0.1.x` patch
 releases.

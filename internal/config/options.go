@@ -94,7 +94,9 @@ func (c *Config) adopt() engine.AdoptConfig {
 }
 
 func (c *Config) dump() engine.DumpConfig {
-	return engine.DumpConfig{DatabaseVar: c.Dump.DatabaseVar, ReplicatedArgs: c.Dump.ReplicatedArgs}
+	return engine.DumpConfig{
+		DatabaseVar: c.Dump.DatabaseVar, ReplicatedArgs: c.Dump.ReplicatedArgs, Exclude: c.Dump.Exclude,
+	}
 }
 
 func (c *Config) lock() engine.LockConfig {

@@ -75,29 +75,6 @@ func (uniqueVersions) Check(c *Context) []Violation {
 	return out
 }
 
-// migrationAliases: an alias (-- +modhouse alias <name>) named a migration in a migrator
-// used before modhouse; adopt no longer reads that migrator, so the line has no effect.
-// It stays in a migration a database applied (its checksum) and is not written in a new
-// one.
-type migrationAliases struct{}
-
-func (migrationAliases) Name() string { return "migration_aliases" }
-
-func (migrationAliases) Check(c *Context) []Violation {
-	var out []Violation
-	for _, m := range c.Project.Modules {
-		for _, mig := range m.Migrations {
-			if len(sqlfile.Aliases(string(mig.Content))) > 0 {
-				out = append(out, Violation{Module: m.Name, Path: mig.Path, Message: "-- +modhouse alias has no " +
-					"effect (adopt takes a baseline, it reads no other migrator); keep it in an applied migration, " +
-					"whose checksum it is a part of, and do not write it in a new one"})
-			}
-		}
-	}
-
-	return out
-}
-
 // migrationOrder: migrations added since the base ref are newer than every migration
 // of the same module at the base ref.
 type migrationOrder struct{}

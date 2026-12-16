@@ -133,8 +133,6 @@ cp dump/schema.lock lock.before
 modhouse schema dump --module shop --out dump/schema
 cmp dump/schema/orders_dict.sql orders_dict.before
 cmp dump/schema.lock lock.before
-! modhouse schema dump --module shop --portable=false
-stderr 'every dump is portable'
 
 # schema refresh. schema/ lacks the new migration: a fresh install runs it after the
 # bootstrap and agrees with the upgraded one, but schema.lock does not include it.

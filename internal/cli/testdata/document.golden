@@ -211,6 +211,8 @@
 .result.checks[].consistency.modules[].diff.fires[].target[] string
 .result.checks[].consistency.modules[].diff.unverified array
 .result.checks[].consistency.modules[].diff.unverified[] string
+.result.checks[].consistency.modules[].diff.excluded array
+.result.checks[].consistency.modules[].diff.excluded[] string
 .result.checks[].consistency.modules[].schema_lock array, omitempty
 .result.checks[].consistency.modules[].schema_lock[] string
 .result.checks[].consistency.modules[].contract array, omitempty
@@ -259,6 +261,8 @@
 .result.modules[].diff.fires[].target[] string
 .result.modules[].diff.unverified array
 .result.modules[].diff.unverified[] string
+.result.modules[].diff.excluded array
+.result.modules[].diff.excluded[] string
 .result.modules[].schema_lock array, omitempty
 .result.modules[].schema_lock[] string
 .result.modules[].contract array, omitempty
@@ -302,6 +306,8 @@
 .result.fires[].target[] string
 .result.unverified array
 .result.unverified[] string
+.result.excluded array
+.result.excluded[] string
 
 [install]
 .result object
@@ -474,6 +480,8 @@
 .result.portable.dropped[] object
 .result.portable.dropped[].name string
 .result.portable.dropped[].object string
+.result.excluded array, omitempty
+.result.excluded[] string
 
 [schema install]
 .result object
@@ -515,6 +523,8 @@
 .result[].portable.dropped[] object
 .result[].portable.dropped[].name string
 .result[].portable.dropped[].object string
+.result[].excluded array, omitempty
+.result[].excluded[] string
 
 [schema render]
 .result object

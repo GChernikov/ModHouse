@@ -163,6 +163,13 @@ dump:
                            # default_replica_name; a template replaces them, e.g.
                            # "'/clickhouse/tables/{uuid}/{shard}', '{replica}'";
                            # default: as reported, database name in the path → {database}
+  exclude: [string]      # optional; names or path.Match patterns of objects of another
+                         # tool (the journal of an external migrator, goose_db_version):
+                         # schema dump does not write them, diff does not compare them on
+                         # either side, schema install does not count them as foreign.
+                         # Refused: "*", a bad pattern. A dump of a module with migrations
+                         # that would exclude one, or of an object that references one,
+                         # is refused (dump_refused).
 
 graph:                   # the object graph of schema refresh (DESIGN.md, "Order")
   passive_engines: [string]    # added to the default list: engines (path.Match patterns)
@@ -386,10 +393,6 @@ adopt:
     - name: previous migrator reached the freeze version
       query: "SELECT max(version) >= '20260301000000' FROM schema_migrations"
 ```
-
-`adopt.auto` and `adopt.previous` of earlier releases are refused (`config_invalid`)
-with what replaces them: `install` no longer takes a database over, and `adopt` takes a
-baseline without reading the journal of the previous migrator.
 
 Note: an env variable that is legitimately empty (e.g. `KAFKA_GROUP_PREFIX=`) is
 defined and expands to an empty string; only unset variables are errors.

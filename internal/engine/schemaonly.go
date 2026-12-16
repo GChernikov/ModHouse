@@ -223,7 +223,7 @@ func (r *run) checkEmpty(ctx context.Context) error {
 }
 
 // proveSchema compares the database with the files: every object where it should be
-// (verify), equal to schema.lock, and no other object.
+// (verify), equal to schema.lock, and no other object but those of dump.exclude.
 func (r *run) proveSchema(ctx context.Context) error {
 	rep, err := r.verify(ctx)
 	if err != nil {
@@ -248,7 +248,7 @@ func (r *run) proveSchema(ctx context.Context) error {
 	}
 	out := &SchemaLockError{}
 	for _, name := range slices.Sorted(maps.Keys(tables)) {
-		if !declared[name] && !replacementTableName.MatchString(name) {
+		if !declared[name] && !replacementTableName.MatchString(name) && !excluded(name, r.e.opts.dump.Exclude) {
 			out.Mismatched = append(out.Mismatched, name+" (created by something else meanwhile)")
 		}
 	}

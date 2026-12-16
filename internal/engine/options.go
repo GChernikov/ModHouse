@@ -127,6 +127,10 @@ type DumpConfig struct {
 	// CLICKHOUSE_DB. Empty keeps the name (prefixes outside literals are always
 	// stripped).
 	DatabaseVar string
+	// Exclude are path.Match patterns of objects of another tool (the journal of an
+	// external migrator): a dump does not write them, diff and schema install do not
+	// compare or count them.
+	Exclude []string
 }
 
 // WithTopology sets the topology; default a single server (Topology{}).

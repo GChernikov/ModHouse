@@ -242,6 +242,8 @@ To serve it locally, run `make site SERVE=1`.
 - [Configuring a project](docs/guides/CONFIGURATION.md) — single node, cluster, cluster
   of one, environments, `schema dump`
 - [Portable schema export](docs/guides/PORTABLE_SCHEMA.md) — copy a live schema to another environment without changing migrators
+- [Use ModHouse with an external migrator](docs/guides/EXTERNAL_MIGRATOR.md) — a snapshot
+  of the schema in Git, the migrator applies only what came after it
 - [Moving an existing database](docs/guides/MIGRATING.md) — dump, prove, adopt; from
   [Goose](docs/guides/FROM_GOOSE.md)
 - [Migration playbook](docs/guides/MIGRATION_PLAYBOOK.md) — SQL templates for columns,

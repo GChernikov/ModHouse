@@ -64,7 +64,6 @@ compared: what `schema refresh` and `install` log goes to stderr. An example hol
 | [`idempotent_ddl`](#idempotent_ddl) | `error` | [Migrations](#migrations) |
 | [`non_idempotent_statement`](#non_idempotent_statement) | `warning` | [Migrations](#migrations) |
 | [`empty_migration`](#empty_migration) | `warning` | [Migrations](#migrations) |
-| [`migration_aliases`](#migration_aliases) | `warning` | [Migrations](#migrations) |
 | [`hidden_secret`](#hidden_secret) | `error` | [Migrations](#migrations) |
 | [`placeholder_place`](#placeholder_place) | `error` | [Migrations](#migrations) |
 | [`rename_of_view_source`](#rename_of_view_source) | `error` | [Migrations](#migrations) |
@@ -251,28 +250,6 @@ CREATE TABLE IF NOT EXISTS orders (day Date, amount UInt64) ENGINE = MergeTree O
 -- modules/shop/migrations/20260102000000_nothing.sql --
 -- +modhouse up
 -- the backfill moved to the next release
-```
-
-### `migration_aliases`
-
-**Default level:** `warning` · **Runs in:** `lint` and the first step of `modhouse check`
-
-**Checks.** A migration has no `-- +modhouse alias <name>` line.
-
-**Why.** Earlier releases matched the line with the migrations of a migrator used before ModHouse (`adopt.previous`). `adopt` now takes a baseline without migrations ([CLI.md, "adopt"](CLI.md#adopt)): the line has no effect.
-
-**Exceptions.** Keep the line in a migration a database applied: it is a part of the checksum, and removing it is an edit. Do not write it in a new one.
-
-```txtar
-$ modhouse lint
-shop/migrations/20260101000000_orders.sql: warning: -- +modhouse alias has no effect (adopt takes a baseline, it reads no other migrator); keep it in an applied migration, whose checksum it is a part of, and do not write it in a new one [migration_aliases]
-0 error(s), 1 warning(s) in 1 module(s)
--- modhouse.yaml --
--- modules/shop/module.yaml --
--- modules/shop/migrations/20260101000000_orders.sql --
--- +modhouse alias 001_orders.sql
--- +modhouse up
-CREATE TABLE IF NOT EXISTS orders (day Date, amount UInt64) ENGINE = MergeTree ORDER BY day;
 ```
 
 ### `hidden_secret`
@@ -1092,7 +1069,7 @@ The files of the project are what ModHouse can read: mostly project errors.
 
 ```txtar
 $ modhouse lint
-shop/migrations/20260101000000_orders.sql:3: unknown annotation -- +modhouse dwon: want up, down, statement begin, statement end, alias, breaking or allow [section_markers]
+shop/migrations/20260101000000_orders.sql:3: unknown annotation -- +modhouse dwon: want up, down, statement begin, statement end, breaking or allow [section_markers]
 1 error(s), 0 warning(s) in 1 module(s)
 [exit 2]
 -- modhouse.yaml --

@@ -267,31 +267,6 @@ type Adopt struct {
 	Preconditions []Precondition `yaml:"preconditions"`
 }
 
-// removedKeys are keys of earlier releases that do nothing any more, with what to do.
-var removedKeys = map[string]string{
-	"adopt.auto": "install no longer adopts: run modhouse adopt once, at the baseline commit",
-	"adopt.previous": "adopt no longer reads the journal of the previous migrator: bring the database to " +
-		"the baseline with that migrator, then run modhouse adopt",
-}
-
-// checkRemoved refuses a key of removedKeys, naming what replaces it.
-func checkRemoved(root *yaml.Node) error {
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		sec := root.Content[i+1]
-		if sec.Kind != yaml.MappingNode {
-			continue
-		}
-		for j := 0; j+1 < len(sec.Content); j += 2 {
-			key := root.Content[i].Value + "." + sec.Content[j].Value
-			if why, ok := removedKeys[key]; ok {
-				return fmt.Errorf("%w: %s was removed (%s); delete it", ErrInvalid, key, why)
-			}
-		}
-	}
-
-	return nil
-}
-
 // Precondition is a query that must return true before adopt.
 type Precondition struct {
 	Name  string `yaml:"name"`
@@ -302,6 +277,9 @@ type Precondition struct {
 type Dump struct {
 	DatabaseVar    string `yaml:"database_var"`
 	ReplicatedArgs string `yaml:"replicated_args"`
+	// Exclude are names or path.Match patterns of objects of the database that belong to
+	// another tool (the journal of an external migrator).
+	Exclude []string `yaml:"exclude"`
 }
 
 // Graph is the graph section.
@@ -412,9 +390,6 @@ func Parse(data []byte, lookup Lookup) (*Config, error) {
 		content = append(content, root.Content[i], root.Content[i+1])
 	}
 	root.Content = content
-	if err := checkRemoved(root); err != nil {
-		return nil, err
-	}
 	// Node.Decode cannot reject unknown fields; decode the re-encoded document.
 	clean, err := yaml.Marshal(root)
 	if err != nil {
@@ -481,6 +456,12 @@ func (c *Config) check() error {
 	}
 	errs = append(errs, c.Naming.check()...)
 	errs = append(errs, c.Layers.check()...)
+	for _, p := range c.Dump.Exclude {
+		if _, err := path.Match(p, ""); err != nil || p == "" || p == "*" {
+			errs = append(errs, fmt.Errorf("%w: dump.exclude: %q is no pattern of names, or matches every object",
+				ErrInvalid, p))
+		}
+	}
 	for name := range c.Vars {
 		if !envsub.ValidName(name) {
 			errs = append(errs, fmt.Errorf("%w: vars: invalid variable name %q (want %s)", ErrInvalid,

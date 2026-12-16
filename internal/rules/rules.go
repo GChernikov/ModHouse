@@ -230,7 +230,6 @@ func All() []Rule {
 		placeholderPlace{},
 		fileEncoding{},
 		emptyMigration{},
-		migrationAliases{},
 		testLayout{},
 		renameOfViewSource{},
 		materializeAfterAdd{},
@@ -277,7 +276,6 @@ var defaultLevels = map[string]Level{
 	"duplicate_stream_group":       LevelWarning,
 	"dict_query_qualified":         LevelWarning,
 	"down_roundtrip":               LevelWarning,
-	"migration_aliases":            LevelWarning,
 }
 
 // DefaultLevel returns the level of a rule a project does not set.

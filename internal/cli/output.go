@@ -271,6 +271,9 @@ func printDump(w io.Writer, d *engine.Dump, dir string) {
 		fprintf(w, "%s (%s)\n", f.Path, f.Kind)
 	}
 	fprintf(w, "%d object(s) of %s written to %s, %d unchanged kept verbatim\n", len(d.Files), d.Module, dir, verbatim)
+	for _, o := range d.Excluded {
+		fprintf(w, "excluded (dump.exclude): %s\n", o)
+	}
 	if p := d.Portable; p != nil {
 		printPortable(w, p)
 	}
@@ -321,6 +324,9 @@ func printDiff(w io.Writer, rep *engine.DiffReport) {
 	}
 	for _, o := range rep.Unverified {
 		fprintf(w, "matching except values one server hides (not compared): %s\n", o)
+	}
+	for _, o := range rep.Excluded {
+		fprintf(w, "excluded (dump.exclude, not compared): %s\n", o)
 	}
 	fprintf(w, "%d matching, %d only in source, %d only in target, %d different, %d firing differently\n",
 		rep.Matching, len(rep.OnlySource), len(rep.OnlyTarget), len(rep.Different), len(rep.Fires))

@@ -70,11 +70,7 @@ func ParseLock(data []byte) (*Lock, error) {
 	if err := yaml.Unmarshal(data, &l); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLock, err)
 	}
-	switch {
-	case l.Version > 0 && l.Version < LockVersion:
-		return nil, fmt.Errorf("%w: version %d is no longer read; regenerate it with `modhouse schema refresh`",
-			ErrInvalidLock, l.Version)
-	case l.Version != LockVersion:
+	if l.Version != LockVersion {
 		return nil, fmt.Errorf("%w: unsupported version %d", ErrInvalidLock, l.Version)
 	}
 	if l.Objects == nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,7 +21,6 @@ func (a *app) dumpCommand() *cobra.Command {
 	var (
 		module, out string
 		objects     []string
-		portable    bool
 	)
 	cmd := &cobra.Command{
 		Use:   "dump --module M",
@@ -32,9 +30,6 @@ func (a *app) dumpCommand() *cobra.Command {
 			c, err := a.config()
 			if err != nil {
 				return err
-			}
-			if !portable {
-				return fmt.Errorf("%w: --portable=false was removed: every dump is portable", errUsage)
 			}
 			opts := []engine.RunOption{engine.Objects(objects...)}
 			if out != "" {
@@ -70,7 +65,6 @@ func (a *app) dumpCommand() *cobra.Command {
 		"other files are kept and schema.lock is merged")
 	f.StringVar(&out, "out", "", "schema directory to write (default: schema/ of the module); "+
 		"schema.lock is written next to it")
-	f.BoolVar(&portable, "portable", true, "no effect: every dump is portable (an earlier release needed it)")
 	_ = cmd.MarkFlagRequired("module")
 
 	return cmd
@@ -139,7 +133,7 @@ func (a *app) diffCommand() *cobra.Command {
 				return err
 			}
 			defer dst.Close()
-			rep, err := engine.Diff(cmd.Context(), src, dst)
+			rep, err := engine.Diff(cmd.Context(), src, dst, c.Dump.Exclude...)
 			if err != nil {
 				return err
 			}

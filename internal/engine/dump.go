@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -26,6 +27,8 @@ type Dump struct {
 	// Portable is what a dump of a live database wrote as variables and found the
 	// environment needs; nil for schema refresh.
 	Portable *PortableDump `json:"portable,omitempty"`
+	// Excluded are the objects of the database dump.exclude left out.
+	Excluded []string `json:"excluded,omitempty"`
 }
 
 // DumpFile is one generated schema file.
@@ -156,13 +159,18 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 		return nil, err
 	}
 	boundary := m.LastMigration() // the history of schema refresh has every migration
+	var excluded []string
 	if pv == nil {
+		if excluded = excludeObjects(keep, e.opts.dump.Exclude); len(excluded) > 0 && len(m.Migrations) > 0 {
+			return nil, unprovenBoundary(m, "dump.exclude leaves out "+strings.Join(excluded, ", ")+
+				", which one of them may have created")
+		}
 		if boundary, err = e.dumpBoundary(ctx, m, len(ro.objects) > 0); err != nil {
 			return nil, err
 		}
 	}
 	d := &Dump{
-		Module: module, Partial: len(ro.objects) > 0,
+		Module: module, Partial: len(ro.objects) > 0, Excluded: excluded,
 		Lock: &SchemaLock{
 			Version: project.LockVersion, ServerVersion: f.version, Migration: boundary,
 			Objects: map[string]project.LockObject{},
@@ -177,6 +185,9 @@ func (e *Engine) dump(ctx context.Context, p *Project, f *dumpFacts, module stri
 		return nil, err
 	}
 	if pv == nil {
+		if err := checkExcludedRefs(d, e.opts.dump.Exclude); err != nil {
+			return nil, err
+		}
 		d.Portable.keeper.observeOthers(p, f.graph, d.Lock.Objects)
 		if err := d.Portable.refused(f.k.DB); err != nil {
 			return nil, err
@@ -437,4 +448,38 @@ func (pf *previousFiles) into(p *Project, module string) *Project {
 	}
 
 	return &out
+}
+
+// excludeObjects drops from keep the objects that match a pattern of dump.exclude and
+// returns them.
+func excludeObjects(keep map[string]bool, patterns []string) []string {
+	var out []string
+	for name, ok := range keep {
+		if ok && excluded(name, patterns) {
+			keep[name] = false
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+
+	return out
+}
+
+// checkExcludedRefs refuses a dump whose objects reference an excluded one: installed
+// without it, they would fail or read nothing.
+func checkExcludedRefs(d *Dump, patterns []string) error {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(d.Lock.Objects)) {
+		for _, to := range slices.Sorted(maps.Keys(d.Lock.Objects[name].After)) {
+			if excluded(to, patterns) {
+				out = append(out, name+" → "+to)
+			}
+		}
+	}
+	if len(out) > 0 {
+		return refuseDump("these objects reference an object dump.exclude leaves out, and could not be installed "+
+			"without it: %s; exclude them too, or keep it", strings.Join(out, ", "))
+	}
+
+	return nil
 }

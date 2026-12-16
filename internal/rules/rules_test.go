@@ -235,34 +235,6 @@ func TestMigrationOrder(t *testing.T) {
 	}
 }
 
-// TestMigrationAliases: every migration with an alias line is named, once; a line that
-// only looks like one (another word, not at the start of a line) is not.
-func TestMigrationAliases(t *testing.T) {
-	p := load(t, fstest.MapFS{
-		"a/migrations/20260101000000_x.sql": file("-- +modhouse alias V1\nSELECT 1"),
-		"a/migrations/20260101000001_y.sql": file("-- +modhouse alias V2\n-- +modhouse alias V3\nSELECT 1"),
-		"b/migrations/20260101000004_w.sql": file("  -- +modhouse alias V1\nSELECT 1"),
-		"b/migrations/20260101000005_v.sql": file("-- +modhouse aliases V9\nSELECT 1 -- +modhouse alias V8"),
-	})
-	vs := Run(&Context{Project: p}, []Rule{migrationAliases{}})
-	got := make([]string, 0, len(vs))
-	for _, v := range vs {
-		got = append(got, v.Path)
-		if !strings.Contains(v.Message, "has no effect") {
-			t.Errorf("%s: %s", v.Path, v.Message)
-		}
-	}
-	want := []string{
-		"a/migrations/20260101000000_x.sql", "a/migrations/20260101000001_y.sql", "b/migrations/20260101000004_w.sql",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %q\nwant %q", got, want)
-	}
-	if l := DefaultLevel("migration_aliases"); l != LevelWarning {
-		t.Errorf("level %s, want a warning", l)
-	}
-}
-
 // TestPlaceholderPlace: in a module with schema files, a placeholder of a CREATE or an
 // ALTER stands in a place schema refresh writes back (sqlfile.Places), in the schema
 // files and in both sections of the migrations; the database variable stands anywhere;
@@ -296,7 +268,7 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 43 {
+	if len(seen) != 42 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 	for name := range defaultLevels {

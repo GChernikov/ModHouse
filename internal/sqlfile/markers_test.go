@@ -23,6 +23,7 @@ func TestMarkerErrorsMisspelled(t *testing.T) {
 		"-- +goose",
 		"-- +modhouse statement",
 		"-- +modhouse statement start",
+		"-- +modhouse alias 001_init.sql",
 	} {
 		src := "CREATE TABLE t (x UInt8) ENGINE = Memory;\n" + marker + "\nDROP TABLE t;\n"
 		errs := MarkerErrors(src)
@@ -40,7 +41,6 @@ func TestMarkerErrorsWellFormed(t *testing.T) {
 		"-- +goose NO TRANSACTION\n-- +goose Up\nSELECT 1;",
 		"-- +modhouse up\nSELECT 1;\n-- +modhouse statement begin\nSELECT 2;\n-- +modhouse statement end\n" +
 			"-- +modhouse down\nSELECT 3;",
-		"-- +modhouse alias 001_init.sql\n-- +goose Up\nSELECT 1;",
 		"-- +modhouse breaking v: the reason\nSELECT 1;",
 		// ordinary text that contains the words
 		"-- the goose down migration of the old tool\nSELECT 1;",
@@ -101,7 +101,7 @@ func TestSameStatements(t *testing.T) {
 		{"the case of a keyword", "-- +goose Up\nalter TABLE t ADD COLUMN IF NOT EXISTS x UInt8;\n-- +goose Down\nALTER TABLE t DROP COLUMN IF EXISTS x;\n", false},
 		{"a statement moved to Down", "ALTER TABLE t ADD COLUMN IF NOT EXISTS x UInt8;\n-- +goose Down\n-- +goose Up\nALTER TABLE t DROP COLUMN IF EXISTS x;\n", false},
 		{"Down removed", "ALTER TABLE t ADD COLUMN IF NOT EXISTS x UInt8;\n", false},
-		{"an alias added", "-- +modhouse alias 001_x.sql\n" + base, false},
+		{"a breaking change declared", "-- +modhouse breaking v: why\n" + base, false},
 		{"an exception added", strings.Replace(base, "ALTER", "-- +modhouse allow idempotent_ddl: why\nALTER", 1), true},
 		{"a string literal", strings.Replace(base, "UInt8", "UInt8 DEFAULT 'a b'", 1), false},
 	} {
