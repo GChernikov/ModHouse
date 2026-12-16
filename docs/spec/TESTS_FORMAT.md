@@ -317,22 +317,25 @@ server asserts; with `print_pretty_type_names = 0`; the formatter of one server 
 the same text whatever version printed the input), then normalised on its tokens:
 
 1. `db.name` → `name`, only where `name` is an object of the database: a column
-   `db.name` of a Nested `db` stays. Also inside the string literal that names a
+   `db.name` of a Nested `db` stays when name is not an object; ambiguous expression
+   qualifiers shadowed by an explicit alias or CTE are also kept. Also inside the string literal that names a
    dictionary or a Join table (`dictGet('db.dict', …)`, `joinGet`; another literal
    `'db.name'` is data) and in a parameterised-view call printed as one quoted name (`` `db.pv`(…) ``,
    25.8+), written in backquotes and formatted again (which names the server quotes is a
    keyword list of each release). Other databases, `default` included, stay.
 2. The SQL of a dictionary `QUERY '…'` / `INVALIDATE_QUERY '…'`: qualifications as in 1
    and `database = 'db'` → `database = '<db>'` for a `CLICKHOUSE` source without `HOST`
-   (of this server), in a query that reads one table of `system` and nothing else (no
-   join, `WITH`, `UNION`, subquery or second table, the column unqualified): elsewhere
+   or a named collection, in a query that reads only `system.parts` (no projection
+   mentioning `database`, shadowing alias, join, `WITH`, `UNION`, subquery or second
+   table, the column unqualified): elsewhere
    the column may be data, and two values of it stay different. Comments are dropped,
    whitespace between tokens collapsed to one space.
 3. Dictionary `DB 'db'` of such a source → `DB '<db>'`; the database argument `'db'` of
    the `Distributed`, `Buffer` and `Merge` engines and of the table functions `merge`,
    `cluster`, `clusterAllReplicas` (the server stores `currentDatabase()` there as the
-   name) → `'<db>'`. The names of another source or host and the arguments of `remote`
-   and `remoteSecure` (another server) stay as written.
+   name) → `'<db>'`. The names of another source or host (including a named collection) and the
+   arguments of `remote` and `remoteSecure` (another server) stay as written,
+   including remote calls inside dictionary query strings.
 4. Replicated engines: the Keeper path and replica name (the two leading string
    arguments) → `'<path>', '<replica>'`; other arguments (the version column of
    `ReplicatedReplacingMergeTree`, …) are compared.

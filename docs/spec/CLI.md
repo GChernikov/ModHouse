@@ -733,6 +733,12 @@ has one. The inventory is `schema/` of the other modules, so tables created by t
 migrations of a migration-only module, or by another tool, are taken as well: use a
 prefix or `--objects` (comma-separated glob patterns) to exclude them.
 
+**Cluster completeness.** In configured cluster or replicated topology a live dump
+reads placement across all replicas (unavailable replicas are not skipped). If a
+selected object exists only on another replica, the dump refuses before writing.
+The same scope filters apply. This checks the names in the selected inventory,
+not DDL equality between replicas; their definitions are not merged.
+
 **Object kind** (`schema.lock`, [MODULE_FORMAT.md](MODULE_FORMAT.md)) is what the server
 says: `dict` (created by `CREATE DICTIONARY`), `view`, `rmv` (materialized view with
 `REFRESH`), `mv`, `table` (also a table with the `Dictionary` engine), `other` (any other
@@ -752,18 +758,20 @@ kind).
       kept without it;
     - inside literals — dictionary `DB '...'`, qualified names in dictionary queries, a
       literal equal to the database name compared with the column `database` in a
-      dictionary query that reads one table of `system` and nothing else (`SELECT … FROM
-      system.parts WHERE database = ''db''`: no join, `WITH`, `UNION`, subquery or second
-      table, the column unqualified), the name of a dictionary `'db.d'` given
+      dictionary query reading only `system.parts` (`SELECT … FROM system.parts WHERE
+      database = ''db''`: no projection mentioning `database`, shadowing alias, join,
+      `WITH`, `UNION`, subquery or second table, the column unqualified), the name of a dictionary `'db.d'` given
       to `dictGet`, `dictHas`, `joinGet`, … — the database name is replaced by
       `${<dump.database_var>}` when configured and kept otherwise. It must not be
       stripped there: a dictionary query does not resolve unqualified names in its `DB`.
-      Only a `CLICKHOUSE` source without `HOST` reads this server: the `DB` and query of
+      Only a `CLICKHOUSE` source without `HOST` or a named collection is treated as local: the `DB` and query of
       another source or host, the arguments of `remote()` and `remoteSecure()`, and any
       other literal equal to the name (data: `'db'`, `'db.orders'`, `database = 'db'` of
       another query) are kept as written; the first, and a query of this server that
-      keeps a literal equal to the name, are listed to **check by hand** (below) with the
-      reason.
+      keeps a literal or qualifier equal to the name, are listed to **check by hand**
+      (below) with the reason. A qualifier shadowed by an explicit alias or CTE is
+      kept in ambiguous expression positions, not resolved by a full SQL parser.
+      Remote calls are left alone also inside dictionary query strings.
 4. `CREATE TABLE | DICTIONARY | MATERIALIZED VIEW` → add `IF NOT EXISTS`;
    `CREATE VIEW` → `CREATE OR REPLACE VIEW`.
 5. Add `ON CLUSTER '<cluster>'` in cluster topology, except for objects allowed

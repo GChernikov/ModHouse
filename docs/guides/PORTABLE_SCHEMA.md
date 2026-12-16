@@ -118,7 +118,7 @@ It does not automatically edit `modhouse.yaml`.
 
 Use a separate project for exports: a full dump replaces the module's previous
 schema inventory. When exporting from a database managed by another migrator,
-exclude its metadata tables with `--objects` or module prefixes as needed.
+exclude its journal with `dump.exclude` so it is also omitted from comparisons.
 
 ## 3. Review and configure the target
 
@@ -159,15 +159,17 @@ Confirm that the connection now points to the empty target database:
 
 <!-- e2e -->
 ```bash
-modhouse plan
-modhouse install
-modhouse verify
+modhouse schema install
 ```
 
-The installer creates the objects in dependency order, creates ModHouse's state
-tables in the target, and verifies object presence. The source stays under its
-existing management. No `adopt`, migration history or `schema refresh` is required
-for this one-time installation.
+The schema installer creates the objects in dependency order and verifies the
+result against the snapshot, without creating ModHouse state tables or running
+migrations. The source stays under its existing management. No `adopt`, migration
+history or `schema refresh` is required for this installation. Alternatively,
+`modhouse schema render` produces one ordered SQL file using the target connection
+and configured values. Rendered SQL may contain secrets (use a private file and
+do not commit it); execute it in an empty target in one session, stopping at the
+first error. Rendering does not install or record a migration baseline.
 
 The target table starts empty. To demonstrate that the dictionary reads from the
 target rather than the source, insert a different row into the target and reload it:
@@ -212,7 +214,13 @@ the portable dump refuses rather than writing an unusable definition.
 The workflow copies object definitions to a compatible environment; it does not
 copy data, users, grants, stream offsets or server configuration, convert arbitrary
 topologies, or synchronize an already installed schema on subsequent dumps.
-In a cluster it reads the catalog of the connected server.
+In a configured cluster or replicated topology, a live dump checks whether any
+selected object exists only on another replica. It refuses before writing files
+if the connected server does not see the complete selected catalog or the other
+replicas cannot be read. Connect to a replica with the full catalog, or narrow
+the scope of the dump deliberately. Merging definitions from several replicas is
+not supported; neither this check nor `diff` proves DDL equivalence across all
+replicas.
 
 See the [portable dump specification](../spec/CLI.md#portable-dump) for the exact
 supported positions, report fields and refusal conditions. See
@@ -221,6 +229,7 @@ settings.
 
 ## Next steps
 
-Keep your current migrator and use ModHouse only for fresh environments, or add
+[Keep your current migrator](EXTERNAL_MIGRATOR.md) and use ModHouse for fresh environments
+and CI validation, or add
 [tests](TESTING.md) against a disposable copy. If you later decide to manage
 migrations with ModHouse, follow [Moving to ModHouse](MIGRATING.md).

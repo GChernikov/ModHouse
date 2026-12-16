@@ -9,6 +9,11 @@ which the CI of ModHouse itself runs.
 
 ## The pull request
 
+The commands below use ModHouse's native migrator. If you keep your own migrator,
+[the external migrator workflow](EXTERNAL_MIGRATOR.md#every-merge-request) applies
+only the new migrations over the previous snapshot in database A, installs the
+proposed snapshot in database B and compares them with `diff`.
+
 ```bash
 modhouse check --base-ref "$BASE"      # --skip-tag external when no broker is available
 ```

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
+
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/project"
 	"github.com/gchernikov/modhouse/internal/server"
@@ -72,6 +74,11 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 		return nil, err
 	}
 	excluded := excludeObjects(keep, e.opts.dump.Exclude)
+	if e.opts.topology.IsCluster() {
+		if err := e.checkDumpCatalog(ctx, m, f, ro.objects); err != nil {
+			return nil, err
+		}
+	}
 	if len(excluded) > 0 && len(m.Migrations) > 0 {
 		return nil, unprovenBoundary(m, "dump.exclude leaves out "+strings.Join(excluded, ", ")+
 			", which one of them may have created")
@@ -110,6 +117,46 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	}
 
 	return d, nil
+}
+
+// checkDumpCatalog guards live dumps against silently dropping objects that
+// exist only on other replicas. It checks names, not DDL equivalence or placement.
+func (e *Engine) checkDumpCatalog(ctx context.Context, m *Module, f *dumpFacts, patterns []string) error {
+	srv, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
+	if err != nil {
+		return err
+	}
+	// Unlike installation in replicated topology, a dump needs the whole catalog.
+	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"skip_unavailable_shards": 0}))
+	placement, err := ddl.ReplicaPlacement(ctx, e.db, srv.Cluster, srv.Database)
+	if err != nil {
+		return err
+	}
+	var remote []ddl.Table
+	for name := range placement.Hosts {
+		if f.graph.Objects[name] == nil {
+			remote = append(remote, ddl.Table{Name: name})
+		}
+	}
+	keep, err := dumpObjects(m, remote, f.owners, patterns)
+	if err != nil {
+		return err
+	}
+	excludeObjects(keep, e.opts.dump.Exclude)
+	var missing []string
+	for name, selected := range keep {
+		if selected {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return refuseDump("objects only on other replicas: %s; "+
+			"connect to a replica with the complete selected catalog or narrow the dump scope",
+			strings.Join(missing, ", "))
+	}
+
+	return nil
 }
 
 // dumpFacts are what a dump reads of the database, once for all the modules of schema

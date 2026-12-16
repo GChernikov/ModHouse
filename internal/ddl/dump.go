@@ -170,9 +170,14 @@ func dumpString(toks []sqlfile.Token, i int, db, keep string, objects map[string
 // object, a literal 'db.name' of objectArg and a literal equal to the database compared
 // with a column database (databaseLiteral) become the database variable (keep).
 func dumpQuery(query, db, keep string, objects map[string]bool) string {
-	toks := sqlfile.Lex(query)
+	toks := sqlfile.LexCode(query)
 	var edits []edit
-	for i, t := range toks {
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		if remoteAt(toks, i) {
+			i = sqlfile.ClosingParen(toks, i+1)
+			continue
+		}
 		name, named := strings.CutPrefix(sqlfile.Unquote(t.Text), db+".")
 		switch {
 		case qualifier(toks, i, db, objects) && t.Kind == sqlfile.Ident:
@@ -336,10 +341,11 @@ func KeptDatabaseName(ddl, db string) string {
 		"that it is this one"
 	toks, local := sqlfile.LexCode(ddl), localSource(ddl)
 	for i, t := range toks {
-		if t.Kind == sqlfile.Word && remoteFunctions[t.Text] && i+1 < len(toks) && toks[i+1].Is("(") {
-			if a := engineArg(toks, i+2, 1); a >= 0 && sqlfile.Unquote(toks[a].Text) == db {
-				return fmt.Sprintf(foreign, db)
-			}
+		if remoteDatabase(toks, i, db) {
+			return fmt.Sprintf(foreign, db)
+		}
+		if ambiguousDatabase(toks, i, db) {
+			return "has an ambiguous qualifier " + db + " (alias or CTE), kept as it is"
 		}
 		if !t.IsQuoted() || i == 0 {
 			continue
@@ -348,6 +354,10 @@ func KeptDatabaseName(ddl, db string) string {
 		switch v := sqlfile.Unquote(t.Text); {
 		case toks[i-1].Is("DB") && !local && v == db, query && !local && namesQualifier(v, db):
 			return fmt.Sprintf(foreign, db)
+		case query && remoteDatabaseInQuery(v, db):
+			return fmt.Sprintf(foreign, db)
+		case query && local && namesQualifier(v, db):
+			return "has a qualifier " + db + " in the query of its source, kept as it is: check its meaning by hand"
 		case query && local && keptLiteral(v, db):
 			return "has '" + db + "' in the query of its source, kept as data: write the database variable there " +
 				"by hand if it names this database"
@@ -357,10 +367,43 @@ func KeptDatabaseName(ddl, db string) string {
 	return ""
 }
 
+func remoteDatabase(toks []sqlfile.Token, i int, db string) bool {
+	if !remoteAt(toks, i) {
+		return false
+	}
+	start, end := argRange(toks, i+2, 1)
+	if start < 0 {
+		return false
+	}
+	switch end - start {
+	case 1:
+		return sqlfile.Unquote(toks[start].Text) == db ||
+			strings.HasPrefix(sqlfile.Unquote(toks[start].Text), db+".")
+	case 3:
+		return toks[start].IsName() && toks[start].Value == db && toks[start+1].Is(".")
+	}
+	return false
+}
+
+func remoteDatabaseInQuery(query, db string) bool {
+	toks := sqlfile.LexCode(query)
+	for i := range toks {
+		if remoteDatabase(toks, i, db) {
+			return true
+		}
+	}
+	return false
+}
+
+func ambiguousDatabase(toks []sqlfile.Token, i int, db string) bool {
+	return i+2 < len(toks) && toks[i].IsName() && toks[i].Value == db &&
+		toks[i+1].Is(".") && shadowedQualifier(toks, i, db)
+}
+
 // keptLiteral reports whether the SQL query has a string literal equal to db that is not
 // a database (databaseLiteral).
 func keptLiteral(query, db string) bool {
-	toks := sqlfile.Lex(query)
+	toks := sqlfile.LexCode(query)
 	for i, t := range toks {
 		if t.IsQuoted() && sqlfile.Unquote(t.Text) == db && !databaseLiteral(toks, i) {
 			return true

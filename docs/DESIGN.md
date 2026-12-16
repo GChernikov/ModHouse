@@ -99,7 +99,7 @@ in [ROADMAP.md](ROADMAP.md).
 |---|---|---|
 | fresh | no state tables | create state tables → apply `schema/` in order C (passive and triggers per module, one tail of initiators) → seed versions |
 | managed | state tables exist | per module: bootstrap from `schema/` if not installed, otherwise apply new migrations |
-| adopt | explicit `modhouse adopt` | check preconditions and that all `schema/` objects exist → create state tables → seed as a fresh install would; schema untouched |
+| adopt | explicit `modhouse adopt` | check baseline-only preconditions, schema equivalence and placement → create state tables → record version 0; schema untouched |
 
 Guards:
 

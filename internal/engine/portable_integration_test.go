@@ -395,3 +395,56 @@ func TestSecretPlaces(t *testing.T) {
 		t.Errorf("the report of the dump again shows the secret: %s", report)
 	}
 }
+
+// TestPortableAliasQueries checks the results, not just rewritten text: a
+// dictionary query may use the source database name as an alias or as data.
+func TestPortableAliasQueries(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("one server is enough for the query semantics")
+	}
+	ctx := t.Context()
+	src, dst := chtest.Database(t, env), chtest.Database(t, env)
+	db := dbName(t, src)
+	for _, q := range []string{
+		"CREATE TABLE orders (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"CREATE TABLE accounts (id UInt64, orders UInt64) ENGINE = MergeTree ORDER BY id",
+		"CREATE DICTIONARY alias_orders (id UInt64, value UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
+			"PASSWORD 'modhouse' QUERY 'SELECT id, " + db + ".orders AS value FROM " + db + ".accounts AS " + db +
+			"')) LIFETIME(0) LAYOUT(FLAT())",
+		"CREATE DICTIONARY alias_database (id UInt64, database String) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
+			"PASSWORD 'modhouse' QUERY 'SELECT toUInt64(dummy) + 1 AS id, \\'" + db + "\\' AS database FROM system.one " +
+			"WHERE database = \\'" + db + "\\'')) LIFETIME(0) LAYOUT(FLAT())",
+	} {
+		execOK(t, src, q)
+	}
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	d, err := testEngine(t, env, src, fsys).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Portable.Unclassified) != 2 {
+		t.Fatalf("want two queries to check by hand: %+v", d.Portable.Unclassified)
+	}
+	vars := engine.Vars{
+		"CH_DB": dbName(t, dst), "m.alias_orders.source.user": "default", "m.alias_orders.source.password": "modhouse",
+		"m.alias_database.source.user": "default", "m.alias_database.source.password": "modhouse",
+	}
+	if _, err := testEngine(t, env, dst, withDump(fsys, d), engine.WithVars(vars)).InstallSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	execOK(t, src, "INSERT INTO accounts VALUES (1, 10)")
+	execOK(t, dst, "INSERT INTO accounts VALUES (1, 20)")
+	for _, conn := range []*sql.DB{src, dst} {
+		execOK(t, conn, "SYSTEM RELOAD DICTIONARY alias_orders")
+		execOK(t, conn, "SYSTEM RELOAD DICTIONARY alias_database")
+		want(t, "the database alias", chtest.Strings(t, conn,
+			"SELECT dictGet('alias_database', 'database', toUInt64(1))"), []string{db})
+	}
+	want(t, "source orders", chtest.Strings(t, src,
+		"SELECT toString(dictGet('alias_orders', 'value', toUInt64(1)))"), []string{"10"})
+	want(t, "target orders", chtest.Strings(t, dst,
+		"SELECT toString(dictGet('alias_orders', 'value', toUInt64(1)))"), []string{"20"})
+	diffOK(t, src, dst)
+}

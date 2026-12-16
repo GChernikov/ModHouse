@@ -473,3 +473,51 @@ func TestCatalogDDLExperiment(t *testing.T) {
 	execOK(t, db, "ALTER TABLE catalog_altered ADD COLUMN extra UInt32")
 	compareCatalogDDL(t, db)
 }
+
+// A live dump must not silently lose a refreshable view on another replica.
+// Excluded or unselected objects do not make a deliberately narrower dump fail.
+func TestDumpCompleteReplicaCatalog(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if !env.IsCluster() {
+		t.Skip("needs a non-replicated database on two replicas")
+	}
+	ctx := t.Context()
+	db := chtest.Database(t, env)
+	other, err := sql.Open("clickhouse", env.ReplicaDSN(t, 1, dbName(t, db)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	execOK(t, db, env.SQL("CREATE TABLE common@on (id UInt64) ENGINE = MergeTree ORDER BY id"))
+	execOK(t, other, "CREATE MATERIALIZED VIEW remote_rmv REFRESH EVERY 1 HOUR APPEND TO common EMPTY AS SELECT toUInt64(1) AS id")
+	fsys := fstest.MapFS{"g/module.yaml": file("")}
+	full, err := testEngine(t, env, other, fsys).Dump(ctx, "g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := full.Lock.Objects["remote_rmv"]; !ok {
+		t.Fatal("the complete catalog lost the RMV")
+	}
+	fsys = withDump(fsys, full)
+	d, err := testEngine(t, env, db, fsys).Dump(ctx, "g")
+	var refused *engine.DumpRefusedError
+	if d != nil || !errors.As(err, &refused) || !strings.Contains(err.Error(), "remote_rmv") {
+		t.Fatalf("want refusal before writing a partial catalog, got %v, %v", d, err)
+	}
+	d, err = testEngine(t, env, db, fsys).Dump(ctx, "g", engine.Objects("common"))
+	if err != nil || len(d.Lock.Objects) != 1 {
+		t.Fatalf("scoped dump: %v, %v", d, err)
+	}
+	d, err = testEngine(t, env, db, fsys, engine.WithDump(engine.DumpConfig{
+		DatabaseVar: "CH_DB", Exclude: []string{"remote_rmv"},
+	})).Dump(ctx, "g")
+	if err != nil || len(d.Lock.Objects) != 1 {
+		t.Fatalf("excluded object: %v, %v", d, err)
+	}
+	target := chtest.Database(t, env)
+	if _, err := testEngine(t, env, target, fsys).InstallSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	diffOK(t, other, target)
+}

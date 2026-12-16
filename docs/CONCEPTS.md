@@ -6,7 +6,8 @@ What ModHouse is made of, why each part exists, and how they work together. The
 ## How it works
 
 ModHouse is a command-line tool. It keeps no server and no database of its own: its
-state is a few tables in your ClickHouse database, and everything else is files in git.
+native migrator keeps state in a few tables in your ClickHouse database. The
+standalone schema manager needs no such tables; the snapshot lives in Git.
 
 <picture>
   <source media="(max-width: 700px)" srcset="images/how-it-works-narrow.svg">
@@ -60,14 +61,18 @@ You can also start with a live ClickHouse database rather than migration history
 [`schema dump`](spec/CLI.md#portable-dump) writes per-object SQL files
 and `schema.lock`, replaces supported environment-specific values with placeholders,
 and reports the variables, infrastructure dependencies and objects to review.
-Supply the target environment's values and run `install` against a new database.
+Supply the target environment's values and run `schema install` against a new
+database (or `schema render` for an ordered SQL script). Neither command creates
+ModHouse's state tables or runs migrations.
 
 This copies the schema, not its data. You can keep your existing migration tool
 and leave the source database under its management. ModHouse's `adopt` command is
 only needed if you later choose to take over an existing database.
 
 [Copy a schema between environments](guides/PORTABLE_SCHEMA.md) walks through this
-standalone workflow. [Moving to ModHouse](guides/MIGRATING.md) covers adoption.
+standalone workflow. [Use an external migrator](guides/EXTERNAL_MIGRATOR.md) shows
+the baseline and the two CI paths without ModHouse's own migration journal.
+[Moving to ModHouse](guides/MIGRATING.md) covers adoption.
 
 ### The server is the oracle
 

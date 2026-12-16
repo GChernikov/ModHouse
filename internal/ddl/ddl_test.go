@@ -295,7 +295,7 @@ func TestTransform(t *testing.T) {
 		t.Fatalf("hidden password: %q", got)
 	}
 	in := "CREATE VIEW probe.v AS SELECT probe.x, probe.t1 FROM probe.t1 AS probe JOIN probe.t2 USING id"
-	want := "CREATE OR REPLACE VIEW v AS SELECT probe.x, t1 FROM t1 AS probe JOIN t2 USING id;\n"
+	want := "CREATE OR REPLACE VIEW v AS SELECT probe.x, probe.t1 FROM t1 AS probe JOIN t2 USING id;\n"
 	if got := Transform(in, TransformOptions{DB: "probe", Name: "v", Objects: objects}); got != want {
 		t.Fatalf("alias:\n got %q\nwant %q", got, want)
 	}
@@ -978,6 +978,99 @@ func TestDatabaseLiteral(t *testing.T) {
 	} {
 		if got := Transform(q, TransformOptions{DB: "a", Name: "v", Objects: objects}); !strings.Contains(got, "a.id") {
 			t.Errorf("%s: %s", q, got)
+		}
+	}
+}
+
+// TestPortableQueryBoundaries: equal spelling is not proof of a local database
+// reference. Dump and canonicalisation must agree about the supported positions.
+func TestPortableQueryBoundaries(t *testing.T) {
+	objects := map[string]bool{"d": true, "accounts": true, "orders": true}
+	const prefix = "CREATE DICTIONARY a.d (id UInt64, value UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE("
+	opts := TransformOptions{DB: "a", Name: "d", DatabaseVar: "CH_DB", Objects: objects}
+	for _, tc := range []struct {
+		name, fields, dumped, canonical, warning string
+	}{
+		{
+			"alias", "QUERY 'SELECT a.orders AS value FROM a.accounts AS a'",
+			"SELECT a.orders AS value FROM ${CH_DB}.accounts AS a",
+			"SELECT a.orders AS value FROM accounts AS a", "check its meaning",
+		},
+		{
+			"cte", "QUERY 'WITH a AS (SELECT 1 AS orders) SELECT a.orders FROM a'",
+			"SELECT a.orders FROM a", "SELECT a.orders FROM a", "check its meaning",
+		},
+		{
+			"remote qualified", "QUERY 'SELECT id FROM remote(\\'host\\', a.orders)'",
+			"remote(\\'host\\', a.orders)", "remote(\\'host\\', a.orders)", "another server",
+		},
+		{
+			"remote string", "QUERY 'SELECT id FROM remoteSecure(\\'host\\', \\'a\\', \\'orders\\')'",
+			"remoteSecure(\\'host\\', \\'a\\', \\'orders\\')", "remoteSecure(\\'host\\', \\'a\\', \\'orders\\')", "another server",
+		},
+		{
+			"collection", "NAME source_connection DB 'a' QUERY 'SELECT id FROM a.orders'",
+			"DB 'a' QUERY 'SELECT id FROM a.orders'", "DB 'a' QUERY 'SELECT id FROM a.orders'", "another server",
+		},
+		{
+			"local", "DB 'a' QUERY 'SELECT id FROM a.orders'",
+			"DB '${CH_DB}' QUERY 'SELECT id FROM ${CH_DB}.orders'", "DB '<db>' QUERY 'SELECT id FROM orders'", "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := prefix + tc.fields + ")) LIFETIME(0) LAYOUT(FLAT())"
+			got := Transform(raw, opts)
+			if !strings.Contains(got, tc.dumped) {
+				t.Fatalf("dump %s, want %s", got, tc.dumped)
+			}
+			canonical, _ := Normalise(raw, "a", objects)
+			if !strings.Contains(canonical, tc.canonical) {
+				t.Fatalf("canonical %s, want %s", canonical, tc.canonical)
+			}
+			if warning := KeptDatabaseName(got, "a"); tc.warning == "" && warning != "" || !strings.Contains(warning, tc.warning) {
+				t.Errorf("diagnostic %q, want %q", warning, tc.warning)
+			}
+			if tc.name == "collection" {
+				portable := PortableOf("d", "Dictionary", got, "CH_DB")
+				if !slices.ContainsFunc(portable.Dependencies, func(d Dependency) bool {
+					return d.Kind == "named_collection" && d.Name == "source_connection"
+				}) {
+					t.Errorf("missing named collection dependency: %+v", portable)
+				}
+			}
+		})
+	}
+	raw := "CREATE VIEW a.v AS SELECT a.orders FROM a.accounts AS a"
+	opts.Name = "v"
+	if got := Transform(raw, opts); !strings.Contains(got, "VIEW v AS SELECT a.orders FROM accounts AS a") {
+		t.Errorf("view with alias: %s", got)
+	}
+	// Same function and query shape, different remote database: not equivalent.
+	a, _ := Normalise(prefix+"QUERY 'SELECT id FROM remote(\\'host\\', a.orders)'))", "a", objects)
+	b, _ := Normalise(strings.ReplaceAll(prefix+"QUERY 'SELECT id FROM remote(\\'host\\', a.orders)'))", "a.", "b."), "b", objects)
+	if a == b {
+		t.Error("canonical DDL hid the remote destination")
+	}
+}
+
+func TestSystemQueryAlias(t *testing.T) {
+	for _, query := range []string{
+		"SELECT dummy AS id, 'a' AS database FROM system.one WHERE database = 'a'",
+		"SELECT 1 AS id, 'a' AS database FROM system.parts WHERE database = 'a'",
+		"SELECT 1 AS id, 'a' database FROM system.parts WHERE database = 'a'",
+		"SELECT id FROM system.one WHERE database = 'a'",
+		"SELECT id FROM system.parts WHERE 1 GROUP BY database = 'a'",
+	} {
+		raw := "CREATE DICTIONARY a.d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(QUERY '" +
+			strings.ReplaceAll(query, "'", "\\'") + "'))"
+		got := Transform(raw, TransformOptions{DB: "a", Name: "d", DatabaseVar: "CH_DB"})
+		if strings.Contains(got, "${CH_DB}") || !strings.Contains(KeptDatabaseName(got, "a"), "kept as data") {
+			t.Errorf("ambiguous query: %s", got)
+		}
+		a, _ := Normalise(raw, "a", map[string]bool{"d": true})
+		b, _ := Normalise(strings.ReplaceAll(strings.ReplaceAll(raw, "a.d", "b.d"), "\\'a\\'", "\\'b\\'"), "b", map[string]bool{"d": true})
+		if a == b {
+			t.Errorf("canonical DDL hid the literal in %s", query)
 		}
 	}
 }

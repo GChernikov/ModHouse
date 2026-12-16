@@ -144,6 +144,9 @@ func NamedCollection(st Statement) string {
 		for _, f := range fields {
 			if toks[f[0]].Is("NAME") && f[2]-f[1] == 1 &&
 				(toks[f[1]].IsName() || toks[f[1]].IsQuoted()) {
+				if toks[f[1]].IsName() {
+					return toks[f[1]].Value
+				}
 				return Unquote(toks[f[1]].Text)
 			}
 		}
