@@ -336,7 +336,12 @@ the same text whatever version printed the input), then normalised on its tokens
    `cluster`, `clusterAllReplicas` (the server stores `currentDatabase()` there as the
    name) → `'<db>'`. The names of another source or host (including a named collection) and the
    arguments of `remote` and `remoteSecure` (another server) stay as written,
-   including remote calls inside dictionary query strings.
+   including remote calls inside dictionary query strings. A comparison accepts them
+   when they are equal as written, or when on each side they name the database of that
+   side (a dictionary that reads its own database through a `HOST`, with
+   `DB '${CH_DB}'`). In a scratch database, whose name is random, every such name is the
+   database: `schema refresh` writes `'<db>'` into the lock and the database variable
+   into a file.
 4. Replicated engines: the Keeper path and replica name (the two leading string
    arguments) → `'<path>', '<replica>'`; other arguments (the version column of
    `ReplicatedReplacingMergeTree`, …) are compared.

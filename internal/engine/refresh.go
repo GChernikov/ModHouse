@@ -78,6 +78,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
+	facts.k.Scratch = true
 	if err := pv.checkUntouchedEdits(ctx, p, installedNames, facts); err != nil {
 		return nil, err
 	}

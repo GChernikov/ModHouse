@@ -360,7 +360,7 @@ func (e *Engine) serverFile(ctx context.Context, facts *dumpFacts,
 	}
 	dc := e.opts.dump
 	return ddl.Transform(formatted, ddl.TransformOptions{
-		DB: facts.k.DB, Objects: facts.k.Objects, Name: name, OnCluster: cluster,
+		DB: facts.k.DB, Scratch: facts.k.Scratch, Objects: facts.k.Objects, Name: name, OnCluster: cluster,
 		ReplicatedArgs: dc.ReplicatedArgs, DatabaseVar: dc.DatabaseVar,
 		DefaultReplicaPath: facts.defaults.Path, DefaultReplicaName: facts.defaults.Name,
 		Defined: defined(origin),

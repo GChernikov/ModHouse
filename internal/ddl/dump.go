@@ -21,6 +21,9 @@ func LockDDL(canonical string) string {
 
 // TransformOptions configure Transform.
 type TransformOptions struct {
+	// Scratch: DB is a database modhouse created under a random name, so every name equal
+	// to it is the database (ownNames).
+	Scratch bool
 	// DB is the database the DDL was read from, Objects its objects.
 	DB      string
 	Objects map[string]bool
@@ -58,6 +61,9 @@ func Transform(raw string, o TransformOptions) string {
 	// Literal ${ in the DDL must survive variable substitution.
 	ddl := strings.ReplaceAll(strings.TrimSpace(raw), "${", "$${")
 	ddl = transformTokens(ddl, o)
+	if o.Scratch && o.DatabaseVar != "" {
+		ddl = ownNames(ddl, o.DB, "${"+o.DatabaseVar+"}", o.Objects, false)
+	}
 	ddl = header(ddl, o.Name, o.OnCluster)
 
 	return ddl + ";\n"

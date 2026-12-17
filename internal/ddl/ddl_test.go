@@ -244,6 +244,11 @@ func TestTransform(t *testing.T) {
 				"QUERY 'SELECT id FROM probe.t1 WHERE database = \\'probe\\''));\n",
 		},
 		{
+			"the engine Dictionary", "CREATE TABLE probe.t (`id` UInt64) ENGINE = Dictionary('probe.d')",
+			TransformOptions{DB: "probe", Name: "t", Objects: objects, DatabaseVar: "CH_DB"},
+			"CREATE TABLE IF NOT EXISTS t (`id` UInt64) ENGINE = Dictionary('${CH_DB}.d');\n",
+		},
+		{
 			// remote() reads another server; a literal 'db.name' outside dictGet is data
 			"remote and data", "CREATE VIEW probe.v AS SELECT 'probe' AS a, 'probe.t1' AS b, dictGet('probe.d', 'v', 1) AS c " +
 				"FROM remote('h', 'probe', 't1') AS r, remote('h', probe.t1) AS s, probe.t1",
@@ -752,6 +757,39 @@ func TestBind(t *testing.T) {
 // and an address as a variable with its value; a cluster, a storage policy and a named
 // collection are dependencies; a value with a placeholder (the database variable)
 // stays; an engine or a source it does not know is to check by hand.
+// TestOwnNames: the names Normalise and Transform leave alone, read as the database: in
+// canonical DDL and in a schema file.
+func TestOwnNames(t *testing.T) {
+	objects := map[string]bool{"t": true, "d": true}
+	for _, c := range []struct{ ddl, canonical, file string }{
+		{
+			"SOURCE(CLICKHOUSE(HOST 'h' DB 'x' TABLE 't'))", "SOURCE(CLICKHOUSE(HOST 'h' DB '<db>' TABLE 't'))",
+			"SOURCE(CLICKHOUSE(HOST 'h' DB '${V}' TABLE 't'))",
+		},
+		{
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT id, x.gone FROM x.t WHERE a = \\'x\\' AND b = \\'x.d\\''))",
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT id, x.gone FROM t WHERE a = \\'<db>\\' AND b = \\'d\\''))",
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT id, x.gone FROM ${V}.t WHERE a = \\'${V}\\' AND b = \\'${V}.d\\''))",
+		},
+		{
+			"SELECT 'x' AS a FROM remote('h', 'x', 't')", "SELECT 'x' AS a FROM remote('h', '<db>', 't')",
+			"SELECT 'x' AS a FROM remote('h', '${V}', 't')",
+		},
+		{"SELECT 1 FROM remote('h', x.t)", "SELECT 1 FROM remote('h', t)", "SELECT 1 FROM remote('h', ${V}.t)"},
+		{"SOURCE(CLICKHOUSE(HOST 'h' DB 'y' TABLE 't'))", "", ""},
+	} {
+		if c.canonical == "" {
+			c.canonical, c.file = c.ddl, c.ddl
+		}
+		if got := ownNames(c.ddl, "x", "", objects, false); got != c.canonical {
+			t.Errorf("canonical:\n got %s\nwant %s", got, c.canonical)
+		}
+		if got := ownNames(c.ddl, "x", "${V}", objects, false); got != c.file {
+			t.Errorf("file:\n got %s\nwant %s", got, c.file)
+		}
+	}
+}
+
 func TestPortableOf(t *testing.T) {
 	places := func(p Portable) []string {
 		var out []string
@@ -778,6 +816,19 @@ func TestPortableOf(t *testing.T) {
 				"setting.kafka_broker_list=kafka:9092/false/true",
 				"setting.kafka_topic_list=t/false/true",
 				"setting.kafka_sasl_password=/true/true",
+			},
+		},
+		{
+			"NATS", "CREATE TABLE n (`s` String) ENGINE = NATS SETTINGS nats_url = 'nats://u:p@h:4222', " +
+				"nats_password = 'p', nats_token = 't', nats_format = 'JSONEachRow'",
+			[]string{"setting.nats_url=/true/true", "setting.nats_password=/true/true", "setting.nats_token=/true/true"},
+		},
+		{
+			"RabbitMQ", "CREATE TABLE r (`s` String) ENGINE = RabbitMQ SETTINGS rabbitmq_host_port = 'h:5672', " +
+				"rabbitmq_address = 'amqp://u:p@h/', rabbitmq_password = 'p'",
+			[]string{
+				"setting.rabbitmq_host_port=h:5672/false/true", "setting.rabbitmq_address=/true/true",
+				"setting.rabbitmq_password=/true/true",
 			},
 		},
 		{

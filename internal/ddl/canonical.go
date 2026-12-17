@@ -49,6 +49,9 @@ type Canonicalizer struct {
 	// Parameterized are the parameterised views of the database: Canonical hides the
 	// values of the arguments of their calls, as 26.11+ shows them (HideViewArgs).
 	Parameterized map[string]bool
+	// Scratch: DB is a database modhouse created under a random name. No name equal to it
+	// is there by chance, so Canonical reads each as this database (ownNames).
+	Scratch bool
 }
 
 // NewCanonicalizer reads the current database of c and its objects. The DDL is
@@ -103,7 +106,20 @@ func (k *Canonicalizer) Canonical(ctx context.Context, ddl string) (string, erro
 		}
 	}
 
+	if k.Scratch {
+		n = k.own(n)
+	}
+
 	return HideViewArgs(n, k.DB, k.Parameterized), nil
+}
+
+// own is the canonical DDL text with every name equal to the database read as it.
+func (k *Canonicalizer) own(text string) string {
+	if k.DB == "" {
+		return text
+	}
+
+	return ownNames(text, k.DB, "", k.Objects, false)
 }
 
 // LineDiff is LineDiff of two DDLs of this database formatted for a person (Format),
@@ -128,7 +144,30 @@ func (k *Canonicalizer) LineDiff(ctx context.Context, a, b string) string {
 // '[HIDDEN]' — a secret one server shows and another does not (a Kafka SASL password,
 // credentials in a URL, s3 keys, a setting value: which ones depends on the release) —
 // matches a literal that is equal to it with each [HIDDEN] as any text (unhide).
+//
+// Names that may belong to another server (the source of a dictionary with a HOST,
+// remote()) are canonical as written. They are the same when they are equal, or when each
+// is the database of its own side: '<db>' of a schema.lock and the database it is
+// installed in, two databases of one schema that reads itself by its address.
 func (k *Canonicalizer) Same(ctx context.Context, a, b string) (bool, error) {
+	return k.SameIn(ctx, a, k, b)
+}
+
+// SameIn is Same of a, an object of the database of k, and b, one of that of other.
+func (k *Canonicalizer) SameIn(ctx context.Context, a string, other *Canonicalizer, b string) (bool, error) {
+	same, err := k.same(ctx, a, b)
+	if same || err != nil {
+		return same, err
+	}
+	ownA, ownB := k.own(a), other.own(b)
+	if ownA == a && ownB == b {
+		return false, nil
+	}
+
+	return k.same(ctx, ownA, ownB)
+}
+
+func (k *Canonicalizer) same(ctx context.Context, a, b string) (bool, error) {
 	if a == b {
 		return true, nil
 	}
@@ -672,6 +711,66 @@ func keeperArgs(toks []sqlfile.Token, open int) []edit {
 	}
 }
 
+// ownNames rewrites the names equal to db that Normalise and Transform leave alone, as
+// they may belong to another server or be data: the DB of a dictionary source, the
+// database of remote(), and in the SQL of a dictionary query any qualifier of an object
+// and any literal. With keep "" the result is canonical (name, '<db>'), else keep stands
+// for the database (a schema file). query: ddl is the SQL of a query.
+func ownNames(ddl, db, keep string, objects map[string]bool, query bool) string {
+	toks := sqlfile.LexCode(ddl)
+	prefix := ""
+	if keep != "" {
+		prefix = keep + "."
+	}
+	var edits []edit
+	remoteArg := -1
+	for i, t := range toks {
+		if remoteAt(toks, i) {
+			remoteArg = engineArg(toks, i+2, 1)
+		}
+		switch {
+		case qualifier(toks, i, db, objects):
+			edits = append(edits, edit{t.Off, toks[i+2].Off, prefix})
+		case t.Kind == sqlfile.String && i > 0:
+			position := query || toks[i-1].Is("DB") || i == remoteArg
+			if s := ownLiteral(t, toks[i-1], db, keep, objects, query, position); s != t.Text {
+				edits = append(edits, edit{t.Off, t.End, s})
+			}
+		}
+	}
+
+	return apply(ddl, edits)
+}
+
+// ownLiteral is the string literal t after prev as ownNames rewrites it; position: a
+// literal equal to db names the database there.
+func ownLiteral(t, prev sqlfile.Token, db, keep string, objects map[string]bool, query, position bool) string {
+	v := sqlfile.Unquote(t.Text)
+	name, named := strings.CutPrefix(v, db+".")
+	switch {
+	case !query && (prev.Is("QUERY") || prev.Is("INVALIDATE_QUERY")):
+		q := ownNames(v, db, keep, objects, true)
+		switch {
+		case q == v:
+			return t.Text
+		case keep != "":
+			return lineBreaks(sqlfile.QuoteString(q))
+		}
+
+		return sqlfile.QuoteString(q)
+	case v == db && position && keep == "":
+		return DBPlaceholder
+	case v == db && position:
+		return sqlfile.QuoteString(keep)
+	case query && named && objects[name] && keep == "":
+		return sqlfile.QuoteString(name)
+	case query && named && objects[name]:
+		return sqlfile.QuoteString(keep + "." + name)
+	}
+
+	return t.Text
+}
+
 // databaseLiteral reports whether the string literal toks[i] of a query names a
 // database: compared with the unqualified column database of a query that reads one table
 // of the database system and nothing else (an INVALIDATE_QUERY of system.parts). In any
@@ -741,12 +840,12 @@ func isSystemParts(toks []sqlfile.Token) bool {
 
 // objectArg reports whether the string literal toks[i] is the first argument of a
 // function that takes the name of a dictionary or a Join table ('db.name': dictGet,
-// dictHas, joinGet, …); another literal 'db.name' is data.
+// dictHas, joinGet, …) or of the engine Dictionary; another literal 'db.name' is data.
 func objectArg(toks []sqlfile.Token, i int) bool {
 	if i < 2 || !toks[i-1].Is("(") || toks[i-2].Kind != sqlfile.Word {
 		return false
 	}
 	f := toks[i-2].Text
 
-	return strings.HasPrefix(f, "dict") || strings.HasPrefix(f, "joinGet")
+	return strings.HasPrefix(f, "dict") || strings.HasPrefix(f, "joinGet") || f == "Dictionary"
 }

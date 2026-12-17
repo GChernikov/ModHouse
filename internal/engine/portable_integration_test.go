@@ -3,6 +3,7 @@
 package engine_test
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -278,6 +279,20 @@ func TestPortableTargets(t *testing.T) {
 		t.Errorf("to check by hand: %+v", u)
 	}
 	module := withDump(fsys, d)
+	// Dumped again over its own files, the dump is the same: every place is found again,
+	// the unquoted port of far too.
+	again, err := testEngine(t, env, a, module).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, f := range again.Files {
+		if !bytes.Equal(f.Content, d.Files[i].Content) {
+			t.Errorf("%s dumped again:\n%s\nwas\n%s", f.Path, f.Content, d.Files[i].Content)
+		}
+	}
+	if !bytes.Equal(again.Lock.Marshal(), d.Lock.Marshal()) {
+		t.Errorf("the lock dumped again:\n%s\nwas\n%s", again.Lock.Marshal(), d.Lock.Marshal())
+	}
 	for _, f := range d.Files {
 		if strings.Contains(string(f.Content), "'modhouse'") {
 			t.Errorf("%s holds the password", f.Path)

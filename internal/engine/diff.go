@@ -54,10 +54,15 @@ type DDLDiff struct {
 	Diff string `json:"diff"`
 }
 
-// compareDDL returns the diff of two canonical DDLs of object, nil when the server
-// reads them as the same statement (Canonicalizer.Same).
+// compareDDL returns the diff of two canonical DDLs of object of one database, nil when
+// the server reads them as the same statement (Canonicalizer.Same).
 func compareDDL(ctx context.Context, k *ddl.Canonicalizer, object, source, target string) (*DDLDiff, error) {
-	same, err := k.Same(ctx, source, target)
+	return diffDDL(ctx, k, k, object, source, target)
+}
+
+// diffDDL is compareDDL of an object of two databases, those of k and other.
+func diffDDL(ctx context.Context, k, other *ddl.Canonicalizer, object, source, target string) (*DDLDiff, error) {
+	same, err := k.SameIn(ctx, source, other, target)
 	if err != nil || same {
 		return nil, err //nolint:wrapcheck // the caller names the object
 	}
@@ -70,13 +75,14 @@ func compareDDL(ctx context.Context, k *ddl.Canonicalizer, object, source, targe
 
 // compare records an object of both databases: matching (unverified when equal only
 // through a value one hides), or different.
-func (r *DiffReport) compare(ctx context.Context, k *ddl.Canonicalizer, name, source, target string) error {
+func (r *DiffReport) compare(ctx context.Context, src, tgt *canonicalDB, name string) error {
+	source, target := src.ddl[name], tgt.ddl[name]
 	if source == target {
 		r.Matching++
 
 		return nil
 	}
-	d, err := compareDDL(ctx, k, name, source, target)
+	d, err := diffDDL(ctx, src.k, tgt.k, name, source, target)
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
@@ -110,10 +116,8 @@ func Diff(ctx context.Context, source, target *sql.DB, exclude ...string) (*Diff
 
 // diffFrom compares against an already collected canonical source schema. Refresh
 // uses the same snapshot to prove both the generated files and the lock entries.
-func diffFrom(ctx context.Context, source, target *sql.DB, src map[string]string, ex *exclusion,
+func diffFrom(ctx context.Context, source, target *sql.DB, src *canonicalDB, ex *exclusion,
 ) (*DiffReport, error) {
-	// Same and LineDiff need only the formatting server: the DDL is canonical already.
-	k := &ddl.Canonicalizer{Conn: source}
 	tgt, err := canonicalDDL(ctx, target, source, ex.skip)
 	if err != nil {
 		return nil, fmt.Errorf("target: %w", err)
@@ -122,20 +126,18 @@ func diffFrom(ctx context.Context, source, target *sql.DB, src map[string]string
 		OnlySource: []string{}, OnlyTarget: []string{}, Different: []DDLDiff{}, Fires: []FiresDiff{},
 		Unverified: []string{}, Excluded: slices.Sorted(maps.Keys(ex.seen)),
 	}
-	names := slices.Sorted(maps.Keys(src))
-	for _, n := range names {
-		t, ok := tgt[n]
-		switch {
-		case !ok:
+	for _, n := range slices.Sorted(maps.Keys(src.ddl)) {
+		if _, ok := tgt.ddl[n]; !ok {
 			rep.OnlySource = append(rep.OnlySource, n)
-		default:
-			if err := rep.compare(ctx, k, n, src[n], t); err != nil {
-				return nil, err
-			}
+
+			continue
+		}
+		if err := rep.compare(ctx, src, tgt, n); err != nil {
+			return nil, err
 		}
 	}
-	for _, n := range slices.Sorted(maps.Keys(tgt)) {
-		if _, ok := src[n]; !ok {
+	for _, n := range slices.Sorted(maps.Keys(tgt.ddl)) {
+		if _, ok := src.ddl[n]; !ok {
 			rep.OnlyTarget = append(rep.OnlyTarget, n)
 		}
 	}
@@ -148,8 +150,8 @@ func diffFrom(ctx context.Context, source, target *sql.DB, src map[string]string
 		return nil, fmt.Errorf("target: %w", err)
 	}
 	rep.Fires = diffFires(srcFires, tgtFires, func(v string) bool {
-		_, a := src[v]
-		_, b := tgt[v]
+		_, a := src.ddl[v]
+		_, b := tgt.ddl[v]
 
 		return a && b
 	})
@@ -180,9 +182,16 @@ func nonNil(s []string) []string {
 	return s
 }
 
+// canonicalDB is the canonical DDL of the objects of a database, by name, and the
+// Canonicalizer of that database.
+type canonicalDB struct {
+	k   *ddl.Canonicalizer
+	ddl map[string]string
+}
+
 // canonicalDDL returns the canonical DDL of the objects of the current database of db,
 // formatted by the server of formatter.
-func canonicalDDL(ctx context.Context, db, formatter *sql.DB, skip func(string) bool) (map[string]string, error) {
+func canonicalDDL(ctx context.Context, db, formatter *sql.DB, skip func(string) bool) (*canonicalDB, error) {
 	// A refreshable view may remove an internal replacement table between
 	// listing the catalog and SHOW CREATE. Retry the whole catalog, not just
 	// the missing object: never silently omit a table from the comparison.
@@ -210,7 +219,7 @@ read:
 			}
 		}
 
-		return out, nil
+		return &canonicalDB{k: k, ddl: out}, nil
 	}
 }
 
