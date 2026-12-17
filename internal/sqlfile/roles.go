@@ -45,7 +45,15 @@ var engineRoles = map[string]map[int]RoleKind{
 // service, or a topic or a group in it.
 var addressSettings = map[string]bool{
 	"kafka_broker_list": true, "kafka_topic_list": true, "kafka_group_name": true,
-	"rabbitmq_host_port": true, "rabbitmq_address": true, "nats_url": true,
+	"rabbitmq_host_port": true,
+}
+
+// urlSettings are the settings whose value is a URL that may hold credentials.
+var urlSettings = map[string]bool{"rabbitmq_address": true, "nats_url": true}
+
+// secretSettings are the settings that hold a credential, which a server may show.
+var secretSettings = map[string]bool{
+	"kafka_sasl_password": true, "rabbitmq_password": true, "nats_password": true, "nats_token": true,
 }
 
 // sourceAddresses are the keys of the SOURCE of a dictionary whose value is RoleAddress.
@@ -71,7 +79,9 @@ func PlaceRole(engine, address string) Role {
 		switch {
 		case addressSettings[key]:
 			return Role{Kind: RoleAddress}
-		case key == "kafka_sasl_password":
+		case urlSettings[key]:
+			return Role{Kind: RoleURL}
+		case secretSettings[key]:
 			return Role{Kind: RoleSecret}
 		}
 	case "source":

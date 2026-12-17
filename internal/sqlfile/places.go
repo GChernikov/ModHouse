@@ -378,13 +378,8 @@ func misplacedIn(toks []Token, placed func(int) bool, isVar func(envsub.Placehol
 // valueRange returns the byte range of toks[from:to] when it is one value: a literal
 // (string or number) or one placeholder.
 func valueRange(toks []Token, from, to int) (int, int, bool) {
-	switch {
-	case to-from == 1 && (toks[from].Kind == String || toks[from].Kind == Number):
-	case to-from == 4:
-		if _, n := PlaceholderAt(toks, from); n != 4 {
-			return 0, 0, false
-		}
-	default:
+	literal := to-from == 1 && (toks[from].Kind == String || toks[from].Kind == Number)
+	if _, n := PlaceholderAt(toks, from); !literal && (n == 0 || n != to-from) {
 		return 0, 0, false
 	}
 

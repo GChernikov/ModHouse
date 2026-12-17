@@ -808,18 +808,18 @@ The dump is a module another environment can install as it is, with its own valu
 ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand))
 are written as placeholders, by their place, never by their value:
 
-- **a credential** (the `PASSWORD` of a dictionary `SOURCE`, `kafka_sasl_password`, the
-  password argument of `MySQL` and `PostgreSQL`) and any other **value the server hides**
+- **a credential** (the `PASSWORD` of a dictionary `SOURCE`, `kafka_sasl_password`,
+  `rabbitmq_password`, `nats_password`, `nats_token`, the password argument of `MySQL` and `PostgreSQL`) and any other **value the server hides**
   (`'[HIDDEN]'`: the secret of `S3`, whose arguments have no fixed position) becomes a
   variable **without a value**, whether the server hides the credential or shows it: the
   operator of the target environment gives it. Its value is in no file, lock entry,
   report or error;
 - **a URL** (the URL argument of `URL`, `S3`, `S3Queue`, `HDFS`; the `URL` of a
-  dictionary `SOURCE`) becomes a variable **without a value** too: its credentials or its
+  dictionary `SOURCE`; `rabbitmq_address`, `nats_url`) becomes a variable **without a
+  value** too: its credentials or its
   query may hold a secret (a token) that releases before 26.3 show;
 - **the address of a service, or a name in it** (`kafka_broker_list`,
-  `kafka_topic_list`, `kafka_group_name`, `rabbitmq_host_port`, `rabbitmq_address`,
-  `nats_url`; the broker, topic and group arguments of `Kafka`, the address argument of
+  `kafka_topic_list`, `kafka_group_name`, `rabbitmq_host_port`; the broker, topic and group arguments of `Kafka`, the address argument of
   `MySQL`, `PostgreSQL`; `HOST`, `PORT` and `USER` of a dictionary `SOURCE`) becomes a
   variable with the value of the dumped database;
 - the database of an object of the database, by `dump.database_var` as above. Without

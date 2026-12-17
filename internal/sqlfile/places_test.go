@@ -90,6 +90,19 @@ func TestPlaces(t *testing.T) {
 			},
 		},
 		{
+			"names of several tokens", "CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(" +
+				"HOST 'h' PORT ${m.d-2Ec.source.port} USER 'u')) LIFETIME(300) LAYOUT(HASHED())",
+			[]string{"source.host='h'", "source.port=${m.d-2Ec.source.port}", "source.user='u'"},
+		},
+		{
+			"a setting by its own variable", "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id " +
+				"SETTINGS a = ${1m.t.setting.a}, b = 1", []string{"setting.a=${1m.t.setting.a}", "setting.b=1"},
+		},
+		{
+			"a malformed name is no value", "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id " +
+				"SETTINGS a = ${m..a}", nil,
+		},
+		{
 			"a nested list of a source is none", "CREATE DICTIONARY d (id UInt64) PRIMARY KEY id " +
 				"SOURCE(HTTP(url '${U}' format 'TSV' headers(header(name 'X' value '${T}')))) LIFETIME(0) LAYOUT(FLAT())",
 			[]string{"source.url='${U}'"},
