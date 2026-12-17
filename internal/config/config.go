@@ -264,11 +264,7 @@ type Install struct {
 
 // Adopt is the adopt section.
 type Adopt struct {
-	Auto          bool           `yaml:"auto"`
 	Preconditions []Precondition `yaml:"preconditions"`
-	// Previous is a query returning the names of the migrations a migrator used before
-	// modhouse applied (one column of strings), matched with the aliases of migrations.
-	Previous string `yaml:"previous"`
 }
 
 // Precondition is a query that must return true before adopt.
@@ -281,6 +277,10 @@ type Precondition struct {
 type Dump struct {
 	DatabaseVar    string `yaml:"database_var"`
 	ReplicatedArgs string `yaml:"replicated_args"`
+	// Exclude are names or path.Match patterns of objects of the database that belong to
+	// another tool (the journal of an external migrator).
+	Exclude     []string `yaml:"exclude"`
+	InitialData []string `yaml:"initial_data"`
 }
 
 // Graph is the graph section.
@@ -457,10 +457,17 @@ func (c *Config) check() error {
 	}
 	errs = append(errs, c.Naming.check()...)
 	errs = append(errs, c.Layers.check()...)
+	for _, p := range c.Dump.Exclude {
+		if _, err := path.Match(p, ""); err != nil || p == "" || p == "*" {
+			errs = append(errs, fmt.Errorf("%w: dump.exclude: %q is no pattern of names, or matches every object",
+				ErrInvalid, p))
+		}
+	}
+	errs = append(errs, c.Dump.checkInitialData()...)
 	for name := range c.Vars {
 		if !envsub.ValidName(name) {
-			errs = append(errs, fmt.Errorf("%w: vars: invalid variable name %q (want ^[A-Z][A-Z0-9_]*$)", ErrInvalid,
-				name))
+			errs = append(errs, fmt.Errorf("%w: vars: invalid variable name %q (want %s)", ErrInvalid,
+				name, envsub.NameRule))
 		}
 	}
 	if c.Install.Parallel < 0 {
@@ -615,4 +622,24 @@ func (c *Config) ModulesPath() string {
 	}
 
 	return filepath.Join(filepath.Dir(c.Path), c.ModulesDir)
+}
+
+// checkInitialData checks the explicit allowlist, not the presence of schema files:
+// a project must be able to configure it before its first live dump.
+func (d Dump) checkInitialData() []error {
+	var errs []error
+	seen := make(map[string]bool)
+	for _, name := range d.InitialData {
+		if project.NotFileName(name) != "" || strings.ContainsAny(name, "*?[]") || seen[name] {
+			errs = append(errs, fmt.Errorf("%w: dump.initial_data: invalid or repeated table name %q",
+				ErrInvalid, name))
+		}
+		seen[name] = true
+		for _, pattern := range d.Exclude {
+			if ok, _ := path.Match(pattern, name); ok {
+				errs = append(errs, fmt.Errorf("%w: dump.initial_data: %q also matches dump.exclude", ErrInvalid, name))
+			}
+		}
+	}
+	return errs
 }

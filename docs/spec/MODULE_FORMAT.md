@@ -308,7 +308,7 @@ value on production (no group prefix) compares exactly, and a lock written on an
 ClickHouse version is re-formatted by the live server first. A mismatch is reported as a
 diff of the two canonical texts (`-` schema.lock, `+` live).
 
-- `adopt` / auto-adopt compares every live object of the module with the lock (no
+- `adopt` compares every live object of the module with the lock (no
   scratch database needed at deploy time); any mismatch, an object missing from the
   lock, or a module with `schema/` but without `schema.lock` → exit 2 with the list.
 - A `schema.lock` of an older format version (1: DDL hashes; 2–3: without `file`,
@@ -352,8 +352,8 @@ diff of the two canonical texts (`-` schema.lock, `+` live).
   differs, the statements of Up and of Down are compared token by token with the stored
   content: a **cosmetic edit** (comments, whitespace, `-- +goose` markers rewritten as
   `-- +modhouse`) passes, `status` does not report it and `install` goes on. A change of
-  any token, of the section of a statement, or of an annotation (`-- +modhouse alias`,
-  `breaking`) is an **error**; an exception (`-- +modhouse allow`) changes nothing that
+  any token, of the section of a statement, or of an annotation (`-- +modhouse
+  breaking`) is an **error**; an exception (`-- +modhouse allow`) changes nothing that
   runs, so adding or changing one is cosmetic.
 
     An edit is an **error**: reported by `status`, and `install` refuses to run until it is
@@ -383,27 +383,6 @@ diff of the two canonical texts (`-` schema.lock, `+` live).
   says why on the line before the statement: `-- +modhouse allow destructive_change:
   <reason>`. `install` does not refuse; `plan` lists these statements of the migrations
   it would execute (text and JSON `destructive`).
-
-### Aliases
-
-A migration that a migrator used before ModHouse applied under another name names it in a
-line of its own:
-
-```sql
--- +modhouse alias 0042_add_is_deleted_to_raw_orders
-ALTER TABLE ...
-```
-
-- The name is opaque: one word, compared as is with the names the previous migrator
-  applied (`adopt.previous`, [CONFIG.md](CONFIG.md)); ModHouse knows nothing of that migrator's format.
-- No two migrations of the project share an alias (rule `migration_aliases`): each name
-  of the previous migrator is one migration of ModHouse. A migration may have several,
-  one per line: it squashes them (e.g. the baseline that stands for the history of the
-  previous migrator before its own dump). It is done only when the previous migrator
-  applied all of them; some but not all refuse the adopt.
-- The line is part of the file (checksum, `content`); every event of the migration
-  records the alias in `alias` ([STATE_TABLES.md](STATE_TABLES.md)).
-- Taking a database over from the previous migrator: [CLI.md, "adopt"](CLI.md#adopt).
 
 ### Exceptions
 
@@ -446,7 +425,10 @@ Applied to every `.sql` file (schema, migrations) before execution:
 1. **Variables.** `${NAME}` is replaced with the value of `NAME` from the configured
    variable source (`vars` in `modhouse.yaml`), everywhere in the file, including
    comments and the Down section.
-    - `NAME` must match `^[A-Z][A-Z0-9_]*$`; any other `${...}` is an error.
+    - `NAME` is one or more components separated by dots, each of letters (either
+      case), digits, `_` and `-XX` (a byte in upper-case hex): `${CH_DB}`,
+      `${shop.orders_queue.setting.kafka_topic_list}`; any other `${...}` (a space, a
+      default value) is an error.
     - Undefined variable → error (rule `variables`, checked by `lint` against the
       configured `vars`).
     - `$${` produces a literal `${` and is not substituted.
@@ -485,8 +467,8 @@ Applied to every `.sql` file (schema, migrations) before execution:
     goose's markers are still read, so that files taken over from goose keep their
     checksums: `-- +goose Up`, `Down`, `StatementBegin`, `StatementEnd` (any case of the
     word, as in goose); `-- +goose ENVSUB ON|OFF` is ignored (substitution is always done,
-    step 1). The two families are not mixed in one file (`alias`, `breaking` and `allow`
-    are not section markers and go with either).
+    step 1). The two families are not mixed in one file (`breaking` and `allow` are
+    not section markers and go with either).
 
     **A malformed marker is a project error** (`section_markers`, always checked, no
     settings): `lint`, `plan`, `install` and every command that executes files stop before
@@ -584,3 +566,12 @@ modules, not by two files of a module (in different folders), not in a spelling 
 differs only in case (a case-insensitive file system would mix the files), and not as
 a state table of ModHouse. With `naming` in the config, names match the pattern of their
 engine, role or kind after the module prefix (rule `naming`; [CONFIG.md](CONFIG.md)).
+
+
+## Optional initial data
+
+`<module>/initial_data/<table>.sql` is a generated artifact of a full live
+`schema dump` for each table named in `dump.initial_data` which belongs to the module.
+It contains only the captured literal INSERT (or the empty marker). Its DDL stays in
+`schema/` and its schema lock entry is unchanged. These files are not migrations,
+schema definitions or variable templates. Commit them with the same snapshot.

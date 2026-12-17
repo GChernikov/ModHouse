@@ -86,7 +86,9 @@ func TestParseErrors(t *testing.T) {
 		"bad lock":        {"lock: {enabled: sometimes}", "true or false"},
 		"lock auto":       {"lock: {enabled: auto}", "true or false"},
 		"bad duration":    {"lock: {ttl: 5}", "invalid duration"},
-		"bad var":         {"vars: {lower: x}", "lower"},
+		"bad var":         {"vars: {'a b': x}", "a b"},
+		"exclude all":     {"dump: {exclude: ['*']}", "dump.exclude"},
+		"exclude bad":     {"dump: {exclude: ['[']}", "dump.exclude"},
 		"module sets":     {"module_sets: {all: [a]}", "module_sets"},
 		"parallel":        {"install: {parallel: -1}", "install.parallel"},
 		"hosts":           {"connection: {hosts: [h]}", "hosts"},
@@ -378,5 +380,25 @@ naming:
 	if c, err := config.Parse([]byte("naming: {standard: recommended}"), env(nil)); err != nil ||
 		c.Naming.Patterns().Roles["stream"] != "{engine}_*" {
 		t.Fatalf("recommended: %v", err)
+	}
+}
+
+func TestInitialDataConfig(t *testing.T) {
+	for _, tc := range []struct {
+		yaml string
+		ok   bool
+	}{
+		{"dump: {initial_data: [goose_db_version]}", true},
+		{"dump: {initial_data: [a], exclude: [other]}", true},
+		{"dump: {initial_data: [a], exclude: [a]}", false},
+		{"dump: {initial_data: [abc], exclude: ['a*']}", false},
+		{"dump: {initial_data: [a, a]}", false},
+		{"dump: {initial_data: ['*']}", false},
+		{"dump: {initial_data: ['../foo']}", false},
+	} {
+		_, err := config.Parse([]byte(tc.yaml), env(nil))
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.yaml, err)
+		}
 	}
 }

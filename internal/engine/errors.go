@@ -88,7 +88,7 @@ func (e *ValidationError) Error() string {
 func (*ValidationError) Code() string { return "project_errors" }
 
 // UnmanagedSchemaError is returned by Install when there are no state tables but
-// objects of schema/ exist and auto-adopt is off.
+// objects of schema/ exist.
 type UnmanagedSchemaError struct {
 	Objects []string
 }
@@ -165,47 +165,16 @@ func (e *MissingObjectsError) Error() string {
 // Code is the code of the error (errcode).
 func (*MissingObjectsError) Code() string { return codeAdoptRefused }
 
-// PreviousError is returned by Adopt when the migrations the previous migrator applied
-// (adopt.previous) do not fit the project: names no migration has as its alias, or a
-// migration applied after one that is not.
-type PreviousError struct {
-	Unknown []string
-	Module  string
-	Gap     string // a migration the previous migrator applied
-	Before  string // the earlier migration it did not apply
-	// Partly is a migration with several aliases the previous migrator applied some of.
-	Partly string
-	// Unadopted: Module is not installed, the previous migrator applied migrations of
-	// it, and auto-adopt is off.
-	Unadopted bool
-}
-
-func (e *PreviousError) Error() string {
-	if len(e.Unknown) > 0 {
-		return "cannot adopt: the previous migrator applied migrations no migration of the project has as its " +
-			"alias (-- +modhouse alias <name>): " + list(e.Unknown)
-	}
-	if e.Partly != "" {
-		return fmt.Sprintf("cannot adopt module %s: the previous migrator applied some of the aliases of %s, "+
-			"not all; it squashes them and cannot be executed in part", e.Module, e.Partly)
-	}
-	if e.Unadopted {
-		return fmt.Sprintf("module %s is not installed but the previous migrator applied migrations of it: "+
-			"take it over with adopt --module %s", e.Module, e.Module)
-	}
-
-	return fmt.Sprintf("cannot adopt module %s: the previous migrator applied %s but not the earlier %s; "+
-		"apply it with the previous migrator or reorder the migrations", e.Module, e.Gap, e.Before)
-}
-
-// Code is the code of the error (errcode).
-func (*PreviousError) Code() string { return codeAdoptRefused }
-
-// NotAdoptableError is returned by Adopt for modules that are installed or have no
-// schema/.
+// NotAdoptableError is returned by Adopt for modules that are installed, have
+// migrations or no schema/.
 type NotAdoptableError struct {
-	Installed []string
-	NoSchema  []string
+	Installed  []string
+	NoSchema   []string
+	Migrations []string
+}
+
+func (e *NotAdoptableError) empty() bool {
+	return len(e.Installed)+len(e.NoSchema)+len(e.Migrations) == 0
 }
 
 func (e *NotAdoptableError) Error() string {
@@ -215,6 +184,10 @@ func (e *NotAdoptableError) Error() string {
 	}
 	if len(e.NoSchema) > 0 {
 		parts = append(parts, "no schema/ to compare with: "+list(e.NoSchema))
+	}
+	if len(e.Migrations) > 0 {
+		parts = append(parts, "migrations or a migration in schema.lock, adopt takes a baseline without them "+
+			"(check out the baseline commit): "+list(e.Migrations))
 	}
 
 	return "cannot adopt modules (" + strings.Join(parts, "; ") + ")"

@@ -227,13 +227,13 @@ func sourceSpec(st Statement, after int) (string, [][3]int) {
 // sourceFields returns the scalar key and value ranges within SOURCE's inner call.
 func sourceFields(toks []Token, open int) [][3]int {
 	var fields [][3]int
-	closing := closingParen(toks, open)
+	closing := ClosingParen(toks, open)
 	for i := open + 1; i < closing; {
 		switch {
 		case !toks[i].IsName() || i+1 >= closing:
 			i++
 		case toks[i+1].Is("("):
-			i = closingParen(toks, i+1) + 1
+			i = ClosingParen(toks, i+1) + 1
 		default:
 			n := 1
 			if _, p := PlaceholderAt(toks, i+1); p > 0 {
@@ -394,7 +394,7 @@ func valueRange(toks []Token, from, to int) (int, int, bool) {
 // arguments returns the token ranges [from, to) of the arguments of the parentheses that
 // open at toks[open], split at the commas inside them and outside deeper parentheses.
 func arguments(toks []Token, open int) [][2]int {
-	closing := closingParen(toks, open)
+	closing := ClosingParen(toks, open)
 	if closing <= open+1 {
 		return nil
 	}
@@ -422,9 +422,9 @@ func split(toks []Token, from, to int) [][2]int {
 	return append(out, [2]int{start, to})
 }
 
-// closingParen returns the index of the parenthesis that closes toks[open], len(toks)
+// ClosingParen returns the index of the parenthesis that closes toks[open], len(toks)
 // when none does.
-func closingParen(toks []Token, open int) int {
+func ClosingParen(toks []Token, open int) int {
 	depth := 0
 	for i := open; i < len(toks); i++ {
 		switch {

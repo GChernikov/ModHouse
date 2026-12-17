@@ -284,7 +284,7 @@ const (
 //
 // The bool reports a name written in backquotes, which formatQuery may print unquoted.
 func Normalise(ddl, db string, objects map[string]bool) (string, bool) {
-	quoted := false
+	quoted, local := false, localSource(ddl)
 	toks := sqlfile.LexCode(ddl)
 	edits := implicitIndexes(toks)
 	for i := 0; i < len(toks); i++ {
@@ -297,9 +297,11 @@ func Normalise(ddl, db string, objects map[string]bool) (string, bool) {
 			edits = append(edits, edit{t.Off, t.End, sqlfile.QuoteName(strings.TrimPrefix(t.Value, db+"."))})
 			quoted = true
 		case quotedString:
-			if s := normaliseString(toks, i, db, objects); s != t.Text {
+			if s := normaliseString(toks, i, db, objects, local); s != t.Text {
 				edits = append(edits, edit{t.Off, t.End, s})
 			}
+		case remoteCall:
+			i = sqlfile.ClosingParen(toks, i+1)
 		case definerClause:
 			e, n := definer(toks, i)
 			edits = append(edits, e)
@@ -330,6 +332,7 @@ const (
 	definerClause              // DEFINER = user SQL SECURITY DEFINER (definer)
 	replicatedEngine           // Replicated*MergeTree(
 	dbArgEngine                // an engine or table function with a database argument (dbArgEngines)
+	remoteCall                 // remote(…): names of another server, left as they are
 )
 
 // constructAt recognizes the construct at toks[i] of DDL read from database db with
@@ -353,6 +356,8 @@ func constructAt(toks []sqlfile.Token, i int, db string, objects map[string]bool
 		return replicatedEngine
 	case call && isDBArgEngine(t.Text):
 		return dbArgEngine
+	case remoteAt(toks, i):
+		return remoteCall
 	}
 
 	return plain
@@ -419,7 +424,16 @@ func implicitIndexes(toks []sqlfile.Token) []edit {
 // function is evaluated at CREATE).
 var dbArgEngines = map[string]int{
 	"Distributed": 1, "Buffer": 0, "Merge": 0,
-	"merge": 0, "remote": 1, "remoteSecure": 1, "cluster": 1, "clusterAllReplicas": 1,
+	"merge": 0, "cluster": 1, "clusterAllReplicas": 1,
+}
+
+// remoteFunctions read another server: their database and qualified names are of that
+// server, whatever they are called.
+var remoteFunctions = map[string]bool{"remote": true, "remoteSecure": true}
+
+func remoteAt(toks []sqlfile.Token, i int) bool {
+	return toks[i].Kind == sqlfile.Word && remoteFunctions[toks[i].Text] &&
+		i+1 < len(toks) && toks[i+1].Is("(")
 }
 
 func isDBArgEngine(name string) bool {
@@ -431,6 +445,16 @@ func isDBArgEngine(name string) bool {
 // engineArg returns the index of the token of argument n of the call whose arguments
 // start at toks[i] when that argument is a single token, -1 otherwise.
 func engineArg(toks []sqlfile.Token, i, n int) int {
+	start, end := argRange(toks, i, n)
+	if start >= 0 && end == start+1 {
+		return start
+	}
+
+	return -1
+}
+
+// argRange returns the half-open token range of the argument, or -1, -1.
+func argRange(toks []sqlfile.Token, i, n int) (int, int) {
 	depth, arg, start := 0, 0, i
 	for j := i; j < len(toks); j++ {
 		switch {
@@ -438,14 +462,10 @@ func engineArg(toks []sqlfile.Token, i, n int) int {
 			depth++
 		case toks[j].Is(")") && depth == 0, toks[j].Is(",") && depth == 0:
 			if arg == n {
-				if j == start+1 {
-					return start
-				}
-
-				return -1
+				return start, j
 			}
 			if toks[j].Is(")") {
-				return -1
+				return -1, -1
 			}
 			arg++
 			start = j + 1
@@ -454,7 +474,7 @@ func engineArg(toks []sqlfile.Token, i, n int) int {
 		}
 	}
 
-	return -1
+	return -1, -1
 }
 
 var replicatedEngineRe = regexp.MustCompile(`^Replicated\w*MergeTree$`)
@@ -488,7 +508,60 @@ func qualifier(toks []sqlfile.Token, i int, db string, objects map[string]bool) 
 	t, dot, name := toks[i], toks[i+1], toks[i+2]
 
 	return t.IsName() && t.Value == db && dot.Is(".") && dot.Off == t.End && name.Off == dot.End &&
-		name.IsName() && objects[name.Value]
+		name.IsName() && objects[name.Value] && !shadowedQualifier(toks, i, db)
+}
+
+// shadowedQualifier keeps ambiguous expressions when an explicit alias or CTE
+// shadows the database name. This is deliberately not a SQL name resolver:
+// clear object/relation positions still qualify the database.
+func shadowedQualifier(toks []sqlfile.Token, i int, db string) bool {
+	if i > 0 {
+		switch prev := toks[i-1]; {
+		case prev.Is("FROM"), prev.Is("JOIN"), prev.Is("TO"), prev.Is("TABLE"),
+			prev.Is("VIEW"), prev.Is("DICTIONARY"), prev.Is("EXISTS"):
+			return false
+		}
+	}
+	for j, t := range toks {
+		if !t.IsName() || t.Value != db {
+			continue
+		}
+		if j > 0 && toks[j-1].Is("AS") && (j+1 == len(toks) || !toks[j+1].Is(".")) ||
+			j+2 < len(toks) && toks[j+1].Is("AS") && toks[j+2].Is("(") || implicitAlias(toks, j) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// implicitAlias reports whether toks[j] is the alias, written without AS, of a table or a
+// subquery of FROM or JOIN: FROM [db.]t a, JOIN (SELECT …) a, FROM x, t a.
+func implicitAlias(toks []sqlfile.Token, j int) bool {
+	if j == 0 || j+1 < len(toks) && toks[j+1].Is(".") {
+		return false
+	}
+	k := j - 1
+	switch {
+	case toks[k].Is(")"):
+		for depth := 0; k >= 0; k-- {
+			switch {
+			case toks[k].Is(")"):
+				depth++
+			case toks[k].Is("("):
+				depth--
+			}
+			if depth == 0 {
+				break
+			}
+		}
+	case toks[k].IsName() && k >= 2 && toks[k-1].Is(".") && toks[k-2].IsName():
+		k -= 2
+	case !toks[k].IsName():
+		return false
+	}
+
+	return k >= 1 && (toks[k-1].Is("FROM") || toks[k-1].Is("JOIN") || toks[k-1].Is(","))
 }
 
 // isQuotedCall reports whether toks[i] is `db.name` called as a function, name an object
@@ -501,8 +574,9 @@ func isQuotedCall(toks []sqlfile.Token, i int, db string, objects map[string]boo
 		toks[i+1].Is("(") && toks[i+1].Off == t.End
 }
 
-// normaliseString returns the normalised text of the string literal toks[i].
-func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]bool) string {
+// normaliseString returns the normalised text of the string literal toks[i]; local, the
+// dictionary source of the DDL reads this server (localSource).
+func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]bool, local bool) string {
 	t := toks[i]
 	v := sqlfile.Unquote(t.Text)
 	var prev sqlfile.Token
@@ -510,14 +584,16 @@ func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]
 		prev = toks[i-1]
 	}
 	switch {
+	case (prev.Is("QUERY") || prev.Is("INVALIDATE_QUERY")) && !local:
+		return sqlfile.QuoteString(collapse(v, "", objects))
 	case prev.Is("QUERY") || prev.Is("INVALIDATE_QUERY"):
 		return sqlfile.QuoteString(collapse(v, db, objects))
 	case prev.Is("PASSWORD"):
 		return PasswordPlaceholder
-	case prev.Is("DB") && v == db:
+	case prev.Is("DB") && v == db && local:
 		return DBPlaceholder
 	}
-	if name, ok := strings.CutPrefix(v, db+"."); ok && db != "" && objects[name] {
+	if name, ok := strings.CutPrefix(v, db+"."); ok && db != "" && objects[name] && objectArg(toks, i) {
 		return sqlfile.QuoteString(name)
 	}
 
@@ -525,11 +601,12 @@ func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]
 }
 
 // collapse normalises the SQL of a dictionary query: qualifications with db of objects
-// removed (and inside its string literals), a literal equal to db → '<db>' (the query
-// runs on this server: such a literal names the database), comments dropped, every run
-// of whitespace between tokens turned into one space.
+// removed (and inside its string literals), a literal equal to db compared with a column
+// database → '<db>' (databaseLiteral), comments dropped, every run of whitespace between
+// tokens turned into one space. db is "" for a query of another server.
 func collapse(query, db string, objects map[string]bool) string {
-	toks := sqlfile.Lex(query)
+	toks := sqlfile.LexCode(query)
+	remoteEnd := -1
 	var (
 		b       strings.Builder
 		prevEnd int
@@ -537,15 +614,13 @@ func collapse(query, db string, objects map[string]bool) string {
 	)
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
-		if t.Off > prevEnd || t.Kind == sqlfile.Comment {
+		if t.Off > prevEnd {
 			gap = true
 		}
-		if t.Kind == sqlfile.Comment {
-			prevEnd = t.End
-
-			continue
+		if i > remoteEnd && remoteAt(toks, i) {
+			remoteEnd = sqlfile.ClosingParen(toks, i+1)
 		}
-		if qualifier(toks, i, db, objects) {
+		if i > remoteEnd && qualifier(toks, i, db, objects) {
 			prevEnd = toks[i+1].End
 			i++
 
@@ -555,9 +630,9 @@ func collapse(query, db string, objects map[string]bool) string {
 			b.WriteByte(' ')
 		}
 		text := t.Text
-		if t.IsQuoted() {
-			text = normaliseString(toks, i, db, objects)
-			if db != "" && sqlfile.Unquote(t.Text) == db {
+		if i > remoteEnd && t.IsQuoted() {
+			text = normaliseString(toks, i, db, objects, true)
+			if db != "" && sqlfile.Unquote(t.Text) == db && databaseLiteral(toks, i) {
 				text = DBPlaceholder // WHERE database = 'db' (system.parts of INVALIDATE_QUERY)
 			}
 		}
@@ -595,4 +670,83 @@ func keeperArgs(toks []sqlfile.Token, open int) []edit {
 	return []edit{
 		{toks[path].Off, toks[path].End, PathPlaceholder}, {toks[replica].Off, toks[replica].End, ReplicaPlaceholder},
 	}
+}
+
+// databaseLiteral reports whether the string literal toks[i] of a query names a
+// database: compared with the unqualified column database of a query that reads one table
+// of the database system and nothing else (an INVALIDATE_QUERY of system.parts). In any
+// other query a column database may be data, and its literal is kept.
+func databaseLiteral(toks []sqlfile.Token, i int) bool {
+	if i < 2 || !toks[i-1].Is("=") || !toks[i-2].IsName() || !strings.EqualFold(toks[i-2].Value, "database") ||
+		i >= 3 && toks[i-3].Is(".") {
+		return false
+	}
+
+	return systemQuery(toks, i)
+}
+
+// systemQuery recognizes the narrow system.parts predicate used for dictionary
+// invalidation. Other system tables, projection aliases and ambiguous queries
+// are not proof that database is the catalog column.
+func systemQuery(toks []sqlfile.Token, literal int) bool {
+	from := systemPartsFrom(toks)
+	if from < 0 || literal < from+4 {
+		return false
+	}
+	predicate := false
+	for _, t := range toks[from+4 : literal] {
+		switch {
+		case t.Is("WHERE"), t.Is("PREWHERE"):
+			predicate = true
+		case t.Is("GROUP"), t.Is("ORDER"), t.Is("LIMIT"), t.Is("SETTINGS"), t.Is("HAVING"):
+			return false
+		case !predicate && (t.Is(",") || t.IsName() && strings.EqualFold(t.Value, "database")):
+			return false
+		}
+	}
+
+	return predicate
+}
+
+// systemPartsFrom locates the only FROM of a simple, unambiguous SELECT.
+func systemPartsFrom(toks []sqlfile.Token) int {
+	if len(toks) == 0 || !toks[0].Is("SELECT") {
+		return -1
+	}
+	from := -1
+	for j, t := range toks {
+		switch {
+		case t.Is("JOIN"), t.Is("WITH"), t.Is("UNION"), t.Is("ARRAY"), t.Is("SELECT") && j > 0:
+			return -1
+		case t.Is("FROM") && from >= 0:
+			return -1
+		case t.Is("FROM"):
+			from = j
+		case t.IsName() && strings.EqualFold(t.Value, "database") &&
+			(from < 0 || j > 0 && toks[j-1].Is("AS")):
+			return -1
+		}
+	}
+	if from < 0 || !isSystemParts(toks[from+1:]) {
+		return -1
+	}
+
+	return from
+}
+
+func isSystemParts(toks []sqlfile.Token) bool {
+	return len(toks) >= 3 && toks[0].IsName() && toks[0].Value == "system" &&
+		toks[1].Is(".") && toks[2].IsName() && toks[2].Value == "parts"
+}
+
+// objectArg reports whether the string literal toks[i] is the first argument of a
+// function that takes the name of a dictionary or a Join table ('db.name': dictGet,
+// dictHas, joinGet, …); another literal 'db.name' is data.
+func objectArg(toks []sqlfile.Token, i int) bool {
+	if i < 2 || !toks[i-1].Is("(") || toks[i-2].Kind != sqlfile.Word {
+		return false
+	}
+	f := toks[i-2].Text
+
+	return strings.HasPrefix(f, "dict") || strings.HasPrefix(f, "joinGet")
 }

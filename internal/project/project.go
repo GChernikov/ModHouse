@@ -276,10 +276,6 @@ type Migration struct {
 	Version     int64
 	Description string
 	Valid       bool // name matches <version>_<description>.sql
-	// Aliases are the names of the migration in a migrator used before modhouse
-	// (-- +modhouse alias <name>): one, or several for a migration that squashes
-	// several of the previous migrator.
-	Aliases []string
 }
 
 // NotFileName says why an object name cannot be the stem of its schema file on every
@@ -320,11 +316,12 @@ const (
 
 // The layout of a module (docs/spec/MODULE_FORMAT.md).
 const (
-	ManifestFile  = "module.yaml"
-	SchemaDir     = "schema"
-	MigrationsDir = "migrations"
-	LockFile      = "schema.lock"
-	TestsDir      = "tests"
+	ManifestFile   = "module.yaml"
+	SchemaDir      = "schema"
+	InitialDataDir = "initial_data"
+	MigrationsDir  = "migrations"
+	LockFile       = "schema.lock"
+	TestsDir       = "tests"
 	// ContractsDir and ScenariosDir are the folders of tests/ (docs/spec/TESTS_FORMAT.md).
 	ContractsDir = "contracts"
 	ScenariosDir = "scenarios"

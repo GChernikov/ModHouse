@@ -16,9 +16,12 @@ package engine_test
 
 import (
 	"database/sql"
+	"errors"
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -91,4 +94,19 @@ func seed(t *testing.T) uint64 {
 	t.Logf("MODHOUSE_TEST_SEED=%d", s)
 
 	return s
+}
+
+// explain is err with the violations of a ValidationError.
+func explain(err error) string {
+	var ve *engine.ValidationError
+	if !errors.As(err, &ve) {
+		return err.Error()
+	}
+	var b strings.Builder
+	b.WriteString(err.Error())
+	for _, v := range ve.Violations {
+		fmt.Fprintf(&b, "\n  %+v", v)
+	}
+
+	return b.String()
 }

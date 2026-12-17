@@ -55,7 +55,7 @@ func TestRepeatedEventsAreKept(t *testing.T) {
 }
 
 // The state tables are created the same under a profile that makes columns Nullable by
-// default (data_type_default_nullable, H9 server-config matrix): only alias is Nullable.
+// default (data_type_default_nullable, H9 server-config matrix): no column is Nullable.
 func TestEnsureUnderNullableProfile(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
@@ -70,7 +70,7 @@ func TestEnsureUnderNullableProfile(t *testing.T) {
 	}
 	var nullable uint64
 	if err := db.QueryRowContext(t.Context(), "SELECT count() FROM system.columns WHERE database = currentDatabase() "+
-		"AND type LIKE '%Nullable%' AND name != 'alias'").Scan(&nullable); err != nil || nullable != 0 {
+		"AND type LIKE '%Nullable%'").Scan(&nullable); err != nil || nullable != 0 {
 		t.Fatalf("Nullable columns in the state tables: %d %v", nullable, err)
 	}
 }

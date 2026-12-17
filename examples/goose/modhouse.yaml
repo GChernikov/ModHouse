@@ -1,0 +1,8 @@
+# ModHouse next to goose: goose keeps the history and deploys production, ModHouse keeps
+# the schema of the snapshot (schema/ and schema.lock), installs it and compares.
+vars:
+  CH_DB: "${CLICKHOUSE_DB}"
+dump:
+  database_var: CH_DB
+  # Capture the current journal rows alongside the normal schema.
+  initial_data: [goose_db_version]

@@ -96,6 +96,21 @@ modhouse status
 stdout 'pending shop/migrations/20260602000000_failing.sql \(last failed at .* by run <run_id>: statement 2 of 2'
 modhouse status --format json
 stdout '"action": "failed",[\s\S]*"run_id": "<run_id>",\n\s*"error": "statement 2 of 2'
+
+# While the journal has the failed migration, a dump is refused before it writes a file,
+# the file of the migration deleted or not: its first statement may have changed the
+# schema.
+rm modules/shop/migrations/20260602000000_failing.sql
+! modhouse schema dump --module shop --out dump/schema
+code 2
+stderr 'migration 20260602000000 \(20260602000000_failing.sql\) failed and may have changed'
+! exists dump/schema.lock
+# Go forward (docs/guides/MIGRATION_PLAYBOOK.md): the fixed migration runs, and rolled
+# back it leaves the database at 20260601000000.
+cp fixed.sql modules/shop/migrations/20260602000000_failing.sql
+modhouse install
+modhouse rollback --to 20260601000000
+stdout 'rollback shop/20260602000000_failing.sql'
 rm modules/shop/migrations/20260602000000_failing.sql
 
 # verify finds a view dropped by hand (on one replica in cluster topology).
@@ -109,15 +124,28 @@ stderr 'verify failed'
 sql 'CREATE VIEW orders_v AS SELECT id, amount FROM orders WHERE amount > 0'
 modhouse verify
 
-# schema dump writes the database as its variable; a live database has no history, so
-# the password is the server's '[HIDDEN]' (rule hidden_secret). Without --objects it
-# would also take daily: reports has no schema/ that declares it.
-modhouse schema dump --module shop --objects 'orders*' --out dump/schema
-stdout '9 object\(s\) of shop'
+# The database is at the migration 20260601000000, which schema.lock of shop does not
+# include yet: a part of the module cannot merge into that lock.
+! modhouse schema dump --module shop --objects 'orders*' --out dump/schema
+code 2
+stderr 'the schema.lock a partial dump \(--objects\) merges into at 20260101000000'
+# schema dump writes the database as its variable and keeps the placeholders of the
+# files of the module: the password the server hides stays ${CH_PASSWORD}. A whole
+# dump also takes daily: reports has no schema/ that declares it. The boundary is what
+# the journal applied.
+modhouse schema dump --module shop --out dump/schema
+stdout 'object\(s\) of shop'
+stdout 'CH_PASSWORD: required'
 grep 'DB ''\$\{CH_DB\}''' dump/schema/orders_dict.sql
-grep 'PASSWORD ''\[HIDDEN\]''' dump/schema/orders_dict.sql
+grep 'PASSWORD ''\$\{CH_PASSWORD\}''' dump/schema/orders_dict.sql
 grep '`\$\{CH_DB\}`.orders' dump/schema/orders_dict.sql
-exists dump/schema.lock
+grep '^migration: 20260601000000' dump/schema.lock
+# Run again into the same directory, the dump keeps what is there, byte for byte.
+cp dump/schema/orders_dict.sql orders_dict.before
+cp dump/schema.lock lock.before
+modhouse schema dump --module shop --out dump/schema
+cmp dump/schema/orders_dict.sql orders_dict.before
+cmp dump/schema.lock lock.before
 
 # schema refresh. schema/ lacks the new migration: a fresh install runs it after the
 # bootstrap and agrees with the upgraded one, but schema.lock does not include it.
@@ -253,16 +281,21 @@ code 2
 stderr 'adopt'
 ! modhouse adopt
 code 2
-stderr 'no schema/ to compare with: reports'
+stderr 'adopt takes a baseline without them .*: shop, reports'
+# At the baseline commit shop has no migration, none in its schema.lock.
+baseline shop
 modhouse plan --adopt --module shop
 stdout 'mode: fresh, adopt'
 stdout 'shop: adopt'
 modhouse adopt --module shop
+modhouse adopt --module shop
+! stdout 'shop: adopt'
 modhouse install
 stdout 'reports: bootstrap'
 modhouse status
 stdout 'shop: installed'
 stdout 'reports: installed'
+! baseline shop
 # schema refresh with an empty topic prefix keeps every file and the lock as they are
 # (orders, which a migration since the base changed, is written from its history, the
 # same text).
@@ -345,3 +378,8 @@ tail: 2 object(s), 1 skipped by tag
 -- failing.sql --
 SELECT 1;
 SELECT throwIf(1, 'boom')
+-- fixed.sql --
+SELECT 1;
+SELECT 2
+-- +goose Down
+SELECT 1

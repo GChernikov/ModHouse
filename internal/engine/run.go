@@ -31,15 +31,14 @@ type run struct {
 	st    *state.Store
 	objs  *objectSet // objects(), computed once
 
-	prev     map[string]bool // previous(), read once
-	prevRead bool
-
 	first     state.Journal // of the first snapshot of the run (meanwhile)
 	firstRead bool
 	// journalWide: meanwhile looks at every module of the journal, not the selection
 	// with its dependencies (rollback and reapply act on the modules of the journal and
 	// on the dependents of the selection).
 	journalWide bool
+	// stateless: the run uses no state table (InstallSchema, Render).
+	stateless bool
 }
 
 // validation tells begin whether to validate the selection first.

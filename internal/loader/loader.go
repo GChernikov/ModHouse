@@ -22,7 +22,6 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 var migrationPattern = regexp.MustCompile(`^(\d{1,14})_(.*)\.sql$`)
@@ -315,8 +314,48 @@ func readSchema(fsys fs.FS, m *project.Module) error {
 		return err
 	}
 	m.HasSchema = true
+	var err error
+	m.Schema, err = readSchemaTree(fsys, dir)
 
-	return fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
+	return err
+}
+
+// ReadDumpOutput reads what a dump wrote into schemaDir of fsys (schema dump --out): its
+// schema files as readSchema does, paths relative to schemaDir, and the schema.lock next
+// to it; none when schemaDir does not exist, no lock without one.
+func ReadDumpOutput(fsys fs.FS, schemaDir string) ([]*project.File, *project.Lock, error) {
+	if _, err := fs.Stat(fsys, schemaDir); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	} else if err != nil {
+		return nil, nil, err
+	}
+	sub, err := fs.Sub(fsys, schemaDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	files, err := readSchemaTree(sub, ".")
+	if err != nil {
+		return nil, nil, err
+	}
+	lockPath := path.Join(path.Dir(schemaDir), project.LockFile)
+	data, err := fs.ReadFile(fsys, lockPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return files, nil, nil
+	} else if err != nil {
+		return nil, nil, err
+	}
+	lock, err := project.ParseLock(data)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", lockPath, err)
+	}
+
+	return files, lock, nil
+}
+
+// readSchemaTree reads the .sql files of dir and of its subfolders, hidden ones skipped.
+func readSchemaTree(fsys fs.FS, dir string) ([]*project.File, error) {
+	var out []*project.File
+	err := fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
@@ -333,10 +372,12 @@ func readSchema(fsys fs.FS, m *project.Module) error {
 		if err != nil {
 			return err
 		}
-		m.Schema = append(m.Schema, &project.File{Path: p, Content: data})
+		out = append(out, &project.File{Path: p, Content: data})
 
 		return nil
 	})
+
+	return out, err
 }
 
 func readMigrations(fsys fs.FS, m *project.Module) error {
@@ -346,7 +387,7 @@ func readMigrations(fsys fs.FS, m *project.Module) error {
 		return err
 	}
 	for _, f := range files {
-		mig := &project.Migration{File: *f, Aliases: sqlfile.Aliases(string(f.Content))}
+		mig := &project.Migration{File: *f}
 		if sm := migrationPattern.FindStringSubmatch(f.Name()); sm != nil {
 			v, err := strconv.ParseInt(sm[1], 10, 64)
 			if err == nil {

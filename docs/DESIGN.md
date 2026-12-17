@@ -34,7 +34,7 @@ in [ROADMAP.md](ROADMAP.md).
 | Concurrency | a lock in v0.1, on by default in every topology (`lock.enabled: true`), because v0.1 deploys via the container entrypoint and every instance runs `install`: KeeperMap on a cluster, generations of a table on a single server (no Keeper there by default); `--no-lock` per run |
 | Test safety | scenarios (truncate + data) and scratch databases only where `test_environment: true`; read-only checks (`test --no-scenarios`, `verify`) anywhere |
 | Drift gate | v0.2; against the last recorded schema fingerprint; refuses by default, `--allow-drift` overrides |
-| Auto-adopt | `adopt.auto: true` lets `install` take over a database on first run (deploy via container entrypoint) — v0.1 |
+| Takeover | `adopt` once per environment at a baseline without migrations (the previous migrator frozen at its last version); `install` never takes a database over, `adopt` reads no other migrator's journal (removed 2026-12-16: `adopt.auto`, `adopt.previous`, aliases) |
 | Logging | `--log-level` (default info) / `--log-format` (text \| json), stderr; results on stdout; progress lines per module / object / migration / tail |
 | Timeouts | `connection.dial_timeout` 5s; `test --timeout` 10m per module; scratch cleanup 2m; no statement timeout by default |
 | `schema dump` | an object keeps its file, a new one goes to the root of `schema/`; `schema refresh`: a changed object is the statement that defined it, with its placeholders ([Schema refresh](#schema-refresh)); a live database: built-in transforms on the tokens |
@@ -99,7 +99,7 @@ in [ROADMAP.md](ROADMAP.md).
 |---|---|---|
 | fresh | no state tables | create state tables → apply `schema/` in order C (passive and triggers per module, one tail of initiators) → seed versions |
 | managed | state tables exist | per module: bootstrap from `schema/` if not installed, otherwise apply new migrations |
-| adopt | explicit `modhouse adopt` | check preconditions and that all `schema/` objects exist → create state tables → seed as a fresh install would; schema untouched |
+| adopt | explicit `modhouse adopt` | check baseline-only preconditions, schema equivalence and placement → create state tables → record version 0; schema untouched |
 
 Guards:
 
@@ -150,7 +150,6 @@ rule.
 | `schema_lock` | `schema.lock` of a module lists every object of its schema files and nothing else (run `schema refresh`) |
 | `migration_names` | migration file naming |
 | `unique_versions` | migration versions globally unique |
-| `migration_aliases` | an alias of a migration is one word, written once, unique in the project (MODULE_FORMAT.md, "Aliases") |
 | `file_object_name` | schema file contains `CREATE ...` (any kind) of the object named by the file; the name can be a file name everywhere |
 | `module_prefix` | objects of a prefixed module start with the prefix |
 | `variables` | every `${VAR}` well-formed and defined |
@@ -232,7 +231,7 @@ without `IF NOT EXISTS` of the next generation, which one run wins (decided 2026
 stage LK). Lock only when the plan is not empty; re-plan under the lock (later instances of
 one deploy wait, re-plan and exit 0); TTL + heartbeat, a lock left behind taken over
 by the next run (no command of its own: the SQL of the playbook in an emergency). Taken by
-`install` (incl. auto-adopt), `adopt`, `rollback`, `reapply`. Details in [spec/STATE_TABLES.md](spec/STATE_TABLES.md).
+`install`, `adopt`, `rollback`, `reapply`. Details in [spec/STATE_TABLES.md](spec/STATE_TABLES.md).
 
 ---
 
@@ -627,15 +626,18 @@ placeholder):
   history) has no history: the server's DDL by the built-in transforms on its tokens
   (the database of an object of the database stripped, as `Normalise` does), no
   placeholder but the database variable: the author writes the placeholders once
-  (decided 2026-11-26). With `--portable` (decided 2026-12-06), the dump writes them
-  itself at the places that name the environment, by the place, not by a value: a value
-  the server hides (`'[HIDDEN]'`) becomes a variable the operator gives, an address of a
-  service (a list of settings, the address argument of the engines of
-  `sqlfile.Places`, the `HOST` and `URL` of a `SOURCE`) a variable with its value, named
-  after the object and the place. The decision of 2026-11-26 stands for the plain dump:
-  what it rejected was finding a value in the text (`ReverseVars`), which a place does
-  not do. Opt in, not the default: a takeover dumps once and keeps the names of its own
-  variables. A URL is a variable without a value (its credentials
+  (decided 2026-11-26). Since 2026-12-16 every dump (`--portable` of 2026-12-06 was opt
+  in) writes them itself at the places that name the environment, by the place, not by a
+  value: a value the server hides (`'[HIDDEN]'`) becomes a variable the operator gives,
+  an address of a service or a name in it (a list of settings, the broker, topic and
+  group of `Kafka`, the address argument of the engines of `sqlfile.Places`, `HOST`,
+  `PORT`, `USER` and `URL` of a `SOURCE`) a variable with its value. The name is the
+  module, the object and the address, each component escaped (`envsub.Name`): no suffix
+  by order, so a dump run again gives the same names. What the 2026-11-26 decision
+  rejected was finding a value in the text (`ReverseVars`), which a place does not do.
+  The previous files are the only record of the author's choices: their placeholders
+  go back by their place, checked against the live values before anything is written
+  (keepbindings.go), never inferred from a value. A URL is a variable without a value (its credentials
   or query may hold a token), and never reaches the formatter; only the database
   variable the dump writes itself counts as a placeholder in a value; a value the
   server hides at no place (the argument of a parameterised view on 26.11+) refuses the

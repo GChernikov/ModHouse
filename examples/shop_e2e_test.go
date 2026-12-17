@@ -335,10 +335,16 @@ func TestExampleShopConsumer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the query of billing: %v", err)
 	}
+	defer func() { _ = rows.Close() }()
 	if cols, err := rows.Columns(); err != nil || strings.Join(cols, ",") != "country,revenue" {
 		t.Fatalf("the columns of the query of billing: %v %v", cols, err)
 	}
-	_ = rows.Close()
+	for rows.Next() {
+		// read to the end: an error of the server comes after the first block
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("the rows of the query of billing: %v", err)
+	}
 
 	// A change of the schema breaks billing: its contract fails, naming what.
 	alter := func(q string) {

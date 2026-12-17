@@ -195,7 +195,7 @@ The same files drive validation and deployment.
 - **Fresh installs.** Create downstream objects before activating streaming consumers,
   reducing the risk of message loss. Refreshable materialized views start after the
   required schema objects are ready, following the order in `schema.lock`.
-- **Portable schema export.** Use `schema dump --portable` to export a live schema,
+- **Portable schema export.** Use `schema dump` to export a live schema,
   parameterize supported environment-specific values and install it in a new environment.
   Keep your existing migration tool. See [Portable schema export](docs/guides/PORTABLE_SCHEMA.md).
 - **Existing databases.** Use `schema dump` and `adopt` to bring an existing database
@@ -242,6 +242,8 @@ To serve it locally, run `make site SERVE=1`.
 - [Configuring a project](docs/guides/CONFIGURATION.md) — single node, cluster, cluster
   of one, environments, `schema dump`
 - [Portable schema export](docs/guides/PORTABLE_SCHEMA.md) — copy a live schema to another environment without changing migrators
+- [Use ModHouse with an external migrator](docs/guides/EXTERNAL_MIGRATOR.md) — a snapshot
+  of the schema in Git, the migrator applies only what came after it
 - [Moving an existing database](docs/guides/MIGRATING.md) — dump, prove, adopt; from
   [Goose](docs/guides/FROM_GOOSE.md)
 - [Migration playbook](docs/guides/MIGRATION_PLAYBOOK.md) — SQL templates for columns,

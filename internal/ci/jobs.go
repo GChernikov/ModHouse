@@ -114,8 +114,8 @@ func (r *Runner) starter(ctx context.Context, bin, version string, offset int, s
 	if err := r.Run(ctx, []string{
 		"MODHOUSE_TEST_DSN=" + dsn, "MODHOUSE_TEST_TOPOLOGY=single", "MODHOUSE_TEST_HTTP_URL=" + httpURL,
 		"MODHOUSE_BIN=" + bin,
-	}, "go", "test", "-tags", "e2e", "-count=1", "-run", "TestExampleStarter|TestGetStarted|TestPortableSchemaGuide",
-		"./examples/"); err != nil {
+	}, "go", "test", "-tags", "e2e", "-count=1", "-run",
+		"TestExampleStarter|TestGetStarted|TestPortableSchemaGuide|TestGooseBaseline", "./examples/"); err != nil {
 		errs = append(errs, err)
 	}
 

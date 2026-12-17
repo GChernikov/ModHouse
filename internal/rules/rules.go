@@ -193,7 +193,6 @@ func ProjectErrors() []Rule {
 		schemaLock{},
 		migrationNames{},
 		uniqueVersions{},
-		migrationAliases{},
 		fileObjectName{},
 		modulePrefix{},
 		variables{},

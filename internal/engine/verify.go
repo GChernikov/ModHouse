@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
 	"github.com/gchernikov/modhouse/internal/state"
@@ -170,6 +171,27 @@ func (r *run) autoVerify(ctx context.Context, partly bool) error {
 			rep.Modules[i].Missing = nil
 		}
 	}
+	if !rep.OK() {
+		return &VerifyError{Report: rep}
+	}
+
+	return nil
+}
+
+// verifyBefore is the verification of the modules before they are recorded (adopt):
+// unless NoVerify, an object missing on a replica or placed otherwise refuses them, and
+// the journal is not written. Planned under the lock too, it sees what the run records.
+func (r *run) verifyBefore(ctx context.Context, modules []string) error {
+	if r.ro.noVerify {
+		return nil
+	}
+	rep, err := r.verify(ctx)
+	if err != nil {
+		return err
+	}
+	rep.Modules = slices.DeleteFunc(rep.Modules, func(m ModuleVerification) bool {
+		return !slices.Contains(modules, m.Name)
+	})
 	if !rep.OK() {
 		return &VerifyError{Report: rep}
 	}

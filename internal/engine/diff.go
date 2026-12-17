@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 
@@ -25,6 +26,9 @@ type DiffReport struct {
 	// Unverified are the matching objects whose DDL is equal only where one server shows
 	// a value the other hides (ddl.HiddenOnly): those values are not compared.
 	Unverified []string `json:"unverified"`
+	// Excluded are the objects of either database that dump.exclude leaves out of the
+	// comparison.
+	Excluded []string `json:"excluded"`
 }
 
 // OK reports whether the databases have the same objects with the same DDL.
@@ -91,29 +95,32 @@ func (r *DiffReport) compare(ctx context.Context, k *ddl.Canonicalizer, name, so
 
 // Diff compares the canonical DDL (docs/spec/TESTS_FORMAT.md) of all objects of the
 // current databases of source and target, both formatted by the source server, and the
-// tables each view of both fires on; the state tables and .inner tables are excluded
+// tables each view of both fires on; the state tables, .inner tables and the objects
+// matching exclude (dump.exclude, path.Match patterns) are left out, on both sides
 // (docs/spec/CLI.md, "diff").
-func Diff(ctx context.Context, source, target *sql.DB) (*DiffReport, error) {
-	src, err := canonicalDDL(ctx, source, source, DefaultStateTables())
+func Diff(ctx context.Context, source, target *sql.DB, exclude ...string) (*DiffReport, error) {
+	ex := newExclusion(exclude)
+	src, err := canonicalDDL(ctx, source, source, ex.skip)
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
 
-	return diffFrom(ctx, source, target, src)
+	return diffFrom(ctx, source, target, src, ex)
 }
 
 // diffFrom compares against an already collected canonical source schema. Refresh
 // uses the same snapshot to prove both the generated files and the lock entries.
-func diffFrom(ctx context.Context, source, target *sql.DB, src map[string]string) (*DiffReport, error) {
+func diffFrom(ctx context.Context, source, target *sql.DB, src map[string]string, ex *exclusion,
+) (*DiffReport, error) {
 	// Same and LineDiff need only the formatting server: the DDL is canonical already.
 	k := &ddl.Canonicalizer{Conn: source}
-	tgt, err := canonicalDDL(ctx, target, source, DefaultStateTables())
+	tgt, err := canonicalDDL(ctx, target, source, ex.skip)
 	if err != nil {
 		return nil, fmt.Errorf("target: %w", err)
 	}
 	rep := &DiffReport{
 		OnlySource: []string{}, OnlyTarget: []string{}, Different: []DDLDiff{}, Fires: []FiresDiff{},
-		Unverified: []string{},
+		Unverified: []string{}, Excluded: slices.Sorted(maps.Keys(ex.seen)),
 	}
 	names := slices.Sorted(maps.Keys(src))
 	for _, n := range names {
@@ -175,7 +182,7 @@ func nonNil(s []string) []string {
 
 // canonicalDDL returns the canonical DDL of the objects of the current database of db,
 // formatted by the server of formatter.
-func canonicalDDL(ctx context.Context, db, formatter *sql.DB, st StateTables) (map[string]string, error) {
+func canonicalDDL(ctx context.Context, db, formatter *sql.DB, skip func(string) bool) (map[string]string, error) {
 	// A refreshable view may remove an internal replacement table between
 	// listing the catalog and SHOW CREATE. Retry the whole catalog, not just
 	// the missing object: never silently omit a table from the comparison.
@@ -188,7 +195,7 @@ read:
 
 		out := make(map[string]string, len(k.Objects))
 		for _, name := range slices.Sorted(maps.Keys(k.Objects)) {
-			if st.Has(name) {
+			if skip(name) {
 				continue
 			}
 			raw, err := ddl.ShowCreate(ctx, db, name)
@@ -215,4 +222,40 @@ var replacementTableName = regexp.MustCompile("^_tmp_replace_[A-Za-z0-9_]+_[A-Za
 func vanishedReplacement(name string, err error) bool {
 	var ex *clickhouse.Exception
 	return replacementTableName.MatchString(name) && errors.As(err, &ex) && (ex.Code == 60 || ex.Code == 390)
+}
+
+// exclusion leaves out of a comparison the state tables and the objects that match a
+// pattern of dump.exclude, and records the latter (seen).
+type exclusion struct {
+	patterns []string
+	seen     map[string]bool
+}
+
+func newExclusion(patterns []string) *exclusion {
+	return &exclusion{patterns: patterns, seen: make(map[string]bool)}
+}
+
+// skip reports whether the object name is left out.
+func (x *exclusion) skip(name string) bool {
+	if DefaultStateTables().Has(name) {
+		return true
+	}
+	if excluded(name, x.patterns) {
+		x.seen[name] = true
+
+		return true
+	}
+
+	return false
+}
+
+// excluded reports whether name matches a pattern (path.Match; config checks them).
+func excluded(name string, patterns []string) bool {
+	for _, p := range patterns {
+		if ok, _ := path.Match(p, name); ok {
+			return true
+		}
+	}
+
+	return false
 }

@@ -4,6 +4,7 @@ package engine_test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -58,7 +59,7 @@ func TestPortableDump(t *testing.T) {
 	newEngine := func(conn *sql.DB, fsys fstest.MapFS, vars engine.Vars) *engine.Engine {
 		return testEngine(t, env, conn, fsys, engine.WithVars(vars), engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
 	}
-	d, err := newEngine(src, fsys, vars).Dump(ctx, "m", engine.Portable())
+	d, err := newEngine(src, fsys, vars).Dump(ctx, "m")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,8 +69,10 @@ func TestPortableDump(t *testing.T) {
 		got = append(got, v.Name+"="+v.Value+map[bool]string{true: " required"}[v.Required])
 	}
 	want := []string{
-		"DICT_COUNTRIES_SOURCE_PASSWORD= required", "EVENTS_QUEUE_KAFKA_BROKER_LIST=kafka:9092",
-		"EVENTS_QUEUE_KAFKA_SASL_PASSWORD= required", "FEED_Q_URL= required", "FEED_URL= required",
+		"m.dict_countries.source.password= required", "m.dict_countries.source.user=default",
+		"m.events_queue.setting.kafka_broker_list=kafka:9092", "m.events_queue.setting.kafka_group_name=g",
+		"m.events_queue.setting.kafka_sasl_password= required", "m.events_queue.setting.kafka_topic_list=events",
+		"m.feed.engine.0= required", "m.feed_q.engine.0= required",
 	}
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Errorf("variables %q, want %q", got, want)
@@ -94,10 +97,12 @@ func TestPortableDump(t *testing.T) {
 	// Another environment: its database, the password, the broker.
 	target := chtest.Database(t, env)
 	tvars := engine.Vars{
-		"CH_DB": dbName(t, target), "DICT_COUNTRIES_SOURCE_PASSWORD": "modhouse",
-		"EVENTS_QUEUE_KAFKA_BROKER_LIST": "kafka:9092", "EVENTS_QUEUE_KAFKA_SASL_PASSWORD": "secret",
-		"FEED_URL":   "http://u:pw_" + secret + "@localhost:2/y?token=" + secret, // another address
-		"FEED_Q_URL": "http://localhost:1/z?q=it's&token=" + secret,
+		"CH_DB": dbName(t, target), "m.dict_countries.source.password": "modhouse",
+		"m.dict_countries.source.user": "default", "m.events_queue.setting.kafka_broker_list": "kafka:9092",
+		"m.events_queue.setting.kafka_topic_list": "events", "m.events_queue.setting.kafka_group_name": "g",
+		"m.events_queue.setting.kafka_sasl_password": "secret",
+		"m.feed.engine.0":   "http://u:pw_" + secret + "@localhost:2/y?token=" + secret, // another address
+		"m.feed_q.engine.0": "http://localhost:1/z?q=it's&token=" + secret,
 	}
 	module := withDump(fsys, d)
 	if _, err := newEngine(target, module, tvars).Install(ctx); err != nil {
@@ -120,7 +125,7 @@ func TestPortableDump(t *testing.T) {
 		t.Errorf("the lock with the address of the target: %v", err)
 	}
 	wrong := maps.Clone(tvars)
-	wrong["FEED_URL"] = "http://u:pw_" + secret + "@localhost:3/y?token=" + secret
+	wrong["m.feed.engine.0"] = "http://u:pw_" + secret + "@localhost:3/y?token=" + secret
 	if err := newEngine(target, module, wrong).CheckSchemaLock(ctx); err == nil {
 		t.Errorf("the lock accepts another address of the URL")
 	}
@@ -157,9 +162,9 @@ func TestPortableDumpHiddenViewArg(t *testing.T) {
 	}
 	eng := testEngine(t, env, src, fstest.MapFS{"m/module.yaml": file("")},
 		engine.WithVars(engine.Vars{"CH_DB": dbName(t, src)}), engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB"}))
-	var he *engine.HiddenValueError
-	if _, err := eng.Dump(t.Context(), "m", engine.Portable()); !errors.As(err, &he) || !slices.Contains(he.Objects, "v") {
-		t.Fatalf("want a HiddenValueError of v, got %v", err)
+	var re *engine.DumpRefusedError
+	if _, err := eng.Dump(t.Context(), "m"); !errors.As(err, &re) || !strings.Contains(re.Reason, "'[HIDDEN]': v;") {
+		t.Fatalf("want a DumpRefusedError of v, got %v", err)
 	}
 }
 
@@ -185,10 +190,11 @@ func TestURLQueryCompared(t *testing.T) {
 		t.Fatal(err)
 	}
 	module := withDump(fsys, d)
-	if err := testEngine(t, env, a, module).CheckSchemaLock(ctx); err != nil {
+	vars := engine.WithVars(engine.Vars{"m.u.engine.0": "http://localhost:1/x?dataset=orders"})
+	if err := testEngine(t, env, a, module, vars).CheckSchemaLock(ctx); err != nil {
 		t.Errorf("the lock on its own database: %v", err)
 	}
-	if err := testEngine(t, env, b, module).CheckSchemaLock(ctx); err == nil {
+	if err := testEngine(t, env, b, module, vars).CheckSchemaLock(ctx); err == nil {
 		t.Errorf("the lock of dataset=orders accepts dataset=customers")
 	}
 }
@@ -220,4 +226,235 @@ func TestLockErrorHidesValues(t *testing.T) {
 	if strings.Contains(err.Error(), secret) {
 		t.Errorf("the error shows the value: %v", err)
 	}
+}
+
+// TestPortableTargets (docs/spec/CLI.md, "Portable dump"): one dump of A installed into
+// B by schema install and into C by schema render and a client is the same schema in
+// both, and resolves in its own database: the view and the dictionary read the rows of
+// B, the materialized view writes to the table of B, the refreshable view reads and
+// writes there, and no DDL of B names A but where it is meant: a source of another
+// server called like A (listed to check by hand) and data equal to the name of A. Kafka
+// gets the broker, topic and group of the target.
+func TestPortableTargets(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	ctx := t.Context()
+	a := chtest.Database(t, env)
+	nameA := dbName(t, a)
+	for _, s := range []string{
+		"CREATE TABLE orders @on (id UInt64, amount UInt64) ENGINE = @replicated(orders) ORDER BY id",
+		"CREATE TABLE paid @on (id UInt64, amount UInt64) ENGINE = @replicated(paid) ORDER BY id",
+		"CREATE TABLE totals @on (n UInt64) ENGINE = @replicated(totals) ORDER BY n",
+		"CREATE MATERIALIZED VIEW paid_mv @on TO paid AS SELECT id, amount FROM orders",
+		// APPEND: the server refuses an RMV that replaces the rows of a replicated table
+		// in a database that is not Replicated (each refresh would replace them on its
+		// replica only). Without ON CLUSTER: the built-in placement of kind rmv on a
+		// cluster, one copy; the test needs no other.
+		"CREATE MATERIALIZED VIEW totals_rmv REFRESH EVERY 1 HOUR APPEND TO totals AS SELECT count() AS n FROM orders",
+		"CREATE DICTIONARY amounts @on (id UInt64, amount UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
+			"PASSWORD 'modhouse' DB '" + nameA + "' TABLE 'orders')) LIFETIME(0) LAYOUT(FLAT())",
+		// a source with a HOST, under the name of A: not proved to be this database (the
+		// host resolves: a server that loads dictionaries at CREATE resolves it then)
+		"CREATE DICTIONARY far @on (id UInt64, amount UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST '127.0.0.1' " +
+			"PORT 9000 USER 'default' PASSWORD 'modhouse' DB '" + nameA + "' TABLE 'orders')) LIFETIME(0) LAYOUT(FLAT())",
+		"CREATE VIEW labeled @on AS SELECT id, '" + nameA + "' AS label, '" + nameA + ".orders' AS src, " +
+			"dictGet('" + nameA + ".amounts', 'amount', id) AS amount FROM orders",
+		"CREATE TABLE queue @on (s String) ENGINE = Kafka('kafka-a:9092', 'a_orders', 'a_group', 'JSONEachRow')",
+		// a column database of the data, which a value equal to the name of A is not
+		"CREATE TABLE accounts @on (id UInt64, database String) ENGINE = @replicated(accounts) ORDER BY id",
+		"CREATE DICTIONARY owners @on (id UInt64, database String) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
+			"PASSWORD 'modhouse' QUERY 'SELECT id, database FROM " + nameA + ".accounts WHERE database = \\'" + nameA +
+			"\\'')) LIFETIME(0) LAYOUT(FLAT())",
+	} {
+		execOK(t, a, env.SQL(s))
+	}
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	d, err := testEngine(t, env, a, fsys).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := d.Portable.Unclassified; len(u) != 2 || u[0].Object != "far" || !strings.Contains(u[0].Reason, nameA) ||
+		u[1].Object != "owners" || !strings.Contains(u[1].Reason, "kept as data") {
+		t.Errorf("to check by hand: %+v", u)
+	}
+	module := withDump(fsys, d)
+	for _, f := range d.Files {
+		if strings.Contains(string(f.Content), "'modhouse'") {
+			t.Errorf("%s holds the password", f.Path)
+		}
+	}
+	varsOf := func(db *sql.DB) engine.Option {
+		vars := engine.Vars{"CH_DB": dbName(t, db), "CH_PASSWORD": "modhouse"}
+		for _, v := range d.Portable.Variables {
+			vars[v.Name] = v.Value
+		}
+		vars["m.amounts.source.password"], vars["m.far.source.password"] = "modhouse", "modhouse"
+		vars["m.owners.source.password"] = "modhouse"
+		vars["m.queue.engine.0"], vars["m.queue.engine.1"], vars["m.queue.engine.2"] = "kafka-b:9092", "b_orders", "b_group"
+
+		return engine.WithVars(vars)
+	}
+	b, c := chtest.Database(t, env), chtest.Database(t, env)
+	if _, err := testEngine(t, env, b, module, varsOf(b)).InstallSchema(ctx); err != nil {
+		t.Fatalf("schema install: %v", explain(err))
+	}
+	rendered, err := testEngine(t, env, c, module, varsOf(c)).Render(ctx)
+	if err != nil {
+		t.Fatalf("schema render: %v", explain(err))
+	}
+	if err := runRendered(t, env, rendered.SQL); err != nil {
+		t.Fatal(err)
+	}
+	diffOK(t, b, c)
+
+	for _, q := range []string{
+		"INSERT INTO orders VALUES (2, 20)", "INSERT INTO accounts VALUES (1, '" + nameA + "'), (2, 'other')",
+		"SYSTEM RELOAD DICTIONARY amounts", "SYSTEM RELOAD DICTIONARY owners", "SYSTEM REFRESH VIEW totals_rmv",
+		"SYSTEM WAIT VIEW totals_rmv",
+	} {
+		execOK(t, b, q)
+	}
+	execOK(t, a, "INSERT INTO orders VALUES (1, 10)")
+	want(t, "the view of B", chtest.Strings(t, b,
+		"SELECT concat(toString(id), ' ', label, ' ', src, ' ', toString(amount)) FROM labeled"),
+		[]string{"2 " + nameA + " " + nameA + ".orders 20"})
+	want(t, "the materialized view of B", chtest.Strings(t, b, "SELECT toString(id) FROM paid"), []string{"2"})
+	want(t, "the refreshable view of B", chtest.Strings(t, b, "SELECT toString(max(n)) FROM totals"), []string{"1"})
+	// The dictionary of B reads the accounts of B, the value of the data kept.
+	want(t, "the dictionary of B", chtest.Strings(t, b,
+		"SELECT concat(toString(dictHas('owners', toUInt64(1))), toString(dictHas('owners', toUInt64(2))))"),
+		[]string{"10"})
+	want(t, "the materialized view of A", chtest.Strings(t, a, "SELECT toString(id) FROM paid"), []string{"1"})
+	for _, row := range chtest.Strings(t, b, "SELECT concat(name, ': ', create_table_query) FROM system.tables "+
+		"WHERE database = currentDatabase() AND name NOT IN ('far', 'labeled', 'owners')") {
+		if strings.Contains(row, nameA) {
+			t.Errorf("an object of B names A: %s", row)
+		}
+	}
+	// The port of a source is a variable that keeps its type: a number.
+	if far := chtest.Strings(t, b, "SELECT create_table_query FROM system.tables WHERE database = currentDatabase() "+
+		"AND name = 'far'"); len(far) != 1 || !strings.Contains(far[0], "PORT 9000 ") {
+		t.Errorf("the source of far in B: %q", far)
+	}
+	queue := chtest.Strings(t, b, "SELECT engine_full FROM system.tables WHERE database = currentDatabase() AND "+
+		"name = 'queue'")
+	if len(queue) != 1 || !strings.Contains(queue[0], "'kafka-b:9092', 'b_orders', 'b_group'") {
+		t.Errorf("the Kafka table of B: %q", queue)
+	}
+}
+
+// TestSecretPlaces (docs/spec/CLI.md, "Portable dump"): a known credential is a required
+// variable whether the server hides it or shows it:
+// its value is in no file, lock entry or report, and a name the author gave it is kept
+// by the next dump.
+func TestSecretPlaces(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("one server is enough: the classification does not depend on the topology")
+	}
+	ctx := t.Context()
+	secret := "s3cr3t" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	db := chtest.Database(t, env)
+	execOK(t, db, "CREATE TABLE s (id UInt64) ENGINE = MySQL('localhost:1', 'db', 't', 'u', '"+secret+"')")
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	d, err := testEngine(t, env, db, fsys).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text strings.Builder
+	text.Write(report)
+	text.Write(d.Lock.Marshal())
+	for _, f := range d.Files {
+		text.Write(f.Content)
+	}
+	if strings.Contains(text.String(), secret) {
+		t.Fatalf("the dump shows the secret:\n%s", text.String())
+	}
+	if !slices.ContainsFunc(d.Portable.Variables, func(v engine.Variable) bool {
+		return v.Name == "m.s.engine.4" && v.Required && v.Value == ""
+	}) {
+		t.Errorf("variables %+v", d.Portable.Variables)
+	}
+	// The author names it; the next dump keeps the name and still shows no value.
+	renamed := withDump(fsys, d)
+	renamed["m/schema/s.sql"] = file(strings.ReplaceAll(string(renamed["m/schema/s.sql"].Data),
+		"${m.s.engine.4}", "${MYSQL_PASSWORD}"))
+	again, err := testEngine(t, env, db, renamed).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := string(again.Files[0].Content); !strings.Contains(c, "'${MYSQL_PASSWORD}'") || strings.Contains(c, secret) {
+		t.Errorf("the dump again:\n%s", c)
+	}
+	if report, err := json.Marshal(again); err != nil || strings.Contains(string(report), secret) {
+		t.Errorf("the report of the dump again shows the secret: %s", report)
+	}
+}
+
+// TestPortableAliasQueries checks the results, not just rewritten text: a
+// dictionary query may use the source database name as an alias or as data.
+func TestPortableAliasQueries(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if env.IsCluster() || env.IsReplicated() {
+		t.Skip("one server is enough for the query semantics")
+	}
+	ctx := t.Context()
+	src, dst := chtest.Database(t, env), chtest.Database(t, env)
+	db := dbName(t, src)
+	for _, q := range []string{
+		"CREATE TABLE orders (id UInt64) ENGINE = MergeTree ORDER BY id",
+		"CREATE TABLE accounts (id UInt64, orders UInt64) ENGINE = MergeTree ORDER BY id",
+		"CREATE DICTIONARY alias_orders (id UInt64, value UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
+			"PASSWORD 'modhouse' QUERY 'SELECT id, " + db + ".orders AS value FROM " + db + ".accounts AS " + db +
+			"')) LIFETIME(0) LAYOUT(FLAT())",
+		// the same alias written without AS
+		"CREATE DICTIONARY implicit_orders (id UInt64, value UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
+			"PASSWORD 'modhouse' QUERY 'SELECT id, " + db + ".orders AS value FROM " + db + ".accounts " + db +
+			"')) LIFETIME(0) LAYOUT(FLAT())",
+		"CREATE DICTIONARY alias_database (id UInt64, database String) PRIMARY KEY id SOURCE(CLICKHOUSE(USER 'default' " +
+			"PASSWORD 'modhouse' QUERY 'SELECT toUInt64(dummy) + 1 AS id, \\'" + db + "\\' AS database FROM system.one " +
+			"WHERE database = \\'" + db + "\\'')) LIFETIME(0) LAYOUT(FLAT())",
+	} {
+		execOK(t, src, q)
+	}
+	fsys := fstest.MapFS{"m/module.yaml": file("")}
+	d, err := testEngine(t, env, src, fsys).Dump(ctx, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Portable.Unclassified) != 3 {
+		t.Fatalf("want three queries to check by hand: %+v", d.Portable.Unclassified)
+	}
+	vars := engine.Vars{
+		"CH_DB": dbName(t, dst), "m.alias_orders.source.user": "default", "m.alias_orders.source.password": "modhouse",
+		"m.alias_database.source.user": "default", "m.alias_database.source.password": "modhouse",
+		"m.implicit_orders.source.user": "default", "m.implicit_orders.source.password": "modhouse",
+	}
+	if _, err := testEngine(t, env, dst, withDump(fsys, d), engine.WithVars(vars)).InstallSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	execOK(t, src, "INSERT INTO accounts VALUES (1, 10)")
+	execOK(t, dst, "INSERT INTO accounts VALUES (1, 20)")
+	for _, conn := range []*sql.DB{src, dst} {
+		execOK(t, conn, "SYSTEM RELOAD DICTIONARY alias_orders")
+		execOK(t, conn, "SYSTEM RELOAD DICTIONARY implicit_orders")
+		execOK(t, conn, "SYSTEM RELOAD DICTIONARY alias_database")
+		want(t, "the database alias", chtest.Strings(t, conn,
+			"SELECT dictGet('alias_database', 'database', toUInt64(1))"), []string{db})
+	}
+	want(t, "source orders", chtest.Strings(t, src,
+		"SELECT toString(dictGet('alias_orders', 'value', toUInt64(1)))"), []string{"10"})
+	want(t, "target orders", chtest.Strings(t, dst,
+		"SELECT toString(dictGet('alias_orders', 'value', toUInt64(1)))"), []string{"20"})
+	want(t, "source orders without AS", chtest.Strings(t, src,
+		"SELECT toString(dictGet('implicit_orders', 'value', toUInt64(1)))"), []string{"10"})
+	want(t, "target orders without AS", chtest.Strings(t, dst,
+		"SELECT toString(dictGet('implicit_orders', 'value', toUInt64(1)))"), []string{"20"})
+	diffOK(t, src, dst)
 }

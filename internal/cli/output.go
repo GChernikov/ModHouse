@@ -54,18 +54,6 @@ func printObjects(w io.Writer, objects []*engine.ObjectPlan) {
 	}
 }
 
-// aliasNote names the migration in the previous migrator, if it has an alias.
-func aliasNote(aliases []string) string {
-	switch len(aliases) {
-	case 0:
-		return ""
-	case 1:
-		return ", alias " + aliases[0]
-	default:
-		return fmt.Sprintf(", aliases %s … %s (%d)", aliases[0], aliases[len(aliases)-1], len(aliases))
-	}
-}
-
 func printPlan(w io.Writer, p *engine.Plan, sql shownSQL) {
 	mode := string(p.Mode)
 	if p.Adopt {
@@ -144,7 +132,7 @@ func printDeferredMigrations(w io.Writer, p *engine.Plan, sql shownSQL) {
 }
 
 func printMigration(w io.Writer, mig *engine.MigrationPlan, sql shownSQL) {
-	fprintf(w, "  migration %s (%s%s)\n", mig.Path, mig.Step, aliasNote(mig.Aliases))
+	fprintf(w, "  migration %s (%s)\n", mig.Path, mig.Step)
 	for _, d := range mig.Destructive {
 		fprintf(w, "    destructive, line %d: %s\n", d.Line, d.What)
 	}
@@ -283,13 +271,19 @@ func printDump(w io.Writer, d *engine.Dump, dir string) {
 		fprintf(w, "%s (%s)\n", f.Path, f.Kind)
 	}
 	fprintf(w, "%d object(s) of %s written to %s, %d unchanged kept verbatim\n", len(d.Files), d.Module, dir, verbatim)
+	for _, f := range d.InitialData {
+		fprintf(w, "initial_data/%s (initial data)\n", f.Path)
+	}
+	for _, o := range d.Excluded {
+		fprintf(w, "excluded (dump.exclude): %s\n", o)
+	}
 	if p := d.Portable; p != nil {
 		printPortable(w, p)
 	}
 }
 
-// printPortable prints what a portable dump wrote as variables and found the environment
-// needs (schema dump --portable).
+// printPortable prints what a dump wrote as variables and found the environment needs
+// (schema dump).
 func printPortable(w io.Writer, p *engine.PortableDump) {
 	if len(p.Variables) > 0 {
 		fprintf(w, "variables (vars of modhouse.yaml):\n")
@@ -309,8 +303,14 @@ func printPortable(w io.Writer, p *engine.PortableDump) {
 		fprintf(w, "  %s %s (%s)\n", strings.ReplaceAll(dep.Kind, "_", " "), dep.Name, dep.Object)
 	}
 	for _, u := range p.Unclassified {
-		fprintf(w, "check by hand: %s (engine %s): it may name the environment where the dump does not look\n",
-			u.Object, u.Engine)
+		why := u.Reason
+		if why == "" {
+			why = "it may name the environment where the dump does not look"
+		}
+		fprintf(w, "check by hand: %s (engine %s): %s\n", u.Object, u.Engine, why)
+	}
+	for _, d := range p.Dropped {
+		fprintf(w, "dropped: ${%s} of the previous file of %s stands at no place now\n", d.Name, d.Object)
 	}
 }
 
@@ -330,6 +330,9 @@ func printDiff(w io.Writer, rep *engine.DiffReport) {
 	}
 	for _, o := range rep.Unverified {
 		fprintf(w, "matching except values one server hides (not compared): %s\n", o)
+	}
+	for _, o := range rep.Excluded {
+		fprintf(w, "excluded (dump.exclude, not compared): %s\n", o)
 	}
 	fprintf(w, "%d matching, %d only in source, %d only in target, %d different, %d firing differently\n",
 		rep.Matching, len(rep.OnlySource), len(rep.OnlyTarget), len(rep.Different), len(rep.Fires))

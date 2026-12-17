@@ -11,79 +11,81 @@ type RoleKind int
 const (
 	// RoleOther is a value that stays as it is in a portable dump.
 	RoleOther RoleKind = iota
-	// RoleAddress is the address of a service: a broker, a host, a URL.
+	// RoleAddress is where a service is (a broker, a host, a port) or a name in it that
+	// differs between environments (a topic, a consumer group, a user): a variable with
+	// the value of the dumped database.
 	RoleAddress
 	// RoleCluster is the name of a cluster of the server: a dependency of the environment.
 	RoleCluster
 	// RoleURL is a URL, which may hold a secret (credentials, a token in its query).
 	RoleURL
+	// RoleSecret is a credential (a password, a secret key): required, its value never
+	// written, whether the server hides it or not.
+	RoleSecret
 )
 
-// Role is what the value of a place of an object names: a name for its variable and the
-// kind of resource.
+// Role is what the value of a place of an object names.
 type Role struct {
-	Name string
 	Kind RoleKind
 }
 
-// engineRoles name the arguments of engineArgs.
-var engineRoles = map[string]map[int]Role{
-	"Distributed": {0: {"CLUSTER", RoleCluster}},
-	"FileLog":     {0: {"PATH", RoleOther}},
-	"Kafka":       {0: {"BROKER_LIST", RoleAddress}, 1: {"TOPIC_LIST", RoleOther}, 2: {"GROUP_NAME", RoleOther}},
-	"S3":          {0: {"URL", RoleURL}, 1: {"ACCESS_KEY_ID", RoleOther}, 2: {"SECRET_ACCESS_KEY", RoleOther}},
-	"S3Queue":     {0: {"URL", RoleURL}, 1: {"ACCESS_KEY_ID", RoleOther}, 2: {"SECRET_ACCESS_KEY", RoleOther}},
-	"URL":         {0: {"URL", RoleURL}},
-	"HDFS":        {0: {"URI", RoleURL}},
-	"MySQL":       {0: {"HOST_PORT", RoleAddress}, 3: {"USER", RoleOther}, 4: {"PASSWORD", RoleOther}},
-	"PostgreSQL":  {0: {"HOST_PORT", RoleAddress}, 3: {"USER", RoleOther}, 4: {"PASSWORD", RoleOther}},
+// engineRoles are the kinds of the arguments of engineArgs that are not RoleOther.
+var engineRoles = map[string]map[int]RoleKind{
+	"Distributed": {0: RoleCluster},
+	"Kafka":       {0: RoleAddress, 1: RoleAddress, 2: RoleAddress},
+	"S3":          {0: RoleURL},
+	"S3Queue":     {0: RoleURL},
+	"URL":         {0: RoleURL},
+	"HDFS":        {0: RoleURL},
+	"MySQL":       {0: RoleAddress, 4: RoleSecret},
+	"PostgreSQL":  {0: RoleAddress, 4: RoleSecret},
 }
 
 // addressSettings are the settings of streaming engines that hold the address of their
-// service.
+// service, or a topic or a group in it.
 var addressSettings = map[string]bool{
-	"kafka_broker_list": true, "rabbitmq_host_port": true, "rabbitmq_address": true, "nats_url": true,
+	"kafka_broker_list": true, "kafka_topic_list": true, "kafka_group_name": true,
+	"rabbitmq_host_port": true, "rabbitmq_address": true, "nats_url": true,
 }
 
+// sourceAddresses are the keys of the SOURCE of a dictionary whose value is RoleAddress.
+var sourceAddresses = map[string]bool{"host": true, "port": true, "user": true}
+
 // PlaceRole returns the role of the value at a place (Place.Address) of an object with
-// the engine: an argument of engineRoles, an address setting, the host or URL of a
-// dictionary SOURCE. A secret is told by the server, which hides it ('[HIDDEN]'), not by
-// its role.
+// the engine: an argument of engineRoles, an address setting, a key of a dictionary
+// SOURCE. A credential of the list (RoleSecret) is a secret whatever the server shows;
+// any other value the server hides ('[HIDDEN]') is one too (ddl.PortableOf).
 func PlaceRole(engine, address string) Role {
 	switch kind, key, _ := strings.Cut(address, "."); kind {
 	case "engine":
 		n, err := strconv.Atoi(key)
 		if err != nil {
-			return Role{Name: "ENGINE_" + key}
+			return Role{}
 		}
-		if strings.HasPrefix(engine, "Replicated") && strings.HasSuffix(engine, "MergeTree") {
-			return Role{Name: []string{"ZOO_PATH", "REPLICA_NAME"}[min(n, 1)]}
-		}
-		if r, ok := engineRoles[engine][n]; ok {
-			return r
+		if _, ok := engineArgs[engine]; !ok {
+			return Role{}
 		}
 
-		return Role{Name: "ENGINE_" + key}
+		return Role{Kind: engineRoles[engine][n]}
 	case "setting":
-		r := Role{Name: strings.ToUpper(key)}
-		if addressSettings[key] {
-			r.Kind = RoleAddress
+		switch {
+		case addressSettings[key]:
+			return Role{Kind: RoleAddress}
+		case key == "kafka_sasl_password":
+			return Role{Kind: RoleSecret}
 		}
-
-		return r
 	case "source":
-		r := Role{Name: "SOURCE_" + strings.ToUpper(key)}
-		switch key {
-		case "host":
-			r.Kind = RoleAddress
-		case "url":
-			r.Kind = RoleURL
+		switch {
+		case key == "url":
+			return Role{Kind: RoleURL}
+		case key == "password":
+			return Role{Kind: RoleSecret}
+		case sourceAddresses[key]:
+			return Role{Kind: RoleAddress}
 		}
-
-		return r
-	default:
-		return Role{Name: strings.ToUpper(kind)}
 	}
+
+	return Role{}
 }
 
 // localEngines are the engines whose data lives on the server and that name no resource
@@ -142,6 +144,9 @@ func NamedCollection(st Statement) string {
 		for _, f := range fields {
 			if toks[f[0]].Is("NAME") && f[2]-f[1] == 1 &&
 				(toks[f[1]].IsName() || toks[f[1]].IsQuoted()) {
+				if toks[f[1]].IsName() {
+					return toks[f[1]].Value
+				}
 				return Unquote(toks[f[1]].Text)
 			}
 		}

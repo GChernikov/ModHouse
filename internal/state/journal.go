@@ -49,16 +49,13 @@ type Event struct {
 	Duration    time.Duration
 	AppliedBy   string
 	ToolVersion string
-	// Alias is the name of the migration in the previous migrator, the names separated
-	// by spaces for one that squashes several ("" is NULL).
-	Alias string
-	// RunID is the run that wrote the event; Record defaults it to Config.Run. "" for an
-	// event written before the column.
+	// RunID is the run that wrote the event; Record defaults it to Config.Run.
 	RunID string
 }
 
+// eventColumns are the columns Record writes.
 const eventColumns = "module, version, action, file, checksum, content, error, duration_ms, applied_by, " +
-	"tool_version, alias, run_id"
+	"tool_version, run_id"
 
 // Record inserts events in one statement. AppliedBy, ToolVersion and RunID default to
 // the store configuration. Under a lock that is lost it writes nothing (CheckLock): the
@@ -76,17 +73,13 @@ func (s *Store) Record(ctx context.Context, events ...Event) error {
 		return err
 	}
 	rows := make([]string, len(events))
-	const n = 12 // eventColumns
+	const n = 11 // eventColumns
 	args := make([]any, 0, len(events)*n)
 	for i, e := range events {
 		rows[i] = placeholders(n)
-		var alias *string
-		if e.Alias != "" {
-			alias = &e.Alias
-		}
 		args = append(args, e.Module, e.Version, string(e.Action), e.File, e.Checksum, e.Content, e.Error,
 			uint64(max(e.Duration.Milliseconds(), 0)), cmp.Or(e.AppliedBy, s.cfg.AppliedBy),
-			cmp.Or(e.ToolVersion, s.cfg.ToolVersion), alias, cmp.Or(e.RunID, s.cfg.Run))
+			cmp.Or(e.ToolVersion, s.cfg.ToolVersion), cmp.Or(e.RunID, s.cfg.Run))
 	}
 	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES %s",
 		sqlfile.QuoteName(s.cfg.Tables.Versions), eventColumns, strings.Join(rows, ", "))
@@ -240,6 +233,14 @@ type ModuleState struct {
 	Name string
 	// Latest is the latest event per version.
 	Latest map[int64]Event
+}
+
+// AdoptedOnly reports whether the module was adopted and nothing happened to it since:
+// its journal is the adopt event of version 0 alone.
+func (m *ModuleState) AdoptedOnly() bool {
+	e, ok := m.Latest[0]
+
+	return ok && len(m.Latest) == 1 && e.Action == Adopt
 }
 
 // Installed reports whether version 0 is applied.

@@ -30,7 +30,7 @@ type JournalEvent struct {
 	EventAt     time.Time `json:"event_at"`
 	AppliedBy   string    `json:"applied_by"`
 	ToolVersion string    `json:"tool_version"`
-	// RunID is the run that wrote the event ("" before the column, STATE_TABLES.md).
+	// RunID is the run that wrote the event (STATE_TABLES.md).
 	RunID string `json:"run_id"`
 	Error string `json:"error,omitempty"`
 }

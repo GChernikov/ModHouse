@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -53,11 +54,42 @@ func withDump(fsys fstest.MapFS, d *engine.Dump) fstest.MapFS {
 	return out
 }
 
-// restorePasswords writes the placeholder of the password where a dump of a live
-// database has the server's '[HIDDEN]': the step of the author (rule hidden_secret).
+// withDumpVars is the option of the variables of testEngine for db and those the dump d
+// wrote, with their values.
+func withDumpVars(t *testing.T, db *sql.DB, d *engine.Dump) engine.Option {
+	t.Helper()
+	vars := engine.Vars{
+		"CH_DB": dbName(t, db), "CH_PASSWORD": "modhouse", "KAFKA_BROKERS": "kafka:9092", "TOPIC_PREFIX": "dev.",
+	}
+	for _, v := range d.Portable.Variables {
+		if _, ok := vars[v.Name]; !ok {
+			vars[v.Name] = v.Value
+		}
+	}
+
+	return engine.WithVars(vars)
+}
+
+// restorePasswords writes what migrations of module c wrote where a dump of a live
+// database writes variables of its own: the placeholder of the password where the server
+// hides it, the value of an address.
 func restorePasswords(d *engine.Dump) {
+	r := make([]string, 0, 2*len(d.Portable.Variables))
+	for _, v := range d.Portable.Variables {
+		switch {
+		case v.Required && strings.HasSuffix(v.Place, "password"):
+			r = append(r, "${"+v.Name+"}", "${CH_PASSWORD}")
+		case strings.HasPrefix(v.Name, "c."): // a variable of the dump: its value
+			r = append(r, "${"+v.Name+"}", strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(v.Value))
+		}
+	}
+	rp := strings.NewReplacer(r...)
 	for i, f := range d.Files {
-		d.Files[i].Content = bytes.ReplaceAll(f.Content, []byte("PASSWORD '[HIDDEN]'"), []byte("PASSWORD '${CH_PASSWORD}'"))
+		d.Files[i].Content = []byte(rp.Replace(string(f.Content)))
+	}
+	for name, o := range d.Lock.Objects {
+		o.DDL = rp.Replace(o.DDL)
+		d.Lock.Objects[name] = o
 	}
 }
 
@@ -143,19 +175,19 @@ func TestDumpReproducesSchema(t *testing.T) {
 		}
 	}
 
-	// A live database has no history: the password is the server's '[HIDDEN]', which
-	// the author replaces (rule hidden_secret). Then the dump installs into another
+	// A live database has no history: the server hides the password, and the dump keeps
+	// the placeholder of the previous file there. Then the dump installs into another
 	// database with the same DDL, and the lock computed there is the same.
 	if dict := string(d.Files[slices.IndexFunc(d.Files, func(f engine.DumpFile) bool {
 		return f.Object == "orders_dict"
-	})].Content); !strings.Contains(dict, "PASSWORD '[HIDDEN]'") {
-		t.Fatalf("dictionary without the hidden password:\n%s", dict)
+	})].Content); !strings.Contains(dict, "PASSWORD '${CH_PASSWORD}'") {
+		t.Fatalf("dictionary without the placeholder of its password:\n%s", dict)
 	}
-	restorePasswords(d)
 	b := chtest.Database(t, env)
 	dumped := withDump(fsys, d)
-	if _, err := testEngine(t, env, b, dumped).Install(ctx); err != nil {
-		t.Fatalf("install dump: %v", err)
+	vars := withDumpVars(t, b, d)
+	if _, err := testEngine(t, env, b, dumped, vars).Install(ctx); err != nil {
+		t.Fatalf("install dump: %v", explain(err))
 	}
 	diffOK(t, a, b)
 	// Normalisation strips database prefixes everywhere, so check that the dumped
@@ -177,7 +209,7 @@ func TestDumpReproducesSchema(t *testing.T) {
 		Scan(&amount); err != nil || amount != "1.5" {
 		t.Fatalf("dictGet from the dumped dictionary: %q, %v", amount, err)
 	}
-	again, err := testEngine(t, env, b, dumped).Dump(ctx, "shop")
+	again, err := testEngine(t, env, b, dumped, vars).Dump(ctx, "shop")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +382,8 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 		}
 	})
 
-	// The refreshed lock lets a database migrated by another tool be adopted.
+	// The refreshed lock lets a database migrated by another tool be adopted, at the
+	// baseline: without the migrations, none in schema.lock.
 	t.Run("adopt with the refreshed lock", func(t *testing.T) {
 		t.Parallel()
 		adoptable := chtest.Database(t, env)
@@ -364,7 +397,15 @@ func TestRefreshSchemaMakesConsistencyPass(t *testing.T) {
 				t.Fatalf("%s: %v", f.Path, err)
 			}
 		}
-		if _, err := testEngine(t, env, adoptable, refreshed).Adopt(t.Context(), engine.Modules("shop")); err != nil {
+		baseline := fstest.MapFS{}
+		for p, f := range refreshed {
+			if !strings.Contains(p, "/migrations/") {
+				baseline[p] = f
+			}
+		}
+		lock := regexp.MustCompile(`(?m)^migration: \d+\n`).ReplaceAll(refreshed["shop/schema.lock"].Data, nil)
+		baseline["shop/schema.lock"] = &fstest.MapFile{Data: lock}
+		if _, err := testEngine(t, env, adoptable, baseline).Adopt(t.Context(), engine.Modules("shop")); err != nil {
 			t.Fatalf("adopt with the refreshed lock: %v", err)
 		}
 	})
@@ -431,4 +472,52 @@ func TestCatalogDDLExperiment(t *testing.T) {
 	execOK(t, db, "CREATE TABLE catalog_altered (id UInt64, n UInt64) ENGINE = MergeTree ORDER BY id SETTINGS add_minmax_index_for_numeric_columns = 1")
 	execOK(t, db, "ALTER TABLE catalog_altered ADD COLUMN extra UInt32")
 	compareCatalogDDL(t, db)
+}
+
+// A live dump must not silently lose a refreshable view on another replica.
+// Excluded or unselected objects do not make a deliberately narrower dump fail.
+func TestDumpCompleteReplicaCatalog(t *testing.T) {
+	t.Parallel()
+	env := chtest.LoadEnv(t)
+	if !env.IsCluster() {
+		t.Skip("needs a non-replicated database on two replicas")
+	}
+	ctx := t.Context()
+	db := chtest.Database(t, env)
+	other, err := sql.Open("clickhouse", env.ReplicaDSN(t, 1, dbName(t, db)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	execOK(t, db, env.SQL("CREATE TABLE common@on (id UInt64) ENGINE = MergeTree ORDER BY id"))
+	execOK(t, other, "CREATE MATERIALIZED VIEW remote_rmv REFRESH EVERY 1 HOUR APPEND TO common EMPTY AS SELECT toUInt64(1) AS id")
+	fsys := fstest.MapFS{"g/module.yaml": file("")}
+	full, err := testEngine(t, env, other, fsys).Dump(ctx, "g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := full.Lock.Objects["remote_rmv"]; !ok {
+		t.Fatal("the complete catalog lost the RMV")
+	}
+	fsys = withDump(fsys, full)
+	d, err := testEngine(t, env, db, fsys).Dump(ctx, "g")
+	var refused *engine.DumpRefusedError
+	if d != nil || !errors.As(err, &refused) || !strings.Contains(err.Error(), "remote_rmv") {
+		t.Fatalf("want refusal before writing a partial catalog, got %v, %v", d, err)
+	}
+	d, err = testEngine(t, env, db, fsys).Dump(ctx, "g", engine.Objects("common"))
+	if err != nil || len(d.Lock.Objects) != 1 {
+		t.Fatalf("scoped dump: %v, %v", d, err)
+	}
+	d, err = testEngine(t, env, db, fsys, engine.WithDump(engine.DumpConfig{
+		DatabaseVar: "CH_DB", Exclude: []string{"remote_rmv"},
+	})).Dump(ctx, "g")
+	if err != nil || len(d.Lock.Objects) != 1 {
+		t.Fatalf("excluded object: %v, %v", d, err)
+	}
+	target := chtest.Database(t, env)
+	if _, err := testEngine(t, env, target, fsys).InstallSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	diffOK(t, other, target)
 }

@@ -137,7 +137,6 @@ linters:
       - {linters: [gocognit], path: '^internal/engine/schemalock\.go$', text: 'func `\(\*run\)\.checkLocks`'}  # modules × objects, each case a continue
       - {linters: [gocognit], path: '^internal/modtest/suite\.go$', text: 'func `\(\*Suite\)\.Execute`'}  # the tests of each module, the environment they need, then the run
       - {linters: [gocognit], path: '^internal/project/lock\.go$', text: 'func `\(\*Lock\)\.Marshal`'}  # one line per field of a lock entry (stable YAML by hand)
-      - {linters: [gocognit], path: '^internal/rules/migrations\.go$', text: 'func `\(migrationAliases\)\.Check`'}  # per migration: the aliases, then the collisions
       - {linters: [gocognit], path: '^internal/rules/migrations\.go$', text: 'func `addedItems`'}  # the created tables, then the ALTERs of the others
       - {linters: [gocognit], path: '^internal/rules/model\.go$', text: 'func `\(\*Context\)\.Model`'}  # nodes, writers, roles and layers of the data model
       - {linters: [gocognit], path: '^internal/rules/naming\.go$', text: 'func `\(\*Context\)\.namePatterns`'}  # the own and other patterns by engine, role and kind

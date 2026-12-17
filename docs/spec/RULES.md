@@ -93,7 +93,6 @@ compared: what `schema refresh` and `install` log goes to stderr. An example hol
 | [`schema_lock`](#schema_lock) | project error | [The project](#the-project) |
 | [`migration_names`](#migration_names) | project error | [The project](#the-project) |
 | [`unique_versions`](#unique_versions) | project error | [The project](#the-project) |
-| [`migration_aliases`](#migration_aliases) | project error | [The project](#the-project) |
 | [`file_object_name`](#file_object_name) | project error | [The project](#the-project) |
 | [`module_prefix`](#module_prefix) | project error | [The project](#the-project) |
 | [`variables`](#variables) | project error | [The project](#the-project) |
@@ -1070,7 +1069,7 @@ The files of the project are what ModHouse can read: mostly project errors.
 
 ```txtar
 $ modhouse lint
-shop/migrations/20260101000000_orders.sql:3: unknown annotation -- +modhouse dwon: want up, down, statement begin, statement end, alias, breaking or allow [section_markers]
+shop/migrations/20260101000000_orders.sql:3: unknown annotation -- +modhouse dwon: want up, down, statement begin, statement end, breaking or allow [section_markers]
 1 error(s), 0 warning(s) in 1 module(s)
 [exit 2]
 -- modhouse.yaml --
@@ -1196,34 +1195,6 @@ depends_on: [shop]
 -- modules/reports/migrations/20260101000000_daily.sql --
 -- +modhouse up
 CREATE VIEW IF NOT EXISTS daily AS SELECT day, sum(amount) AS amount FROM orders GROUP BY day;
-```
-
-### `migration_aliases`
-
-**Default level:** project error · **Runs in:** `lint`, `check`, `plan`, `install`, `adopt` and `reapply`, before any change
-
-**Checks.** An alias of a migration is one word, written once and unique in the project.
-
-**Why.** Commands that take a migration (`rollback`, `reapply`) accept its alias: one alias must name one migration.
-
-**Exceptions.** No exception: a project error is always wrong.
-
-```txtar
-$ modhouse lint
-shop/migrations/20260101000000_orders.sql: alias 001_orders.sql is also used by shop/migrations/20260102000000_orders_status.sql [migration_aliases]
-shop/migrations/20260102000000_orders_status.sql: alias 001_orders.sql is also used by shop/migrations/20260101000000_orders.sql [migration_aliases]
-2 error(s), 0 warning(s) in 1 module(s)
-[exit 2]
--- modhouse.yaml --
--- modules/shop/module.yaml --
--- modules/shop/migrations/20260101000000_orders.sql --
--- +modhouse alias 001_orders.sql
--- +modhouse up
-CREATE TABLE IF NOT EXISTS orders (day Date, amount UInt64) ENGINE = MergeTree ORDER BY day;
--- modules/shop/migrations/20260102000000_orders_status.sql --
--- +modhouse alias 001_orders.sql
--- +modhouse up
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS status String;
 ```
 
 ### `file_object_name`

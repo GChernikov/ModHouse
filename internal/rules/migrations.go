@@ -3,7 +3,6 @@ package rules
 import (
 	"cmp"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -69,59 +68,6 @@ func (uniqueVersions) Check(c *Context) []Violation {
 			out = append(out, Violation{
 				Module: o.module, Path: o.mig.Path,
 				Message: fmt.Sprintf("migration version %d is also used by %s", v, strings.Join(others, ", ")),
-			})
-		}
-	}
-
-	return out
-}
-
-// migrationAliases: an alias (-- +modhouse alias <name>) is a single word, and no two
-// migrations of the project share one: adopt matches each name the previous migrator
-// applied with exactly one migration. A migration may have several (it squashes several
-// migrations of the previous migrator).
-type migrationAliases struct{}
-
-func (migrationAliases) Name() string { return "migration_aliases" }
-
-func (migrationAliases) Check(c *Context) []Violation {
-	type owner struct{ module, path string }
-	byAlias := make(map[string][]owner)
-	var out []Violation
-	for _, m := range c.Project.Modules {
-		for _, mig := range m.Migrations {
-			bad := func(msg string) {
-				out = append(out, Violation{Module: m.Name, Path: mig.Path, Message: msg})
-			}
-			seen := make(map[string]bool, len(mig.Aliases))
-			for _, a := range mig.Aliases {
-				switch {
-				case len(strings.Fields(a)) != 1:
-					bad(fmt.Sprintf("alias %q: expected one word, -- +modhouse alias <name>", a))
-				case seen[a]:
-					bad(fmt.Sprintf("alias %s is written twice", a))
-				}
-				seen[a] = true
-			}
-			for _, a := range slices.Sorted(maps.Keys(seen)) {
-				byAlias[a] = append(byAlias[a], owner{m.Name, mig.Path})
-			}
-		}
-	}
-	for _, a := range slices.Sorted(maps.Keys(byAlias)) {
-		owners := byAlias[a]
-		if a == "" || len(owners) < 2 {
-			continue
-		}
-		paths := make([]string, len(owners))
-		for i, o := range owners {
-			paths[i] = o.path
-		}
-		for i, o := range owners {
-			others := slices.Concat(paths[:i], paths[i+1:])
-			out = append(out, Violation{
-				Module: o.module, Path: o.path,
-				Message: fmt.Sprintf("alias %s is also used by %s", a, strings.Join(others, ", ")),
 			})
 		}
 	}

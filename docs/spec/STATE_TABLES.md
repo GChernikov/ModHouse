@@ -82,12 +82,8 @@ CREATE TABLE IF NOT EXISTS modhouse_versions ON CLUSTER '{cluster}'   -- ON CLUS
     duration_ms  UInt64,                     -- 0 for recorded (not executed) events
     applied_by   String,                     -- host / CI job identifier
     tool_version String,
-    alias        Nullable(String),           -- the migration's aliases (MODULE_FORMAT.md, "Aliases"):
-                                             -- its names in the previous migrator, separated by
-                                             -- spaces; NULL without one
     run_id       String                      -- the run that wrote the event: run_id of the JSON document
-                                             -- (OUTPUT.md) and of the marker of its statements; '' for an
-                                             -- event written before the column
+                                             -- (OUTPUT.md) and of the marker of its statements
 )
 ENGINE = ReplicatedMergeTree('/clickhouse/tables/{cluster}/{database}/modhouse_versions', '{replica}')  -- single: MergeTree
 ORDER BY (module, version, event_at)
@@ -98,7 +94,7 @@ Actions:
 | Action | Written when | Version counts as applied after it |
 |---|---|---|
 | `bootstrap` | module installed from `schema/`: one event for version 0 and one per migration file (not executed) | yes |
-| `adopt` | `adopt` / auto-adopt: same events as bootstrap (not executed); with `adopt.previous` only for the migrations the previous migrator applied, the others are executed (`executed`) | yes |
+| `adopt` | `adopt`: one event of version 0 per module, the module taken over at its baseline (no migration recorded). Earlier releases wrote one per migration too | yes |
 | `executed` | migration executed successfully (also: fresh install of a module **without** `schema/`, where every migration is executed) | yes |
 | `failed` | a statement of the migration (Up, or Down during `rollback` / `reapply`) failed; `error` set, naming the statement (`statement 2 of 3 (line 14): …`), prefixed `down: ` for Down | no |
 | `unknown` | as `failed`, but the outcome of the statement is unknown: it may have run ("Unknown outcome") | no |
@@ -259,7 +255,7 @@ succeed, and an interrupted run continues with the pending ones.
 ## modhouse_lock
 
 When every starting instance of a service runs `install` (deploy via a container
-entrypoint), several runs start at the same time; without a lock, auto-adopt and
+entrypoint), several runs start at the same time; without a lock, a bootstrap and
 non-idempotent statements such as backfills could run twice.
 
 `lock.enabled`: `true` (default) or `false`; `--no-lock` turns it off for one run.
@@ -413,7 +409,7 @@ The run needs `CREATE TABLE`, `DROP TABLE`, `SELECT` and `INSERT` on the databas
 (preflight checks them), as the names of the generations change. A schema object may not
 be named like a generation (rule `unique_object_names`).
 
-Commands that take the lock: `install` (incl. auto-adopt), `adopt`, `rollback`,
+Commands that take the lock: `install`, `adopt`, `rollback`,
 `reapply` (when there is something to apply). `plan`, `status`, `verify`, `test`,
 `check consistency` never lock.
 

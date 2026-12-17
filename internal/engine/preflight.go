@@ -50,6 +50,7 @@ func (p *Plan) visitScripts(visit func(sqlfile.Script, string)) {
 			migrations(mp)
 		}
 	}
+	files(p.initialData)
 	if p.Tail != nil {
 		files(p.Tail.Objects)
 	}
@@ -189,16 +190,21 @@ func (r *run) requirements(scripts []script) server.Requirements {
 	if t.IsCluster() {
 		req.Macros = append(req.Macros, server.MacroNames(t.Engine())...)
 	}
-	for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT"} {
-		req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: tables.Versions})
+	if !r.stateless {
+		for _, p := range []string{"CREATE TABLE", "SELECT", "INSERT"} {
+			req.Grants = append(req.Grants, server.Grant{Privilege: p, Database: db, Table: tables.Versions})
+		}
+		req.Grants = append(req.Grants, r.lockGrants(db, tables.Lock)...)
 	}
-	req.Grants = append(req.Grants, r.lockGrants(db, tables.Lock)...)
 	on := func(stmtDB string) string {
 		if stmtDB == "" {
 			return db
 		}
 
 		return stmtDB
+	}
+	if r.stateless {
+		req.Grants = append(req.Grants, r.initialDataReadGrants()...)
 	}
 	req.ReplicaDefaults = usesReplicaDefaults(scripts)
 	req.Replicated = t.Replicated
@@ -272,4 +278,15 @@ func usesReplicaDefaults(scripts []script) bool {
 	}
 
 	return false
+}
+
+// A stateless install verifies the captured rows, including explicitly empty tables.
+func (r *run) initialDataReadGrants() []server.Grant {
+	var grants []server.Grant
+	for _, name := range r.e.opts.dump.InitialData {
+		if o := r.objects().byName[name]; o != nil && slices.Contains(r.order, o.module) {
+			grants = append(grants, server.Grant{Privilege: "SELECT", Database: r.srv.Database, Table: name})
+		}
+	}
+	return grants
 }

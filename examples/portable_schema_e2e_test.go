@@ -3,6 +3,7 @@
 package examples_test
 
 import (
+	"database/sql"
 	"net/url"
 	"os"
 	"os/exec"
@@ -86,8 +87,10 @@ func TestPortableSchemaGuide(t *testing.T) {
 	if name := chtest.Scalar[string](t, targetDB, "SELECT name FROM countries WHERE id = 1"); name != "Germany" {
 		t.Fatalf("target: %s", name)
 	}
-	if count := chtest.Scalar[uint64](t, sourceDB,
-		"SELECT count() FROM system.tables WHERE database = currentDatabase() AND name IN ('modhouse_versions', 'modhouse_lock')"); count != 0 {
-		t.Fatal("portable export created state tables in the source")
+	for name, db := range map[string]*sql.DB{"source": sourceDB, "target": targetDB} {
+		if count := chtest.Scalar[uint64](t, db,
+			"SELECT count() FROM system.tables WHERE database = currentDatabase() AND name IN ('modhouse_versions', 'modhouse_lock')"); count != 0 {
+			t.Fatalf("standalone workflow created state tables in the %s", name)
+		}
 	}
 }

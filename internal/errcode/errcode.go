@@ -41,6 +41,7 @@ var codes = map[string]bool{
 	"migration_edited":    true,
 	"migration_unchanged": true,
 	"schema_differs":      true,
+	"target_not_empty":    true, // schema install: the database has objects
 	"adopt_refused":       true,
 	"rollback_refused":    false, // not allowed here, nothing applied, no file or content
 	"no_down":             true,

@@ -80,11 +80,8 @@ func TestLockRoundTrip(t *testing.T) {
 			t.Errorf("%s: got %q", n, back.Objects[n].DDL)
 		}
 	}
-	if _, err := ParseLock([]byte("version: 7\n")); err == nil {
-		t.Fatal("unsupported version accepted")
-	}
-	for _, v := range []string{"1", "5"} {
-		if _, err := ParseLock([]byte("version: " + v + "\n")); err == nil || !strings.Contains(err.Error(), "schema refresh") {
+	for _, v := range []string{"1", "5", "7"} {
+		if _, err := ParseLock([]byte("version: " + v + "\n")); err == nil || !strings.Contains(err.Error(), "unsupported") {
 			t.Fatalf("version %s: %v", v, err)
 		}
 	}

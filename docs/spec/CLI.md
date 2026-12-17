@@ -10,6 +10,8 @@ details. What the commands print and how they exit: [Output and exit codes](OUTP
 | **Schema** | | |
 | [`schema dump`](#schema-dump) | write `schema/` and `schema.lock` of a module from a live database | files |
 | [`schema refresh`](#schema-refresh) | rewrite `schema/` and `schema.lock` of the modules from their migrations | files; scratch databases |
+| [`schema install`](#schema-install) | create `schema/` of the modules in an empty database, without state tables or migrations | the database |
+| [`schema render`](#schema-render) | write `schema/` of the modules as one SQL file for this environment | the file |
 | **Checks** | | |
 | [`lint`](#lint) | check the files of the project against the rules, without a database | nothing |
 | [`check`](#check) | run the checks of a pull request: lint, consistency, a fresh install and the tests | scratch databases |
@@ -21,7 +23,7 @@ details. What the commands print and how they exit: [Output and exit codes](OUTP
 | [`status`](#status) | show the installed modules and their applied and pending migrations | nothing |
 | [`verify`](#verify) | check that every object of `schema/` exists where it should | nothing |
 | **Takeover** | | |
-| [`adopt`](#adopt) | take over a database that already has the schema of the modules | the state tables; from a previous migrator, the migrations it missed |
+| [`adopt`](#adopt) | take over a database whose schema is the baseline in `schema/` | the state tables |
 | **Rollback** | | |
 | [`rollback`](#rollback) | roll back applied migrations on a database where rollback is allowed | the database |
 | [`reapply`](#reapply) | run a changed migration again: its Down as applied, then its new Up | the database |
@@ -474,11 +476,8 @@ modhouse install --dry-run   # print the statements only
    before any change (exit 2). The rules do not run: they never stop a deployment.
    `plan`, `adopt` and `reapply` check the same.
 2. **Variables** of the selected modules are checked against `vars`.
-3. **Mode.** When the database has no state tables but objects of `schema/` exist:
-    - with `adopt.auto: true` ([CONFIG.md](CONFIG.md)), **auto-adopt**: the
-      preconditions, then as `adopt`, then on to step 5. A deployment through a container
-      entrypoint takes a database over without a manual step;
-    - otherwise the run stops (exit 2) and suggests `adopt`.
+3. **Mode.** When the database has no state tables but objects of `schema/` exist, the
+   run stops (exit 2) and suggests `adopt`: `install` never takes a database over.
 4. **Preflight**, when the plan is not empty and not `--dry-run`, before the lock and
    before anything is applied. Every problem is listed; exit 1. It refuses:
     - ClickHouse Cloud (`cloud_mode = 1`); a database with engine `Replicated` outside
@@ -675,31 +674,34 @@ replica of every shard with `replicas: one_per_shard`). Differences → exit 2.
 Write `schema/` and `schema.lock` of a module from a live database.
 
 Use it to describe a live schema, copy it to a new environment, or prepare a database
-for adoption. With `--portable` it parameterizes supported environment-specific
-values and reports what the target needs. See [Portable schema export](../guides/PORTABLE_SCHEMA.md).
-If you adopt the database, subsequent schema changes go through migrations and
-`schema refresh`.
+for adoption. The values that name the environment become variables, and the output
+lists what the target needs ([below](#portable-dump); [Portable schema export](../guides/PORTABLE_SCHEMA.md)).
+Run again, it keeps the placeholders the author wrote. If you adopt the database,
+subsequent schema changes go through migrations and `schema refresh`.
 
 ```
-modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--portable] [--format text|json]
+modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--format text|json]
 ```
 
 - **Changes:** the files `schema/` and `schema.lock` of the module: a full dump removes
   the schema files of objects that are gone.
-- **Needs:** a connection to the database to describe.
+- **Needs:** a connection to the database to describe. In cluster or replicated
+  topology the reader also needs the cluster metadata grants: `SELECT` on
+  `system.macros`, `system.clusters`, `system.tables`, and `system.one`, and
+  `REMOTE` for `clusterAllReplicas`. The configured remote connections must be
+  able to read the same catalog on every replica. No DDL or data-write grants
+  are needed for the dump.
 
 ```bash
 modhouse schema dump --module shop
 modhouse schema dump --module shop --objects 'orders*'
-modhouse schema dump --module shop --portable   # for another environment
 ```
 
 | Flag | What it does |
 |---|---|
 | `--module M` | the module to write (required) |
 | `--objects PATTERN` | only the objects matching these glob patterns; other files kept |
-| `--out DIR` | write into DIR instead of `schema/` of the module |
-| `--portable` | write the hidden secrets and the addresses as variables, and list what the target environment needs ([below](#portable-dump)) |
+| `--out DIR` | write into DIR instead of `schema/` of the module; the previous files are those of DIR when it has any |
 
 **Details**
 
@@ -709,19 +711,59 @@ default output is `modules_dir/M/schema`. `schema.lock` of the module, with each
 object's `file`, is written next to the output directory (`--out DIR` →
 `DIR/../schema.lock`).
 
-A full dump first removes the `.sql` files under the output directory and its
-subfolders (folders left empty are removed), so dropped objects disappear. With
+A full dump replaces the `.sql` files under the output directory and its subfolders
+(hidden folders and other files are kept), so dropped objects disappear. With
 `--objects` the other files are kept and the objects are merged into the existing
-`schema.lock`.
+`schema.lock`, which must have the same migration boundary (below).
+
+Every refusal (below) comes before the first file is written. The files are then
+written in place, `schema.lock` last; a dump that fails midway leaves them partly
+written: restore them from Git.
 
 The generated SQL stays inside the selected schema directory. The directory and its
 adjacent `schema.lock` must be ordinary paths rather than symbolic links.
 
-**What is dumped.** Objects of other modules (the inventory), the state tables and
-`.inner*` tables are skipped, and so are objects without the module's `prefix` when it
+**Initial data.** With `dump.initial_data`, a full live dump additionally replaces
+`initial_data/<table>.sql` adjacent to `schema/` and `schema.lock` (also with `--out`).
+The selected table remains a normal schema object, including its lock entry. The file
+contains one generated INSERT with explicit columns and literal Values serialized by
+ClickHouse, or an explicit empty snapshot. Every row, including duplicates, is captured
+in deterministic order. No variable substitution is performed on row values.
+A full dump removes outdated SQL artifacts even when the allowlist becomes empty.
+Only exact names of independent MergeTree tables (single server) or ReplicatedMergeTree
+tables (one complete replication group spanning all configured nodes in cluster
+topology, or one shard in replicated topology) without TTL or generated columns
+(DEFAULT is supported) are supported, at most 10,000 rows and 1 MiB of SQL per table.
+A clustered dump checks all replicas
+against the same snapshot, including duplicate rows and empty tables; unavailable or
+divergent replicas and independent replication groups are refused, even if their
+rows are identical. Install and render also reject artifacts beyond these size and row
+limits. Partial dumps and overlap with `dump.exclude` are refused. The live database must remain quiescent;
+exporting rows requires SELECT on each selected table with full row and column visibility.
+Journal reads fail on read, timeout or result overflow instead of accepting partial
+results. Commit the files together; never select sensitive rows. JSON adds optional
+`initial_data` (an array of file metadata, never row values).
+
+**The migration boundary.** `migration` of `schema.lock` is the last migration of
+ModHouse whose effect the dumped database has, as its journal (`modhouse_versions`)
+tells, never as the files do: 0 for a module without migrations, and the journal is not
+read. A module with migrations must be installed, every applied migration with its file
+unedited (checksum), no version whose latest event is `failed` or `unknown` (its file
+deleted since or not: it may have changed a part of the schema), and the applied ones
+first in the order of the module; else the dump is refused (`dump_refused`): use
+`schema refresh`, or dump into a module without migrations. No other migrator is read.
+
+**What is dumped.** Objects of other modules (the inventory), the state tables,
+`.inner*` tables and the objects of `dump.exclude` (listed as `excluded`) are skipped, and so are objects without the module's `prefix` when it
 has one. The inventory is `schema/` of the other modules, so tables created by the
 migrations of a migration-only module, or by another tool, are taken as well: use a
 prefix or `--objects` (comma-separated glob patterns) to exclude them.
+
+**Cluster completeness.** In configured cluster or replicated topology a live dump
+reads placement across all replicas (unavailable replicas are not skipped). If a
+selected object exists only on another replica, the dump refuses before writing.
+The same scope filters apply. This checks the names in the selected inventory,
+not DDL equality between replicas; their definitions are not merged.
 
 **Object kind** (`schema.lock`, [MODULE_FORMAT.md](MODULE_FORMAT.md)) is what the server
 says: `dict` (created by `CREATE DICTIONARY`), `view`, `rmv` (materialized view with
@@ -741,10 +783,22 @@ kind).
     - before a call (a parameterised view) it becomes `${<dump.database_var>}`, and is
       kept without it;
     - inside literals — dictionary `DB '...'`, qualified names in dictionary queries, a
-      literal equal to the database name inside a dictionary query, e.g.
-      `WHERE database = ''db''` — the database name is replaced by
+      literal equal to the database name compared with the column `database` in a
+      dictionary query reading only `system.parts` (`SELECT … FROM system.parts WHERE
+      database = ''db''`: no projection mentioning `database`, shadowing alias, join,
+      `WITH`, `UNION`, subquery or second table, the column unqualified), the name of a dictionary `'db.d'` given
+      to `dictGet`, `dictHas`, `joinGet`, … — the database name is replaced by
       `${<dump.database_var>}` when configured and kept otherwise. It must not be
       stripped there: a dictionary query does not resolve unqualified names in its `DB`.
+      Only a `CLICKHOUSE` source without `HOST` or a named collection is treated as local: the `DB` and query of
+      another source or host, the arguments of `remote()` and `remoteSecure()`, and any
+      other literal equal to the name (data: `'db'`, `'db.orders'`, `database = 'db'` of
+      another query) are kept as written; the first, and a query of this server that
+      keeps a literal or qualifier equal to the name, are listed to **check by hand**
+      (below) with the reason. A qualifier shadowed by an alias (`AS db`, or without
+      `AS` after a table or subquery of `FROM` / `JOIN`: `FROM t db`) or a CTE is kept
+      in ambiguous expression positions, not resolved by a full SQL parser.
+      Remote calls are left alone also inside dictionary query strings.
 4. `CREATE TABLE | DICTIONARY | MATERIALIZED VIEW` → add `IF NOT EXISTS`;
    `CREATE VIEW` → `CREATE OR REPLACE VIEW`.
 5. Add `ON CLUSTER '<cluster>'` in cluster topology, except for objects allowed
@@ -757,51 +811,87 @@ kind).
     - otherwise by `dump.replicated_args`: `omit` leaves out the arguments equal to the
       server's `default_replica_path` / `default_replica_name` (`{database}` and
       `{table}` in them expanded), a template replaces them;
-    - when unset or not equal, they are kept as reported, with the database name in the
+    - when unset in replicated topology, use `omit`: the database normally refuses
+      explicit Keeper arguments, though SHOW CREATE reports its defaults;
+    - otherwise when unset or not equal, they are kept as reported, with the database name in the
       path turned back into `{database}`: ClickHouse keeps macros such as `{uuid}`,
       `{shard}`, `{replica}` but expands `{database}`.
 
     Other engine arguments are kept.
 
-**Passwords.** A live database has no history: a password is written as the server
-shows it, `PASSWORD '[HIDDEN]'`, which rule `hidden_secret` refuses until the author
-writes the placeholder. So is an argument of a parameterised view that 26.11+ hides,
-`pv(n = '[HIDDEN]')`, until the author writes the value. `schema refresh` writes files from the history of each object
-instead ([How schema refresh works](SCHEMA_REFRESH.md)); it uses these transforms only
-for an object whose definition is not one statement.
+**Passwords.** A live database has no history: a password the server hides becomes a
+variable without a value ([below](#portable-dump)). `schema refresh` writes files from
+the history of each object instead ([How schema refresh works](SCHEMA_REFRESH.md)); it
+uses these transforms only for an object whose definition is not one statement.
 
 ### Portable dump
 
-With `--portable`, the dump is a module another environment can install as it is, with
-its own values in `vars` (`install`): the places of each object that name the
-environment ([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand))
+The dump is a module another environment can install as it is, with its own values in
+`vars` (`install`): the places of each object that name the environment
+([MODULE_FORMAT.md, "Where a placeholder may stand"](MODULE_FORMAT.md#where-a-placeholder-may-stand))
 are written as placeholders, by their place, never by their value:
 
-- **a value the server hides** (`'[HIDDEN]'`: a password of a dictionary `SOURCE`, a
-  Kafka SASL password, the secret of S3, the password of MySQL or PostgreSQL) becomes a
-  variable **without a value**: the operator of the target environment gives it;
+- **a credential** (the `PASSWORD` of a dictionary `SOURCE`, `kafka_sasl_password`, the
+  password argument of `MySQL` and `PostgreSQL`) and any other **value the server hides**
+  (`'[HIDDEN]'`: the secret of `S3`, whose arguments have no fixed position) becomes a
+  variable **without a value**, whether the server hides the credential or shows it: the
+  operator of the target environment gives it. Its value is in no file, lock entry,
+  report or error;
 - **a URL** (the URL argument of `URL`, `S3`, `S3Queue`, `HDFS`; the `URL` of a
   dictionary `SOURCE`) becomes a variable **without a value** too: its credentials or its
   query may hold a secret (a token) that releases before 26.3 show;
-- **the address of a service** (`kafka_broker_list`, `rabbitmq_host_port`, `nats_url`;
-  the address argument of `Kafka`, `MySQL`, `PostgreSQL`; the `HOST` of a dictionary
-  `SOURCE`) becomes a variable with the value of the dumped database;
-- the database of an object of the database, by `dump.database_var` as above.
+- **the address of a service, or a name in it** (`kafka_broker_list`,
+  `kafka_topic_list`, `kafka_group_name`, `rabbitmq_host_port`, `rabbitmq_address`,
+  `nats_url`; the broker, topic and group arguments of `Kafka`, the address argument of
+  `MySQL`, `PostgreSQL`; `HOST`, `PORT` and `USER` of a dictionary `SOURCE`) becomes a
+  variable with the value of the dumped database;
+- the database of an object of the database, by `dump.database_var` as above. Without
+  it, an object that names the dumped database where the dump would write the variable
+  (a string literal, a call of a parameterised view) refuses the dump: installed
+  elsewhere, it would read the source.
 
-The variable is named after the object and the place, upper-cased, every other
-character an underscore: `DICT_CUSTOMERS_SOURCE_PASSWORD`,
-`KAFKA_ORDERS_KAFKA_BROKER_LIST`; two places of one name get `_2`, `_3`. The lock entry
-has the same placeholders, except where the server hides the whole value (a password):
-there it keeps `'[HIDDEN]'`, so that comparing needs no secret. A URL in the lock is its
-placeholder: `adopt` and `CheckSchemaLock` compare the URL it gives, query included,
-the password of its userinfo hidden on both sides ([TESTS_FORMAT.md](TESTS_FORMAT.md),
-"Canonical DDL"), and need its variable. A `${` in a value the server shows is its text,
-not a placeholder: a URL holding one is still a required variable.
+Names of tables, columns and other parts of the definition stay as they are.
 
-**Refused** (exit 2, `dump_refused`, nothing written): an object whose file would still
-hold a value the server hides at no place the dump makes a variable, as the argument of
-a call of a parameterised view on 26.11+: installed, it would pass `'[HIDDEN]'`. Write
-that SQL by hand.
+**Names.** The variable of a place is the module, the object and the components of the
+address of the place, joined by dots:
+`${shop.orders_queue.setting.kafka_topic_list}`, `${shop.dict_customers.source.password}`,
+`${shop.feed.engine.0}`. In each component a letter, a digit and `_` stay, any other byte
+is `-XX`, its value in hex (`dict.c` → `dict-2Ec`), so different objects and places never
+share a name, and a name depends on nothing else: not the value, not the other places,
+not the order. The lock entry has the same placeholders, except where the server hides
+the whole value (a password): there it keeps `'[HIDDEN]'`, so that comparing needs no
+secret. A URL in the lock is its placeholder: `adopt` and `CheckSchemaLock` compare the
+URL it gives, query included, the password of its userinfo hidden on both sides
+([TESTS_FORMAT.md](TESTS_FORMAT.md), "Canonical DDL"), and need its variable. A `${` in a
+value the server shows is its text, not a placeholder: a URL holding one is still a
+required variable.
+
+**Previous files.** The schema files of the module (with `--out`, those of the output
+directory when it has any) are the only record of what the author chose. A dump puts
+back the placeholders the author wrote at a place of an object that has the place
+still: a shared variable (`'${KAFKA_BROKERS}'`), a template (`'${TOPIC_PREFIX}orders'`).
+It never infers a variable from a value: a literal the author left is a place like
+another, and two places of one value keep their own variables. What a kept placeholder
+claims is checked against the live objects before anything is written:
+
+- a variable alone at a place must have one value at all its places, in the objects of
+  this dump and in the files of the other modules (or other objects of a partial dump);
+- a template must give the live value with the values of `vars`; a variable without a
+  value in `vars` cannot;
+- a variable alone at one place cannot stand in a template at another;
+- the place must still be there: a setting or a TTL that is gone loses its placeholder
+  (the dump lists the variable as **dropped**), another place is a conflict;
+- an automatic name the files give another place is a conflict: rename one of them.
+
+A conflict refuses the dump (`dump_refused`), naming the objects and the places. A value
+the server hides is never compared: the kept placeholder stays. Run twice on the same
+database and server, the dump writes the same bytes.
+
+**Refused** (exit 2, `dump_refused`, nothing written): a conflict of the previous files;
+an object whose file would still hold a value the server hides at no place the dump
+makes a variable, as the argument of a call of a parameterised view on 26.11+
+(installed, it would pass `'[HIDDEN]'`): write that SQL by hand; an object that names
+the dumped database without `dump.database_var`.
 
 The output then lists:
 
@@ -811,35 +901,137 @@ The output then lists:
   a `Distributed` table, a storage policy other than `default`, a named collection;
 - **check by hand**: an object whose engine or dictionary source the dump does not know
   (not local, not one of the list): it may name the environment in places the dump left
-  as they are.
+  as they are; and one that names a database called like the dumped one on another
+  server or source (the `DB` or query of a dictionary source with a `HOST` or of
+  another type, the database of `remote()`), kept as written: an equal name does not
+  prove it is this database;
+- **dropped**: a variable of a previous file that stands at no place now.
 
-Not done: a value in a free text (a comment, the query of a view) is not looked for; a
-user name, a topic or a group stays as written; on a cluster the dump reads the catalog
-of the server it is connected to. JSON: `portable` of the result, with `variables`
-(`name`, `object`, `place`, `value`, `required`), `dependencies` (`kind`, `name`,
-`object`) and `unclassified` (`object`, `engine`).
+Not done: a value in a free text (a comment, the query of a view) is not looked for; on
+a cluster the dump reads the catalog of the server it is connected to. JSON: `portable`
+of the result, with `variables` (`name`, `object`, `place`, `value`, `required`),
+`dependencies` (`kind`, `name`, `object`), `unclassified` (`object`, `engine`, `reason`) and
+`dropped` (`name`, `object`).
+
+---
+
+## schema install
+
+Create `schema/` of modules in an empty database, without state tables or migrations.
+
+Use it for a database whose history another tool keeps (an external migrator, a test
+environment): the schema and optional initial_data of the modules as their files describe them, created in the
+order and with the checks of `install`. ModHouse writes no state table, no journal and
+takes no lock; the migrations of the modules are not read. A database that ModHouse
+will manage afterwards is installed with [`install`](#install).
+
+```
+modhouse schema install [--module M] [--format text|json]
+```
+
+- **Changes:** the database: it creates the objects of `schema/` of the selected
+  modules and their dependencies (default: all).
+- **Needs:** a connection to an empty database (on every replica of the cluster) that
+  nothing else uses meanwhile; `schema.lock` of every module with schema files, and the
+  values of their variables.
+
+```bash
+modhouse schema install
+modhouse schema install --module shop
+```
+
+**Details**
+
+1. The plan of a fresh install ([`install`](#install), "Order"): module by module, the
+   objects of each in the order of `schema.lock` (passive ones, then triggers), then
+   the tail of the initiators, one by one. A module with migrations and no schema files
+   is refused (`project_invalid`): its schema is in the migrations.
+2. The preflight of `install`, without the grants of the state tables.
+3. The database must have no object (also a detached one, an `.inner` table, a state
+   table) on any replica of the cluster, and exist on each: else `target_not_empty`,
+   nothing changed.
+4. The files run as `install` runs them (`install.parallel`). Load and verify the
+   configured initial-data rows after the module bodies, before the initiator tail.
+   For a replicated journal, prove the complete replication group is present and empty,
+   insert once with a quorum of every replica, and verify the snapshot on all replicas.
+   Render includes the same SQL guards and insert. Unavailable replicas are errors even
+   in replicated topology; no additional journal configuration is needed. Missing or
+   stale artifacts refuse before changes; a failed insert or row verification leaves the
+   database incomplete. SELECT and INSERT on the tables are required; for clustered
+   journals also SELECT on system.replicas and REMOTE. Native install, adopt and schema
+   refresh refuse initial_data.
+5. The proof: every object where it should be ([`verify`](#verify)), equal to
+   `schema.lock` (canonical DDL), and no other object. Only then the outcome is
+   `installed`.
+
+After a failure the database may hold a part of the schema (`incomplete`): create it
+anew; a rerun refuses a database that is not empty. JSON: `database`, `outcome`
+(`installed`, `incomplete`), `modules`, `objects`.
+
+---
+
+## schema render
+
+Write `schema/` of modules as one SQL file for this environment.
+
+Use it where only a SQL client runs (`clickhouse-client --multiquery`), or where an
+external migrator runs SQL scripts: the statements [`schema install`](#schema-install)
+would run, in its order, with the values of the environment, for the database and the
+topology of the connection.
+
+```
+modhouse schema render --out FILE [--module M] [--format text|json]
+```
+
+- **Changes:** the file `FILE` (`.sql`), readable by its owner only (0600).
+- **Needs:** a connection to the target database, only read (the server, its version
+  and settings, the topology, the preflight); the values of the variables.
+
+```bash
+modhouse schema render --out /secure/shop.sql
+clickhouse-client --multiquery < /secure/shop.sql
+```
+
+**Details**
+
+- The file starts with `USE` of the database and `SET` of the settings of every
+  statement of `install` (`distributed_ddl_output_mode` on a cluster, the settings of
+  `topology.settings`); then the statements of each schema file, under a comment with its
+  path. The client runs them in one session, in this order, stops at the first error,
+  on an empty database that nothing else uses: the whole-schema checks of
+  `schema install` (empty database, proof) are the caller's.
+- The file holds the values of the variables, secrets too: it is never printed, written
+  all at once (an error leaves the previous file), and refused inside `schema/`,
+  `migrations/`, `tests/` or `initial_data/` of a module. Do not commit it, delete it after use.
+- The same input gives the same bytes. No ModHouse state table or journal. Configured
+  initial-data INSERTs are included before initiators, with literal values unchanged.
+  For a single server, verification of restored rows is the caller's. For a replicated
+  journal, the SQL itself checks the group, inserts with full quorum and verifies the
+  snapshot on every replica before initiators are created.
+
+JSON: `file`, `database`, `modules`, `objects`, `statements`, `settings` (their names).
 
 ---
 
 ## adopt
 
-Take over a database that already has the schema of the modules.
+Take over a database whose schema is the baseline in `schema/`.
 
-Run it once per environment when you move to ModHouse; afterwards `install` manages the
-database. With `adopt.auto: true`, `install` does it itself.
+Run it once per environment when you move to ModHouse, at the baseline commit: the
+schema of the modules, dumped from a database the previous migrator brought to its last
+version, and no migration of ModHouse yet. Afterwards `install` manages the database:
+it runs the migrations written after the baseline.
 
 ```
 modhouse adopt [selection] [--skip-tag T] [--no-verify] [--no-lock] [--format text|json]
 ```
 
-- **Changes:** the state tables, where the migrations are recorded as applied; the objects
-  are left as they are. Coming from a previous migrator, the migrations it had not applied
-  are run. Takes the lock.
-- **Needs:** the objects of `schema/` in the database and equal to `schema.lock` (coming
-  from a previous migrator: once the migrations it had not applied have run); the
+- **Changes:** the state tables, where each module is recorded adopted (version 0). No
+  object is touched, no migration runs or is recorded. Takes the lock.
+- **Needs:** the objects of `schema/` in the database and equal to `schema.lock`; the
   preconditions of `adopt` in the configuration.
-- **Exit 2 on:** a failed precondition; a missing or different object; a module already
-  installed.
+- **Exit 2 on:** a failed precondition; a missing, misplaced or different object; a
+  module already installed, with migrations or with a migration in `schema.lock`.
 
 ```bash
 modhouse plan --adopt
@@ -849,7 +1041,7 @@ modhouse adopt
 | Flag | What it does |
 |---|---|
 | `--module a,b` | adopt these modules and their dependencies |
-| `--no-verify` | skip the verification afterwards |
+| `--no-verify` | skip the verification, before and after |
 | `--no-lock` | do not take the lock |
 | `--skip-tag T` | leave out the objects tagged T |
 
@@ -857,46 +1049,35 @@ modhouse adopt
 
 **Steps,** in this order:
 
-1. A selected module that is already installed is refused (`adopt_refused`, exit 2).
+1. Each selected module is checked before any query (`adopt_refused`, exit 2, nothing
+   written):
+    - a module the journal shows adopted and nothing else (an earlier run of `adopt`
+      that adopted it) is left as it is: a run after a failure adopts the rest, and a
+      run with nothing left does nothing;
+    - one already installed otherwise is refused;
+    - one with migrations, or whose `schema.lock` has a `migration`, is refused: the
+      baseline has none (check out the baseline commit). The history of the previous
+      migrator stays its own; ModHouse neither reads nor records it;
+    - one without `schema/` is refused, it has nothing to compare with. An empty module
+      (no schema or migrations) is adopted along: it has nothing to compare and needs
+      no `schema.lock`.
 2. **Preconditions:** each `adopt.preconditions[].query` must return true; a failure
-   exits 2 with the name of the precondition.
-3. **Every object** of `schema/` of the selected modules must exist and **match
+   exits 2 with the name of the precondition. They are where a project says that the
+   previous migrator reached the baseline.
+3. **Every object** of `schema/` of the modules to adopt must exist and **match
    `schema.lock`** of its module (canonical DDL, [MODULE_FORMAT.md](MODULE_FORMAT.md)).
-   Missing objects exit 2 with the list; a mismatch exits 2 with a diff per object. A
-   module without `schema/` cannot be adopted, it has nothing to compare with
-   (`adopt_refused`, exit 2). An empty module (no schema or migrations) is adopted
-   along: it has nothing to compare and needs no `schema.lock`.
-4. The state tables are created; `adopt` events are written for every migration
-   version, then version 0 last.
-5. The schema objects are not touched. Then the verification, unless `--no-verify`.
+   Missing objects exit 2 with the list; a mismatch exits 2 with a diff per object.
+4. **The verification** ([verify](#verify)), unless `--no-verify`: an object missing on
+   a replica or placed against its `replicas` policy exits 2 with the report
+   (`verify_failed`), and nothing is recorded; fixed, a new run adopts.
+5. Under the lock, steps 1 to 4 again; then the state tables are created and an `adopt`
+   event of version 0 is written for each module.
+6. Then the verification once more, unless `--no-verify`.
 
-`modhouse plan --adopt` shows the same without changes. `install` performs the same
-steps by itself when `adopt.auto: true`.
+`modhouse plan --adopt` shows the same without changes.
 
-**From a previous migrator** (`adopt.previous`, [CONFIG.md](CONFIG.md)) the database
-may be at any migration of that migrator, not only at the head of `schema/`. The query
-returns the names it applied. A migration whose aliases
-([MODULE_FORMAT.md, "Aliases"](MODULE_FORMAT.md#aliases)) are all among them is *done*;
-some of the aliases of a squash but not all exit 2 before any change.
-
-- **Before any change** (exit 2, nothing created): every name the query returns must be
-  the alias of a migration of the project, of any module, selected or not; otherwise a
-  migration of the previous migrator would be lost. In each module the done migrations
-  must come first in version order: a done one after one that is not is a gap the
-  previous migrator left.
-- A module whose migrations are all done is checked as in step 3, before any change.
-- In a module with migrations left, step 3 is skipped. The done ones are recorded
-  (`adopt` with `alias`), the others executed (`executed`) in order; then every object
-  of the module must exist and match `schema.lock`, and only then is version 0
-  recorded. On a difference (exit 2 with the diff) the module stays not installed and
-  its events stay recorded: the next run executes nothing again and compares again.
-- An adopt that stopped half-way (the module has `adopt` events but no version 0) is
-  completed by the next `install`: the migrations recorded are kept, the rest as above.
-- In a managed database that was adopted, a module not installed whose migrations the
-  previous migrator applied (one not selected at the time) is adopted the same way,
-  never bootstrapped: with `adopt.auto`; otherwise exit 2, suggesting `adopt --module`.
-- Afterwards the previous migrator must not run on the database again: it does not see
-  what ModHouse executes.
+Afterwards the previous migrator must not run on the database again: it does not see
+what ModHouse executes.
 
 ---
 
@@ -1031,8 +1212,9 @@ modhouse diff --source "$STAND_DSN" --target "$PROD_DSN"
 It compares:
 
 - the canonical DDL of the two databases ([TESTS_FORMAT.md](TESTS_FORMAT.md)), both
-  formatted by the source server, the state tables and `.inner*` tables excluded: a
-  line diff per object that differs;
+  formatted by the source server, the state tables, `.inner*` tables and the objects
+  of `dump.exclude` ([CONFIG.md](CONFIG.md)) excluded on both sides, the last listed as
+  `excluded`: a line diff per object that differs;
 - the tables each materialized view of both databases fires on
   (`system.tables.dependencies_table`): an edge the DDL does not show. A view dropped
   without `SYNC` and created again has been seen without it. Each such view is
