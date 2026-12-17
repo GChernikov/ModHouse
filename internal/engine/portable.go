@@ -75,11 +75,11 @@ type Dropped struct {
 	Object string `json:"object"`
 }
 
-// liveObject is an object as the server shows it: the file and the lock entry the dump
-// makes of it without variables of its own, and its canonical DDL. compared is the
-// canonical DDL of dumped (PortableDump.canonical).
+// liveObject is an object as the server shows it: the file the dump makes of it without
+// variables of its own, and the canonical DDL its files are compared with
+// (PortableDump.compared).
 type liveObject struct {
-	dumped, entry, canonical, compared string
+	dumped, compared string
 }
 
 // newPortable starts the portable part of a dump of module, with the previous files of

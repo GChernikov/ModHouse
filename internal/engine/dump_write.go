@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,8 +15,8 @@ import (
 
 // Write replaces schemaDir and the adjacent schema.lock inside root, the directory of
 // the module, and removes the other SQL files (in no hidden folder); other files of the
-// directory stay. Everything a dump refuses is refused before the first file is written;
-// the files are in Git.
+// directory stay, and so does a file that has its content already. Everything a dump
+// refuses is refused before the first file is written; the files are in Git.
 func (d *Dump) Write(root *os.Root, schemaDir string) error {
 	if err := checkDumpPaths(root, schemaDir, d.Files); err != nil {
 		return err
@@ -28,10 +29,22 @@ func (d *Dump) Write(root *os.Root, schemaDir string) error {
 		return err
 	}
 	defer schema.Close()
-	if err := clearSchemaDir(schema); err != nil {
+	same := func(f DumpFile) bool {
+		now, err := schema.ReadFile(f.Path)
+
+		return err == nil && bytes.Equal(now, f.Content)
+	}
+	keep := make(map[string]bool)
+	for _, f := range d.Files {
+		keep[f.Path] = same(f)
+	}
+	if err := clearSchemaDir(schema, keep); err != nil {
 		return err
 	}
 	for _, f := range d.Files {
+		if same(f) {
+			continue // also its permissions
+		}
 		if err := schema.MkdirAll(path.Dir(f.Path), 0o755); err != nil {
 			return err
 		}
@@ -43,9 +56,9 @@ func (d *Dump) Write(root *os.Root, schemaDir string) error {
 	return root.WriteFile(project.LockFile, d.Lock.Marshal(), 0o644)
 }
 
-// clearSchemaDir removes the SQL files in no hidden folder, and the folders it leaves
-// empty.
-func clearSchemaDir(root *os.Root) error {
+// clearSchemaDir removes the SQL files in no hidden folder, but those to keep, and the
+// folders it leaves empty.
+func clearSchemaDir(root *os.Root, keep map[string]bool) error {
 	var dirs []string
 	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		switch {
@@ -55,7 +68,7 @@ func clearSchemaDir(root *os.Root) error {
 			return fs.SkipDir
 		case d.IsDir():
 			dirs = append(dirs, p)
-		case path.Ext(p) == ".sql":
+		case path.Ext(p) == ".sql" && !keep[p]:
 			return root.Remove(p)
 		}
 

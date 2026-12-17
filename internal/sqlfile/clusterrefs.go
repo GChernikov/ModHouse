@@ -15,16 +15,15 @@ type ClusterRef struct {
 	rest              string // what follows it there: ".t"
 }
 
-// ClusterRefs returns the tables src, a statement, reads through a cluster after FROM or
-// JOIN, in the order of the text. A call whose cluster or table is an expression names
+// ClusterRefs returns the tables src, a statement, reads through a cluster, after FROM,
+// JOIN or a comma of FROM, in the order of the text. A call whose cluster or table is an expression names
 // none, and the SQL of a dictionary query is not looked into.
 func ClusterRefs(src string) []ClusterRef { return clusterRefs(LexCode(src)) }
 
 func clusterRefs(toks []Token) []ClusterRef {
 	var out []ClusterRef
 	for i := range toks {
-		if i == 0 || !toks[i-1].Is("FROM") && !toks[i-1].Is("JOIN") || !RemoteCall(toks, i) ||
-			!strings.HasPrefix(toks[i].Text, "cluster") {
+		if !RemoteCall(toks, i) || !strings.HasPrefix(toks[i].Text, "cluster") || !tableOfFrom(toks, i) {
 			continue
 		}
 		if r, ok := clusterRef(toks, arguments(toks, i+1)); ok && r.Cluster != "" && r.Database != "" {
@@ -33,6 +32,19 @@ func clusterRefs(toks []Token) []ClusterRef {
 	}
 
 	return out
+}
+
+// tableOfFrom reports whether a table of FROM or JOIN starts at toks[i].
+func tableOfFrom(toks []Token, i int) bool {
+	if i == 0 {
+		return false
+	}
+	prev := toks[i-1]
+	if prev.Is(",") {
+		prev = ListOf(toks, i-1)
+	}
+
+	return prev.Is("FROM") || prev.Is("JOIN")
 }
 
 // RemoteCall reports whether toks[i] is the name of a call of a table function that reads

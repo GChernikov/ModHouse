@@ -15,30 +15,30 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// A dump asks the server one question about the file an object has: does it, with the
-// values of this run, describe the live object (describes)? A file that does is kept byte
-// for byte. Another is written anew, with the variables of the old one that have an address
-// (generate); one the author put where a dump writes none refuses it
-// (docs/spec/CLI.md, "schema dump", "Run again").
+// A dump asks one question of the file an object has: does it, with the values of this run,
+// describe the live object (described)? A file that does, and has a variable for each
+// database of a cluster, is kept byte for byte. Another is written anew, with the variables
+// of the old one that have an address (generate); one the author put where a dump writes
+// none refuses it, and so does a credential in clear (docs/spec/CLI.md, "schema dump", "Run
+// again").
 
 // write returns the file and the lock entry of the object o. With a conflict (keeper) the
 // result is not used: the dump is refused once every object is read.
 func (p *PortableDump) write(ctx context.Context, o dumpedObject, live liveObject) (objectFile, error) {
 	var err error
-	if live.compared, err = p.canonical(ctx, live.dumped, o.t.Name); err != nil {
+	if live.compared, err = p.compared(ctx, o); err != nil {
 		return objectFile{}, err
 	}
-	kept := false
-	if o.sf != nil {
-		kept, err = p.describes(ctx, string(o.sf.Content), o.t.Name, live)
-	}
 	found := ddl.PortableOf(o.t.Name, o.t.Engine, live.dumped, p.dbVar)
-	var out objectFile
-	switch {
-	case err != nil:
-	case kept:
-		out, err = p.keep(ctx, o, live, found)
-	default:
+	if o.sf != nil {
+		if a := clearSecrets(o.t.Engine, string(o.sf.Content)); len(a) > 0 {
+			p.refuseSecret(o.t.Name, a...)
+
+			return objectFile{}, nil
+		}
+	}
+	out, err := p.keep(ctx, o, live)
+	if err == nil && !out.kept && !out.refused {
 		out, err = p.generate(ctx, o, live, found)
 	}
 	var missing *noValueError
@@ -56,6 +56,42 @@ func (p *PortableDump) write(ctx context.Context, o dumpedObject, live liveObjec
 	return out, nil
 }
 
+// compared is the canonical DDL the files of o are compared with: the arguments of
+// parameterised views as they are, unless this server hides them.
+func (p *PortableDump) compared(ctx context.Context, o dumpedObject) (string, error) {
+	if len(p.keeper.k.Parameterized) == 0 || p.keeper.k.HidesViewArgs(o.src) {
+		return o.canonical, nil
+	}
+	k := *p.keeper.k
+	k.Parameterized = nil
+
+	return k.Canonical(ctx, o.src) //nolint:wrapcheck // the caller names the object
+}
+
+// clearSecrets returns the addresses of the places where text, the file of an object with
+// the engine, has a credential written as it is, or a URL that may hold one.
+func clearSecrets(engine, text string) []string {
+	var out []string
+	for a, at := range placeTexts(text) {
+		if len(envsub.Scan(at)) > 0 || strings.Contains(at, "[HIDDEN]") || at == "''" {
+			continue
+		}
+		role := sqlfile.PlaceRole(engine, a).Kind
+		if role == sqlfile.RoleSecret || role == sqlfile.RoleURL && strings.ContainsAny(at, "@?") {
+			out = append(out, a)
+		}
+	}
+	slices.Sort(out)
+
+	return out
+}
+
+// refuseSecret records a credential in the file of object.
+func (p *PortableDump) refuseSecret(object string, at ...string) {
+	p.keeper.conflict(object, "the file has a credential in clear (a password, a URL that may hold one): write a "+
+		"variable there", at...)
+}
+
 // noValueError is a variable of a file without a value in this run.
 type noValueError struct{ name string }
 
@@ -64,21 +100,46 @@ func (e *noValueError) Error() string { return "${" + e.name + "} has no value i
 // Code is the code of the error (errcode).
 func (*noValueError) Code() string { return "dump_refused" }
 
-// describes reports whether text, a file of the object name, is the live object: the same
-// canonical DDL as what the dump would write. A variable alone at a place stands for what
-// the server shows there; any other needs a value (noValueError).
-func (p *PortableDump) describes(ctx context.Context, text, name string, live liveObject) (bool, error) {
+// keep returns the file of o as it is and its lock entry, the zero objectFile when the file
+// is to be written anew.
+func (p *PortableDump) keep(ctx context.Context, o dumpedObject, live liveObject) (objectFile, error) {
+	if o.sf == nil {
+		return objectFile{}, nil
+	}
+	text := string(o.sf.Content)
+	if hiddenLiteral(text) || slices.ContainsFunc(sqlfile.ClusterRefs(text), func(r sqlfile.ClusterRef) bool {
+		return len(envsub.Scan(r.Database)) == 0
+	}) {
+		return objectFile{}, nil
+	}
+	entry, err := p.described(ctx, text, o, live)
+	if err != nil || entry == "" {
+		return objectFile{}, err
+	}
+	// A literal the server shows hidden is a credential, wherever it stands.
+	if ddl.ShowsSecret(entry, live.compared) {
+		p.refuseSecret(o.t.Name, "a literal the server hides")
+
+		return objectFile{refused: true}, nil
+	}
+
+	return objectFile{content: text, entry: p.lockEntry(entry, text), kept: true}, nil
+}
+
+// described returns the canonical DDL of text, a file of o, with its variables, when with
+// the values of this run it is that of the live object; else "". A variable alone at a place
+// stands for what the server shows there; any other needs a value (noValueError). The server
+// formats the file with a name in no file for each variable: it gets no value.
+func (p *PortableDump) described(ctx context.Context, text string, o dumpedObject, live liveObject,
+) (string, error) {
 	if len(sqlfile.Statements(text)) != 1 {
-		return false, nil
+		return "", nil
 	}
 	shown, alone := placeTexts(live.dumped), make(map[string]string)
-	for a, at := range placeTexts(text) {
-		if len(envsub.Scan(at)) == 0 {
-			continue
-		}
+	for a, at := range withVariables(placeTexts(text)) {
 		now, ok := shown[a]
 		if !ok {
-			return false, nil
+			return "", nil
 		}
 		if v, whole := wholeVariable(at); whole && v != p.dbVar {
 			alone[a] = now
@@ -86,78 +147,73 @@ func (p *PortableDump) describes(ctx context.Context, text, name string, live li
 	}
 	text, berr := ddl.Bind(text, alone, false)
 	if berr != nil {
-		return false, berr
+		return "", berr
 	}
-	want, err := p.canonical(ctx, text, name)
-	var refused *clickhouse.Exception
-	switch {
-	case errors.As(err, &refused) && ctx.Err() == nil, err == nil && want == "":
-		return false, nil // the server does not read it as this object
-	case err != nil:
-		return false, err
-	}
-	same, guessed, err := p.keeper.k.SameIn(ctx, live.compared, p.keeper.k, want)
-
-	return same && !guessed, p.keeper.e.redact.Wrap(err)
-}
-
-// canonical returns the canonical DDL of text, a schema file of the object name, with the
-// values of this run, the arguments of parameterised views as they are; "" when text does
-// not create it.
-func (p *PortableDump) canonical(ctx context.Context, text, name string) (string, error) {
-	raw, err := p.expand(text)
+	raw, restore, err := p.marked(sqlfile.WithoutComments(text))
 	if err != nil {
 		return "", err
 	}
-	raw, ok := ddl.BareCreate(raw, name)
+	raw, ok := ddl.BareCreate(raw, o.t.Name)
 	if !ok {
 		return "", nil
 	}
+	if ddl.WithKeeperArgs(live.dumped) != live.dumped { // left out by both
+		raw = ddl.WithKeeperArgs(raw)
+	}
 	k := *p.keeper.k
-	k.Parameterized = nil
-	c, err := k.Canonical(ctx, raw)
+	k.DB = marker(0)
+	if live.compared != o.canonical {
+		k.Parameterized = nil
+	}
+	entry, err := k.Canonical(ctx, raw)
+	var refused *clickhouse.Exception
+	switch {
+	case errors.As(err, &refused) && refused.Code == syntaxError:
+		return "", nil // a variable where the grammar takes no name, or no SQL of this server
+	case err != nil:
+		return "", err //nolint:wrapcheck // the caller names the object
+	}
+	entry = restore(ddl.LockDDL(entry))
+	got, err := p.expand(entry)
+	if err != nil {
+		return "", err
+	}
+	// A variable in backquotes: the server quotes only the names that need it.
+	got = ddl.QuotedAs(got, live.compared)
+	same, guessed, err := p.keeper.k.SameIn(ctx, live.compared, p.keeper.k, got)
+	if err != nil || !same || guessed {
+		return "", p.keeper.e.redact.Wrap(err)
+	}
 
-	return c, p.keeper.e.redact.Wrap(err)
+	return entry, nil
 }
 
-// expand returns text without comments, with the values of this run.
-func (p *PortableDump) expand(text string) (string, error) {
-	text = sqlfile.WithoutComments(text)
-	lookup := p.values(text)
-	for _, ph := range envsub.Scan(text) {
+// syntaxError is the code of a text the server cannot parse.
+const syntaxError = 62
+
+// expand returns entry with the values of this run.
+func (p *PortableDump) expand(entry string) (string, error) {
+	lookup := p.values(entry)
+	for _, ph := range envsub.Scan(entry) {
 		if _, ok := lookup(ph.Name); ph.Valid && !ok {
 			return "", &noValueError{ph.Name}
 		}
 	}
-	p.keeper.e.redact.Add(text, lookup)
-	raw, err := sqlfile.Expand(text, lookup)
+	p.keeper.e.redact.Add(entry, lookup)
+	raw, err := sqlfile.Expand(entry, lookup)
 
 	return raw, err //nolint:wrapcheck // names the variable and line
 }
 
-// keep returns the file of o as it is, and its lock entry.
-func (p *PortableDump) keep(ctx context.Context, o dumpedObject, live liveObject, found ddl.Portable,
-) (objectFile, error) {
-	text := string(o.sf.Content)
-	bound := withVariables(placeTexts(text))
-	if len(p.byAuthor(o.t.Name, text)) > 0 {
-		var err error
-		if live.entry, err = p.entryOf(ctx, o, text, live); err != nil || live.entry == "" {
-			return objectFile{}, err
-		}
-	}
-	written := placeTexts(text)
-	for _, pl := range found.Places {
-		if at, ok := written[pl.Address]; ok && pl.Required && len(envsub.Scan(at)) == 0 {
-			bound[pl.Address] = ddl.PasswordPlaceholder // a credential written as it is: not in the lock
-		}
-	}
-	entry, ok := p.bindEntry(o.t.Name, live.entry, bound, sqlfile.ClusterRefs(text))
-	if !ok {
-		return objectFile{}, nil
+// lockEntry is entry (described) as schema.lock has it: the variables alone at the places
+// of text, but where canonical DDL masks the value, and no argument of a parameterised view.
+func (p *PortableDump) lockEntry(entry, text string) string {
+	entry = ddl.HideViewArgs(entry, "", p.keeper.k.Parameterized)
+	if bound, err := ddl.Bind(entry, withVariables(placeTexts(text)), true); err == nil {
+		return bound
 	}
 
-	return objectFile{content: text, entry: entry, kept: true}, nil
+	return entry
 }
 
 // withVariables returns the texts that have a placeholder.
@@ -166,78 +222,6 @@ func withVariables(texts map[string]string) map[string]string {
 	maps.DeleteFunc(out, func(_, text string) bool { return len(envsub.Scan(text)) == 0 })
 
 	return out
-}
-
-// bindEntry returns entry with the placeholders of the file; false: a conflict.
-func (p *PortableDump) bindEntry(object, entry string, bound map[string]string, refs []sqlfile.ClusterRef,
-) (string, bool) {
-	entry, berr := ddl.Bind(entry, bound, true)
-	if berr != nil {
-		p.keeper.conflict(object, berr.Error(), berr.Address)
-
-		return "", false
-	}
-	entry, ok := sqlfile.BindClusterRefs(entry, refs)
-	if !ok {
-		p.keeper.conflict(object, "the server hides a cluster() in the argument of a parameterised view: the dump "+
-			"cannot write its database; read it in a view of its own", "cluster")
-	}
-
-	return entry, ok
-}
-
-// entryOf returns the lock entry of text, the file of o, which has variables where a dump
-// writes none: its canonical DDL with them, the live text at its places. The server formats
-// it with a name in no file for each.
-func (p *PortableDump) entryOf(ctx context.Context, o dumpedObject, text string, live liveObject) (string, error) {
-	shown, bound := placeTexts(live.dumped), withVariables(placeTexts(text))
-	for a := range bound {
-		bound[a] = shown[a] // described: the server shows each
-	}
-	text, berr := ddl.Bind(text, bound, false)
-	if berr != nil {
-		return "", berr
-	}
-	raw, restore, err := p.marked(sqlfile.WithoutComments(text))
-	if err != nil {
-		return "", err
-	}
-	raw, _ = ddl.BareCreate(raw, o.t.Name)
-	k := *p.keeper.k
-	k.DB = marker(0)
-	entry, err := k.Canonical(ctx, ddl.WithKeeperArgs(raw))
-	same := false
-	if err == nil {
-		entry = restore(ddl.LockDDL(entry))
-		same, err = p.locks(ctx, entry, live)
-	}
-	var refused *clickhouse.Exception // a variable where the grammar takes no name
-	if err != nil && (ctx.Err() != nil || !errors.As(err, &refused)) {
-		return "", p.keeper.e.redact.Wrap(err)
-	}
-	if !same {
-		p.keeper.conflict(o.t.Name, "the dump cannot write the variables of the file into schema.lock: write the SQL "+
-			"as the server shows it", p.byAuthor(o.t.Name, string(o.sf.Content))...)
-
-		return "", nil
-	}
-
-	return entry, nil
-}
-
-// locks reports whether entry, with the values of this run, is the live object, as adopt
-// compares them.
-func (p *PortableDump) locks(ctx context.Context, entry string, live liveObject) (bool, error) {
-	raw, err := p.expand(entry)
-	if err != nil {
-		return false, err
-	}
-	got, err := p.keeper.k.Canonical(ctx, raw)
-	if err != nil {
-		return false, err //nolint:wrapcheck // the caller names the object
-	}
-
-	return p.keeper.k.Same(ctx, got, live.canonical) //nolint:wrapcheck // the caller names the object
 }
 
 // marker stands for variable n of a file while the server formats it: a name that is in no
@@ -348,22 +332,18 @@ func (p *PortableDump) generate(ctx context.Context, o dumpedObject, live liveOb
 		return objectFile{}, berr
 	}
 	content, _ = sqlfile.BindClusterRefs(content, refs) // as many as it has
-	entry, ok := p.bindEntry(object, live.entry, bound, refs)
-	if !ok {
-		return objectFile{}, nil
-	}
-	same, err := p.describes(ctx, content, object, live)
+	entry, err := p.described(ctx, content, o, live)
 	switch {
 	case err != nil:
 		return objectFile{}, err
-	case !same:
+	case entry == "":
 		p.keeper.conflict(object, "with the values of this run the placeholders give another object than the live one",
 			templates...)
 
 		return objectFile{}, nil
 	}
 
-	return objectFile{content: content, entry: entry}, nil
+	return objectFile{content: content, entry: p.lockEntry(entry, content)}, nil
 }
 
 // carried returns the texts of the previous file of object to put back, by address. A

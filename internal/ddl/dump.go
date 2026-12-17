@@ -402,7 +402,8 @@ func CheckByHand(ddl, db string) string {
 	named := fmt.Sprintf("still has the name of the dumped database, %s: write the database variable there if it is "+
 		"this database", db)
 	const foreign = "reads another server (remote(), cluster() or the query of a dictionary source) and names what " +
-		"it reads there: write a variable there if it differs between environments"
+		"it reads there: if that differs between environments, read it through a named collection or a Distributed " +
+		"table, or write a variable there (the rule placeholder_place needs an allow for it)"
 	toks, local := sqlfile.LexCode(ddl), localSource(ddl)
 	why := ""
 	for i, t := range toks {
@@ -453,13 +454,45 @@ func hasName(toks []sqlfile.Token, i int, db string) bool {
 
 var placeholderRe = regexp.MustCompile(`\$\{[^}]*\}`)
 
+// QuotedAs returns ddl without the backquotes of the names that shown does not quote.
+func QuotedAs(ddl, shown string) string {
+	quoted := make(map[string]bool)
+	for _, t := range sqlfile.Lex(shown) {
+		quoted[t.Text] = quoted[t.Text] || t.Kind == sqlfile.Ident
+	}
+	var edits []edit
+	for _, t := range sqlfile.Lex(ddl) {
+		if t.Kind == sqlfile.Ident && !quoted[t.Text] && plainName.MatchString(t.Value) {
+			edits = append(edits, edit{t.Off, t.End, t.Value})
+		}
+	}
+
+	return apply(ddl, edits)
+}
+
+var plainName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// ShowsSecret reports whether entry, the canonical DDL of a file with its variables, has a
+// string literal as it is where shown, that of the same object, has it hidden.
+func ShowsSecret(entry, shown string) bool {
+	a, b := literals(entry), literals(shown)
+	for i := range min(len(a), len(b)) {
+		if strings.Contains(b[i].Text, hidden) && !strings.Contains(a[i].Text, hidden) &&
+			!strings.Contains(a[i].Text, "${") {
+			return true
+		}
+	}
+
+	return false
+}
+
 // OtherDatabases returns the databases of this server other than db and those of the system
 // whose objects ddl, a schema file, or the query of a dictionary of this server reads.
 func OtherDatabases(ddl, db string) []string {
 	var out []string
 	add := func(name string) {
-		if name != db && name != "system" && !strings.EqualFold(name, "information_schema") &&
-			!strings.Contains(name, "${") && !slices.Contains(out, name) {
+		known := []string{db, "system", "information_schema", "INFORMATION_SCHEMA", ""}
+		if !slices.Contains(known, name) && !strings.Contains(name, "${") && !slices.Contains(out, name) {
 			out = append(out, name)
 		}
 	}
@@ -472,6 +505,9 @@ func OtherDatabases(ddl, db string) []string {
 			}
 		case t.IsName() && i+2 < len(toks) && toks[i+1].Is(".") && toks[i+2].IsName() && tablePosition(toks, i):
 			add(t.Value)
+		case t.IsQuoted() && databaseArg(toks, i), t.IsQuoted() && objectArg(toks, i) && strings.Contains(t.Text, "."):
+			name, _, _ := strings.Cut(sqlfile.Unquote(t.Text), ".")
+			add(name)
 		}
 	}
 

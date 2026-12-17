@@ -119,7 +119,7 @@ func (e *Engine) portableFile(ctx context.Context, p *PortableDump, f *dumpFacts
 		return objectFile{}, err
 	}
 
-	return p.write(ctx, o, liveObject{dumped: dumped, entry: ddl.LockDDL(o.canonical), canonical: o.canonical})
+	return p.write(ctx, o, liveObject{dumped: dumped})
 }
 
 // checkDumpCatalog guards live dumps against silently dropping objects that
@@ -256,12 +256,12 @@ type dumpedObject struct {
 	src, canonical, cluster string
 }
 
-// objectFile is the file of an object and its lock DDL; kept: content is the file it has,
-// verbatim keeps that and the old entry, skip leaves the object out (problems reported
-// later).
+// objectFile is the file of an object and its lock DDL; kept: content is the file it has;
+// refused: there is none, a conflict is recorded; verbatim keeps the file and the old
+// entry, skip leaves the object out (problems reported later).
 type objectFile struct {
 	content, entry string
-	kept           bool
+	kept, refused  bool
 	verbatim, skip bool
 	old            project.LockObject
 }

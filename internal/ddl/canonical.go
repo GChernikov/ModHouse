@@ -590,7 +590,7 @@ func tablePosition(toks []sqlfile.Token, i int) bool {
 	case prev.Is("FROM"), prev.Is("TO"), prev.Is("TABLE"),
 		prev.Is("VIEW"), prev.Is("DICTIONARY"), prev.Is("EXISTS"):
 		return true
-	case prev.Is(",") && listOf(toks, i-1).Is("FROM"):
+	case prev.Is(",") && sqlfile.ListOf(toks, i-1).Is("FROM"):
 		return true
 	}
 
@@ -638,7 +638,7 @@ func tableAlias(toks []sqlfile.Token, name string) bool {
 func startsTable(toks []sqlfile.Token, k int) bool {
 	t := toks[k]
 	if t.Is(",") {
-		t = listOf(toks, k)
+		t = sqlfile.ListOf(toks, k)
 	}
 
 	return t.Is("FROM") || t.Is("JOIN")
@@ -648,7 +648,8 @@ func startsTable(toks []sqlfile.Token, k int) bool {
 // name, db.name, a subquery or a call; -1 when there is none.
 func beforeTable(toks []sqlfile.Token, k int) int {
 	if k >= 0 && toks[k].Is(")") {
-		if k = openingParen(toks, k) - 1; k < 0 || !toks[k].IsName() || toks[k].Is("FROM") || toks[k].Is("JOIN") {
+		k = sqlfile.OpeningParen(toks, k) - 1
+		if k < 0 || !toks[k].IsName() || toks[k].Is("FROM") || toks[k].Is("JOIN") {
 			return k
 		}
 	}
@@ -660,41 +661,6 @@ func beforeTable(toks []sqlfile.Token, k int) int {
 	}
 
 	return k - 1
-}
-
-// openingParen returns the index of the parenthesis toks[k] closes, -1 without one.
-func openingParen(toks []sqlfile.Token, k int) int {
-	depth := 0
-	for ; k >= 0; k-- {
-		switch {
-		case toks[k].Is(")"):
-			depth++
-		case toks[k].Is("("):
-			if depth--; depth == 0 {
-				return k
-			}
-		}
-	}
-
-	return -1
-}
-
-// listOf returns the FROM or JOIN whose list the comma toks[i] is in, the empty token in
-// another list: before the comma are only names, aliases, calls and subqueries.
-func listOf(toks []sqlfile.Token, i int) sqlfile.Token {
-	for j := i - 1; j >= 0; j-- {
-		switch t := toks[j]; {
-		case t.Is(")"):
-			j = openingParen(toks, j)
-		case t.Is("FROM"), t.Is("JOIN"):
-			return t
-		case t.Is("SELECT"), t.Is("ON"), t.Is("USING"), t.Is("PREWHERE"), t.Is("WHERE"),
-			t.Is("BY"), t.Is("HAVING"), t.Is("LIMIT"), !t.IsName() && !t.Is(".") && !t.Is(","):
-			return sqlfile.Token{}
-		}
-	}
-
-	return sqlfile.Token{}
 }
 
 // implicitAlias reports whether toks[j] is the alias, written without AS, of a table or a

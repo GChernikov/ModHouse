@@ -19,6 +19,8 @@ func TestClusterRefs(t *testing.T) {
 		"SELECT 1 FROM cluster('c', '', 't')":                        {},
 		"SELECT 1 FROM cluster('c', '.t')":                           {},
 		"SELECT 1 FROM cluster('c', `x.t`)":                          {},
+		"SELECT a, cluster('c', 'x.t') FROM t":                       {},
+		"SELECT 1 FROM t AS a, cluster('c', 'x.t') AS b":             {"c", "x", "t"},
 		"SELECT 1 FROM cluster('c', `${CH_DB}`.t)":                   {"c", "${CH_DB}", "t"},
 		"SELECT 1 FROM cluster('c', ${m.x}.t)":                       {"c", "${m.x}", "t"},
 		"SELECT 1 FROM cluster('c', '${m.x}', 't')":                  {"c", "${m.x}", "t"},
@@ -43,13 +45,13 @@ func TestClusterRefs(t *testing.T) {
 }
 
 func TestBindClusterRefs(t *testing.T) {
-	const q = "SELECT 1 FROM cluster('c', 'x.t') AS a JOIN cluster(c, x.t) AS b JOIN cluster('c', 'x', 't') AS d JOIN cluster('c', 'x.k')"
+	const q = "SELECT 1 FROM cluster('c', 'x.t') AS a, cluster(c, x.t) AS b JOIN cluster('c', 'x', 't') AS d, cluster('c', 'x.k')"
 	refs := ClusterRefs(q)
 	for i := range refs[:3] {
 		refs[i].Cluster, refs[i].Database = "${C}", "${m.x}"
 	}
-	want := "SELECT 1 FROM cluster('${C}', '${m.x}.t') AS a JOIN cluster('${C}', `${m.x}`.t) AS b " +
-		"JOIN cluster('${C}', '${m.x}', 't') AS d JOIN cluster('c', 'x.k')"
+	want := "SELECT 1 FROM cluster('${C}', '${m.x}.t') AS a, cluster('${C}', `${m.x}`.t) AS b " +
+		"JOIN cluster('${C}', '${m.x}', 't') AS d, cluster('c', 'x.k')"
 	if got, ok := BindClusterRefs(q, refs); !ok || got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

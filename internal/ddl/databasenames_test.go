@@ -163,9 +163,39 @@ func TestOtherDatabases(t *testing.T) {
 	if got := strings.Join(OtherDatabases(q, "x"), " "); got != "y z" {
 		t.Errorf("got %s", got)
 	}
+	for q, want := range map[string]string{
+		"SELECT dictGet('y.d', 'n', id), dictGet('d.e', 'n', 1), joinGet('x.j', 'v', 1) FROM t": "y d",
+		"CREATE TABLE m (a UInt8) ENGINE = Merge('y', '^t')":                                    "y",
+		"CREATE TABLE b (a UInt8) ENGINE = Buffer('x', 't', 1)":                                 "",
+		"SELECT 'y.t', f('y.t') FROM merge('y', '^t')":                                          "y",
+	} {
+		if got := strings.Join(OtherDatabases(q, "x"), " "); got != want {
+			t.Errorf("%s: got %s", q, got)
+		}
+	}
 	const dict = "CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(QUERY 'SELECT 1 FROM y.t'))"
 	if got := strings.Join(OtherDatabases(dict, "x"), " "); got != "y" {
 		t.Errorf("got %s", got)
+	}
+}
+
+func TestQuotedAs(t *testing.T) {
+	got := QuotedAs("SELECT `id`, `a-b` FROM cluster('c', `x`.t)", "SELECT `id`, `a-b` FROM cluster('c', x.t)")
+	if want := "SELECT `id`, `a-b` FROM cluster('c', x.t)"; got != want {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestShowsSecret(t *testing.T) {
+	const shown = "SELECT 'a' FROM remote('h', 'd', 't', 'u', '[HIDDEN]')"
+	for entry, want := range map[string]bool{
+		"SELECT 'a' FROM remote('h', 'd', 't', 'u', 'pw')":       true,
+		"SELECT 'a' FROM remote('h', 'd', 't', 'u', '${PW}')":    false,
+		"SELECT 'a' FROM remote('h', 'd', 't', 'u', '[HIDDEN]')": false,
+	} {
+		if ShowsSecret(entry, shown) != want {
+			t.Error(entry)
+		}
 	}
 }
 

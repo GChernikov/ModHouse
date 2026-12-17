@@ -167,6 +167,19 @@ func TestPortableDumpHiddenViewArg(t *testing.T) {
 	if _, err := eng.Dump(t.Context(), "m"); !errors.As(err, &re) || !strings.Contains(re.Reason, "'[HIDDEN]': v;") {
 		t.Fatalf("want a DumpRefusedError of v, got %v", err)
 	}
+	// The author writes the file: a value of any type is compared as hidden.
+	execOK(t, src, "CREATE VIEW pn AS SELECT {n:UInt64} AS n")
+	execOK(t, src, "CREATE VIEW w AS SELECT n FROM pn(n = 10)")
+	d, err := testEngine(t, env, src, fstest.MapFS{
+		"m/module.yaml": file(""), "m/schema/v.sql": file("CREATE VIEW v (`s` String) AS SELECT s FROM pv(s = 'x')"),
+		"m/schema/w.sql": file("CREATE VIEW w (`n` UInt64) AS SELECT n FROM pn(n = 10)"),
+	}, engine.WithVars(engine.Vars{"CH_DB": dbName(t, src)})).Dump(t.Context(), "m")
+	if err != nil {
+		t.Fatal(explain(err))
+	}
+	if f := dumpedFile(d, "w.sql"); !f.Verbatim || strings.Contains(d.Lock.Objects["w"].DDL, "10") {
+		t.Errorf("the view of the author: %s\n%s", f.Content, d.Lock.Objects["w"].DDL)
+	}
 }
 
 // TestURLQueryCompared: two URL tables that differ only in the query of the URL read

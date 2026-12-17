@@ -171,7 +171,36 @@ func (kp *keeper) observeOthers(p *Project, g *ddl.Graph, dumped map[string]proj
 					kp.observe(object, a, bound[a], now)
 				}
 			}
+			kp.othersClusters(object, string(files[object].Content), ddl.LockDDL(o.Create), shared)
 		}
+	}
+}
+
+// othersClusters checks the shared variables of content, the file of an object this dump
+// does not write, for the databases it reads through a cluster: with their values, live
+// reads each table there.
+func (kp *keeper) othersClusters(object, content, live string, shared map[string]bool) {
+	run := kp.e.lookup()
+	lookup := func(name string) (string, bool) {
+		if v, ok := run(name); ok || len(kp.seen[name]) == 0 {
+			return v, ok
+		}
+
+		return kp.seen[name][0].value, true
+	}
+	now := sqlfile.ClusterRefs(live)
+	for _, was := range sqlfile.ClusterRefs(content) {
+		names := envsub.Scan(was.Database)
+		sameTable := func(r sqlfile.ClusterRef) bool { return sameName(was.Table, r.Table, lookup) }
+		if !slices.ContainsFunc(names, func(ph envsub.Placeholder) bool { return shared[ph.Name] }) ||
+			!slices.ContainsFunc(now, sameTable) ||
+			slices.ContainsFunc(now, func(r sqlfile.ClusterRef) bool {
+				return sameTable(r) && sameName(was.Database, r.Database, lookup)
+			}) {
+			continue
+		}
+		kp.conflict(object, was.Database+" has another value here: one variable cannot stand for both",
+			"cluster."+was.Cluster+"."+was.Table)
 	}
 }
 

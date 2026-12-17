@@ -825,7 +825,7 @@ are written as placeholders, by their place, never by their value:
   whatever it is called, unless it is the dumped database on this server) becomes a
   variable with the value of the dumped database;
 - **a database read through a cluster**, the table of `cluster()` or
-  `clusterAllReplicas()` after `FROM` or `JOIN` (`cluster('c', 'prod.orders')`, `cluster('c',
+  `clusterAllReplicas()` in `FROM` or `JOIN` (`cluster('c', 'prod.orders')`, `cluster('c',
   prod.orders)`, `cluster('c', 'prod', 'orders')`), becomes a variable of the cluster and
   the database: `cluster('c', '${shop.cluster.c.prod}.orders')`, one for all objects of the
   module. A name equal to that of the dumped database does not say that it is this one: the
@@ -859,7 +859,9 @@ does the file, with the `vars` of this run and the dumped database as
 
 | The answer | The dump |
 |---|---|
-| yes | leaves the file as it is, byte for byte, and writes its entry of `schema.lock` from it |
+| yes, and the file is portable | leaves the file as it is, byte for byte, and writes its entry of `schema.lock` from it |
+| yes, and the file has the name of a database where a dump writes a variable or none (`cluster('c', 'prod.t')`, `FROM prod.t`) | writes the file anew, as below |
+| whatever it is, and the file has a credential in clear | is refused, and names the place: write a variable there |
 | no | writes the file anew from the server, with the variables of the old one that have an address (below) |
 | no, and the dump cannot restore a variable of the old file | is refused: the author writes the new SQL into the file, with the variable, and the answer is yes |
 | it cannot tell: a variable has no value | is refused, and names the variable |
@@ -873,8 +875,14 @@ migration.
 `schema.lock` is always written by ModHouse, never by hand. A variable renamed in a file
 is renamed in the lock by the next dump.
 
+A credential is a password at a place of "Portable dump" above, a URL with a userinfo or a
+query, and any other literal the server shows as `'[HIDDEN]'`.
+
 The file describes the object when it gives the same canonical DDL
-([TESTS_FORMAT.md](TESTS_FORMAT.md)) as the file the dump would write now. A variable
+([TESTS_FORMAT.md](TESTS_FORMAT.md)), which does not have `ON CLUSTER` and the Keeper path of
+a replicated engine: a difference there is not seen. The server formats the file with a
+name in place of each variable, never with its value; an error other than a syntax error
+fails the dump, as it says nothing of the file. A variable
 alone at a place ([MODULE_FORMAT.md](MODULE_FORMAT.md#where-a-placeholder-may-stand)), and
 an automatic one, need no value in `vars`: they stand for what the server shows there. Any
 other variable (in a template, in a query) needs its value.
@@ -902,10 +910,10 @@ variables of the dump and not those of the author.
 
 **The check of what is written.** Every file the dump is about to write, with the values of
 this run, must describe the live object, and a variable alone at its places must have one
-value at all of them, in the files of the other modules too. Otherwise the dump is refused:
+value at all of them, in the files of the other modules too; so must one of the database of
+`cluster()`. Otherwise the dump is refused:
 two variables of the old file for one address, a template that gives another value, the
-automatic variable of a database of a cluster that `vars` gives another one. A file left as
-it is may hold a credential its author wrote: the lock entry has `'[HIDDEN]'` there.
+automatic variable of a database of a cluster that `vars` gives another one.
 
 **Refused** (exit 2, `dump_refused`), always before the first file is written, naming the
 objects and the variables: the cases above; an object to write that holds a value the
@@ -922,13 +930,16 @@ transform 3 writes the database variable, without `dump.database_var`.
   database, a hidden value `required`;
 - what the target environment must have, which the dump keeps as written: the cluster of
   a `Distributed` table and of `cluster()`, a storage policy other than `default`, a named
-  collection, another database of this server a query reads (`FROM analytics.t`);
+  collection, another database of this server the object reads (`FROM analytics.t`,
+  `dictGet('analytics.d', …)`, the database of `Merge`, `Buffer` and `Distributed`);
 - **check by hand**: an object whose engine or dictionary source the dump does not know;
   one that reads another server in SQL the dump does not write variables into (`remote()`,
   the `QUERY` of a dictionary with a `HOST`, an expression in `cluster()`), whatever the
   database there is called; and one whose file still has the name of the dumped database
   (a value `'prod'`, a qualifier where the name has another use too). The dump does not
-  know what the name is there. It is listed by every dump, also for a file left as it is,
+  know what the name is there. A variable there needs an `allow` of the rule
+  `placeholder_place`, the database variable does not: a module `schema refresh` writes
+  later reads another server through a named collection or a `Distributed` table. It is listed by every dump, also for a file left as it is,
   until the file has a variable there.
 
 A dump that only lists is a success (exit 0). On a cluster it reads the catalog of the

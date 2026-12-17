@@ -436,3 +436,38 @@ func ClosingParen(toks []Token, open int) int {
 
 	return len(toks)
 }
+
+// OpeningParen returns the index of the parenthesis toks[k] closes, -1 without one.
+func OpeningParen(toks []Token, k int) int {
+	depth := 0
+	for ; k >= 0; k-- {
+		switch {
+		case toks[k].Is(")"):
+			depth++
+		case toks[k].Is("("):
+			if depth--; depth == 0 {
+				return k
+			}
+		}
+	}
+
+	return -1
+}
+
+// ListOf returns the FROM or JOIN whose list the comma toks[i] is in, the empty token in
+// another list: before the comma are only names, aliases, calls and subqueries.
+func ListOf(toks []Token, i int) Token {
+	for j := i - 1; j >= 0; j-- {
+		switch t := toks[j]; {
+		case t.Is(")"):
+			j = OpeningParen(toks, j)
+		case t.Is("FROM"), t.Is("JOIN"):
+			return t
+		case t.Is("SELECT"), t.Is("ON"), t.Is("USING"), t.Is("PREWHERE"), t.Is("WHERE"),
+			t.Is("BY"), t.Is("HAVING"), t.Is("LIMIT"), !t.IsName() && !t.Is(".") && !t.Is(","):
+			return Token{}
+		}
+	}
+
+	return Token{}
+}
