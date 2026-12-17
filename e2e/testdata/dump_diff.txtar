@@ -25,9 +25,9 @@ sql 'DROP DICTIONARY d @on SYNC'
 
 # Two databases that each name themselves on another server match, and the report says
 # that nothing proves it.
-sql 'CREATE DICTIONARY ext @on (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST ''warehouse.invalid'' DB '''$E2E_DB''' TABLE ''events'')) LIFETIME(0) LAYOUT(FLAT())'
+sql 'CREATE DICTIONARY ext @on (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST ''127.0.0.1'' USER ''default'' PASSWORD ''modhouse'' DB '''$E2E_DB''' TABLE ''events'')) LIFETIME(0) LAYOUT(FLAT())'
 db b
-sql 'CREATE DICTIONARY ext @on (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST ''warehouse.invalid'' DB '''$E2E_DB''' TABLE ''events'')) LIFETIME(0) LAYOUT(FLAT())'
+sql 'CREATE DICTIONARY ext @on (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST ''127.0.0.1'' USER ''default'' PASSWORD ''modhouse'' DB '''$E2E_DB''' TABLE ''events'')) LIFETIME(0) LAYOUT(FLAT())'
 modhouse diff --source $A_DSN --target $B_DSN
 stdout '^matching if HOST or remote\(\) is the server of each database \(not checked\): ext$'
 ! stdout 'one server hides'

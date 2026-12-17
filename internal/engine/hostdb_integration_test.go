@@ -121,10 +121,10 @@ func TestDiffKeepsValues(t *testing.T) {
 	}{
 		"a value":           {dict("QUERY $q$SELECT toUInt64(1) AS id, '${DB}' AS label$q$"), differs},
 		"a value of both":   {dict("QUERY $q$SELECT toUInt64(1) AS id, 'prod' AS label$q$"), same},
-		"a value db.object": {dict("QUERY $q$SELECT id, '${DB}.events' AS label FROM events$q$"), differs},
-		"a predicate":       {dict("QUERY $q$SELECT id, tenant AS label FROM events WHERE tenant = '${DB}'$q$"), differs},
+		"a value db.object": {dict("QUERY $q$SELECT id, '${DB}.events' AS label FROM ${DB}.events$q$"), differs},
+		"a predicate":       {dict("QUERY $q$SELECT id, tenant AS label FROM ${DB}.events WHERE tenant = '${DB}'$q$"), differs},
 		"an invalidation by data": {
-			dict("TABLE 'events' INVALIDATE_QUERY $q$SELECT max(id) FROM events WHERE tenant = '${DB}'$q$"), differs,
+			dict("TABLE 'events' INVALIDATE_QUERY $q$SELECT max(id) FROM ${DB}.events WHERE tenant = '${DB}'$q$"), differs,
 		},
 		"an invalidation by parts": {
 			dict("TABLE 'events' INVALIDATE_QUERY $q$SELECT max(modification_time) FROM system.parts " +
@@ -132,14 +132,15 @@ func TestDiffKeepsValues(t *testing.T) {
 		},
 		"a qualifier": {dict("QUERY $q$SELECT id, tenant AS label FROM ${DB}.events$q$"), same},
 		"a database":  {dict("DB '${DB}' TABLE 'events'"), same},
-		"a host":      {dict("HOST 'warehouse.invalid' DB '${DB}' TABLE 'events'"), unverified},
+		"a host":      {dict("HOST '127.0.0.1' DB '${DB}' TABLE 'events'"), unverified},
 		"a host and a query": {
-			dict("HOST 'warehouse.invalid' QUERY $q$SELECT id, tenant AS label FROM ${DB}.events$q$"), unverified,
+			dict("HOST '127.0.0.1' QUERY $q$SELECT id, tenant AS label FROM ${DB}.events$q$"), unverified,
 		},
 		"a host and a value": {
-			dict("HOST 'warehouse.invalid' QUERY $q$SELECT id, '${DB}' AS label FROM ${DB}.events$q$"), differs,
+			dict("HOST '127.0.0.1' QUERY $q$SELECT id, '${DB}' AS label FROM ${DB}.events$q$"), differs,
 		},
-		"a host and its own database": {dict("HOST 'warehouse.invalid' DB 'prod' TABLE 'events'"), same},
+		"a host and one database of both": {dict("HOST '127.0.0.1' DB 'system' QUERY 'SELECT toUInt64(1) AS id, name AS label FROM system.one, " +
+			"system.databases LIMIT 1'"), same},
 		"remote": {
 			"CREATE VIEW o @on AS SELECT id FROM remote('127.0.0.1:9000', '${DB}', 'events', 'default', 'modhouse')", unverified,
 		},
@@ -156,7 +157,7 @@ func TestDiffKeepsValues(t *testing.T) {
 			for _, db := range []*sql.DB{a, b} {
 				object := strings.ReplaceAll(c.object, "${DB}", dbName(t, db)) //nolint:contextcheck // a test helper
 				for _, q := range []string{
-					"CREATE TABLE events @on (id UInt64, tenant String) ENGINE = @replicated(events) ORDER BY id", object,
+					"CREATE TABLE events @on (id UInt64, tenant String, label String) ENGINE = @replicated(events) ORDER BY id", object,
 				} {
 					if _, err := db.ExecContext(ctx, env.SQL(q)); err != nil {
 						t.Fatal(err)

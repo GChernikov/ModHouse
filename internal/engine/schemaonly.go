@@ -235,8 +235,9 @@ func (r *run) proveSchema(ctx context.Context) error {
 	if err := r.checkLocks(ctx, r.order, nil); err != nil {
 		return err
 	}
+	// Like ddl.Tables: .inner* of a view, and .tmp.inner* while a refreshable one refreshes.
 	tables, err := chsql.Set(ctx, r.e.db, "SELECT name FROM system.tables WHERE database = currentDatabase() "+
-		"AND NOT is_temporary AND NOT startsWith(name, '.inner')")
+		"AND NOT is_temporary AND NOT startsWith(name, '.')")
 	if err != nil {
 		return err
 	}
