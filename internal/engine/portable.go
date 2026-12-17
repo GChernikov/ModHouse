@@ -1,44 +1,56 @@
 package engine
 
 import (
-	"strconv"
+	"context"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
+	"github.com/gchernikov/modhouse/internal/envsub"
+	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// PortableDump is what a portable dump (Portable) wrote and found (docs/spec/CLI.md,
-// "schema dump"): the variables it wrote at the places that name the environment, the
-// dependencies of the environment the objects name, and the objects whose engine or
-// source it does not know.
+// DumpRefusedError stops a dump before it writes anything: the files would hold or name
+// what they must not, or the placeholders of the previous files do not give the live
+// objects (docs/spec/CLI.md, "schema dump").
+type DumpRefusedError struct {
+	Reason string
+}
+
+func (e *DumpRefusedError) Error() string { return e.Reason }
+
+// Code is the code of the error (errcode).
+func (*DumpRefusedError) Code() string { return "dump_refused" }
+
+// refuseDump returns a DumpRefusedError.
+func refuseDump(format string, args ...any) error {
+	return &DumpRefusedError{Reason: fmt.Sprintf(format, args...)}
+}
+
+// PortableDump is what a dump of a live database wrote and found (docs/spec/CLI.md,
+// "schema dump"): the variables at the places that name the environment, the
+// dependencies of the environment the objects name, the objects whose engine or source
+// it does not know, and the variables of the previous files that lost a place.
 type PortableDump struct {
 	Variables    []Variable       `json:"variables"`
 	Dependencies []ddl.Dependency `json:"dependencies"`
 	Unclassified []Unclassified   `json:"unclassified"`
-	used         map[string]bool
-	dbVar        string   // the database variable, which the dump writes itself
-	hidden       []string // objects whose file would still hold '[HIDDEN]'
+	Dropped      []Dropped        `json:"dropped,omitempty"`
+
+	module   string
+	db       string              // the dumped database
+	keeper   *keeper             // of the previous files
+	reserved map[string][]string // the places each variable of the schema files stands at
+	dbVar    string              // the database variable, which the dump writes itself
+	hidden   []string            // objects whose file would still hold '[HIDDEN]'
+	dbNamed  []string            // objects that name the database without a database variable
+	objects  map[string]bool     // of the database, and those the files declare
 }
 
-// HiddenValueError is returned by a portable dump (Portable) when the file of an object
-// would hold a value the server hides at no place the dump makes a variable (an argument
-// of a parameterised view, 26.11+): installed, it would store '[HIDDEN]'. Nothing is
-// written.
-type HiddenValueError struct {
-	Objects []string
-}
-
-func (e *HiddenValueError) Error() string {
-	return "the server hides a value of these objects at no place the dump makes a variable, and the file would " +
-		"hold '[HIDDEN]': " + strings.Join(e.Objects, ", ") + "; write their SQL by hand (the argument of a " +
-		"parameterised view: its value)"
-}
-
-// Code is the code of the error (errcode).
-func (*HiddenValueError) Code() string { return "dump_refused" }
-
-// Variable is a placeholder a portable dump wrote at a place of an object: Value is what
-// the dumped database has there; Required, the server hides it and an operator gives it.
+// Variable is a placeholder at a place of an object: Value is what the dumped database
+// has there; Required, the server hides it and an operator gives it.
 type Variable struct {
 	Name     string `json:"name"`
 	Object   string `json:"object"`
@@ -47,79 +59,136 @@ type Variable struct {
 	Required bool   `json:"required,omitempty"`
 }
 
-// Unclassified is an object whose engine or dictionary source a portable dump does not
-// know: it may name the environment in places the dump left as they are.
+// Unclassified is an object whose engine or dictionary source a dump does not know: it
+// may name the environment in places the dump left as they are. Reason, when set, is
+// what the file says (ddl.CheckByHand).
 type Unclassified struct {
 	Object string `json:"object"`
 	Engine string `json:"engine"`
+	Reason string `json:"reason,omitempty"`
 }
 
-// liveFile returns the file and the lock entry of an object of a live database: as the
-// transforms give them, the places that name the environment as variables in a portable
-// dump.
-func (d *Dump) liveFile(t ddl.Table, content, entry string,
-) (string, string, error) {
-	if d.Portable == nil {
-		return content, entry, nil
-	}
-
-	return d.Portable.take(t, content, entry)
+// Dropped is a variable of a previous file that lost a place in an object: the server no
+// longer shows the place, or the dump writes no placeholder there.
+type Dropped struct {
+	Name   string `json:"name"`
+	Object string `json:"object"`
 }
 
-// take writes the places of the object t that name the environment (ddl.PortableOf) as
-// variables into its file content and its lock entry, and records them.
-func (p *PortableDump) take(t ddl.Table, content, entry string,
-) (string, string, error) {
-	found := ddl.PortableOf(t.Name, t.Engine, content, p.dbVar)
-	bound := make(map[string]string, len(found.Places))
-	for _, pl := range found.Places {
-		name := p.name(t.Name, pl.Role)
-		bound[pl.Address] = "'${" + name + "}'"
-		p.Variables = append(p.Variables, Variable{
-			Name: name, Object: t.Name, Place: pl.Address, Value: pl.Value, Required: pl.Required,
-		})
-	}
-	p.Dependencies = append(p.Dependencies, found.Dependencies...)
-	if found.Unclassified {
-		p.Unclassified = append(p.Unclassified, Unclassified{Object: t.Name, Engine: t.Engine})
-	}
-	content, err := ddl.Bind(content, bound, false)
+// liveObject is an object as the server shows it: the file the dump makes of it without
+// variables of its own, and the canonical DDL its files are compared with
+// (PortableDump.compared).
+type liveObject struct {
+	dumped, compared string
+}
+
+// newPortable starts the portable part of a dump of module, with the previous files of
+// the schema files of p.
+func (e *Engine) newPortable(ctx context.Context, p *Project, module string, f *dumpFacts,
+) (*PortableDump, error) {
+	kp, err := e.newKeeper(ctx, f.k)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
-	if hiddenLiteral(content) {
-		p.hidden = append(p.hidden, t.Name)
-	}
-	entry, err = ddl.Bind(entry, bound, true)
-	if err != nil {
-		return "", "", err
-	}
-
-	return content, entry, nil
-}
-
-// name returns the variable of a place of an object: the object and the role of the
-// place, upper-cased, every other character an underscore (a variable name is
-// [A-Z][A-Z0-9_]*), a suffix _2, _3, … when another place of the dump has the name.
-func (p *PortableDump) name(object, role string) string {
-	base := strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z':
-			return r - 'a' + 'A'
-		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			return r
-		default:
-			return '_'
+	dbVar := e.opts.dump.DatabaseVar
+	objects := maps.Clone(f.k.Objects)
+	for _, m := range p.Modules {
+		for object := range schemaObjects(m) {
+			objects[object] = true
 		}
-	}, object) + "_" + role
-	if base[0] < 'A' || base[0] > 'Z' {
-		base = "V_" + base
 	}
-	name := base
-	for n := 2; p.used[name]; n++ {
-		name = base + "_" + strconv.Itoa(n)
-	}
-	p.used[name] = true
 
-	return name
+	return &PortableDump{
+		module: module, db: f.k.DB, keeper: kp, reserved: reservedNames(p, dbVar), dbVar: dbVar,
+		objects: objects,
+	}, nil
+}
+
+// name returns the variable of a place of an object: the module, the object and the
+// components of the address (envsub.Name), the same in every dump whatever the value or
+// the other places. It is not free when the schema files have it at another place: the
+// author chose it for that one, and the dump does not take it over (a conflict).
+func (p *PortableDump) name(object, address string) (string, bool) {
+	name := envsub.Name(append([]string{p.module, object}, strings.Split(address, ".")...)...)
+	for _, at := range p.reserved[name] {
+		if at != object+" "+address {
+			p.keeper.conflict(object, "${"+name+"}, the variable of this place, stands at "+at+" in the schema "+
+				"files: give that one another name", address)
+
+			return name, false
+		}
+	}
+
+	return name, true
+}
+
+// reservedNames returns where each variable of the schema files of p stands (standsAt).
+// The database variable is not the variable of a place.
+func reservedNames(p *Project, dbVar string) map[string][]string {
+	out := make(map[string][]string)
+	for _, m := range p.Modules {
+		files := schemaObjects(m)
+		for _, object := range slices.Sorted(maps.Keys(files)) {
+			for name, all := range standsAt(object, string(files[object].Content)) {
+				for _, at := range all {
+					if name != dbVar && !slices.Contains(out[name], at) {
+						out[name] = append(out[name], at)
+					}
+				}
+			}
+		}
+	}
+
+	return out
+}
+
+// standsAt returns where the variables of content, the schema file of object, stand:
+// "object address" at a place, "object" elsewhere.
+func standsAt(object, content string) map[string][]string {
+	var places map[string]sqlfile.Place
+	if sts := sqlfile.Statements(content); len(sts) > 0 {
+		places = sqlfile.DefinitionPlaces(sts[0])
+	}
+	out := make(map[string][]string)
+	for _, l := range envsub.ScanAt(content) {
+		if !l.Valid {
+			continue
+		}
+		out[l.Name] = append(out[l.Name], placeAt(object, places, l.Off))
+	}
+
+	return out
+}
+
+// placeAt is "object address" of the place of places at offset off, "object" outside
+// every place.
+func placeAt(object string, places map[string]sqlfile.Place, off int) string {
+	for a, pl := range places {
+		if off >= pl.Off && off < pl.End {
+			return object + " " + a
+		}
+	}
+
+	return object
+}
+
+// refused returns why the files of the dump of database db must not be written: the
+// placeholders of the previous files do not give the live objects, or the files would
+// hold what only the author knows or name the source database.
+func (p *PortableDump) refused(db string) error {
+	if err := p.keeper.finish(); err != nil {
+		return err
+	}
+	switch {
+	case len(p.hidden) > 0:
+		return refuseDump("the server hides a value of these objects at no place the dump makes a variable, and the "+
+			"file would hold '[HIDDEN]': %s; write their SQL by hand (the argument of a parameterised view: its value)",
+			strings.Join(p.hidden, ", "))
+	case len(p.dbNamed) > 0:
+		return refuseDump("these objects name the database %s where the dump writes the database variable (string "+
+			"literals, calls of parameterised views): %s; set dump.database_var in modhouse.yaml (e.g. CH_DB, with "+
+			"vars: CH_DB: \"${CLICKHOUSE_DB}\")", db, strings.Join(p.dbNamed, ", "))
+	}
+
+	return nil
 }

@@ -107,7 +107,7 @@ const (
 // Plan is what Install or Adopt does (or did).
 type Plan struct {
 	Mode Mode `json:"mode"`
-	// Adopt is true when the plan adopts the database (Adopt or auto-adopt).
+	// Adopt is true when the plan adopts the database (Adopt).
 	Adopt   bool          `json:"adopt,omitempty"`
 	Modules []*ModulePlan `json:"modules"`
 	// Tail runs after every module (docs/DESIGN.md, "Order"): the initiators of the
@@ -172,9 +172,6 @@ type ModulePlan struct {
 	AfterTarget int `json:"after_target,omitempty"`
 
 	hasSchema bool // a bootstrapped module with schema files: recorded after the tail
-	// checkAfter: an adopted module with migrations to execute, compared with
-	// schema.lock after them and recorded installed only then.
-	checkAfter bool
 }
 
 // MigrationsAfterTail reports whether this module's executable migrations run after the
@@ -260,9 +257,6 @@ type MigrationPlan struct {
 	Version int64  `json:"version"`
 	Path    string `json:"path"`
 	Step    Step   `json:"step"`
-	// Aliases are the names of the migration in the previous migrator
-	// (-- +modhouse alias).
-	Aliases []string `json:"aliases,omitempty"`
 	// Destructive are the statements of Up that destroy data, of a migration to execute
 	// (rule destructive_change; install does not refuse them).
 	Destructive []Destruction `json:"destructive,omitempty"`

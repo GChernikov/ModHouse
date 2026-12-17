@@ -62,8 +62,6 @@
 .result.modules[].migrations[].version number
 .result.modules[].migrations[].path string
 .result.modules[].migrations[].step string
-.result.modules[].migrations[].aliases array, omitempty
-.result.modules[].migrations[].aliases[] string
 .result.modules[].migrations[].destructive array, omitempty
 .result.modules[].migrations[].destructive[] object
 .result.modules[].migrations[].destructive[].line number
@@ -144,8 +142,6 @@
 .result.checks[].install.plan.modules[].migrations[].version number
 .result.checks[].install.plan.modules[].migrations[].path string
 .result.checks[].install.plan.modules[].migrations[].step string
-.result.checks[].install.plan.modules[].migrations[].aliases array, omitempty
-.result.checks[].install.plan.modules[].migrations[].aliases[] string
 .result.checks[].install.plan.modules[].migrations[].destructive array, omitempty
 .result.checks[].install.plan.modules[].migrations[].destructive[] object
 .result.checks[].install.plan.modules[].migrations[].destructive[].line number
@@ -215,6 +211,10 @@
 .result.checks[].consistency.modules[].diff.fires[].target[] string
 .result.checks[].consistency.modules[].diff.unverified array
 .result.checks[].consistency.modules[].diff.unverified[] string
+.result.checks[].consistency.modules[].diff.unverified_databases array
+.result.checks[].consistency.modules[].diff.unverified_databases[] string
+.result.checks[].consistency.modules[].diff.excluded array
+.result.checks[].consistency.modules[].diff.excluded[] string
 .result.checks[].consistency.modules[].schema_lock array, omitempty
 .result.checks[].consistency.modules[].schema_lock[] string
 .result.checks[].consistency.modules[].contract array, omitempty
@@ -263,6 +263,10 @@
 .result.modules[].diff.fires[].target[] string
 .result.modules[].diff.unverified array
 .result.modules[].diff.unverified[] string
+.result.modules[].diff.unverified_databases array
+.result.modules[].diff.unverified_databases[] string
+.result.modules[].diff.excluded array
+.result.modules[].diff.excluded[] string
 .result.modules[].schema_lock array, omitempty
 .result.modules[].schema_lock[] string
 .result.modules[].contract array, omitempty
@@ -306,6 +310,10 @@
 .result.fires[].target[] string
 .result.unverified array
 .result.unverified[] string
+.result.unverified_databases array
+.result.unverified_databases[] string
+.result.excluded array
+.result.excluded[] string
 
 [install]
 .result object
@@ -328,8 +336,6 @@
 .result.modules[].migrations[].version number
 .result.modules[].migrations[].path string
 .result.modules[].migrations[].step string
-.result.modules[].migrations[].aliases array, omitempty
-.result.modules[].migrations[].aliases[] string
 .result.modules[].migrations[].destructive array, omitempty
 .result.modules[].migrations[].destructive[] object
 .result.modules[].migrations[].destructive[].line number
@@ -396,8 +402,6 @@
 .result.modules[].migrations[].version number
 .result.modules[].migrations[].path string
 .result.modules[].migrations[].step string
-.result.modules[].migrations[].aliases array, omitempty
-.result.modules[].migrations[].aliases[] string
 .result.modules[].migrations[].destructive array, omitempty
 .result.modules[].migrations[].destructive[] object
 .result.modules[].migrations[].destructive[].line number
@@ -438,8 +442,6 @@
 .result.up.version number
 .result.up.path string
 .result.up.step string
-.result.up.aliases array, omitempty
-.result.up.aliases[] string
 .result.up.destructive array, omitempty
 .result.up.destructive[] object
 .result.up.destructive[].line number
@@ -462,7 +464,6 @@
 .result.files[].object string
 .result.files[].kind string
 .result.files[].verbatim bool, omitempty
-.result.partial bool
 .result.portable object, omitempty
 .result.portable.variables array
 .result.portable.variables[] object
@@ -480,6 +481,21 @@
 .result.portable.unclassified[] object
 .result.portable.unclassified[].object string
 .result.portable.unclassified[].engine string
+.result.portable.unclassified[].reason string, omitempty
+.result.portable.dropped array, omitempty
+.result.portable.dropped[] object
+.result.portable.dropped[].name string
+.result.portable.dropped[].object string
+.result.excluded array, omitempty
+.result.excluded[] string
+
+[schema install]
+.result object
+.result.database string
+.result.outcome string
+.result.modules array
+.result.modules[] string
+.result.objects number
 
 [schema refresh]
 .result array
@@ -491,7 +507,6 @@
 .result[].files[].object string
 .result[].files[].kind string
 .result[].files[].verbatim bool, omitempty
-.result[].partial bool
 .result[].portable object, omitempty
 .result[].portable.variables array
 .result[].portable.variables[] object
@@ -509,6 +524,24 @@
 .result[].portable.unclassified[] object
 .result[].portable.unclassified[].object string
 .result[].portable.unclassified[].engine string
+.result[].portable.unclassified[].reason string, omitempty
+.result[].portable.dropped array, omitempty
+.result[].portable.dropped[] object
+.result[].portable.dropped[].name string
+.result[].portable.dropped[].object string
+.result[].excluded array, omitempty
+.result[].excluded[] string
+
+[schema render]
+.result object
+.result.file string
+.result.database string
+.result.modules array
+.result.modules[] string
+.result.objects number
+.result.statements number
+.result.settings array
+.result.settings[] string
 
 [status]
 .result object

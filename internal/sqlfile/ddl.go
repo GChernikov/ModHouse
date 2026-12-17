@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gchernikov/modhouse/internal/envsub"
 	"github.com/gchernikov/modhouse/internal/kind"
 )
 
@@ -390,15 +391,26 @@ func objectNameAt(s Statement, i int) (string, string, int, bool) {
 	return "", first, i, true
 }
 
-// PlaceholderAt returns the NAME of ${NAME} written as tokens from toks[i] ($ { NAME },
-// adjacent) and the number of its tokens, 0 when there is none.
+// PlaceholderAt returns the NAME of ${NAME} written as tokens from toks[i] and the number
+// of its tokens, 0 when there is none. The tokens are adjacent; NAME (envsub.ValidName)
+// is one token or, with dots, escapes or a leading digit, several.
 func PlaceholderAt(toks []Token, i int) (string, int) {
-	if i+3 >= len(toks) || !toks[i].Is("$") || !toks[i+1].Is("{") || toks[i+2].Kind != Word ||
-		!toks[i+3].Is("}") || toks[i+1].Off != toks[i].End || toks[i+3].Off != toks[i+2].End {
+	if i+3 >= len(toks) || !toks[i].Is("$") || !toks[i+1].Is("{") || toks[i+1].Off != toks[i].End {
 		return "", 0
 	}
+	var name strings.Builder
+	for j := i + 2; j < len(toks) && toks[j].Off == toks[j-1].End; j++ {
+		if toks[j].Is("}") {
+			if !envsub.ValidName(name.String()) {
+				return "", 0
+			}
 
-	return toks[i+2].Text, 4
+			return name.String(), j + 1 - i
+		}
+		name.WriteString(toks[j].Text)
+	}
+
+	return "", 0
 }
 
 func nameAt(s Statement, i int) (string, bool) {

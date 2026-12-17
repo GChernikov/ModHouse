@@ -99,7 +99,7 @@ func (c *Consistency) roundtrip(ctx context.Context, rt roundtrip, drops *[]func
 		return fmt.Errorf("install of the base: %w", err)
 	}
 	compare := func(target *sql.DB, after, ref string) error {
-		diff, err := engine.Diff(ctx, rt.upgrade, target)
+		diff, err := engine.DiffScratch(ctx, rt.upgrade, target)
 		if err != nil {
 			return err
 		}

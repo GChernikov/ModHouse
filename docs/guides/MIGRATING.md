@@ -40,26 +40,37 @@ first run, configure the `dump` section. It turns environment-specific values ba
 `${VAR}` placeholders ([CONFIGURATION.md](CONFIGURATION.md#dump)):
 
 ```bash
-modhouse schema dump --module core --objects 'events*,users*'   # no prefix: select by pattern
-modhouse schema dump --module reports                            # prefix reports__
+modhouse schema dump --module core      # every object no other module declares
+modhouse schema dump --module reports   # with the prefix reports__: only its objects
 ```
 
+- Where the names share no prefix, the files say which module an object belongs to. Split
+  the database in three steps, while nothing changes its schema:
+    1. dump everything into one module (`core`);
+    2. create the other modules, move the files of their objects from
+       `modules/core/schema/` to `modules/reports/schema/`, and set `depends_on`;
+    3. dump every module again: each takes the objects its files declare, and ModHouse
+       writes both `schema.lock` files. Do not edit those by hand.
+
+  The variables of a moved object keep the names of its first module (`${core.names.source.host}`);
+  rename them in the file if you like, the next dump keeps what you write. An object no
+  file declares yet goes to the module dumped first: dump `core` first, or move its file.
 - Run it against production, or a fresh copy of it, with the same ClickHouse version.
   `schema dump` only reads. The `schema.lock` it writes is what `adopt` later compares
   with production, and `SHOW CREATE` output can differ between ClickHouse versions.
-- ClickHouse hides passwords: `schema dump` writes `PASSWORD '[HIDDEN]'` and lists the line;
-  write the placeholder there (`lint` refuses `'[HIDDEN]'`). Values of variables
-  (broker lists, topic prefixes) are written as they are on the server: put the
-  placeholders into the files once, then `schema refresh` keeps them. Commit `schema/`
-  and use that commit as the base of the next refreshes (`base_ref`): a refresh from an
-  older base replays the migrations of the previous tool, writes the objects from them,
-  and refuses a placeholder of `schema/` they write otherwise.
+- Values that differ between environments (brokers, topics, groups, dictionary
+  sources) become `${…}` placeholders, and a password ClickHouse hides becomes a
+  required one: the dump lists them ([CLI.md](../spec/CLI.md#portable-dump)). Give them
+  values in `vars`, rename them as you like: the next dump keeps what you write.
+  Commit `schema/` and use that commit as the base of the next refreshes (`base_ref`).
 - To copy the schema to another environment without taking the source database over,
   follow [Portable schema export](PORTABLE_SCHEMA.md). It uses
-  `schema dump --portable`, target-specific variables and `install`; no adoption
+  `schema dump`, target-specific variables and `schema install`; no adoption
   of the source is required.
 - Objects of other modules (their `schema/`), ModHouse's state tables and `.inner*`
-  tables are skipped. Tables of the old migrator are not: exclude them with `--objects`.
+  tables are skipped. The journal of the old migrator is not: leave it out with
+  `dump.exclude` ([CONFIG.md](../spec/CONFIG.md)), which `diff` then does not compare
+  either.
 - Files land in `schema/<object>.sql`; move them into folders as you like (folders do
   not change the order). `schema.lock` records what each object references, and an
   install creates every object after what it references, flows (Kafka MVs, refreshable
@@ -70,14 +81,14 @@ modhouse schema dump --module reports                            # prefix report
 
 ```bash
 # a disposable ClickHouse with the production topology (a cluster of one for a cluster)
-MODHOUSE_DSN=clickhouse://…@localhost:9000/dwh modhouse install
+MODHOUSE_DSN=clickhouse://…@localhost:9000/dwh modhouse schema install
 modhouse diff --source "$PROD_DSN" --target clickhouse://…@localhost:9000/dwh
 ```
 
 `diff` compares the canonical DDL of both databases and shows a line diff per object:
 the schema, not the data. Fix `schema/` (or the dump rules)
-until the only differences are the ones you accept: typically the old migrator's own
-table, which exists only on production. Then run `modhouse test` and write the first
+until the schemas match (exclude the old migrator's journal with `dump.exclude`).
+For a cluster this compares the catalogs of the connected servers, not all replicas. Then run `modhouse test` and write the first
 contracts for the objects others rely on ([TESTING.md](TESTING.md)).
 
 Commit `modhouse.yaml`, `modules/` and the CI pipeline. From now on CI proves every change
@@ -90,34 +101,42 @@ modhouse plan --adopt        # what would be recorded; read-only
 modhouse adopt
 ```
 
-`adopt` refuses unless every object of `schema/` exists and matches `schema.lock`. It
-creates the state tables (`modhouse_versions`, `modhouse_lock`), records all migration
-versions as applied and runs `verify`. Your objects and their data are not touched; the
-state tables are the only thing it writes. From then on ModHouse trusts that record:
-adopt an environment only when its schema really is what `schema/` describes, after the
-old tool has stopped (below) and with a backup of the environment as your usual
-practice requires. A module without `schema/` but with migrations cannot be adopted: there
-is nothing to compare with. An empty module (e.g. an integration without objects yet)
-is adopted along.
+`adopt` is a baseline-only operation. At the baseline commit every adopted module
+has no ModHouse migration files, and its snapshot has migration boundary 0.
+It verifies the declared schema against `schema.lock` and checks replica placement
+before recording adoption as version 0 in ModHouse's state tables
+(`modhouse_versions`, `modhouse_lock`). It does not import migration versions
+from another tool. Your objects and their data are not touched; the state tables
+are the only thing it writes. Stop the old tool before adoption (below) and
+take a backup as your usual practice requires. An empty module (e.g. an integration
+without objects yet) is adopted along.
 
 Preconditions guard the takeover. They are queries that must return true, e.g. "the old
-tool has applied everything":
+tool is exactly at the agreed baseline":
 
 ```yaml
 adopt:
   preconditions:
     - name: old migrator reached the freeze version
-      query: "SELECT max(version) >= '20260301000000' FROM schema_migrations"
+      query: "SELECT max(version) = '20260301000000' FROM schema_migrations"
 ```
 
-If deployments run `modhouse install` from the application's container entrypoint,
-set `adopt.auto: true`. The first `install` on each environment then adopts
-(preconditions, lock comparison, verify) and continues with any new migrations; later
-runs are ordinary installs. On a cluster the lock makes sure that only one starting
-container does it.
+The equality example is for an append-only, strictly linear journal. If the old tool
+supports gaps, rollbacks or checksums, verify its exact expected applied state with
+the project’s own checks. Never accept an environment ahead of the freeze version.
 
-Adopt a staging copy first: adopt, `verify`, deploy again (nothing to do), apply one
-new migration. Then go through the environments.
+`install` never takes a database over: run `modhouse adopt` once on each environment,
+at the baseline commit, before deployments run `install` (from the application's
+container entrypoint, say). An `install` on a database that has the schema and no state
+tables stops and suggests `adopt`.
+
+Adopt a staging copy first: adopt, `verify`, deploy again (nothing to do). Add the first
+ModHouse migration only after the baseline commit, run `schema refresh` and `check`
+against that commit, and deploy the new revision. Existing environments run only
+pending ModHouse migrations; fresh ones install the latest snapshot, record the
+versions it includes and apply any later migrations. The previous tool's history is
+not replayed and cannot be rolled back by ModHouse. Adopt all existing environments
+at the baseline commit before deploying the new revision.
 
 ## From another migration tool
 
@@ -128,9 +147,9 @@ The steps above hold. In addition:
    in between the dump and the last adoption are lost or fail the lock comparison.
 2. **Align `schema/` with production at X** (steps 2–3).
 3. **Guard with a precondition** on the old tool's version table (above). An
-   environment that is behind X refuses adoption instead of being recorded wrongly.
+   environment that is behind or ahead of X must refuse adoption.
 4. **Keep the old table** as history. ModHouse never changes, truncates or drops tables
-   that no module declares (`schema dump` and `diff` do read them; exclude it there).
+   that no module declares; `dump.exclude` keeps it out of `schema dump` and `diff`.
 5. **Port, don't replay.** The old migrations are not copied: `schema/` already
    contains their result. New changes are ModHouse migrations. Logic that the old tool
    computed at run time becomes `vars`, e.g. a `CLUSTER_HOST_COUNT` variable for an
@@ -147,63 +166,15 @@ The steps above hold. In addition:
    tool's migrations are not in ModHouse, so they cannot be rolled back through it.
 7. Remove the old tool after every environment has been adopted.
 
-### Without a freeze: a migration for each of the old tool's
-
-When the old tool keeps getting migrations while the environments switch one by one, or
-the environments are at different versions of it, mirror it instead of freezing it:
-
-1. The old tool's history before some base (a squashed dump, an archive) is one ModHouse
-   migration, the first of its module, with every name of that history as an alias:
-   it is done only where the old tool applied all of them.
-2. Every migration of the old tool after the base is one ModHouse migration, in the same
-   order within a module, its name in the old tool as alias:
-   `-- +modhouse alias <name>` ([MODULE_FORMAT.md, "Aliases"](../spec/MODULE_FORMAT.md#aliases)); a new migration of the old
-   tool gets its ModHouse twin in the same change. A check in the repository that every
-   migration of the old tool has exactly one alias keeps them paired: ModHouse does not
-   read the old tool's files.
-3. `adopt.previous` lists what the old tool applied:
-
-   ```yaml
-   adopt:
-     auto: true
-     previous: "SELECT version FROM schema_migrations"
-   ```
-
-   The query returns what is applied **now**. A tool that records a rollback as a row
-   with a flag, not by deleting the row, needs the latest row of each version, and its
-   own rows (a base record) left out, or a migration rolled back would be recorded as
-   applied. `WHERE is_deleted = 0` alone is not enough even on a `ReplacingMergeTree`:
-   merges run when they run and never across partitions, so both rows of a version may
-   stay. Take the latest row yourself:
-
-   ```yaml
-   previous: >
-     SELECT version FROM migration_history
-     WHERE version != 'base'
-     GROUP BY version HAVING argMax(is_deleted, applied_at) = 0
-   ```
-
-   On a cluster whose history is sharded, read the `Distributed` table: one host holds
-   only its part.
-
-   On the first `install` of an environment ModHouse records the migrations the old tool
-   applied, executes the others and compares the result with `schema.lock` ([CLI.md](../spec/CLI.md),
-   "adopt"). It refuses before any change when the old tool applied a migration that has
-   no twin or left a gap.
-4. Ship the switch in a release without new migrations: the environments it reaches are
-   at the head, and the comparison runs before anything is changed.
-5. Once ModHouse ran on an environment, the old tool must not: it does not see what
-   ModHouse executed. The migrations ported with their Down sections roll back through
-   ModHouse, the old tool's included.
+Not ready to freeze it? Keep it, and keep the schema it gives in ModHouse as a snapshot:
+[Use ModHouse with an external migrator](EXTERNAL_MIGRATOR.md).
 
 ### From Goose or a Goose-based layout
 
-Choose the takeover procedure above based on whether you can freeze Goose. With a
-freeze, you can use an `adopt.preconditions` query against `goose_db_version` to check
-that Goose reached the freeze version. Without a freeze, configure `adopt.previous`
-to return the Goose migrations that are currently applied. Give the corresponding
-ModHouse migrations matching aliases. ModHouse tracks its own history in `modhouse_versions`.
-Stop running Goose against an environment after ModHouse takes it over.
+Freeze Goose as above: an `adopt.preconditions` query against `goose_db_version` checks
+that Goose reached the freeze version. ModHouse tracks its own history in
+`modhouse_versions`; it does not read Goose's. Stop running Goose against an environment
+after ModHouse takes it over.
 
 If you are porting SQL files, see [From Goose](FROM_GOOSE.md) for file format,
 versioning, and variable substitution.

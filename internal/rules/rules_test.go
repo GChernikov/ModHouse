@@ -235,35 +235,6 @@ func TestMigrationOrder(t *testing.T) {
 	}
 }
 
-// TestMigrationAliases: an alias of two words or none, one written twice in a file and
-// one shared by migrations of two modules are violations; several distinct aliases of
-// one migration (a squash) are not.
-func TestMigrationAliases(t *testing.T) {
-	p := load(t, fstest.MapFS{
-		"a/migrations/20260101000000_x.sql": file("-- +modhouse alias V1\nSELECT 1"),
-		"a/migrations/20260101000001_y.sql": file("-- +modhouse alias V2\n-- +modhouse alias V3\n-- +modhouse alias V2\nSELECT 1"),
-		"a/migrations/20260101000002_z.sql": file("-- +modhouse alias two words\nSELECT 1"),
-		"a/migrations/20260101000003_e.sql": file("-- +modhouse alias\nSELECT 1"),
-		"b/migrations/20260101000004_w.sql": file("  -- +modhouse alias V1\nSELECT 1"),
-		"b/migrations/20260101000005_v.sql": file("-- +modhouse aliases V9\nSELECT 1 -- +modhouse alias V8"),
-	})
-	vs := Run(&Context{Project: p}, []Rule{migrationAliases{}})
-	got := make([]string, 0, len(vs))
-	for _, v := range vs {
-		got = append(got, v.Path+": "+v.Message)
-	}
-	want := []string{
-		"a/migrations/20260101000000_x.sql: alias V1 is also used by b/migrations/20260101000004_w.sql",
-		"a/migrations/20260101000001_y.sql: alias V2 is written twice",
-		"a/migrations/20260101000002_z.sql: alias \"two words\": expected one word, -- +modhouse alias <name>",
-		"a/migrations/20260101000003_e.sql: alias \"\": expected one word, -- +modhouse alias <name>",
-		"b/migrations/20260101000004_w.sql: alias V1 is also used by a/migrations/20260101000000_x.sql",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %q\nwant %q", got, want)
-	}
-}
-
 // TestPlaceholderPlace: in a module with schema files, a placeholder of a CREATE or an
 // ALTER stands in a place schema refresh writes back (sqlfile.Places), in the schema
 // files and in both sections of the migrations; the database variable stands anywhere;
@@ -273,6 +244,8 @@ func TestPlaceholderPlace(t *testing.T) {
 		"a/schema/t.sql": file("CREATE TABLE IF NOT EXISTS t (x String DEFAULT '${A}') ENGINE = MergeTree ORDER BY x " +
 			"SETTINGS s = ${S}"),
 		"a/schema/v.sql": file("CREATE VIEW IF NOT EXISTS v AS SELECT x FROM ${DB}.t WHERE x = '${DB}'"),
+		"a/schema/w.sql": file("CREATE VIEW IF NOT EXISTS w AS SELECT x FROM cluster('${C}', '${a.cluster.c.x}.t')\n" +
+			"WHERE x = '${A}'"),
 		"a/migrations/20260101000000_x.sql": file("-- +modhouse up\nALTER TABLE t MODIFY SETTING s = ${S};\n" +
 			"INSERT INTO t VALUES ('${A}');\n-- +modhouse down\nALTER TABLE t MODIFY COMMENT '${C}';"),
 		"b/migrations/20260101000000_y.sql": file("CREATE TABLE IF NOT EXISTS u (x String DEFAULT '${A}') " +
@@ -283,7 +256,7 @@ func TestPlaceholderPlace(t *testing.T) {
 	for _, v := range vs {
 		got = append(got, fmt.Sprintf("%s:%d %s", v.Path, v.Line, strings.Fields(v.Message)[0]))
 	}
-	want := []string{"a/migrations/20260101000000_x.sql:5 ${C}", "a/schema/t.sql:1 ${A}"}
+	want := []string{"a/migrations/20260101000000_x.sql:5 ${C}", "a/schema/t.sql:1 ${A}", "a/schema/w.sql:2 ${A}"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)
 	}
@@ -297,7 +270,7 @@ func TestBuiltinNamesUnique(t *testing.T) {
 		}
 		seen[r.Name()] = true
 	}
-	if len(seen) != 43 {
+	if len(seen) != 42 {
 		t.Fatalf("got %d rules", len(seen))
 	}
 	for name := range defaultLevels {

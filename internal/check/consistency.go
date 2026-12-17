@@ -392,7 +392,7 @@ func (c *Consistency) compare(ctx context.Context, modules []string, into string
 	if freshErr != nil {
 		return nil, fmt.Errorf("fresh install: %w", freshErr)
 	}
-	diff, err := engine.Diff(ctx, upgrade, fresh)
+	diff, err := engine.DiffScratch(ctx, upgrade, fresh)
 	if err != nil {
 		return nil, err
 	}
@@ -536,7 +536,7 @@ func newReports(inv *engine.Inventory, into string) *reports {
 		r.index[n] = i
 		r.list = append(r.list, ModuleConsistency{Name: n, Diff: &engine.DiffReport{
 			OnlySource: []string{}, OnlyTarget: []string{}, Different: []engine.DDLDiff{},
-			Fires: []engine.FiresDiff{}, Unverified: []string{},
+			Fires: []engine.FiresDiff{}, Unverified: []string{}, UnverifiedDatabases: []string{},
 		}})
 	}
 

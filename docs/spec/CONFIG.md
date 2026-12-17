@@ -33,8 +33,9 @@ Plus `MODHOUSE_LOG_LEVEL` / `MODHOUSE_LOG_FORMAT` for the global flags ([CLI.md]
 Every **string value** in the file supports `${VAR}` expanded from the process
 environment when the file is loaded. Users choose their own env names.
 
-- Syntax and escaping as in SQL files: `${NAME}`, `NAME` = `^[A-Z][A-Z0-9_]*$`,
-  `$${` → literal `${`.
+- Syntax and escaping as in SQL files: `${NAME}` ([MODULE_FORMAT.md](MODULE_FORMAT.md#sql-file-processing)),
+  `$${` → literal `${`. Use the names of the environment, `${CLICKHOUSE_DB}`; a key of
+  `vars` may have dots, `shop.orders_queue.setting.kafka_topic_list: "${ORDERS_TOPIC}"`.
 - Undefined env variable → error at load time.
 - Expansion happens once, on load; it is separate from SQL variable substitution
   (`vars`, below).
@@ -148,15 +149,10 @@ install:
                          # one by one. Migrations always run one by one.
 
 adopt:
-  auto: bool             # default false; `install` adopts automatically when state tables
-                         # are missing but the schema exists (v0.1)
   preconditions:
     - name: string
       query: string      # must return a single true/1 value, otherwise adopt fails
-  previous: string       # query returning one column of strings: the names of the
-                         # migrations a migrator used before modhouse applied, matched with
-                         # the aliases of the migrations (MODULE_FORMAT.md, "Aliases";
-                         # CLI.md, "adopt")
+                         # (CLI.md, "adopt"); e.g. the previous migrator reached the baseline
 
 dump:
   database_var: string   # optional, e.g. CLICKHOUSE_DB; replaces the database name inside
@@ -167,6 +163,12 @@ dump:
                            # default_replica_name; a template replaces them, e.g.
                            # "'/clickhouse/tables/{uuid}/{shard}', '{replica}'";
                            # default: as reported, database name in the path → {database}
+  exclude: [string]      # optional; names or path.Match patterns of objects of another
+                         # tool (the journal of an external migrator, goose_db_version):
+                         # schema dump does not write them, diff does not compare them on
+                         # either side, schema install does not count them as foreign.
+                         # Refused: "*", a bad pattern. A dump of an object that
+                         # references an excluded one is refused (dump_refused).
 
 graph:                   # the object graph of schema refresh (DESIGN.md, "Order")
   passive_engines: [string]    # added to the default list: engines (path.Match patterns)
@@ -386,20 +388,9 @@ dump:
   replicated_args: omit
 
 adopt:
-  auto: true
   preconditions:
     - name: previous migrator reached the freeze version
       query: "SELECT max(version) >= '20260301000000' FROM schema_migrations"
-```
-
-Without a freeze, when the previous migrator keeps getting migrations until each
-environment switches: every one of its migrations is a migration of ModHouse with its
-name as alias, and `previous` lists what it applied:
-
-```yaml
-adopt:
-  auto: true
-  previous: "SELECT version FROM schema_migrations"
 ```
 
 Note: an env variable that is legitimately empty (e.g. `KAFKA_GROUP_PREFIX=`) is

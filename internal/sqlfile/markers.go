@@ -16,9 +16,9 @@ const (
 )
 
 // modhouseWords are the words a `-- +modhouse` comment may start with: the sections
-// and blocks, and the annotations read elsewhere (alias, breaking, allow).
+// and blocks, and the annotations read elsewhere (breaking, allow).
 var modhouseWords = map[string]bool{
-	"up": true, "down": true, "statement": true, "alias": true, "breaking": true, "allow": true,
+	"up": true, "down": true, "statement": true, "breaking": true, "allow": true,
 }
 
 // gooseWords are the annotations of goose (its case is free, as in goose).
@@ -29,7 +29,7 @@ var gooseWords = map[string]Annotation{
 
 // ParseAnnotation returns the section or block annotation of a comment token text: of
 // `-- +modhouse up|down|statement begin|statement end` or of a goose annotation ("" for
-// any other comment, an annotation such as alias included).
+// any other comment, an annotation such as breaking included).
 func ParseAnnotation(comment string) Annotation {
 	a, _ := parseMarker(comment)
 
@@ -204,7 +204,7 @@ func malformed(comment string) string {
 }
 
 func modhouseMalformed(words []string) string {
-	const want = "want up, down, statement begin, statement end, alias, breaking or allow"
+	const want = "want up, down, statement begin, statement end, breaking or allow"
 	if len(words) == 0 {
 		return "-- +modhouse without a word: " + want
 	}
@@ -268,7 +268,7 @@ func isSectionWord(w string) bool {
 // SameStatements reports whether two versions of a migration differ only cosmetically:
 // the statements of Up and of Down are equal token by token (comments, whitespace and
 // the family of the section markers aside) and no annotation such as `-- +modhouse
-// alias` changed; an exception (allow) is cosmetic (docs/spec/MODULE_FORMAT.md,
+// breaking` changed; an exception (allow) is cosmetic (docs/spec/MODULE_FORMAT.md,
 // "Versioned migrations").
 func SameStatements(a, b string) bool {
 	sa, sb := Statements(a), Statements(b)
@@ -289,8 +289,8 @@ func SameStatements(a, b string) bool {
 	return true
 }
 
-// annotations are the `-- +modhouse` comments that are not section markers (alias,
-// breaking), with their words normalized. An exception (allow) changes nothing that
+// annotations are the `-- +modhouse` comments that are not section markers
+// (breaking), with their words normalized. An exception (allow) changes nothing that
 // runs: adding one to an applied migration is cosmetic.
 func annotations(src string) []string {
 	var out []string

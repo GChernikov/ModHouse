@@ -51,7 +51,7 @@ func (e *Engine) proveWritten(ctx context.Context, p *Project, dumps []*Dump, fa
 		}
 	}
 	plan, err := e.installWritten(ctx, p, dumps, func(written *sql.DB) error {
-		diff, err := diffFrom(ctx, e.db, written, history)
+		diff, err := diffFrom(ctx, e.db, written, &canonicalDB{k: k, ddl: history}, newExclusion(nil))
 		if err != nil {
 			return err
 		}

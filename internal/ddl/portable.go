@@ -11,9 +11,10 @@ import (
 // service (Value: what it is on the dumped database).
 type PortablePlace struct {
 	Address  string
-	Role     string // the name of the place in its variable (sqlfile.PlaceRole)
 	Value    string
 	Required bool
+	// Quoted: the value is a string literal (a port may be a number).
+	Quoted bool
 }
 
 // Dependency is a resource of the environment an object names and a portable dump keeps
@@ -53,15 +54,13 @@ func PortableOf(object, engine, ddl, dbVar string) Portable {
 		quoted := strings.HasPrefix(v, "'")
 		switch {
 		case p.Address == "on_cluster" || p.Address == "ttl":
-		case role.Kind == sqlfile.RoleURL || strings.Contains(v, hidden):
-			// a URL may hold a secret the dump cannot see: never its value
-			out.Places = append(out.Places, PortablePlace{Address: p.Address, Role: role.Name, Required: true})
+		case secret(role, v):
+			out.Places = append(out.Places, PortablePlace{Address: p.Address, Required: true, Quoted: true})
 		case dbVar != "" && strings.Contains(v, "${"+dbVar+"}"):
-		case role.Kind == sqlfile.RoleAddress && quoted:
-			out.Places = append(out.Places, PortablePlace{
-				Address: p.Address, Role: role.Name,
-				Value: sqlfile.Unquote(v),
-			})
+		case role.Kind == sqlfile.RoleAddress:
+			if pl, ok := addressPlace(p.Address, v); ok {
+				out.Places = append(out.Places, pl)
+			}
 		case role.Kind == sqlfile.RoleCluster && quoted:
 			out.Dependencies = append(out.Dependencies, Dependency{
 				Kind: "cluster", Name: sqlfile.Unquote(v), Object: object,
@@ -82,4 +81,24 @@ func PortableOf(object, engine, ddl, dbVar string) Portable {
 	}
 
 	return out
+}
+
+// addressPlace is the place of an address of value v: a string literal, or an unsigned
+// integer (the PORT of a source); another expression stays as it is.
+func addressPlace(address, v string) (PortablePlace, bool) {
+	switch {
+	case strings.HasPrefix(v, "'"):
+		return PortablePlace{Address: address, Value: sqlfile.Unquote(v), Quoted: true}, true
+	case v != "" && strings.Trim(v, "0123456789") == "":
+		return PortablePlace{Address: address, Value: v}, true
+	}
+
+	return PortablePlace{}, false
+}
+
+// secret reports whether the value v of a place with the role is one the dump never
+// writes: a credential, one the server hides, a URL (its credentials or query may hold a
+// secret the dump cannot see).
+func secret(role sqlfile.Role, v string) bool {
+	return role.Kind == sqlfile.RoleURL || role.Kind == sqlfile.RoleSecret || strings.Contains(v, hidden)
 }

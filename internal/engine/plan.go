@@ -36,7 +36,7 @@ func (e *Engine) PlanAdopt(ctx context.Context, opts ...RunOption) (*Plan, error
 }
 
 // planInstall plans Install (CLI.md, "install"): mode detection, unmanaged-schema
-// guard or auto-adopt, then per module bootstrap or pending migrations.
+// guard, then per module bootstrap or pending migrations.
 func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 	snap, err := r.snapshot(ctx)
 	if err != nil {
@@ -51,12 +51,6 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 			return nil, err
 		}
 		if len(existing) > 0 {
-			if r.e.opts.adopt.Auto {
-				r.e.opts.logger.InfoContext(ctx, "no modhouse state but the schema exists: auto-adopt")
-
-				return r.planAdopt(ctx, snap)
-			}
-
 			return nil, &UnmanagedSchemaError{Objects: flatten(r.order, existing)}
 		}
 	}
@@ -81,13 +75,10 @@ func (r *run) planInstall(ctx context.Context) (*Plan, error) {
 			outOfOrder = append(outOfOrder, ooo...)
 			mp.AppliedWithoutFile = withoutFile(m, ms)
 		} else {
-			var err error
-			if mp, err = r.planNew(ctx, snap, m, ms, mp); err != nil {
+			if err := r.planBootstrap(m, ms, mp); err != nil {
 				return nil, err
 			}
-			if mp.Action == ActionBootstrap {
-				bootstrapped = append(bootstrapped, name)
-			}
+			bootstrapped = append(bootstrapped, name)
 		}
 		plan.Modules = append(plan.Modules, mp)
 	}
@@ -225,18 +216,6 @@ func (r *run) checkDeferredOrder(plan *Plan) error {
 	return nil
 }
 
-// planNew plans a module that is not installed: the rest of an adopt (resumeAdopt) or
-// a bootstrap.
-func (r *run) planNew(ctx context.Context, snap *snapshot, m *Module, ms *state.ModuleState, mp *ModulePlan,
-) (*ModulePlan, error) {
-	adopted, err := r.resumeAdopt(ctx, snap, m, ms)
-	if err != nil || adopted != nil {
-		return adopted, err
-	}
-
-	return mp, r.planBootstrap(m, ms, mp)
-}
-
 // planBootstrap plans a module that is not installed: migrations recorded (module with
 // schema files; its objects are planned by planObjects) or executed (migration-only
 // module). A module with schema files records only the migrations its schema.lock
@@ -332,7 +311,7 @@ func (r *run) edited(ctx context.Context, module string, e state.Event, mig *Mig
 
 func (r *run) migrationPlan(mig *Migration, step Step) (*MigrationPlan, error) {
 	mp := &MigrationPlan{
-		Version: mig.Version, Path: mig.Path, Step: step, Aliases: mig.Aliases,
+		Version: mig.Version, Path: mig.Path, Step: step,
 		Source: string(mig.Content), checksum: sqlfile.Checksum(mig.Content),
 	}
 	if step == StepExecute {
@@ -408,49 +387,49 @@ func (r *run) filePlans(objs []*object) ([]*FilePlan, error) {
 	return out, nil
 }
 
-// planAdopt plans Adopt (CLI.md, "adopt"): selected modules must not be installed and
-// must have schema/ (an empty module is adopted with nothing to compare) and
-// preconditions must hold. A module whose migrations are all done (applied by the
-// previous migrator, adopt.previous, or recorded by an interrupted adopt) has every
-// schema object and matches schema.lock now; one with migrations left to execute is
-// checked after they ran (adoptChecked).
+// planAdopt plans Adopt (CLI.md, "adopt"): the schema of the selected modules is a
+// baseline, so a module must have no migration and schema.lock no boundary; it must not
+// be installed and must have schema/ (an empty module is adopted with nothing to
+// compare); the preconditions must hold and every schema object exist and match
+// schema.lock. A module an earlier run adopted (its journal is the adopt event alone) is
+// left as it is: a run after a failure adopts the rest.
 func (r *run) planAdopt(ctx context.Context, snap *snapshot) (*Plan, error) {
-	var bad NotAdoptableError
+	var (
+		bad  NotAdoptableError
+		todo []string
+	)
 	for _, name := range r.order {
+		m, ms := r.p.Module(name), snap.journal.Module(name)
 		switch {
-		case snap.journal.Module(name).Installed():
+		case ms.AdoptedOnly():
+		case ms.Installed():
 			bad.Installed = append(bad.Installed, name)
-		case len(r.p.Module(name).SQLFiles()) == 0:
-		case len(r.p.Module(name).SchemaFiles()) == 0:
+		case len(m.Migrations) > 0 || m.Lock != nil && m.Lock.Migration != 0:
+			bad.Migrations = append(bad.Migrations, name)
+		case len(m.SQLFiles()) > 0 && len(m.SchemaFiles()) == 0:
 			bad.NoSchema = append(bad.NoSchema, name)
+		default:
+			todo = append(todo, name)
 		}
 	}
-	if len(bad.Installed) > 0 || len(bad.NoSchema) > 0 {
+	if !bad.empty() {
 		return nil, &bad
+	}
+	plan := &Plan{Mode: snap.mode, Adopt: true}
+	if len(todo) == 0 {
+		return plan, nil
 	}
 	if err := r.checkPreconditions(ctx); err != nil {
 		return nil, err
 	}
-	prev, err := r.previous(ctx)
-	if err != nil {
+	if err := r.adoptable(ctx, todo); err != nil {
 		return nil, err
 	}
-
-	plan := &Plan{Mode: snap.mode, Adopt: true}
-	var now []string
-	for _, name := range r.order {
-		m := r.p.Module(name)
-		mp, err := r.adoptModule(m, snap.journal.Module(name), prev)
-		if err != nil {
-			return nil, err
-		}
-		if !mp.checkAfter {
-			now = append(now, name)
-		}
-		plan.Modules = append(plan.Modules, mp)
-	}
-	if err := r.adoptable(ctx, now); err != nil {
+	if err := r.verifyBefore(ctx, todo); err != nil {
 		return nil, err
+	}
+	for _, name := range todo {
+		plan.Modules = append(plan.Modules, &ModulePlan{Name: name, Action: ActionAdopt})
 	}
 
 	return plan, nil

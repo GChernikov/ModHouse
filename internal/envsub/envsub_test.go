@@ -3,16 +3,17 @@ package envsub
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
 
 func TestScan(t *testing.T) {
-	src := "a ${HOST}\n$${NOT} ${lower} ${A_1}\n${X:-1} ${UNTERMINATED\n${}"
+	src := "a ${HOST}\n$${NOT} ${shop.t-2E1.engine.0} ${A_1}\n${X:-1} ${UNTERMINATED\n${}"
 	got := Scan(src)
 	want := []Placeholder{
 		{Name: "HOST", Line: 1, Valid: true},
-		{Name: "lower", Line: 2},
+		{Name: "shop.t-2E1.engine.0", Line: 2, Valid: true},
 		{Name: "A_1", Line: 2, Valid: true},
 		{Name: "X:-1", Line: 3},
 		{Name: "${UNTERMINATED", Line: 3},
@@ -36,7 +37,7 @@ func TestExpand(t *testing.T) {
 }
 
 func TestExpandErrors(t *testing.T) {
-	_, err := Expand("${MISSING}\n${bad} ${A:-x}", MapLookup(nil))
+	_, err := Expand("${MISSING}\n${a b} ${A:-x}", MapLookup(nil))
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -50,7 +51,7 @@ func TestExpandErrors(t *testing.T) {
 	}
 	want := []*Error{
 		{Name: "MISSING", Line: 1},
-		{Name: "bad", Line: 2, Malformed: true},
+		{Name: "a b", Line: 2, Malformed: true},
 		{Name: "A:-x", Line: 2, Malformed: true},
 	}
 	if !reflect.DeepEqual(all, want) {
@@ -74,4 +75,40 @@ func unwrapAll(err error) []error {
 	}
 
 	return []error{err}
+}
+
+// TestName: every byte but a letter, a digit and _ is escaped, so names differ when the
+// parts do (case, dots, the escape itself), and every name is valid.
+func TestName(t *testing.T) {
+	seen := make(map[string][]string)
+	for _, parts := range [][]string{
+		{"shop", "orders", "setting.kafka_topic_list"},
+		{"shop", "Orders", "setting.kafka_topic_list"},
+		{"shop", "orders.x", "a"},
+		{"shop", "orders", "x.a"},
+		{"shop", "orders-2E", "a"},
+		{"shop", "orders.", "a"},
+		{"shop", "-", "a"},
+		{"shop", "заказы", "a"},
+		{"shop", "1t", "engine.0"},
+	} {
+		name := Name(parts...)
+		if !ValidName(name) {
+			t.Errorf("%q: %q is not valid", parts, name)
+		}
+		if other, ok := seen[name]; ok {
+			t.Errorf("%q and %q both give %q", parts, other, name)
+		}
+		seen[name] = parts
+	}
+	if got := Name("shop", "orders", "setting.kafka_topic_list"); got != "shop.orders.setting-2Ekafka_topic_list" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestParts(t *testing.T) {
+	want := []string{"my-shop", "cluster", "c.1", "Été"}
+	if got := Parts(Name(want...)); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
 }

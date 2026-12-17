@@ -91,7 +91,6 @@ func (r *Runner) run(ctx context.Context, m Migration, section sqlfile.Section, 
 	start := time.Now()
 	ev := state.Event{
 		Module: m.Module, Version: m.Version, Action: action, File: m.File, Checksum: m.Checksum,
-		Alias: sqlfile.AliasValue(m.Content),
 	}
 	err := r.exec(ctx, name, m.SQL, m.Content, section, sectionNames[section])
 	var serr *StatementError
@@ -226,6 +225,17 @@ func sourceText(shown []statement, n, i int) string {
 type statement struct {
 	text string
 	line int
+}
+
+// Texts returns the statements of the Up section of src as Exec runs them, one by one.
+func Texts(src string) []string {
+	stmts := statements(src, sqlfile.Up)
+	out := make([]string, 0, len(stmts))
+	for _, s := range stmts {
+		out = append(out, s.text)
+	}
+
+	return out
 }
 
 // statements returns the statements of a section (sqlfile.Statements), each as the

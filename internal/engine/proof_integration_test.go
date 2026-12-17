@@ -60,7 +60,7 @@ func TestProofFailsOnAWrongFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d, err := head.dump(ctx, p, facts, "m", runOptions{}, pv)
+		d, err := head.refreshDump(ctx, p, facts, "m", pv)
 		if err != nil || len(pv.problems) > 0 {
 			t.Fatalf("dump: %v %+v", err, pv.problems)
 		}

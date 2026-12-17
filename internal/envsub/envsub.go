@@ -2,22 +2,73 @@
 //
 // Syntax (docs/spec/MODULE_FORMAT.md, "SQL file processing"):
 //
-//   - ${NAME} with NAME matching ^[A-Z][A-Z0-9_]*$ is a placeholder;
+//   - ${NAME} is a placeholder when NAME is one or more components separated by dots,
+//     each of letters (either case), digits, _ and escapes -XX (a byte in upper-case
+//     hex): ${CH_DB}, ${shop.orders_kafka.setting.kafka_broker_list};
 //   - $${ is an escape and produces a literal ${;
-//   - any other ${...} (lower case, default values, unterminated) is malformed.
+//   - any other ${...} (a default value, a space, unterminated) is malformed.
 package envsub
 
 import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
-var namePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+var namePattern = regexp.MustCompile(`^(?:[A-Za-z0-9_]|-[0-9A-F]{2})+(?:\.(?:[A-Za-z0-9_]|-[0-9A-F]{2})+)*$`)
 
 // ValidName reports whether name may be used in a placeholder.
 func ValidName(name string) bool { return namePattern.MatchString(name) }
+
+// NameRule says what a name of a variable is, for messages.
+const NameRule = "components separated by dots, of letters, digits, _ and -XX (a byte in hex)"
+
+// Name joins parts, the names of a module, an object and the components of the address
+// of a place (none empty), into the name of a variable, each part a component: a letter,
+// a digit and _ stay, any other byte (a dot, a space, -) is -XX, its value in upper-case
+// hex. Different parts give different names, and so do different lists of parts.
+func Name(parts ...string) string {
+	var b strings.Builder
+	for i, p := range parts {
+		if i > 0 {
+			b.WriteByte('.')
+		}
+		for j := range len(p) {
+			c := p[j]
+			if c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
+				b.WriteByte(c)
+			} else {
+				fmt.Fprintf(&b, "-%02X", c)
+			}
+		}
+	}
+
+	return b.String()
+}
+
+// Parts returns the parts of which Name made name.
+func Parts(name string) []string {
+	parts := strings.Split(name, ".")
+	for i, p := range parts {
+		var b []byte
+		for j := 0; j < len(p); j++ {
+			if p[j] == '-' && j+2 < len(p) {
+				if n, err := strconv.ParseUint(p[j+1:j+3], 16, 8); err == nil {
+					b = append(b, byte(n))
+					j += 2
+
+					continue
+				}
+			}
+			b = append(b, p[j])
+		}
+		parts[i] = string(b)
+	}
+
+	return parts
+}
 
 // Placeholder is one ${...} occurrence.
 type Placeholder struct {
@@ -114,8 +165,8 @@ type Error struct {
 
 func (e *Error) Error() string {
 	if e.Malformed {
-		return fmt.Sprintf("line %d: malformed placeholder %s: names must match %s", e.Line,
-			Placeholder{Name: e.Name}.Text(), namePattern)
+		return fmt.Sprintf("line %d: malformed placeholder %s: a name is %s", e.Line,
+			Placeholder{Name: e.Name}.Text(), NameRule)
 	}
 
 	return fmt.Sprintf("line %d: variable ${%s} is not defined", e.Line, e.Name)

@@ -29,7 +29,9 @@ const secret = "Zq7SecretMarker"
 func TestSecrets(t *testing.T) {
 	r := newCommandRun(t)
 	r.extraEnv = []string{"SECRETS_VALUE=" + secret}
-	r.write("modhouse.yaml", r.read("modhouse.yaml")+"vars:\n  SECRET: \"${SECRETS_VALUE}\"\n")
+	for _, config := range []string{"modhouse.yaml", "export.yaml"} {
+		r.write(config, r.read(config)+"vars:\n  SECRET: \"${SECRETS_VALUE}\"\n")
+	}
 	a := r.env.DSN
 	scan := func(what string, data []byte) {
 		t.Helper()
@@ -113,6 +115,7 @@ func TestSecrets(t *testing.T) {
 	r.exec(admin, r.env.SQL("GRANT @on SELECT ON *.* TO "+user))
 	dict := "CREATE DICTIONARY IF NOT EXISTS t_dict @on (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(" +
 		"QUERY 'SELECT toUInt64(1) AS id' USER '" + user + "' PASSWORD '${SECRET}')) LIFETIME(0) LAYOUT(FLAT());\n"
+	r.write("export/core/schema/t_dict.sql", dict)
 	r.write("modules/core/migrations/20260102000000_s.sql", dict+"SELECT '${SECRET}';\n"+
 		"-- +modhouse down\nSELECT throwIf(1, 'down of ${SECRET}');\n")
 	runs("", a, r.args("schema refresh", a)...)

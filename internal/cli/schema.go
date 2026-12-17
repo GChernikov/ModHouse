@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,15 +14,12 @@ import (
 	"github.com/gchernikov/modhouse/internal/config"
 	"github.com/gchernikov/modhouse/internal/engine"
 	"github.com/gchernikov/modhouse/internal/gitref"
+	"github.com/gchernikov/modhouse/internal/loader"
 	"github.com/gchernikov/modhouse/internal/project"
 )
 
 func (a *app) dumpCommand() *cobra.Command {
-	var (
-		module, out string
-		objects     []string
-		portable    bool
-	)
+	var module, out string
 	cmd := &cobra.Command{
 		Use:   "dump --module M",
 		Short: "Write schema/ and schema.lock of a module from a live database",
@@ -31,9 +29,18 @@ func (a *app) dumpCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			opts := []engine.RunOption{engine.Objects(objects...)}
-			if portable {
-				opts = append(opts, engine.Portable())
+			var opts []engine.RunOption
+			if out != "" {
+				abs, err := filepath.Abs(out)
+				if err != nil {
+					return err
+				}
+				// The previous files are those of the output, when it has them.
+				at, err := loader.ReadDumpOutput(os.DirFS(filepath.Dir(abs)), filepath.Base(abs))
+				if err != nil {
+					return fmt.Errorf("previous dump in %s: %w", filepath.Dir(abs), err)
+				}
+				opts = append(opts, engine.OutputFiles(at.Schema, at.Lock, at.Migrations))
 			}
 			d, err := eng.Dump(cmd.Context(), module, opts...)
 			if err != nil {
@@ -50,12 +57,8 @@ func (a *app) dumpCommand() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&module, "module", "", "module to dump (required)")
-	f.StringSliceVar(&objects, "objects", nil, "dump only objects matching these glob patterns; "+
-		"other files are kept and schema.lock is merged")
 	f.StringVar(&out, "out", "", "schema directory to write (default: schema/ of the module); "+
 		"schema.lock is written next to it")
-	f.BoolVar(&portable, "portable", false, "write the addresses and the hidden secrets as variables, "+
-		"and list the variables, the dependencies of the environment and what to check by hand")
 	_ = cmd.MarkFlagRequired("module")
 
 	return cmd
@@ -124,7 +127,7 @@ func (a *app) diffCommand() *cobra.Command {
 				return err
 			}
 			defer dst.Close()
-			rep, err := engine.Diff(cmd.Context(), src, dst)
+			rep, err := engine.Diff(cmd.Context(), src, dst, c.Dump.Exclude...)
 			if err != nil {
 				return err
 			}
@@ -200,7 +203,7 @@ func (a *app) schemaCommand() *cobra.Command {
 		"modules to refresh, repeatable or comma-separated (default: every module with schema/)")
 	refresh.Flags().StringVar(&baseRef, "base-ref", "",
 		"git ref with the schema before the new migrations (default: base_ref of the config)")
-	cmd.AddCommand(refresh, a.dumpCommand())
+	cmd.AddCommand(refresh, a.dumpCommand(), a.schemaInstallCommand(), a.renderCommand())
 
 	return cmd
 }

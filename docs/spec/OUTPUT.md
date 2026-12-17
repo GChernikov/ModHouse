@@ -109,7 +109,8 @@ not pass, so its code names the cause as for any command.
 | `target_refused` | 1 | `install --to` cannot reach the target: a fresh database, a selected module not installed, the module of the target past it |
 | `graph_invalid` | 2 | the object graph cannot order a fresh install |
 | `refresh_refused` | 2 | `schema refresh` cannot write the schema the history gives, or the base ref is no base for HEAD |
-| `dump_refused` | 2 | `schema dump --portable` would write a value the server hides at no place it can make a variable; nothing was written |
+| `dump_refused` | 2 | `schema dump` would write what it must not (a value the server hides at no place it can make a variable, the dumped database without `dump.database_var`), the placeholders of the previous files do not give the live objects, the module or the output has migrations (`schema refresh` writes it), or a schema file declares an object without the prefix of the module, or two objects have one file; nothing was written |
+| `target_not_empty` | 2 | `schema install`: the database has objects (detached ones and the state tables too), or a replica lacks it; nothing was changed |
 | `lint_failed` | 2 | the verdict of `lint` |
 | `verify_failed` | 2 | the verdict of `verify` (also the verification after `install` and `adopt`) |
 | `tests_failed` | 2 | the verdict of `test` |

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/gchernikov/modhouse/internal/ddl"
@@ -14,7 +13,7 @@ import (
 )
 
 // Install applies the selected modules (docs/spec/CLI.md, "install"): validation,
-// mode detection with the unmanaged-schema guard or auto-adopt, then per module
+// mode detection with the unmanaged-schema guard, then per module
 // bootstrap or pending migrations. The plan is computed
 // without the lock; when it is not empty the lock is taken and the plan recomputed,
 // so a run that waited for another one usually finds nothing left to do.
@@ -29,9 +28,10 @@ func (e *Engine) Install(ctx context.Context, opts ...RunOption) (*Plan, error) 
 	return r.executeVerified(ctx, r.planInstall)
 }
 
-// Adopt takes over a database whose schema matches schema/ (docs/spec/CLI.md,
-// "adopt"): preconditions, existence of every schema object, then the migrations are
-// recorded. Schema objects are not touched.
+// Adopt takes over a database whose schema is the baseline in schema/
+// (docs/spec/CLI.md, "adopt"): preconditions, every schema object exists and matches
+// schema.lock, then each module is recorded adopted. Schema objects are not touched and
+// no migration runs or is recorded.
 func (e *Engine) Adopt(ctx context.Context, opts ...RunOption) (*Plan, error) {
 	r, err := e.begin(ctx, opts, validated)
 	if err != nil {
@@ -123,7 +123,7 @@ func (r *run) apply(ctx context.Context, p *Plan) error {
 		case ActionMigrate:
 			err = r.migrate(ctx, rn, mp)
 		case ActionAdopt:
-			err = r.adopt(ctx, rn, mp)
+			err = r.recordModule(ctx, mp.Name, state.Adopt)
 		}
 		if err != nil {
 			return err
@@ -382,23 +382,6 @@ func (m *MigrationPlan) toRun(module string) runner.Migration {
 // adopt records the migrations of an adopted module that are done, executes the
 // others, then records version 0. A module with executed migrations is first compared
 // with schema.lock (planAdopt): on a difference it stays not installed, and the next
-// run compares it again.
-func (r *run) adopt(ctx context.Context, rn *runner.Runner, mp *ModulePlan) error {
-	if err := r.recordMigrations(ctx, mp.only(StepRecord), state.Adopt); err != nil {
-		return err
-	}
-	if err := r.migrate(ctx, rn, mp.only(StepExecute)); err != nil {
-		return err
-	}
-	if mp.checkAfter {
-		if err := r.adoptable(ctx, []string{mp.Name}); err != nil {
-			return err
-		}
-	}
-
-	return r.recordModule(ctx, mp.Name, state.Adopt)
-}
-
 // recordModule writes the event of a module as a whole: version 0
 // (docs/spec/STATE_TABLES.md).
 func (r *run) recordModule(ctx context.Context, module string, action state.Action) error {
@@ -411,7 +394,7 @@ func (r *run) recordMigrations(ctx context.Context, mp *ModulePlan, action state
 	for _, m := range mp.Migrations {
 		events = append(events, state.Event{
 			Module: mp.Name, Version: m.Version, Action: action, File: path.Base(m.Path), Checksum: m.checksum,
-			Content: m.Source, Alias: strings.Join(m.Aliases, " "),
+			Content: m.Source,
 		})
 	}
 	if err := r.st.Record(ctx, events...); err != nil {

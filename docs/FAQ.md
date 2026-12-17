@@ -67,13 +67,15 @@ when its preflight finds the environment unfit (grants, macros, topology). See
 
 ## Can I take over a database that already exists?
 
-Yes. `schema dump` writes the modules from the live database, `check consistency` proves
-that a fresh install reproduces it, and `adopt` records each environment as managed
-without running anything. See [Moving to ModHouse](guides/MIGRATING.md).
+Yes. `schema dump` writes the modules from the live database, `schema install` and
+`diff` prove that a fresh install reproduces its catalog, and `adopt` records each
+environment at baseline version 0 without replaying migrations. See [Moving to ModHouse](guides/MIGRATING.md).
 
 ## I use Goose. What happens to my migrations?
 
-You can reuse compatible [Goose SQL migration files](guides/FROM_GOOSE.md#the-file-format).
+You can [keep Goose as your migrator](guides/EXTERNAL_MIGRATOR.md) and use ModHouse
+only as your schema manager and validator. If you choose to switch, you can reuse
+compatible [Goose SQL migration files](guides/FROM_GOOSE.md#the-file-format).
 Follow [Moving to ModHouse](guides/MIGRATING.md#from-another-migration-tool) to switch an
 existing database.
 

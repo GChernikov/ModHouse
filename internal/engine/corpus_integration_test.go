@@ -8,7 +8,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -335,7 +334,10 @@ func runCorpus(t *testing.T, env chtest.Env, s corpusSchema) {
 	if s.module != "" {
 		migrations["c/module.yaml"] = file(s.module)
 	}
-	dumped, err := install(t, a, migrations).Dump(ctx, "c")
+	// The journal of modhouse does not have the migrations: the dump is of the module
+	// without them (boundary 0); its variables become what the migrations wrote.
+	bare := fstest.MapFS{"c/module.yaml": file(s.module)}
+	dumped, err := install(t, a, bare).Dump(ctx, "c")
 	if err != nil {
 		t.Fatalf("dump: %v", err)
 	}
@@ -549,20 +551,6 @@ func (s corpusSchema) cut(t *testing.T, n int, version string) int {
 }
 
 // explain lists the violations of a ValidationError.
-func explain(err error) string {
-	var ve *engine.ValidationError
-	if !errors.As(err, &ve) {
-		return err.Error()
-	}
-	var b strings.Builder
-	b.WriteString(err.Error())
-	for _, v := range ve.Violations {
-		fmt.Fprintf(&b, "\n  %+v", v)
-	}
-
-	return b.String()
-}
-
 func sortedPaths(fsys fstest.MapFS) []string { return slices.Sorted(maps.Keys(fsys)) }
 
 // corpus is the list of docs/research/CORPUS.md.

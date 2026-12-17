@@ -57,6 +57,20 @@ func TestNormalise(t *testing.T) {
 				"WHERE database = \\'<db>\\' AND table = \\'t\\''))",
 		},
 		{"CREATE TABLE xprobe.t1 (a String) ENGINE = Memory", "probe", "CREATE TABLE xprobe.t1 (a String) ENGINE = Memory"},
+		// Names of another server, and data equal to the name of the database, are kept.
+		{
+			"SOURCE(CLICKHOUSE(HOST 'h' DB 'x' QUERY 'SELECT id FROM x.t1 WHERE database = \\'x\\''))", "x",
+			"SOURCE(CLICKHOUSE(HOST 'h' DB 'x' QUERY 'SELECT id FROM x.t1 WHERE database = \\'x\\''))",
+		},
+		{
+			"SOURCE(MYSQL(DB 'x' TABLE 't1'))", "x", "SOURCE(MYSQL(DB 'x' TABLE 't1'))",
+		},
+		{
+			"CREATE VIEW x.v AS SELECT 'x' AS a, 'x.t1' AS b, dictGet('x.d', 'v', 1) AS c " +
+				"FROM remote('h', 'x', 't1'), remote('h', x.t1), x.t1", "x",
+			"CREATE VIEW v AS SELECT 'x' AS a, 'x.t1' AS b, dictGet('d', 'v', 1) AS c " +
+				"FROM remote('h', 'x', 't1'), remote('h', x.t1), t1",
+		},
 		// A database named like a column: only names of objects lose the qualification.
 		{
 			"CREATE VIEW events.v\n(\n    `events.name` Array(String)\n)\nAS SELECT\n    events.name,\n" +
@@ -81,7 +95,7 @@ func TestNormalise(t *testing.T) {
 		// Engine arguments that are not path and replica stay.
 		{
 			"SELECT k FROM cluster('c', 'x', 't') JOIN remote('h', 'y', 't') USING k", "x",
-			"SELECT k FROM cluster('c', '<db>', 't') JOIN remote('h', 'y', 't') USING k",
+			"SELECT k FROM cluster('c', 'x', 't') JOIN remote('h', 'y', 't') USING k",
 		},
 		{"ENGINE = ReplicatedMergeTree", "x", "ENGINE = ReplicatedMergeTree"},
 		{
@@ -212,17 +226,42 @@ func TestTransform(t *testing.T) {
 			"QUERY 'SELECT id, v FROM probe.t1'))\nLIFETIME(MIN 0 MAX 300)\nLAYOUT(HASHED());\n"},
 		{
 			"dict with database var", "CREATE DICTIONARY probe.d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB 'probe' " +
-				"QUERY '\\n  SELECT id FROM `probe`.t1 JOIN probe.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'probe\\'\\n'))",
+				"QUERY '\\n  SELECT id FROM `probe`.t1 JOIN probe.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'probe\\' " +
+				"AND database = \\'probe\\' AND x = \\'probe.t1\\' AND dictGet(\\'probe.d\\', \\'v\\', 1)\\n'))",
 			TransformOptions{DB: "probe", Name: "d", Objects: objects, DatabaseVar: "CH_DB"},
+			// a literal is data (database = 'probe' too: the query is not of system), but
+			// the name dictGet takes
 			"CREATE DICTIONARY IF NOT EXISTS d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(DB '${CH_DB}' " +
-				"QUERY '\n  SELECT id FROM `${CH_DB}`.t1 JOIN ${CH_DB}.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'${CH_DB}\\'\n'));\n",
+				"QUERY '\n  SELECT id FROM `${CH_DB}`.t1 JOIN ${CH_DB}.t2 USING id WHERE s = \\'a\\\\nb\\' AND d = \\'probe\\' " +
+				"AND database = \\'probe\\' AND x = \\'probe.t1\\' AND dictGet(\\'${CH_DB}.d\\', \\'v\\', 1)\n'));\n",
+		},
+		{
+			// another host: its DB and QUERY name databases there, even under the same name
+			"dict of another host", "CREATE DICTIONARY probe.d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'h' DB 'probe' " +
+				"QUERY 'SELECT id FROM probe.t1 WHERE database = \\'probe\\''))",
+			TransformOptions{DB: "probe", Name: "d", Objects: objects, DatabaseVar: "CH_DB"},
+			"CREATE DICTIONARY IF NOT EXISTS d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'h' DB 'probe' " +
+				"QUERY 'SELECT id FROM probe.t1 WHERE database = \\'probe\\''));\n",
+		},
+		{
+			"the engine Dictionary", "CREATE TABLE probe.t (`id` UInt64) ENGINE = Dictionary('probe.d')",
+			TransformOptions{DB: "probe", Name: "t", Objects: objects, DatabaseVar: "CH_DB"},
+			"CREATE TABLE IF NOT EXISTS t (`id` UInt64) ENGINE = Dictionary('${CH_DB}.d');\n",
+		},
+		{
+			// remote() reads another server; a literal 'db.name' outside dictGet is data
+			"remote and data", "CREATE VIEW probe.v AS SELECT 'probe' AS a, 'probe.t1' AS b, dictGet('probe.d', 'v', 1) AS c " +
+				"FROM remote('h', 'probe', 't1') AS r, remote('h', probe.t1) AS s, probe.t1",
+			TransformOptions{DB: "probe", Name: "v", Objects: objects, DatabaseVar: "CH_DB"},
+			"CREATE OR REPLACE VIEW v AS SELECT 'probe' AS a, 'probe.t1' AS b, dictGet('${CH_DB}.d', 'v', 1) AS c " +
+				"FROM remote('h', 'probe', 't1') AS r, remote('h', probe.t1) AS s, t1;\n",
 		},
 		{
 			"parameterised view calls keep the database", "CREATE MATERIALIZED VIEW probe.r\nREFRESH EVERY 1 HOUR TO probe.t\n" +
 				"(\n    `k` UInt64\n)\nAS SELECT k\nFROM probe.pv(n = 1) AS a, `probe`.`pv`(n = 2) AS b, `probe.pv`(n = 3) AS c, probe.t",
 			TransformOptions{DB: "probe", Objects: objects, Name: "r", DatabaseVar: "CH_DB"},
 			"CREATE MATERIALIZED VIEW IF NOT EXISTS r\nREFRESH EVERY 1 HOUR TO t\n(\n    `k` UInt64\n)\nAS SELECT k\n" +
-				"FROM ${CH_DB}.pv(n = 1) AS a, ${CH_DB}.`pv`(n = 2) AS b, `${CH_DB}.pv`(n = 3) AS c, t;\n",
+				"FROM ${CH_DB}.pv(n = 1) AS a, `${CH_DB}`.`pv`(n = 2) AS b, `${CH_DB}.pv`(n = 3) AS c, t;\n",
 		},
 		{
 			// A literal equal to the database is the database only where a database goes.
@@ -261,7 +300,7 @@ func TestTransform(t *testing.T) {
 		t.Fatalf("hidden password: %q", got)
 	}
 	in := "CREATE VIEW probe.v AS SELECT probe.x, probe.t1 FROM probe.t1 AS probe JOIN probe.t2 USING id"
-	want := "CREATE OR REPLACE VIEW v AS SELECT probe.x, t1 FROM t1 AS probe JOIN t2 USING id;\n"
+	want := "CREATE OR REPLACE VIEW v AS SELECT probe.x, probe.t1 FROM t1 AS probe JOIN t2 USING id;\n"
 	if got := Transform(in, TransformOptions{DB: "probe", Name: "v", Objects: objects}); got != want {
 		t.Fatalf("alias:\n got %q\nwant %q", got, want)
 	}
@@ -718,11 +757,74 @@ func TestBind(t *testing.T) {
 // and an address as a variable with its value; a cluster, a storage policy and a named
 // collection are dependencies; a value with a placeholder (the database variable)
 // stays; an engine or a source it does not know is to check by hand.
+// TestOwnNames: the names Normalise and Transform leave alone, read as the database: in
+// canonical DDL and in a schema file.
+func TestOwnNames(t *testing.T) {
+	objects := map[string]bool{"t": true, "d": true}
+	for _, c := range []struct{ ddl, canonical, file string }{
+		{
+			"SOURCE(CLICKHOUSE(HOST 'h' DB 'x' TABLE 't'))", "SOURCE(CLICKHOUSE(HOST 'h' DB '<db>' TABLE 't'))",
+			"SOURCE(CLICKHOUSE(HOST 'h' DB '${V}' TABLE 't'))",
+		},
+		{
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT id, x.gone FROM x.t WHERE a = \\'x\\' AND b = \\'x.d\\''))",
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT id, x.gone FROM t WHERE a = \\'<db>\\' AND b = \\'d\\''))",
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT id, x.gone FROM ${V}.t WHERE a = \\'${V}\\' AND b = \\'${V}.d\\''))",
+		},
+		{
+			"SELECT 'x' AS a FROM remote('h', 'x', 't')", "SELECT 'x' AS a FROM remote('h', '<db>', 't')",
+			"SELECT 'x' AS a FROM remote('h', '${V}', 't')",
+		},
+		{"SELECT 1 FROM remote('h', x.t)", "SELECT 1 FROM remote('h', t)", "SELECT 1 FROM remote('h', `${V}`.t)"},
+		{"SOURCE(CLICKHOUSE(HOST 'h' DB 'y' TABLE 't'))", "", ""},
+	} {
+		if c.canonical == "" {
+			c.canonical, c.file = c.ddl, c.ddl
+		}
+		if got := ownNames(c.ddl, ownDatabase{db: "x", objects: objects, values: true}); got != c.canonical {
+			t.Errorf("canonical:\n got %s\nwant %s", got, c.canonical)
+		}
+		if got := ownNames(c.ddl, ownDatabase{db: "x", objects: objects, keep: "${V}", values: true}); got != c.file {
+			t.Errorf("file:\n got %s\nwant %s", got, c.file)
+		}
+	}
+}
+
+// TestOwnNamesKeepsValues: without values only what names the database by its place is
+// it; a literal of a query, also 'x.t' of an object, is data.
+func TestOwnNamesKeepsValues(t *testing.T) {
+	for _, c := range []struct{ ddl, want string }{
+		{"SOURCE(CLICKHOUSE(HOST 'h' DB 'x' TABLE 't'))", "SOURCE(CLICKHOUSE(HOST 'h' DB '<db>' TABLE 't'))"},
+		{"SELECT 'x' AS a FROM remote('h', 'x', 't')", "SELECT 'x' AS a FROM remote('h', '<db>', 't')"},
+		{
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT \\'x\\', \\'x.t\\' FROM x.t WHERE a = \\'x\\''))",
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT \\'x\\', \\'x.t\\' FROM t WHERE a = \\'x\\''))",
+		},
+		{
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT dictGet(\\'x.d\\', \\'a\\', 1) FROM remote(\\'h\\', \\'x\\', \\'t\\')'))",
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT dictGet(\\'d\\', \\'a\\', 1) FROM remote(\\'h\\', \\'<db>\\', \\'t\\')'))",
+		},
+		{
+			"INVALIDATE_QUERY 'SELECT max(modification_time) FROM system.parts WHERE database = \\'x\\''",
+			"SELECT", // filled below
+		},
+		{"INVALIDATE_QUERY 'SELECT max(v) FROM x.t WHERE tenant = \\'x\\''", "INVALIDATE_QUERY 'SELECT max(v) FROM t WHERE tenant = \\'x\\''"},
+	} {
+		if c.want == "SELECT" {
+			c.want = strings.Replace(c.ddl, "\\'x\\'", "\\'<db>\\'", 1)
+		}
+		got := ownNames(c.ddl, ownDatabase{db: "x", objects: map[string]bool{"t": true, "d": true}})
+		if got != c.want {
+			t.Errorf("got  %s\nwant %s", got, c.want)
+		}
+	}
+}
+
 func TestPortableOf(t *testing.T) {
 	places := func(p Portable) []string {
 		var out []string
 		for _, pl := range p.Places {
-			out = append(out, fmt.Sprintf("%s=%s/%s/%v", pl.Address, pl.Role, pl.Value, pl.Required))
+			out = append(out, fmt.Sprintf("%s=%s/%v/%v", pl.Address, pl.Value, pl.Required, pl.Quoted))
 		}
 		for _, d := range p.Dependencies {
 			out = append(out, d.Kind+":"+d.Name)
@@ -741,14 +843,31 @@ func TestPortableOf(t *testing.T) {
 			"Kafka", "CREATE TABLE k (`s` String) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', " +
 				"kafka_topic_list = 't', kafka_sasl_password = '[HIDDEN]'",
 			[]string{
-				"setting.kafka_broker_list=KAFKA_BROKER_LIST/kafka:9092/false",
-				"setting.kafka_sasl_password=KAFKA_SASL_PASSWORD//true",
+				"setting.kafka_broker_list=kafka:9092/false/true",
+				"setting.kafka_topic_list=t/false/true",
+				"setting.kafka_sasl_password=/true/true",
 			},
 		},
 		{
-			"", "CREATE DICTIONARY d (`id` UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'ch' USER 'u' " +
+			"NATS", "CREATE TABLE n (`s` String) ENGINE = NATS SETTINGS nats_url = 'nats://u:p@h:4222', " +
+				"nats_password = 'p', nats_token = 't', nats_format = 'JSONEachRow'",
+			[]string{"setting.nats_url=/true/true", "setting.nats_password=/true/true", "setting.nats_token=/true/true"},
+		},
+		{
+			"RabbitMQ", "CREATE TABLE r (`s` String) ENGINE = RabbitMQ SETTINGS rabbitmq_host_port = 'h:5672', " +
+				"rabbitmq_address = 'amqp://u:p@h/', rabbitmq_password = 'p'",
+			[]string{
+				"setting.rabbitmq_host_port=h:5672/false/true", "setting.rabbitmq_address=/true/true",
+				"setting.rabbitmq_password=/true/true",
+			},
+		},
+		{
+			"", "CREATE DICTIONARY d (`id` UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST 'ch' PORT 9000 USER 'u' " +
 				"PASSWORD '[HIDDEN]' DB '${CH_DB}' TABLE 't')) LIFETIME(MIN 0 MAX 300) LAYOUT(FLAT())",
-			[]string{"source.host=SOURCE_HOST/ch/false", "source.password=SOURCE_PASSWORD//true"},
+			[]string{
+				"source.host=ch/false/true", "source.port=9000/false/false", "source.user=u/false/true",
+				"source.password=/true/true",
+			},
 		},
 		{
 			"Distributed", "CREATE TABLE d (`id` UInt64) ENGINE = Distributed('prod', '${CH_DB}', 't', rand())",
@@ -759,7 +878,7 @@ func TestPortableOf(t *testing.T) {
 		{"S3", "CREATE TABLE s (`id` UInt64) ENGINE = S3(s3_conf, format = 'CSV')", []string{"named_collection:s3_conf"}},
 		{
 			"URL", "CREATE TABLE u (`id` UInt64) ENGINE = URL('http://u:[HIDDEN]@h/x', 'CSV')",
-			[]string{"engine.0=URL//true"},
+			[]string{"engine.0=/true/true"},
 		},
 		{
 			"MongoDB", "CREATE TABLE m (`id` UInt64) ENGINE = MongoDB('h:27017', 'db', 'c', 'u', 'p')",
@@ -767,7 +886,7 @@ func TestPortableOf(t *testing.T) {
 		},
 		{
 			"", "CREATE DICTIONARY r (`id` UInt64) PRIMARY KEY id SOURCE(REDIS(HOST 'h')) LIFETIME(0) LAYOUT(FLAT())",
-			[]string{"source.host=SOURCE_HOST/h/false", "unclassified"},
+			[]string{"source.host=h/false/true", "unclassified"},
 		},
 		{"ReplacingMergeTree", "CREATE TABLE r (`id` UInt64, `v` UInt8) ENGINE = ReplacingMergeTree(v) ORDER BY id", nil},
 	} {
@@ -775,9 +894,31 @@ func TestPortableOf(t *testing.T) {
 			t.Errorf("%s:\n got %q\nwant %q", c.ddl, got, c.want)
 		}
 	}
+	// A known credential is required and has no value, whether the server hides it or a
+	// server shows it in clear (a synthetic open value).
+	// The secret of S3 is not by its position (S3(url, format, compression) has no
+	// credentials): '[HIDDEN]' tells it.
+	for _, value := range []string{"[HIDDEN]", "s3cr3t-open"} {
+		for engine, ddl := range map[string]string{
+			"Kafka":      "CREATE TABLE k (`s` String) ENGINE = Kafka SETTINGS kafka_sasl_password = '" + value + "'",
+			"":           "CREATE DICTIONARY d (`id` UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(PASSWORD '" + value + "'))",
+			"MySQL":      "CREATE TABLE m (`id` UInt64) ENGINE = MySQL('h:3306', 'db', 't', 'u', '" + value + "')",
+			"PostgreSQL": "CREATE TABLE p (`id` UInt64) ENGINE = PostgreSQL('h:5432', 'db', 't', 'u', '" + value + "')",
+		} {
+			var secret []PortablePlace
+			for _, pl := range PortableOf("o", engine, ddl, "CH_DB").Places {
+				if pl.Required {
+					secret = append(secret, pl)
+				}
+			}
+			if len(secret) == 0 || secret[len(secret)-1].Value != "" || strings.Contains(fmt.Sprint(secret), value) {
+				t.Errorf("%s: the credential %+v", ddl, secret)
+			}
+		}
+	}
 	// A ${ the server shows is not a placeholder: a URL is required, an address its value.
 	got := places(PortableOf("o", "URL", "CREATE TABLE u (`id` UInt64) ENGINE = URL('http://h/x?t=${T}', 'CSV')", "CH_DB"))
-	if !slices.Equal(got, []string{"engine.0=URL//true"}) {
+	if !slices.Equal(got, []string{"engine.0=/true/true"}) {
 		t.Errorf("a literal ${ in a URL: %q", got)
 	}
 }
@@ -854,5 +995,152 @@ func TestGraphCatalog(t *testing.T) {
 	if k.DB != "scratch" || !maps.Equal(k.Objects, map[string]bool{"a": true, "z": true}) ||
 		!maps.Equal(k.Parameterized, map[string]bool{"z": true}) {
 		t.Fatalf("canonicalizer: %+v", k)
+	}
+}
+
+// TestDatabaseLiteral (docs/spec/TESTS_FORMAT.md, canonical DDL): database = 'db' names
+// the database only in a query that reads one table of system; elsewhere the column may
+// be data, so two databases with different values of it are not made equal, and the
+// dump keeps the value.
+func TestDatabaseLiteral(t *testing.T) {
+	src := func(where string) string {
+		return "SOURCE(CLICKHOUSE(QUERY 'SELECT id FROM " + where + "'))"
+	}
+	for query, named := range map[string]bool{
+		"system.parts WHERE database = \\'a\\'":                                              true,
+		"system.parts AS p WHERE database = \\'a\\' AND table = \\'t\\'":                     true,
+		"orders WHERE database = \\'a\\'":                                                    false,
+		"system.parts WHERE p.database = \\'a\\'":                                            false,
+		"system.parts, orders WHERE database = \\'a\\'":                                      false,
+		"system.parts AS p, orders WHERE database = \\'a\\'":                                 false,
+		"system.parts p, orders WHERE database = \\'a\\'":                                    false,
+		"system.parts JOIN orders USING id WHERE database = \\'a\\'":                         false,
+		"(SELECT id, database FROM system.parts) WHERE database = \\'a\\'":                   false,
+		"system.parts WHERE database IN (SELECT database FROM orders) OR database = \\'a\\'": false,
+	} {
+		na, _ := Normalise(src(query), "a", nil)
+		nb, _ := Normalise(src(strings.ReplaceAll(query, "\\'a\\'", "\\'b\\'")), "b", nil)
+		if (na == nb) != named {
+			t.Errorf("%s: a and b equal %v, want %v (%s | %s)", query, na == nb, named, na, nb)
+		}
+		got := Transform("CREATE DICTIONARY a.d (id UInt64) PRIMARY KEY id "+src(query),
+			TransformOptions{DB: "a", Name: "d", DatabaseVar: "CH_DB"})
+		if strings.Contains(got, "${CH_DB}") != named {
+			t.Errorf("%s: dumped %s", query, got)
+		}
+	}
+	// A CTE or an alias named like the database qualifies its own columns: kept.
+	objects := map[string]bool{"orders": true}
+	for _, q := range []string{
+		"CREATE VIEW a.v AS WITH a AS (SELECT 1 AS id) SELECT a.id FROM a",
+		"CREATE VIEW a.v AS SELECT a.id FROM orders AS a",
+	} {
+		if got := Transform(q, TransformOptions{DB: "a", Name: "v", Objects: objects}); !strings.Contains(got, "a.id") {
+			t.Errorf("%s: %s", q, got)
+		}
+	}
+}
+
+// TestPortableQueryBoundaries: equal spelling is not proof of a local database
+// reference. Dump and canonicalisation must agree about the supported positions.
+func TestPortableQueryBoundaries(t *testing.T) {
+	objects := map[string]bool{"d": true, "accounts": true, "orders": true}
+	const prefix = "CREATE DICTIONARY a.d (id UInt64, value UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE("
+	opts := TransformOptions{DB: "a", Name: "d", DatabaseVar: "CH_DB", Objects: objects}
+	for _, tc := range []struct {
+		name, fields, dumped, canonical, warning string
+	}{
+		{
+			"alias", "QUERY 'SELECT a.orders AS value FROM a.accounts AS a'",
+			"SELECT a.orders AS value FROM ${CH_DB}.accounts AS a",
+			"SELECT a.orders AS value FROM accounts AS a", "still has the name",
+		},
+		{
+			// an alias without AS, of a table or of a subquery
+			"implicit alias", "QUERY 'SELECT a.orders AS value FROM a.accounts a'",
+			"SELECT a.orders AS value FROM ${CH_DB}.accounts a",
+			"SELECT a.orders AS value FROM accounts a", "still has the name",
+		},
+		{
+			"subquery alias", "QUERY 'SELECT a.orders AS value FROM (SELECT orders FROM a.accounts) a'",
+			"SELECT a.orders AS value FROM (SELECT orders FROM ${CH_DB}.accounts) a",
+			"SELECT a.orders AS value FROM (SELECT orders FROM accounts) a", "still has the name",
+		},
+		{
+			"cte", "QUERY 'WITH a AS (SELECT 1 AS orders) SELECT a.orders FROM a'",
+			"SELECT a.orders FROM a", "SELECT a.orders FROM a", "still has the name",
+		},
+		{
+			"remote qualified", "QUERY 'SELECT id FROM remote(\\'host\\', a.orders)'",
+			"remote(\\'host\\', a.orders)", "remote(\\'host\\', a.orders)", "another server",
+		},
+		{
+			"remote string", "QUERY 'SELECT id FROM remoteSecure(\\'host\\', \\'a\\', \\'orders\\')'",
+			"remoteSecure(\\'host\\', \\'a\\', \\'orders\\')", "remoteSecure(\\'host\\', \\'a\\', \\'orders\\')", "another server",
+		},
+		{
+			"collection", "NAME source_connection DB 'a' QUERY 'SELECT id FROM a.orders'",
+			"DB 'a' QUERY 'SELECT id FROM a.orders'", "DB 'a' QUERY 'SELECT id FROM a.orders'", "another server",
+		},
+		{
+			"local", "DB 'a' QUERY 'SELECT id FROM a.orders'",
+			"DB '${CH_DB}' QUERY 'SELECT id FROM ${CH_DB}.orders'", "DB '<db>' QUERY 'SELECT id FROM orders'", "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := prefix + tc.fields + ")) LIFETIME(0) LAYOUT(FLAT())"
+			got := Transform(raw, opts)
+			if !strings.Contains(got, tc.dumped) {
+				t.Fatalf("dump %s, want %s", got, tc.dumped)
+			}
+			canonical, _ := Normalise(raw, "a", objects)
+			if !strings.Contains(canonical, tc.canonical) {
+				t.Fatalf("canonical %s, want %s", canonical, tc.canonical)
+			}
+			if warning := CheckByHand(got, "a"); tc.warning == "" && warning != "" || !strings.Contains(warning, tc.warning) {
+				t.Errorf("diagnostic %q, want %q", warning, tc.warning)
+			}
+			if tc.name == "collection" {
+				portable := PortableOf("d", "Dictionary", got, "CH_DB")
+				if !slices.ContainsFunc(portable.Dependencies, func(d Dependency) bool {
+					return d.Kind == "named_collection" && d.Name == "source_connection"
+				}) {
+					t.Errorf("missing named collection dependency: %+v", portable)
+				}
+			}
+		})
+	}
+	raw := "CREATE VIEW a.v AS SELECT a.orders FROM a.accounts AS a"
+	opts.Name = "v"
+	if got := Transform(raw, opts); !strings.Contains(got, "VIEW v AS SELECT a.orders FROM accounts AS a") {
+		t.Errorf("view with alias: %s", got)
+	}
+	// Same function and query shape, different remote database: not equivalent.
+	a, _ := Normalise(prefix+"QUERY 'SELECT id FROM remote(\\'host\\', a.orders)'))", "a", objects)
+	b, _ := Normalise(strings.ReplaceAll(prefix+"QUERY 'SELECT id FROM remote(\\'host\\', a.orders)'))", "a.", "b."), "b", objects)
+	if a == b {
+		t.Error("canonical DDL hid the remote destination")
+	}
+}
+
+func TestSystemQueryAlias(t *testing.T) {
+	for _, query := range []string{
+		"SELECT dummy AS id, 'a' AS database FROM system.one WHERE database = 'a'",
+		"SELECT 1 AS id, 'a' AS database FROM system.parts WHERE database = 'a'",
+		"SELECT 1 AS id, 'a' database FROM system.parts WHERE database = 'a'",
+		"SELECT id FROM system.one WHERE database = 'a'",
+		"SELECT id FROM system.parts WHERE 1 GROUP BY database = 'a'",
+	} {
+		raw := "CREATE DICTIONARY a.d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(QUERY '" +
+			strings.ReplaceAll(query, "'", "\\'") + "'))"
+		got := Transform(raw, TransformOptions{DB: "a", Name: "d", DatabaseVar: "CH_DB"})
+		if strings.Contains(got, "${CH_DB}") || !strings.Contains(CheckByHand(got, "a"), "still has the name") {
+			t.Errorf("ambiguous query: %s", got)
+		}
+		a, _ := Normalise(raw, "a", map[string]bool{"d": true})
+		b, _ := Normalise(strings.ReplaceAll(strings.ReplaceAll(raw, "a.d", "b.d"), "\\'a\\'", "\\'b\\'"), "b", map[string]bool{"d": true})
+		if a == b {
+			t.Errorf("canonical DDL hid the literal in %s", query)
+		}
 	}
 }

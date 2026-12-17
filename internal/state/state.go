@@ -370,7 +370,6 @@ var versionColumns = []column{
 	{"duration_ms", "UInt64"},
 	{"applied_by", "String"},
 	{"tool_version", "String"},
-	{"alias", "Nullable(String)"},
 	{"run_id", "String"},
 }
 

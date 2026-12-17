@@ -49,6 +49,9 @@ type Canonicalizer struct {
 	// Parameterized are the parameterised views of the database: Canonical hides the
 	// values of the arguments of their calls, as 26.11+ shows them (HideViewArgs).
 	Parameterized map[string]bool
+	// Scratch: DB is a database modhouse created under a random name. No name equal to it
+	// is there by chance, so Canonical reads each as this database (ownNames).
+	Scratch bool
 }
 
 // NewCanonicalizer reads the current database of c and its objects. The DDL is
@@ -103,7 +106,21 @@ func (k *Canonicalizer) Canonical(ctx context.Context, ddl string) (string, erro
 		}
 	}
 
+	if k.Scratch {
+		n = k.own(n, true)
+	}
+
 	return HideViewArgs(n, k.DB, k.Parameterized), nil
+}
+
+// own is the canonical DDL text with the names of the database that may be another
+// server's read as it; with values, also every value equal to it (ownNames).
+func (k *Canonicalizer) own(text string, values bool) string {
+	if k.DB == "" {
+		return text
+	}
+
+	return ownNames(text, ownDatabase{db: k.DB, objects: k.Objects, values: values})
 }
 
 // LineDiff is LineDiff of two DDLs of this database formatted for a person (Format),
@@ -128,7 +145,45 @@ func (k *Canonicalizer) LineDiff(ctx context.Context, a, b string) string {
 // '[HIDDEN]' — a secret one server shows and another does not (a Kafka SASL password,
 // credentials in a URL, s3 keys, a setting value: which ones depends on the release) —
 // matches a literal that is equal to it with each [HIDDEN] as any text (unhide).
+//
+// Names that may belong to another server (the source of a dictionary with a HOST,
+// remote()) and the values of a query are canonical as written. Two DDLs are the same
+// also when what differs is '<db>' in one, as the schema.lock of a scratch database has it
+// (Scratch), and the name of the database in the other.
 func (k *Canonicalizer) Same(ctx context.Context, a, b string) (bool, error) {
+	same, err := k.same(ctx, a, b)
+	if same || err != nil {
+		return same, err
+	}
+
+	return k.sameOwn(ctx, a, b, k.own(a, true), k.own(b, true))
+}
+
+// SameIn is Same of a, an object of the database of k, and b, one of the database of
+// other, for a person who compares them. The second result says that they are the same only
+// if each names its own database where the name may belong to another server, which the DDL
+// cannot tell. A value of a query is data, also one equal to the name of the database: two
+// different values are a difference.
+func (k *Canonicalizer) SameIn(ctx context.Context, a string, other *Canonicalizer, b string,
+) (bool, bool, error) {
+	if same, err := k.same(ctx, a, b); same || err != nil {
+		return same, false, err
+	}
+	same, err := k.sameOwn(ctx, a, b, k.own(a, false), other.own(b, false))
+
+	return same, same, err
+}
+
+// sameOwn is same of ownA and ownB, the DDLs a and b that differ after own.
+func (k *Canonicalizer) sameOwn(ctx context.Context, a, b, ownA, ownB string) (bool, error) {
+	if ownA == a && ownB == b {
+		return false, nil
+	}
+
+	return k.same(ctx, ownA, ownB)
+}
+
+func (k *Canonicalizer) same(ctx context.Context, a, b string) (bool, error) {
 	if a == b {
 		return true, nil
 	}
@@ -284,7 +339,7 @@ const (
 //
 // The bool reports a name written in backquotes, which formatQuery may print unquoted.
 func Normalise(ddl, db string, objects map[string]bool) (string, bool) {
-	quoted := false
+	quoted, local := false, localSource(ddl)
 	toks := sqlfile.LexCode(ddl)
 	edits := implicitIndexes(toks)
 	for i := 0; i < len(toks); i++ {
@@ -297,9 +352,11 @@ func Normalise(ddl, db string, objects map[string]bool) (string, bool) {
 			edits = append(edits, edit{t.Off, t.End, sqlfile.QuoteName(strings.TrimPrefix(t.Value, db+"."))})
 			quoted = true
 		case quotedString:
-			if s := normaliseString(toks, i, db, objects); s != t.Text {
+			if s := normaliseString(toks, i, db, objects, local); s != t.Text {
 				edits = append(edits, edit{t.Off, t.End, s})
 			}
+		case remoteCall:
+			i = sqlfile.ClosingParen(toks, i+1)
 		case definerClause:
 			e, n := definer(toks, i)
 			edits = append(edits, e)
@@ -330,6 +387,7 @@ const (
 	definerClause              // DEFINER = user SQL SECURITY DEFINER (definer)
 	replicatedEngine           // Replicated*MergeTree(
 	dbArgEngine                // an engine or table function with a database argument (dbArgEngines)
+	remoteCall                 // remote(…), cluster(…): names of another server, left as they are
 )
 
 // constructAt recognizes the construct at toks[i] of DDL read from database db with
@@ -353,6 +411,8 @@ func constructAt(toks []sqlfile.Token, i int, db string, objects map[string]bool
 		return replicatedEngine
 	case call && isDBArgEngine(t.Text):
 		return dbArgEngine
+	case sqlfile.RemoteCall(toks, i):
+		return remoteCall
 	}
 
 	return plain
@@ -419,7 +479,7 @@ func implicitIndexes(toks []sqlfile.Token) []edit {
 // function is evaluated at CREATE).
 var dbArgEngines = map[string]int{
 	"Distributed": 1, "Buffer": 0, "Merge": 0,
-	"merge": 0, "remote": 1, "remoteSecure": 1, "cluster": 1, "clusterAllReplicas": 1,
+	"merge": 0,
 }
 
 func isDBArgEngine(name string) bool {
@@ -431,6 +491,16 @@ func isDBArgEngine(name string) bool {
 // engineArg returns the index of the token of argument n of the call whose arguments
 // start at toks[i] when that argument is a single token, -1 otherwise.
 func engineArg(toks []sqlfile.Token, i, n int) int {
+	start, end := argRange(toks, i, n)
+	if start >= 0 && end == start+1 {
+		return start
+	}
+
+	return -1
+}
+
+// argRange returns the half-open token range of the argument, or -1, -1.
+func argRange(toks []sqlfile.Token, i, n int) (int, int) {
 	depth, arg, start := 0, 0, i
 	for j := i; j < len(toks); j++ {
 		switch {
@@ -438,14 +508,10 @@ func engineArg(toks []sqlfile.Token, i, n int) int {
 			depth++
 		case toks[j].Is(")") && depth == 0, toks[j].Is(",") && depth == 0:
 			if arg == n {
-				if j == start+1 {
-					return start
-				}
-
-				return -1
+				return start, j
 			}
 			if toks[j].Is(")") {
-				return -1
+				return -1, -1
 			}
 			arg++
 			start = j + 1
@@ -454,7 +520,7 @@ func engineArg(toks []sqlfile.Token, i, n int) int {
 		}
 	}
 
-	return -1
+	return -1, -1
 }
 
 var replicatedEngineRe = regexp.MustCompile(`^Replicated\w*MergeTree$`)
@@ -488,7 +554,142 @@ func qualifier(toks []sqlfile.Token, i int, db string, objects map[string]bool) 
 	t, dot, name := toks[i], toks[i+1], toks[i+2]
 
 	return t.IsName() && t.Value == db && dot.Is(".") && dot.Off == t.End && name.Off == dot.End &&
-		name.IsName() && objects[name.Value]
+		name.IsName() && objects[name.Value] && !shadowedQualifier(toks, i, db)
+}
+
+// shadowedQualifier keeps ambiguous expressions when an explicit alias or CTE
+// shadows the database name. This is deliberately not a SQL name resolver:
+// clear object/relation positions (tablePosition) still qualify the database.
+func shadowedQualifier(toks []sqlfile.Token, i int, db string) bool {
+	if tablePosition(toks, i) {
+		return false
+	}
+	for j, t := range toks {
+		if !t.IsName() || t.Value != db {
+			continue
+		}
+		if j > 0 && toks[j-1].Is("AS") && (j+1 == len(toks) || !toks[j+1].Is(".")) ||
+			j+2 < len(toks) && toks[j+1].Is("AS") && toks[j+2].Is("(") || implicitAlias(toks, j) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// tablePosition reports whether a qualified name at toks[i] can only be that of a table, a
+// dictionary or a view, never a column: after FROM, JOIN, …, a further table of FROM, the
+// first argument of dictGet, joinGet, ….
+func tablePosition(toks []sqlfile.Token, i int) bool {
+	if i == 0 {
+		return false
+	}
+	switch prev := toks[i-1]; {
+	case prev.Is("JOIN"):
+		return i < 2 || !toks[i-2].Is("ARRAY")
+	case prev.Is("FROM"), prev.Is("TO"), prev.Is("TABLE"),
+		prev.Is("VIEW"), prev.Is("DICTIONARY"), prev.Is("EXISTS"):
+		return true
+	case prev.Is(",") && sqlfile.ListOf(toks, i-1).Is("FROM"):
+		return true
+	}
+
+	return objectArg(toks, i)
+}
+
+// inTable reports whether toks[i:i+3] is db.name, name an object, on the right side of IN
+// (the server prints x IN t as x IN (t)), where an expression has the alias db. It is the
+// table unless the alias has a column of that name, which only the server knows: a file
+// keeps it, a comparison takes it for the table. Where a table has the alias, it is a
+// column (25.5 refuses one there, later releases do not).
+func inTable(toks []sqlfile.Token, i int, db string, objects map[string]bool) bool {
+	if i == 0 || i+2 >= len(toks) || !toks[i].IsName() || toks[i].Value != db || !toks[i+1].Is(".") ||
+		!objects[toks[i+2].Value] || tableAlias(toks, db) {
+		return false
+	}
+
+	return toks[i-1].Is("IN") ||
+		toks[i-1].Is("(") && i > 1 && toks[i-2].Is("IN") && i+3 < len(toks) && toks[i+3].Is(")")
+}
+
+// tableAlias reports whether a table, a subquery, an array of ARRAY JOIN or a CTE of toks
+// is called name.
+func tableAlias(toks []sqlfile.Token, name string) bool {
+	for j, t := range toks {
+		if !t.IsName() || t.Value != name || j+1 < len(toks) && toks[j+1].Is(".") {
+			continue
+		}
+		if j+2 < len(toks) && toks[j+1].Is("AS") && toks[j+2].Is("(") { // WITH name AS (
+			return true
+		}
+		k := j - 1
+		if k >= 0 && toks[k].Is("AS") {
+			k--
+		}
+		if k = beforeTable(toks, k); k >= 0 && startsTable(toks, k) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// startsTable reports whether a table of FROM or JOIN follows toks[k].
+func startsTable(toks []sqlfile.Token, k int) bool {
+	t := toks[k]
+	if t.Is(",") {
+		t = sqlfile.ListOf(toks, k)
+	}
+
+	return t.Is("FROM") || t.Is("JOIN")
+}
+
+// beforeTable returns the index of the token before the table that ends at toks[k]: a
+// name, db.name, a subquery or a call; -1 when there is none.
+func beforeTable(toks []sqlfile.Token, k int) int {
+	if k >= 0 && toks[k].Is(")") {
+		k = sqlfile.OpeningParen(toks, k) - 1
+		if k < 0 || !toks[k].IsName() || toks[k].Is("FROM") || toks[k].Is("JOIN") {
+			return k
+		}
+	}
+	if k < 0 || !toks[k].IsName() {
+		return -1
+	}
+	if k > 1 && toks[k-1].Is(".") {
+		k -= 2
+	}
+
+	return k - 1
+}
+
+// implicitAlias reports whether toks[j] is the alias, written without AS, of a table or a
+// subquery of FROM or JOIN: FROM [db.]t a, JOIN (SELECT …) a, FROM x, t a.
+func implicitAlias(toks []sqlfile.Token, j int) bool {
+	if j == 0 || j+1 < len(toks) && toks[j+1].Is(".") {
+		return false
+	}
+	k := j - 1
+	switch {
+	case toks[k].Is(")"):
+		for depth := 0; k >= 0; k-- {
+			switch {
+			case toks[k].Is(")"):
+				depth++
+			case toks[k].Is("("):
+				depth--
+			}
+			if depth == 0 {
+				break
+			}
+		}
+	case toks[k].IsName() && k >= 2 && toks[k-1].Is(".") && toks[k-2].IsName():
+		k -= 2
+	case !toks[k].IsName():
+		return false
+	}
+
+	return k >= 1 && (toks[k-1].Is("FROM") || toks[k-1].Is("JOIN") || toks[k-1].Is(","))
 }
 
 // isQuotedCall reports whether toks[i] is `db.name` called as a function, name an object
@@ -501,8 +702,9 @@ func isQuotedCall(toks []sqlfile.Token, i int, db string, objects map[string]boo
 		toks[i+1].Is("(") && toks[i+1].Off == t.End
 }
 
-// normaliseString returns the normalised text of the string literal toks[i].
-func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]bool) string {
+// normaliseString returns the normalised text of the string literal toks[i]; local, the
+// dictionary source of the DDL reads this server (localSource).
+func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]bool, local bool) string {
 	t := toks[i]
 	v := sqlfile.Unquote(t.Text)
 	var prev sqlfile.Token
@@ -510,14 +712,16 @@ func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]
 		prev = toks[i-1]
 	}
 	switch {
+	case (prev.Is("QUERY") || prev.Is("INVALIDATE_QUERY")) && !local:
+		return sqlfile.QuoteString(collapse(v, "", objects))
 	case prev.Is("QUERY") || prev.Is("INVALIDATE_QUERY"):
 		return sqlfile.QuoteString(collapse(v, db, objects))
 	case prev.Is("PASSWORD"):
 		return PasswordPlaceholder
-	case prev.Is("DB") && v == db:
+	case prev.Is("DB") && v == db && local:
 		return DBPlaceholder
 	}
-	if name, ok := strings.CutPrefix(v, db+"."); ok && db != "" && objects[name] {
+	if name, ok := strings.CutPrefix(v, db+"."); ok && db != "" && objects[name] && objectArg(toks, i) {
 		return sqlfile.QuoteString(name)
 	}
 
@@ -525,11 +729,12 @@ func normaliseString(toks []sqlfile.Token, i int, db string, objects map[string]
 }
 
 // collapse normalises the SQL of a dictionary query: qualifications with db of objects
-// removed (and inside its string literals), a literal equal to db → '<db>' (the query
-// runs on this server: such a literal names the database), comments dropped, every run
-// of whitespace between tokens turned into one space.
+// removed (and inside its string literals), a literal equal to db compared with a column
+// database → '<db>' (databaseLiteral), comments dropped, every run of whitespace between
+// tokens turned into one space. db is "" for a query of another server.
 func collapse(query, db string, objects map[string]bool) string {
-	toks := sqlfile.Lex(query)
+	toks := sqlfile.LexCode(query)
+	remoteEnd := -1
 	var (
 		b       strings.Builder
 		prevEnd int
@@ -537,15 +742,13 @@ func collapse(query, db string, objects map[string]bool) string {
 	)
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
-		if t.Off > prevEnd || t.Kind == sqlfile.Comment {
+		if t.Off > prevEnd {
 			gap = true
 		}
-		if t.Kind == sqlfile.Comment {
-			prevEnd = t.End
-
-			continue
+		if i > remoteEnd && sqlfile.RemoteCall(toks, i) {
+			remoteEnd = sqlfile.ClosingParen(toks, i+1)
 		}
-		if qualifier(toks, i, db, objects) {
+		if i > remoteEnd && qualifier(toks, i, db, objects) {
 			prevEnd = toks[i+1].End
 			i++
 
@@ -555,9 +758,9 @@ func collapse(query, db string, objects map[string]bool) string {
 			b.WriteByte(' ')
 		}
 		text := t.Text
-		if t.IsQuoted() {
-			text = normaliseString(toks, i, db, objects)
-			if db != "" && sqlfile.Unquote(t.Text) == db {
+		if i > remoteEnd && t.IsQuoted() {
+			text = normaliseString(toks, i, db, objects, true)
+			if db != "" && sqlfile.Unquote(t.Text) == db && databaseLiteral(toks, i) {
 				text = DBPlaceholder // WHERE database = 'db' (system.parts of INVALIDATE_QUERY)
 			}
 		}
@@ -595,4 +798,184 @@ func keeperArgs(toks []sqlfile.Token, open int) []edit {
 	return []edit{
 		{toks[path].Off, toks[path].End, PathPlaceholder}, {toks[replica].Off, toks[replica].End, ReplicaPlaceholder},
 	}
+}
+
+// ownDatabase is what ownNames rewrites: the names of the database db with the objects.
+type ownDatabase struct {
+	db      string
+	objects map[string]bool
+	// keep stands for the database (a schema file); "" makes the result canonical: name,
+	// '<db>'.
+	keep string
+	// values: a literal of the SQL of a query equal to db, or to db.object, names the
+	// database whatever its place. True only of a database whose name is not there by
+	// chance (Canonicalizer.Scratch, '<db>' of a schema.lock): else it is data.
+	values bool
+}
+
+// ownNames rewrites the names equal to the database that Normalise and Transform leave
+// alone, as they may belong to another server: the DB of a dictionary source, the database
+// of remote(), and in the SQL of a dictionary query what collapse rewrites in that of this
+// server; with o.values also the literals that are data elsewhere.
+func ownNames(ddl string, o ownDatabase) string { return o.rewrite(ddl, false) }
+
+// rewrite is ownNames; query: text is the SQL of a query.
+func (o ownDatabase) rewrite(text string, query bool) string {
+	toks := sqlfile.LexCode(text)
+	prefix := ""
+	if o.keep != "" {
+		prefix = o.keep + "."
+	}
+	var edits []edit
+	remoteArg, remoteEnd := -1, -1
+	for i, t := range toks {
+		if sqlfile.RemoteCall(toks, i) {
+			remoteArg, remoteEnd = argRange(toks, i+2, 1)
+		}
+		switch {
+		case i == remoteArg && t.IsName() && t.Value == o.db && o.names(toks[i+1:remoteEnd]):
+			edits = append(edits, o.remoteName(toks, i, remoteEnd))
+		case qualifier(toks, i, o.db, o.objects), inTable(toks, i, o.db, o.objects):
+			edits = append(edits, edit{t.Off, toks[i+2].Off, prefix})
+		case t.Kind == sqlfile.String && i > 0:
+			if s := o.literal(toks, i, query, i == remoteArg && i+1 == remoteEnd); s != t.Text {
+				edits = append(edits, edit{t.Off, t.End, s})
+			}
+		}
+	}
+
+	return apply(text, edits)
+}
+
+// names reports whether rest, what follows the name of the database in the argument of
+// remote(), is nothing or an object of the database.
+func (o ownDatabase) names(rest []sqlfile.Token) bool {
+	return len(rest) == 0 || len(rest) == 2 && rest[0].Is(".") && o.objects[rest[1].Value]
+}
+
+// remoteName rewrites db or db.name, the argument toks[i:end] of remote(): no alias is
+// meant there.
+func (o ownDatabase) remoteName(toks []sqlfile.Token, i, end int) edit {
+	switch {
+	case o.keep != "":
+		return edit{toks[i].Off, toks[i].End, "`" + o.keep + "`"}
+	case end == i+1:
+		return edit{toks[i].Off, toks[i].End, DBPlaceholder}
+	}
+
+	return edit{toks[i].Off, toks[i+2].Off, ""}
+}
+
+// literal is the string literal toks[i] as rewrite writes it; remoteArg: it is the
+// database of remote().
+func (o ownDatabase) literal(toks []sqlfile.Token, i int, query, remoteArg bool) string {
+	t, prev := toks[i], toks[i-1]
+	v := sqlfile.Unquote(t.Text)
+	name, named := strings.CutPrefix(v, o.db+".")
+	switch {
+	case !query && (prev.Is("QUERY") || prev.Is("INVALIDATE_QUERY")):
+		q := o.rewrite(v, true)
+		switch {
+		case q == v:
+			return t.Text
+		case o.keep != "":
+			return lineBreaks(sqlfile.QuoteString(q))
+		}
+
+		return sqlfile.QuoteString(q)
+	case v == o.db && (prev.Is("DB") || remoteArg || query && (o.values || databaseLiteral(toks, i))):
+		if o.keep == "" {
+			return DBPlaceholder
+		}
+
+		return sqlfile.QuoteString(o.keep)
+	case named && o.objects[name] && (remoteArg || query && (o.values || objectArg(toks, i))):
+		if o.keep == "" {
+			return sqlfile.QuoteString(name)
+		}
+
+		return sqlfile.QuoteString(o.keep + "." + name)
+	}
+
+	return t.Text
+}
+
+// databaseLiteral reports whether the string literal toks[i] of a query names a
+// database: compared with the unqualified column database of a query that reads one table
+// of the database system and nothing else (an INVALIDATE_QUERY of system.parts). In any
+// other query a column database may be data, and its literal is kept.
+func databaseLiteral(toks []sqlfile.Token, i int) bool {
+	if i < 2 || !toks[i-1].Is("=") || !toks[i-2].IsName() || !strings.EqualFold(toks[i-2].Value, "database") ||
+		i >= 3 && toks[i-3].Is(".") {
+		return false
+	}
+
+	return systemQuery(toks, i)
+}
+
+// systemQuery recognizes the narrow system.parts predicate used for dictionary
+// invalidation. Other system tables, projection aliases and ambiguous queries
+// are not proof that database is the catalog column.
+func systemQuery(toks []sqlfile.Token, literal int) bool {
+	from := systemPartsFrom(toks)
+	if from < 0 || literal < from+4 {
+		return false
+	}
+	predicate := false
+	for _, t := range toks[from+4 : literal] {
+		switch {
+		case t.Is("WHERE"), t.Is("PREWHERE"):
+			predicate = true
+		case t.Is("GROUP"), t.Is("ORDER"), t.Is("LIMIT"), t.Is("SETTINGS"), t.Is("HAVING"):
+			return false
+		case !predicate && (t.Is(",") || t.IsName() && strings.EqualFold(t.Value, "database")):
+			return false
+		}
+	}
+
+	return predicate
+}
+
+// systemPartsFrom locates the only FROM of a simple, unambiguous SELECT.
+func systemPartsFrom(toks []sqlfile.Token) int {
+	if len(toks) == 0 || !toks[0].Is("SELECT") {
+		return -1
+	}
+	from := -1
+	for j, t := range toks {
+		switch {
+		case t.Is("JOIN"), t.Is("WITH"), t.Is("UNION"), t.Is("ARRAY"), t.Is("SELECT") && j > 0:
+			return -1
+		case t.Is("FROM") && from >= 0:
+			return -1
+		case t.Is("FROM"):
+			from = j
+		case t.IsName() && strings.EqualFold(t.Value, "database") &&
+			(from < 0 || j > 0 && toks[j-1].Is("AS")):
+			return -1
+		}
+	}
+	if from < 0 || !isSystemParts(toks[from+1:]) {
+		return -1
+	}
+
+	return from
+}
+
+func isSystemParts(toks []sqlfile.Token) bool {
+	return len(toks) >= 3 && toks[0].IsName() && toks[0].Value == "system" &&
+		toks[1].Is(".") && toks[2].IsName() && toks[2].Value == "parts"
+}
+
+// objectArg reports whether toks[i], a string literal 'db.name' or a name, stands where a
+// function takes an object: the first argument of one of a dictionary or a Join table
+// (dictGet, dictHas, joinGet, …) or of the engine Dictionary; another literal 'db.name' is
+// data.
+func objectArg(toks []sqlfile.Token, i int) bool {
+	if i < 2 || !toks[i-1].Is("(") || toks[i-2].Kind != sqlfile.Word {
+		return false
+	}
+	f := toks[i-2].Text
+
+	return strings.HasPrefix(f, "dict") || strings.HasPrefix(f, "joinGet") || f == "Dictionary"
 }

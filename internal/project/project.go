@@ -276,10 +276,6 @@ type Migration struct {
 	Version     int64
 	Description string
 	Valid       bool // name matches <version>_<description>.sql
-	// Aliases are the names of the migration in a migrator used before modhouse
-	// (-- +modhouse alias <name>): one, or several for a migration that squashes
-	// several of the previous migrator.
-	Aliases []string
 }
 
 // NotFileName says why an object name cannot be the stem of its schema file on every

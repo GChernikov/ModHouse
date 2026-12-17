@@ -110,15 +110,9 @@ type Precondition struct {
 	Query string
 }
 
-// AdoptConfig configures adopt and auto-adopt.
+// AdoptConfig configures adopt.
 type AdoptConfig struct {
-	// Auto lets Install adopt a database that has the schema but no state tables.
-	Auto          bool
 	Preconditions []Precondition
-	// Previous is a query returning the names of the migrations a migrator used before
-	// modhouse applied, one column of strings (docs/spec/CLI.md, "adopt"): a migration
-	// whose alias is among them is recorded, the others are executed.
-	Previous string
 }
 
 // DumpConfig configures Dump and the schema.lock hashes (dump in modhouse.yaml).
@@ -133,6 +127,10 @@ type DumpConfig struct {
 	// CLICKHOUSE_DB. Empty keeps the name (prefixes outside literals are always
 	// stripped).
 	DatabaseVar string
+	// Exclude are path.Match patterns of objects of another tool (the journal of an
+	// external migrator): a dump does not write them, diff and schema install do not
+	// compare or count them.
+	Exclude []string
 }
 
 // WithTopology sets the topology; default a single server (Topology{}).
@@ -191,7 +189,7 @@ func WithLock(c LockConfig) Option {
 	}
 }
 
-// WithAdopt configures adopt and auto-adopt.
+// WithAdopt configures adopt.
 func WithAdopt(c AdoptConfig) Option { return func(o *options) { o.adopt = c } }
 
 // DefaultParallel is the number of schema objects a fresh install creates at a time.
@@ -312,7 +310,6 @@ func matchEngine(patterns []string) func(string) bool {
 type RunOption func(*runOptions)
 
 type runOptions struct {
-	portable        bool
 	modules         []string
 	base            fs.FS
 	afterBase       func(context.Context) error
@@ -323,7 +320,7 @@ type runOptions struct {
 	to              int64
 	noLock          bool
 	noVerify        bool
-	objects         []string
+	previous        *previousFiles
 	owners          map[string]string
 	explain         bool
 	sourceOrder     bool
@@ -407,15 +404,21 @@ func NoVerify() RunOption { return func(o *runOptions) { o.noVerify = true } }
 // when several modules share a scratch database (schema refresh, check consistency).
 func Owners(m map[string]string) RunOption { return func(o *runOptions) { o.owners = m } }
 
-// Objects limits Dump to objects whose names match any of the glob patterns
-// (path.Match syntax).
-func Objects(patterns ...string) RunOption {
-	return func(o *runOptions) { o.objects = append(o.objects, patterns...) }
+// previousFiles are the files of an earlier dump elsewhere (OutputFiles).
+type previousFiles struct {
+	schema []*project.File
+	lock   *project.Lock
+	// migrations: there are migration files next to the schema directory.
+	migrations bool
 }
 
-// Portable makes Dump write the places of an object that name the environment as
-// variables and report its dependencies (docs/spec/CLI.md, "schema dump", --portable).
-func Portable() RunOption { return func(o *runOptions) { o.portable = true } }
+// OutputFiles makes Dump take the previous files of the module from where it writes
+// (schema dump --out) rather than from the module: the schema files, paths relative to
+// the schema directory, the schema.lock next to them (nil without one) and whether a
+// migrations directory with files is there too.
+func OutputFiles(schema []*project.File, lock *project.Lock, migrations bool) RunOption {
+	return func(o *runOptions) { o.previous = &previousFiles{schema, lock, migrations} }
+}
 
 // sourceOrder orders a scratch install by the references in the schema files instead of
 // schema.lock (InstallScratch: schema refresh writes the lock, check consistency installs

@@ -78,6 +78,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	if err != nil {
 		return nil, err
 	}
+	facts.k.Scratch = true
 	if err := pv.checkUntouchedEdits(ctx, p, installedNames, facts); err != nil {
 		return nil, err
 	}
@@ -86,7 +87,7 @@ func (e *Engine) RefreshSchemas(ctx context.Context, opts ...RunOption) ([]*Dump
 	}
 	out := make([]*Dump, 0, len(modules))
 	for _, name := range modules {
-		d, err := head.dump(ctx, p, facts, name, runOptions{}, pv)
+		d, err := head.refreshDump(ctx, p, facts, name, pv)
 		if err != nil {
 			return nil, err
 		}
@@ -769,3 +770,34 @@ func defined(o *sqlfile.Origin) *string {
 
 // isVar reports whether a placeholder is a variable of the sources (not the database).
 func (e *Engine) isVar(ph envsub.Placeholder) bool { return ph.Name != e.opts.dump.DatabaseVar }
+
+// refreshDump is the dump of module name from the history of schema refresh (pv): an
+// unchanged object keeps its file and entry verbatim, a changed one comes from its
+// definition (historyFile); the placeholders of both are checked.
+func (e *Engine) refreshDump(ctx context.Context, p *Project, f *dumpFacts, name string, pv *provenance,
+) (*Dump, error) {
+	m := p.Module(name)
+	if m == nil {
+		return nil, &UnknownModuleError{Name: name}
+	}
+	keep := dumpObjects(m, f.tables, f.owners)
+	d := newDump(m, f, m.LastMigration()) // the history has every migration
+	err := e.dumpTables(ctx, m, f, keep, d, pv, func(o dumpedObject) (objectFile, error) {
+		if old, ok := e.unchanged(ctx, f.k, pv, m, o.sf, o.t.Name, o.canonical); ok {
+			pv.checkFileBindings(m.Name, o.t.Name, o.sf, string(o.sf.Content))
+
+			return objectFile{verbatim: true, old: old}, nil
+		}
+		content, entry, err := e.historyFile(ctx, pv, f, m.Name, o.t.Name, o.src, o.canonical, o.cluster)
+		if err != nil || content == "" {
+			// "": refresh reports the collected provenance problems before proof
+			return objectFile{skip: content == ""}, err
+		}
+		pv.checkFileBindings(m.Name, o.t.Name, o.sf, content)
+		pv.checkOutputBindings(m.Name, o.t.Name, content, entry, o.canonical)
+
+		return objectFile{content: content, entry: entry}, nil
+	})
+
+	return d, err
+}

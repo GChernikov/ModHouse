@@ -22,7 +22,6 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/errcode"
 	"github.com/gchernikov/modhouse/internal/project"
-	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
 var migrationPattern = regexp.MustCompile(`^(\d{1,14})_(.*)\.sql$`)
@@ -315,8 +314,70 @@ func readSchema(fsys fs.FS, m *project.Module) error {
 		return err
 	}
 	m.HasSchema = true
+	var err error
+	m.Schema, err = readSchemaTree(fsys, dir)
 
-	return fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
+	return err
+}
+
+// DumpOutput is what stands where schema dump --out writes.
+type DumpOutput struct {
+	// Schema are the schema files as readSchema reads them, paths relative to the schema
+	// directory; none when it does not exist.
+	Schema []*project.File
+	// Lock is the schema.lock next to the directory, nil without one.
+	Lock *project.Lock
+	// Migrations: there are files in migrations/ next to the directory.
+	Migrations bool
+}
+
+// ReadDumpOutput reads what stands at schemaDir of fsys and next to it.
+func ReadDumpOutput(fsys fs.FS, schemaDir string) (*DumpOutput, error) {
+	parent := path.Dir(schemaDir)
+	lock, err := readDumpLock(fsys, path.Join(parent, project.LockFile))
+	if err != nil {
+		return nil, err
+	}
+	migrations, err := readSQLFiles(fsys, path.Join(parent, project.MigrationsDir))
+	if err != nil {
+		return nil, err
+	}
+	out := &DumpOutput{Lock: lock, Migrations: len(migrations) > 0}
+	if _, err := fs.Stat(fsys, schemaDir); errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	} else if err != nil {
+		return nil, err
+	}
+	sub, err := fs.Sub(fsys, schemaDir)
+	if err != nil {
+		return nil, err
+	}
+	if out.Schema, err = readSchemaTree(sub, "."); err != nil {
+		return nil, err
+	}
+
+	return out, nil
+}
+
+func readDumpLock(fsys fs.FS, lockPath string) (*project.Lock, error) {
+	data, err := fs.ReadFile(fsys, lockPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil //nolint:nilnil // no lock is no error
+	} else if err != nil {
+		return nil, err
+	}
+	lock, err := project.ParseLock(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", lockPath, err)
+	}
+
+	return lock, nil
+}
+
+// readSchemaTree reads the .sql files of dir and of its subfolders, hidden ones skipped.
+func readSchemaTree(fsys fs.FS, dir string) ([]*project.File, error) {
+	var out []*project.File
+	err := fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
@@ -333,10 +394,12 @@ func readSchema(fsys fs.FS, m *project.Module) error {
 		if err != nil {
 			return err
 		}
-		m.Schema = append(m.Schema, &project.File{Path: p, Content: data})
+		out = append(out, &project.File{Path: p, Content: data})
 
 		return nil
 	})
+
+	return out, err
 }
 
 func readMigrations(fsys fs.FS, m *project.Module) error {
@@ -346,7 +409,7 @@ func readMigrations(fsys fs.FS, m *project.Module) error {
 		return err
 	}
 	for _, f := range files {
-		mig := &project.Migration{File: *f, Aliases: sqlfile.Aliases(string(f.Content))}
+		mig := &project.Migration{File: *f}
 		if sm := migrationPattern.FindStringSubmatch(f.Name()); sm != nil {
 			v, err := strconv.ParseInt(sm[1], 10, 64)
 			if err == nil {

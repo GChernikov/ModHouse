@@ -227,13 +227,13 @@ func sourceSpec(st Statement, after int) (string, [][3]int) {
 // sourceFields returns the scalar key and value ranges within SOURCE's inner call.
 func sourceFields(toks []Token, open int) [][3]int {
 	var fields [][3]int
-	closing := closingParen(toks, open)
+	closing := ClosingParen(toks, open)
 	for i := open + 1; i < closing; {
 		switch {
 		case !toks[i].IsName() || i+1 >= closing:
 			i++
 		case toks[i+1].Is("("):
-			i = closingParen(toks, i+1) + 1
+			i = ClosingParen(toks, i+1) + 1
 		default:
 			n := 1
 			if _, p := PlaceholderAt(toks, i+1); p > 0 {
@@ -318,6 +318,7 @@ func alterPlaces(st Statement) []Place {
 type Misplacement struct {
 	Name string
 	Line int
+	Off  int // of its $ in the source
 }
 
 // Misplaced returns the placeholders that isVar accepts and that stand in no place of
@@ -356,7 +357,7 @@ func misplacedIn(toks []Token, placed func(int) bool, isVar func(envsub.Placehol
 		t := toks[i]
 		if name, n := PlaceholderAt(toks, i); n > 0 {
 			if isVar(envsub.Placeholder{Name: name, Line: t.Line, Valid: true}) && !placed(t.Off) {
-				out = append(out, Misplacement{Name: name, Line: t.Line})
+				out = append(out, Misplacement{Name: name, Line: t.Line, Off: t.Off})
 			}
 			i += n - 1
 
@@ -367,7 +368,7 @@ func misplacedIn(toks []Token, placed func(int) bool, isVar func(envsub.Placehol
 		}
 		for _, l := range envsub.ScanAt(t.Text) {
 			if isVar(l.Placeholder) && !placed(t.Off+l.Off) {
-				out = append(out, Misplacement{Name: l.Name, Line: t.Line + l.Line - 1})
+				out = append(out, Misplacement{Name: l.Name, Line: t.Line + l.Line - 1, Off: t.Off + l.Off})
 			}
 		}
 	}
@@ -378,13 +379,8 @@ func misplacedIn(toks []Token, placed func(int) bool, isVar func(envsub.Placehol
 // valueRange returns the byte range of toks[from:to] when it is one value: a literal
 // (string or number) or one placeholder.
 func valueRange(toks []Token, from, to int) (int, int, bool) {
-	switch {
-	case to-from == 1 && (toks[from].Kind == String || toks[from].Kind == Number):
-	case to-from == 4:
-		if _, n := PlaceholderAt(toks, from); n != 4 {
-			return 0, 0, false
-		}
-	default:
+	literal := to-from == 1 && (toks[from].Kind == String || toks[from].Kind == Number)
+	if _, n := PlaceholderAt(toks, from); !literal && (n == 0 || n != to-from) {
 		return 0, 0, false
 	}
 
@@ -394,7 +390,7 @@ func valueRange(toks []Token, from, to int) (int, int, bool) {
 // arguments returns the token ranges [from, to) of the arguments of the parentheses that
 // open at toks[open], split at the commas inside them and outside deeper parentheses.
 func arguments(toks []Token, open int) [][2]int {
-	closing := closingParen(toks, open)
+	closing := ClosingParen(toks, open)
 	if closing <= open+1 {
 		return nil
 	}
@@ -422,9 +418,9 @@ func split(toks []Token, from, to int) [][2]int {
 	return append(out, [2]int{start, to})
 }
 
-// closingParen returns the index of the parenthesis that closes toks[open], len(toks)
+// ClosingParen returns the index of the parenthesis that closes toks[open], len(toks)
 // when none does.
-func closingParen(toks []Token, open int) int {
+func ClosingParen(toks []Token, open int) int {
 	depth := 0
 	for i := open; i < len(toks); i++ {
 		switch {
@@ -439,4 +435,39 @@ func closingParen(toks []Token, open int) int {
 	}
 
 	return len(toks)
+}
+
+// OpeningParen returns the index of the parenthesis toks[k] closes, -1 without one.
+func OpeningParen(toks []Token, k int) int {
+	depth := 0
+	for ; k >= 0; k-- {
+		switch {
+		case toks[k].Is(")"):
+			depth++
+		case toks[k].Is("("):
+			if depth--; depth == 0 {
+				return k
+			}
+		}
+	}
+
+	return -1
+}
+
+// ListOf returns the FROM or JOIN whose list the comma toks[i] is in, the empty token in
+// another list: before the comma are only names, aliases, calls and subqueries.
+func ListOf(toks []Token, i int) Token {
+	for j := i - 1; j >= 0; j-- {
+		switch t := toks[j]; {
+		case t.Is(")"):
+			j = OpeningParen(toks, j)
+		case t.Is("FROM"), t.Is("JOIN"):
+			return t
+		case t.Is("SELECT"), t.Is("ON"), t.Is("USING"), t.Is("PREWHERE"), t.Is("WHERE"),
+			t.Is("BY"), t.Is("HAVING"), t.Is("LIMIT"), !t.IsName() && !t.Is(".") && !t.Is(","):
+			return Token{}
+		}
+	}
+
+	return Token{}
 }

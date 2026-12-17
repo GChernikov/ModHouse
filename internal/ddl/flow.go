@@ -180,8 +180,11 @@ func (g *Graph) FiresOn(name string, sharded map[string]bool) (map[string]bool, 
 }
 
 // localSource reports whether a dictionary reads a CLICKHOUSE source of this server
-// (no HOST).
+// (no HOST or named collection).
 func localSource(create string) bool {
+	if sts := sqlfile.Statements(create); len(sts) > 0 && sqlfile.NamedCollection(sts[0]) != "" {
+		return false
+	}
 	toks := sqlfile.Lex(create)
 	src := false
 	for i, t := range toks {

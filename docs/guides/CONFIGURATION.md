@@ -299,7 +299,6 @@ naming:
 |---|---|---|---|---|
 | `test_environment` | true | true | false | false |
 | `allow_rollback` | true | true | true (if the team wants it) | false |
-| `adopt.auto` | — | — | when taking over (see [MIGRATING.md](MIGRATING.md)) | when taking over |
 | `lock.enabled` | true | true | true | true |
 
 - `test_environment: true` allows the destructive operations: scenario data (truncate
@@ -421,6 +420,7 @@ variable:
 dump:
   database_var: CH_DB            # database name inside string literals → ${CH_DB}
   replicated_args: omit           # leave out Keeper arguments equal to the server's defaults
+  exclude: [goose_db_version]     # the journal of an external migrator: never dumped or compared
 ```
 
 - A placeholder stands where refresh writes it back by its place: the value of a setting
@@ -444,11 +444,11 @@ dump:
     another name and `RENAME`).
 - The variables of the test server may have any values, empty or equal to each other:
   refresh finds where a placeholder goes by its place in the object, not by its value.
-- `schema dump` of a live database has no history: it writes the values and
-  `PASSWORD '[HIDDEN]'`, which `lint` refuses until you write the placeholder; turn the
-  other values that differ between environments into placeholders by hand, once. With
-  `--portable` it writes the hidden secrets and the addresses as variables itself and
-  lists them for `vars` ([portable dump](../spec/CLI.md#portable-dump)).
+- `schema dump` of a live database has no history: it writes the hidden secrets, the
+  addresses, Kafka topics and groups as variables named after their place, and lists them
+  for `vars`. A file that still describes its object stays as you wrote it
+  ([portable dump](../spec/CLI.md#portable-dump)); turn the other values that differ
+  between environments into placeholders by hand, once.
 - Keeper arguments of replicated engines. `schema refresh` writes them as the
   statement that defined the object wrote them, also for an object changed by `ALTER`
   (whose file comes from the server): left out stays left out, an explicit path stays

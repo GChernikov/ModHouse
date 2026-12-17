@@ -79,7 +79,7 @@ where the DDL requires it, including the dictionary source.
 
 <!-- e2e -->
 ```bash
-modhouse schema dump --module shop --portable
+modhouse schema dump --module shop
 ```
 
 ModHouse reads the source catalog and writes:
@@ -97,15 +97,19 @@ The dictionary's generated SQL contains a source like this (excerpt):
 
 ```sql
 SOURCE(CLICKHOUSE(
-    USER 'default'
-    PASSWORD '${DICT_COUNTRIES_SOURCE_PASSWORD}'
+    USER '${shop.dict_countries.source.user}'
+    PASSWORD '${shop.dict_countries.source.password}'
     DB '${CH_DB}'
     TABLE 'countries'
 ))
 ```
 
-The dump report lists `DICT_COUNTRIES_SOURCE_PASSWORD` as required: the server hides
-its value. `CH_DB` is the database variable already configured in the project.
+Each variable is named after the module, the object and the place: the same name in
+every dump, whatever the value. The dump report lists
+`shop.dict_countries.source.user` with its value in the source, `default`, and
+`shop.dict_countries.source.password` as required: the server hides its value. `CH_DB`
+is the database variable already configured in the project. You may rename a variable in
+the SQL file, say to a shared `${CH_USER}`: the next dump keeps what you wrote.
 The SQL files retain placeholders; the lock records canonical DDL and dependencies.
 
 The dump also reports discovered infrastructure dependencies and unclassified objects.
@@ -114,7 +118,7 @@ It does not automatically edit `modhouse.yaml`.
 
 Use a separate project for exports: a full dump replaces the module's previous
 schema inventory. When exporting from a database managed by another migrator,
-exclude its metadata tables with `--objects` or module prefixes as needed.
+exclude its journal with `dump.exclude` so it is also omitted from comparisons.
 
 ## 3. Review and configure the target
 
@@ -125,7 +129,8 @@ Replace the example's configuration with:
 cat > modhouse.yaml <<'YAML'
 vars:
   CH_DB: "${CLICKHOUSE_DB}"
-  DICT_COUNTRIES_SOURCE_PASSWORD: "${DICT_PASSWORD}"
+  shop.dict_countries.source.user: "${CH_USER}"
+  shop.dict_countries.source.password: "${DICT_PASSWORD}"
 dump:
   database_var: CH_DB
 YAML
@@ -142,8 +147,8 @@ required secrets and URLs from the target environment. Review the SQL for values
 that were not automatically parameterized before sharing or committing it.
 
 !!! warning "Isolate external systems"
-    A portable dump may retain Kafka topics, consumer group names, users and values
-    inside arbitrary SQL expressions. Installing objects can start consumers or
+    The values a dump reports are those of the source, and it may retain values inside
+    arbitrary SQL expressions. Installing objects can start consumers or
     refreshable views. Review all endpoints, credentials, topics, groups and other
     external inputs before deploying to a test environment. Do not connect it to
     production streams or services unintentionally.
@@ -154,15 +159,17 @@ Confirm that the connection now points to the empty target database:
 
 <!-- e2e -->
 ```bash
-modhouse plan
-modhouse install
-modhouse verify
+modhouse schema install
 ```
 
-The installer creates the objects in dependency order, creates ModHouse's state
-tables in the target, and verifies object presence. The source stays under its
-existing management. No `adopt`, migration history or `schema refresh` is required
-for this one-time installation.
+The schema installer creates the objects in dependency order and verifies the
+result against the snapshot, without creating ModHouse state tables or running
+migrations. The source stays under its existing management. No `adopt`, migration
+history or `schema refresh` is required for this installation. Alternatively,
+`modhouse schema render` produces one ordered SQL file using the target connection
+and configured values. Rendered SQL may contain secrets (use a private file and
+do not commit it); execute it in an empty target in one session, stopping at the
+first error. Rendering does not install or record a migration baseline.
 
 The target table starts empty. To demonstrate that the dictionary reads from the
 target rather than the source, insert a different row into the target and reload it:
@@ -193,21 +200,29 @@ Keep the generated project only if you need it.
 | Automatically handled in supported positions | Still your responsibility |
 |---|---|
 | Hidden credentials and supported URLs become required variables | Supply target secrets and URLs securely |
-| Supported service addresses become variables; the report includes source values | Override addresses for the target |
+| Supported service addresses, Kafka topics and groups, source users become variables; the report includes source values | Override them for the target |
 | Local database references can use the configured database variable | Configure `dump.database_var` and its value |
 | Named infrastructure dependencies are reported | Provide compatible clusters, storage policies, named collections and other prerequisites |
 | Unknown engines or dictionary sources are listed for review | Inspect them and all remaining environment-specific values |
 
-For example, a Kafka broker address in a supported `Kafka` engine setting is
-parameterized, but its topic and consumer group are not automatically changed.
-A dump is not a guarantee that all secrets or environment-specific values have
+For example, the broker, the topic and the consumer group of a `Kafka` table become
+variables with the values of the source: give the target its own, or it consumes the
+same topic. A dump is not a guarantee that all secrets or environment-specific values have
 been removed. If a hidden value cannot be represented at a supported position,
 the portable dump refuses rather than writing an unusable definition.
 
 The workflow copies object definitions to a compatible environment; it does not
 copy data, users, grants, stream offsets or server configuration, convert arbitrary
 topologies, or synchronize an already installed schema on subsequent dumps.
-In a cluster it reads the catalog of the connected server.
+In a configured cluster or replicated topology, a live dump checks whether any
+selected object exists only on another replica. It refuses before writing files
+if the connected server does not see the complete selected catalog or the other
+replicas cannot be read. This requires
+[cluster metadata and remote read grants](../spec/CLI.md#schema-dump).
+Connect to a replica with the full catalog, or narrow
+the scope of the dump deliberately. Merging definitions from several replicas is
+not supported; neither this check nor `diff` proves DDL equivalence across all
+replicas.
 
 See the [portable dump specification](../spec/CLI.md#portable-dump) for the exact
 supported positions, report fields and refusal conditions. See
@@ -216,6 +231,7 @@ settings.
 
 ## Next steps
 
-Keep your current migrator and use ModHouse only for fresh environments, or add
+[Keep your current migrator](EXTERNAL_MIGRATOR.md) and use ModHouse for fresh environments
+and CI validation, or add
 [tests](TESTING.md) against a disposable copy. If you later decide to manage
 migrations with ModHouse, follow [Moving to ModHouse](MIGRATING.md).

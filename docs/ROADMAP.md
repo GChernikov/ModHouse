@@ -19,10 +19,14 @@ deployment entry point, environment-specific options and application tests usabl
 - `install`: fresh / managed, `--dry-run`, `--skip-tag`, module list
   (may be built from env: `--module core,reports,$OPTIONAL_MODULES`), linear order
   per module (`--allow-out-of-order` for dev), edited applied migration → error,
-  **auto-adopt** (`adopt.auto` + preconditions) for deploys via entrypoint, auto-verify.
+  auto-verify. (**Auto-adopt**, `adopt.auto`, removed 2026-12-16: `install` never takes a
+  database over, `adopt` runs once per environment.)
 - `adopt` with SQL preconditions and comparison with the committed `schema.lock`;
   unmanaged-schema guard.
-- **Takeover without a freeze** (added 2026-11-16 for a project whose previous migrator
+- **Takeover without a freeze** (added 2026-11-16, **removed 2026-12-16**: `adopt` takes a
+  baseline without migrations, the previous migrator frozen at its last version and its
+  journal not read; the annotation, the rule, the column and the refusals of the old
+  keys removed too, as no release had them. Was: for a project whose previous migrator
   keeps getting migrations until every environment has switched): a migration names
   itself in the previous migrator (`-- +modhouse alias <name>`, several for a squash),
   `adopt.previous` lists what that migrator applied; adopt records those, executes the
@@ -36,7 +40,7 @@ deployment entry point, environment-specific options and application tests usabl
   = failure; cf. chkit); unknown outcome handled (unfinished `distributed_ddl_queue`
   entries are awaited before applying).
 - **Keeper lock** (moved from v0.2): on by default in cluster topology, taken by
-  `install` / auto-adopt / `adopt` / `rollback` / `reapply`, `--no-lock`, `unlock` —
+  `install` / `adopt` / `rollback` / `reapply`, `--no-lock`, `unlock` —
   to serialize deployments when multiple application instances run `install` together.
 - **Down migrations on allowed environments:** optional `Down` sections, `rollback`,
   `reapply`, gated by `allow_rollback` (the consuming project sets it per environment) —
@@ -44,7 +48,6 @@ deployment entry point, environment-specific options and application tests usabl
   M2).
 - `verify`: missing objects, replica placement (all replicas / exactly one for RMV).
 - `validate`: rules `module_graph`, `schema_lock`, `migration_names`, `unique_versions`,
-  `migration_aliases`,
   `migration_order` (`--base-ref`), `file_object_name`, `module_prefix`, `on_cluster`,
   `idempotent_ddl`, `variables`, `unique_object_names`; deterministic, all violations.
 - `test`: smoke, contracts, scenarios, layer dependencies; works on a schema created by
@@ -2066,6 +2069,50 @@ what consumers need; both depend on the contract the consumer declares).
   - Not now: placeholders in the query of a view, the `REFRESH` of an RMV (a candidate:
     one clause like the TTL), arguments `key = value` of an engine.
 
+### v0.1 schema manager — a snapshot next to any migrator (before the v0.1.0 release)
+
+- **Decided 2026-12-16**: ModHouse keeps the schema as a snapshot whoever migrates the
+  database; a takeover without a freeze is gone. One branch, a commit per stage:
+  - **Adopt takes a baseline only** ✅: `adopt.auto`, `adopt.previous` and aliases refused
+    or inert (above, v0.1); `adopt` at a baseline without migrations.
+  - **Every dump is portable** ✅: `--portable` is the default and `--portable=false`
+    refused. Names are deterministic: `${module.object.place}` (letters, digits, `_`,
+    `.`; a byte else is `-XX`), the topic and group of Kafka and the host, port and user
+    of a dictionary source among them; a placeholder the previous files wrote at the
+    same place is kept, so a dump of the same database writes the same bytes. Every
+    refusal before the first file is written.
+  - **A dump is a whole module without a history** ✅ (2026-12-17): `--objects`, the merge
+    of a part into `schema.lock` and the boundary read from the journal removed. A module
+    with migrations, or a lock that includes some, is refused (`schema refresh` writes
+    it); a database whose names share no prefix is split into modules by moving the files
+    of one dump (`TestSplitIntoModules`).
+  - **`schema install` and `schema render`** ✅: `schema/` of every module into an empty
+    database, no state tables, no migrations, proved by verify, the lock and no other
+    object; or rendered as one SQL file.
+  - **External migrator** ✅: `dump.exclude` (dump, `diff` on both sides, the proof of
+    `schema install`), [EXTERNAL_MIGRATOR.md](guides/EXTERNAL_MIGRATOR.md), `examples/goose`
+    and `TestGooseBaseline` in the examples job.
+  - **Native flow** ✅: `TestNativeTakeover` (dump → adopt → the first migration refreshed
+    from the baseline → the adopted database and a new one alike → the next migration
+    once on both).
+  - **Simpler** ✅: no compatibility with unreleased versions (the alias annotation, its
+    rule and column, `--portable`, an adopt of an earlier release, old lock versions);
+    a dump writes its files in place, every refusal first (Git restores them); a live
+    dump and the dump of schema refresh share one loop of objects. Not taken: the
+    placeholders of the previous files kept by the machinery of refresh, which proves
+    them by a scratch install a dump does not have.
+  - **Portability acceptance** ✅ (addendum, 2026-12-16): the database is replaced only
+    where it names this server's — the `DB` and query of a `CLICKHOUSE` source without
+    `HOST`, `database = 'db'` in such a query, `dictGet('db.d')` and the like; a source of
+    another host or type and `remote()` keep their names and a same-named one is listed
+    to check by hand; any other literal equal to the name is data. Canonical DDL follows
+    the same rule. `TestPortableTargets`: one dump into B by schema install and C by
+    render, the view, dictionary, MV and RMV resolved in B on its rows, Kafka of the
+    target, the port a number. Not confirmed, not taken: credentials a server shows in
+    clear (every release in the matrix hides those of Kafka, the URL and the source).
+  - Not taken: reference data in the snapshot (JSONL), a lock v7, the history of another
+    migrator, a generic runner of migrators.
+
 ### v0.2 — after the switch
 
 - **Moved from the spec and the guides** (stage S, 2026-11-28: the spec describes only
@@ -3012,9 +3059,7 @@ commit after a green ci-local:
    `Config` / `Engine`, `modhousetest.Run` / `RunConsistency` / `RunProject`); about 60
    of the 136 root identifiers are result and error types.
 
-**Before switching a project from its previous migrator**: every environment is checked read-only with `modhouse plan
---adopt` (runs `adopt.previous` and checks its names, gaps and squashes; compares an
-environment at the head with `schema.lock`); an environment behind the head is compared
-only after its missing migrations ran, by its first `install`, which fails before the
-modules are recorded installed. Findings from a takeover go into `v0.1.x` patch
+**Before switching a project from its previous migrator**: the migrator is frozen at a
+baseline, and every environment is checked read-only with `modhouse plan --adopt`
+(compares it with `schema.lock` and runs `adopt.preconditions`). Findings from a takeover go into `v0.1.x` patch
 releases.
