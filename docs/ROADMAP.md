@@ -2079,8 +2079,13 @@ what consumers need; both depend on the contract the consumer declares).
     refused. Names are deterministic: `${module.object.place}` (letters, digits, `_`,
     `.`; a byte else is `-XX`), the topic and group of Kafka and the host, port and user
     of a dictionary source among them; a placeholder the previous files wrote at the
-    same place is kept, so a dump of the same database writes the same bytes. Boundary
-    by the journal of ModHouse only; every refusal before the first file is written.
+    same place is kept, so a dump of the same database writes the same bytes. Every
+    refusal before the first file is written.
+  - **A dump is a whole module without a history** ✅ (2026-12-17): `--objects`, the merge
+    of a part into `schema.lock` and the boundary read from the journal removed. A module
+    with migrations, or a lock that includes some, is refused (`schema refresh` writes
+    it); a database whose names share no prefix is split into modules by moving the files
+    of one dump (`TestSplitIntoModules`).
   - **`schema install` and `schema render`** ✅: `schema/` of every module into an empty
     database, no state tables, no migrations, proved by verify, the lock and no other
     object; or rendered as one SQL file.

@@ -18,10 +18,7 @@ import (
 )
 
 func (a *app) dumpCommand() *cobra.Command {
-	var (
-		module, out string
-		objects     []string
-	)
+	var module, out string
 	cmd := &cobra.Command{
 		Use:   "dump --module M",
 		Short: "Write schema/ and schema.lock of a module from a live database",
@@ -31,7 +28,7 @@ func (a *app) dumpCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			opts := []engine.RunOption{engine.Objects(objects...)}
+			var opts []engine.RunOption
 			if out != "" {
 				abs, err := filepath.Abs(out)
 				if err != nil {
@@ -61,8 +58,6 @@ func (a *app) dumpCommand() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&module, "module", "", "module to dump (required)")
-	f.StringSliceVar(&objects, "objects", nil, "dump only objects matching these glob patterns; "+
-		"other files are kept and schema.lock is merged")
 	f.StringVar(&out, "out", "", "schema directory to write (default: schema/ of the module); "+
 		"schema.lock is written next to it")
 	_ = cmd.MarkFlagRequired("module")

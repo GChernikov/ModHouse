@@ -320,7 +320,6 @@ type runOptions struct {
 	to              int64
 	noLock          bool
 	noVerify        bool
-	objects         []string
 	previous        *previousFiles
 	owners          map[string]string
 	explain         bool
@@ -405,8 +404,6 @@ func NoVerify() RunOption { return func(o *runOptions) { o.noVerify = true } }
 // when several modules share a scratch database (schema refresh, check consistency).
 func Owners(m map[string]string) RunOption { return func(o *runOptions) { o.owners = m } }
 
-// Objects limits Dump to objects whose names match any of the glob patterns
-// (path.Match syntax).
 // previousFiles are the files of an earlier dump elsewhere (OutputFiles).
 type previousFiles struct {
 	schema []*project.File
@@ -418,10 +415,6 @@ type previousFiles struct {
 // the schema directory, and the schema.lock next to them (nil without one).
 func OutputFiles(schema []*project.File, lock *project.Lock) RunOption {
 	return func(o *runOptions) { o.previous = &previousFiles{schema, lock} }
-}
-
-func Objects(patterns ...string) RunOption {
-	return func(o *runOptions) { o.objects = append(o.objects, patterns...) }
 }
 
 // sourceOrder orders a scratch install by the references in the schema files instead of

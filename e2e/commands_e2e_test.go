@@ -37,17 +37,18 @@ const (
 // of the golden file of the JSON document (internal/cli/testdata/document.golden), so a
 // new command fails TestCommands until it is listed here.
 var commands = map[string][]string{
-	"version":           {"version"},
-	"lint":              {"lint"},
-	"plan":              {"plan"},
-	"install":           {"install"},
-	"adopt":             {"adopt"},
-	"rollback":          {"rollback"},
-	"reapply":           {"reapply", "20260101000000"},
-	"verify":            {"verify"},
-	"status":            {"status"},
-	"diff":              {"diff"}, // --source and --target added
-	"schema dump":       {"schema", "dump", "--module", "core", "--out", "dump"},
+	"version":  {"version"},
+	"lint":     {"lint"},
+	"plan":     {"plan"},
+	"install":  {"install"},
+	"adopt":    {"adopt"},
+	"rollback": {"rollback"},
+	"reapply":  {"reapply", "20260101000000"},
+	"verify":   {"verify"},
+	"status":   {"status"},
+	"diff":     {"diff"}, // --source and --target added
+	// the same module without migrations (export.yaml): a dump takes no module with them
+	"schema dump":       {"schema", "dump", "--config", "export.yaml", "--module", "core", "--out", "dump"},
 	"schema refresh":    {"schema", "refresh", "--base-ref", "base"},
 	"schema install":    {"schema", "install"},
 	"schema render":     {"schema", "render", "--out", "rendered.sql"},
@@ -77,7 +78,7 @@ func TestCommands(t *testing.T) {
 		args := r.args(cmd, a)
 		r.check(cmd, usage, 1, "usage", a, false, append(slices.Clone(args), "--no-such-flag")...)
 		if cmd != "version" {
-			r.check(cmd, badConfig, 1, "config_invalid", a, false, append([]string{"--config", "missing.yaml"}, args...)...)
+			r.check(cmd, badConfig, 1, "config_invalid", a, false, append(slices.Clone(args), "--config", "missing.yaml")...)
 		}
 		if !slices.Contains(offline, cmd) {
 			r.check(cmd, unavailable, 1, "database_unavailable", downDSN, false, r.args(cmd, downDSN)...)
@@ -108,6 +109,7 @@ func TestCommands(t *testing.T) {
 	r.check("test", success, 0, "", a, false, "test")
 	r.check("diff", success, 0, "", a, false, r.args("diff", a)...)
 	r.check("schema dump", success, 0, "", a, false, r.args("schema dump", a)...)
+	r.check("schema dump", refused, 2, "dump_refused", a, false, "schema", "dump", "--module", "core")
 	r.check("schema render", success, 0, "", a, false, r.args("schema render", a)...)
 	r.check("schema install", findings, 2, "target_not_empty", a, false, r.args("schema install", a)...)
 	empty, _ := chtest.NewDatabase(t, r.env)
@@ -195,8 +197,11 @@ func newCommandRun(t *testing.T) *commandRun {
 	if env.IsCluster() {
 		topology = "{mode: cluster, cluster: '{cluster}'}"
 	}
-	r.write("modhouse.yaml", "connection:\n  dsn: \"${COMMANDS_DSN}\"\ntopology: "+topology+
-		"\nmodules_dir: modules\nallow_rollback: true\ntest_environment: true\nlock: {timeout: 1s}\n")
+	for config, dir := range map[string]string{"modhouse.yaml": "modules", "export.yaml": "export"} {
+		r.write(config, "connection:\n  dsn: \"${COMMANDS_DSN}\"\ntopology: "+topology+
+			"\nmodules_dir: "+dir+"\nallow_rollback: true\ntest_environment: true\nlock: {timeout: 1s}\n")
+	}
+	r.write("export/core/module.yaml", "")
 	table := "CREATE TABLE IF NOT EXISTS t @on (id UInt64) ENGINE = @replicated(t) ORDER BY id;\n"
 	r.write("modules/core/schema/t.sql", table)
 	r.write("modules/core/schema/t_v.sql", "CREATE OR REPLACE VIEW t_v @on AS SELECT id FROM t;\n")

@@ -149,6 +149,10 @@ func TestDumpReproducesSchema(t *testing.T) {
 	}
 
 	compareCatalogDDL(t, a)
+	// A dump takes a module without a history.
+	maps.DeleteFunc(fsys, func(p string, _ *fstest.MapFile) bool {
+		return strings.HasPrefix(p, "shop/migrations/") || p == "shop/schema.lock"
+	})
 	d, err := testEngine(t, env, a, fsys).Dump(ctx, "shop")
 	if err != nil {
 		t.Fatal(err)
@@ -504,10 +508,6 @@ func TestDumpCompleteReplicaCatalog(t *testing.T) {
 	var refused *engine.DumpRefusedError
 	if d != nil || !errors.As(err, &refused) || !strings.Contains(err.Error(), "remote_rmv") {
 		t.Fatalf("want refusal before writing a partial catalog, got %v, %v", d, err)
-	}
-	d, err = testEngine(t, env, db, fsys).Dump(ctx, "g", engine.Objects("common"))
-	if err != nil || len(d.Lock.Objects) != 1 {
-		t.Fatalf("scoped dump: %v, %v", d, err)
 	}
 	d, err = testEngine(t, env, db, fsys, engine.WithDump(engine.DumpConfig{
 		DatabaseVar: "CH_DB", Exclude: []string{"remote_rmv"},

@@ -338,21 +338,10 @@ func TestDumpSelectionWithoutInstallGraph(t *testing.T) {
 	if owners["raw"] != "core" || owners["agg"] != "reports" || recorded["raw"] != "reports" {
 		t.Fatalf("resolved owners %+v, recorded %+v", owners, recorded)
 	}
-	got, err := dumpObjects(r.p.Module("core"), tables, owners, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	got := dumpObjects(r.p.Module("core"), tables, owners)
 	want := map[string]bool{"raw": true, "new_core": true, "unowned": true}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("selection %+v, want %+v", got, want)
-	}
-	got, err = dumpObjects(r.p.Module("core"), tables, owners, []string{"new_*"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want = map[string]bool{"raw": false, "new_core": true, "unowned": false}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("pattern selection %+v, want %+v", got, want)
 	}
 }
 

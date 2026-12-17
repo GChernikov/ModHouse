@@ -680,10 +680,10 @@ Run again, it keeps the placeholders the author wrote. If you adopt the database
 subsequent schema changes go through migrations and `schema refresh`.
 
 ```
-modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--format text|json]
+modhouse schema dump --module M [--out DIR] [--format text|json]
 ```
 
-- **Changes:** the files `schema/` and `schema.lock` of the module: a full dump removes
+- **Changes:** the files `schema/` and `schema.lock` of the module: a dump removes
   the schema files of objects that are gone.
 - **Needs:** a connection to the database to describe. In cluster or replicated
   topology the reader also needs the cluster metadata grants: `SELECT` on
@@ -694,13 +694,11 @@ modhouse schema dump --module M [--objects PATTERN] [--out DIR] [--format text|j
 
 ```bash
 modhouse schema dump --module shop
-modhouse schema dump --module shop --objects 'orders*'
 ```
 
 | Flag | What it does |
 |---|---|
 | `--module M` | the module to write (required) |
-| `--objects PATTERN` | only the objects matching these glob patterns; other files kept |
 | `--out DIR` | write into DIR instead of `schema/` of the module; the previous files are those of DIR when it has any |
 
 **Details**
@@ -711,10 +709,11 @@ default output is `modules_dir/M/schema`. `schema.lock` of the module, with each
 object's `file`, is written next to the output directory (`--out DIR` →
 `DIR/../schema.lock`).
 
-A full dump replaces the `.sql` files under the output directory and its subfolders
-(hidden folders and other files are kept), so dropped objects disappear. With
-`--objects` the other files are kept and the objects are merged into the existing
-`schema.lock`, which must have the same migration boundary (below).
+A dump takes the whole module and replaces the `.sql` files under the output directory
+and its subfolders (hidden folders and other files are kept), so dropped objects
+disappear. There is no dump of a part of a module: which objects a module has is said by
+its files, and an object changes its module by moving its file
+([Adopting an existing database](../guides/MIGRATING.md)).
 
 Every refusal (below) comes before the first file is written. The files are then
 written in place, `schema.lock` last; a dump that fails midway leaves them partly
@@ -723,20 +722,26 @@ written: restore them from Git.
 The generated SQL stays inside the selected schema directory. The directory and its
 adjacent `schema.lock` must be ordinary paths rather than symbolic links.
 
-**The migration boundary.** `migration` of `schema.lock` is the last migration of
-ModHouse whose effect the dumped database has, as its journal (`modhouse_versions`)
-tells, never as the files do: 0 for a module without migrations, and the journal is not
-read. A module with migrations must be installed, every applied migration with its file
-unedited (checksum), no version whose latest event is `failed` or `unknown` (its file
-deleted since or not: it may have changed a part of the schema), and the applied ones
-first in the order of the module; else the dump is refused (`dump_refused`): use
-`schema refresh`, or dump into a module without migrations. No other migrator is read.
+**Modules without a history only.** A dump is the first snapshot of a module, or the
+snapshot of a module whose database another tool migrates. It reads no journal, and its
+`schema.lock` includes no migration (`migration` absent). So it refuses (`dump_refused`),
+before it writes anything:
+
+- a module with files in `migrations/`, also invalid ones;
+- a module whose `schema.lock` has a `migration`, and an output (`--out`) next to such a
+  `schema.lock`.
+
+The schema of such a module comes from its migrations: [`schema refresh`](#schema-refresh)
+writes it, and `diff` compares the database with a fresh install. An adopted module that
+has no migration yet looks like any other without them, and is dumped.
 
 **What is dumped.** Objects of other modules (the inventory), the state tables,
 `.inner*` tables and the objects of `dump.exclude` (listed as `excluded`) are skipped, and so are objects without the module's `prefix` when it
 has one. The inventory is `schema/` of the other modules, so tables created by the
 migrations of a migration-only module, or by another tool, are taken as well: use a
-prefix or `--objects` (comma-separated glob patterns) to exclude them.
+prefix, or `dump.exclude` for the objects of another tool. A schema file of a module with
+a `prefix` that declares an object without it refuses the dump: no module would dump that
+object, and its file would be removed.
 
 **Cluster completeness.** In configured cluster or replicated topology a live dump
 reads placement across all replicas (unavailable replicas are not skipped). If a
@@ -852,7 +857,7 @@ another, and two places of one value keep their own variables. What a kept place
 claims is checked against the live objects before anything is written:
 
 - a variable alone at a place must have one value at all its places, in the objects of
-  this dump and in the files of the other modules (or other objects of a partial dump);
+  this dump and in the files of the other modules;
 - a template must give the live value with the values of `vars`; a variable without a
   value in `vars` cannot;
 - a variable alone at one place cannot stand in a template at another;

@@ -40,10 +40,21 @@ first run, configure the `dump` section. It turns environment-specific values ba
 `${VAR}` placeholders ([CONFIGURATION.md](CONFIGURATION.md#dump)):
 
 ```bash
-modhouse schema dump --module core --objects 'events*,users*'   # no prefix: select by pattern
-modhouse schema dump --module reports                            # prefix reports__
+modhouse schema dump --module core      # every object no other module declares
+modhouse schema dump --module reports   # with the prefix reports__: only its objects
 ```
 
+- Where the names share no prefix, the files say which module an object belongs to. Split
+  the database in three steps, while nothing changes its schema:
+    1. dump everything into one module (`core`);
+    2. create the other modules, move the files of their objects from
+       `modules/core/schema/` to `modules/reports/schema/`, and set `depends_on`;
+    3. dump every module again: each takes the objects its files declare, and ModHouse
+       writes both `schema.lock` files. Do not edit those by hand.
+
+  The variables of a moved object keep the names of its first module (`${core.names.source.host}`);
+  rename them in the file if you like, the next dump keeps what you write. An object no
+  file declares yet goes to the module dumped first: dump `core` first, or move its file.
 - Run it against production, or a fresh copy of it, with the same ClickHouse version.
   `schema dump` only reads. The `schema.lock` it writes is what `adopt` later compares
   with production, and `SHOW CREATE` output can differ between ClickHouse versions.

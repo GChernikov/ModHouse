@@ -458,7 +458,6 @@
 .result.files[].object string
 .result.files[].kind string
 .result.files[].verbatim bool, omitempty
-.result.partial bool
 .result.portable object, omitempty
 .result.portable.variables array
 .result.portable.variables[] object
@@ -502,7 +501,6 @@
 .result[].files[].object string
 .result[].files[].kind string
 .result[].files[].verbatim bool, omitempty
-.result[].partial bool
 .result[].portable object, omitempty
 .result[].portable.variables array
 .result[].portable.variables[] object

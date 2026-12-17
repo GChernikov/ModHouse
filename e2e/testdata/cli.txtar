@@ -97,14 +97,6 @@ stdout 'pending shop/migrations/20260602000000_failing.sql \(last failed at .* b
 modhouse status --format json
 stdout '"action": "failed",[\s\S]*"run_id": "<run_id>",\n\s*"error": "statement 2 of 2'
 
-# While the journal has the failed migration, a dump is refused before it writes a file,
-# the file of the migration deleted or not: its first statement may have changed the
-# schema.
-rm modules/shop/migrations/20260602000000_failing.sql
-! modhouse schema dump --module shop --out dump/schema
-code 2
-stderr 'migration 20260602000000 \(20260602000000_failing.sql\) failed and may have changed'
-! exists dump/schema.lock
 # Go forward (docs/guides/MIGRATION_PLAYBOOK.md): the fixed migration runs, and rolled
 # back it leaves the database at 20260601000000.
 cp fixed.sql modules/shop/migrations/20260602000000_failing.sql
@@ -124,26 +116,39 @@ stderr 'verify failed'
 sql 'CREATE VIEW orders_v AS SELECT id, amount FROM orders WHERE amount > 0'
 modhouse verify
 
-# The database is at the migration 20260601000000, which schema.lock of shop does not
-# include yet: a part of the module cannot merge into that lock.
-! modhouse schema dump --module shop --objects 'orders*' --out dump/schema
+# A module with migrations has its history: schema refresh writes it, a dump is refused
+# before it writes a file.
+! modhouse schema dump --module shop --out dump/schema
 code 2
-stderr 'the schema.lock a partial dump \(--objects\) merges into at 20260101000000'
-# schema dump writes the database as its variable and keeps the placeholders of the
-# files of the module: the password the server hides stays ${CH_PASSWORD}. A whole
-# dump also takes daily: reports has no schema/ that declares it. The boundary is what
-# the journal applied.
-modhouse schema dump --module shop --out dump/schema
+stderr 'module shop has migrations: .* schema refresh'
+! exists dump/schema.lock
+# The same module without its history exports the database. schema dump writes the database
+# as its variable and keeps the placeholders of the files of the module: the password the
+# server hides stays ${CH_PASSWORD}. It takes daily too: no other module declares it.
+mkdir export
+exec cp -r modules/shop export/shop
+exec rm -r export/shop/migrations export/shop/schema.lock export/shop/tests
+exec sed 's/^modules_dir: modules/modules_dir: export/' modhouse.yaml
+cp stdout export.yaml
+modhouse --config export.yaml schema dump --module shop --out dump/schema
 stdout 'object\(s\) of shop'
 stdout 'CH_PASSWORD: required'
 grep 'DB ''\$\{CH_DB\}''' dump/schema/orders_dict.sql
 grep 'PASSWORD ''\$\{CH_PASSWORD\}''' dump/schema/orders_dict.sql
 grep '`\$\{CH_DB\}`.orders' dump/schema/orders_dict.sql
-grep '^migration: 20260601000000' dump/schema.lock
+! grep '^migration:' dump/schema.lock
+# A lock that claims migrations is not replaced by one that claims none.
+cp dump/schema.lock lock.before
+cp modules/shop/schema.lock dump/schema.lock
+! modhouse --config export.yaml schema dump --module shop --out dump/schema
+code 2
+stderr 'would replace a schema.lock that includes migrations up to 20260101000000'
+cmp dump/schema.lock modules/shop/schema.lock
+cp lock.before dump/schema.lock
 # Run again into the same directory, the dump keeps what is there, byte for byte.
 cp dump/schema/orders_dict.sql orders_dict.before
 cp dump/schema.lock lock.before
-modhouse schema dump --module shop --out dump/schema
+modhouse --config export.yaml schema dump --module shop --out dump/schema
 cmp dump/schema/orders_dict.sql orders_dict.before
 cmp dump/schema.lock lock.before
 

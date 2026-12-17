@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"maps"
 	"math/rand/v2"
 	"reflect"
 	"regexp"
@@ -164,6 +165,8 @@ func TestDatabaseNamedLikeSchemaWords(t *testing.T) {
 	}
 	fsys := zooFS(env)
 	fsys["z/schema/v_alias.sql"] = file("CREATE OR REPLACE VIEW v_alias AS SELECT a.id, a.s FROM types AS a")
+	// A dump takes a module without a history.
+	maps.DeleteFunc(fsys, func(p string, _ *fstest.MapFile) bool { return strings.HasPrefix(p, "z/migrations/") })
 	want := lockOf(t, env, fsys)
 	locked := withDump(fsys, want)
 	dump := func(t *testing.T, db *sql.DB) map[string]string {

@@ -24,8 +24,6 @@ type Dump struct {
 	Module string      `json:"module"`
 	Files  []DumpFile  `json:"files"`
 	Lock   *SchemaLock `json:"-"`
-	// Partial is set when Objects limited the dump; Write then keeps other files.
-	Partial bool `json:"partial"`
 	// Portable is what a dump of a live database wrote as variables and found the
 	// environment needs; nil for schema refresh.
 	Portable *PortableDump `json:"portable,omitempty"`
@@ -46,48 +44,43 @@ type DumpFile struct {
 // Dump generates schema files and schema.lock of a module from the live database
 // (docs/spec/CLI.md, "schema dump"). It takes the objects of the current database that no
 // other module declares (and that start with the module prefix, if it has one),
-// skipping state tables and .inner tables; Objects narrows them further. An object
-// keeps the schema file it has in the module (any folder); a new one goes to the root
-// of schema/ (docs/DESIGN.md, "Naming and files"). A live database has no history: the
-// files are the server's DDL by the built-in transforms, with the places that name the
-// environment as variables (PortableDump) and the placeholders of the previous files
-// kept. Nothing else may change the database meanwhile.
+// skipping state tables and .inner tables. An object keeps the schema file it has in the
+// module (any folder); a new one goes to the root of schema/ (docs/DESIGN.md, "Naming and
+// files"). A live database has no history, and a module with one is refused
+// (checkDumpable): the files are the server's DDL by the built-in transforms, with the
+// places that name the environment as variables (PortableDump) and the placeholders of
+// the previous files kept. Nothing else may change the database meanwhile.
 func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*Dump, error) {
 	p, err := e.Load()
 	if err != nil {
 		return nil, err
 	}
 	ro := newRunOptions(opts)
+	if p.Module(module) == nil {
+		return nil, &UnknownModuleError{Name: module}
+	}
+	if err := checkDumpable(p.Module(module), ro.previous); err != nil {
+		return nil, err
+	}
 	if ro.previous != nil {
 		p = ro.previous.into(p, module)
+	}
+	m := p.Module(module)
+	if err := checkDumpPrefix(m); err != nil {
+		return nil, err
 	}
 	f, err := e.dumpFacts(ctx, p, nil, ro.owners)
 	if err != nil {
 		return nil, err
 	}
-	m := p.Module(module)
-	if m == nil {
-		return nil, &UnknownModuleError{Name: module}
-	}
-	keep, err := dumpObjects(m, f.tables, f.owners, ro.objects)
-	if err != nil {
-		return nil, err
-	}
+	keep := dumpObjects(m, f.tables, f.owners)
 	excluded := excludeObjects(keep, e.opts.dump.Exclude)
 	if e.opts.topology.IsCluster() {
-		if err := e.checkDumpCatalog(ctx, m, f, ro.objects); err != nil {
+		if err := e.checkDumpCatalog(ctx, m, f); err != nil {
 			return nil, err
 		}
 	}
-	if len(excluded) > 0 && len(m.Migrations) > 0 {
-		return nil, unprovenBoundary(m, "dump.exclude leaves out "+strings.Join(excluded, ", ")+
-			", which one of them may have created")
-	}
-	boundary, err := e.dumpBoundary(ctx, m, len(ro.objects) > 0)
-	if err != nil {
-		return nil, err
-	}
-	d := newDump(m, f, len(ro.objects) > 0, boundary)
+	d := newDump(m, f, 0)
 	d.Excluded = excluded
 	if d.Portable, err = e.newPortable(ctx, p, module, f.k); err != nil {
 		return nil, err
@@ -121,7 +114,7 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 
 // checkDumpCatalog guards live dumps against silently dropping objects that
 // exist only on other replicas. It checks names, not DDL equivalence or placement.
-func (e *Engine) checkDumpCatalog(ctx context.Context, m *Module, f *dumpFacts, patterns []string) error {
+func (e *Engine) checkDumpCatalog(ctx context.Context, m *Module, f *dumpFacts) error {
 	srv, err := server.Read(ctx, e.db, e.opts.topology.Cluster)
 	if err != nil {
 		return err
@@ -138,10 +131,7 @@ func (e *Engine) checkDumpCatalog(ctx context.Context, m *Module, f *dumpFacts, 
 			remote = append(remote, ddl.Table{Name: name})
 		}
 	}
-	keep, err := dumpObjects(m, remote, f.owners, patterns)
-	if err != nil {
-		return err
-	}
+	keep := dumpObjects(m, remote, f.owners)
 	excludeObjects(keep, e.opts.dump.Exclude)
 	var missing []string
 	for name, selected := range keep {
@@ -173,8 +163,8 @@ type dumpFacts struct {
 	// defaults are default_replica_path and default_replica_name of the server
 	// (serverReplicaDefaults).
 	defaults server.ReplicaDefault
-	// Canonical DDL is derived from the graph on demand. Partial dumps only
-	// need selected objects; refresh proof also needs their dependencies.
+	// Canonical DDL is derived from the graph on demand. A dump needs only the objects
+	// of its module; refresh proof also needs their dependencies.
 	canonical map[string]string
 }
 
@@ -238,9 +228,9 @@ func (e *Engine) dumpFacts(ctx context.Context, p *Project, g *ddl.Graph,
 }
 
 // newDump is an empty dump of module m at the migration boundary.
-func newDump(m *Module, f *dumpFacts, partial bool, boundary int64) *Dump {
+func newDump(m *Module, f *dumpFacts, boundary int64) *Dump {
 	return &Dump{
-		Module: m.Name, Partial: partial,
+		Module: m.Name,
 		Lock: &SchemaLock{
 			Version: project.LockVersion, ServerVersion: f.version, Migration: boundary,
 			Objects: map[string]project.LockObject{},
@@ -428,27 +418,60 @@ func (e *Engine) dumpOwners(p *Project, recorded map[string]string) map[string]s
 }
 
 // dumpObjects selects the objects of the module from the resolved ownership.
-func dumpObjects(m *Module, tables []ddl.Table, owners map[string]string, patterns []string) (map[string]bool, error) {
+func dumpObjects(m *Module, tables []ddl.Table, owners map[string]string) map[string]bool {
 	keep := make(map[string]bool)
 	for _, t := range tables {
 		switch {
 		case owners[t.Name] != "" && owners[t.Name] != m.Name, DefaultStateTables().Has(t.Name):
-			continue
 		case m.Prefix != "" && !strings.HasPrefix(t.Name, m.Prefix):
-			continue
+		default:
+			keep[t.Name] = true
 		}
-		match := len(patterns) == 0
-		for _, pat := range patterns {
-			ok, err := path.Match(pat, t.Name)
-			if err != nil {
-				return nil, fmt.Errorf("objects pattern %q: %w", pat, err)
-			}
-			match = match || ok
-		}
-		keep[t.Name] = match
 	}
 
-	return keep, nil
+	return keep
+}
+
+// checkDumpable refuses the dump of a module that has a history of its own: migration
+// files, also invalid ones, or a schema.lock that includes migrations, in the module m or
+// where the dump writes (previous, --out). A dump knows no history; its lock claims none,
+// and over such a module a fresh install would run again what the schema has.
+func checkDumpable(m *Module, previous *previousFiles) error {
+	var reason string
+	switch {
+	case len(m.Migrations) > 0:
+		reason = "has migrations"
+	case m.Lock != nil && m.Lock.Migration != 0:
+		reason = fmt.Sprintf("has a schema.lock that includes migrations up to %d", m.Lock.Migration)
+	case previous != nil && previous.lock != nil && previous.lock.Migration != 0:
+		reason = fmt.Sprintf("would replace a schema.lock that includes migrations up to %d", previous.lock.Migration)
+	default:
+		return nil
+	}
+
+	return refuseDump("module %s %s: its schema comes from them, write it with schema refresh (schema dump exports a "+
+		"database into a module without migrations; diff compares two databases)", m.Name, reason)
+}
+
+// checkDumpPrefix refuses a schema file of m that declares an object without the prefix
+// of the module: no module would dump the object, and the dump would remove its file.
+func checkDumpPrefix(m *Module) error {
+	if m.Prefix == "" {
+		return nil
+	}
+	var foreign []string
+	for name, f := range schemaObjects(m) {
+		if !strings.HasPrefix(name, m.Prefix) {
+			foreign = append(foreign, name+" ("+f.Path+")")
+		}
+	}
+	if len(foreign) == 0 {
+		return nil
+	}
+	slices.Sort(foreign)
+
+	return refuseDump("module %s has the prefix %s, and its schema files declare objects without it: %s; move them to "+
+		"another module, or change the prefix", m.Name, m.Prefix, strings.Join(foreign, ", "))
 }
 
 // keepConfirmed keeps in the entry of an unchanged object what the server that wrote its

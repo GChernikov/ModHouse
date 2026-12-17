@@ -168,7 +168,7 @@ func (kp *keeper) observe(object, address, text, live string) binding {
 
 // observeOthers records the live values of the variables of the dumped objects where the
 // files of the project that this dump does not write name them alone: objects of other
-// modules, those a partial dump leaves. Their expressions are not checked.
+// modules. Their expressions are not checked.
 func (kp *keeper) observeOthers(p *Project, g *ddl.Graph, dumped map[string]project.LockObject) {
 	shared := make(map[string]bool)
 	for _, names := range []map[string][]observation{kp.seen, kp.used} {

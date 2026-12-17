@@ -780,12 +780,9 @@ func (e *Engine) refreshDump(ctx context.Context, p *Project, f *dumpFacts, name
 	if m == nil {
 		return nil, &UnknownModuleError{Name: name}
 	}
-	keep, err := dumpObjects(m, f.tables, f.owners, nil)
-	if err != nil {
-		return nil, err
-	}
-	d := newDump(m, f, false, m.LastMigration()) // the history has every migration
-	err = e.dumpTables(ctx, m, f, keep, d, pv, func(o dumpedObject) (objectFile, error) {
+	keep := dumpObjects(m, f.tables, f.owners)
+	d := newDump(m, f, m.LastMigration()) // the history has every migration
+	err := e.dumpTables(ctx, m, f, keep, d, pv, func(o dumpedObject) (objectFile, error) {
 		if old, ok := e.unchanged(ctx, f.k, pv, m, o.sf, o.t.Name, o.canonical); ok {
 			pv.checkFileBindings(m.Name, o.t.Name, o.sf, string(o.sf.Content))
 

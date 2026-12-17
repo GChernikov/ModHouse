@@ -8,7 +8,6 @@ import (
 
 	"github.com/gchernikov/modhouse/internal/engine"
 	"github.com/gchernikov/modhouse/internal/errcode"
-	mhproject "github.com/gchernikov/modhouse/internal/project"
 )
 
 // The code of each refusal is part of the JSON contract (docs/spec/OUTPUT.md, "Error codes"),
@@ -39,55 +38,6 @@ func TestRefusals(t *testing.T) {
 		if msg := tc.err.Error(); !strings.Contains(msg, tc.name) {
 			t.Errorf("%T: %q does not name %s", tc.err, msg, tc.name)
 		}
-	}
-}
-
-// A partial dump keeps the other files and merges its objects into the existing
-// schema.lock; a full dump replaces both.
-func TestDumpWrite(t *testing.T) {
-	dir := t.TempDir()
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	schema, lockPath := filepath.Join(dir, "schema"), filepath.Join(dir, "schema.lock")
-	entry := func(ddl string) mhproject.LockObject {
-		return mhproject.LockObject{Kind: "table", File: "x.sql", DDL: ddl}
-	}
-	full := &engine.Dump{
-		Files: []engine.DumpFile{{Path: "a.sql", Content: []byte("a")}, {Path: "b.sql", Content: []byte("b")}},
-		Lock:  &engine.SchemaLock{Objects: map[string]mhproject.LockObject{"a": entry("A"), "b": entry("B")}},
-	}
-	if err := full.Write(root, "schema"); err != nil {
-		t.Fatal(err)
-	}
-	partial := &engine.Dump{
-		Partial: true, Files: []engine.DumpFile{{Path: "b.sql", Content: []byte("b2")}},
-		Lock: &engine.SchemaLock{ServerVersion: "26.10", Objects: map[string]mhproject.LockObject{"b": entry("B2")}},
-	}
-	if err := partial.Write(root, "schema"); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(lockPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, err := mhproject.ParseLock(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if l.Objects["a"].DDL != "A" || l.Objects["b"].DDL != "B2" || l.ServerVersion != "26.10" {
-		t.Errorf("merged lock: %+v", l)
-	}
-	if _, err := os.Stat(filepath.Join(schema, "a.sql")); err != nil {
-		t.Errorf("a partial dump removed a.sql: %v", err)
-	}
-	if err := full.Write(root, "schema"); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(schema, "b.sql")); string(b) != "b" {
-		t.Errorf("b.sql after a full dump: %q", b)
 	}
 }
 

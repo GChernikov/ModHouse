@@ -203,8 +203,8 @@ an unchanged object verbatim.
   comparing re-formats the lock with the server checked. A `schema refresh` that keeps
   every entry keeps it too.
 - `migration`: the version of the newest migration of the module the schema includes
-  (absent: none). It is the last migration of HEAD for `schema refresh`, of the module's
-  files for `schema dump`; a partial dump keeps the one of the lock. Rule
+  (absent: none). It is the last migration of HEAD for `schema refresh`; `schema dump`
+  takes only a module without migrations and writes none. Rule
   `schema_lock_current` reports a migration after it, and `schema refresh` refuses a base
   ref whose lock records an older migration than the ref has ([CLI.md](CLI.md)). A
   bootstrap records the migrations up to it and runs the later ones after the module is

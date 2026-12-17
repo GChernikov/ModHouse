@@ -399,7 +399,7 @@ func TestRefreshReplicatedArgs(t *testing.T) {
 	if _, err := newEngine(db, head, "").Install(ctx); err != nil {
 		t.Fatal(err)
 	}
-	live, err := newEngine(db, head, "omit").Dump(ctx, "m")
+	live, err := newEngine(db, fstest.MapFS{"m/module.yaml": file("")}, "omit").Dump(ctx, "m")
 	if err != nil {
 		t.Fatal(err)
 	}
