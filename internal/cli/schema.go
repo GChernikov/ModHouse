@@ -36,13 +36,11 @@ func (a *app) dumpCommand() *cobra.Command {
 					return err
 				}
 				// The previous files are those of the output, when it has them.
-				schema, lock, err := loader.ReadDumpOutput(os.DirFS(filepath.Dir(abs)), filepath.Base(abs))
+				at, err := loader.ReadDumpOutput(os.DirFS(filepath.Dir(abs)), filepath.Base(abs))
 				if err != nil {
 					return fmt.Errorf("previous dump in %s: %w", filepath.Dir(abs), err)
 				}
-				if schema != nil || lock != nil {
-					opts = append(opts, engine.OutputFiles(schema, lock))
-				}
+				opts = append(opts, engine.OutputFiles(at.Schema, at.Lock, at.Migrations))
 			}
 			d, err := eng.Dump(cmd.Context(), module, opts...)
 			if err != nil {

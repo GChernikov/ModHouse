@@ -131,12 +131,15 @@ func transformTokens(ddl string, o TransformOptions) string {
 	return apply(ddl, edits)
 }
 
-// unqualify strips the database of db.name at toks[i]; before a call it becomes keep
-// instead.
+// unqualify strips the database of db.name at toks[i]; before a call, and in cluster(),
+// which takes no table without a database, it becomes keep instead.
 func unqualify(toks []sqlfile.Token, i int, db, keep string) []edit {
 	switch {
-	case i+3 >= len(toks) || !toks[i+3].Is("(") || toks[i+3].Off != toks[i+2].End:
+	case !clusterTable(toks, i) &&
+		(i+3 >= len(toks) || !toks[i+3].Is("(") || toks[i+3].Off != toks[i+2].End):
 		return []edit{{toks[i].Off, toks[i+2].Off, ""}}
+	case keep != db && (toks[i].Kind == sqlfile.Ident || clusterTable(toks, i)):
+		return []edit{{toks[i].Off, toks[i].End, "`" + keep + "`"}} // a name of any database
 	case keep != db:
 		return []edit{{toks[i].Off, toks[i].End, keep}}
 	default:
@@ -319,6 +322,66 @@ func header(ddl, name, cluster string) string {
 	}
 
 	return ddl[:c.Off] + before + ddl[c.Off:c.End] + after + ddl[c.End:]
+}
+
+// BareCreate returns the CREATE of name in ddl, a schema file, as the server would show it:
+// without OR REPLACE, IF NOT EXISTS and ON CLUSTER. It reports false without one.
+func BareCreate(ddl, name string) (string, bool) {
+	sts := sqlfile.Statements(ddl)
+	if len(sts) == 0 {
+		return "", false
+	}
+	c, ok := sqlfile.ParseCreateOf(sts[0], name)
+	if !ok {
+		return "", false
+	}
+	kind, after := ddl[c.At:c.Off], ddl[c.End:]
+	for _, t := range sqlfile.LexCode(kind) {
+		if t.Is("IF") {
+			kind = kind[:t.Off]
+		}
+	}
+	for i, toks := 0, sqlfile.LexCode(after); i < len(toks); i++ {
+		if toks[i].Is(";") {
+			after = after[:toks[i].Off]
+
+			break
+		}
+	}
+	if toks := sqlfile.LexCode(after); c.OnCluster && len(toks) > 2 {
+		after = after[toks[2].End:]
+	}
+
+	return "CREATE " + kind + ddl[c.Off:c.End] + after, true
+}
+
+// HasName reports whether ddl or the SQL of a dictionary query in it has the name of the
+// database db, or a part equal to it, in a string literal, a qualifier or an argument
+// (remote('h', db, t)).
+func HasName(ddl, db string) bool {
+	toks := sqlfile.LexCode(ddl)
+	for i, t := range toks {
+		switch {
+		case !t.IsQuoted():
+			if t.IsName() && strings.Contains(t.Value, db) && i+1 < len(toks) &&
+				(toks[i+1].Is(".") || i > 0 && argument(toks[i-1], toks[i+1])) {
+				return true
+			}
+		case i > 0 && (toks[i-1].Is("QUERY") || toks[i-1].Is("INVALIDATE_QUERY")):
+			if HasName(sqlfile.Unquote(t.Text), db) {
+				return true
+			}
+		case strings.Contains(sqlfile.Unquote(t.Text), db):
+			return true
+		}
+	}
+
+	return false
+}
+
+// argument reports whether a single token between prev and next is an argument of a list.
+func argument(prev, next sqlfile.Token) bool {
+	return (prev.Is("(") || prev.Is(",")) && (next.Is(",") || next.Is(")"))
 }
 
 // OnCluster adds ON CLUSTER cluster after the name of the CREATE of name in ddl when it

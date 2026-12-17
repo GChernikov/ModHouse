@@ -261,7 +261,7 @@ func TestTransform(t *testing.T) {
 				"(\n    `k` UInt64\n)\nAS SELECT k\nFROM probe.pv(n = 1) AS a, `probe`.`pv`(n = 2) AS b, `probe.pv`(n = 3) AS c, probe.t",
 			TransformOptions{DB: "probe", Objects: objects, Name: "r", DatabaseVar: "CH_DB"},
 			"CREATE MATERIALIZED VIEW IF NOT EXISTS r\nREFRESH EVERY 1 HOUR TO t\n(\n    `k` UInt64\n)\nAS SELECT k\n" +
-				"FROM ${CH_DB}.pv(n = 1) AS a, ${CH_DB}.`pv`(n = 2) AS b, `${CH_DB}.pv`(n = 3) AS c, t;\n",
+				"FROM ${CH_DB}.pv(n = 1) AS a, `${CH_DB}`.`pv`(n = 2) AS b, `${CH_DB}.pv`(n = 3) AS c, t;\n",
 		},
 		{
 			// A literal equal to the database is the database only where a database goes.

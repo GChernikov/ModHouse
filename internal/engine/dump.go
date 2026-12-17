@@ -87,17 +87,12 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 		return nil, err
 	}
 	err = e.dumpTables(ctx, m, f, keep, d, nil, func(o dumpedObject) (objectFile, error) {
-		dumped, err := e.serverFile(ctx, f, o.t.Name, o.src, o.cluster, nil)
-		if err != nil {
-			return objectFile{}, err
-		}
-		live := liveObject{dumped: dumped, entry: ddl.LockDDL(o.canonical), canonical: o.canonical}
-		content, entry, err := d.Portable.write(ctx, o.t, o.sf, live)
+		out, err := e.portableFile(ctx, d.Portable, f, o)
 		if err != nil {
 			return objectFile{}, fmt.Errorf("%s: %w", o.t.Name, err)
 		}
 
-		return objectFile{content: content, entry: entry}, nil
+		return out, nil
 	})
 	if err != nil {
 		return nil, err
@@ -114,6 +109,22 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	}
 
 	return d, nil
+}
+
+// portableFile is the file and the lock entry of the live object o.
+func (e *Engine) portableFile(ctx context.Context, p *PortableDump, f *dumpFacts, o dumpedObject,
+) (objectFile, error) {
+	dumped, err := e.serverFile(ctx, f, o.t.Name, o.src, o.cluster, nil)
+	if err != nil {
+		return objectFile{}, err
+	}
+	live := liveObject{dumped: dumped, entry: ddl.LockDDL(o.canonical), canonical: o.canonical}
+	if live, err = p.withDatabase(ctx, f, o, live); err != nil {
+		return objectFile{}, err
+	}
+	content, entry, err := p.write(ctx, o.t, o.sf, live)
+
+	return objectFile{content: content, entry: entry}, err
 }
 
 // checkDumpCatalog guards live dumps against silently dropping objects that
@@ -454,6 +465,8 @@ func checkDumpable(m *Module, previous *previousFiles) error {
 		reason = fmt.Sprintf("has a schema.lock that includes migrations up to %d", m.Lock.Migration)
 	case previous != nil && previous.lock != nil && previous.lock.Migration != 0:
 		reason = fmt.Sprintf("would replace a schema.lock that includes migrations up to %d", previous.lock.Migration)
+	case previous != nil && previous.migrations:
+		reason = "would be written next to migrations"
 	default:
 		return nil
 	}

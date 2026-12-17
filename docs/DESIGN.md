@@ -637,7 +637,10 @@ placeholder):
   rejected was finding a value in the text (`ReverseVars`), which a place does not do.
   The previous files are the only record of the author's choices: their placeholders
   go back by their place, checked against the live values before anything is written
-  (keepbindings.go), never inferred from a value. A URL is a variable without a value (its credentials
+  (keepbindings.go), never inferred from a value. The database variable the author wrote
+  in a query, which has no places, is kept with the whole file when the server says that the
+  file is the live object (engine/keepdatabase.go), else the dump refuses; matching the
+  tokens of the two texts was tried and rejected: it guessed. A URL is a variable without a value (its credentials
   or query may hold a token), and never reaches the formatter; only the database
   variable the dump writes itself counts as a placeholder in a value; a value the
   server hides at no place (the argument of a parameterised view on 26.11+) refuses the

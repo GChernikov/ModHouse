@@ -239,23 +239,36 @@ func TestConsumerFolders(t *testing.T) {
 func TestReadDumpOutput(t *testing.T) {
 	lock := file("version: 6\nmigration: 7\nobjects: {}\n")
 	for name, c := range map[string]struct {
-		fsys        fstest.MapFS
-		files       int
-		lock, fails bool
+		fsys                    fstest.MapFS
+		files                   int
+		lock, migrations, fails bool
 	}{
-		"nothing":             {fstest.MapFS{}, 0, false, false},
-		"a lock":              {fstest.MapFS{"schema.lock": lock}, 0, true, false},
-		"files":               {fstest.MapFS{"out/a/t.sql": file("x")}, 1, false, false},
-		"both":                {fstest.MapFS{"out/t.sql": file("x"), "schema.lock": lock}, 1, true, false},
-		"an old lock":         {fstest.MapFS{"schema.lock": file("version: 5\n")}, 0, false, true},
-		"a lock of no format": {fstest.MapFS{"out/t.sql": file("x"), "schema.lock": file("version: [")}, 0, false, true},
+		"nothing":       {fsys: fstest.MapFS{}},
+		"a lock":        {fsys: fstest.MapFS{"schema.lock": lock}, lock: true},
+		"files":         {fsys: fstest.MapFS{"out/a/t.sql": file("x")}, files: 1},
+		"both":          {fsys: fstest.MapFS{"out/t.sql": file("x"), "schema.lock": lock}, files: 1, lock: true},
+		"migrations":    {fsys: fstest.MapFS{"migrations/invalid.sql": file("x")}, migrations: true},
+		"no migrations": {fsys: fstest.MapFS{"migrations/.gitkeep": file("")}},
+		"an old lock":   {fsys: fstest.MapFS{"schema.lock": file("version: 5\n")}, fails: true},
+		"a lock of no format": {
+			fsys: fstest.MapFS{"out/t.sql": file("x"), "schema.lock": file("version: [")}, fails: true,
+		},
 	} {
-		files, l, err := ReadDumpOutput(c.fsys, "out")
-		if len(files) != c.files || (l != nil) != c.lock || (err != nil) != c.fails {
-			t.Errorf("%s: %d files, lock %v, %v", name, len(files), l, err)
+		out, err := ReadDumpOutput(c.fsys, "out")
+		if c.fails {
+			if !errors.Is(err, project.ErrInvalidLock) || !strings.Contains(err.Error(), "schema.lock") {
+				t.Errorf("%s: %v", name, err)
+			}
+
+			continue
 		}
-		if c.fails && (!errors.Is(err, project.ErrInvalidLock) || !strings.Contains(err.Error(), "schema.lock")) {
+		if err != nil {
 			t.Errorf("%s: %v", name, err)
+
+			continue
+		}
+		if len(out.Schema) != c.files || (out.Lock != nil) != c.lock || out.Migrations != c.migrations {
+			t.Errorf("%s: %+v", name, out)
 		}
 	}
 }

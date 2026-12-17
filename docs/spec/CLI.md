@@ -494,7 +494,8 @@ modhouse install --dry-run   # print the statements only
     - a macro the run needs that is missing on a replica (`clusterAllReplicas(<cluster>,
       system.macros)`; the server itself in single topology). Checked are the macros in
       the string arguments of `ENGINE = …(…)` and in `ON CLUSTER` of the statements to
-      run, and in the state engine; the server fills in `{database}`, `{table}` and
+      run, and in the state engine (not for `schema install` and `schema render`, which
+      use no state table); the server fills in `{database}`, `{table}` and
       `{uuid}`;
     - when a `CREATE` to run has a `Replicated*MergeTree` without its Keeper path and
       replica name: `default_replica_path` or `default_replica_name` that differ between
@@ -729,7 +730,7 @@ before it writes anything:
 
 - a module with files in `migrations/`, also invalid ones;
 - a module whose `schema.lock` has a `migration`, and an output (`--out`) next to such a
-  `schema.lock`, whether the output exists or not.
+  `schema.lock` or next to a `migrations/` with files, whether the output exists or not.
 
 A `schema.lock` of the module or next to the output that cannot be read (not YAML, an
 older format) may include migrations: an error that names it, and nothing is written.
@@ -771,14 +772,15 @@ kind).
    of that database, on the tokens, as canonical DDL does ([TESTS_FORMAT.md](TESTS_FORMAT.md)):
     - `db.x` of a column `x` of a Nested `db`, or of a table alias named like the
       database, stays; other databases may be referenced on purpose;
-    - before a call (a parameterised view) it becomes `${<dump.database_var>}`, and is
+    - before a call (a parameterised view) and in `cluster()` it becomes `${<dump.database_var>}`, and is
       kept without it;
     - inside literals — dictionary `DB '...'`, qualified names in dictionary queries, a
       literal equal to the database name compared with the column `database` in a
       dictionary query reading only `system.parts` (`SELECT … FROM system.parts WHERE
       database = ''db''`: no projection mentioning `database`, shadowing alias, join,
       `WITH`, `UNION`, subquery or second table, the column unqualified), the name of a dictionary `'db.d'` given
-      to `dictGet`, `dictHas`, `joinGet`, … — the database name is replaced by
+      to `dictGet`, `dictHas`, `joinGet`, …, the table `'db.t'` (or `db.t`) of `cluster()` and
+      `clusterAllReplicas()`, which take no table without a database — the database name is replaced by
       `${<dump.database_var>}` when configured and kept otherwise. It must not be
       stripped there: a dictionary query does not resolve unqualified names in its `DB`.
       Only a `CLICKHOUSE` source without `HOST` or a named collection is treated as local: the `DB` and query of
@@ -872,6 +874,19 @@ claims is checked against the live objects before anything is written:
   (the dump lists the variable as **dropped**), another place is a conflict;
 - an automatic name the files give another place is a conflict: rename one of them.
 
+**The database variable written by hand.** Where the dump keeps the name of the database
+as it may be data or of another server (**check by hand**, below), the author writes
+`${<dump.database_var>}` into the file. The next dump keeps it: where the file, with the
+values of this run, is the live object (the same canonical DDL by this server, the arguments
+of parameterised views compared too), the dump is made of the file, with every variable in
+it, and compared again. Where the server does not confirm it and the object has the name of
+the dumped database, the dump is refused: it does not write the name of its source where the
+author had the variable. So it is for an object that changed, for a file written otherwise
+than the server shows the object (a view without its columns), and for a variable where the
+grammar takes no name (`SAMPLE ${RATIO}`). Write the SQL the server shows into the file,
+with the variable, or delete the file to dump the object anew. An argument of a
+parameterised view that the server hides (26.11+) is refused as before.
+
 A conflict refuses the dump (`dump_refused`), naming the objects and the places. A value
 the server hides is never compared: the kept placeholder stays. Run twice on the same
 database and server, the dump writes the same bytes.
@@ -896,7 +911,8 @@ The output then lists:
   prove it is this database;
 - **dropped**: a variable of a previous file that stands at no place now.
 
-Not done: a value in a free text (a comment, the query of a view) is not looked for; on
+Not done: a value in a free text (a comment, the query of a view) is not looked for, and a
+variable written there is dropped unless the file has the database variable by hand; on
 a cluster the dump reads the catalog of the server it is connected to. JSON: `portable`
 of the result, with `variables` (`name`, `object`, `place`, `value`, `required`),
 `dependencies` (`kind`, `name`, `object`), `unclassified` (`object`, `engine`, `reason`) and
@@ -1212,8 +1228,8 @@ Two objects may each name their own database where the name may belong to anothe
 the `DB` or the query of a dictionary source with a `HOST`, `remote()`. From the DDL it
 cannot be told whether that server is the one of each database (then they are the same
 object of two environments) or one warehouse (then they read different databases). They
-match, and are listed: `matching if HOST or remote() is the server of each database (not
-checked): …`, JSON `unverified_databases`; the exit code does not change. A value of a
+match, and are listed: `matching if each names its own database, which HOST, remote() or
+an alias leaves open (not checked): …`, JSON `unverified_databases`; the exit code does not change. A value of a
 dictionary query equal to the name of the database is data, and two values a difference.
 
 ---

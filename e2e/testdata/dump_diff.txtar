@@ -29,7 +29,7 @@ sql 'CREATE DICTIONARY ext @on (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST
 db b
 sql 'CREATE DICTIONARY ext @on (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST ''127.0.0.1'' USER ''default'' PASSWORD ''modhouse'' DB '''$E2E_DB''' TABLE ''events'')) LIFETIME(0) LAYOUT(FLAT())'
 modhouse diff --source $A_DSN --target $B_DSN
-stdout '^matching if HOST or remote\(\) is the server of each database \(not checked\): ext$'
+stdout '^matching if each names its own database, which HOST, remote\(\) or an alias leaves open \(not checked\): ext$'
 ! stdout 'one server hides'
 stdout '^2 matching'
 modhouse diff --source $A_DSN --target $B_DSN --format json
@@ -71,6 +71,14 @@ cmp modules/m/schema.lock old.lock
 stderr 'm/schema.lock: .*unsupported version 5'
 ! exists fresh
 rm modules/m/schema.lock
+
+# Migration files next to the output, without a lock.
+mkdir other/migrations
+cp 20260101000000_t.sql other/migrations/20260101000000_t.sql
+! modhouse schema dump --module m --out other/schema
+code 2
+stderr 'next to migrations.*schema refresh'
+! exists other/schema other/schema.lock
 
 # The first dump, next to a lock without migrations, and again.
 cp empty.lock export/schema.lock
@@ -135,3 +143,5 @@ migration: 20260101000000
 objects: {}
 -- broken.lock --
 version: [
+-- 20260101000000_t.sql --
+SELECT 1

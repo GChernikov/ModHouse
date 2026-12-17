@@ -568,14 +568,10 @@ func qualifier(toks []sqlfile.Token, i int, db string, objects map[string]bool) 
 
 // shadowedQualifier keeps ambiguous expressions when an explicit alias or CTE
 // shadows the database name. This is deliberately not a SQL name resolver:
-// clear object/relation positions still qualify the database.
+// clear object/relation positions (tablePosition) still qualify the database.
 func shadowedQualifier(toks []sqlfile.Token, i int, db string) bool {
-	if i > 0 {
-		switch prev := toks[i-1]; {
-		case prev.Is("FROM"), prev.Is("JOIN"), prev.Is("TO"), prev.Is("TABLE"),
-			prev.Is("VIEW"), prev.Is("DICTIONARY"), prev.Is("EXISTS"):
-			return false
-		}
+	if tablePosition(toks, i) {
+		return false
 	}
 	for j, t := range toks {
 		if !t.IsName() || t.Value != db {
@@ -588,6 +584,126 @@ func shadowedQualifier(toks []sqlfile.Token, i int, db string) bool {
 	}
 
 	return false
+}
+
+// tablePosition reports whether a qualified name at toks[i] can only be that of a table, a
+// dictionary or a view, never a column: after FROM, JOIN, …, a further table of FROM, the
+// first argument of dictGet, joinGet, … and the table of cluster().
+func tablePosition(toks []sqlfile.Token, i int) bool {
+	if i == 0 {
+		return false
+	}
+	switch prev := toks[i-1]; {
+	case prev.Is("JOIN"):
+		return i < 2 || !toks[i-2].Is("ARRAY")
+	case prev.Is("FROM"), prev.Is("TO"), prev.Is("TABLE"),
+		prev.Is("VIEW"), prev.Is("DICTIONARY"), prev.Is("EXISTS"):
+		return true
+	case prev.Is(",") && listOf(toks, i-1).Is("FROM"):
+		return true
+	}
+
+	return objectArg(toks, i)
+}
+
+// inTable reports whether toks[i:i+3] is db.name, name an object, on the right side of IN
+// (the server prints x IN t as x IN (t)), where an expression has the alias db. It is the
+// table unless the alias has a column of that name, which only the server knows: a file
+// keeps it, a comparison takes it for the table. Where a table has the alias, it is a
+// column (25.5 refuses one there, later releases do not).
+func inTable(toks []sqlfile.Token, i int, db string, objects map[string]bool) bool {
+	if i == 0 || i+2 >= len(toks) || !toks[i].IsName() || toks[i].Value != db || !toks[i+1].Is(".") ||
+		!objects[toks[i+2].Value] || tableAlias(toks, db) {
+		return false
+	}
+
+	return toks[i-1].Is("IN") ||
+		toks[i-1].Is("(") && i > 1 && toks[i-2].Is("IN") && i+3 < len(toks) && toks[i+3].Is(")")
+}
+
+// tableAlias reports whether a table, a subquery, an array of ARRAY JOIN or a CTE of toks
+// is called name.
+func tableAlias(toks []sqlfile.Token, name string) bool {
+	for j, t := range toks {
+		if !t.IsName() || t.Value != name || j+1 < len(toks) && toks[j+1].Is(".") {
+			continue
+		}
+		if j+2 < len(toks) && toks[j+1].Is("AS") && toks[j+2].Is("(") { // WITH name AS (
+			return true
+		}
+		k := j - 1
+		if k >= 0 && toks[k].Is("AS") {
+			k--
+		}
+		if k = beforeTable(toks, k); k >= 0 && startsTable(toks, k) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// startsTable reports whether a table of FROM or JOIN follows toks[k].
+func startsTable(toks []sqlfile.Token, k int) bool {
+	t := toks[k]
+	if t.Is(",") {
+		t = listOf(toks, k)
+	}
+
+	return t.Is("FROM") || t.Is("JOIN")
+}
+
+// beforeTable returns the index of the token before the table that ends at toks[k]: a
+// name, db.name, a subquery or a call; -1 when there is none.
+func beforeTable(toks []sqlfile.Token, k int) int {
+	if k >= 0 && toks[k].Is(")") {
+		if k = openingParen(toks, k) - 1; k < 0 || !toks[k].IsName() || toks[k].Is("FROM") || toks[k].Is("JOIN") {
+			return k
+		}
+	}
+	if k < 0 || !toks[k].IsName() {
+		return -1
+	}
+	if k > 1 && toks[k-1].Is(".") {
+		k -= 2
+	}
+
+	return k - 1
+}
+
+// openingParen returns the index of the parenthesis toks[k] closes, -1 without one.
+func openingParen(toks []sqlfile.Token, k int) int {
+	depth := 0
+	for ; k >= 0; k-- {
+		switch {
+		case toks[k].Is(")"):
+			depth++
+		case toks[k].Is("("):
+			if depth--; depth == 0 {
+				return k
+			}
+		}
+	}
+
+	return -1
+}
+
+// listOf returns the FROM or JOIN whose list the comma toks[i] is in, the empty token in
+// another list: before the comma are only names, aliases, calls and subqueries.
+func listOf(toks []sqlfile.Token, i int) sqlfile.Token {
+	for j := i - 1; j >= 0; j-- {
+		switch t := toks[j]; {
+		case t.Is(")"):
+			j = openingParen(toks, j)
+		case t.Is("FROM"), t.Is("JOIN"):
+			return t
+		case t.Is("SELECT"), t.Is("ON"), t.Is("USING"), t.Is("PREWHERE"), t.Is("WHERE"),
+			t.Is("BY"), t.Is("HAVING"), t.Is("LIMIT"), !t.IsName() && !t.Is(".") && !t.Is(","):
+			return sqlfile.Token{}
+		}
+	}
+
+	return sqlfile.Token{}
 }
 
 // implicitAlias reports whether toks[j] is the alias, written without AS, of a table or a
@@ -760,7 +876,7 @@ func (o ownDatabase) rewrite(text string, query bool) string {
 			remoteArg = engineArg(toks, i+2, 1)
 		}
 		switch {
-		case qualifier(toks, i, o.db, o.objects):
+		case qualifier(toks, i, o.db, o.objects), inTable(toks, i, o.db, o.objects):
 			edits = append(edits, edit{t.Off, toks[i+2].Off, prefix})
 		case t.Kind == sqlfile.String && i > 0:
 			if s := o.literal(toks, i, query, i == remoteArg); s != t.Text {
@@ -795,7 +911,7 @@ func (o ownDatabase) literal(toks []sqlfile.Token, i int, query, remoteArg bool)
 		}
 
 		return sqlfile.QuoteString(o.keep)
-	case query && named && o.objects[name] && (o.values || objectArg(toks, i)):
+	case named && o.objects[name] && (remoteArg || query && (o.values || objectArg(toks, i))):
 		if o.keep == "" {
 			return sqlfile.QuoteString(name)
 		}
@@ -873,14 +989,41 @@ func isSystemParts(toks []sqlfile.Token) bool {
 		toks[1].Is(".") && toks[2].IsName() && toks[2].Value == "parts"
 }
 
-// objectArg reports whether the string literal toks[i] is the first argument of a
-// function that takes the name of a dictionary or a Join table ('db.name': dictGet,
-// dictHas, joinGet, …) or of the engine Dictionary; another literal 'db.name' is data.
+// objectArg reports whether toks[i], a string literal 'db.name' or a name, stands where a
+// function takes an object: the first argument of one of a dictionary or a Join table
+// (dictGet, dictHas, joinGet, …) or of the engine Dictionary, the table of cluster();
+// another literal 'db.name' is data.
 func objectArg(toks []sqlfile.Token, i int) bool {
+	if clusterTable(toks, i) {
+		return true
+	}
 	if i < 2 || !toks[i-1].Is("(") || toks[i-2].Kind != sqlfile.Word {
 		return false
 	}
 	f := toks[i-2].Text
 
 	return strings.HasPrefix(f, "dict") || strings.HasPrefix(f, "joinGet") || f == "Dictionary"
+}
+
+// clusterTable reports whether toks[i] starts the table of cluster() or
+// clusterAllReplicas(), written in one argument: 'db.name', db.name.
+func clusterTable(toks []sqlfile.Token, i int) bool {
+	if i < 4 || !toks[i-1].Is(",") {
+		return false
+	}
+	depth := 0
+	for j := i - 2; j > 0; j-- {
+		switch t := toks[j]; {
+		case t.Is(")"):
+			depth++
+		case t.Is("(") && depth > 0:
+			depth--
+		case t.Is("("):
+			return toks[j-1].Text == "cluster" || toks[j-1].Text == "clusterAllReplicas"
+		case t.Is(",") && depth == 0:
+			return false
+		}
+	}
+
+	return false
 }

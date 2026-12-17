@@ -46,8 +46,8 @@ func TestDumpNeedsNoHistory(t *testing.T) {
 		"a migration":          {with("m/migrations/20260101000001_t.sql", "SELECT 1"), nil, []string{"has migrations"}},
 		"an invalid one":       {with("m/migrations/bad_name.sql", "SELECT 1"), nil, []string{"has migrations"}},
 		"a lock of some":       {with("m/schema.lock", string(lock.Marshal())), nil, []string{"up to 20260101000001"}},
-		"a lock of the output": {dumped, []engine.RunOption{engine.OutputFiles(nil, &lock)}, []string{"would replace"}},
-		"another output":       {with("m/migrations/20260101000001_t.sql", "SELECT 1"), []engine.RunOption{engine.OutputFiles(nil, d.Lock)}, []string{"has migrations"}},
+		"a lock of the output": {dumped, []engine.RunOption{engine.OutputFiles(nil, &lock, false)}, []string{"would replace"}},
+		"another output":       {with("m/migrations/20260101000001_t.sql", "SELECT 1"), []engine.RunOption{engine.OutputFiles(nil, d.Lock, false)}, []string{"has migrations"}},
 	} {
 		_, err := testEngine(t, env, db, c.fsys).Dump(ctx, "m", c.opts...)
 		t.Log(name)

@@ -408,13 +408,16 @@ func Owners(m map[string]string) RunOption { return func(o *runOptions) { o.owne
 type previousFiles struct {
 	schema []*project.File
 	lock   *project.Lock
+	// migrations: there are migration files next to the schema directory.
+	migrations bool
 }
 
 // OutputFiles makes Dump take the previous files of the module from where it writes
 // (schema dump --out) rather than from the module: the schema files, paths relative to
-// the schema directory, and the schema.lock next to them (nil without one).
-func OutputFiles(schema []*project.File, lock *project.Lock) RunOption {
-	return func(o *runOptions) { o.previous = &previousFiles{schema, lock} }
+// the schema directory, the schema.lock next to them (nil without one) and whether a
+// migrations directory with files is there too.
+func OutputFiles(schema []*project.File, lock *project.Lock, migrations bool) RunOption {
+	return func(o *runOptions) { o.previous = &previousFiles{schema, lock, migrations} }
 }
 
 // sourceOrder orders a scratch install by the references in the schema files instead of

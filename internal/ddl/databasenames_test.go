@@ -1,0 +1,114 @@
+package ddl
+
+import "testing"
+
+// TestTablePosition: an alias equal to the name of the database leaves a qualifier alone
+// only where the name may be a column.
+func TestTablePosition(t *testing.T) {
+	objects := map[string]bool{"t": true, "ids": true, "j": true}
+	for q, want := range map[string]string{
+		"SELECT count() AS x FROM t WHERE id IN (x.ids)":      "",
+		"SELECT count() AS x FROM t WHERE id IN x.ids":        "",
+		"SELECT 1 AS x FROM x.t AS a, x.ids, x.j AS b":        "SELECT 1 AS x FROM t AS a, ids, j AS b",
+		"SELECT 1 AS x FROM (SELECT 1 FROM a) AS a, x.ids":    "SELECT 1 AS x FROM (SELECT 1 FROM a) AS a, ids",
+		"SELECT 1 AS x, joinGet(x.j, 'v', 1)":                 "SELECT 1 AS x, joinGet(j, 'v', 1)",
+		"SELECT 1 AS x FROM cluster('c', x.t)":                "SELECT 1 AS x FROM cluster('c', t)",
+		"SELECT id FROM cluster('c', 'x.t')":                  "SELECT id FROM cluster('c', 't')",
+		"SELECT id FROM clusterAllReplicas('c', 'x.t', f(1))": "SELECT id FROM clusterAllReplicas('c', 't', f(1))",
+		// a column: after 25.5 the right side of IN takes one
+		"SELECT 1 FROM a AS x WHERE 5 IN (x.ids)":                 "",
+		"SELECT 1 FROM db.a AS x WHERE 5 IN x.ids":                "",
+		"SELECT 1 FROM a x WHERE 5 IN (x.ids)":                    "",
+		"SELECT 1 FROM b, a AS x WHERE 5 IN (x.ids)":              "",
+		"SELECT 1 FROM (SELECT 1) AS x WHERE 5 IN (x.ids)":        "",
+		"SELECT 1 FROM f(1) AS x WHERE 5 IN (x.ids)":              "",
+		"WITH x AS (SELECT 1) SELECT 1 FROM x WHERE 5 IN (x.ids)": "",
+		"SELECT x.ids, f(x.ids), 1 IN (x.ids, 2) FROM t AS x":     "",
+		"SELECT 1 FROM t AS x ARRAY JOIN a, x.ids":                "",
+		"SELECT 1 FROM t AS x ARRAY JOIN x.ids":                   "",
+		"SELECT 1 FROM t AS x ORDER BY a, x.ids":                  "",
+		"SELECT f('c', 'x.t'), cluster('c', 'd', 'x.t')":          "",
+	} {
+		if want == "" {
+			want = q
+		}
+		if got, _ := Normalise(q, "x", objects); got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	}
+	for q, want := range map[string]string{
+		"CREATE VIEW x.v AS SELECT 1 FROM cluster('c', 'x.t')": "CREATE OR REPLACE VIEW v AS SELECT 1 FROM cluster('c', '${V}.t');\n",
+		"CREATE VIEW x.v AS SELECT 1 FROM cluster('c', x.t)":   "CREATE OR REPLACE VIEW v AS SELECT 1 FROM cluster('c', `${V}`.t);\n",
+	} {
+		if got := Transform(q, TransformOptions{DB: "x", Objects: objects, Name: "v", DatabaseVar: "V"}); got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	}
+	// remote() is another server: the database of it is this one in a scratch database and
+	// for a comparison.
+	for _, values := range []bool{false, true} {
+		got := ownNames("SELECT id FROM remote('h', 'x.t', 'u')", ownDatabase{db: "x", objects: objects, values: values})
+		if want := "SELECT id FROM remote('h', 't', 'u')"; got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	}
+}
+
+func TestBareCreate(t *testing.T) {
+	for ddl, want := range map[string]string{
+		"-- a\nCREATE OR REPLACE VIEW v ON CLUSTER '{c}' AS SELECT 1;\n":    "CREATE VIEW v AS SELECT 1",
+		"CREATE TABLE IF NOT EXISTS `v` ON CLUSTER c (id UInt64)":           "CREATE TABLE `v` (id UInt64)",
+		"CREATE MATERIALIZED VIEW IF NOT EXISTS v TO t AS SELECT ';'; -- b": "CREATE MATERIALIZED VIEW v TO t AS SELECT ';'",
+	} {
+		if got, ok := BareCreate(ddl, "v"); !ok || got != want {
+			t.Errorf("%v\ngot  %q\nwant %q", ok, got, want)
+		}
+	}
+	if got, ok := BareCreate("INSERT INTO v VALUES (1)", "v"); ok {
+		t.Errorf("got %q", got)
+	}
+}
+
+// TestInTable: for a comparison db.t after IN is the table, unless a table has the alias db.
+func TestInTable(t *testing.T) {
+	own := ownDatabase{db: "x", objects: map[string]bool{"t": true, "ids": true}}
+	for q, want := range map[string]string{
+		"SELECT count() AS x FROM t WHERE id IN (x.ids)": "SELECT count() AS x FROM t WHERE id IN (ids)",
+		"SELECT count() AS x FROM t WHERE id IN x.ids":   "SELECT count() AS x FROM t WHERE id IN ids",
+		"SELECT b, a AS x FROM t WHERE id IN (x.ids)":    "SELECT b, a AS x FROM t WHERE id IN (ids)",
+		// columns
+		"SELECT 1 FROM a AS x WHERE 5 IN (x.ids)":                       "",
+		"SELECT 1 FROM db.a AS x WHERE 5 IN x.ids":                      "",
+		"SELECT 1 FROM a x WHERE 5 IN (x.ids)":                          "",
+		"SELECT 1 FROM b, a AS x WHERE 5 IN (x.ids)":                    "",
+		"SELECT 1 FROM (SELECT 1) AS x WHERE 5 IN (x.ids)":              "",
+		"SELECT 1 FROM f(1) AS x WHERE 5 IN (x.ids)":                    "",
+		"SELECT 1 FROM t ARRAY JOIN tags, nest AS x WHERE 5 IN (x.ids)": "",
+		"WITH x AS (SELECT 1) SELECT 1 FROM x WHERE 5 IN (x.ids)":       "",
+		"SELECT 1 AS x FROM t WHERE 1 IN (x.ids, 2)":                    "",
+	} {
+		if want == "" {
+			want = q
+		}
+		if got := ownNames(q, own); got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	}
+}
+
+func TestHasName(t *testing.T) {
+	for ddl, want := range map[string]bool{
+		"CREATE VIEW v AS SELECT 'x' AS a":                 true,
+		"CREATE VIEW v AS SELECT '/x_old/' AS a":           true,
+		"CREATE VIEW v AS SELECT a FROM x_ext.t":           true,
+		"SOURCE(CLICKHOUSE(QUERY 'SELECT \\'x\\''))":       true,
+		"SOURCE(CLICKHOUSE(HOST 'h' DB 'x' TABLE 't'))":    true,
+		"CREATE VIEW v AS SELECT 1 FROM remote('h', x, t)": true,
+		"CREATE VIEW v AS SELECT x FROM t WHERE xy = 'y'":  false,
+		"SOURCE(CLICKHOUSE(QUERY 'SELECT x FROM xt'))":     false,
+	} {
+		if got := HasName(ddl, "x"); got != want {
+			t.Errorf("%s: %v", ddl, got)
+		}
+	}
+}
