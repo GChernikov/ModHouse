@@ -18,6 +18,7 @@ import (
 type dataCluster struct {
 	name, database string
 	replicas       uint64
+	singleShard    bool
 }
 
 const dataClusterReadSettings = initialDataReadSettings +
@@ -27,15 +28,22 @@ func resolveDataCluster(ctx context.Context, db *sql.DB, srv *server.Info) (data
 	if srv.Cluster == "" {
 		return dataCluster{}, nil
 	}
-	c := dataCluster{name: srv.Cluster, database: srv.Database}
+	c := dataCluster{
+		name: srv.Cluster, database: srv.Database, singleShard: srv.DatabaseEngine == initialDataReplicatedDB,
+	}
 	var shards, local uint64
 	query := "SELECT count(), uniqExact(shard_num), countIf(is_local) FROM system.clusters " +
 		"WHERE cluster = ? SETTINGS " + dataClusterReadSettings
 	if err := db.QueryRowContext(ctx, query, c.name).Scan(&c.replicas, &shards, &local); err != nil {
 		return dataCluster{}, fmt.Errorf("initial_data: read topology: %w", err)
 	}
-	if shards != 1 || local != 1 {
-		return dataCluster{}, initialDataInvalid("cluster must have one shard including the connected replica")
+	if local != 1 {
+		return dataCluster{}, initialDataInvalid("cluster must include the connected replica exactly once")
+	}
+	// Shared cross-shard tables in a Replicated database may still be read-only
+	// after successful metadata DDL. Keep its established one-shard scope.
+	if c.singleShard && shards != 1 {
+		return dataCluster{}, initialDataInvalid("a Replicated database must have one shard for initial_data")
 	}
 	return c, nil
 }
@@ -55,10 +63,14 @@ func (c dataCluster) remote(table string) string {
 // Reject a group with additional or missing replicas, including unavailable ones;
 // the Replicated database's normal skip-unavailable policy is not safe here.
 func (c dataCluster) groupCheck(name string) string {
-	topology := fmt.Sprintf("SELECT throwIf(count() != %[1]d OR uniqExact(shard_num) != 1 OR countIf(is_local) != 1, "+
+	shardCheck := ""
+	if c.singleShard {
+		shardCheck = " OR uniqExact(shard_num) != 1"
+	}
+	topology := fmt.Sprintf("SELECT throwIf(count() != %[1]d OR countIf(is_local) != 1%[5]s, "+
 		"%[2]s) FROM system.clusters WHERE cluster = %[3]s SETTINGS %[4]s;\n",
-		c.replicas, sqlfile.QuoteString("initial_data: expected one shard with the connected replica"),
-		sqlfile.QuoteString(c.name), dataClusterReadSettings)
+		c.replicas, sqlfile.QuoteString("initial_data: cluster membership changed or connected replica missing"),
+		sqlfile.QuoteString(c.name), dataClusterReadSettings, shardCheck)
 	return topology + fmt.Sprintf("SELECT throwIf(count() != %[1]d OR uniqExact(_shard_num) != %[1]d "+
 		"OR uniqExact(zookeeper_path) != 1 OR uniqExact(replica_name) != %[1]d "+
 		"OR countIf(total_replicas != %[1]d OR is_readonly OR is_session_expired) != 0, "+

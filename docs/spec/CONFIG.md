@@ -173,7 +173,8 @@ dump:
                          # is refused (dump_refused).
 
   initial_data: [string] # optional; exact names of small independent MergeTree tables
-                         # (single) or ReplicatedMergeTree tables (one shard, all replicas);
+                         # (single) or ReplicatedMergeTree tables (one replication group
+                         # across all nodes; one shard for Replicated databases);
                          # capture rows in initial_data/ alongside normal schema DDL;
                          # external-migrator workflow only; no overlap with exclude,
                          # no wildcards or partial dumps.

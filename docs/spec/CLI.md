@@ -731,13 +731,14 @@ ClickHouse, or an explicit empty snapshot. Every row, including duplicates, is c
 in deterministic order. No variable substitution is performed on row values.
 A full dump removes outdated SQL artifacts even when the allowlist becomes empty.
 Only exact names of independent MergeTree tables (single server) or ReplicatedMergeTree
-tables (one shard and one complete replication group, in cluster or replicated
-topology) without TTL or generated columns (DEFAULT is supported) are supported,
-at most 10,000 rows and 1 MiB of SQL per table. A clustered dump checks all replicas
+tables (one complete replication group spanning all configured nodes in cluster
+topology, or one shard in replicated topology) without TTL or generated columns
+(DEFAULT is supported) are supported, at most 10,000 rows and 1 MiB of SQL per table.
+A clustered dump checks all replicas
 against the same snapshot, including duplicate rows and empty tables; unavailable or
-divergent replicas and multi-shard topologies are refused. Install and render also
-reject artifacts beyond these size and row limits. Partial dumps and
-overlap with `dump.exclude` are refused. The live database must remain quiescent;
+divergent replicas and independent replication groups are refused, even if their
+rows are identical. Install and render also reject artifacts beyond these size and row
+limits. Partial dumps and overlap with `dump.exclude` are refused. The live database must remain quiescent;
 exporting rows requires SELECT on each selected table with full row and column visibility.
 Journal reads fail on read, timeout or result overflow instead of accepting partial
 results. Commit the files together; never select sensitive rows. JSON adds optional

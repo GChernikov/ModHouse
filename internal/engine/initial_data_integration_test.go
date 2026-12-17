@@ -21,17 +21,13 @@ func TestInitialData(t *testing.T) {
 	src := chtest.Database(t, env)
 	fsys := fstest.MapFS{"m/module.yaml": file("")}
 	opt := engine.WithDump(engine.DumpConfig{DatabaseVar: "CH_DB", InitialData: []string{"journal", "empty"}})
-	if env.Shards > 1 {
+	if env.IsReplicated() && env.Shards > 1 {
 		_, err := testEngine(t, env, src, fsys, opt,
-			engine.WithTopology(engine.Topology{Cluster: env.Cluster, Replicated: env.IsReplicated()})).Dump(t.Context(), "m")
-		if err == nil || !strings.Contains(err.Error(), "one shard") {
-			t.Fatalf("unsupported topology: %v", err)
+			engine.WithTopology(engine.Topology{Cluster: env.Cluster, Replicated: true})).Dump(t.Context(), "m")
+		if err == nil || !strings.Contains(err.Error(), "Replicated database must have one shard") {
+			t.Fatalf("unsupported Replicated topology: %v", err)
 		}
-		if !env.IsReplicated() {
-			return
-		}
-		// The replicated CI environment has four nodes; exercise the supported
-		// HA case on the configured single-shard subset as well.
+		// Exercise the default-engine HA case on the single-shard subset.
 		env.Cluster, env.Shards = "modhouse_ha", 1
 		src = chtest.Database(t, env)
 	}
@@ -50,10 +46,16 @@ func TestInitialData(t *testing.T) {
 		quorum = fmt.Sprintf(" SETTINGS insert_quorum = %d, async_insert = 0", env.Replicas())
 	}
 	ctx := t.Context()
+	storage := env.SQL("@replicated(journal)")
+	emptyStorage := env.SQL("@replicated(empty)")
+	if env.IsCluster() {
+		storage = sharedJournalEngine("journal")
+		emptyStorage = sharedJournalEngine("empty")
+	}
 	for _, stmt := range []string{
 		"CREATE TABLE journal @on (id UInt64, value Nullable(String), n Decimal(18, 5), " +
-			"at DateTime64(3, 'UTC')) ENGINE = @replicated(journal) ORDER BY id",
-		"CREATE TABLE empty @on (id UInt64) ENGINE = @replicated(empty) ORDER BY id",
+			"at DateTime64(3, 'UTC')) ENGINE = " + storage + " ORDER BY id",
+		"CREATE TABLE empty @on (id UInt64) ENGINE = " + emptyStorage + " ORDER BY id",
 		"INSERT INTO journal" + quorum + ` VALUES
 		(2, 'literal ${VALUE}; \'quote\' \\ slash\nnewline', -10.12345, '2026-01-01 00:00:00.123'),
 		(1, NULL, 0.00000, '2025-01-01 00:00:00.000'),
@@ -122,6 +124,11 @@ func TestInitialData(t *testing.T) {
 			}
 		})
 	}
+	if env.IsCluster() && env.Shards > 1 {
+		t.Run("target-independent-groups", func(t *testing.T) {
+			checkIndependentTarget(t, env, fsys, d, opt, topology)
+		})
+	}
 	// The data operation can fail after DDL. It must never report installed.
 	bad := fsys["m/initial_data/journal.sql"]
 	fsys["m/initial_data/journal.sql"] = file(strings.Replace(string(bad.Data), "(1,", "('bad',", 1))
@@ -139,6 +146,52 @@ func TestInitialData(t *testing.T) {
 		t.Fatal("install accepted missing artifact")
 	}
 	want(t, "empty target after refusal", len(objectsOf(t, dst)), 0)
+}
+
+func checkIndependentTarget(t *testing.T, env chtest.Env, fsys fstest.MapFS,
+	d *engine.Dump, opts ...engine.Option,
+) {
+	t.Helper()
+	// The same logical schema can be deployed with different Keeper paths.
+	// Refuse independent target groups before inserting any journal rows.
+	p := "m/schema/" + d.Lock.Objects["journal"].File
+	original := fsys[p]
+	changed := strings.Replace(string(original.Data), "/journal-", "/{shard}/journal-", 1)
+	if changed == string(original.Data) {
+		t.Fatal("expected a shared Keeper path")
+	}
+	fsys[p] = file(changed)
+	defer func() { fsys[p] = original }()
+	for _, method := range []string{"install", "render"} {
+		t.Run(method, func(t *testing.T) {
+			dst := chtest.Database(t, env)
+			target := testEngine(t, env, dst, fsys, opts...)
+			var err error
+			if method == "install" {
+				var installed *engine.SchemaInstall
+				installed, err = target.InstallSchema(t.Context())
+				if installed == nil || installed.Outcome != engine.SchemaIncomplete {
+					t.Fatalf("install outcome: %+v, %v", installed, err)
+				}
+			} else {
+				res, renderErr := target.Render(t.Context())
+				if renderErr != nil {
+					t.Fatal(renderErr)
+				}
+				err = runRendered(t, env, res.SQL)
+			}
+			if err == nil || !strings.Contains(err.Error(), "not one complete replication group") {
+				t.Fatalf("accepted independent target groups: %v", err)
+			}
+			want(t, "journal remains empty", chtest.Scalar[uint64](t, dst,
+				"SELECT count() FROM clusterAllReplicas('"+env.Cluster+"', currentDatabase(), journal)"), uint64(0))
+		})
+	}
+}
+
+// No shard in the group path; the replica name is unique across shards.
+func sharedJournalEngine(name string) string {
+	return "ReplicatedMergeTree('/initial-data/{cluster}/{database}/" + name + "-{uuid}', '{shard}_{replica}')"
 }
 
 func dataRows(t *testing.T, db *sql.DB) []string {
@@ -193,14 +246,14 @@ func TestInitialDataRefusals(t *testing.T) {
 func TestInitialDataReplicaMismatch(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	if !env.IsCluster() || env.Shards != 1 {
-		t.Skip("requires one shard with replicas")
+	if !env.IsCluster() {
+		t.Skip("requires cluster topology")
 	}
 	src := chtest.Database(t, env)
 	peerEnv := env
-	peerEnv.DSN = env.ReplicaDSN(t, 1, dbName(t, src))
+	peerEnv.DSN = env.ReplicaDSN(t, env.Replicas()-1, dbName(t, src))
 	peer := chtest.Open(t, peerEnv)
-	execOK(t, src, env.SQL("CREATE TABLE journal @on (id UInt64) ENGINE = @replicated(journal) ORDER BY id"))
+	execOK(t, src, env.SQL("CREATE TABLE journal @on (id UInt64) ENGINE = "+sharedJournalEngine("journal")+" ORDER BY id"))
 	execOK(t, peer, "SYSTEM STOP REPLICATION QUEUES journal")
 	t.Cleanup(func() {
 		_, _ = peer.ExecContext(context.WithoutCancel(t.Context()), "SYSTEM START REPLICATION QUEUES journal")
@@ -218,13 +271,19 @@ func TestInitialDataReplicaMismatch(t *testing.T) {
 func TestInitialDataReplicationGroup(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
-	if !env.IsCluster() || env.Shards != 1 {
-		t.Skip("requires one shard with replicas")
+	if !env.IsCluster() {
+		t.Skip("requires cluster topology")
 	}
-	for _, tc := range []struct{ storage, reason string }{
+	cases := []struct{ storage, reason string }{
 		{"MergeTree", "independent ReplicatedMergeTree"},
 		{"ReplicatedMergeTree('/initial-data/{database}/{replica}/{uuid}', '{replica}')", "not one complete replication group"},
-	} {
+	}
+	if env.Shards > 1 {
+		cases = append(cases, struct{ storage, reason string }{
+			env.SQL("@replicated(journal)"), "not one complete replication group",
+		})
+	}
+	for _, tc := range cases {
 		t.Run(tc.reason, func(t *testing.T) {
 			db := chtest.Database(t, env)
 			execOK(t, db, env.SQL("CREATE TABLE journal @on (id UInt64) ENGINE = "+tc.storage+" ORDER BY id"))

@@ -26,11 +26,24 @@ The journal's DDL is a normal schema object. Its rows, including every version,
 timestamp and checksum the external migrator stores, are written to
 `initial_data/goose_db_version.sql`. ModHouse has no knowledge of the journal schema.
 This is an opt-in snapshot for small independent MergeTree tables on a single server
-or ReplicatedMergeTree tables in a one-shard cluster, not a data backup
+or ReplicatedMergeTree tables in a single replication group, not a data backup
 (see [Configuration](../spec/CONFIG.md)). All journal replicas must be reachable and
 identical at dump time; install and render restore the journal once with a full
-replica quorum and verify its contents before starting streaming objects. Multi-shard
-journals and independent per-node histories are not supported.
+replica quorum and verify its contents before starting streaming objects. An Atomic
+cluster can have any number of shards; a Replicated database must have one shard.
+Independent replication groups and independent per-node histories are not supported,
+even when their rows agree. For a shared journal in an Atomic database, use a Keeper
+path without `{shard}` and a replica name unique across the cluster, for example:
+
+```sql
+ENGINE = ReplicatedMergeTree(
+    '/clickhouse/{cluster}/{database}/journal-{uuid}', '{shard}_{replica}'
+)
+```
+
+ModHouse never changes the journal's replication layout automatically. Multi-shard
+Replicated databases are excluded for now: their default engine creates separate
+groups, and experimental shared groups can remain read-only after successful DDL.
 Do not put sensitive data in the allowlist. For an unsupported journal or topology,
 use the external migrator's normal bootstrap instead. `dump.exclude` still excludes
 objects entirely; it must not overlap the initial-data list.

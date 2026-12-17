@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	initialDataExt   = ".sql"
-	initialDataRows  = 10_000
-	initialDataBytes = 1 << 20
-	initialDataEmpty = "-- No rows.\n"
+	initialDataReplicatedDB = "Replicated"
+	initialDataExt          = ".sql"
+	initialDataRows         = 10_000
+	initialDataBytes        = 1 << 20
+	initialDataEmpty        = "-- No rows.\n"
 	// Never accept a partial result caused by a server/user profile's overflow policy.
 	initialDataReadSettings = "read_overflow_mode = 'throw', timeout_overflow_mode = 'throw', " +
 		"result_overflow_mode = 'throw'"
@@ -49,7 +50,7 @@ func (e *Engine) checkDataDump(ctx context.Context, ro runOptions) (dataCluster,
 			"WHERE name = currentDatabase() SETTINGS "+initialDataReadSettings).Scan(&dbEngine); err != nil {
 			return dataCluster{}, fmt.Errorf("initial_data: read source database engine: %w", err)
 		}
-		if dbEngine == "Replicated" {
+		if dbEngine == initialDataReplicatedDB {
 			return dataCluster{}, refuseDump("dump.initial_data: set replicated topology for Replicated databases")
 		}
 		return dataCluster{}, nil
@@ -58,7 +59,7 @@ func (e *Engine) checkDataDump(ctx context.Context, ro runOptions) (dataCluster,
 	if err != nil {
 		return dataCluster{}, err
 	}
-	if (srv.DatabaseEngine == "Replicated") != e.opts.topology.Replicated {
+	if (srv.DatabaseEngine == initialDataReplicatedDB) != e.opts.topology.Replicated {
 		return dataCluster{}, refuseDump("dump.initial_data: set replicated topology for Replicated databases only")
 	}
 	return resolveDataCluster(ctx, e.db, srv)
