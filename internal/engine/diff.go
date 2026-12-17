@@ -26,6 +26,10 @@ type DiffReport struct {
 	// Unverified are the matching objects whose DDL is equal only where one server shows
 	// a value the other hides (ddl.HiddenOnly): those values are not compared.
 	Unverified []string `json:"unverified"`
+	// UnverifiedDatabases are the matching objects that name the database of their own side
+	// where the name may belong to another server (a dictionary source with a HOST,
+	// remote()): the same object only if that server is the one of each database.
+	UnverifiedDatabases []string `json:"unverified_databases"`
 	// Excluded are the objects of either database that dump.exclude leaves out of the
 	// comparison.
 	Excluded []string `json:"excluded"`
@@ -57,20 +61,19 @@ type DDLDiff struct {
 // compareDDL returns the diff of two canonical DDLs of object of one database, nil when
 // the server reads them as the same statement (Canonicalizer.Same).
 func compareDDL(ctx context.Context, k *ddl.Canonicalizer, object, source, target string) (*DDLDiff, error) {
-	return diffDDL(ctx, k, k, object, source, target)
-}
-
-// diffDDL is compareDDL of an object of two databases, those of k and other.
-func diffDDL(ctx context.Context, k, other *ddl.Canonicalizer, object, source, target string) (*DDLDiff, error) {
-	same, err := k.SameIn(ctx, source, other, target)
+	same, err := k.Same(ctx, source, target)
 	if err != nil || same {
 		return nil, err //nolint:wrapcheck // the caller names the object
 	}
 
+	return newDDLDiff(ctx, k, object, source, target), nil
+}
+
+func newDDLDiff(ctx context.Context, k *ddl.Canonicalizer, object, source, target string) *DDLDiff {
 	return &DDLDiff{
 		Object: object, Source: ddl.ShowURLs(source), Target: ddl.ShowURLs(target),
 		Diff: k.LineDiff(ctx, source, target),
-	}, nil
+	}
 }
 
 // compare records an object of both databases: matching (unverified when equal only
@@ -82,16 +85,19 @@ func (r *DiffReport) compare(ctx context.Context, src, tgt *canonicalDB, name st
 
 		return nil
 	}
-	d, err := diffDDL(ctx, src.k, tgt.k, name, source, target)
+	same, assumed, err := src.k.SameIn(ctx, source, tgt.k, target)
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	if d != nil {
-		r.Different = append(r.Different, *d)
+	if !same {
+		r.Different = append(r.Different, *newDDLDiff(ctx, src.k, name, source, target))
 
 		return nil
 	}
 	r.Matching++
+	if assumed {
+		r.UnverifiedDatabases = append(r.UnverifiedDatabases, name)
+	}
 	if ddl.HiddenOnly(source, target) {
 		r.Unverified = append(r.Unverified, name)
 	}
@@ -105,8 +111,17 @@ func (r *DiffReport) compare(ctx context.Context, src, tgt *canonicalDB, name st
 // matching exclude (dump.exclude, path.Match patterns) are left out, on both sides
 // (docs/spec/CLI.md, "diff").
 func Diff(ctx context.Context, source, target *sql.DB, exclude ...string) (*DiffReport, error) {
-	ex := newExclusion(exclude)
-	src, err := canonicalDDL(ctx, source, source, ex.skip)
+	return diff(ctx, source, target, false, newExclusion(exclude))
+}
+
+// DiffScratch is Diff of two scratch databases of one project (check consistency): each
+// name equal to the random one of a database is that database (ddl.Canonicalizer.Scratch).
+func DiffScratch(ctx context.Context, source, target *sql.DB) (*DiffReport, error) {
+	return diff(ctx, source, target, true, newExclusion(nil))
+}
+
+func diff(ctx context.Context, source, target *sql.DB, scratch bool, ex *exclusion) (*DiffReport, error) {
+	src, err := canonicalDDL(ctx, source, source, scratch, ex.skip)
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
@@ -115,16 +130,17 @@ func Diff(ctx context.Context, source, target *sql.DB, exclude ...string) (*Diff
 }
 
 // diffFrom compares against an already collected canonical source schema. Refresh
-// uses the same snapshot to prove both the generated files and the lock entries.
+// uses the same snapshot to prove both the generated files and the lock entries. The
+// target is a scratch database when the source is.
 func diffFrom(ctx context.Context, source, target *sql.DB, src *canonicalDB, ex *exclusion,
 ) (*DiffReport, error) {
-	tgt, err := canonicalDDL(ctx, target, source, ex.skip)
+	tgt, err := canonicalDDL(ctx, target, source, src.k.Scratch, ex.skip)
 	if err != nil {
 		return nil, fmt.Errorf("target: %w", err)
 	}
 	rep := &DiffReport{
 		OnlySource: []string{}, OnlyTarget: []string{}, Different: []DDLDiff{}, Fires: []FiresDiff{},
-		Unverified: []string{}, Excluded: slices.Sorted(maps.Keys(ex.seen)),
+		Unverified: []string{}, UnverifiedDatabases: []string{}, Excluded: slices.Sorted(maps.Keys(ex.seen)),
 	}
 	for _, n := range slices.Sorted(maps.Keys(src.ddl)) {
 		if _, ok := tgt.ddl[n]; !ok {
@@ -190,8 +206,9 @@ type canonicalDB struct {
 }
 
 // canonicalDDL returns the canonical DDL of the objects of the current database of db,
-// formatted by the server of formatter.
-func canonicalDDL(ctx context.Context, db, formatter *sql.DB, skip func(string) bool) (*canonicalDB, error) {
+// formatted by the server of formatter; scratch: ddl.Canonicalizer.Scratch.
+func canonicalDDL(ctx context.Context, db, formatter *sql.DB, scratch bool, skip func(string) bool,
+) (*canonicalDB, error) {
 	// A refreshable view may remove an internal replacement table between
 	// listing the catalog and SHOW CREATE. Retry the whole catalog, not just
 	// the missing object: never silently omit a table from the comparison.
@@ -201,6 +218,7 @@ read:
 		if err != nil {
 			return nil, err
 		}
+		k.Scratch = scratch
 
 		out := make(map[string]string, len(k.Objects))
 		for _, name := range slices.Sorted(maps.Keys(k.Objects)) {

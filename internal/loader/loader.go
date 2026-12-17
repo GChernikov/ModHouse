@@ -321,11 +321,15 @@ func readSchema(fsys fs.FS, m *project.Module) error {
 }
 
 // ReadDumpOutput reads what a dump wrote into schemaDir of fsys (schema dump --out): its
-// schema files as readSchema does, paths relative to schemaDir, and the schema.lock next
-// to it; none when schemaDir does not exist, no lock without one.
+// schema files as readSchema does, paths relative to schemaDir, none when it does not
+// exist, and the schema.lock next to it, nil without one.
 func ReadDumpOutput(fsys fs.FS, schemaDir string) ([]*project.File, *project.Lock, error) {
+	lock, err := readDumpLock(fsys, path.Join(path.Dir(schemaDir), project.LockFile))
+	if err != nil {
+		return nil, nil, err
+	}
 	if _, err := fs.Stat(fsys, schemaDir); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, nil
+		return nil, lock, nil
 	} else if err != nil {
 		return nil, nil, err
 	}
@@ -337,19 +341,23 @@ func ReadDumpOutput(fsys fs.FS, schemaDir string) ([]*project.File, *project.Loc
 	if err != nil {
 		return nil, nil, err
 	}
-	lockPath := path.Join(path.Dir(schemaDir), project.LockFile)
+
+	return files, lock, nil
+}
+
+func readDumpLock(fsys fs.FS, lockPath string) (*project.Lock, error) {
 	data, err := fs.ReadFile(fsys, lockPath)
 	if errors.Is(err, fs.ErrNotExist) {
-		return files, nil, nil
+		return nil, nil //nolint:nilnil // no lock is no error
 	} else if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	lock, err := project.ParseLock(data)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", lockPath, err)
+		return nil, fmt.Errorf("%s: %w", lockPath, err)
 	}
 
-	return files, lock, nil
+	return lock, nil
 }
 
 // readSchemaTree reads the .sql files of dir and of its subfolders, hidden ones skipped.

@@ -211,6 +211,8 @@
 .result.checks[].consistency.modules[].diff.fires[].target[] string
 .result.checks[].consistency.modules[].diff.unverified array
 .result.checks[].consistency.modules[].diff.unverified[] string
+.result.checks[].consistency.modules[].diff.unverified_databases array
+.result.checks[].consistency.modules[].diff.unverified_databases[] string
 .result.checks[].consistency.modules[].diff.excluded array
 .result.checks[].consistency.modules[].diff.excluded[] string
 .result.checks[].consistency.modules[].schema_lock array, omitempty
@@ -261,6 +263,8 @@
 .result.modules[].diff.fires[].target[] string
 .result.modules[].diff.unverified array
 .result.modules[].diff.unverified[] string
+.result.modules[].diff.unverified_databases array
+.result.modules[].diff.unverified_databases[] string
 .result.modules[].diff.excluded array
 .result.modules[].diff.excluded[] string
 .result.modules[].schema_lock array, omitempty
@@ -306,6 +310,8 @@
 .result.fires[].target[] string
 .result.unverified array
 .result.unverified[] string
+.result.unverified_databases array
+.result.unverified_databases[] string
 .result.excluded array
 .result.excluded[] string
 

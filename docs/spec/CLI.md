@@ -729,11 +729,18 @@ before it writes anything:
 
 - a module with files in `migrations/`, also invalid ones;
 - a module whose `schema.lock` has a `migration`, and an output (`--out`) next to such a
-  `schema.lock`.
+  `schema.lock`, whether the output exists or not.
+
+A `schema.lock` of the module or next to the output that cannot be read (not YAML, an
+older format) may include migrations: an error that names it, and nothing is written.
 
 The schema of such a module comes from its migrations: [`schema refresh`](#schema-refresh)
 writes it, and `diff` compares the database with a fresh install. An adopted module that
 has no migration yet looks like any other without them, and is dumped.
+
+**One file an object.** Two objects of one file are refused (`dump_refused`): a file
+renamed to the name of another object would be overwritten by it. Paths that differ only
+in case are one file.
 
 **What is dumped.** Objects of other modules (the inventory), the state tables,
 `.inner*` tables and the objects of `dump.exclude` (listed as `excluded`) are skipped, and so are objects without the module's `prefix` when it
@@ -1200,6 +1207,14 @@ by 26.10), is listed as matching with that value not compared: `matching except 
 one server hides (not compared): …`, JSON `unverified`. It is no difference. The query of
 a URL is compared, and shown as a tag in a diff (`'https://h/x?[HIDDEN:1f2e3d4c]'`):
 two different queries show different tags, no token reaches the output.
+
+Two objects may each name their own database where the name may belong to another server:
+the `DB` or the query of a dictionary source with a `HOST`, `remote()`. From the DDL it
+cannot be told whether that server is the one of each database (then they are the same
+object of two environments) or one warehouse (then they read different databases). They
+match, and are listed: `matching if HOST or remote() is the server of each database (not
+checked): …`, JSON `unverified_databases`; the exit code does not change. A value of a
+dictionary query equal to the name of the database is data, and two values a difference.
 
 ---
 

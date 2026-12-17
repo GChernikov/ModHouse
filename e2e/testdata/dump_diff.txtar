@@ -1,0 +1,137 @@
+# schema dump and modhouse diff on the files and the databases a user has: values of data
+# that look like the name of the database, a schema.lock with a history, two objects of
+# one file.
+
+[cluster] cp cluster.yaml modhouse.yaml
+
+# A value in the query of a dictionary that is the name of the database is data: the
+# dictionaries return different rows.
+db a
+sql 'CREATE TABLE events @on (id UInt64) ENGINE = @replicated(events) ORDER BY id'
+sql 'CREATE DICTIONARY d @on (id UInt64, label String) PRIMARY KEY id SOURCE(CLICKHOUSE(USER ''default'' PASSWORD ''modhouse'' QUERY $q$SELECT toUInt64(1) AS id, '''$E2E_DB''' AS label$q$)) LIFETIME(0) LAYOUT(FLAT())'
+db b
+sql 'CREATE TABLE events @on (id UInt64) ENGINE = @replicated(events) ORDER BY id'
+sql 'CREATE DICTIONARY d @on (id UInt64, label String) PRIMARY KEY id SOURCE(CLICKHOUSE(USER ''default'' PASSWORD ''modhouse'' QUERY $q$SELECT toUInt64(1) AS id, '''$E2E_DB''' AS label$q$)) LIFETIME(0) LAYOUT(FLAT())'
+! modhouse diff --source $A_DSN --target $B_DSN
+code 2
+stdout '^different: d '
+stdout '^1 matching, 0 only in source, 0 only in target, 1 different'
+! modhouse diff --source $B_DSN --target $A_DSN
+code 2
+stdout '^different: d '
+sql 'DROP DICTIONARY d @on SYNC'
+db a
+sql 'DROP DICTIONARY d @on SYNC'
+
+# Two databases that each name themselves on another server match, and the report says
+# that nothing proves it.
+sql 'CREATE DICTIONARY ext @on (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST ''warehouse.invalid'' DB '''$E2E_DB''' TABLE ''events'')) LIFETIME(0) LAYOUT(FLAT())'
+db b
+sql 'CREATE DICTIONARY ext @on (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(HOST ''warehouse.invalid'' DB '''$E2E_DB''' TABLE ''events'')) LIFETIME(0) LAYOUT(FLAT())'
+modhouse diff --source $A_DSN --target $B_DSN
+stdout '^matching if HOST or remote\(\) is the server of each database \(not checked\): ext$'
+! stdout 'one server hides'
+stdout '^2 matching'
+modhouse diff --source $A_DSN --target $B_DSN --format json
+stdout '"unverified": \[\]'
+stdout '"unverified_databases": \[\n\s*"ext"\n\s*\]'
+db a
+sql 'DROP DICTIONARY ext @on SYNC'
+
+# A schema.lock that includes migrations next to an output that does not exist yet.
+mkdir export
+cp history.lock export/schema.lock
+! modhouse schema dump --module m --out export/newdir
+code 2
+stderr 'migrations up to 20260101000000.*schema refresh'
+cmp export/schema.lock history.lock
+! exists export/newdir
+mkdir export/newdir
+! modhouse schema dump --module m --out export/newdir
+code 2
+cmp export/schema.lock history.lock
+
+# A lock that cannot be read may include migrations: next to the output, of the module,
+# and of the module when the output is elsewhere.
+cp old.lock export/schema.lock
+! modhouse schema dump --module m --out export/other
+stderr 'export.*schema.lock: .*unsupported version 5'
+cmp export/schema.lock old.lock
+! exists export/other
+cp broken.lock export/schema.lock
+! modhouse schema dump --module m --out export/other
+stderr 'export.*schema.lock: '
+cmp export/schema.lock broken.lock
+cp old.lock modules/m/schema.lock
+! modhouse schema dump --module m
+stderr 'm/schema.lock: .*unsupported version 5'
+cmp modules/m/schema.lock old.lock
+! exists modules/m/schema
+! modhouse schema dump --module m --out fresh/schema
+stderr 'm/schema.lock: .*unsupported version 5'
+! exists fresh
+rm modules/m/schema.lock
+
+# The first dump, next to a lock without migrations, and again.
+cp empty.lock export/schema.lock
+modhouse schema dump --module m --out export/first
+exists export/first/events.sql
+modhouse schema dump --module m
+modhouse schema dump --module m
+
+# Only a schema.lock where the dump writes: the placeholders are those of the module.
+sql 'CREATE DICTIONARY names @on (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(USER ''default'' PASSWORD ''modhouse'' DB '''$E2E_DB''' TABLE ''events'')) LIFETIME(0) LAYOUT(FLAT())'
+modhouse schema dump --module m
+exec sed 's/\${m.names.source.password}/${MY_PASSWORD}/' modules/m/schema/names.sql
+cp stdout modules/m/schema/names.sql
+grep 'MY_PASSWORD' modules/m/schema/names.sql
+modhouse schema dump --module m --out export/second
+grep 'MY_PASSWORD' export/second/names.sql
+sql 'DROP DICTIONARY names @on SYNC'
+modhouse schema dump --module m
+
+# Two objects of one file: the file of events was renamed, then a table of that name came.
+mv modules/m/schema/events.sql modules/m/schema/users.sql
+modhouse schema dump --module m
+cp modules/m/schema/users.sql users.before
+cp modules/m/schema.lock lock.before
+sql 'CREATE TABLE users @on (id UInt64, name String) ENGINE = @replicated(users) ORDER BY id'
+! modhouse schema dump --module m
+code 2
+stderr 'users.sql: events and users'
+cmp modules/m/schema/users.sql users.before
+cmp modules/m/schema.lock lock.before
+# In another folder it is another file.
+mkdir modules/m/schema/old
+mv modules/m/schema/users.sql modules/m/schema/old/events.sql
+modhouse schema dump --module m
+exists modules/m/schema/old/events.sql modules/m/schema/users.sql
+
+-- modhouse.yaml --
+connection:
+  dsn: "${E2E_DSN}"
+topology: {mode: single}
+modules_dir: modules
+vars: {CH_DB: "${E2E_DB}", MY_PASSWORD: modhouse}
+dump: {database_var: CH_DB}
+-- cluster.yaml --
+connection:
+  dsn: "${E2E_DSN}"
+topology: {mode: cluster, cluster: "{cluster}"}
+modules_dir: modules
+vars: {CH_DB: "${E2E_DB}", MY_PASSWORD: modhouse}
+dump: {database_var: CH_DB}
+-- modules/m/module.yaml --
+-- history.lock --
+version: 6
+migration: 20260101000000
+objects: {}
+-- empty.lock --
+version: 6
+objects: {}
+-- old.lock --
+version: 5
+migration: 20260101000000
+objects: {}
+-- broken.lock --
+version: [

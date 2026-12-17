@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -37,7 +38,7 @@ func (a *app) dumpCommand() *cobra.Command {
 				// The previous files are those of the output, when it has them.
 				schema, lock, err := loader.ReadDumpOutput(os.DirFS(filepath.Dir(abs)), filepath.Base(abs))
 				if err != nil {
-					return err
+					return fmt.Errorf("previous dump in %s: %w", filepath.Dir(abs), err)
 				}
 				if schema != nil || lock != nil {
 					opts = append(opts, engine.OutputFiles(schema, lock))

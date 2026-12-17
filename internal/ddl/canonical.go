@@ -107,19 +107,20 @@ func (k *Canonicalizer) Canonical(ctx context.Context, ddl string) (string, erro
 	}
 
 	if k.Scratch {
-		n = k.own(n)
+		n = k.own(n, true)
 	}
 
 	return HideViewArgs(n, k.DB, k.Parameterized), nil
 }
 
-// own is the canonical DDL text with every name equal to the database read as it.
-func (k *Canonicalizer) own(text string) string {
+// own is the canonical DDL text with the names of the database that may be another
+// server's read as it; with values, also every value equal to it (ownNames).
+func (k *Canonicalizer) own(text string, values bool) string {
 	if k.DB == "" {
 		return text
 	}
 
-	return ownNames(text, k.DB, "", k.Objects, false)
+	return ownNames(text, ownDatabase{db: k.DB, objects: k.Objects, values: values})
 }
 
 // LineDiff is LineDiff of two DDLs of this database formatted for a person (Format),
@@ -146,20 +147,35 @@ func (k *Canonicalizer) LineDiff(ctx context.Context, a, b string) string {
 // matches a literal that is equal to it with each [HIDDEN] as any text (unhide).
 //
 // Names that may belong to another server (the source of a dictionary with a HOST,
-// remote()) are canonical as written. They are the same when they are equal, or when each
-// is the database of its own side: '<db>' of a schema.lock and the database it is
-// installed in, two databases of one schema that reads itself by its address.
+// remote()) and the values of a query are canonical as written. Two DDLs are the same
+// also when what differs is '<db>' in one, as the schema.lock of a scratch database has it
+// (Scratch), and the name of the database in the other.
 func (k *Canonicalizer) Same(ctx context.Context, a, b string) (bool, error) {
-	return k.SameIn(ctx, a, k, b)
-}
-
-// SameIn is Same of a, an object of the database of k, and b, one of that of other.
-func (k *Canonicalizer) SameIn(ctx context.Context, a string, other *Canonicalizer, b string) (bool, error) {
 	same, err := k.same(ctx, a, b)
 	if same || err != nil {
 		return same, err
 	}
-	ownA, ownB := k.own(a), other.own(b)
+
+	return k.sameOwn(ctx, a, b, k.own(a, true), k.own(b, true))
+}
+
+// SameIn is Same of a, an object of the database of k, and b, one of the database of
+// other, for a person who compares them. The second result says that they are the same only
+// if each names its own database where the name may belong to another server, which the DDL
+// cannot tell. A value of a query is data, also one equal to the name of the database: two
+// different values are a difference.
+func (k *Canonicalizer) SameIn(ctx context.Context, a string, other *Canonicalizer, b string,
+) (bool, bool, error) {
+	if same, err := k.same(ctx, a, b); same || err != nil {
+		return same, false, err
+	}
+	same, err := k.sameOwn(ctx, a, b, k.own(a, false), other.own(b, false))
+
+	return same, same, err
+}
+
+// sameOwn is same of ownA and ownB, the DDLs a and b that differ after own.
+func (k *Canonicalizer) sameOwn(ctx context.Context, a, b, ownA, ownB string) (bool, error) {
 	if ownA == a && ownB == b {
 		return false, nil
 	}
@@ -711,16 +727,31 @@ func keeperArgs(toks []sqlfile.Token, open int) []edit {
 	}
 }
 
-// ownNames rewrites the names equal to db that Normalise and Transform leave alone, as
-// they may belong to another server or be data: the DB of a dictionary source, the
-// database of remote(), and in the SQL of a dictionary query any qualifier of an object
-// and any literal. With keep "" the result is canonical (name, '<db>'), else keep stands
-// for the database (a schema file). query: ddl is the SQL of a query.
-func ownNames(ddl, db, keep string, objects map[string]bool, query bool) string {
-	toks := sqlfile.LexCode(ddl)
+// ownDatabase is what ownNames rewrites: the names of the database db with the objects.
+type ownDatabase struct {
+	db      string
+	objects map[string]bool
+	// keep stands for the database (a schema file); "" makes the result canonical: name,
+	// '<db>'.
+	keep string
+	// values: a literal of the SQL of a query equal to db, or to db.object, names the
+	// database whatever its place. True only of a database whose name is not there by
+	// chance (Canonicalizer.Scratch, '<db>' of a schema.lock): else it is data.
+	values bool
+}
+
+// ownNames rewrites the names equal to the database that Normalise and Transform leave
+// alone, as they may belong to another server: the DB of a dictionary source, the database
+// of remote(), and in the SQL of a dictionary query what collapse rewrites in that of this
+// server; with o.values also the literals that are data elsewhere.
+func ownNames(ddl string, o ownDatabase) string { return o.rewrite(ddl, false) }
+
+// rewrite is ownNames; query: text is the SQL of a query.
+func (o ownDatabase) rewrite(text string, query bool) string {
+	toks := sqlfile.LexCode(text)
 	prefix := ""
-	if keep != "" {
-		prefix = keep + "."
+	if o.keep != "" {
+		prefix = o.keep + "."
 	}
 	var edits []edit
 	remoteArg := -1
@@ -729,43 +760,47 @@ func ownNames(ddl, db, keep string, objects map[string]bool, query bool) string 
 			remoteArg = engineArg(toks, i+2, 1)
 		}
 		switch {
-		case qualifier(toks, i, db, objects):
+		case qualifier(toks, i, o.db, o.objects):
 			edits = append(edits, edit{t.Off, toks[i+2].Off, prefix})
 		case t.Kind == sqlfile.String && i > 0:
-			position := query || toks[i-1].Is("DB") || i == remoteArg
-			if s := ownLiteral(t, toks[i-1], db, keep, objects, query, position); s != t.Text {
+			if s := o.literal(toks, i, query, i == remoteArg); s != t.Text {
 				edits = append(edits, edit{t.Off, t.End, s})
 			}
 		}
 	}
 
-	return apply(ddl, edits)
+	return apply(text, edits)
 }
 
-// ownLiteral is the string literal t after prev as ownNames rewrites it; position: a
-// literal equal to db names the database there.
-func ownLiteral(t, prev sqlfile.Token, db, keep string, objects map[string]bool, query, position bool) string {
+// literal is the string literal toks[i] as rewrite writes it; remoteArg: it is the
+// database of remote().
+func (o ownDatabase) literal(toks []sqlfile.Token, i int, query, remoteArg bool) string {
+	t, prev := toks[i], toks[i-1]
 	v := sqlfile.Unquote(t.Text)
-	name, named := strings.CutPrefix(v, db+".")
+	name, named := strings.CutPrefix(v, o.db+".")
 	switch {
 	case !query && (prev.Is("QUERY") || prev.Is("INVALIDATE_QUERY")):
-		q := ownNames(v, db, keep, objects, true)
+		q := o.rewrite(v, true)
 		switch {
 		case q == v:
 			return t.Text
-		case keep != "":
+		case o.keep != "":
 			return lineBreaks(sqlfile.QuoteString(q))
 		}
 
 		return sqlfile.QuoteString(q)
-	case v == db && position && keep == "":
-		return DBPlaceholder
-	case v == db && position:
-		return sqlfile.QuoteString(keep)
-	case query && named && objects[name] && keep == "":
-		return sqlfile.QuoteString(name)
-	case query && named && objects[name]:
-		return sqlfile.QuoteString(keep + "." + name)
+	case v == o.db && (prev.Is("DB") || remoteArg || query && (o.values || databaseLiteral(toks, i))):
+		if o.keep == "" {
+			return DBPlaceholder
+		}
+
+		return sqlfile.QuoteString(o.keep)
+	case query && named && o.objects[name] && (o.values || objectArg(toks, i)):
+		if o.keep == "" {
+			return sqlfile.QuoteString(name)
+		}
+
+		return sqlfile.QuoteString(o.keep + "." + name)
 	}
 
 	return t.Text

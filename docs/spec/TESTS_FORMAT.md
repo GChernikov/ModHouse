@@ -336,12 +336,19 @@ the same text whatever version printed the input), then normalised on its tokens
    `cluster`, `clusterAllReplicas` (the server stores `currentDatabase()` there as the
    name) → `'<db>'`. The names of another source or host (including a named collection) and the
    arguments of `remote` and `remoteSecure` (another server) stay as written,
-   including remote calls inside dictionary query strings. A comparison accepts them
-   when they are equal as written, or when on each side they name the database of that
-   side (a dictionary that reads its own database through a `HOST`, with
-   `DB '${CH_DB}'`). In a scratch database, whose name is random, every such name is the
-   database: `schema refresh` writes `'<db>'` into the lock and the database variable
-   into a file.
+   including remote calls inside dictionary query strings. Such names are compared so:
+    - In a scratch database, whose name is random, every name equal to it is the
+      database, a string literal of a dictionary query too: `schema refresh` writes
+      `'<db>'` into the lock and the database variable into a file, and `check
+      consistency` compares scratch databases alike.
+    - `schema.lock` with a database: `'<db>'` of the lock is the name of that database.
+      A dictionary of another database is a difference.
+    - Two live databases (`diff`): a name is the database of its side only by its place
+      (the `DB` of a source with a `HOST`, the database of `remote()`, a qualifier of an
+      object, the cases of 1 and 2). Two objects that are equal only so match as
+      unverified (`unverified_databases`): the DDL does not tell whether the other server
+      is the one of each database. Any other literal of a query is data, also one equal to
+      the name of the database or to `db.object`: two different values are a difference.
 4. Replicated engines: the Keeper path and replica name (the two leading string
    arguments) → `'<path>', '<replica>'`; other arguments (the version column of
    `ReplicatedReplacingMergeTree`, …) are compared.

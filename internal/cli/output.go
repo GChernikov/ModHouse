@@ -328,6 +328,9 @@ func printDiff(w io.Writer, rep *engine.DiffReport) {
 	for _, o := range rep.Unverified {
 		fprintf(w, "matching except values one server hides (not compared): %s\n", o)
 	}
+	for _, o := range rep.UnverifiedDatabases {
+		fprintf(w, "matching if HOST or remote() is the server of each database (not checked): %s\n", o)
+	}
 	for _, o := range rep.Excluded {
 		fprintf(w, "excluded (dump.exclude, not compared): %s\n", o)
 	}

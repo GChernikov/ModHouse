@@ -62,7 +62,7 @@ func Transform(raw string, o TransformOptions) string {
 	ddl := strings.ReplaceAll(strings.TrimSpace(raw), "${", "$${")
 	ddl = transformTokens(ddl, o)
 	if o.Scratch && o.DatabaseVar != "" {
-		ddl = ownNames(ddl, o.DB, "${"+o.DatabaseVar+"}", o.Objects, false)
+		ddl = ownNames(ddl, ownDatabase{db: o.DB, objects: o.Objects, keep: "${" + o.DatabaseVar + "}", values: true})
 	}
 	ddl = header(ddl, o.Name, o.OnCluster)
 

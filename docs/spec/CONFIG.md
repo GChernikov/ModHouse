@@ -167,9 +167,8 @@ dump:
                          # tool (the journal of an external migrator, goose_db_version):
                          # schema dump does not write them, diff does not compare them on
                          # either side, schema install does not count them as foreign.
-                         # Refused: "*", a bad pattern. A dump of a module with migrations
-                         # that would exclude one, or of an object that references one,
-                         # is refused (dump_refused).
+                         # Refused: "*", a bad pattern. A dump of an object that
+                         # references an excluded one is refused (dump_refused).
 
 graph:                   # the object graph of schema refresh (DESIGN.md, "Order")
   passive_engines: [string]    # added to the default list: engines (path.Match patterns)

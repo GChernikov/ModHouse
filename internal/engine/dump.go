@@ -62,7 +62,8 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	if err := checkDumpable(p.Module(module), ro.previous); err != nil {
 		return nil, err
 	}
-	if ro.previous != nil {
+	// Without previous files where the dump writes, they are those of the module.
+	if ro.previous != nil && len(ro.previous.schema) > 0 {
 		p = ro.previous.into(p, module)
 	}
 	m := p.Module(module)
@@ -99,6 +100,9 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 		return objectFile{content: content, entry: entry}, nil
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := checkOneFileEach(d.Files); err != nil {
 		return nil, err
 	}
 	if err := checkExcludedRefs(d, e.opts.dump.Exclude); err != nil {
@@ -435,8 +439,13 @@ func dumpObjects(m *Module, tables []ddl.Table, owners map[string]string) map[st
 // checkDumpable refuses the dump of a module that has a history of its own: migration
 // files, also invalid ones, or a schema.lock that includes migrations, in the module m or
 // where the dump writes (previous, --out). A dump knows no history; its lock claims none,
-// and over such a module a fresh install would run again what the schema has.
+// and over such a module a fresh install would run again what the schema has. A
+// schema.lock of m that cannot be read may include migrations.
 func checkDumpable(m *Module, previous *previousFiles) error {
+	if m.LockErr != nil {
+		return fmt.Errorf("module %s: the migrations its schema.lock includes are unknown, a dump does not replace it "+
+			"(schema refresh writes it; delete it if the module never had migrations): %w", m.Name, m.LockErr)
+	}
 	var reason string
 	switch {
 	case len(m.Migrations) > 0:
@@ -451,6 +460,25 @@ func checkDumpable(m *Module, previous *previousFiles) error {
 
 	return refuseDump("module %s %s: its schema comes from them, write it with schema refresh (schema dump exports a "+
 		"database into a module without migrations; diff compares two databases)", m.Name, reason)
+}
+
+// checkOneFileEach refuses two objects of one file: the second would overwrite the first.
+// A new object goes to a file of its name, which may be that of another object (rule
+// file_object_name). Paths that differ only in case are one file where the file system
+// says so (docs/spec/MODULE_FORMAT.md).
+func checkOneFileEach(files []DumpFile) error {
+	seen := make(map[string]DumpFile, len(files))
+	for _, f := range files {
+		key := strings.ToLower(f.Path)
+		if other, ok := seen[key]; ok {
+			return refuseDump("two objects would be written into %s: %s and %s; rename the file to the name of the "+
+				"object it declares, or move it to another folder",
+				f.Path, min(other.Object, f.Object), max(other.Object, f.Object))
+		}
+		seen[key] = f
+	}
+
+	return nil
 }
 
 // checkDumpPrefix refuses a schema file of m that declares an object without the prefix

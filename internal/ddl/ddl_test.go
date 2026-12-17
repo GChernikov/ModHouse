@@ -781,11 +781,41 @@ func TestOwnNames(t *testing.T) {
 		if c.canonical == "" {
 			c.canonical, c.file = c.ddl, c.ddl
 		}
-		if got := ownNames(c.ddl, "x", "", objects, false); got != c.canonical {
+		if got := ownNames(c.ddl, ownDatabase{db: "x", objects: objects, values: true}); got != c.canonical {
 			t.Errorf("canonical:\n got %s\nwant %s", got, c.canonical)
 		}
-		if got := ownNames(c.ddl, "x", "${V}", objects, false); got != c.file {
+		if got := ownNames(c.ddl, ownDatabase{db: "x", objects: objects, keep: "${V}", values: true}); got != c.file {
 			t.Errorf("file:\n got %s\nwant %s", got, c.file)
+		}
+	}
+}
+
+// TestOwnNamesKeepsValues: without values only what names the database by its place is
+// it; a literal of a query, also 'x.t' of an object, is data.
+func TestOwnNamesKeepsValues(t *testing.T) {
+	for _, c := range []struct{ ddl, want string }{
+		{"SOURCE(CLICKHOUSE(HOST 'h' DB 'x' TABLE 't'))", "SOURCE(CLICKHOUSE(HOST 'h' DB '<db>' TABLE 't'))"},
+		{"SELECT 'x' AS a FROM remote('h', 'x', 't')", "SELECT 'x' AS a FROM remote('h', '<db>', 't')"},
+		{
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT \\'x\\', \\'x.t\\' FROM x.t WHERE a = \\'x\\''))",
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT \\'x\\', \\'x.t\\' FROM t WHERE a = \\'x\\''))",
+		},
+		{
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT dictGet(\\'x.d\\', \\'a\\', 1) FROM remote(\\'h\\', \\'x\\', \\'t\\')'))",
+			"SOURCE(CLICKHOUSE(HOST 'h' QUERY 'SELECT dictGet(\\'d\\', \\'a\\', 1) FROM remote(\\'h\\', \\'<db>\\', \\'t\\')'))",
+		},
+		{
+			"INVALIDATE_QUERY 'SELECT max(modification_time) FROM system.parts WHERE database = \\'x\\''",
+			"SELECT", // filled below
+		},
+		{"INVALIDATE_QUERY 'SELECT max(v) FROM x.t WHERE tenant = \\'x\\''", "INVALIDATE_QUERY 'SELECT max(v) FROM t WHERE tenant = \\'x\\''"},
+	} {
+		if c.want == "SELECT" {
+			c.want = strings.Replace(c.ddl, "\\'x\\'", "\\'<db>\\'", 1)
+		}
+		got := ownNames(c.ddl, ownDatabase{db: "x", objects: map[string]bool{"t": true, "d": true}})
+		if got != c.want {
+			t.Errorf("got  %s\nwant %s", got, c.want)
 		}
 	}
 }

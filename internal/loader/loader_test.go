@@ -233,3 +233,29 @@ func TestConsumerFolders(t *testing.T) {
 		t.Errorf("contracts: %v", m.Contracts)
 	}
 }
+
+// TestReadDumpOutput: the schema.lock next to the output is read whether the output exists
+// or not; one that cannot be read is an error that names it.
+func TestReadDumpOutput(t *testing.T) {
+	lock := file("version: 6\nmigration: 7\nobjects: {}\n")
+	for name, c := range map[string]struct {
+		fsys        fstest.MapFS
+		files       int
+		lock, fails bool
+	}{
+		"nothing":             {fstest.MapFS{}, 0, false, false},
+		"a lock":              {fstest.MapFS{"schema.lock": lock}, 0, true, false},
+		"files":               {fstest.MapFS{"out/a/t.sql": file("x")}, 1, false, false},
+		"both":                {fstest.MapFS{"out/t.sql": file("x"), "schema.lock": lock}, 1, true, false},
+		"an old lock":         {fstest.MapFS{"schema.lock": file("version: 5\n")}, 0, false, true},
+		"a lock of no format": {fstest.MapFS{"out/t.sql": file("x"), "schema.lock": file("version: [")}, 0, false, true},
+	} {
+		files, l, err := ReadDumpOutput(c.fsys, "out")
+		if len(files) != c.files || (l != nil) != c.lock || (err != nil) != c.fails {
+			t.Errorf("%s: %d files, lock %v, %v", name, len(files), l, err)
+		}
+		if c.fails && (!errors.Is(err, project.ErrInvalidLock) || !strings.Contains(err.Error(), "schema.lock")) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
