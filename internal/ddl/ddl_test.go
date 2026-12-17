@@ -95,7 +95,7 @@ func TestNormalise(t *testing.T) {
 		// Engine arguments that are not path and replica stay.
 		{
 			"SELECT k FROM cluster('c', 'x', 't') JOIN remote('h', 'y', 't') USING k", "x",
-			"SELECT k FROM cluster('c', '<db>', 't') JOIN remote('h', 'y', 't') USING k",
+			"SELECT k FROM cluster('c', 'x', 't') JOIN remote('h', 'y', 't') USING k",
 		},
 		{"ENGINE = ReplicatedMergeTree", "x", "ENGINE = ReplicatedMergeTree"},
 		{
@@ -775,7 +775,7 @@ func TestOwnNames(t *testing.T) {
 			"SELECT 'x' AS a FROM remote('h', 'x', 't')", "SELECT 'x' AS a FROM remote('h', '<db>', 't')",
 			"SELECT 'x' AS a FROM remote('h', '${V}', 't')",
 		},
-		{"SELECT 1 FROM remote('h', x.t)", "SELECT 1 FROM remote('h', t)", "SELECT 1 FROM remote('h', ${V}.t)"},
+		{"SELECT 1 FROM remote('h', x.t)", "SELECT 1 FROM remote('h', t)", "SELECT 1 FROM remote('h', `${V}`.t)"},
 		{"SOURCE(CLICKHOUSE(HOST 'h' DB 'y' TABLE 't'))", "", ""},
 	} {
 		if c.canonical == "" {

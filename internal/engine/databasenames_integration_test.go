@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -15,39 +16,115 @@ import (
 	"github.com/gchernikov/modhouse/internal/engine"
 )
 
-// TestClusterTable: a view that names a table of its database in one argument of
-// cluster() reads the database it is installed in, and two of them are the same.
-func TestClusterTable(t *testing.T) {
+// TestClusterDatabase (docs/spec/CLI.md, "Portable dump"): a database read through a
+// cluster is a variable of that cluster and database, also where it is called like the
+// dumped one: the target environment says which database it is there.
+func TestClusterDatabase(t *testing.T) {
 	t.Parallel()
 	env := chtest.LoadEnv(t)
 	if env.IsCluster() || env.IsReplicated() {
 		t.Skip("the cluster default of one server is enough")
 	}
 	ctx := t.Context()
-	a, b := chtest.Database(t, env), chtest.Database(t, env)
-	db := dbName(t, a)
+	source, other := chtest.Database(t, env), chtest.Database(t, env)
+	target, remote := chtest.Database(t, env), chtest.Database(t, env)
+	for row, db := range map[string]*sql.DB{"1": source, "2": other, "3": target, "4": remote} {
+		if db != target {
+			execOK(t, db, "CREATE TABLE orders (id UInt64) ENGINE = MergeTree ORDER BY id")
+			execOK(t, db, "INSERT INTO orders VALUES ("+row+")")
+		}
+	}
+	own, foreign := dbName(t, source), dbName(t, other)
 	for _, q := range []string{
-		"CREATE TABLE orders (id UInt64) ENGINE = MergeTree ORDER BY id",
-		"CREATE VIEW a_text AS SELECT id FROM cluster('default', '" + db + ".orders')",
-		"CREATE VIEW plain AS SELECT id FROM clusterAllReplicas('default', " + db + ".orders)",
+		"CREATE VIEW a_text AS SELECT id FROM cluster('default', '" + own + ".orders')",
+		"CREATE VIEW b_name AS SELECT id FROM clusterAllReplicas('default', " + own + ".orders)",
+		"CREATE VIEW c_args AS SELECT id FROM cluster('default', '" + own + "', 'orders')",
+		"CREATE VIEW d_other AS SELECT id FROM cluster('default', '" + foreign + ".orders')",
 	} {
-		execOK(t, a, q)
+		execOK(t, source, q)
+	}
+	files := func(d *engine.Dump) string {
+		var b strings.Builder
+		for _, f := range d.Files {
+			b.WriteString(string(f.Content) + d.Lock.Objects[f.Object].DDL + "\n")
+		}
+
+		return b.String()
+	}
+	dump := func(db *sql.DB, fsys fstest.MapFS, opts ...engine.Option) *engine.Dump {
+		t.Helper()
+		//nolint:contextcheck // the engine lives as long as the test
+		d, err := testEngine(t, env, db, fsys, opts...).Dump(ctx, "m")
+		if err != nil {
+			t.Fatal(explain(err))
+		}
+		want(t, "to check by hand", len(d.Portable.Unclassified), 0)
+
+		return d
 	}
 	fsys := fstest.MapFS{"m/module.yaml": file("")}
-	d, err := testEngine(t, env, a, fsys).Dump(ctx, "m")
-	if err != nil {
-		t.Fatal(err)
+	first := dump(source, fsys)
+	ownVar, foreignVar := "${m.cluster.default."+own+"}", "${m.cluster.default."+foreign+"}"
+	text := files(first)
+	want(t, "the variable of "+own, strings.Count(text, ownVar), 6)
+	want(t, "the variable of "+foreign, strings.Count(text, foreignVar), 2)
+	if rest := strings.NewReplacer(ownVar, "", foreignVar, "").Replace(text); strings.Contains(rest, own) ||
+		strings.Contains(rest, foreign) {
+		t.Errorf("a name of the source is left:\n%s", text)
 	}
-	want(t, "to check by hand", len(d.Portable.Unclassified), 0)
-	if _, err := testEngine(t, env, b, withDump(fsys, d)).InstallSchema(ctx); err != nil {
+	fsys = withDump(fsys, first)
+	want(t, "the second dump", files(dump(source, fsys)), text)
+
+	// A view that reads another database now gets its variable.
+	execOK(t, source, "CREATE OR REPLACE VIEW c_args AS SELECT id FROM cluster('default', '"+foreign+"', 'orders')")
+	want(t, "the variable of "+foreign+" of a changed view",
+		strings.Count(files(dump(source, fsys)), foreignVar), 4)
+	execOK(t, source, "CREATE OR REPLACE VIEW c_args AS SELECT id FROM cluster('default', '"+own+"', 'orders')")
+
+	// One variable has one value, in the files of another module too.
+	execOK(t, source, "CREATE VIEW k_other AS SELECT id FROM cluster('default', '"+foreign+".orders')")
+	shared := maps.Clone(fsys)
+	shared["k/module.yaml"] = file("")
+	shared["k/schema/k_other.sql"] = file("CREATE VIEW k_other AS SELECT id FROM cluster('default', '" + ownVar + ".orders')")
+	_, err := testEngine(t, env, source, shared).Dump(ctx, "m")
+	wantDumpRefused(t, err, "k_other [cluster.default."+foreign+"]")
+	execOK(t, source, "DROP VIEW k_other SYNC")
+
+	// In the target the database called like the source is another one, and the other is
+	// the target itself.
+	vars := engine.WithVars(engine.Vars{
+		"CH_DB":                         dbName(t, target),
+		strings.Trim(ownVar, "${}"):     dbName(t, remote),
+		strings.Trim(foreignVar, "${}"): dbName(t, target),
+	})
+	if _, err := testEngine(t, env, target, fsys, vars).InstallSchema(ctx); err != nil {
 		t.Fatal(explain(err))
 	}
-	execOK(t, a, "INSERT INTO orders VALUES (1)")
-	execOK(t, b, "INSERT INTO orders VALUES (2)")
-	for _, view := range []string{"a_text", "plain"} {
-		want(t, view, chtest.Strings(t, b, "SELECT toString(id) FROM "+view), []string{"2"})
+	execOK(t, target, "INSERT INTO orders VALUES (3)")
+	for view, row := range map[string]string{"a_text": "4", "b_name": "4", "c_args": "4", "d_other": "3"} {
+		want(t, view, strings.Join(chtest.Strings(t, target, "SELECT toString(id) FROM "+view), ","), row)
 	}
-	diffOK(t, a, b)
+	// A dump of the target keeps the names of the variables.
+	want(t, "the dump of the target", files(dump(target, fsys, vars)), text)
+
+	// The author says that it is the database of the module: the next dump keeps it, and
+	// writes it for another object that reads the same database of the same cluster.
+	for path, f := range fsys {
+		if path != "m/schema.lock" {
+			fsys[path] = file(strings.ReplaceAll(string(f.Data), ownVar, "${CH_DB}"))
+		}
+	}
+	execOK(t, source, "CREATE VIEW e_new AS SELECT id FROM cluster('default', '"+own+".orders')")
+	byHand := dump(source, fsys)
+	want(t, "by hand", strings.Count(files(byHand), "${CH_DB}"), 8)
+	want(t, "of the dump", strings.Count(files(byHand), ownVar), 0)
+	want(t, "dropped", len(byHand.Portable.Dropped), 0)
+	fsys = withDump(fsys, byHand)
+
+	// It is not the database of the module any more.
+	execOK(t, source, "CREATE OR REPLACE VIEW a_text AS SELECT id FROM cluster('default', '"+foreign+".orders')")
+	_, err = testEngine(t, env, source, fsys).Dump(ctx, "m")
+	wantDumpRefused(t, err, "a_text [cluster.default."+foreign+"]")
 }
 
 // TestAliasOfTheDatabase: a view whose alias is the name of the database it is installed

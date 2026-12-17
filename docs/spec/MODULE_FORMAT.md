@@ -551,7 +551,9 @@ reports one there and `schema refresh` refuses it before anything is installed (
 `refresh_refused`). A value that differs between environments goes where the schema only
 names it: a named collection, a dictionary, a `Distributed` table, a setting. Not limited:
 the statements that write data (`INSERT`, a mutation), and the modules without `schema/`,
-which are never refreshed.
+which are never refreshed. A [portable dump](CLI.md#portable-dump) also writes a variable for
+the database of `cluster()` in the query of a view: `install` takes it, `schema refresh`
+refuses it, as it does `cluster()` itself.
 
 ## Ownership summary
 

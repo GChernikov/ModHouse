@@ -772,19 +772,19 @@ kind).
    of that database, on the tokens, as canonical DDL does ([TESTS_FORMAT.md](TESTS_FORMAT.md)):
     - `db.x` of a column `x` of a Nested `db`, or of a table alias named like the
       database, stays; other databases may be referenced on purpose;
-    - before a call (a parameterised view) and in `cluster()` it becomes `${<dump.database_var>}`, and is
+    - before a call (a parameterised view) it becomes `${<dump.database_var>}`, and is
       kept without it;
     - inside literals — dictionary `DB '...'`, qualified names in dictionary queries, a
       literal equal to the database name compared with the column `database` in a
       dictionary query reading only `system.parts` (`SELECT … FROM system.parts WHERE
       database = ''db''`: no projection mentioning `database`, shadowing alias, join,
       `WITH`, `UNION`, subquery or second table, the column unqualified), the name of a dictionary `'db.d'` given
-      to `dictGet`, `dictHas`, `joinGet`, …, the table `'db.t'` (or `db.t`) of `cluster()` and
-      `clusterAllReplicas()`, which take no table without a database — the database name is replaced by
+      to `dictGet`, `dictHas`, `joinGet`, … — the database name is replaced by
       `${<dump.database_var>}` when configured and kept otherwise. It must not be
       stripped there: a dictionary query does not resolve unqualified names in its `DB`.
       Only a `CLICKHOUSE` source without `HOST` or a named collection is treated as local: the `DB` and query of
-      another source or host, the arguments of `remote()` and `remoteSecure()`, and any
+      another source or host, the arguments of `remote()`, `remoteSecure()`, `cluster()` and
+      `clusterAllReplicas()` (their database: "Portable dump"), and any
       other literal equal to the name (data: `'db'`, `'db.orders'`, `database = 'db'` of
       another query) are kept as written; the first, and a query of this server that
       keeps a literal or qualifier equal to the name, are listed to **check by hand**
@@ -836,6 +836,13 @@ are written as placeholders, by their place, never by their value:
   `kafka_topic_list`, `kafka_group_name`, `rabbitmq_host_port`; the broker, topic and group arguments of `Kafka`, the address argument of
   `MySQL`, `PostgreSQL`; `HOST`, `PORT` and `USER` of a dictionary `SOURCE`) becomes a
   variable with the value of the dumped database;
+- **a database read through a cluster** (`cluster('c', 'prod.orders')`, `cluster('c',
+  prod.orders)`, `cluster('c', 'prod', 'orders')`, the same of `clusterAllReplicas`)
+  becomes a variable of the cluster and the database with the value of the dumped one:
+  `cluster('c', '${shop.cluster.c.prod}.orders')`. A name equal to that of the dumped
+  database does not say that it is this one: the operator gives the database of the
+  target, or the author writes `${<dump.database_var>}` there where it is that of the
+  module ("A database of a cluster", below);
 - the database of an object of the database, by `dump.database_var` as above. Without
   it, an object that names the dumped database where the dump would write the variable
   (a string literal, a call of a parameterised view) refuses the dump: installed
@@ -874,6 +881,23 @@ claims is checked against the live objects before anything is written:
   (the dump lists the variable as **dropped**), another place is a conflict;
 - an automatic name the files give another place is a conflict: rename one of them.
 
+**A database of a cluster.** The variable is `${<module>.cluster.<cluster>.<database>}`,
+one for every object of the module that reads this database of this cluster. The file of
+the author wins: another variable, a template, `${<dump.database_var>}`, also a
+variable for the cluster (`cluster('${CLUSTER}', …)`). The next dump finds the reference
+by its table: first the one the file gives with the values of this run, then, where the
+file and the object name a table equally often, by order. The variable a dump named after a
+database stands for that one only: a view that reads another one now gets its variable, and
+a dump of another environment needs the values of `vars` to keep the names. A reference without a previous
+one takes what the files of the module write for the same database of the same cluster,
+when they agree. What is kept is checked as at a place: one variable has one value, and
+`${<dump.database_var>}` is the dumped database. Only names written as they are count: a
+table given by an expression or a subquery (`view(SELECT …)`) and a `cluster()` in the
+query of a dictionary are listed to **check by hand** where they name a database called
+like the dumped one. `schema refresh` does not write such a variable back: it refuses a
+module whose objects read `cluster()`, and an `opaque` one with this variable in its
+file; there the file has `${<dump.database_var>}` or the name itself.
+
 **The database variable written by hand.** Where the dump keeps the name of the database
 as it may be data or of another server (**check by hand**, below), the author writes
 `${<dump.database_var>}` into the file. The next dump keeps it: where the file, with the
@@ -902,12 +926,12 @@ The output then lists:
 - the variables, for `vars` of `modhouse.yaml`: an address with its value, a hidden
   value `required`;
 - what the target environment must have, which the dump keeps as written: the cluster of
-  a `Distributed` table, a storage policy other than `default`, a named collection;
+  a `Distributed` table and of `cluster()`, a storage policy other than `default`, a named collection;
 - **check by hand**: an object whose engine or dictionary source the dump does not know
   (not local, not one of the list): it may name the environment in places the dump left
   as they are; and one that names a database called like the dumped one on another
   server or source (the `DB` or query of a dictionary source with a `HOST` or of
-  another type, the database of `remote()`), kept as written: an equal name does not
+  another type, the database of `remote()`, an expression in `cluster()`), kept as written: an equal name does not
   prove it is this database;
 - **dropped**: a variable of a previous file that stands at no place now.
 

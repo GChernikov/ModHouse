@@ -83,7 +83,7 @@ func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*D
 	}
 	d := newDump(m, f, 0)
 	d.Excluded = excluded
-	if d.Portable, err = e.newPortable(ctx, p, module, f.k); err != nil {
+	if d.Portable, err = e.newPortable(ctx, p, module, f); err != nil {
 		return nil, err
 	}
 	err = e.dumpTables(ctx, m, f, keep, d, nil, func(o dumpedObject) (objectFile, error) {

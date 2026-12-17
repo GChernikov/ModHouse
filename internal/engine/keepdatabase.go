@@ -36,7 +36,7 @@ func (p *PortableDump) withDatabase(ctx context.Context, facts *dumpFacts, o dum
 	if o.sf == nil || p.dbVar == "" || !ddl.HasName(live.dumped, p.db) || p.keeper.k.HidesViewArgs(o.src) {
 		return live, nil
 	}
-	text := authored(string(o.sf.Content), live.dumped)
+	text := p.clusters.literal(o.t.Name, authored(string(o.sf.Content), live.dumped), live.dumped)
 	if !p.byHand(text) {
 		return live, nil
 	}

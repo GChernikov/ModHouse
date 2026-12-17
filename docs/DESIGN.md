@@ -640,7 +640,9 @@ placeholder):
   (keepbindings.go), never inferred from a value. The database variable the author wrote
   in a query, which has no places, is kept with the whole file when the server says that the
   file is the live object (engine/keepdatabase.go), else the dump refuses; matching the
-  tokens of the two texts was tried and rejected: it guessed. A URL is a variable without a value (its credentials
+  tokens of the two texts was tried and rejected: it guessed. A database read through
+  `cluster()` is never taken for the dumped one by its name: it is a variable of the cluster
+  and the database (engine/clusternames.go). A URL is a variable without a value (its credentials
   or query may hold a token), and never reaches the formatter; only the database
   variable the dump writes itself counts as a placeholder in a value; a value the
   server hides at no place (the argument of a parameterised view on 26.11+) refuses the

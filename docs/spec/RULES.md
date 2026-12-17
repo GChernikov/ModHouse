@@ -283,7 +283,7 @@ ENGINE = MySQL('mysql:3306', 'crm', 'partners', 'reader', '[HIDDEN]');
 
 **Why.** `schema refresh` writes a placeholder back into the file and the lock by its place, whatever its value; it has no way to know where a placeholder stood anywhere else, so it refuses one there before anything is installed (exit 2, `refresh_refused`). A module without `schema/` is never refreshed, so it is not checked.
 
-**Exceptions.** Allowed for an object by `allow` in `objects` of its `module.yaml`, or for a statement of a migration by `-- +modhouse allow placeholder_place: <reason>`. An exception silences `lint` only: `schema refresh` still refuses the placeholder.
+**Exceptions.** Allowed for an object by `allow` in `objects` of its `module.yaml`, or for a statement of a migration by `-- +modhouse allow placeholder_place: <reason>`. An exception silences `lint` only: `schema refresh` still refuses the placeholder. The cluster and the database of `cluster()` in a schema file are not reported: a [portable dump](CLI.md#portable-dump) writes a variable there.
 
 ```txtar
 $ modhouse schema refresh --base-ref main

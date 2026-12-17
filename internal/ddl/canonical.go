@@ -387,7 +387,7 @@ const (
 	definerClause              // DEFINER = user SQL SECURITY DEFINER (definer)
 	replicatedEngine           // Replicated*MergeTree(
 	dbArgEngine                // an engine or table function with a database argument (dbArgEngines)
-	remoteCall                 // remote(…): names of another server, left as they are
+	remoteCall                 // remote(…), cluster(…): names of another server, left as they are
 )
 
 // constructAt recognizes the construct at toks[i] of DDL read from database db with
@@ -411,7 +411,7 @@ func constructAt(toks []sqlfile.Token, i int, db string, objects map[string]bool
 		return replicatedEngine
 	case call && isDBArgEngine(t.Text):
 		return dbArgEngine
-	case remoteAt(toks, i):
+	case sqlfile.RemoteCall(toks, i):
 		return remoteCall
 	}
 
@@ -479,16 +479,7 @@ func implicitIndexes(toks []sqlfile.Token) []edit {
 // function is evaluated at CREATE).
 var dbArgEngines = map[string]int{
 	"Distributed": 1, "Buffer": 0, "Merge": 0,
-	"merge": 0, "cluster": 1, "clusterAllReplicas": 1,
-}
-
-// remoteFunctions read another server: their database and qualified names are of that
-// server, whatever they are called.
-var remoteFunctions = map[string]bool{"remote": true, "remoteSecure": true}
-
-func remoteAt(toks []sqlfile.Token, i int) bool {
-	return toks[i].Kind == sqlfile.Word && remoteFunctions[toks[i].Text] &&
-		i+1 < len(toks) && toks[i+1].Is("(")
+	"merge": 0,
 }
 
 func isDBArgEngine(name string) bool {
@@ -588,7 +579,7 @@ func shadowedQualifier(toks []sqlfile.Token, i int, db string) bool {
 
 // tablePosition reports whether a qualified name at toks[i] can only be that of a table, a
 // dictionary or a view, never a column: after FROM, JOIN, …, a further table of FROM, the
-// first argument of dictGet, joinGet, … and the table of cluster().
+// first argument of dictGet, joinGet, ….
 func tablePosition(toks []sqlfile.Token, i int) bool {
 	if i == 0 {
 		return false
@@ -788,7 +779,7 @@ func collapse(query, db string, objects map[string]bool) string {
 		if t.Off > prevEnd {
 			gap = true
 		}
-		if i > remoteEnd && remoteAt(toks, i) {
+		if i > remoteEnd && sqlfile.RemoteCall(toks, i) {
 			remoteEnd = sqlfile.ClosingParen(toks, i+1)
 		}
 		if i > remoteEnd && qualifier(toks, i, db, objects) {
@@ -870,22 +861,43 @@ func (o ownDatabase) rewrite(text string, query bool) string {
 		prefix = o.keep + "."
 	}
 	var edits []edit
-	remoteArg := -1
+	remoteArg, remoteEnd := -1, -1
 	for i, t := range toks {
-		if remoteAt(toks, i) {
-			remoteArg = engineArg(toks, i+2, 1)
+		if sqlfile.RemoteCall(toks, i) {
+			remoteArg, remoteEnd = argRange(toks, i+2, 1)
 		}
 		switch {
+		case i == remoteArg && t.IsName() && t.Value == o.db && o.names(toks[i+1:remoteEnd]):
+			edits = append(edits, o.remoteName(toks, i, remoteEnd))
 		case qualifier(toks, i, o.db, o.objects), inTable(toks, i, o.db, o.objects):
 			edits = append(edits, edit{t.Off, toks[i+2].Off, prefix})
 		case t.Kind == sqlfile.String && i > 0:
-			if s := o.literal(toks, i, query, i == remoteArg); s != t.Text {
+			if s := o.literal(toks, i, query, i == remoteArg && i+1 == remoteEnd); s != t.Text {
 				edits = append(edits, edit{t.Off, t.End, s})
 			}
 		}
 	}
 
 	return apply(text, edits)
+}
+
+// names reports whether rest, what follows the name of the database in the argument of
+// remote(), is nothing or an object of the database.
+func (o ownDatabase) names(rest []sqlfile.Token) bool {
+	return len(rest) == 0 || len(rest) == 2 && rest[0].Is(".") && o.objects[rest[1].Value]
+}
+
+// remoteName rewrites db or db.name, the argument toks[i:end] of remote(): no alias is
+// meant there.
+func (o ownDatabase) remoteName(toks []sqlfile.Token, i, end int) edit {
+	switch {
+	case o.keep != "":
+		return edit{toks[i].Off, toks[i].End, "`" + o.keep + "`"}
+	case end == i+1:
+		return edit{toks[i].Off, toks[i].End, DBPlaceholder}
+	}
+
+	return edit{toks[i].Off, toks[i+2].Off, ""}
 }
 
 // literal is the string literal toks[i] as rewrite writes it; remoteArg: it is the
@@ -991,39 +1003,13 @@ func isSystemParts(toks []sqlfile.Token) bool {
 
 // objectArg reports whether toks[i], a string literal 'db.name' or a name, stands where a
 // function takes an object: the first argument of one of a dictionary or a Join table
-// (dictGet, dictHas, joinGet, …) or of the engine Dictionary, the table of cluster();
-// another literal 'db.name' is data.
+// (dictGet, dictHas, joinGet, …) or of the engine Dictionary; another literal 'db.name' is
+// data.
 func objectArg(toks []sqlfile.Token, i int) bool {
-	if clusterTable(toks, i) {
-		return true
-	}
 	if i < 2 || !toks[i-1].Is("(") || toks[i-2].Kind != sqlfile.Word {
 		return false
 	}
 	f := toks[i-2].Text
 
 	return strings.HasPrefix(f, "dict") || strings.HasPrefix(f, "joinGet") || f == "Dictionary"
-}
-
-// clusterTable reports whether toks[i] starts the table of cluster() or
-// clusterAllReplicas(), written in one argument: 'db.name', db.name.
-func clusterTable(toks []sqlfile.Token, i int) bool {
-	if i < 4 || !toks[i-1].Is(",") {
-		return false
-	}
-	depth := 0
-	for j := i - 2; j > 0; j-- {
-		switch t := toks[j]; {
-		case t.Is(")"):
-			depth++
-		case t.Is("(") && depth > 0:
-			depth--
-		case t.Is("("):
-			return toks[j-1].Text == "cluster" || toks[j-1].Text == "clusterAllReplicas"
-		case t.Is(",") && depth == 0:
-			return false
-		}
-	}
-
-	return false
 }

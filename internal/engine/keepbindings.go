@@ -191,6 +191,22 @@ func (kp *keeper) observeOthers(p *Project, g *ddl.Graph, dumped map[string]proj
 					kp.observe(object, a, bound[a], now)
 				}
 			}
+			kp.observeClusters(object, string(files[object].Content), ddl.LockDDL(o.Create), shared)
+		}
+	}
+}
+
+// observeClusters is observeOthers of the databases content, the file of object, reads
+// through a cluster, where live still reads the same tables.
+func (kp *keeper) observeClusters(object, content, live string, shared map[string]bool) {
+	was, now := sqlfile.ClusterRefs(content), sqlfile.ClusterRefs(live)
+	if !slices.EqualFunc(was, now, func(a, b sqlfile.ClusterRef) bool { return a.Table == b.Table }) {
+		return
+	}
+	for n, r := range was {
+		if name, alone := wholeVariable(r.Database); alone && shared[name] {
+			kp.observe(object, "cluster."+now[n].Cluster+"."+now[n].Database, r.Database,
+				sqlfile.QuoteString(now[n].Database))
 		}
 	}
 }

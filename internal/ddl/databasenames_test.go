@@ -1,20 +1,20 @@
 package ddl
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestTablePosition: an alias equal to the name of the database leaves a qualifier alone
 // only where the name may be a column.
 func TestTablePosition(t *testing.T) {
 	objects := map[string]bool{"t": true, "ids": true, "j": true}
 	for q, want := range map[string]string{
-		"SELECT count() AS x FROM t WHERE id IN (x.ids)":      "",
-		"SELECT count() AS x FROM t WHERE id IN x.ids":        "",
-		"SELECT 1 AS x FROM x.t AS a, x.ids, x.j AS b":        "SELECT 1 AS x FROM t AS a, ids, j AS b",
-		"SELECT 1 AS x FROM (SELECT 1 FROM a) AS a, x.ids":    "SELECT 1 AS x FROM (SELECT 1 FROM a) AS a, ids",
-		"SELECT 1 AS x, joinGet(x.j, 'v', 1)":                 "SELECT 1 AS x, joinGet(j, 'v', 1)",
-		"SELECT 1 AS x FROM cluster('c', x.t)":                "SELECT 1 AS x FROM cluster('c', t)",
-		"SELECT id FROM cluster('c', 'x.t')":                  "SELECT id FROM cluster('c', 't')",
-		"SELECT id FROM clusterAllReplicas('c', 'x.t', f(1))": "SELECT id FROM clusterAllReplicas('c', 't', f(1))",
+		"SELECT count() AS x FROM t WHERE id IN (x.ids)":   "",
+		"SELECT count() AS x FROM t WHERE id IN x.ids":     "",
+		"SELECT 1 AS x FROM x.t AS a, x.ids, x.j AS b":     "SELECT 1 AS x FROM t AS a, ids, j AS b",
+		"SELECT 1 AS x FROM (SELECT 1 FROM a) AS a, x.ids": "SELECT 1 AS x FROM (SELECT 1 FROM a) AS a, ids",
+		"SELECT 1 AS x, joinGet(x.j, 'v', 1)":              "SELECT 1 AS x, joinGet(j, 'v', 1)",
 		// a column: after 25.5 the right side of IN takes one
 		"SELECT 1 FROM a AS x WHERE 5 IN (x.ids)":                 "",
 		"SELECT 1 FROM db.a AS x WHERE 5 IN x.ids":                "",
@@ -27,7 +27,11 @@ func TestTablePosition(t *testing.T) {
 		"SELECT 1 FROM t AS x ARRAY JOIN a, x.ids":                "",
 		"SELECT 1 FROM t AS x ARRAY JOIN x.ids":                   "",
 		"SELECT 1 FROM t AS x ORDER BY a, x.ids":                  "",
-		"SELECT f('c', 'x.t'), cluster('c', 'd', 'x.t')":          "",
+		// another server: the name does not say which database
+		"SELECT id FROM cluster('c', 'x.t')":                       "",
+		"SELECT id FROM cluster('c', x.t)":                         "",
+		"SELECT id FROM cluster('c', 'x', 't')":                    "",
+		"SELECT id FROM clusterAllReplicas('c', view(SELECT x.t))": "",
 	} {
 		if want == "" {
 			want = q
@@ -36,12 +40,20 @@ func TestTablePosition(t *testing.T) {
 			t.Errorf("got  %s\nwant %s", got, want)
 		}
 	}
-	for q, want := range map[string]string{
-		"CREATE VIEW x.v AS SELECT 1 FROM cluster('c', 'x.t')": "CREATE OR REPLACE VIEW v AS SELECT 1 FROM cluster('c', '${V}.t');\n",
-		"CREATE VIEW x.v AS SELECT 1 FROM cluster('c', x.t)":   "CREATE OR REPLACE VIEW v AS SELECT 1 FROM cluster('c', `${V}`.t);\n",
+	const view = "CREATE VIEW x.v AS SELECT 1 FROM cluster('c', 'x.t') AS a, cluster('c', x.t) AS b, " +
+		"cluster('c', view(SELECT 1 FROM x.t)) AS d"
+	if got := Transform(view, TransformOptions{DB: "x", Objects: objects, Name: "v", DatabaseVar: "V"}); got !=
+		strings.Replace(view, "CREATE VIEW x.v", "CREATE OR REPLACE VIEW v", 1)+";\n" {
+		t.Errorf("got  %s", got)
+	}
+	for _, q := range []string{
+		"SELECT 1 FROM cluster('c', 'x.t')", "SELECT 1 FROM cluster('c', view(SELECT 1 FROM x.t))",
+		"SELECT 1 FROM cluster('c', merge('x', '^t'))",
+		"SOURCE(CLICKHOUSE(QUERY 'SELECT 1 FROM cluster(\\'c\\', x, t)'))",
+		"SOURCE(CLICKHOUSE(QUERY 'SELECT 1 FROM cluster(\\'c\\', x.t)'))",
 	} {
-		if got := Transform(q, TransformOptions{DB: "x", Objects: objects, Name: "v", DatabaseVar: "V"}); got != want {
-			t.Errorf("got  %s\nwant %s", got, want)
+		if KeptDatabaseName(q, "x") == "" {
+			t.Errorf("not to check by hand: %s", q)
 		}
 	}
 	// remote() is another server: the database of it is this one in a scratch database and
@@ -51,6 +63,20 @@ func TestTablePosition(t *testing.T) {
 		if want := "SELECT id FROM remote('h', 't', 'u')"; got != want {
 			t.Errorf("got  %s\nwant %s", got, want)
 		}
+	}
+	// No alias is meant there, and the variable stands for any name.
+	const aliased = "SELECT 1 AS x FROM cluster('c', x.t)"
+	if got := ownNames(aliased, ownDatabase{db: "x", objects: objects}); got != "SELECT 1 AS x FROM cluster('c', t)" {
+		t.Errorf("got  %s", got)
+	}
+	if got := ownNames(aliased, ownDatabase{db: "x", objects: objects, keep: "${V}"}); got !=
+		"SELECT 1 AS x FROM cluster('c', `${V}`.t)" {
+		t.Errorf("got  %s", got)
+	}
+	// a table called cluster
+	if got, _ := Normalise("CREATE TABLE x.cluster (n String DEFAULT dictGet('x.t', 'n', 1))", "x",
+		map[string]bool{"t": true, "cluster": true}); got != "CREATE TABLE cluster (n String DEFAULT dictGet('t', 'n', 1))" {
+		t.Errorf("got  %s", got)
 	}
 }
 

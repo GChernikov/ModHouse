@@ -244,6 +244,8 @@ func TestPlaceholderPlace(t *testing.T) {
 		"a/schema/t.sql": file("CREATE TABLE IF NOT EXISTS t (x String DEFAULT '${A}') ENGINE = MergeTree ORDER BY x " +
 			"SETTINGS s = ${S}"),
 		"a/schema/v.sql": file("CREATE VIEW IF NOT EXISTS v AS SELECT x FROM ${DB}.t WHERE x = '${DB}'"),
+		"a/schema/w.sql": file("CREATE VIEW IF NOT EXISTS w AS SELECT x FROM cluster('${C}', '${a.cluster.c.x}.t')\n" +
+			"WHERE x = '${A}'"),
 		"a/migrations/20260101000000_x.sql": file("-- +modhouse up\nALTER TABLE t MODIFY SETTING s = ${S};\n" +
 			"INSERT INTO t VALUES ('${A}');\n-- +modhouse down\nALTER TABLE t MODIFY COMMENT '${C}';"),
 		"b/migrations/20260101000000_y.sql": file("CREATE TABLE IF NOT EXISTS u (x String DEFAULT '${A}') " +
@@ -254,7 +256,7 @@ func TestPlaceholderPlace(t *testing.T) {
 	for _, v := range vs {
 		got = append(got, fmt.Sprintf("%s:%d %s", v.Path, v.Line, strings.Fields(v.Message)[0]))
 	}
-	want := []string{"a/migrations/20260101000000_x.sql:5 ${C}", "a/schema/t.sql:1 ${A}"}
+	want := []string{"a/migrations/20260101000000_x.sql:5 ${C}", "a/schema/t.sql:1 ${A}", "a/schema/w.sql:2 ${A}"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)
 	}

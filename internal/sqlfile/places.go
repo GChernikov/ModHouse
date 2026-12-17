@@ -318,6 +318,7 @@ func alterPlaces(st Statement) []Place {
 type Misplacement struct {
 	Name string
 	Line int
+	Off  int // of its $ in the source
 }
 
 // Misplaced returns the placeholders that isVar accepts and that stand in no place of
@@ -356,7 +357,7 @@ func misplacedIn(toks []Token, placed func(int) bool, isVar func(envsub.Placehol
 		t := toks[i]
 		if name, n := PlaceholderAt(toks, i); n > 0 {
 			if isVar(envsub.Placeholder{Name: name, Line: t.Line, Valid: true}) && !placed(t.Off) {
-				out = append(out, Misplacement{Name: name, Line: t.Line})
+				out = append(out, Misplacement{Name: name, Line: t.Line, Off: t.Off})
 			}
 			i += n - 1
 
@@ -367,7 +368,7 @@ func misplacedIn(toks []Token, placed func(int) bool, isVar func(envsub.Placehol
 		}
 		for _, l := range envsub.ScanAt(t.Text) {
 			if isVar(l.Placeholder) && !placed(t.Off+l.Off) {
-				out = append(out, Misplacement{Name: l.Name, Line: t.Line + l.Line - 1})
+				out = append(out, Misplacement{Name: l.Name, Line: t.Line + l.Line - 1, Off: t.Off + l.Off})
 			}
 		}
 	}

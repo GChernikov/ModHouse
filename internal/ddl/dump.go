@@ -131,14 +131,13 @@ func transformTokens(ddl string, o TransformOptions) string {
 	return apply(ddl, edits)
 }
 
-// unqualify strips the database of db.name at toks[i]; before a call, and in cluster(),
-// which takes no table without a database, it becomes keep instead.
+// unqualify strips the database of db.name at toks[i]; before a call it becomes keep
+// instead.
 func unqualify(toks []sqlfile.Token, i int, db, keep string) []edit {
 	switch {
-	case !clusterTable(toks, i) &&
-		(i+3 >= len(toks) || !toks[i+3].Is("(") || toks[i+3].Off != toks[i+2].End):
+	case i+3 >= len(toks) || !toks[i+3].Is("(") || toks[i+3].Off != toks[i+2].End:
 		return []edit{{toks[i].Off, toks[i+2].Off, ""}}
-	case keep != db && (toks[i].Kind == sqlfile.Ident || clusterTable(toks, i)):
+	case keep != db && toks[i].Kind == sqlfile.Ident:
 		return []edit{{toks[i].Off, toks[i].End, "`" + keep + "`"}} // a name of any database
 	case keep != db:
 		return []edit{{toks[i].Off, toks[i].End, keep}}
@@ -149,10 +148,10 @@ func unqualify(toks []sqlfile.Token, i int, db, keep string) []edit {
 
 // dumpString returns the text of the string literal toks[i] in a schema file: the
 // database (keep) where the literal names it in the position of a database (DB 'db' of a
-// source of this server, the database argument of Distributed, Buffer, Merge,
-// cluster(), …), an object of the database 'db.name' (dictGet), and in the SQL of a
-// query of a source of this server (local, localSource: qualifiers and databaseLiteral);
-// \n escapes written as line breaks.
+// source of this server, the database argument of Distributed, Buffer, Merge, …), an
+// object of the database 'db.name' (dictGet), and in the SQL of a query of a source of
+// this server (local, localSource: qualifiers and databaseLiteral); \n escapes written as
+// line breaks.
 func dumpString(toks []sqlfile.Token, i int, db, keep string, objects map[string]bool, local bool) string {
 	t := toks[i]
 	v := sqlfile.Unquote(t.Text)
@@ -183,7 +182,7 @@ func dumpQuery(query, db, keep string, objects map[string]bool) string {
 	var edits []edit
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
-		if remoteAt(toks, i) {
+		if sqlfile.RemoteCall(toks, i) {
 			i = sqlfile.ClosingParen(toks, i+1)
 			continue
 		}
@@ -402,7 +401,7 @@ func OnCluster(ddl, name, cluster string) string {
 // KeptDatabaseName returns why the dump must be checked by hand where ddl, a schema file
 // as Transform writes it, keeps a name equal to the database db: the DB or the query of a
 // dictionary source not of this server (localSource) or the database argument of
-// remote(), which an equal name does not prove to be this database; a literal equal to
+// remote() or cluster(), which an equal name does not prove to be this database; a literal equal to
 // db in the query of a source of this server, which Transform keeps as data
 // (databaseLiteral). "" when it keeps none.
 func KeptDatabaseName(ddl, db string) string {
@@ -437,20 +436,34 @@ func KeptDatabaseName(ddl, db string) string {
 }
 
 func remoteDatabase(toks []sqlfile.Token, i int, db string) bool {
-	if !remoteAt(toks, i) {
+	if !sqlfile.RemoteCall(toks, i) {
 		return false
 	}
 	start, end := argRange(toks, i+2, 1)
 	if start < 0 {
 		return false
 	}
-	switch end - start {
-	case 1:
-		return sqlfile.Unquote(toks[start].Text) == db ||
-			strings.HasPrefix(sqlfile.Unquote(toks[start].Text), db+".")
-	case 3:
-		return toks[start].IsName() && toks[start].Value == db && toks[start+1].Is(".")
+	arg := toks[start:end] // db, 'db', 'db.t', db.t, merge('db', …), view(SELECT … FROM db.t)
+
+	return len(arg) == 1 && arg[0].IsName() && arg[0].Value == db || namesDatabase(arg, db) ||
+		slices.ContainsFunc(arg, func(t sqlfile.Token) bool {
+			v := ""
+			if t.IsQuoted() {
+				v = sqlfile.Unquote(t.Text)
+			}
+
+			return v == db || strings.HasPrefix(v, db+".")
+		})
+}
+
+// namesDatabase reports whether toks have a name qualified with db.
+func namesDatabase(toks []sqlfile.Token, db string) bool {
+	for i := 0; i+1 < len(toks); i++ {
+		if toks[i].IsName() && toks[i].Value == db && toks[i+1].Is(".") {
+			return true
+		}
 	}
+
 	return false
 }
 
@@ -484,12 +497,5 @@ func keptLiteral(query, db string) bool {
 
 // namesQualifier reports whether the SQL query qualifies a name with db.
 func namesQualifier(query, db string) bool {
-	toks := sqlfile.Lex(query)
-	for i := 0; i+1 < len(toks); i++ {
-		if toks[i].IsName() && toks[i].Value == db && toks[i+1].Is(".") {
-			return true
-		}
-	}
-
-	return false
+	return namesDatabase(sqlfile.Lex(query), db)
 }

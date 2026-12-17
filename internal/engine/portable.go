@@ -46,6 +46,7 @@ type PortableDump struct {
 	dbVar    string              // the database variable, which the dump writes itself
 	hidden   []string            // objects whose file would still hold '[HIDDEN]'
 	dbNamed  []string            // objects that name the database without a database variable
+	clusters *clusterNames       // of the databases read through a cluster
 }
 
 // Variable is a placeholder at a place of an object: Value is what the dumped database
@@ -82,15 +83,18 @@ type liveObject struct {
 
 // newPortable starts the portable part of a dump of module, with the previous files of
 // the schema files of p.
-func (e *Engine) newPortable(ctx context.Context, p *Project, module string, k *ddl.Canonicalizer,
+func (e *Engine) newPortable(ctx context.Context, p *Project, module string, f *dumpFacts,
 ) (*PortableDump, error) {
-	kp, err := e.newKeeper(ctx, k)
+	kp, err := e.newKeeper(ctx, f.k)
 	if err != nil {
 		return nil, err
 	}
 	dbVar := e.opts.dump.DatabaseVar
 
-	return &PortableDump{module: module, db: k.DB, keeper: kp, reserved: reservedNames(p, dbVar), dbVar: dbVar}, nil
+	return &PortableDump{
+		module: module, db: f.k.DB, keeper: kp, reserved: reservedNames(p, dbVar), dbVar: dbVar,
+		clusters: newClusterNames(p.Module(module), f.graph, kp.e.lookup()),
+	}, nil
 }
 
 // write returns the file and the lock entry of the object t with the placeholders of its
@@ -108,7 +112,7 @@ func (p *PortableDump) write(ctx context.Context, t ddl.Table, sf *File, live li
 		bound[a] = b.text
 	}
 	for _, pl := range found.Places {
-		if _, ok := previous[pl.Address]; ok {
+		if _, kept := previous[pl.Address]; kept {
 			required[pl.Address] = pl.Required
 
 			continue
@@ -127,7 +131,9 @@ func (p *PortableDump) write(ctx context.Context, t ddl.Table, sf *File, live li
 	}
 	p.keptVariables(t.Name, previous, required)
 	p.Dependencies = append(p.Dependencies, found.Dependencies...)
-	switch reason := ddl.KeptDatabaseName(live.dumped, p.db); {
+	refs := p.clusterRefs(t.Name, live.dumped)
+	named, _ := sqlfile.BindClusterRefs(live.dumped, refs) // what they name is known
+	switch reason := ddl.KeptDatabaseName(named, p.db); {
 	case found.Unclassified:
 		p.Unclassified = append(p.Unclassified, Unclassified{Object: t.Name, Engine: t.Engine})
 	case reason != "":
@@ -140,6 +146,11 @@ func (p *PortableDump) write(ctx context.Context, t ddl.Table, sf *File, live li
 	entry, berr := ddl.Bind(live.entry, bound, true)
 	if berr != nil {
 		return "", "", p.unbound(t.Name, previous, berr)
+	}
+	content, _ = sqlfile.BindClusterRefs(content, refs)
+	if entry, ok = sqlfile.BindClusterRefs(entry, refs); !ok {
+		p.keeper.conflict(t.Name, "the server hides a cluster() in the argument of a parameterised view: the dump "+
+			"cannot write its database; read it in a view of its own", "cluster")
 	}
 	if hiddenLiteral(content) {
 		p.hidden = append(p.hidden, t.Name)
@@ -174,29 +185,49 @@ func (p *PortableDump) name(object, address string) (string, bool) {
 	return name, true
 }
 
-// reservedNames returns where each variable of the schema files of p stands: "object
-// address" at a place, "object" elsewhere in its file. The database variable is not the
-// variable of a place.
+// reservedNames returns where each variable of the schema files of p stands (standsAt).
+// The database variable is not the variable of a place.
 func reservedNames(p *Project, dbVar string) map[string][]string {
 	out := make(map[string][]string)
 	for _, m := range p.Modules {
 		files := schemaObjects(m)
 		for _, object := range slices.Sorted(maps.Keys(files)) {
-			content := string(files[object].Content)
-			var places map[string]sqlfile.Place
-			if sts := sqlfile.Statements(content); len(sts) > 0 {
-				places = sqlfile.DefinitionPlaces(sts[0])
-			}
-			for _, l := range envsub.ScanAt(content) {
-				if !l.Valid || l.Name == dbVar {
-					continue
-				}
-				at := placeAt(object, places, l.Off)
-				if !slices.Contains(out[l.Name], at) {
-					out[l.Name] = append(out[l.Name], at)
+			for name, all := range standsAt(object, string(files[object].Content)) {
+				for _, at := range all {
+					if name != dbVar && !slices.Contains(out[name], at) {
+						out[name] = append(out[name], at)
+					}
 				}
 			}
 		}
+	}
+
+	return out
+}
+
+// standsAt returns where the variables of content, the schema file of object, stand:
+// "object address" at a place, inCluster in a sqlfile.ClusterRef, "object" elsewhere.
+func standsAt(object, content string) map[string][]string {
+	inRefs := make(map[string]bool)
+	for _, r := range sqlfile.ClusterRefs(content) {
+		for _, ph := range envsub.Scan(r.Cluster + " " + r.Database) {
+			inRefs[ph.Name] = true
+		}
+	}
+	var places map[string]sqlfile.Place
+	if sts := sqlfile.Statements(content); len(sts) > 0 {
+		places = sqlfile.DefinitionPlaces(sts[0])
+	}
+	out := make(map[string][]string)
+	for _, l := range envsub.ScanAt(content) {
+		if !l.Valid {
+			continue
+		}
+		at := placeAt(object, places, l.Off)
+		if at == object && inRefs[l.Name] {
+			at = inCluster
+		}
+		out[l.Name] = append(out[l.Name], at)
 	}
 
 	return out

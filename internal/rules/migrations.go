@@ -134,6 +134,10 @@ func (placeholderPlace) Check(c *Context) []Violation {
 		for _, f := range m.SQLFiles() {
 			for _, st := range c.Statements(f) {
 				for _, p := range sqlfile.Misplaced(st, isVar) {
+					// A dump writes a variable there, and refresh refuses cluster() itself.
+					if slices.Contains(m.SchemaFiles(), f) && sqlfile.InClusterRef(st, p.Off) {
+						continue
+					}
 					out = append(out, Violation{
 						Module: m.Name, Path: f.Path, Line: p.Line,
 						Message: fmt.Sprintf("${%s} stands where schema refresh cannot write it back: %s",

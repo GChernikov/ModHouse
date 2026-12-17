@@ -322,9 +322,9 @@ the same text whatever version printed the input), then normalised on its tokens
    `FROM` / `JOIN`) or a CTE are also kept, but not where a name can only be a table: after
    `FROM`, `JOIN`, a further table of `FROM`, the first argument of `dictGet`, `joinGet`, ….
    After `IN` (`IN (db.t)`) only the server knows whether an alias of an expression has such
-   a column: it is kept, and a comparison takes it for the table. Also inside the string literal that names a dictionary, a Join table or the
-   table of `cluster()` (`dictGet('db.dict', …)`, `joinGet`, `cluster('c', 'db.t')`,
-   `clusterAllReplicas`; another literal `'db.name'` is data) and in a parameterised-view call printed as one quoted name (`` `db.pv`(…) ``,
+   a column: it is kept, and a comparison takes it for the table. Also inside the string literal that names a
+   dictionary or a Join table (`dictGet('db.dict', …)`, `joinGet`; another literal
+   `'db.name'` is data) and in a parameterised-view call printed as one quoted name (`` `db.pv`(…) ``,
    25.8+), written in backquotes and formatted again (which names the server quotes is a
    keyword list of each release). Other databases, `default` included, stay.
 2. The SQL of a dictionary `QUERY '…'` / `INVALIDATE_QUERY '…'`: qualifications as in 1
@@ -335,10 +335,11 @@ the same text whatever version printed the input), then normalised on its tokens
    the column may be data, and two values of it stay different. Comments are dropped,
    whitespace between tokens collapsed to one space.
 3. Dictionary `DB 'db'` of such a source → `DB '<db>'`; the database argument `'db'` of
-   the `Distributed`, `Buffer` and `Merge` engines and of the table functions `merge`,
-   `cluster`, `clusterAllReplicas` (the server stores `currentDatabase()` there as the
+   the `Distributed`, `Buffer` and `Merge` engines and of the table function `merge`
+   (the server stores `currentDatabase()` there as the
    name) → `'<db>'`. The names of another source or host (including a named collection) and the
-   arguments of `remote` and `remoteSecure` (another server) stay as written,
+   arguments of `remote`, `remoteSecure`, `cluster` and `clusterAllReplicas` (another
+   server) stay as written,
    including remote calls inside dictionary query strings. Such names are compared so:
     - In a scratch database, whose name is random, every name equal to it is the
       database, a string literal of a dictionary query too: `schema refresh` writes
@@ -347,7 +348,7 @@ the same text whatever version printed the input), then normalised on its tokens
     - `schema.lock` with a database: `'<db>'` of the lock is the name of that database.
       A dictionary of another database is a difference.
     - Two live databases (`diff`): a name is the database of its side only by its place
-      (the `DB` of a source with a `HOST`, the database or `'db.t'` of `remote()`, a qualifier of an
+      (the `DB` of a source with a `HOST`, the database or `'db.t'` of `remote()` and `cluster()`, a qualifier of an
       object, the cases of 1 and 2). Two objects that are equal only so match as
       unverified (`unverified_databases`): the DDL does not tell whether the other server
       is the one of each database. Any other literal of a query is data, also one equal to
