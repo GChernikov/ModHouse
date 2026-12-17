@@ -96,11 +96,13 @@ func checkRenderPath(c *config.Config, eng *engine.Engine, out string) error {
 	if err != nil {
 		return err
 	}
-	modules, err := filepath.EvalSymlinks(c.ModulesPath())
+	// Absolute first: a relative path hides a link of the working directory, which dir
+	// has resolved.
+	modules, err := filepath.Abs(c.ModulesPath())
 	if err != nil {
 		return err
 	}
-	if modules, err = filepath.Abs(modules); err != nil {
+	if modules, err = filepath.EvalSymlinks(modules); err != nil {
 		return err
 	}
 	for _, m := range p.Modules {
