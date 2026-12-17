@@ -445,8 +445,8 @@ dump:
 - The variables of the test server may have any values, empty or equal to each other:
   refresh finds where a placeholder goes by its place in the object, not by its value.
 - `schema dump` of a live database has no history: it writes the hidden secrets, the
-  addresses, Kafka topics and groups as variables named after their place, keeps the
-  placeholders you wrote in the previous files, and lists them for `vars`
+  addresses, Kafka topics and groups as variables named after their place, and lists them
+  for `vars`. A file that still describes its object stays as you wrote it
   ([portable dump](../spec/CLI.md#portable-dump)); turn the other values that differ
   between environments into placeholders by hand, once.
 - Keeper arguments of replicated engines. `schema refresh` writes them as the

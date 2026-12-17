@@ -234,7 +234,7 @@ func TestLockErrorHidesValues(t *testing.T) {
 // both, and resolves in its own database: the view and the dictionary read the rows of
 // B, the materialized view writes to the table of B, the refreshable view reads and
 // writes there, and no DDL of B names A but where it is meant: a source of another
-// server called like A (listed to check by hand) and data equal to the name of A. Kafka
+// server called like A (a variable) and data equal to the name of A (to check by hand). Kafka
 // gets the broker, topic and group of the target.
 func TestPortableTargets(t *testing.T) {
 	t.Parallel()
@@ -274,8 +274,8 @@ func TestPortableTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u := d.Portable.Unclassified; len(u) != 2 || u[0].Object != "far" || !strings.Contains(u[0].Reason, nameA) ||
-		u[1].Object != "owners" || !strings.Contains(u[1].Reason, "kept as data") {
+	if u := d.Portable.Unclassified; len(u) != 2 || u[0].Object != "labeled" || !strings.Contains(u[0].Reason, nameA) ||
+		u[1].Object != "owners" || !strings.Contains(u[1].Reason, nameA) {
 		t.Errorf("to check by hand: %+v", u)
 	}
 	module := withDump(fsys, d)

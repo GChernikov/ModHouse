@@ -12,11 +12,10 @@ import (
 	"github.com/gchernikov/modhouse/internal/sqlfile"
 )
 
-// A dump of an object that already has a schema file keeps the placeholders of
-// that file (docs/spec/CLI.md, "Portable dump"), by the address of
-// their place (sqlfile.DefinitionPlaces). Nothing is inferred from values: a literal is
-// never taken for the author's intent, and what the kept placeholders claim is checked
-// against the live objects (keeper).
+// The file a dump writes anew for an object keeps the placeholders of its previous file
+// (docs/spec/CLI.md, "schema dump", "Run again"), by the address of their place
+// (sqlfile.DefinitionPlaces). Nothing is inferred from values: what the kept placeholders
+// claim is checked against the live objects (keeper).
 
 // bindingConflict is one object and its addresses that need a decision of the author: the
 // placeholders of its previous file do not give the live object, or name a place the
@@ -81,64 +80,45 @@ func wholeVariable(text string) (string, bool) {
 	return phs[0].Name, true
 }
 
-// binding is the text with placeholders of a previous file at a place.
+// binding is a text with placeholders at a place.
 type binding struct {
-	text string
 	// alone: the text is one variable, and value what the live object has there ("" when
 	// the server hides it); else it is an expression.
 	alone bool
 	value string
 }
 
-// previous returns the placeholders of the previous file sf of an object to put back, by
-// address, or false when it recorded a conflict. A setting or TTL whose place is gone loses
-// its placeholder (RESET SETTING, REMOVE TTL); another place gone is a conflict.
-func (kp *keeper) previous(ctx context.Context, name string, sf *File, live liveObject,
-) (map[string]binding, bool) {
-	refuse := func(reason string, addresses ...string) (map[string]binding, bool) {
-		kp.conflict(name, reason, addresses...)
-
-		return nil, false
-	}
-	if sf == nil {
-		return nil, true
-	}
+// previous returns the placeholders of the previous file content of an object to put back,
+// by address. A setting or TTL whose place is gone loses its placeholder (RESET SETTING,
+// REMOVE TTL); another place gone is a conflict.
+func (kp *keeper) previous(name, content string, live liveObject) map[string]string {
 	shown := placeTexts(live.dumped)
-	texts := make(map[string]string)
+	out := withVariables(placeTexts(content))
 	var gone []string
-	for a, text := range placeTexts(string(sf.Content)) {
-		now, ok := shown[a]
-		switch {
-		case len(envsub.Scan(text)) == 0 || ok && now == text:
-		case ok:
-			texts[a] = text
-		case !strings.HasPrefix(a, "setting.") && a != "ttl":
+	for a := range out {
+		if _, ok := shown[a]; ok {
+			continue
+		}
+		delete(out, a)
+		if !strings.HasPrefix(a, "setting.") && a != "ttl" {
 			gone = append(gone, a)
 		}
 	}
 	if len(gone) > 0 {
 		slices.Sort(gone)
-
-		return refuse("the server shows no such place", gone...)
-	}
-	bound, expressions := make(map[string]binding, len(texts)), make(map[string]string)
-	for _, a := range slices.Sorted(maps.Keys(texts)) {
-		bound[a] = kp.observe(name, a, texts[a], shown[a])
-		if !bound[a].alone {
-			expressions[a] = texts[a]
-		}
-	}
-	if why, failing := kp.reproduced(ctx, live, expressions); why != "" {
-		return refuse(why, failing...)
+		kp.conflict(name, "the server shows no such place", gone...)
 	}
 
-	return bound, true
+	return out
 }
 
 // conflict records that the placeholders of an object at addresses need a decision.
 func (kp *keeper) conflict(object, reason string, addresses ...string) {
 	kp.conflicts = append(kp.conflicts, bindingConflict{object, addresses, reason})
 }
+
+// uses records a variable that gives its value in this run at o.
+func (kp *keeper) uses(name string, o observation) { kp.used[name] = append(kp.used[name], o) }
 
 // observe records the variables of text, what a file has at a place of object, with live,
 // the text of the server there.
@@ -147,15 +127,15 @@ func (kp *keeper) observe(object, address, text, live string) binding {
 	name, alone := wholeVariable(text)
 	if !alone {
 		for _, ph := range envsub.Scan(text) {
-			kp.used[ph.Name] = append(kp.used[ph.Name], o)
+			kp.uses(ph.Name, o)
 		}
 
-		return binding{text: text}
+		return binding{}
 	}
 	// '$${' is the server's own ${; the database variable is the dumped database.
 	value, err := sqlfile.Expand(live, kp.e.lookup())
 	if err != nil || strings.Contains(value, "[HIDDEN]") {
-		return binding{text: text, alone: true} // nothing to compare
+		return binding{alone: true} // nothing to compare
 	}
 	if strings.HasPrefix(value, "'") {
 		value = sqlfile.Unquote(value)
@@ -163,7 +143,7 @@ func (kp *keeper) observe(object, address, text, live string) binding {
 	o.value = value
 	kp.seen[name] = append(kp.seen[name], o)
 
-	return binding{text: text, alone: true, value: value}
+	return binding{alone: true, value: value}
 }
 
 // observeOthers records the live values of the variables of the dumped objects where the
@@ -191,66 +171,8 @@ func (kp *keeper) observeOthers(p *Project, g *ddl.Graph, dumped map[string]proj
 					kp.observe(object, a, bound[a], now)
 				}
 			}
-			kp.observeClusters(object, string(files[object].Content), ddl.LockDDL(o.Create), shared)
 		}
 	}
-}
-
-// observeClusters is observeOthers of the databases content, the file of object, reads
-// through a cluster, where live still reads the same tables.
-func (kp *keeper) observeClusters(object, content, live string, shared map[string]bool) {
-	was, now := sqlfile.ClusterRefs(content), sqlfile.ClusterRefs(live)
-	if !slices.EqualFunc(was, now, func(a, b sqlfile.ClusterRef) bool { return a.Table == b.Table }) {
-		return
-	}
-	for n, r := range was {
-		if name, alone := wholeVariable(r.Database); alone && shared[name] {
-			kp.observe(object, "cluster."+now[n].Cluster+"."+now[n].Database, r.Database,
-				sqlfile.QuoteString(now[n].Database))
-		}
-	}
-}
-
-// reproduced checks that the live object has the values the expressions give with the
-// values of this run; otherwise it returns why not and the addresses that fail.
-func (kp *keeper) reproduced(ctx context.Context, live liveObject, expressions map[string]string) (string, []string) {
-	if len(expressions) == 0 {
-		return "", nil
-	}
-	check := func(bound map[string]string) string {
-		// The entry with the live value at every other place: the variables the dump made
-		// for those need no value.
-		entry, berr := ddl.Bind(live.entry, bound, true)
-		if berr != nil {
-			return berr.Error()
-		}
-		want, err := kp.e.lockDDL(ctx, kp.k, entry)
-		if err != nil {
-			return "cannot be compared: " + err.Error()
-		}
-		same, err := kp.k.Same(ctx, want, live.canonical)
-		switch {
-		case err != nil:
-			return "cannot be compared: " + kp.e.redact.Wrap(err).Error()
-		case !same:
-			return "with the values of this run the placeholders give another object than the live one"
-		}
-
-		return ""
-	}
-	why := check(expressions)
-	if why == "" {
-		return "", nil
-	}
-	all := slices.Sorted(maps.Keys(expressions))
-	failing := slices.DeleteFunc(slices.Clone(all), func(a string) bool {
-		return check(map[string]string{a: expressions[a]}) == ""
-	})
-	if len(failing) == 0 {
-		failing = all
-	}
-
-	return why, failing
 }
 
 // finish returns the conflicts of the dump, with those between objects: a variable has

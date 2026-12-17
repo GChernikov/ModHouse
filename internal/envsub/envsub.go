@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -45,6 +46,28 @@ func Name(parts ...string) string {
 	}
 
 	return b.String()
+}
+
+// Parts returns the parts of which Name made name.
+func Parts(name string) []string {
+	parts := strings.Split(name, ".")
+	for i, p := range parts {
+		var b []byte
+		for j := 0; j < len(p); j++ {
+			if p[j] == '-' && j+2 < len(p) {
+				if n, err := strconv.ParseUint(p[j+1:j+3], 16, 8); err == nil {
+					b = append(b, byte(n))
+					j += 2
+
+					continue
+				}
+			}
+			b = append(b, p[j])
+		}
+		parts[i] = string(b)
+	}
+
+	return parts
 }
 
 // Placeholder is one ${...} occurrence.

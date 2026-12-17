@@ -52,7 +52,7 @@ func TestTablePosition(t *testing.T) {
 		"SOURCE(CLICKHOUSE(QUERY 'SELECT 1 FROM cluster(\\'c\\', x, t)'))",
 		"SOURCE(CLICKHOUSE(QUERY 'SELECT 1 FROM cluster(\\'c\\', x.t)'))",
 	} {
-		if KeptDatabaseName(q, "x") == "" {
+		if CheckByHand(q, "x") == "" {
 			t.Errorf("not to check by hand: %s", q)
 		}
 	}
@@ -122,19 +122,64 @@ func TestInTable(t *testing.T) {
 	}
 }
 
-func TestHasName(t *testing.T) {
-	for ddl, want := range map[string]bool{
-		"CREATE VIEW v AS SELECT 'x' AS a":                 true,
-		"CREATE VIEW v AS SELECT '/x_old/' AS a":           true,
-		"CREATE VIEW v AS SELECT a FROM x_ext.t":           true,
-		"SOURCE(CLICKHOUSE(QUERY 'SELECT \\'x\\''))":       true,
-		"SOURCE(CLICKHOUSE(HOST 'h' DB 'x' TABLE 't'))":    true,
-		"CREATE VIEW v AS SELECT 1 FROM remote('h', x, t)": true,
-		"CREATE VIEW v AS SELECT x FROM t WHERE xy = 'y'":  false,
-		"SOURCE(CLICKHOUSE(QUERY 'SELECT x FROM xt'))":     false,
+// TestCheckByHand: SQL a dump writes no variable into is told whatever the database there
+// is called, the name of the dumped one wherever it still stands, until there is a variable.
+func TestCheckByHand(t *testing.T) {
+	const (
+		dict    = "CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE("
+		foreign = "reads another server"
+		named   = "still has the name"
+	)
+	for ddl, want := range map[string]string{
+		"CREATE VIEW v AS SELECT 1 FROM remote('h', 'x', 't')":                  foreign,
+		"CREATE VIEW v AS SELECT 1 FROM remote('h', 'y.t')":                     foreign,
+		"CREATE VIEW v AS SELECT 1 FROM remote('h', `x.t`)":                     foreign,
+		"CREATE VIEW v AS SELECT 1 FROM cluster('c', `x.t`)":                    foreign,
+		"CREATE VIEW v AS SELECT 1 FROM cluster('c', merge('x', '^t'))":         foreign,
+		"CREATE VIEW v AS SELECT 1 FROM remote('h', 'y', 't', 'u', '${PW}')":    foreign,
+		dict + "CLICKHOUSE(HOST 'h' QUERY 'SELECT 1 FROM analytics.t'))":        foreign,
+		dict + "CLICKHOUSE(QUERY 'SELECT 1 FROM remote(\\'h\\', y.t)'))":        foreign,
+		"CREATE VIEW v AS SELECT 1 FROM remote('h', '${X}', 't')":               "",
+		"CREATE VIEW v AS SELECT 1 FROM cluster('c', '${m.cluster.c.x}.t')":     "",
+		dict + "CLICKHOUSE(HOST 'h' QUERY 'SELECT 1 FROM ${X}.t'))":             "",
+		"CREATE TABLE a (x UInt8, INDEX cluster (x, y) TYPE minmax)":            "",
+		"CREATE VIEW v AS SELECT 'x' AS a":                                      named,
+		"CREATE VIEW v AS SELECT '/x/' AS a":                                    named,
+		"CREATE VIEW v AS SELECT '/x_old/' AS a":                                "",
+		"CREATE VIEW v AS SELECT x.id FROM t AS x":                              named,
+		dict + "CLICKHOUSE(QUERY 'SELECT id FROM t WHERE database = \\'x\\''))": named,
+		dict + "CLICKHOUSE(HOST 'h' DB 'x' TABLE 't'))":                         named,
+		dict + "CLICKHOUSE(DB '${x}' TABLE 't'))":                               "",
+		"CREATE VIEW v AS SELECT x FROM t WHERE xy = 'y'":                       "",
 	} {
-		if got := HasName(ddl, "x"); got != want {
-			t.Errorf("%s: %v", ddl, got)
+		if got := CheckByHand(ddl, "x"); (got == "") != (want == "") || !strings.Contains(got, want) {
+			t.Errorf("%s: %q, want %q", ddl, got, want)
+		}
+	}
+}
+
+func TestOtherDatabases(t *testing.T) {
+	const q = "CREATE VIEW v AS SELECT b.id FROM y.t AS b, z.t JOIN `${CH_DB}`.t JOIN x.t JOIN system.one"
+	if got := strings.Join(OtherDatabases(q, "x"), " "); got != "y z" {
+		t.Errorf("got %s", got)
+	}
+	const dict = "CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(QUERY 'SELECT 1 FROM y.t'))"
+	if got := strings.Join(OtherDatabases(dict, "x"), " "); got != "y" {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestWithKeeperArgs(t *testing.T) {
+	const head = "CREATE TABLE t (a UInt8) ENGINE = "
+	for in, want := range map[string]string{
+		"ReplicatedMergeTree ORDER BY a":             "ReplicatedMergeTree('<path>', '<replica>') ORDER BY a",
+		"ReplicatedMergeTree() ORDER BY a":           "ReplicatedMergeTree('<path>', '<replica>') ORDER BY a",
+		"ReplicatedReplacingMergeTree(v) ORDER BY a": "ReplicatedReplacingMergeTree('<path>', '<replica>', v) ORDER BY a",
+		"ReplicatedMergeTree('p', 'r') ORDER BY a":   "ReplicatedMergeTree('p', 'r') ORDER BY a",
+		"MergeTree ORDER BY a":                       "MergeTree ORDER BY a",
+	} {
+		if got := WithKeeperArgs(head + in); got != head+want {
+			t.Errorf("got  %s\nwant %s", got, head+want)
 		}
 	}
 }

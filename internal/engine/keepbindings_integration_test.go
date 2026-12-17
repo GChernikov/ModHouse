@@ -95,15 +95,16 @@ func TestPortableKeepsBindings(t *testing.T) {
 
 		return out
 	}
-	t.Run("kept", func(t *testing.T) {
+	t.Run("a file that is the object", func(t *testing.T) {
 		t.Parallel()
-		d, err := same.dump(t, same.fs(map[string]string{
-			// one variable at two tables, an expression, a group that became a variable
+		files := map[string]string{
+			// one variable at two tables, a template, a group that became a variable
 			"q1": "-- of ${TEAM}\n" + kafkaTable("q1", "${BROKERS}", "${TOPIC_PREFIX}orders", "${GROUP}"),
 			"q2": kafkaTable("q2", "${BROKERS}", "dev.returns", "g"),
 			"d": "CREATE DICTIONARY IF NOT EXISTS d (id UInt64, n String) PRIMARY KEY id SOURCE(CLICKHOUSE(USER " +
 				"'${DICT_USER}' PASSWORD '${DICT_PW}' DB '${CH_DB}' TABLE 'c')) LIFETIME(0) LAYOUT(FLAT())",
-		}), engine.Vars{"TOPIC_PREFIX": "dev."})
+		}
+		d, err := same.dump(t, same.fs(files), engine.Vars{"TOPIC_PREFIX": "dev."})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,20 +112,32 @@ func TestPortableKeepsBindings(t *testing.T) {
 			"d source.password DICT_PW= required", "d source.user DICT_USER=default",
 			"q1 setting.kafka_broker_list BROKERS=a:9092", "q1 setting.kafka_group_name GROUP=g",
 			"q1 setting.kafka_topic_list TOPIC_PREFIX=", "q2 setting.kafka_broker_list BROKERS=a:9092",
-			"q2 setting.kafka_group_name m.q2.setting.kafka_group_name=g",
-			"q2 setting.kafka_topic_list m.q2.setting.kafka_topic_list=dev.returns",
 		})
-		want(t, "dropped", d.Portable.Dropped, []engine.Dropped{{Name: "TEAM", Object: "q1"}})
-		// What was dumped is what the dump of it keeps, byte for byte.
+		want(t, "dropped", len(d.Portable.Dropped), 0)
+		for _, f := range d.Files {
+			if text, ok := files[f.Object]; ok != f.Verbatim || ok && text != string(f.Content) {
+				t.Errorf("%s, kept %v:\n%s", f.Path, f.Verbatim, f.Content)
+			}
+		}
+		// Every file of the dump is the object for the next one, the lock the same.
 		again, err := same.dump(t, withDump(same.fs(nil), d), engine.Vars{"TOPIC_PREFIX": "dev."})
 		if err != nil {
 			t.Fatal(err)
 		}
-		want(t, "files", len(again.Files), len(d.Files))
 		for i, f := range again.Files {
 			want(t, f.Path, string(f.Content), string(d.Files[i].Content))
+			want(t, f.Path+" kept", f.Verbatim, true)
 		}
 		want(t, "lock", string(again.Lock.Marshal()), string(d.Lock.Marshal()))
+		// A variable renamed in a file is renamed in the lock.
+		renamed := withDump(same.fs(nil), again)
+		renamed["m/schema/q2.sql"] = file(strings.ReplaceAll(files["q2"], "BROKERS", "KAFKA"))
+		if again, err = same.dump(t, renamed, engine.Vars{"TOPIC_PREFIX": "dev."}); err != nil {
+			t.Fatal(err)
+		}
+		if l := again.Lock.Objects["q2"].DDL; !strings.Contains(l, "'${KAFKA}'") || strings.Contains(l, "BROKERS") {
+			t.Errorf("the lock of q2: %s", l)
+		}
 	})
 	t.Run("shared with files this dump does not write", func(t *testing.T) {
 		t.Parallel()
@@ -143,13 +156,13 @@ func TestPortableKeepsBindings(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a literal is not kept", func(t *testing.T) {
+	t.Run("a literal of the author", func(t *testing.T) {
 		t.Parallel()
 		d, err := same.dump(t, same.fs(map[string]string{"q1": kafkaTable("q1", "a:9092", "dev.orders", "g")}), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := variables(d); !slices.Contains(got, "q1 setting.kafka_broker_list m.q1.setting.kafka_broker_list=a:9092") {
+		if got := variables(d); slices.ContainsFunc(got, func(v string) bool { return strings.HasPrefix(v, "q1 ") }) {
 			t.Errorf("variables %q", got)
 		}
 	})
@@ -189,7 +202,7 @@ func TestPortableKeepsBindings(t *testing.T) {
 		}, engine.Vars{"TOPIC_PREFIX": "prod."}, []string{"q1", "setting.kafka_topic_list"}},
 		"an expression without a value": {map[string]string{
 			"q1": kafkaTable("q1", "a:9092", "${TOPIC_PREFIX}orders", "g"),
-		}, nil, []string{"q1", "setting.kafka_topic_list", "TOPIC_PREFIX"}},
+		}, nil, []string{"q1 [${TOPIC_PREFIX}]"}},
 		"alone and in an expression": {map[string]string{
 			"q1": kafkaTable("q1", "a:9092", "${P}.orders", "${P}"),
 		}, engine.Vars{"P": "dev"}, []string{"q1", "setting.kafka_group_name", "${P}"}},

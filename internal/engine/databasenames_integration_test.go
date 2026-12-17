@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"maps"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -81,15 +80,6 @@ func TestClusterDatabase(t *testing.T) {
 		strings.Count(files(dump(source, fsys)), foreignVar), 4)
 	execOK(t, source, "CREATE OR REPLACE VIEW c_args AS SELECT id FROM cluster('default', '"+own+"', 'orders')")
 
-	// One variable has one value, in the files of another module too.
-	execOK(t, source, "CREATE VIEW k_other AS SELECT id FROM cluster('default', '"+foreign+".orders')")
-	shared := maps.Clone(fsys)
-	shared["k/module.yaml"] = file("")
-	shared["k/schema/k_other.sql"] = file("CREATE VIEW k_other AS SELECT id FROM cluster('default', '" + ownVar + ".orders')")
-	_, err := testEngine(t, env, source, shared).Dump(ctx, "m")
-	wantDumpRefused(t, err, "k_other [cluster.default."+foreign+"]")
-	execOK(t, source, "DROP VIEW k_other SYNC")
-
 	// In the target the database called like the source is another one, and the other is
 	// the target itself.
 	vars := engine.WithVars(engine.Vars{
@@ -107,8 +97,8 @@ func TestClusterDatabase(t *testing.T) {
 	// A dump of the target keeps the names of the variables.
 	want(t, "the dump of the target", files(dump(target, fsys, vars)), text)
 
-	// The author says that it is the database of the module: the next dump keeps it, and
-	// writes it for another object that reads the same database of the same cluster.
+	// The author says that it is the database of the module: the next dump keeps it. A new
+	// object has the variable of the dump, which an install asks for.
 	for path, f := range fsys {
 		if path != "m/schema.lock" {
 			fsys[path] = file(strings.ReplaceAll(string(f.Data), ownVar, "${CH_DB}"))
@@ -116,15 +106,15 @@ func TestClusterDatabase(t *testing.T) {
 	}
 	execOK(t, source, "CREATE VIEW e_new AS SELECT id FROM cluster('default', '"+own+".orders')")
 	byHand := dump(source, fsys)
-	want(t, "by hand", strings.Count(files(byHand), "${CH_DB}"), 8)
-	want(t, "of the dump", strings.Count(files(byHand), ownVar), 0)
+	want(t, "by hand", strings.Count(files(byHand), "${CH_DB}"), 6)
+	want(t, "of the dump", strings.Count(files(byHand), ownVar), 2)
 	want(t, "dropped", len(byHand.Portable.Dropped), 0)
 	fsys = withDump(fsys, byHand)
 
 	// It is not the database of the module any more.
 	execOK(t, source, "CREATE OR REPLACE VIEW a_text AS SELECT id FROM cluster('default', '"+foreign+".orders')")
-	_, err = testEngine(t, env, source, fsys).Dump(ctx, "m")
-	wantDumpRefused(t, err, "a_text [cluster.default."+foreign+"]")
+	_, err := testEngine(t, env, source, fsys).Dump(ctx, "m")
+	wantDumpRefused(t, err, "a_text [cluster.default.${CH_DB}]")
 }
 
 // TestAliasOfTheDatabase: a view whose alias is the name of the database it is installed
@@ -267,18 +257,18 @@ func TestDumpRefusesToLoseDatabase(t *testing.T) {
 		}, engine.WithVars(engine.Vars{"CH_DB": db, "RATIO": "0.1"})).Dump(ctx, "m")
 	}
 	const columns = " @on (`id` UInt64, `env` String) AS SELECT "
-	for _, c := range []struct{ name, object, sql string }{
-		{"another query", "v", "CREATE VIEW v" + columns + "id, '${CH_DB}' AS env FROM log LIMIT 1"},
-		{"another value", "v", "CREATE VIEW v" + columns + "id + 1 AS id, '${CH_DB}' AS env FROM log"},
-		{"without the columns the server shows", "v", "CREATE VIEW v @on AS SELECT id, '${CH_DB}' AS env FROM log"},
-		{"a variable of no value", "v", "CREATE VIEW v" + columns + "id, '${CH_DB}' AS env FROM log WHERE ${NONE}"},
-		{"a part of a value", "w", "CREATE VIEW w" + columns + "id, '${CH_DB}_x' AS env FROM log"},
-		{"a variable where no name may stand", "w", "CREATE VIEW w" + columns +
+	for _, c := range []struct{ name, variables, object, sql string }{
+		{"another query", "${CH_DB}", "v", "CREATE VIEW v" + columns + "id, '${CH_DB}' AS env FROM log LIMIT 1"},
+		{"another value", "${CH_DB}", "v", "CREATE VIEW v" + columns + "id + 1 AS id, '${CH_DB}' AS env FROM log"},
+		{"without the columns the server shows", "${CH_DB}", "v", "CREATE VIEW v @on AS SELECT id, '${CH_DB}' AS env FROM log"},
+		{"a variable of no value", "${NONE}", "v", "CREATE VIEW v" + columns + "id, '${CH_DB}' AS env FROM log WHERE ${NONE}"},
+		{"a part of a value", "${CH_DB}", "w", "CREATE VIEW w" + columns + "id, '${CH_DB}_x' AS env FROM log"},
+		{"a variable where no name may stand", "${RATIO}, ${CH_DB}", "w", "CREATE VIEW w" + columns +
 			"id, '${CH_DB}_x' AS env FROM log SAMPLE ${RATIO}"},
 	} {
 		t.Log(c.name)
 		_, err := dump(c.object, c.sql)
-		wantDumpRefused(t, err, c.object+" [${CH_DB}]")
+		wantDumpRefused(t, err, c.object+" ["+c.variables+"]")
 	}
 	// a setting the object does not have any more is not a reason to lose the variable
 	execOK(t, a, env.SQL("CREATE TABLE s @on (id UInt64, env String DEFAULT '"+db+"') ENGINE = @replicated(s) ORDER BY id"))
@@ -286,7 +276,7 @@ func TestDumpRefusesToLoseDatabase(t *testing.T) {
 		"ORDER BY id SETTINGS index_granularity = 8192, merge_with_ttl_timeout = 3600")
 	wantDumpRefused(t, err, "s [${CH_DB}]")
 
-	d, err := dump("v", "CREATE VIEW v AS SELECT id, '"+db+"' AS env FROM ${CH_DB}.log WHERE '${NONE}' = ''")
+	d, err := dump("v", "CREATE VIEW v AS SELECT id, '"+db+"' AS env FROM ${CH_DB}.log -- of ${CH_DB}")
 	if err != nil {
 		t.Fatalf("no variable of the author for the database: %v", err)
 	}

@@ -76,8 +76,10 @@ their Kafka topics and dictionary sources from production and from each other. `
 compares the DDL: the data, backfills and the effects of the DML of the migrations are
 for the tests of the project.
 
-Dumped again from A into HEAD, the snapshot keeps the placeholders you wrote; a dump
-of the same database gives the same bytes.
+Dumped again from A into HEAD, the files of unchanged objects stay byte for byte. A changed
+one is written anew and keeps your variables in settings, engine arguments, dictionary
+sources and the TTL; one you wrote elsewhere (a value in a query) refuses the dump: write
+the new SQL into that file, with the variable, and dump again.
 
 ## New environments
 

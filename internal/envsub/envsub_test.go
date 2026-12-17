@@ -3,6 +3,7 @@ package envsub
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -102,5 +103,12 @@ func TestName(t *testing.T) {
 	}
 	if got := Name("shop", "orders", "setting.kafka_topic_list"); got != "shop.orders.setting-2Ekafka_topic_list" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestParts(t *testing.T) {
+	want := []string{"my-shop", "cluster", "c.1", "Été"}
+	if got := Parts(Name(want...)); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

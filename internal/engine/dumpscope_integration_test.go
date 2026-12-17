@@ -79,7 +79,7 @@ func TestSplitIntoModules(t *testing.T) {
 	}
 	vars := engine.WithVars(engine.Vars{
 		"CH_DB": name, "CH_PASSWORD": "modhouse", "core.names.source.host": "127.0.0.1", "core.names.source.port": "9000",
-		"core.names.source.user": "default",
+		"core.names.source.user": "default", "core.names.source.db": name,
 	})
 	//nolint:contextcheck // the database lives as long as the test
 	dump := func(fsys fstest.MapFS, module string) fstest.MapFS {

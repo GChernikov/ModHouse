@@ -635,12 +635,13 @@ placeholder):
   module, the object and the address, each component escaped (`envsub.Name`): no suffix
   by order, so a dump run again gives the same names. What the 2026-11-26 decision
   rejected was finding a value in the text (`ReverseVars`), which a place does not do.
-  The previous files are the only record of the author's choices: their placeholders
-  go back by their place, checked against the live values before anything is written
-  (keepbindings.go), never inferred from a value. The database variable the author wrote
-  in a query, which has no places, is kept with the whole file when the server says that the
-  file is the live object (engine/keepdatabase.go), else the dump refuses; matching the
-  tokens of the two texts was tried and rejected: it guessed. A database read through
+  The previous files are the only record of the author's choices. The dump asks the server
+  one question of each: does the file, with the values of this run, describe the live
+  object (engine/portablefile.go)? A file that does stays byte for byte, and the lock entry
+  is made of it; else it is written anew, the placeholders that have an address put back
+  by it (keepbindings.go), never inferred from a value, and one that has none (a value in a
+  query) refuses the dump. Rejected: matching the tokens of the two texts or the order of
+  the references, a merge of SQL that guessed. A database read through
   `cluster()` is never taken for the dumped one by its name: it is a variable of the cluster
   and the database (engine/clusternames.go). A URL is a variable without a value (its credentials
   or query may hold a token), and never reaches the formatter; only the database

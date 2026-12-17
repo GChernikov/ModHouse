@@ -48,8 +48,8 @@ type DumpFile struct {
 // module (any folder); a new one goes to the root of schema/ (docs/DESIGN.md, "Naming and
 // files"). A live database has no history, and a module with one is refused
 // (checkDumpable): the files are the server's DDL by the built-in transforms, with the
-// places that name the environment as variables (PortableDump) and the placeholders of
-// the previous files kept. Nothing else may change the database meanwhile.
+// places that name the environment as variables (PortableDump); a file that describes its
+// object stays as it is (PortableDump.write). Nothing else may change the database meanwhile.
 func (e *Engine) Dump(ctx context.Context, module string, opts ...RunOption) (*Dump, error) {
 	p, err := e.Load()
 	if err != nil {
@@ -118,13 +118,8 @@ func (e *Engine) portableFile(ctx context.Context, p *PortableDump, f *dumpFacts
 	if err != nil {
 		return objectFile{}, err
 	}
-	live := liveObject{dumped: dumped, entry: ddl.LockDDL(o.canonical), canonical: o.canonical}
-	if live, err = p.withDatabase(ctx, f, o, live); err != nil {
-		return objectFile{}, err
-	}
-	content, entry, err := p.write(ctx, o.t, o.sf, live)
 
-	return objectFile{content: content, entry: entry}, err
+	return p.write(ctx, o, liveObject{dumped: dumped, entry: ddl.LockDDL(o.canonical), canonical: o.canonical})
 }
 
 // checkDumpCatalog guards live dumps against silently dropping objects that
@@ -261,10 +256,12 @@ type dumpedObject struct {
 	src, canonical, cluster string
 }
 
-// objectFile is the file of an object and its lock DDL; verbatim keeps the old entry,
-// skip leaves the object out (problems reported later).
+// objectFile is the file of an object and its lock DDL; kept: content is the file it has,
+// verbatim keeps that and the old entry, skip leaves the object out (problems reported
+// later).
 type objectFile struct {
 	content, entry string
+	kept           bool
 	verbatim, skip bool
 	old            project.LockObject
 }
@@ -318,7 +315,7 @@ func (e *Engine) dumpTables(ctx context.Context, m *Module, f *dumpFacts, keep m
 			f.Content, f.Verbatim, lo.DDL = sf.Content, true, out.old.DDL
 			keepConfirmed(&lo, out.old)
 		default:
-			f.Content, lo.DDL = []byte(out.content), out.entry
+			f.Content, f.Verbatim, lo.DDL = []byte(out.content), out.kept, out.entry
 		}
 		d.Files = append(d.Files, f)
 		d.Lock.Objects[t.Name] = lo

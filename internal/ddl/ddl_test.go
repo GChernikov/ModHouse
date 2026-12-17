@@ -998,28 +998,6 @@ func TestGraphCatalog(t *testing.T) {
 	}
 }
 
-// TestKeptDatabaseName: a database called like the dumped one on another server or
-// source, or a literal equal to its name kept as data in a query of this server, is told
-// to check by hand; one of this server Transform rewrote is not.
-func TestKeptDatabaseName(t *testing.T) {
-	const dict = "CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE("
-	for ddl, want := range map[string]string{
-		dict + "CLICKHOUSE(HOST 'h' DB 'x' TABLE 't'))":                                   "another server",
-		dict + "CLICKHOUSE(HOST 'h' QUERY 'SELECT 1 FROM x.t'))":                          "another server",
-		dict + "MYSQL(DB 'x' TABLE 't'))":                                                 "another server",
-		"CREATE VIEW v AS SELECT 1 FROM remote('h', 'x', 't')":                            "another server",
-		dict + "CLICKHOUSE(QUERY 'SELECT id FROM t WHERE database = \\'x\\''))":           "kept as data",
-		dict + "CLICKHOUSE(DB 'x' TABLE 't'))":                                            "",
-		dict + "CLICKHOUSE(HOST 'h' DB 'y' TABLE 't'))":                                   "",
-		dict + "CLICKHOUSE(QUERY 'SELECT 1 FROM system.parts WHERE database = \\'x\\''))": "",
-		"CREATE VIEW v AS SELECT 'x' FROM remote('h', 'y', 't')":                          "",
-	} {
-		if got := KeptDatabaseName(ddl, "x"); want == "" && got != "" || !strings.Contains(got, want) {
-			t.Errorf("%s: %q", ddl, got)
-		}
-	}
-}
-
 // TestDatabaseLiteral (docs/spec/TESTS_FORMAT.md, canonical DDL): database = 'db' names
 // the database only in a query that reads one table of system; elsewhere the column may
 // be data, so two databases with different values of it are not made equal, and the
@@ -1075,22 +1053,22 @@ func TestPortableQueryBoundaries(t *testing.T) {
 		{
 			"alias", "QUERY 'SELECT a.orders AS value FROM a.accounts AS a'",
 			"SELECT a.orders AS value FROM ${CH_DB}.accounts AS a",
-			"SELECT a.orders AS value FROM accounts AS a", "check its meaning",
+			"SELECT a.orders AS value FROM accounts AS a", "still has the name",
 		},
 		{
 			// an alias without AS, of a table or of a subquery
 			"implicit alias", "QUERY 'SELECT a.orders AS value FROM a.accounts a'",
 			"SELECT a.orders AS value FROM ${CH_DB}.accounts a",
-			"SELECT a.orders AS value FROM accounts a", "check its meaning",
+			"SELECT a.orders AS value FROM accounts a", "still has the name",
 		},
 		{
 			"subquery alias", "QUERY 'SELECT a.orders AS value FROM (SELECT orders FROM a.accounts) a'",
 			"SELECT a.orders AS value FROM (SELECT orders FROM ${CH_DB}.accounts) a",
-			"SELECT a.orders AS value FROM (SELECT orders FROM accounts) a", "check its meaning",
+			"SELECT a.orders AS value FROM (SELECT orders FROM accounts) a", "still has the name",
 		},
 		{
 			"cte", "QUERY 'WITH a AS (SELECT 1 AS orders) SELECT a.orders FROM a'",
-			"SELECT a.orders FROM a", "SELECT a.orders FROM a", "check its meaning",
+			"SELECT a.orders FROM a", "SELECT a.orders FROM a", "still has the name",
 		},
 		{
 			"remote qualified", "QUERY 'SELECT id FROM remote(\\'host\\', a.orders)'",
@@ -1119,7 +1097,7 @@ func TestPortableQueryBoundaries(t *testing.T) {
 			if !strings.Contains(canonical, tc.canonical) {
 				t.Fatalf("canonical %s, want %s", canonical, tc.canonical)
 			}
-			if warning := KeptDatabaseName(got, "a"); tc.warning == "" && warning != "" || !strings.Contains(warning, tc.warning) {
+			if warning := CheckByHand(got, "a"); tc.warning == "" && warning != "" || !strings.Contains(warning, tc.warning) {
 				t.Errorf("diagnostic %q, want %q", warning, tc.warning)
 			}
 			if tc.name == "collection" {
@@ -1156,7 +1134,7 @@ func TestSystemQueryAlias(t *testing.T) {
 		raw := "CREATE DICTIONARY a.d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(QUERY '" +
 			strings.ReplaceAll(query, "'", "\\'") + "'))"
 		got := Transform(raw, TransformOptions{DB: "a", Name: "d", DatabaseVar: "CH_DB"})
-		if strings.Contains(got, "${CH_DB}") || !strings.Contains(KeptDatabaseName(got, "a"), "kept as data") {
+		if strings.Contains(got, "${CH_DB}") || !strings.Contains(CheckByHand(got, "a"), "still has the name") {
 			t.Errorf("ambiguous query: %s", got)
 		}
 		a, _ := Normalise(raw, "a", map[string]bool{"d": true})

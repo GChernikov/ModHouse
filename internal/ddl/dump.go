@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -354,33 +355,27 @@ func BareCreate(ddl, name string) (string, bool) {
 	return "CREATE " + kind + ddl[c.Off:c.End] + after, true
 }
 
-// HasName reports whether ddl or the SQL of a dictionary query in it has the name of the
-// database db, or a part equal to it, in a string literal, a qualifier or an argument
-// (remote('h', db, t)).
-func HasName(ddl, db string) bool {
+// WithKeeperArgs returns ddl, a CREATE, with the path and replica arguments a replicated
+// engine leaves out, as canonical DDL has them.
+func WithKeeperArgs(ddl string) string {
 	toks := sqlfile.LexCode(ddl)
-	for i, t := range toks {
+	for i := 2; i < len(toks); i++ {
+		if !toks[i-2].Is("ENGINE") || !replicatedEngineRe.MatchString(toks[i].Text) {
+			continue
+		}
+		const args = PathPlaceholder + ", " + ReplicaPlaceholder
 		switch {
-		case !t.IsQuoted():
-			if t.IsName() && strings.Contains(t.Value, db) && i+1 < len(toks) &&
-				(toks[i+1].Is(".") || i > 0 && argument(toks[i-1], toks[i+1])) {
-				return true
-			}
-		case i > 0 && (toks[i-1].Is("QUERY") || toks[i-1].Is("INVALIDATE_QUERY")):
-			if HasName(sqlfile.Unquote(t.Text), db) {
-				return true
-			}
-		case strings.Contains(sqlfile.Unquote(t.Text), db):
-			return true
+		case i+1 >= len(toks) || !toks[i+1].Is("("):
+			return ddl[:toks[i].End] + "(" + args + ")" + ddl[toks[i].End:]
+		case toks[i+2].Is(")"):
+			return ddl[:toks[i+1].End] + args + ddl[toks[i+1].End:]
+		}
+		if _, _, ok := sqlfile.KeeperArgs(toks, i+1); !ok {
+			return ddl[:toks[i+1].End] + args + ", " + ddl[toks[i+1].End:]
 		}
 	}
 
-	return false
-}
-
-// argument reports whether a single token between prev and next is an argument of a list.
-func argument(prev, next sqlfile.Token) bool {
-	return (prev.Is("(") || prev.Is(",")) && (next.Is(",") || next.Is(")"))
+	return ddl
 }
 
 // OnCluster adds ON CLUSTER cluster after the name of the CREATE of name in ddl when it
@@ -398,104 +393,87 @@ func OnCluster(ddl, name, cluster string) string {
 	return ddl[:c.End] + " ON CLUSTER " + sqlfile.QuoteString(cluster) + ddl[c.End:]
 }
 
-// KeptDatabaseName returns why the dump must be checked by hand where ddl, a schema file
-// as Transform writes it, keeps a name equal to the database db: the DB or the query of a
-// dictionary source not of this server (localSource) or the database argument of
-// remote() or cluster(), which an equal name does not prove to be this database; a literal equal to
-// db in the query of a source of this server, which Transform keeps as data
-// (databaseLiteral). "" when it keeps none.
-func KeptDatabaseName(ddl, db string) string {
-	const foreign = "names a database %s of another server or source, kept as it is: an equal name is no proof " +
-		"that it is this one"
+// CheckByHand returns why ddl, a schema file, needs a look of the author: it reads another
+// server in SQL a dump writes no variable into (the database of remote() or an expression in
+// cluster(), the query of a dictionary source not of this server), or still has the name of
+// the dumped database db, which a dump does not tell from data, an alias or a database of
+// another server. "" when neither; a variable the author wrote there settles it.
+func CheckByHand(ddl, db string) string {
+	named := fmt.Sprintf("still has the name of the dumped database, %s: write the database variable there if it is "+
+		"this database", db)
+	const foreign = "reads another server (remote(), cluster() or the query of a dictionary source) and names what " +
+		"it reads there: write a variable there if it differs between environments"
 	toks, local := sqlfile.LexCode(ddl), localSource(ddl)
+	why := ""
 	for i, t := range toks {
-		if remoteDatabase(toks, i, db) {
-			return fmt.Sprintf(foreign, db)
-		}
-		if ambiguousDatabase(toks, i, db) {
-			return "has an ambiguous qualifier " + db + " (alias or CTE), kept as it is"
-		}
-		if !t.IsQuoted() || i == 0 {
-			continue
-		}
-		query := toks[i-1].Is("QUERY") || toks[i-1].Is("INVALIDATE_QUERY")
-		switch v := sqlfile.Unquote(t.Text); {
-		case toks[i-1].Is("DB") && !local && v == db, query && !local && namesQualifier(v, db):
-			return fmt.Sprintf(foreign, db)
-		case query && remoteDatabaseInQuery(v, db):
-			return fmt.Sprintf(foreign, db)
-		case query && local && namesQualifier(v, db):
-			return "has a qualifier " + db + " in the query of its source, kept as it is: check its meaning by hand"
-		case query && local && keptLiteral(v, db):
-			return "has '" + db + "' in the query of its source, kept as data: write the database variable there " +
-				"by hand if it names this database"
+		switch {
+		case remoteLiteral(ddl, toks, i):
+			return foreign
+		case i > 0 && t.IsQuoted() && (toks[i-1].Is("QUERY") || toks[i-1].Is("INVALIDATE_QUERY")):
+			if !local && !strings.Contains(t.Text, "${") {
+				return foreign
+			}
+			switch in := CheckByHand(sqlfile.Unquote(t.Text), db); in {
+			case "":
+			case foreign:
+				return foreign
+			default:
+				why = named
+			}
+		case hasName(toks, i, db):
+			why = named
 		}
 	}
 
-	return ""
+	return why
 }
 
-func remoteDatabase(toks []sqlfile.Token, i int, db string) bool {
+// remoteLiteral reports whether toks[i] calls another server and its second argument, what
+// it reads there, has no variable.
+func remoteLiteral(ddl string, toks []sqlfile.Token, i int) bool {
 	if !sqlfile.RemoteCall(toks, i) {
 		return false
 	}
 	start, end := argRange(toks, i+2, 1)
-	if start < 0 {
-		return false
-	}
-	arg := toks[start:end] // db, 'db', 'db.t', db.t, merge('db', …), view(SELECT … FROM db.t)
 
-	return len(arg) == 1 && arg[0].IsName() && arg[0].Value == db || namesDatabase(arg, db) ||
-		slices.ContainsFunc(arg, func(t sqlfile.Token) bool {
-			v := ""
-			if t.IsQuoted() {
-				v = sqlfile.Unquote(t.Text)
-			}
-
-			return v == db || strings.HasPrefix(v, db+".")
-		})
+	return start >= 0 && end > start && !strings.Contains(ddl[toks[start].Off:toks[end-1].End], "${")
 }
 
-// namesDatabase reports whether toks have a name qualified with db.
-func namesDatabase(toks []sqlfile.Token, db string) bool {
-	for i := 0; i+1 < len(toks); i++ {
-		if toks[i].IsName() && toks[i].Value == db && toks[i+1].Is(".") {
-			return true
+// hasName reports whether toks[i] is the database db: a qualifier, or a string literal that
+// has it as a word of its own, outside placeholders.
+func hasName(toks []sqlfile.Token, i int, db string) bool {
+	t := toks[i]
+	if db == "" || !t.IsQuoted() {
+		return db != "" && t.IsName() && t.Value == db && i+1 < len(toks) && toks[i+1].Is(".")
+	}
+	v := placeholderRe.ReplaceAllString(sqlfile.Unquote(t.Text), " ")
+
+	return regexp.MustCompile(`(^|\W)` + regexp.QuoteMeta(db) + `(\W|$)`).MatchString(v)
+}
+
+var placeholderRe = regexp.MustCompile(`\$\{[^}]*\}`)
+
+// OtherDatabases returns the databases of this server other than db and those of the system
+// whose objects ddl, a schema file, or the query of a dictionary of this server reads.
+func OtherDatabases(ddl, db string) []string {
+	var out []string
+	add := func(name string) {
+		if name != db && name != "system" && !strings.EqualFold(name, "information_schema") &&
+			!strings.Contains(name, "${") && !slices.Contains(out, name) {
+			out = append(out, name)
 		}
 	}
-
-	return false
-}
-
-func remoteDatabaseInQuery(query, db string) bool {
-	toks := sqlfile.LexCode(query)
-	for i := range toks {
-		if remoteDatabase(toks, i, db) {
-			return true
-		}
-	}
-	return false
-}
-
-func ambiguousDatabase(toks []sqlfile.Token, i int, db string) bool {
-	return i+2 < len(toks) && toks[i].IsName() && toks[i].Value == db &&
-		toks[i+1].Is(".") && shadowedQualifier(toks, i, db)
-}
-
-// keptLiteral reports whether the SQL query has a string literal equal to db that is not
-// a database (databaseLiteral).
-func keptLiteral(query, db string) bool {
-	toks := sqlfile.LexCode(query)
+	toks, local := sqlfile.LexCode(ddl), localSource(ddl)
 	for i, t := range toks {
-		if t.IsQuoted() && sqlfile.Unquote(t.Text) == db && !databaseLiteral(toks, i) {
-			return true
+		switch {
+		case local && i > 0 && t.IsQuoted() && toks[i-1].Is("QUERY"):
+			for _, name := range OtherDatabases(sqlfile.Unquote(t.Text), db) {
+				add(name)
+			}
+		case t.IsName() && i+2 < len(toks) && toks[i+1].Is(".") && toks[i+2].IsName() && tablePosition(toks, i):
+			add(t.Value)
 		}
 	}
 
-	return false
-}
-
-// namesQualifier reports whether the SQL query qualifies a name with db.
-func namesQualifier(query, db string) bool {
-	return namesDatabase(sqlfile.Lex(query), db)
+	return out
 }

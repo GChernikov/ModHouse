@@ -61,6 +61,20 @@ func LexCode(src string) []Token {
 	return out
 }
 
+// WithoutComments returns src with a space for each comment.
+func WithoutComments(src string) string {
+	var b strings.Builder
+	at := 0
+	for _, t := range Lex(src) {
+		if t.Kind == Comment {
+			b.WriteString(src[at:t.Off] + " ")
+			at = t.End
+		}
+	}
+
+	return b.String() + src[at:]
+}
+
 // Lex splits src into tokens, including comments. Unterminated strings, identifiers
 // and comments extend to the end of the input.
 func Lex(src string) []Token {

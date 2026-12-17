@@ -677,7 +677,7 @@ Write `schema/` and `schema.lock` of a module from a live database.
 Use it to describe a live schema, copy it to a new environment, or prepare a database
 for adoption. The values that name the environment become variables, and the output
 lists what the target needs ([below](#portable-dump); [Portable schema export](../guides/PORTABLE_SCHEMA.md)).
-Run again, it keeps the placeholders the author wrote. If you adopt the database,
+Run again, it writes only the files of objects that changed, with the variables they had. If you adopt the database,
 subsequent schema changes go through migrations and `schema refresh`.
 
 ```
@@ -768,30 +768,17 @@ kind).
    substitution.
 2. Inside string literals, `\n` is unescaped: ClickHouse prints multi-line dictionary
    queries with `\n` escapes. The value is the same; an escaped backslash `\\n` is kept.
-3. The dumped database is stripped outside string literals where it qualifies an object
-   of that database, on the tokens, as canonical DDL does ([TESTS_FORMAT.md](TESTS_FORMAT.md)):
-    - `db.x` of a column `x` of a Nested `db`, or of a table alias named like the
-      database, stays; other databases may be referenced on purpose;
-    - before a call (a parameterised view) it becomes `${<dump.database_var>}`, and is
-      kept without it;
-    - inside literals — dictionary `DB '...'`, qualified names in dictionary queries, a
-      literal equal to the database name compared with the column `database` in a
-      dictionary query reading only `system.parts` (`SELECT … FROM system.parts WHERE
-      database = ''db''`: no projection mentioning `database`, shadowing alias, join,
-      `WITH`, `UNION`, subquery or second table, the column unqualified), the name of a dictionary `'db.d'` given
-      to `dictGet`, `dictHas`, `joinGet`, … — the database name is replaced by
-      `${<dump.database_var>}` when configured and kept otherwise. It must not be
-      stripped there: a dictionary query does not resolve unqualified names in its `DB`.
-      Only a `CLICKHOUSE` source without `HOST` or a named collection is treated as local: the `DB` and query of
-      another source or host, the arguments of `remote()`, `remoteSecure()`, `cluster()` and
-      `clusterAllReplicas()` (their database: "Portable dump"), and any
-      other literal equal to the name (data: `'db'`, `'db.orders'`, `database = 'db'` of
-      another query) are kept as written; the first, and a query of this server that
-      keeps a literal or qualifier equal to the name, are listed to **check by hand**
-      (below) with the reason. A qualifier shadowed by an alias (`AS db`, or without
-      `AS` after a table or subquery of `FROM` / `JOIN`: `FROM t db`) or a CTE is kept
-      in ambiguous expression positions, not resolved by a full SQL parser.
-      Remote calls are left alone also inside dictionary query strings.
+3. The name of the dumped database is taken out where the grammar takes only an object of
+   this server, and the object is one of that database; everywhere else it stays, and the
+   object is listed to **check by hand** ([below](#portable-dump)):
+    - `db.t` after `FROM`, `JOIN` (not `ARRAY JOIN`) and `TO` → `t`;
+    - `db.t` elsewhere in a query (`IN (db.t)`, `db.t.column`) → `t`, unless an alias or a
+      CTE of the query is called `db`;
+    - where a name without a database would not resolve, `${<dump.database_var>}` takes its
+      place: a call of a parameterised view, the first argument of `dictGet`, `dictHas`,
+      `joinGet`, …, the database argument of `Distributed`, `Buffer` and `Merge`, the `DB`
+      of a dictionary that reads this server (a `CLICKHOUSE` source without `HOST` or a named
+      collection), and a table after `FROM` and `JOIN` in its `QUERY`.
 4. `CREATE TABLE | DICTIONARY | MATERIALIZED VIEW` → add `IF NOT EXISTS`;
    `CREATE VIEW` → `CREATE OR REPLACE VIEW`.
 5. Add `ON CLUSTER '<cluster>'` in cluster topology, except for objects allowed
@@ -834,15 +821,17 @@ are written as placeholders, by their place, never by their value:
   query may hold a secret (a token) that releases before 26.3 show;
 - **the address of a service, or a name in it** (`kafka_broker_list`,
   `kafka_topic_list`, `kafka_group_name`, `rabbitmq_host_port`; the broker, topic and group arguments of `Kafka`, the address argument of
-  `MySQL`, `PostgreSQL`; `HOST`, `PORT` and `USER` of a dictionary `SOURCE`) becomes a
+  `MySQL`, `PostgreSQL`; `HOST`, `PORT` and `USER` of a dictionary `SOURCE`, and its `DB`,
+  whatever it is called, unless it is the dumped database on this server) becomes a
   variable with the value of the dumped database;
-- **a database read through a cluster** (`cluster('c', 'prod.orders')`, `cluster('c',
-  prod.orders)`, `cluster('c', 'prod', 'orders')`, the same of `clusterAllReplicas`)
-  becomes a variable of the cluster and the database with the value of the dumped one:
-  `cluster('c', '${shop.cluster.c.prod}.orders')`. A name equal to that of the dumped
-  database does not say that it is this one: the operator gives the database of the
-  target, or the author writes `${<dump.database_var>}` there where it is that of the
-  module ("A database of a cluster", below);
+- **a database read through a cluster**, the table of `cluster()` or
+  `clusterAllReplicas()` after `FROM` or `JOIN` (`cluster('c', 'prod.orders')`, `cluster('c',
+  prod.orders)`, `cluster('c', 'prod', 'orders')`), becomes a variable of the cluster and
+  the database: `cluster('c', '${shop.cluster.c.prod}.orders')`, one for all objects of the
+  module. A name equal to that of the dumped database does not say that it is this one: the
+  operator gives its value, or the author writes `${<dump.database_var>}` there. `schema
+  refresh` does not write such a variable back: it refuses a module whose objects read
+  `cluster()`;
 - the database of an object of the database, by `dump.database_var` as above. Without
   it, an object that names the dumped database where the dump would write the variable
   (a string literal, a call of a parameterised view) refuses the dump: installed
@@ -864,83 +853,94 @@ URL it gives, query included, the password of its userinfo hidden on both sides
 value the server shows is its text, not a placeholder: a URL holding one is still a
 required variable.
 
-**Previous files.** The schema files of the module (with `--out`, those of the output
-directory when it has any) are the only record of what the author chose. A dump puts
-back the placeholders the author wrote at a place of an object that has the place
-still: a shared variable (`'${KAFKA_BROKERS}'`), a template (`'${TOPIC_PREFIX}orders'`).
-It never infers a variable from a value: a literal the author left is a place like
-another, and two places of one value keep their own variables. What a kept placeholder
-claims is checked against the live objects before anything is written:
+**Run again.** For each object that has a file, the dump asks the server one question:
+does the file, with the `vars` of this run and the dumped database as
+`${<dump.database_var>}`, describe the live object?
 
-- a variable alone at a place must have one value at all its places, in the objects of
-  this dump and in the files of the other modules;
-- a template must give the live value with the values of `vars`; a variable without a
-  value in `vars` cannot;
-- a variable alone at one place cannot stand in a template at another;
-- the place must still be there: a setting or a TTL that is gone loses its placeholder
-  (the dump lists the variable as **dropped**), another place is a conflict;
-- an automatic name the files give another place is a conflict: rename one of them.
+| The answer | The dump |
+|---|---|
+| yes | leaves the file as it is, byte for byte, and writes its entry of `schema.lock` from it |
+| no | writes the file anew from the server, with the variables of the old one that have an address (below) |
+| no, and the dump cannot restore a variable of the old file | is refused: the author writes the new SQL into the file, with the variable, and the answer is yes |
+| it cannot tell: a variable has no value | is refused, and names the variable |
+| the object is gone | removes the file and the entry |
 
-**A database of a cluster.** The variable is `${<module>.cluster.<cluster>.<database>}`,
-one for every object of the module that reads this database of this cluster. The file of
-the author wins: another variable, a template, `${<dump.database_var>}`, also a
-variable for the cluster (`cluster('${CLUSTER}', …)`). The next dump finds the reference
-by its table: first the one the file gives with the values of this run, then, where the
-file and the object name a table equally often, by order. The variable a dump named after a
-database stands for that one only: a view that reads another one now gets its variable, and
-a dump of another environment needs the values of `vars` to keep the names. A reference without a previous
-one takes what the files of the module write for the same database of the same cluster,
-when they agree. What is kept is checked as at a place: one variable has one value, and
-`${<dump.database_var>}` is the dumped database. Only names written as they are count: a
-table given by an expression or a subquery (`view(SELECT …)`) and a `cluster()` in the
-query of a dictionary are listed to **check by hand** where they name a database called
-like the dumped one. `schema refresh` does not write such a variable back: it refuses a
-module whose objects read `cluster()`, and an `opaque` one with this variable in its
-file; there the file has `${<dump.database_var>}` or the name itself.
+**The live database is the source of truth.** A dump does not tell an object that changed
+from a file that was edited: where the two differ, the file is written anew, and an edit of
+the structure in it is overwritten. Commit the files before a dump; change the schema by a
+migration.
 
-**The database variable written by hand.** Where the dump keeps the name of the database
-as it may be data or of another server (**check by hand**, below), the author writes
-`${<dump.database_var>}` into the file. The next dump keeps it: where the file, with the
-values of this run, is the live object (the same canonical DDL by this server, the arguments
-of parameterised views compared too), the dump is made of the file, with every variable in
-it, and compared again. Where the server does not confirm it and the object has the name of
-the dumped database, the dump is refused: it does not write the name of its source where the
-author had the variable. So it is for an object that changed, for a file written otherwise
-than the server shows the object (a view without its columns), and for a variable where the
-grammar takes no name (`SAMPLE ${RATIO}`). Write the SQL the server shows into the file,
-with the variable, or delete the file to dump the object anew. An argument of a
-parameterised view that the server hides (26.11+) is refused as before.
+`schema.lock` is always written by ModHouse, never by hand. A variable renamed in a file
+is renamed in the lock by the next dump.
 
-A conflict refuses the dump (`dump_refused`), naming the objects and the places. A value
-the server hides is never compared: the kept placeholder stays. Run twice on the same
-database and server, the dump writes the same bytes.
+The file describes the object when it gives the same canonical DDL
+([TESTS_FORMAT.md](TESTS_FORMAT.md)) as the file the dump would write now. A variable
+alone at a place ([MODULE_FORMAT.md](MODULE_FORMAT.md#where-a-placeholder-may-stand)), and
+an automatic one, need no value in `vars`: they stand for what the server shows there. Any
+other variable (in a template, in a query) needs its value.
 
-**Refused** (exit 2, `dump_refused`, nothing written): a conflict of the previous files;
-an object whose file would still hold a value the server hides at no place the dump
-makes a variable, as the argument of a call of a parameterised view on 26.11+
-(installed, it would pass `'[HIDDEN]'`): write that SQL by hand; an object that names
-the dumped database without `dump.database_var`.
+**Variables that are carried over** to the new file of a changed object, by the address of
+their place, never by their value or their order:
 
-The output then lists:
+| Where | Address |
+|---|---|
+| a setting, an engine argument, a key of the `SOURCE` of a dictionary, the TTL | the place |
+| the database of `cluster()` | the cluster and the database the file gives in this run |
 
-- the variables, for `vars` of `modhouse.yaml`: an address with its value, a hidden
-  value `required`;
+So a column added to a Kafka table leaves `'${KAFKA_BROKERS}'` and
+`'${TOPIC_PREFIX}events'` where they are. A place the server no longer shows (`RESET
+SETTING`, `REMOVE TTL`) takes its variable with it, which is listed as **dropped**; so is one
+of a comment, which the server does not keep. An argument of an engine or a key of a source
+that is gone is another engine or source: the dump is refused.
+
+`${<dump.database_var>}` that the dump writes itself (transform 3: `QUERY 'SELECT id FROM
+${CH_DB}.orders'`) needs no address: it is written again wherever the new SQL names the
+database. What is left is a variable the author put where no dump writes one (a value or a
+name in a query, a `DEFAULT`): its new position is not looked for, and the dump is refused.
+The dump tells the two apart on the old file: written anew from its own SQL, it has the
+variables of the dump and not those of the author.
+
+**The check of what is written.** Every file the dump is about to write, with the values of
+this run, must describe the live object, and a variable alone at its places must have one
+value at all of them, in the files of the other modules too. Otherwise the dump is refused:
+two variables of the old file for one address, a template that gives another value, the
+automatic variable of a database of a cluster that `vars` gives another one. A file left as
+it is may hold a credential its author wrote: the lock entry has `'[HIDDEN]'` there.
+
+**Refused** (exit 2, `dump_refused`), always before the first file is written, naming the
+objects and the variables: the cases above; an object to write that holds a value the
+server hides where the dump makes no variable, as the argument of a call of a
+parameterised view on 26.11+ (installed, it would pass `'[HIDDEN]'`): write its file by hand,
+or leave it out with `dump.exclude`; an object that names the dumped database where
+transform 3 writes the database variable, without `dump.database_var`.
+
+**The output** lists, and asks nothing:
+
+- the files written, the number of those left as they are, and the **dropped**
+  variables;
+- the variables, for `vars` of `modhouse.yaml`: an address with its value in this
+  database, a hidden value `required`;
 - what the target environment must have, which the dump keeps as written: the cluster of
-  a `Distributed` table and of `cluster()`, a storage policy other than `default`, a named collection;
-- **check by hand**: an object whose engine or dictionary source the dump does not know
-  (not local, not one of the list): it may name the environment in places the dump left
-  as they are; and one that names a database called like the dumped one on another
-  server or source (the `DB` or query of a dictionary source with a `HOST` or of
-  another type, the database of `remote()`, an expression in `cluster()`), kept as written: an equal name does not
-  prove it is this database;
-- **dropped**: a variable of a previous file that stands at no place now.
+  a `Distributed` table and of `cluster()`, a storage policy other than `default`, a named
+  collection, another database of this server a query reads (`FROM analytics.t`);
+- **check by hand**: an object whose engine or dictionary source the dump does not know;
+  one that reads another server in SQL the dump does not write variables into (`remote()`,
+  the `QUERY` of a dictionary with a `HOST`, an expression in `cluster()`), whatever the
+  database there is called; and one whose file still has the name of the dumped database
+  (a value `'prod'`, a qualifier where the name has another use too). The dump does not
+  know what the name is there. It is listed by every dump, also for a file left as it is,
+  until the file has a variable there.
 
-Not done: a value in a free text (a comment, the query of a view) is not looked for, and a
-variable written there is dropped unless the file has the database variable by hand; on
-a cluster the dump reads the catalog of the server it is connected to. JSON: `portable`
-of the result, with `variables` (`name`, `object`, `place`, `value`, `required`),
-`dependencies` (`kind`, `name`, `object`), `unclassified` (`object`, `engine`, `reason`) and
-`dropped` (`name`, `object`).
+A dump that only lists is a success (exit 0). On a cluster it reads the catalog of the
+server it is connected to.
+
+**Not told apart.** `db.t` in an expression, where `t` is both a table of the database and a
+field of a Nested column called like the database, in a query with no other use of that
+name.
+
+JSON: `verbatim` of a file that was left as it is (`files` of the result), and `portable`, with
+`dropped` (`name`, `object`), `variables` (`name`, `object`, `place`, `value`, `required`),
+`dependencies` (`kind`, `name`, `object`) and `unclassified` (`object`, `engine`, `reason`).
 
 ---
 

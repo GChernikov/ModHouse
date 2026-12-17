@@ -57,7 +57,7 @@ var secretSettings = map[string]bool{
 }
 
 // sourceAddresses are the keys of the SOURCE of a dictionary whose value is RoleAddress.
-var sourceAddresses = map[string]bool{"host": true, "port": true, "user": true}
+var sourceAddresses = map[string]bool{"host": true, "port": true, "user": true, "db": true}
 
 // PlaceRole returns the role of the value at a place (Place.Address) of an object with
 // the engine: an argument of engineRoles, an address setting, a key of a dictionary

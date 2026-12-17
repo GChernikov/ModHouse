@@ -46,7 +46,7 @@ type PortableDump struct {
 	dbVar    string              // the database variable, which the dump writes itself
 	hidden   []string            // objects whose file would still hold '[HIDDEN]'
 	dbNamed  []string            // objects that name the database without a database variable
-	clusters *clusterNames       // of the databases read through a cluster
+	objects  map[string]bool     // of the database, and those the files declare
 }
 
 // Variable is a placeholder at a place of an object: Value is what the dumped database
@@ -61,7 +61,7 @@ type Variable struct {
 
 // Unclassified is an object whose engine or dictionary source a dump does not know: it
 // may name the environment in places the dump left as they are. Reason, when set, is
-// what it names (ddl.KeptDatabaseName).
+// what the file says (ddl.CheckByHand).
 type Unclassified struct {
 	Object string `json:"object"`
 	Engine string `json:"engine"`
@@ -76,9 +76,10 @@ type Dropped struct {
 }
 
 // liveObject is an object as the server shows it: the file and the lock entry the dump
-// makes of it without variables of its own, and its canonical DDL.
+// makes of it without variables of its own, and its canonical DDL. compared is the
+// canonical DDL of dumped (PortableDump.canonical).
 type liveObject struct {
-	dumped, entry, canonical string
+	dumped, entry, canonical, compared string
 }
 
 // newPortable starts the portable part of a dump of module, with the previous files of
@@ -90,81 +91,17 @@ func (e *Engine) newPortable(ctx context.Context, p *Project, module string, f *
 		return nil, err
 	}
 	dbVar := e.opts.dump.DatabaseVar
+	objects := maps.Clone(f.k.Objects)
+	for _, m := range p.Modules {
+		for object := range schemaObjects(m) {
+			objects[object] = true
+		}
+	}
 
 	return &PortableDump{
 		module: module, db: f.k.DB, keeper: kp, reserved: reservedNames(p, dbVar), dbVar: dbVar,
-		clusters: newClusterNames(p.Module(module), f.graph, kp.e.lookup()),
+		objects: objects,
 	}, nil
-}
-
-// write returns the file and the lock entry of the object t with the placeholders of its
-// previous file sf, the other places that name the environment (ddl.PortableOf) as
-// variables of their own, and records all of them. With a conflict (keeper) the result
-// is not used: the dump is refused once every object is read.
-func (p *PortableDump) write(ctx context.Context, t ddl.Table, sf *File, live liveObject) (string, string, error) {
-	found := ddl.PortableOf(t.Name, t.Engine, live.dumped, p.dbVar)
-	previous, ok := p.keeper.previous(ctx, t.Name, sf, live)
-	if !ok {
-		return "", "", nil
-	}
-	bound, required := make(map[string]string), make(map[string]bool)
-	for a, b := range previous {
-		bound[a] = b.text
-	}
-	for _, pl := range found.Places {
-		if _, kept := previous[pl.Address]; kept {
-			required[pl.Address] = pl.Required
-
-			continue
-		}
-		name, free := p.name(t.Name, pl.Address)
-		if !free {
-			continue
-		}
-		bound[pl.Address] = "${" + name + "}"
-		if pl.Quoted {
-			bound[pl.Address] = "'" + bound[pl.Address] + "'"
-		}
-		p.Variables = append(p.Variables, Variable{
-			Name: name, Object: t.Name, Place: pl.Address, Value: pl.Value, Required: pl.Required,
-		})
-	}
-	p.keptVariables(t.Name, previous, required)
-	p.Dependencies = append(p.Dependencies, found.Dependencies...)
-	refs := p.clusterRefs(t.Name, live.dumped)
-	named, _ := sqlfile.BindClusterRefs(live.dumped, refs) // what they name is known
-	switch reason := ddl.KeptDatabaseName(named, p.db); {
-	case found.Unclassified:
-		p.Unclassified = append(p.Unclassified, Unclassified{Object: t.Name, Engine: t.Engine})
-	case reason != "":
-		p.Unclassified = append(p.Unclassified, Unclassified{Object: t.Name, Engine: t.Engine, Reason: reason})
-	}
-	content, berr := ddl.Bind(live.dumped, bound, false)
-	if berr != nil {
-		return "", "", p.unbound(t.Name, previous, berr)
-	}
-	entry, berr := ddl.Bind(live.entry, bound, true)
-	if berr != nil {
-		return "", "", p.unbound(t.Name, previous, berr)
-	}
-	content, _ = sqlfile.BindClusterRefs(content, refs)
-	if entry, ok = sqlfile.BindClusterRefs(entry, refs); !ok {
-		p.keeper.conflict(t.Name, "the server hides a cluster() in the argument of a parameterised view: the dump "+
-			"cannot write its database; read it in a view of its own", "cluster")
-	}
-	if hiddenLiteral(content) {
-		p.hidden = append(p.hidden, t.Name)
-	}
-	if p.dbVar == "" && ddl.NamesDatabase(content, p.keeper.k.DB, p.keeper.k.Objects, t.Name) {
-		p.dbNamed = append(p.dbNamed, t.Name)
-	}
-	if sf != nil {
-		for _, name := range droppedVars(string(sf.Content), content) {
-			p.Dropped = append(p.Dropped, Dropped{Name: name, Object: t.Name})
-		}
-	}
-
-	return content, entry, nil
 }
 
 // name returns the variable of a place of an object: the module, the object and the
@@ -206,14 +143,8 @@ func reservedNames(p *Project, dbVar string) map[string][]string {
 }
 
 // standsAt returns where the variables of content, the schema file of object, stand:
-// "object address" at a place, inCluster in a sqlfile.ClusterRef, "object" elsewhere.
+// "object address" at a place, "object" elsewhere.
 func standsAt(object, content string) map[string][]string {
-	inRefs := make(map[string]bool)
-	for _, r := range sqlfile.ClusterRefs(content) {
-		for _, ph := range envsub.Scan(r.Cluster + " " + r.Database) {
-			inRefs[ph.Name] = true
-		}
-	}
 	var places map[string]sqlfile.Place
 	if sts := sqlfile.Statements(content); len(sts) > 0 {
 		places = sqlfile.DefinitionPlaces(sts[0])
@@ -223,11 +154,7 @@ func standsAt(object, content string) map[string][]string {
 		if !l.Valid {
 			continue
 		}
-		at := placeAt(object, places, l.Off)
-		if at == object && inRefs[l.Name] {
-			at = inCluster
-		}
-		out[l.Name] = append(out[l.Name], at)
+		out[l.Name] = append(out[l.Name], placeAt(object, places, l.Off))
 	}
 
 	return out
@@ -243,35 +170,6 @@ func placeAt(object string, places map[string]sqlfile.Place, off int) string {
 	}
 
 	return object
-}
-
-// unbound records a placeholder of the previous file that cannot stand at its place as a
-// conflict; a variable of the dump itself is an error.
-func (p *PortableDump) unbound(object string, previous map[string]binding, err *ddl.BindError) error {
-	if _, ok := previous[err.Address]; !ok {
-		return err
-	}
-	p.keeper.conflict(object, err.Error(), err.Address)
-
-	return nil
-}
-
-// keptVariables reports the variables of the previous file of an object; required are the
-// places whose value the server hides.
-func (p *PortableDump) keptVariables(object string, previous map[string]binding, required map[string]bool) {
-	for _, a := range slices.Sorted(maps.Keys(previous)) {
-		b := previous[a]
-		for _, ph := range envsub.Scan(b.text) {
-			if ph.Name == p.dbVar {
-				continue
-			}
-			v := Variable{Name: ph.Name, Object: object, Place: a, Required: b.alone && required[a]}
-			if !v.Required {
-				v.Value = b.value
-			}
-			p.Variables = append(p.Variables, v)
-		}
-	}
 }
 
 // refused returns why the files of the dump of database db must not be written: the
