@@ -3,7 +3,7 @@ module github.com/gchernikov/modhouse
 go 1.26.12
 
 require (
-	github.com/ClickHouse/clickhouse-go/v2 v2.52.0
+	github.com/ClickHouse/clickhouse-go/v2 v2.53.0
 	github.com/rogpeppe/go-internal v1.16.0
 	github.com/spf13/cobra v1.10.2
 	gopkg.in/yaml.v3 v3.0.1
